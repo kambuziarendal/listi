@@ -1,13 +1,10 @@
 # A tour of Listi
 
-Listi can be a small folder window, a two-panel copying desk, or a workspace with a file list, preview and shell. Start with one task; you don't need to configure a workspace to use it.
+Pick a task below to see how it works on Haiku. If you're new to Listi, start with two folders: the highlighted panel is the source, and the other panel shows where a copy will go.
 
-[Install the Haiku x86_64 alpha](../README.md#install) · [What's new in 0.38.0-37](../CHANGELOG.md) · [Workflow guide](GUIDE.md)
+[Download the public alpha](../README.md#install) · [Detailed workflow guide](GUIDE.md) · [Release history](../CHANGELOG.md)
 
-**New since revision 23.** Right-click a folder tab to move it to the other panel or detach it to Einn. Its running CLI follows the tab. To combine work from two windows, choose **Window > Move tab to window**. The separate Operations window supports Haiku Stack & Tile and comes forward when a job needs a decision. The Inspector can dock or detach without discarding an open draft.
-
-Open Disks panels now follow mount changes. On ext4, an ordinary copy can finish with a warning about omitted Haiku attributes. On a volume without Trash, permanent deletion requires explicit confirmation.
-
+The examples describe the current source tree. The [screenshots](screenshots/CREDITS.md) show version 0.38.0-23; controls in newer builds can differ.
 
 [Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Restore versions](#go-back-to-an-earlier-version) · [Preview and edit](#look-inside-a-file) · [Organise](#organise-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
 
@@ -26,7 +23,7 @@ Choose **View > Workspace**. Switching layouts keeps your locations, selections 
 
 *One folder, one window: the status line gives access to three saved versions.*
 
-**Choose what the folder shows.** Under **View > Active pane view**, use Details for sortable columns, Mini icons for names beside small icons, Icons or Large icons for a grid, Thumbnails for pictures, or Miller columns to keep ancestor folders visible. Remember a view for a particular folder without changing the workspace default. Details loads large folders in batches, so you can navigate before every row appears.
+**Choose what the folder shows.** Under **View > Active pane view**, use Details to sort a list, Thumbnails to browse pictures, or Miller columns to keep ancestor folders visible. Remember a view for a particular folder without changing the workspace default. Details loads large folders in batches, so you can navigate before every row appears.
 
 **Keep your place.** Each pane has its own Back and Forward history. Type a path, revisit Recent folders or choose a saved Place from Go. Duplicate, name or reorder folder tabs; reopen a closed tab at the tab strip. **Window > Detach tab to Einn window** moves the active tab to its own compact window. Open another browser with **Files > New window** or **Open in new window**. Name windows and switch among them in **Window > Open windows…**.
 
@@ -57,7 +54,7 @@ Type the start of a name to focus an entry; Space toggles selection. Filtered-ou
 
 *Same workspace, different views: the buttons identify Issue 01 as the transfer destination.*
 
-**Moving between disks:** Listi copies and checks a root before sending its original to the source volume's Trash. If no supported source Trash is available, use Copy. A normal copy to FAT can ask to omit unsupported Haiku attributes for that job and volume; Move never gets that exception. Verify important copies after remounting. An NTFS volume reporting “device busy” is not ready to unplug.
+**Moving between disks:** Listi copies and checks a root before sending its original to the source volume's Trash. If no supported source Trash is available, use Copy. A normal copy to FAT can ask to omit unsupported Haiku attributes for that job and volume; Move never gets that exception. Verify important copies after remounting. Do not unplug a FAT drive during a write; a physical disconnect has caused a Haiku kernel panic. [USB test record](VERIFICATION.md#physical-usb-disconnect-during-copy).
 
 **Getting something back:** Trash Restore previews original destinations and does not replace existing files. Permanent deletion is separate. After a stopped job, **Review interrupted operations…** shows recorded paths without first probing a missing disk; it does not replay or delete anything. [Transfer results and recovery](GUIDE.md#panels-and-jobs)
 

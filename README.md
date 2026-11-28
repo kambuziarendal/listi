@@ -1,53 +1,42 @@
 # Listi
 
-Listi is a native Haiku file manager. Browse a single folder, compare two panels side by side, or use the Smiðja workspace to keep a file list, search results and a terminal in the same window.
+Listi is a native file manager for Haiku, inspired by Directory Opus. Open a source folder on the left and a destination on the right. You can compare what is already there, copy just the files you need, and keep browsing while the job runs.
 
-**Known alpha issue: FAT USB drives.** If a drive disconnects during a write, Haiku can enter the kernel debugger and the whole desktop can stop responding. The copy may be incomplete and the drive may lose data. Wait for copying to finish, then unmount or eject the drive in Haiku before removing it. Do not deliberately disconnect a drive to test this. Listi’s tab and copy-error fixes do not fix the kernel crash. [What we verified](docs/VERIFICATION.md#physical-usb-disconnect-during-copy).
+![Listi on Haiku with the Lunar atlas folder on the left and Issue 01 on the right. The Copy and Move buttons name Issue 01 as their destination.](docs/screenshots/two-panels.png)
 
-![Listi on Haiku: the Lunar atlas folder on the left and the selected Blue Marble photograph on the right](docs/screenshots/photo-quick-view.png)
+*Preparing an issue of the Lunar atlas: the folders stay in view, and the copy button names the destination. [Screenshot from revision 23.](docs/screenshots/CREDITS.md)*
 
-*Quick view follows the selection without opening a second application. [Photograph: NASA / Apollo 17 crew.](docs/screenshots/CREDITS.md)*
-
-## Feature overview
-
-- **Browse your way.** Choose one of four workspaces, use per-panel folder tabs or detach a tab into its own window. Open a live BFS search as a file list, or use Flat View to sort an entire local tree by subfolder, type, size or modification date.
-- **Work with a selection.** Queue transfers, keep both files on a local copy conflict, copy names or paths as text, export a displayed list to CSV, or collect originals from several folders on the Shelf. Compare folders by SHA-256 without changing either side.
-- **Stay in the file manager.** Preview photos, PDFs and media, edit text, work with typed BFS attributes, detach a running shell, or browse archives and SMB, FTP, FTPS and SFTP locations.
-- **Return to an earlier version.** On local BFS, save versions by hand or turn on the optional Deskbar helper for selected folders. Open the folder’s timeline in another window or the opposite panel, then restore one file or a whole folder as a new copy.
-
-The [feature tour](docs/FEATURES.md) covers Mini icons, compact Einn windows, working sets and the other tools included in this alpha.
-
-**If you have the public 0.38.0-37 package:** disregard the USB disconnect test in its installed verification guide. A physical mid-copy disconnect was followed by a kernel panic. Do not repeat that test.
-
-## Install
-
-Download the **[0.38.0-37 alpha test candidate for Haiku x86_64](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37)**. Open the HPKG in HaikuDepot, or install it from the download folder:
-
-```sh
-pkgman install ./listi-0.38.0-37-x86_64.hpkg
-```
-
-This is alpha software. See the release notes for what was tested, and try it on copies of your files. To transfer files between disks, use **Copy**, remount the destination and check the copy before removing the original. In 0.36.1-3 a virtual USB disconnect could leave a regular-file copy waiting after **Cancel**. Newer candidates isolate staged data writes and flushes on USB destinations so a stalled request cannot later publish the file. See the [physical USB incident and VM findings](docs/VERIFICATION.md#physical-usb-disconnect-during-copy); interrupted FAT writes remain unsafe.
+[Install the public alpha](#install) · [Take the illustrated tour](docs/FEATURES.md) · [Read the workflow guide](docs/GUIDE.md)
 
 ## Basic workflow
 
-Choose **View > Workspace**, open the source and destination folders, then select files in the source panel. **Quick view** previews the selected file without opening another application. In Smiðja, use **Show original** on a search result to select it in the file list.
+Choose **View > Workspace > Tvískipt** for two panels. Open a folder in each, select files in the source, check the destination named on the copy button, then choose **Copy to other panel**. Switching tabs afterwards does not redirect the job. If a file already exists, you can decide what to do with that file rather than applying one answer to the whole queue.
 
-See the [feature tour](docs/FEATURES.md) for screenshots or the [workflow guide](docs/GUIDE.md) for shortcuts, archives and network locations.
+Other ways to work:
 
-## Development and testing
+- **Assemble a selection across folders.** Use recursive search or a live BFS query to find originals, then collect entries on the Shelf. The Shelf holds references; adding a file there doesn't move it.
+- **Compare before copying.** Compare two folder trees and use SHA-256 to check file contents. Comparison reports differences without synchronising or deleting either side.
+- **Work where the files are.** Open an archive in one panel and a local folder in the other, or connect to an SMB, SFTP, FTP or FTPS server. [The guide](docs/GUIDE.md) explains which operations each format or server supports.
+- **Recover an earlier version.** On a local BFS volume, save versions of a folder manually or enable scheduled history through Deskbar. Restore an older file or tree to a new name without replacing the working copy. History isn't a substitute for a backup.
 
-The developer uses large language models (LLMs) to help write code and design and run tests. Much of the hands-on testing takes place on a ThinkPad X1 Carbon (6th Gen) running Haiku R1/beta6 directly on the hardware, not in a VM. Much of the automated stress testing runs in Haiku VMs with LLM assistance. The [verification notes](docs/VERIFICATION.md) distinguish test environments: the physical disconnect reports and the separate VM results are recorded individually.
+If you only need one folder, choose **Einn**. For a longer session, **Smiðja** keeps a shell or Inspector beside your files. [See the workspaces in use.](docs/FEATURES.md)
+
+## Install
+
+Download **[Listi 0.38.0-37 for Haiku x86_64](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37)** and open the HPKG in HaikuDepot. This is the public alpha. The default branch contains newer work, including revision 49; the [changelog](CHANGELOG.md) distinguishes source changes from downloadable releases.
+
+**Test on copies of your files.** Unplugging a FAT USB drive during a write can crash Haiku and leave data incomplete. Wait for the copy to finish and unmount the volume before disconnecting it. Do not run the physical disconnect test described in the guide bundled with revision 37. [USB findings and recovery limits](docs/VERIFICATION.md#physical-usb-disconnect-during-copy).
 
 ## Build from source
 
-On Haiku x86_64:
+On Haiku x86_64, from the repository root:
 
 ```sh
 pkgman install haiku_devel python3 libarchive_devel zlib_devel curl_devel libssh2_devel samba4_devel sqlite_devel
 make
+make test
 ```
 
-Run `make test` for the built-in self-test or `make package` to create an HPKG in `dist/`. See [testing and known limits](docs/VERIFICATION.md) for the full native audit.
+Use `make package` to build an HPKG in `dist/`. The [verification guide](docs/VERIFICATION.md) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. Hands-on testing includes Haiku R1/beta6 on a ThinkPad X1 Carbon (6th Gen); automated Haiku VM results are recorded separately.
 
-[Changelog](CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) · [Report a bug](https://github.com/kambuziarendal/listi/issues) · [MIT licence](LICENSE) · [Third-party licences and the RAR restriction](docs/LICENSING.md)
+[Report a bug](https://github.com/kambuziarendal/listi/issues) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md) · [MIT licence](https://github.com/kambuziarendal/listi/blob/haiku-native/LICENSE) · [Third-party licences and RAR restrictions](docs/LICENSING.md)

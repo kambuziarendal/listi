@@ -12,8 +12,8 @@ Its interface uses Haiku controls, system colours, MIME icons and Layout Kit.
 - **Shared actions.** Menus, buttons and shortcuts should use the same validation
   and file-operation logic.
 - **Native keyboard behaviour.** Use Haiku's Command modifier and preserve text
-  editing and list type-ahead. Function keys are unassigned in the current alpha.
-  See the [shortcut reference](../README.md#basic-workflow).
+  editing and list type-ahead. Inside the terminal, function keys are sent to
+  the running program. See [navigation and selection](GUIDE.md#navigation-selection-and-native-tools).
 - **Optional by design.** Useful defaults come first. Advanced views, inspectors,
   rules and integrations should be opt-in rather than required for ordinary
   browsing. The 0.35.0 alpha uses fixed module positions and an
@@ -35,8 +35,8 @@ Its interface uses Haiku controls, system colours, MIME icons and Layout Kit.
   concurrent external changes and partial moves remain important limitations.
 - File reads, launches and settings writes use the service looper in `src/ApplicationServices.cpp`. Layout Kit
   arranges controls rather than relying on fixed widget coordinates.
-- Haiku's private ColumnListView dependency is isolated in `src/Pane.cpp`.
-  Changes to that OS interface may require a rebuild.
+- The Details and Flat View lists use Haiku's private ColumnListView API.
+  Changes to that OS interface may require adjustments and a rebuild.
 - Archive and network adapters share the panel and queue workflow. Format and
   protocol capabilities depend on the backend and must be reported explicitly.
 
@@ -51,8 +51,8 @@ worker; selecting media does not trigger playback or launch an application.
 Text previews may read a bounded prefix. The native editor never uses that
 prefix as a document: `Inspector::Document` opens the regular local file,
 checks its complete bytes and remembers the original encoding marker and line
-endings. The editor window owns its edits independently of the panel selection.
-Command+E in the file manager still targets the configured external editor.
+endings. An editor draft can be detached into its own window.
+Command+E opens the built-in editor for supported local text. **Files > Edit in external editor** is a separate command.
 
 On save, the document locks its open node and compares the current path,
 identity and bytes. It syncs an original-byte recovery file in the same folder

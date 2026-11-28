@@ -3,6 +3,14 @@
 Listi is a native Haiku development alpha. Small, focused changes with clear
 behaviour and reproducible tests are welcome.
 
+## Where to start
+
+Use `haiku-native`, the default branch, as the base for pull requests. The
+[qualification guide](docs/CI.md) explains how to run the portable and native
+checks and how they differ from [package qualification](docs/RELEASE.md).
+For a documentation-only change, check links, anchors, package names and
+commands against the version the page describes.
+
 ## Keeping changes small
 
 Before adding a file action, trace it from its UI entry points to the operation

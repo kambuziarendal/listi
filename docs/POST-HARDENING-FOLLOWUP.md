@@ -1,5 +1,7 @@
 # Listi post-hardening qualification
 
+This is a historical benchmark and qualification record for the commits named below. See [current verification](VERIFICATION.md) and [CI](CI.md) for later builds and branch requirements.
+
 ## Starting point
 
 The application baseline is 64e26b39970d2391c43da3b6446b5756ac440985
@@ -43,8 +45,9 @@ quota-enabled filesystem experiment.
    filesystem and NAS/server versions, protocol and write-cache settings. On
    separate storage retain hashes of deterministic source bytes, the old target
    and an unrelated sentinel. Start with both fresh and overwrite fixtures.
-3. Perform one uninterrupted copy as a control. Repeat with the USB device
-   disconnected during staging, then in a separate run around publication.
+3. For physical removable media, complete the copy, eject cleanly, remount
+   and verify the bytes. **Do not disconnect physical media during writes.**
+   Use a disposable VM for simulated removal; see the [physical FAT incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
    For NAS interrupt only the disposable share connection during transfer and
    around rename/acknowledgement. Repeat controls after reconnection. Record
    the observed phase; do not infer a precise boundary from a progress bar.
@@ -64,8 +67,8 @@ quota-enabled filesystem experiment.
 ## Performance: measurable improvement, target missed
 
 All 550 individual observations, including wall time, CPU, bytes and syscall
-counters, are in [the CSV](benchmarks/copy-followup.csv). See the
-[benchmark protocol](../tests/performance/README.md) for reproduction and
+counters, are in [the CSV](https://github.com/kambuziarendal/listi/blob/ada74ccb370fadbfc55fda6c62e0dcb18f561af7/docs/benchmarks/copy-followup.csv). See the
+[benchmark protocol](https://github.com/kambuziarendal/listi/blob/ada74ccb370fadbfc55fda6c62e0dcb18f561af7/tests/performance/README.md) for reproduction and
 counter coverage. Ten repetitions per build and case, alternating execution
 order, same release compiler (GCC 13.3), same warm-source policy, same BFS
 guest (hrev59866+79, QEMU KVM, 2 vCPU, 2048 MiB). This measures the native
@@ -141,18 +144,14 @@ files: no tested multi-object crash contract justified that change.
 
 ## GitHub activation and ownership
 
-Read-only GitHub API snapshot: public default branch haiku-native at 255a06f,
+Historical GitHub API snapshot at this baseline: public default branch haiku-native at 255a06f,
 Actions enabled, zero workflows and zero runs, protection endpoint 404,
-protected=false, empty rulesets. There is no successful hosted run ID or
+protected=false, empty rulesets. At that point there was no successful hosted run ID or
 required check. We did not publish the private candidate to this public repo
 or change repository settings. The workflow targets PRs and pushes to
 haiku-native and manual dispatch, uses pinned actions, bounded standard
 hosted runners, read-only contents and no persistent checkout credential.
-No privileged self-hosted PR runner. Local actionlint 1.7.7 passed. The
-[owner procedure](CI.md#enabling-public-ci-without-paid-services) separates
-the first green Portable and Haiku native runs, disposable public fixture
-requirements, manual native verification and an actual refused merge. Do not
-make a missing or skipped check mandatory.
+No privileged self-hosted PR runner. Local actionlint 1.7.7 passed. For the subsequently enabled checks see [CI](CI.md#enforced-on-haiku-native).
 
 ## Qualification history and negative evidence
 

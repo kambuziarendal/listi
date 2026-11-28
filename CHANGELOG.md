@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
+
+## 0.38.0-49 (source and private test package)
+
+- Moving a CPIO member between archives checks its numeric owner and group before removing the source. The 7z fallback reader reports ambiguous epoch timestamps instead of applying a date it cannot verify.
+- SFTP copy checks for overlapping source and destination trees in both directions. When it cannot establish that a transfer is safe, it stops before prompting for a conflict or writing. FTP listings flag entries whose type cannot be verified.
+- Copying a selection from terminal history distinguishes wrapped lines from actual line breaks and preserves literal spaces.
 
 - Paste uses the destination shown in the pane. Moving into an archive keeps the source if the published archive is replaced, even if the selected bytes still match. Multipart archive names may contain line breaks.
 - Folder uploads stop when an identifiable destination changes and report the limits of servers without stable IDs. Network deletion reports distinguish confirmed removals, uncertain requests and untouched siblings.

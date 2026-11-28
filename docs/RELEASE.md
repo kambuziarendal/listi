@@ -1,6 +1,8 @@
 # Qualifying a Haiku x86_64 package
 
-See the [0.38.0-37 alpha release notes](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37) for results specific to that package. The procedure below is for qualifying a build.
+A merged change is available in source, not necessarily as a download. [GitHub releases](https://github.com/kambuziarendal/listi/releases) lists published packages; the [verification notes](VERIFICATION.md) also cover test packages that were not released.
+
+Use this procedure to qualify a specific binary:
 
 1. Choose the exact commit to qualify. Use a clean release checkout on Haiku;
    save `git rev-parse HEAD` and check `git status --porcelain` is empty.
@@ -20,7 +22,7 @@ See the [0.38.0-37 alpha release notes](https://github.com/kambuziarendal/listi/
    run `/boot/system/apps/Listi --self-test`. Start the installed app outside
    the checkout, switch workspaces, and copy a disposable file using explicit
    source and destination panels. Compare both files to the expected bytes.
-   Record installation, actual outcomes and any untested configurations.
+   Run `python3 tests/multiwindow-installed.py` from the checkout to check the installed app's window lifecycle. Record installation, actual outcomes and any untested configurations. The [native CI lane](CI.md#native-haiku-x86_64-in-a-disposable-overlay) automates package and executable comparison, the installed self-test and multiwindow checks in a disposable guest.
 6. For a release, pin the tag to the qualified commit and publish only the
    tested HPKG with its SHA-256, matching notes and test summary. Verify the
    downloaded bytes against the saved digest. A candidate without a release

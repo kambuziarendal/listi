@@ -1,6 +1,6 @@
 # Manual version history experiment
 
-Standalone CLI, not installed by Listi. Requires Python 3.7+ with sqlite3.
+This standalone experiment is not installed by Listi, and its SQLite store is not compatible with the application. For the shipped interface and restore procedure, see [manual folder history](../../docs/GUIDE.md#manual-folder-history). To run the experiment, use Python 3.7+ with sqlite3.
 Use one quiet local directory and a new SQLite file in a separate trusted
 directory. The database contains plaintext paths, metadata and content.
 
