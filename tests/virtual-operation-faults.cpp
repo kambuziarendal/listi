@@ -455,6 +455,21 @@ int main() {
   hooks.proceed = [&] { return !cancelled; };
   hooks.conflict = [](const std::string &) { return Decision::Replace; };
   hooks.fileDone = [&](const std::string &, const std::string &) { ++done; };
+  for (const std::string scheme : {"ftp", "ftps"}) {
+    const auto folder = scheme + "://fixture/out";
+    for (const bool occupied : {false, true}) {
+      reset();
+      files.clear();
+      const auto target = ChildLocation(folder, LocationLeaf(source));
+      if (occupied)
+        files[target] = {"other writer"};
+      const auto refused = RunVirtual({Action::Copy, {source}, folder}, hooks);
+      check(!refused.completed && !done && errorHas(refused, "Cannot publish files safely") &&
+                !statRequests && !mutationRequests && files.size() == size_t(occupied) &&
+                (!occupied || files.at(target).data == "other writer"),
+            "FTP/FTPS copy refuses an occupied or unused name before provider access");
+    }
+  }
   reset(); auto r = RunVirtual(job, hooks);
   check(r.completed == 1 && r.errors.empty() && done == 1 &&
         files.size() == 1 && files.at(destination).data == "new contents" &&

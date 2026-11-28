@@ -7,6 +7,7 @@
 #include <Entry.h>
 #include <Path.h>
 #include <cerrno>
+#include <cstdarg>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
@@ -18,7 +19,7 @@
 #include <unistd.h>
 using namespace Listi;
 namespace {
-enum Fault { None, ArchiveRename, Journal, Baseline, DirectorySync } fault = None;
+enum Fault { None, ArchiveClaim, Journal, Baseline, DirectorySync } fault = None;
 std::string archivePath, journalPath, baselinePath;
 bool injected = false, published = false;
 enum class ReserveFault { None, Working, Saved, Candidate };
@@ -91,6 +92,14 @@ bool corrupt(const std::string &root) {
   closedir(dir);
   return changed;
 }
+bool originalAtReportedPath(const std::string &error, const std::string &original) {
+  const std::string prefix = "Inspect the previous archive at ";
+  const auto start = error.find(prefix);
+  if (start == std::string::npos) return false;
+  const auto path = start + prefix.size();
+  const auto end = error.find(" and verified output at ", path);
+  return end != std::string::npos && bytes(error.substr(path, end - path)) == original;
+}
 } // namespace
 extern "C" int __real_fs_stat_dev(dev_t, fs_info *);
 extern "C" int __wrap_fs_stat_dev(dev_t dev, fs_info *info) {
@@ -103,16 +112,31 @@ extern "C" int __wrap_fs_stat_dev(dev_t dev, fs_info *info) {
 }
 extern "C" int __real_rename(const char *, const char *);
 extern "C" int __wrap_rename(const char *from, const char *to) {
-  if (!injected && ((fault == ArchiveRename && to == archivePath) ||
-                    (fault == Baseline && published && to == baselinePath))) {
+  if (!injected && fault == Baseline && published && to == baselinePath) {
     injected = true;
     errno = EIO;
     return -1;
   }
-  int status = __real_rename(from, to);
-  if (!status && to == archivePath)
+  return __real_rename(from, to);
+}
+extern "C" int __real_openat(int, const char *, int, ...);
+extern "C" int __wrap_openat(int parent, const char *name, int flags, ...) {
+  if (!(flags & O_CREAT))
+    return __real_openat(parent, name, flags);
+  va_list args;
+  va_start(args, flags);
+  const auto mode = va_arg(args, int);
+  va_end(args);
+  const bool archive = (flags & O_EXCL) && !archivePath.empty() && Leaf(archivePath) == name;
+  if (archive && !injected && fault == ArchiveClaim) {
+    injected = true;
+    errno = EIO;
+    return -1;
+  }
+  const int fd = __real_openat(parent, name, flags, mode);
+  if (archive && fd >= 0)
     published = true;
-  return status;
+  return fd;
 }
 extern "C" int __real_renameat(int, const char *, int, const char *);
 extern "C" int __wrap_renameat(int from, const char *oldPath, int to,
@@ -123,15 +147,7 @@ extern "C" int __wrap_renameat(int from, const char *oldPath, int to,
     errno = EIO;
     return -1;
   }
-  const bool archive = std::string(oldPath) == "updated" && Leaf(archivePath) == newPath;
-  if (archive && !injected && fault == ArchiveRename) {
-    injected = true;
-    errno = EIO;
-    return -1;
-  }
-  const auto status = __real_renameat(from, oldPath, to, newPath);
-  if (archive && !status) published = true;
-  return status;
+  return __real_renameat(from, oldPath, to, newPath);
 }
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
@@ -236,7 +252,7 @@ int main() {
         return true;
       };
     else
-      fault = scenario == 1 ? ArchiveRename : scenario == 2 ? Journal : Baseline;
+      fault = scenario == 1 ? ArchiveClaim : scenario == 2 ? Journal : Baseline;
     std::string error;
     try {
       session->Save(hooks);
@@ -249,10 +265,13 @@ int main() {
     check(bytes(session->WorkingFile()) == "editor corruption probe",
           "fault " + std::to_string(scenario) +
               " retains edited working bytes");
-    if (scenario < 2)
+    if (scenario == 0)
       check(bytes(archivePath) == original,
             "fault " + std::to_string(scenario) +
                 " preserves original archive before commit");
+    else if (scenario == 1)
+      check(!published && !std::filesystem::exists(archivePath) && originalAtReportedPath(error, original),
+            "exclusive claim failure retains original archive at the reported path");
     else {
       check(published && bytes(archivePath) != original &&
                 error.find("Archive was saved") != std::string::npos,
@@ -334,7 +353,7 @@ int main() {
   auto uncertain = Run(edit, {});
   fault = None;
   check(injected && published && !uncertain.completed && !uncertain.errors.empty() &&
-            uncertain.errors.front().find("published") != std::string::npos &&
+            originalAtReportedPath(uncertain.errors.front(), original) &&
             bytes(archivePath) != original,
         "post-publication directory sync failure reports visible archive replacement");
   clean(root);

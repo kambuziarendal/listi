@@ -19,11 +19,11 @@
 namespace fs = std::filesystem;
 using namespace Listi;
 namespace {
-enum Boundary { Intent, Created, Writing, Data, Ready, Publishing, Renamed,
+enum Boundary { Intent, Created, Writing, Data, Ready, Publishing, Captured, Claimed, Partial,
                 Published, Retired, JournalFull, PublishFull, PrepareFull, RetireFull, Invalid = -1 };
-int at = Invalid, records = 0, targetParent = -1;
+int at = Invalid, records = 0, targetParent = -1, targetFd = -1;
 const char *names[] = {"intent", "created", "writing", "data", "ready", "publishing",
-                       "renamed", "published", "retired", "journal-full", "publish-full", "prepare-full", "retire-full"};
+                       "captured", "claimed", "partial", "published", "retired", "journal-full", "publish-full", "prepare-full", "retire-full"};
 void Stop(int point) { if (point == at) _exit(41); }
 void Require(bool value, const char *text) {
   if (!value) throw std::runtime_error(text);
@@ -42,17 +42,35 @@ extern "C" int __wrap_openat(int parent, const char *leaf, int flags, ...) {
   va_start(args, flags);
   const auto mode = va_arg(args, int);
   va_end(args);
+  const bool claim = (flags & O_EXCL) && std::string(leaf) == "payload";
+  if (claim && at == PublishFull) {
+    errno = ENOSPC;
+    return -1;
+  }
   const int fd = __real_openat(parent, leaf, flags, mode);
   if (fd >= 0 && std::string(leaf).rfind(".listi-copy-", 0) == 0)
     Stop(Created);
+  if (fd >= 0 && claim) {
+    targetParent = parent;
+    targetFd = fd;
+    Stop(Claimed);
+  }
   return fd;
+}
+extern "C" ssize_t __real_write(int, const void *, size_t);
+extern "C" ssize_t __wrap_write(int fd, const void *data, size_t count) {
+  if (fd == targetFd && at == Partial && count > 0) {
+    const auto result = __real_write(fd, data, 1);
+    if (result == 1) Stop(Partial);
+    return result;
+  }
+  return __real_write(fd, data, count);
 }
 extern "C" int __real_renameat(int, const char *, int, const char *);
 extern "C" int __wrap_renameat(int from, const char *oldLeaf, int to, const char *leaf) {
   const bool journal = std::string(leaf).rfind("record-", 0) == 0;
   if (journal && records == 2) Stop(Ready); // Verified stage, still Writing on disk.
-  if ((journal && (at == JournalFull || (at == PrepareFull && records == 2))) ||
-      (at == PublishFull && std::string(leaf) == "payload")) {
+  if (journal && (at == JournalFull || (at == PrepareFull && records == 2))) {
     errno = ENOSPC;
     return -1;
   }
@@ -60,16 +78,18 @@ extern "C" int __wrap_renameat(int from, const char *oldLeaf, int to, const char
   if (status == 0 && journal && at != Invalid) {
     constexpr int phase[] = {Intent, Writing, Publishing};
     if (records < 3) Stop(phase[records++]);
-  } else if (status == 0 && std::string(leaf) == "payload") {
-    targetParent = to;
-    Stop(Renamed);
+  } else if (status == 0 && std::string(oldLeaf) == "payload" && std::string(leaf) == "payload") {
+    Stop(Captured);
   }
   return status;
 }
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
   const int status = __real_fsync(fd);
-  if (!status && fd == targetParent) Stop(Published);
+  struct stat synced, parent;
+  if (!status && targetParent >= 0 && !fstat(fd, &synced) &&
+      !fstat(targetParent, &parent) && synced.st_dev == parent.st_dev &&
+      synced.st_ino == parent.st_ino) Stop(Published);
   return status;
 }
 extern "C" int __real_unlinkat(int, const char *, int);
@@ -112,9 +132,15 @@ int main() try {
     int status;
     Require(child > 0 && waitpid(child, &status, 0) == child &&
             WIFEXITED(status) && WEXITSTATUS(status) == 41, names[boundary]);
-    const bool published = (boundary >= Renamed && boundary <= Retired) || boundary == RetireFull;
-    Require(Bytes(source) == payload && Bytes(target) == (published ? payload : "original"),
-            "Source or destination bytes wrong after interruption");
+    Require(Bytes(source) == payload, "Source bytes changed");
+    if (boundary == Captured || boundary == PublishFull)
+      Require(!fs::exists(target), "Failed claim unexpectedly created a destination");
+    else {
+      const std::string expected = (boundary == Published || boundary == Retired || boundary == RetireFull)
+          ? payload : boundary == Claimed ? "" : boundary == Partial ? "x" : "original";
+      Require(fs::is_regular_file(target) && Bytes(target) == expected,
+              "Destination bytes wrong after interruption");
+    }
     unsigned found = 0;
     for (const auto &entry : fs::directory_iterator(settings.Path())) {
       if (entry.path().filename().string().size() != 13 ||
@@ -128,12 +154,21 @@ int main() try {
       const auto report = ReviewRecovery(inventory, RecoveryReview::CheckLocalPaths);
       Require(report == ReviewRecovery(inventory, RecoveryReview::CheckLocalPaths) && report.find(source) != std::string::npos &&
               report.find(target) != std::string::npos, "Restart review is not idempotent");
-      if (boundary == Renamed || boundary == Published || boundary == RetireFull || boundary == Publishing)
+      if ((boundary >= Publishing && boundary <= Published) || boundary == RetireFull || boundary == PublishFull)
         Require(report.find("Uncertain publication") != std::string::npos, "Lost rename mislabelled");
       if (boundary == Ready)
         Require(report.find("not published") != std::string::npos, "Ready stage falsely marked published");
       const auto stage = fs::path(record.GetString("path", ""));
       Require(stage.parent_path() == dest, "Unexpected fixture stage");
+      if ((boundary >= Captured && boundary <= Published) || boundary == PublishFull) {
+        const fs::path previous = stage.string() + ".previous";
+        Require(report.find(previous.string()) != std::string::npos &&
+                Bytes(previous / target.filename()) == "original",
+                "Previous destination not recoverable from the reported directory");
+        Require(Bytes(stage) == payload, "Verified stage not retained during publication");
+        fs::remove(previous / target.filename());
+        fs::remove(previous);
+      }
       if (fs::exists(stage)) {
         fs::rename(stage, root / "moved");
         fs::create_symlink(source, stage);
@@ -145,7 +180,7 @@ int main() try {
       fs::remove(own);
       fs::remove(entry.path());
     }
-    Require(found == (boundary < Retired || boundary == RetireFull ? 1u : 0u), "Wrong number of outstanding records");
+    Require(found == (boundary < Retired || boundary == PublishFull || boundary == RetireFull ? 1u : 0u), "Wrong number of outstanding records");
     std::cout << "PASS restart boundary " << names[boundary] << std::endl;
   }
   fs::remove_all(root);

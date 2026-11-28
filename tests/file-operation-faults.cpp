@@ -32,6 +32,13 @@ bool denyTrashCleanup = false;
 bool failStageClose = false, failDirectorySync = false;
 int stageForClose = -1;
 ino_t directoryForSync = -1;
+std::string captureRace, syncOnlyAfterClaim;
+bool captureRaced = false;
+bool SameParent(int fd, const std::string &path) {
+  struct stat opened, named;
+  return !fstat(fd, &opened) && !stat(fs::path(path).parent_path().c_str(), &named) &&
+      opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
+}
 bool deviceGone = false, reportFat = false, synthesizeStageMode = false;
 std::string simulatedHardlink;
 int failures = 0;
@@ -138,7 +145,8 @@ extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
   struct stat st;
   if (failDirectorySync && fstat(fd, &st) == 0 && S_ISDIR(st.st_mode) &&
-      st.st_ino == directoryForSync) {
+      st.st_ino == directoryForSync &&
+      (syncOnlyAfterClaim.empty() || fs::exists(syncOnlyAfterClaim))) {
     errno = EIO;
     return -1;
   }
@@ -153,15 +161,20 @@ extern "C" int __wrap_stat(const char *path, struct stat *st) {
   return __real_stat(path, st);
 }
 
-extern "C" int __real_unlinkat(int, const char *, int);
-extern "C" int __wrap_unlinkat(int fd, const char *path, int flags) {
-  if (!deniedRemoval.empty() && Leaf(deniedRemoval) == path) {
+extern "C" int __real_renameat(int, const char *, int, const char *);
+extern "C" int __wrap_renameat(int from, const char *before, int to, const char *after) {
+  if (!deniedRemoval.empty() && Leaf(deniedRemoval) == before &&
+      SameParent(from, deniedRemoval)) {
     errno = EACCES;
     return -1;
   }
-  return __real_unlinkat(fd, path, flags);
+  if (!captureRaced && !captureRace.empty() && before == Leaf(captureRace) &&
+      SameParent(from, captureRace)) {
+    // A normal atomic save wins after the last lookup but before the take.
+    captureRaced = !__real_renameat(from, "pending-save", from, before);
+  }
+  return __real_renameat(from, before, to, after);
 }
-
 extern "C" status_t __real__ZN5BNode10RemoveAttrEPKc(BNode *, const char *);
 extern "C" status_t __wrap__ZN5BNode10RemoveAttrEPKc(BNode *node, const char *name) {
   if (denyTrashCleanup && strcmp(name, "_trk/original_path") == 0)
@@ -625,6 +638,65 @@ void TestMovePermissions(const fs::path &root, const fs::path &out) {
     }
   }
 }
+void TestCaptureRace(const fs::path &root, bool deletion) {
+  const auto folder = root / (deletion ? "raced-delete" : "raced-copy");
+  const auto destination = folder / "out";
+  fs::create_directories(destination);
+  const auto source = folder / "item";
+  const auto name = deletion ? source : destination / "item";
+  std::ofstream(source) << "selected";
+  if (!deletion)
+    std::ofstream(name) << "confirmed original";
+  std::ofstream(name.parent_path() / "pending-save") << "new revision";
+  captureRace = name;
+  captureRaced = false;
+  Hooks hooks;
+  hooks.conflict = [](const auto &) { return Decision::Replace; };
+  const auto result = Run({deletion ? Action::Delete : Action::Copy, {source.string()},
+                           deletion ? "" : destination.string()}, hooks);
+  captureRace.clear();
+  bool recovered = false;
+  for (const auto &entry : fs::directory_iterator(name.parent_path())) {
+    if (!entry.is_directory())
+      continue;
+    const auto held = entry.path() / "item";
+    if (Read(held) != "new revision")
+      continue;
+    recovered = std::any_of(result.errors.begin(), result.errors.end(), [&](const auto &error) {
+      return error.find(held.string()) != std::string::npos;
+    });
+  }
+  Check(captureRaced && !result.completed && recovered &&
+            (deletion || Read(source) == "selected"),
+        deletion ? "late save survives permanent deletion with exact recovery path"
+                 : "late save survives replacement with exact recovery path");
+}
+void TestOccupiedReplacement(const fs::path &root) {
+  const auto folder = root / "occupied-replacement", out = folder / "out";
+  fs::create_directories(out);
+  const auto source = folder / "item", target = out / "item";
+  std::ofstream(source) << "incoming";
+  std::ofstream(target) << "original";
+  claimNewLeaf = "item";
+  newLeafClaimed = false;
+  Hooks hooks;
+  hooks.conflict = [](const auto &) { return Decision::Replace; };
+  const auto result = Run({Action::Copy, {source.string()}, out.string()}, hooks);
+  claimNewLeaf.clear();
+  bool kept = false;
+  for (const auto &entry : fs::directory_iterator(out)) {
+    if (!entry.is_directory())
+      continue;
+    const auto backup = entry.path() / "item";
+    if (Read(backup) == "original")
+      kept = std::any_of(result.errors.begin(), result.errors.end(), [&](const auto &error) {
+        return error.find(backup.string()) != std::string::npos;
+      });
+  }
+  Check(newLeafClaimed && !result.completed && kept &&
+            Read(source) == "incoming" && Read(target) == "competitor",
+        "occupied replacement keeps competitor, captured original and source");
+}
 void TestNameFlush(const fs::path &root, const fs::path &out) {
   for (const auto action : {Action::MakeFile, Action::MakeDirectory, Action::Link,
                             Action::Rename, Action::Move}) {
@@ -677,6 +749,9 @@ int main() {
   const auto root = fs::canonical(temp);
   const auto out = root / "out", source = root / "file", target = out / "file";
   fs::create_directory(out);
+  TestCaptureRace(root, true);
+  TestCaptureRace(root, false);
+  TestOccupiedReplacement(root);
   TestSharedTrashPath(root);
   TestDeleteHardlinks(root);
   TestFileClaims(root, false);
@@ -1020,13 +1095,20 @@ int main() {
   if (stat(out.c_str(), &folderStat))
     return 2;
   directoryForSync = folderStat.st_ino;
+  syncOnlyAfterClaim = target;
   failDirectorySync = true;
   result = Run(move, replace);
   failDirectorySync = false;
+  syncOnlyAfterClaim.clear();
   Check(!result.completed && !result.errors.empty() &&
-            Has(result, source, target, "published-flush-failed", "published") &&
+            Has(result, source, target, "published-flush-failed", "directory flush") &&
             Read(source) == payload && Read(target) == payload,
         "directory flush failure accurately reports a changed target and retained source");
+  // The completed stage and previous target remain for recovery after this fault.
+  for (const auto &entry : fs::directory_iterator(out)) {
+    if (entry.path().filename().string().rfind(".listi-copy-", 0) == 0)
+      fs::remove_all(entry.path());
+  }
 
   std::ofstream(target) << "original";
   Hooks disconnect = replace;

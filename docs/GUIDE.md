@@ -181,6 +181,12 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   both the staging file and the final copy. During publication the new name
   can be visible before the copy finishes. If interrupted, consult the job
   report and recovery inventory before using a partial copy.
+- When replacing a local file or editing an archive, Listi first moves the
+  previous entry into a private recovery folder. It then claims the destination
+  name exclusively. If another program takes that name, Listi leaves its file
+  alone. After an interruption, check the recovery path before using the
+  destination: it may be absent or incomplete. For a symbolic link, choose an
+  unused name instead of replacing an existing entry.
 - **Replace all** applies to pre-existing targets, not to a result already delivered by another source in the same job. For a local copy or move, choose **Keep both** when offered, or skip the entry. An existing folder with a different on-disk spelling is not merged automatically on retry; use a separate name if both folders should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.
 - A regular copy to FAT can ask **Copy without attributes**: the file bytes can
@@ -359,12 +365,11 @@ FTP and FTPS servers choose which entries to list, even with MLSD. Folder
 downloads and comparisons can verify individual visible files, not that the
 server showed every file. A missing name does not by itself mean the name is
 free. FTP rename cannot atomically promise not to replace a destination;
-Listi therefore refuses direct FTP and FTPS rename and same-server move. Check any reported recovery
-path after a failed upload, even if a directory listing does not show it.
+Listi therefore refuses uploads to FTP and FTPS, including uploads to seemingly
+unused names. Direct rename and same-server move are refused for the same reason.
+Use SFTP or SMB when you need to upload under a specific name.
 
-Avoid concurrent writers to the same destination during FTP upload. Creating a new name requires an exact lookup that distinguishes
-absence from an ambiguous failure; not all FTP servers provide one. The
-final server rename is not an atomic no-replace operation. Haiku's native
+Haiku's native
 same-volume move to an unused local name likewise checks the name before a
 separate rename. A competing process creating that name in between is not
 protected by the check.
@@ -729,7 +734,7 @@ last lookup and the server operation. Panel transfers retain the destination
 identity from the displayed listing through queuing. Recursive Delete rechecks
 the enclosing directories after listing and before removal. The server removes
 by path, not by identity: a receipt confirms the request, not that a concurrent
-replacement was impossible. Direct FTP/FTPS Rename and Move are
+replacement was impossible. FTP/FTPS uploads, direct Rename and Move are
 refused because those protocols cannot safely preserve a competing target.
 
 An SFTP transfer reuses its authenticated connection for the job, not the

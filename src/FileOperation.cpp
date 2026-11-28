@@ -16,6 +16,7 @@
 #include "RemovableCopy.h"
 #include "StagingSpace.h"
 #include "RecoveryInventory.h"
+#include "HeldEntry.h"
 #include "Trash.h"
 #include "VirtualFile.h"
 #include <Directory.h>
@@ -850,10 +851,20 @@ struct Runner {
         Problem(it->first, error);
         throw std::runtime_error(error);
       }
-      if (unlinkat(parent.n, leaf.c_str(), directory ? AT_REMOVEDIR : 0)) {
-        const std::string error = it->first + ": " + strerror(errno);
-        Problem(it->first, error);
-        throw std::runtime_error(error);
+      HeldEntry captured(parent.n, parentPath, leaf);
+      try {
+        captured.Take(now);
+        VerifyCopy(it->first, it->second);
+        captured.Discard();
+      } catch (const std::runtime_error &error) {
+        if (captured.HasEntry()) {
+          if (removedAny)
+            *removedAny = true;
+          Outcome(it->first).status = "failed";
+          AddError("Inspect captured source in " + captured.Location());
+        }
+        Problem(it->first, error.what());
+        throw;
       }
       Removed(it->first);
       if (removedAny)
@@ -1009,7 +1020,14 @@ struct Runner {
     if (fstatat(parent, leaf.c_str(), &opened, AT_SYMLINK_NOFOLLOW) ||
         !SameEntry(opened, staged))
       throw std::runtime_error(tmp + ": staging changed during publication");
-    FlushDestination(parentDirectory, staged.st_dev, false, ntfsTarget);
+    try {
+      FlushDestination(parentDirectory, staged.st_dev, false, ntfsTarget);
+    } catch (...) {
+      auto &row = Outcome(src, dst);
+      row.status = "published-flush-failed";
+      row.detail = "File published, but its directory durability could not be confirmed.";
+      throw;
+    }
     Outcome(src).detail = stagingDetail;
     if (unlinkat(parent, leaf.c_str(), 0)) {
       ++mutations;
@@ -1219,6 +1237,8 @@ struct Runner {
         }
         if (!Allow(dst, src, st, before, keepBoth))
           return false;
+        if (keepBoth)
+          existed = false;
       }
     }
     if (keepBoth)
@@ -1229,11 +1249,14 @@ struct Runner {
     // maximum-length destination leaf.
     if (!StagingSpaceAvailable(parent, 0))
       Fail(parentPath);
+    const bool publishNewFile =
+        S_ISREG(st.st_mode) && (existed || keepBoth || !h.privateStaging);
+    if (existed && !publishNewFile)
+      throw std::runtime_error(dst + ": cannot safely replace an entry with a symbolic link; use an unused name.");
     RecoveryRecord recovery("copy", parentPath, ".listi-copy-", src, dst);
     const auto &tmp = recovery.Stage();
     const auto leaf = Leaf(tmp);
-    const bool publishNewFile =
-        S_ISREG(st.st_mode) && (keepBoth || (!existed && !h.privateStaging));
+    std::optional<HeldEntry> previous;
     FD out(-1), stagedInput(-1);
     BNode stagedMetadata;
     struct stat stagingIdentity{};
@@ -1384,7 +1407,7 @@ struct Runner {
           namedParent.st_ino != parentIdentity.st_ino)
         throw std::runtime_error(parentPath + ": destination folder changed");
       recovery.PrepareCopyPublication();
-      if (existed && !publishNewFile && h.checkReplacementSource)
+      if (existed && h.checkReplacementSource)
         h.checkReplacementSource();
       Guard();
       struct stat currentTarget;
@@ -1392,10 +1415,7 @@ struct Runner {
           currentTarget.st_dev != stagingIdentity.st_dev ||
           currentTarget.st_ino != stagingIdentity.st_ino)
         throw std::runtime_error(tmp + ": staging identity changed before publication");
-      if (publishNewFile) {
-        staged = PublishNewFile(src, dst, tmp, parentDirectory, stagedInput,
-                                stagedMetadata, staged, published, ntfsTarget);
-      } else if (existed) {
+      if (existed) {
         const auto target = Leaf(dst);
         // A conflict answer can wait while another writer renames the target.
         // Check the actual spelling again even if the same inode still resolves.
@@ -1406,8 +1426,15 @@ struct Runner {
         if (h.checkOverwrite)
           h.checkOverwrite(dst, currentTarget);
         GuardSourceDirectories();
-        if (renameat(parent, leaf.c_str(), parent, target.c_str()))
+        if (!StagingSpaceAvailable(parent, staged.st_size))
           Fail(dst);
+        previous.emplace(parent, parentPath, target, tmp + ".previous");
+        previous->Take(currentTarget);
+        previous->Flush([&] { CheckDestinationDevice(before.st_dev); Check(); });
+      }
+      if (publishNewFile) {
+        staged = PublishNewFile(src, dst, tmp, parentDirectory, stagedInput,
+                                stagedMetadata, staged, published, ntfsTarget);
       } else {
         CommitUnusedName(tmp, dst, staged, parentDirectory);
       }
@@ -1433,6 +1460,15 @@ struct Runner {
         throw std::runtime_error(dst + ": published, but its parent directory "
                                  "was not flushed. " + error.what());
       }
+      if (previous) {
+        if (!flushed)
+          throw std::runtime_error(dst + ": replacement not durably published; original retained");
+        struct stat finalTarget;
+        if (fstatat(parent, Leaf(dst).c_str(), &finalTarget, AT_SYMLINK_NOFOLLOW) ||
+            !SameEntry(staged, finalTarget))
+          throw std::runtime_error(dst + ": published file changed; previous destination retained");
+        previous->Discard();
+      }
       try {
         // Retire only after directory durability is acknowledged. If the
         // driver cannot do that, leave a review record even on successful I/O.
@@ -1449,11 +1485,18 @@ struct Runner {
       }
       Done(src, dst, staged);
     } catch (const RemovableCopyInterrupted &) {
+      if (previous)
+        AddError("Check the previous destination in " + previous->Location());
       recovery.NoteFailure(false);
       // The mount may still answer cached lookups or hang on cleanup. Never
       // remove a similarly named stage by path on a reconnected disk.
       throw;
     } catch (...) {
+      if (previous && previous->HasEntry()) {
+        AddError("Inspect the captured destination in " + previous->Location());
+        recovery.NoteFailure(false);
+        throw; // Keep both the staged output and the captured object.
+      }
       bool cancelled = false;
       try { throw; }
       catch (const Cancelled &) { cancelled = true; }

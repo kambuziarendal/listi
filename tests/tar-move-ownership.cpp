@@ -12,12 +12,15 @@ namespace {
 const char *changedArchive = nullptr;
 bool substituted = false;
 }
-extern "C" int __real_renameat(int, const char *, int, const char *);
-extern "C" int __wrap_renameat(int from, const char *oldName, int to, const char *newName) {
-  const int status = __real_renameat(from, oldName, to, newName);
-  if (!status && changedArchive && !substituted && !strcmp(oldName, "updated") &&
-      !strcmp(newName, "target.tar"))
-    substituted = __real_renameat(AT_FDCWD, changedArchive, to, newName) == 0;
+// At disposal of the previous archive, the new archive is durable and its
+// receipt has been determined. Substitute another revision before move cleanup.
+extern "C" int __real_unlinkat(int, const char *, int);
+extern "C" int __wrap_unlinkat(int parent, const char *leaf, int flags) {
+  const int status = __real_unlinkat(parent, leaf, flags);
+  if (!status && changedArchive && !substituted && !flags && !strcmp(leaf, "target.tar")) {
+    const auto target = Listi::Join(Listi::ParentLocation(changedArchive), leaf);
+    substituted = !rename(changedArchive, target.c_str());
+  }
   return status;
 }
 

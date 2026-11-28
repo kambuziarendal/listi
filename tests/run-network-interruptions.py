@@ -4,8 +4,10 @@ from pathlib import Path
 import os,shlex,subprocess,urllib.request,json,hashlib,sys,time
 modes = ['none', 'corrupt-stage', 'download', 'upload', 'publish-before',
          'backup-reply', 'publish-reply', 'cleanup', 'cancel-download']
+def protocol_modes(protocol):
+ return ['blocked-upload', 'download', 'cancel-download'] if protocol == 'ftp' else modes
 if sys.argv[1:] == ['--list']:
- print('\n'.join(protocol + ':' + mode for protocol in ('smb', 'ftp', 'sftp') for mode in modes))
+ print('\n'.join(protocol + ':' + mode for protocol in ('smb', 'ftp', 'sftp') for mode in protocol_modes(protocol)))
  sys.exit(0)
 if len(sys.argv)<2:raise SystemExit('Usage: run-network-interruptions.py REPORT [smb ftp sftp]')
 r=Path(sys.argv[1]).resolve();share=r/'network/share'
@@ -15,7 +17,7 @@ if any(protocol not in ('smb','ftp','sftp') for protocol in protocols):
 guest_binary=os.environ.get('LISTI_NETWORK_TEST_BINARY','/boot/home/listi-024-final/build/native-audit-tests/network-interruptions')
 guest_known_hosts=os.environ.get('LISTI_NETWORK_KNOWN_HOSTS','/boot/home/listi-network-known-hosts')
 requested = os.environ.get('NET_CASES', '').split()
-available = {protocol + ':' + mode for protocol in protocols for mode in modes}
+available = {protocol + ':' + mode for protocol in protocols for mode in protocol_modes(protocol)}
 if len(set(protocols)) != len(protocols) or len(set(requested)) != len(requested):
  raise SystemExit('Duplicate protocol or interruption case')
 if set(requested) - available:
@@ -23,7 +25,7 @@ if set(requested) - available:
 selected = set(requested) or available
 results=[]
 for protocol in protocols:
- for mode in modes:
+ for mode in protocol_modes(protocol):
   if protocol + ':' + mode not in selected:continue
   urllib.request.urlopen('http://127.0.0.1:23990/reset/'+('none' if mode=='cancel-download' else mode)).read()
   cmd=shlex.join([guest_binary,protocol,mode,guest_known_hosts])
@@ -38,13 +40,15 @@ for protocol in protocols:
   actual=(share/'input').read_bytes() if (share/'input').exists() else None
   previous=[x.read_bytes() for x in share.glob('*.previous')]
   destination_safe=actual==wanted
-  if protocol in ('smb','ftp') and mode in ('backup-reply','publish-before'):
-   # SMB recovery has no hard deadline; FTP cannot restore without a
-   # clobber race. Both must retain and report the exact backup.
+  if protocol == 'smb' and mode in ('backup-reply','publish-before'):
+   # SMB recovery has no hard deadline; retain and report the exact backup.
    backups=list(share.glob('*.previous'))
    destination_safe=(actual is None and len(backups)==1 and previous==[wanted]
                      and backups[0].name in p.stdout)
   ok=p.returncode==0 and (mode in ('none','cancel-download') or state['triggered']) and destination_safe
+  if mode=='blocked-upload':
+   ok=(p.returncode==0 and not state['triggered'] and actual==b'old contents'
+       and set(files)=={'input','hello','download'} and 'Cannot publish files safely' in p.stdout)
   if mode=='corrupt-stage':
    extras=set(files)-{'input','hello','download'}
    ok=ok and len(extras)==1 and next(iter(extras)).endswith('.part') and 'Uploaded content differs' in p.stdout and '.part' in p.stdout
