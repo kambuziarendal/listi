@@ -319,20 +319,13 @@ prevent the test user from writing.
 
 ### Bulk rename and undo
 
-In the bulk rename preview, select a row, enter its exact new leaf name and
-click **Set name**. To swap two names, do this for both rows, then apply the
-checked preview. **Use rules** removes a row override. With the queue idle,
-**Files → Undo last bulk rename** checks the names, entry identities and
-contents again before moving anything. Undo is session-only, covers the latest
-successful batch, and does not overwrite an occupied original name. An
-unreadable, unusually deep or large batch can rename without undo; undo
-verification is limited to 512 MiB and 200,000 entries per batch.
+Beta check: edit individual names or rules and update the preview. Check that
+neither the original filenames nor their contents change. There is no Apply
+action. Previously queued apply and undo requests must report refusal without
+modifying an entry. The native cases are `bulk-rename`, `bulk-rename-window`
+and `operation-queue`.
 
-The native regression injects failures after staging, checks rollback and verifies
-that an entry blocking recovery is retained. If rollback cannot finish, the
-operation report lists verified locations (including hidden
-`.listi-rename-*` names) or says when an entry could not be located. Inspect
-these paths before retrying. An interrupted process may leave a hidden
+**Recovery from earlier builds.** An interrupted rename from an older build may have left a hidden
 `.listi-recovery-rename-*` review record in the affected folder. Open **Listi → Review interrupted
 operations…** to see the journal path and check its identity before reading
 it. It records
@@ -344,12 +337,6 @@ identity is absent, ambiguous, or on a remounted/reassigned device, do not
 guess. Keep the record and entries until the correct mapping is confirmed.
 Listi never replays the record or deletes unrelated entries on restart.
 A successful filesystem flush is not a guarantee against power loss.
-
-Haiku does not provide atomic no-replace or identity-conditional rename.
-Listi pins the parent directory and checks the source and target immediately
-before each step, but an unrelated writer changing either name between the
-checks and the kernel call can defeat the guard. Do not run a batch while another
-application is renaming entries in the same folder.
 
 ### Moving between volumes
 
