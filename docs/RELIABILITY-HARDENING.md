@@ -1,5 +1,7 @@
 # Listi reliability hardening
 
+This report covers the revision 10 baseline and its pinned successors. For current test commands and newer results, see [qualification gates](CI.md) and [verification](VERIFICATION.md).
+
 ## Baseline and scope
 
 The reviewed branch started from a clean checkout at `734fa6996bbcc757e67b79e4e8093004fae3294d`.

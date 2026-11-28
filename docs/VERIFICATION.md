@@ -4,6 +4,17 @@ Listi is alpha software that works directly on files. Tests provide evidence for
 specific cases, not proof that every filesystem, server or archive variant is
 safe. Use disposable fixtures and independent backups.
 
+## Revision 49: source and test package
+
+[Revision 49](https://github.com/kambuziarendal/listi/commit/ada74ccb370fadbfc55fda6c62e0dcb18f561af7) was tested as a Haiku x86_64 package; it is not the [public revision 37 download](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37).
+
+- **Local Haiku VM:** All 96 required programs passed across multiple runs of the unchanged candidate. The tab-move check failed on the first run; a later Inspector screenshot check failed while the screen blanker was active. Both passed on rerun. The installed app passed 61 self-tests and the installed multiwindow test.
+- **Optional network fixture:** The FTP metadata test timed out on a passive data connection. It passed on a fresh fixture with a wider forwarded passive-port range and a higher SSH descriptor limit.
+- **Linux:** 258 transfer checks passed both normally and under ASan/UBSan; the seeded parser test passed 25,000 inputs.
+- **Hosted CI:** Both required checks passed on [PR #14](https://github.com/kambuziarendal/listi/pull/14). The Haiku job initially failed when copying terminal history after narrowing the window; it passed on retry. The retry does not establish why the first check failed.
+
+None of these checks tested a physical USB disconnect. See the [hardware findings](#physical-usb-disconnect-during-copy).
+
 ## What the evidence covers
 
 Listi has been used and tested repeatedly on a physical ThinkPad X1 Carbon
@@ -218,7 +229,7 @@ path. Use the full path to the test binary in `build/native-audit-tests`.
 
 Network integration tests require disposable local services and explicit fixture
 setup. These are not part of the default `make audit` set. Diagnostic probes under
-[`tests/probes`](../tests/probes/) have historical reproduction exit meanings and
+[`tests/probes`](https://github.com/kambuziarendal/listi/tree/haiku-native/tests/probes) have historical reproduction exit meanings and
 must not be mistaken for normal passing regressions.
 
 ### Inspector, Quick view and native source editing

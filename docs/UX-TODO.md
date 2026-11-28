@@ -36,7 +36,9 @@ On the target hardware, repeat the attributed FAT copy and the Inspector sequenc
 
 References: [Haiku Tracker](https://www.haiku-os.org/docs/userguide/en/tracker.html), [Haiku shortcuts](https://www.haiku-os.org/docs/userguide/en/keyboard-shortcuts.html), [usability heuristics](https://www.nngroup.com/articles/ten-usability-heuristics/), [GNOME feedback guidance](https://developer.gnome.org/hig/patterns/feedback/notifications.html).
 
-## Open feedback from 0.38.0-30 testing
+## Feedback recorded against 0.38.0-30
+
+The checkboxes below record the status at that revision, not the current backlog. Later [VM and hardware evidence](VERIFICATION.md#physical-usb-disconnect-during-copy) distinguishes clean unmount handling from the unresolved interrupted FAT write.
 
 - [x] Remove the “Inspector” heading inside both the docked panel and the detached window. Keep the detached window title.
 - [x] Keep “Select a file to inspect” when nothing is selected, aligned near the bottom edge with a small inset.

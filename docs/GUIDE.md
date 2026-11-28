@@ -1,6 +1,16 @@
 # Workflow guide
 
-This guide describes the [0.38.0-37 alpha for Haiku x86_64](../README.md#install). New to Listi? Start with the [feature tour](FEATURES.md). Try file operations on disposable copies and keep independent backups.
+This guide describes the current source tree (0.38.0-49). If you installed the public 0.38.0-37 alpha, use the [guide for that package](https://github.com/kambuziarendal/listi/blob/v0.38.0-37/docs/GUIDE.md). In either version, do not unplug a FAT drive during a write: [physical USB incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
+
+**Start with a task**
+
+- [Open two folders or save a working set](#window-names-and-layouts) · [Move a tab to another window](#folder-tabs)
+- [Copy or move a selection and check the result](#panels-and-jobs) · [Compare two folders](#folder-comparison)
+- [Find files across folders](#filtering-and-search) · [Collect originals on the Shelf](#navigation-selection-and-native-tools)
+- [Preview or edit a file](#inspect-and-edit-a-file) · [Work inside an archive](#archives) · [Connect to a server](#network-locations)
+- [Save and restore a folder version](#manual-folder-history) · [Set up automatic history](#automatic-folder-history-optional)
+
+For a shorter introduction with screenshots, see the [feature tour](FEATURES.md).
 
 ## Window names and layouts
 
@@ -35,13 +45,31 @@ introduction…**. Existing preferences are not reset on upgrade.
 
 Opening **Einn**, switching to it, or detaching a tab to it gives you a compact single-panel window. Resize it normally. Switching back in the same window restores the previous multi-panel frame. To save versions while Listi is closed, see [automatic folder history](#automatic-folder-history-optional). The helper remains off until you enable it in its settings.
 
-## Mount or unmount a volume (private alpha revision 40)
+### Folder tabs
+
+Each file pane has its own folder tabs, separate from the Files, Search and Preview tools in Smiðja. **Window > Folder tabs** opens a new tab in the selected folder (otherwise here), duplicates a tab with its current state, renames or moves it, closes it, or reopens the last tab closed in that pane. A single tab stays hidden unless **Always show folder tabs** is selected or the last closed tab can be reopened from the strip. The last file tab cannot be closed on its own; close the window instead.
+
+Click a tab name to switch to it, or click its **×** to close that tab without switching first. The **…** menu shows tabs that do not fit and lets you reopen the last closed tab.
+
+While browsing files, use **Command+Option+T** for a new tab, **Command+Option+[** and **Command+Option+]** to cycle, and **Command+Option+W** to close a tab. Command+T and Command+Shift+T still open the terminal. The tab strip is for navigation, not a file-drop target: drop onto the file view of a real folder. Switching tabs does not redirect an already queued copy.
+
+**Window → Detach tab to Einn window** opens a compact single-pane window and moves the active tab, including its navigation history, filter, view and selection. If you detach the only tab, the original pane opens your home folder. The new window keeps its own queue and uses session-local layout preferences; its layout does not change the initial browser’s saved workspace. Right-click a folder tab to detach that specific tab or move it to the opposite file panel. **Window → Move tab to window** moves the active tab into the active file panel of the window you choose. The source window stays open, including any jobs running there. The CLI label identifies its owning tab; when you move that tab its CLI follows it without restarting the shell. A running file operation and the other pane’s CLI stay in the original window. You can switch the detached window from Einn to any other workspace. Closing the original window does not close a detached file window. Tabs belong to the current session unless you explicitly save their window in a working set.
+
+### Independent file windows
+
+Choose **Files → New window** (Command+Shift+N) to browse the active folder in another native window. The new browser uses the saved workspace layout and starts its own history, selection, filter and operation queue; Command+N still creates a folder. Choose **Open in new window** from Files or a folder’s context menu to start in the selected folder. The windows can show the same location, and Haiku’s usual Stack & Tile controls work on them.
+
+From Terminal, use `/boot/system/apps/Listi --new-window [directory]`. Without a directory it opens the default location. In Preferences, the separate-window launch option controls whether launching Listi again from Tracker or Deskbar opens a browser; selecting an existing window only activates it.
+
+**Close window** (Command+W) closes that browser; **Quit Listi** (Command+Q) requests application-wide shutdown. Close a browser’s CLI sessions and finish or cancel its file operations first. Closing the last browser normally quits Listi. Additional browsers keep layout changes for the session; global preferences, Places, and saved searches are shared.
+
+## Mount or unmount a volume
 
 Open **Disks**. Right-click an unmounted volume and choose **Mount** to make it available, or right-click a mounted volume and choose **Unmount**. Double-clicking a mounted volume still opens it. Listi does not offer to format unrecognized partitions.
 
 Finish transfers before unmounting. If Haiku reports that the volume is busy, close files using it and retry. Unmount every mounted volume on a removable drive before unplugging it. This feature does not fix the known Haiku FAT crash on unexpected removal.
 
-## Small features at a glance
+## Panel controls
 
 Available actions depend on whether the location is local, in an archive or on
 a network server. Unsupported actions are disabled.
@@ -67,7 +95,7 @@ a network server. Unsupported actions are disabled.
 *Choose the target first: Selected files applies to the image; This folder acts on the containing folder.*
 
 **Sorting and type selection are different:** sorting supports **Name, Size and
-Modified**, each ascending or descending. in the ordinary local Details view. Recursive Flat View also offers **File type** sorting.
+Modified**, each ascending or descending in the ordinary local Details view. Recursive Flat View also offers **File type** sorting.
 
 ### Navigation, views and selection
 
@@ -98,7 +126,7 @@ Modified**, each ascending or descending. in the ordinary local Details view. Re
 
 *Review the visible match count before selecting the files.*
 
-### Search and comparison conveniences
+### Search and comparison controls
 
 - **Save / Forget search:** keep named criteria rather than frozen result rows.
 - **Show original in panel:** navigate from a search hit back to its location.
@@ -204,7 +232,7 @@ discards both. **Reset layout**, followed by **Save**, restores the standard lay
 without deleting named profiles, folder-specific views, colours or application
 choices.
 
-### Archive conveniences
+### Archive controls
 
 - Favourite formats appear directly; others are grouped under **More formats**.
   Under **Change format…**, use **Format preferences…** to set a favourite, a default or **Ask for a format every time**. Choose a compression level per
@@ -284,7 +312,7 @@ their selected paths and target even if you navigate or switch workspace.
 In a writable local folder, use ordinary **Paste** (Command+V in the file
 panel or **Paste here** in its context menu). File references keep their
 copy/cut behaviour. For copied text or an image the filename is already
-selected: type e.g. `Listi-forslag.md` and press Enter, or keep
+selected: type e.g. `Notes.md` and press Enter, or keep
 `Clipboard.txt` / `Clipboard.png`. Escape cancels. The prompt freezes the
 contents when opened and never replaces an existing file. Pasting in an
 editable text field still inserts text into that field.
@@ -477,6 +505,41 @@ save-back workflow described below.
 
 *Open once leaves Haiku’s type default alone; changing the default is a separate button.*
 
+**Copy as** in the file context menu copies human-readable text, one item per
+line, without shell quoting. Names retain their extensions. Relative paths
+start at the displayed folder (the root in Flat View); this option is disabled
+in search results. A newline in a filename remains a newline in the text.
+
+### Export a file list
+
+In a Files panel (including a search list), choose **Files → Export file list…**.
+Choose selected or all visible items and review the count and first three rows.
+Both choices use the filtered order and values captured when the window opened.
+Save to a new filename; existing files are not replaced. Import the CSV as UTF-8
+with comma separators and double-quote text delimiters. Times are UTC; unknown
+values and folder sizes are empty. To prevent formula evaluation, exported text
+starting with a tab or line break, or whose first non-whitespace character is
+`=`, `+`, `-` or `@`, receives a leading apostrophe. This changes only the CSV.
+
+### BFS columns and searchable attributes
+
+In Properties select an attribute and click **Show in Details**. The originating
+pane switches to Details and displays that attribute for each ordinary local
+file or directory. Choose up to four columns per pane for the session. This
+does not change remembered folder views or the other pane. **Clear attribute
+columns** in the pane's view selector removes them and restores the regular
+view. Missing and empty values have distinct labels. In ascending order,
+unavailable values sort before numbers, which sort before text. Numbers sort
+by value; numeric-looking strings remain text. Long values are previews, not
+editors.
+
+**Make searchable…** names the volume before creating an index there. This is a
+volume-wide action, not a change to the current folder. Listi supports the BFS
+index types string, signed 32/64-bit integer, float and double. It checks an
+existing index instead of replacing it, and checks whether a native query
+returns the selected entry. Creating an index does not rewrite or backfill old
+attributes. Use Find files' volume query mode to search an indexed attribute.
+
 ## Filtering and search
 
 A panel's name filter is a local view filter, not recursive search or shell
@@ -518,6 +581,21 @@ Search is currently limited to one persistent local volume, 5,000 displayed
 hits and 250,000 examined entries, with explicit incomplete/error outcomes.
 Content, archive-internal, remote and multi-volume search are not supported.
 Date filters apply to current files, not historical snapshots.
+
+### Use a local search as a file list
+
+In **Listi > Find files…**, choose the search folder and criteria, or load a
+saved search, then choose **Open as file list**. The query replaces the file
+list in the originating pane; **Back** returns to the previous location.
+Each row refers to its original file and shows its original folder in Details.
+Use normal multiple selection, Copy, preview or Add to Shelf. For a live BFS
+predicate, additions and removals update the list without transferring a
+selection to a replacement file. An unavailable scope is shown as an error;
+Reload retries the same criteria.
+
+A search is not a physical folder. To paste or drop files, navigate to an
+actual destination folder. Opening a saved search reruns the criteria; no
+files are copied into the saved search.
 
 ## Folder comparison
 
@@ -697,83 +775,7 @@ while it waits for the agent. If the agent times out after 20 seconds, Listi
 can still try a password you supplied if the server accepts that method.
 Choosing Cancel stops the attempt without trying the password.
 
-## Settings and older versions
-
-The 0.31.1 naming update retains existing workspace values and settings aliases.
-Saved search criteria written since 0.30 use a newer store format: 0.29 and older
-cannot read it. Those versions preserve the file and disable saved-search changes;
-upgrading restores access. Do not replace the store with a stale backup merely
-to make an older version read it.
-
-### BFS columns and searchable attributes
-
-In Properties select an attribute and click **Show in Details**. The originating
-pane switches to Details and displays that attribute for each ordinary local
-file or directory. Choose up to four columns per pane for the session. This
-does not change remembered folder views or the other pane. **Clear attribute
-columns** in the pane's view selector removes them and restores the regular
-view. Missing and empty values have distinct labels. In ascending order,
-unavailable values sort before numbers, which sort before text. Numbers sort
-by value; numeric-looking strings remain text. Long values are previews, not
-editors.
-
-**Make searchable…** names the volume before creating an index there. This is a
-volume-wide action, not a change to the current folder. Listi supports the BFS
-index types string, signed 32/64-bit integer, float and double. It checks an
-existing index instead of replacing it, and checks whether a native query
-returns the selected entry. Creating an index does not rewrite or backfill old
-attributes. Use Find files' volume query mode to search an indexed attribute.
-
-### Use a local search as a file list
-
-In **Listi > Find files…**, choose the search folder and criteria, or load a
-saved search, then choose **Open as file list**. The query replaces the file
-list in the originating pane; **Back** returns to the previous location.
-Each row refers to its original file and shows its original folder in Details.
-Use normal multiple selection, Copy, preview or Add to Shelf. For a live BFS
-predicate, additions and removals update the list without transferring a
-selection to a replacement file. An unavailable scope is shown as an error;
-Reload retries the same criteria.
-
-A search is not a physical folder. To paste or drop files, navigate to an
-actual destination folder. Opening a saved search reruns the criteria; no
-files are copied into the saved search.
-
-### Folder tabs
-
-Each file pane has its own folder tabs, separate from the Files, Search and Preview tools in Smiðja. **Window > Folder tabs** opens a new tab in the selected folder (otherwise here), duplicates a tab with its current state, renames or moves it, closes it, or reopens the last tab closed in that pane. A single tab stays hidden unless **Always show folder tabs** is selected or the last closed tab can be reopened from the strip. The last file tab cannot be closed on its own; close the window instead.
-
-Click a tab name to switch to it, or click its **×** to close that tab without switching first. The **…** menu shows tabs that do not fit and lets you reopen the last closed tab.
-
-While browsing files, use **Command+Option+T** for a new tab, **Command+Option+[** and **Command+Option+]** to cycle, and **Command+Option+W** to close a tab. Command+T and Command+Shift+T still open the terminal. The tab strip is for navigation, not a file-drop target: drop onto the file view of a real folder. Switching tabs does not redirect an already queued copy.
-
-**Window → Detach tab to Einn window** opens a compact single-pane window and moves the active tab, including its navigation history, filter, view and selection. If you detach the only tab, the original pane opens your home folder. The new window keeps its own queue and uses session-local layout preferences; its layout does not change the initial browser’s saved workspace. Right-click a folder tab to detach that specific tab or move it to the opposite file panel. **Window → Move tab to window** moves the active tab into the active file panel of the window you choose. The source window stays open, including any jobs running there. The CLI label identifies its owning tab; when you move that tab its CLI follows it without restarting the shell. A running file operation and the other pane’s CLI stay in the original window. You can switch the detached window from Einn to any other workspace. Closing the original window does not close a detached file window. Folder tabs last for the session and are not saved worksets.
-
-### Independent file windows
-
-Choose **Files → New window** (Command+Shift+N) to browse the active folder in another native window. The new browser uses the saved workspace layout and starts its own history, selection, filter and operation queue; Command+N still creates a folder. Choose **Open in new window** from Files or a folder’s context menu to start in the selected folder. The windows can show the same location, and Haiku’s usual Stack & Tile controls work on them.
-
-From Terminal, use `/boot/system/apps/Listi --new-window [directory]`. Without a directory it opens the default location. In Preferences, the separate-window launch option controls whether launching Listi again from Tracker or Deskbar opens a browser; selecting an existing window only activates it.
-
-**Close window** (Command+W) closes that browser; **Quit Listi** (Command+Q) requests application-wide shutdown. Close a browser’s CLI sessions and finish or cancel its file operations first. Closing the last browser normally quits Listi. Additional browsers keep layout changes for the session; global preferences, Places, and saved searches are shared.
-
-**Copy as** in the file context menu copies human-readable text, one item per
-line, without shell quoting. Names retain their extensions. Relative paths
-start at the displayed folder (the root in Flat View); this option is disabled
-in search results. A newline in a filename remains a newline in the text.
-
-### Export a file list
-
-In a Files panel (including a search list), choose **Files → Export file list…**.
-Choose selected or all visible items and review the count and first three rows.
-Both choices use the filtered order and values captured when the window opened.
-Save to a new filename; existing files are not replaced. Import the CSV as UTF-8
-with comma separators and double-quote text delimiters. Times are UTC; unknown
-values and folder sizes are empty. To prevent formula evaluation, exported text
-starting with a tab or line break, or whose first non-whitespace character is
-`=`, `+`, `-` or `@`, receives a leading apostrophe. This changes only the CSV.
-
-### Manual folder history
+## Manual folder history
 
 Open a local BFS folder, then choose **Files → Folder history…**. The window
 keeps that source even if you navigate elsewhere. A configured folder opens
@@ -790,8 +792,7 @@ for one step at a time. Scrolling over the timeline also steps between versions.
 folder. Added and removed paths and changes to file bytes, link targets or
 saved metadata (attributes, mode and modification time) are relative to the preceding version. The listing is read-only and is
 limited to 2,048 entries per version. Changes are not annotated when truncated.
-**Refresh** reloads saved versions. Starting with private alpha revision 42, new
-versions follow save order even if the clock moves backward. Each still shows
+**Refresh** reloads saved versions. Versions created since 0.38.0-42 follow save order even if the clock moves backward. Each still shows
 its recorded date. Existing versions keep their previous order.
 
 Select a regular file and click **Restore file…**, or **Restore folder…** for
@@ -829,7 +830,7 @@ Use a destination parent that other processes do not edit. When a
 connected history folder is gone or replaced, close the history window and
 reopen it to explicitly connect again.
 
-### Automatic folder history (optional)
+## Automatic folder history (optional)
 
 1. In Listi, choose **Files → Automatic history settings…**. It starts off
    and nothing is monitored until you enable it. **How it works** opens the built-in walkthrough.
@@ -867,3 +868,11 @@ If a limit is reached, review the result in Deskbar. To continue with new
 points without touching old ones, disable and choose a new empty history
 folder. There is no automatic deletion, rotation or catching up for time the
 computer was off. Folder history is not an independent backup.
+
+## Settings and older versions
+
+The 0.31.1 naming update retains existing workspace values and settings aliases.
+Saved search criteria written since 0.30 use a newer store format: 0.29 and older
+cannot read it. Those versions preserve the file and disable saved-search changes;
+upgrading restores access. Do not replace the store with a stale backup merely
+to make an older version read it.

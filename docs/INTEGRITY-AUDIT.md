@@ -1,6 +1,6 @@
 # Integrity audit follow-up
 
-Audit input: haiku-native at 255a06f. Working baseline: 14d782f, private Listi 0.38.0-5. No release or remote administration is implied. Existing passing tests qualify only the cases exercised. Keep normal workflows; call out any proposed behavior change separately.
+This record lists the questions raised against `255a06f` and the test baseline at `14d782f` (revision 5). The table describes that review, not the behaviour of the current branch. See the [hardening results](RELIABILITY-HARDENING.md) and [later verification](VERIFICATION.md) for outcomes.
 
 | Item | Initial evidence / question | Acceptance evidence needed |
 | --- | --- | --- |

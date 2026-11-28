@@ -7,7 +7,7 @@ hardware passed. Keep the outcome for each separate lane.
 ## Portable (Linux)
 
 In a clean checkout with Git, Bash, Python 3, Make and a C++17 compiler with
-ASan/UBSan, run `bash ci/portable.sh BASE`, replacing BASE with the commit on
+ASan/UBSan and SQLite development headers and library, run `bash ci/portable.sh BASE`, replacing BASE with the commit on
 which the change is based. This checks changed-line whitespace, Python syntax,
 the native test inventory, deliberate runner failures, the F12 history tests, the POSIX transfer
 fault suite and seeded parser/digest tests. On GitHub a PR tests the merge SHA
@@ -140,7 +140,7 @@ LISTI_METADATA_KNOWN_HOSTS=/path/to/fixture-known-hosts \
 
 Restart the fixture with a fresh directory for each test run: the FTP transfer
 test changes one fixture file while sending it. This optional case checks
-ordinary FTP transfers and SFTP file STAT, not a transactional snapshot
+ordinary FTP transfers, conflicting FTP listing types (including directory markers in either order), and SFTP file STAT, not a transactional snapshot
 guarantee or a full protocol qualification.
 
 For focused SFTP checks, use the same fixture with these environment variables:
@@ -159,36 +159,14 @@ For focused SFTP checks, use the same fixture with these environment variables:
 
 ## Enabling public CI without paid services
 
-1. Use a **public** GitHub repository with free standard Linux-hosted runners
-   and available Actions artifact allowance. Do not enable paid usage. The
-   jobs are deliberately disabled in private repos; a skipped job there must
-   not be required as proof of verification.
-2. Use the pinned public fixture by default. To override it with an already
-   provisioned public test image, configure all four Actions variables:
-   LISTI_CI_IMAGE_URL, LISTI_CI_IMAGE_SHA256, LISTI_CI_IDENTITY_URL and
-   LISTI_CI_IDENTITY_SHA256. Partial overrides, failed downloads and checksum
-   mismatches fail native CI. Never publish a development image or a key
-   authorized outside the disposable fixture.
-3. After review and authorization, land the workflow on the default branch.
-   Enable Actions and read-only token access. Run a manual dispatch and
-   a test PR; check the exact commit, artifact logs and stable names
-   **Portable** and **Haiku native**. Both checks must actually complete.
-4. If native fixtures are unavailable, qualify **Portable** alone after its
-   own first green PR check; run the native command above on the *reviewed PR
-   merge SHA* on a trusted disposable host before approving. Record the commit,
-   evidence path and command exit in the review. This is manual review evidence,
-   **not** a GitHub status; do not require **Haiku native** until the fixtures and
-   a real green native check exist. Use no self-hosted runner for untrusted code.
-5. Settings → Rules → Rulesets: create an active branch ruleset targeting
-   the default branch. Require PRs and status checks before merge, select
-   the verified check name(s) from *GitHub Actions*, require current branches (or test
-   the merge queue before enabling one), and limit bypasses. Require review
-   for workflow, qualification script and required-test list changes. Verify
-   an intentionally failing throwaway PR cannot merge, without merging it.
-   Neither repository administration nor hosted execution is performed by a
-   local test run. If infrastructure or permissions are missing, leave that
-   gate explicitly unqualified.
+The workflow uses standard GitHub-hosted runners on public repositories. On a
+fork, enable Actions and keep workflow token permissions read-only. The jobs
+are disabled in private repositories; a skipped job does not qualify a build.
+Use the pinned public test image or supply **all four** repository variables:
+`LISTI_CI_IMAGE_URL`, `LISTI_CI_IMAGE_SHA256`, `LISTI_CI_IDENTITY_URL` and
+`LISTI_CI_IDENTITY_SHA256`. Overrides must be public, disposable test fixtures.
+Partial overrides and checksum mismatches fail the native job.
 
 ### Enforced on haiku-native
 
-Audit item **C3: complete**. On 2026-11-25 the effective [repository ruleset](https://github.com/kambuziarendal/listi/rules/28035107) required an up-to-date pull request and both GitHub Actions checks, **Portable** and **Haiku native**, with zero required approvals and no bypass actors. Both appeared in the required-check list on [the alpha pull request](https://github.com/kambuziarendal/listi/pull/1). An unavailable required check blocks merging; a local run is not a substitute.
+The [repository ruleset](https://github.com/kambuziarendal/listi/rules/28035107) requires an up-to-date pull request and both GitHub Actions checks: **Portable** and **Haiku native**. [PR #14](https://github.com/kambuziarendal/listi/pull/14) is a completed example. If a check fails, inspect its log and keep the first failure when reporting a retry. A local run cannot substitute for a missing required check.
