@@ -95,7 +95,7 @@ bool failCommit = false, failRollback = false, failPartCleanup = false,
      failBackupCleanup = false, cancelAfterBackup = false, cancelled = false,
      mutateDestination = false, loseBackupReply = false, loseCommitReply = false;
 const std::string destination = "sftp://fixture/out/input";
-std::string unreadableSource, refuseRemoval;
+std::string unreadableSource, deniedMetadata, refuseRemoval;
 std::function<void(const std::string &)> afterPrefix;
 std::vector<std::pair<std::string, size_t>> prefixReads;
 enum class LocalPublish { Unexpected, Limited, FlushFailure, CancelAfterPublish };
@@ -180,6 +180,8 @@ bool StatNetwork(const Location &l, FileEntry &entry, const TransferControl &c,
   if ((hideStoredPart && suffix(l.URL(), ".part") && files.count(l.URL())) ||
       (uncertainRollback && commitFailed && c.cleanup && l.URL() == destination))
     throw std::runtime_error("FTP LIST cannot confirm absence");
+  if (l.URL() == deniedMetadata)
+    throw WitnessAccessDenied("Fixture metadata access denied");
   if (l.URL() == unreadableLookup)
     throw std::runtime_error("Fixture lookup unavailable");
   if (c.requireExactName && StoragePath(l.URL()) != l.URL())
@@ -406,6 +408,7 @@ int main() {
     changeIdentityOnRead.clear();
     tightenOnRead.clear();
     unreadableLookup.clear();
+    deniedMetadata.clear();
     unresolvedCanonical.clear();
     canonicalAlias.clear();
     omittedSftpName.clear();
@@ -1414,6 +1417,9 @@ int main() {
       std::ofstream(folder + "/" + leaf) << (upload ? "new" : "old");
       files[remote + "/" + leaf] = {upload ? "old" : "new"};
     }
+    deniedMetadata = remote + "/a-private";
+    files[deniedMetadata] = {"remote private"};
+    std::ofstream(folder + "/a-private") << "private";
     if (upload)
       unreadableSource = remote + "/first";
     else if (chmod((folder + "/first").c_str(), 0000))
@@ -1423,6 +1429,17 @@ int main() {
     Hooks decisions = hooks;
     unsigned prompts = 0;
     decisions.conflict = [&](const auto &) { return ++prompts == 1 ? Decision::Skip : Decision::Replace; };
+    // Without an independent witness, a denied lookup must not authorize writing.
+    const auto second = remote + "/second";
+    const auto first = remote + "/first";
+    const auto firstData = files.at(first).data, secondData = files.at(second).data;
+    files.at(first).data = files.at(second).data = readBytes(folder + "/second");
+    r = RunVirtual(batch, decisions);
+    check(!r.completed && !r.errors.empty() && prompts == 0 && mutationRequests == 0 &&
+              readBytes(folder + "/second") == (upload ? "new" : "old"),
+          "denied sibling metadata alone never permits a transfer");
+    files.at(first).data = firstData;
+    files.at(second).data = secondData;
     localPublish = LocalPublish::Limited;
     r = RunVirtual(batch, decisions);
     localPublish = LocalPublish::Unexpected;

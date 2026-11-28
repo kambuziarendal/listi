@@ -36,6 +36,7 @@ audit-io theme-text connection-defaults ssh-key-format folder-history
 """.split()
 
 WRAPS = {
+    "sevenzip-backend": ["dlopen"],
     "archive-editor": ["_ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi"],
     "archive-panel-version": ["_ZNK8BMessage10WasDroppedEv", "opendir", "_Z20PostMainWindowNoticePKc"],
     "archive-copy-inputs": ["openat", "write", "close"],
@@ -188,35 +189,37 @@ def run_tar_edit_ownership(binary):
         assert path.read_bytes() == original
 
 
+# Encode and inspect the fixed-width newc headers without libarchive.
+def cpio_member(name, inode, uid, gid, payload):
+    fields = (inode, 0o100640, uid, gid, 1, 1700000000, len(payload),
+              0, 0, 0, 0, len(name) + 1, 0)
+    header = b"070701" + b"".join(f"{value:08x}".encode() for value in fields)
+    header += name.encode() + b"\0"
+    return header + bytes(-len(header) % 4) + payload + bytes(-len(payload) % 4)
+
+def cpio_headers(data):
+    result = {}
+    pos = 0
+    while True:
+        assert data[pos:pos + 6] == b"070701"
+        fields = [int(data[pos + i:pos + i + 8], 16) for i in range(6, 110, 8)]
+        size, name_size = fields[6], fields[11]
+        name = data[pos + 110:pos + 109 + name_size].decode()
+        if name == "TRAILER!!!":
+            return result
+        pos = (pos + 110 + name_size + 3) & ~3
+        assert name not in result
+        result[name] = fields[2], fields[3], data[pos:pos + size]
+        pos = (pos + size + 3) & ~3
+
+
+
 def run_cpio_edit_ownership(binary):
-    # Encode and inspect the fixed-width newc headers without libarchive.
-    def member(name, inode, uid, gid, payload):
-        fields = (inode, 0o100640, uid, gid, 1, 1700000000, len(payload),
-                  0, 0, 0, 0, len(name) + 1, 0)
-        header = b"070701" + b"".join(f"{value:08x}".encode() for value in fields)
-        header += name.encode() + b"\0"
-        return header + bytes(-len(header) % 4) + payload + bytes(-len(payload) % 4)
-
-    def headers(data):
-        result = {}
-        pos = 0
-        while True:
-            assert data[pos:pos + 6] == b"070701"
-            fields = [int(data[pos + i:pos + i + 8], 16) for i in range(6, 110, 8)]
-            size, name_size = fields[6], fields[11]
-            name = data[pos + 110:pos + 109 + name_size].decode()
-            if name == "TRAILER!!!":
-                return result
-            pos = (pos + 110 + name_size + 3) & ~3
-            assert name not in result
-            result[name] = fields[2], fields[3], data[pos:pos + size]
-            pos = (pos + size + 3) & ~3
-
     with tempfile.TemporaryDirectory(prefix="listi-cpio-owner-") as folder:
         path = Path(folder) / "owners.cpio"
-        source = (member("old-name", 1, 123, 456, b"rename me") +
-                  member("keep", 2, 345, 678, b"keep me") +
-                  member("TRAILER!!!", 0, 0, 0, b""))
+        source = (cpio_member("old-name", 1, 123, 456, b"rename me") +
+                  cpio_member("keep", 2, 345, 678, b"keep me") +
+                  cpio_member("TRAILER!!!", 0, 0, 0, b""))
         path.write_bytes(source)
         path.chmod(0o444)
         subprocess.run([binary, path, "read-only"], cwd=ROOT, check=True, timeout=90)
@@ -230,8 +233,66 @@ def run_cpio_edit_ownership(binary):
         subprocess.run([binary, path, "rename"], cwd=ROOT, check=True, timeout=90)
         after = path.stat()
         assert (after.st_uid, after.st_gid, after.st_mode) == (before.st_uid, before.st_gid, before.st_mode)
-        assert headers(path.read_bytes()) == {"new-name": (123, 456, b"rename me"),
+        assert cpio_headers(path.read_bytes()) == {"new-name": (123, 456, b"rename me"),
                                               "keep": (345, 678, b"keep me")}
+
+
+def run_cpio_move_ownership(binary):
+    from zipfile import ZipFile
+
+    trailer = cpio_member("TRAILER!!!", 0, 0, 0, b"")
+    keep = cpio_member("keep", 2, 789, 321, b"untouched")
+    source = cpio_member("memo", 1, 123, 456, b"move me") + keep + trailer
+    for kind in ("cpio", "tar", "zip", "local"):
+        with tempfile.TemporaryDirectory(prefix="listi-cpio-move-") as folder:
+            src, dst = Path(folder) / "source.cpio", Path(folder) / ("target." + kind)
+            src.write_bytes(source)
+            if kind == "local":
+                dst.mkdir()
+            elif kind == "cpio":
+                dst.write_bytes(keep + trailer)
+            elif kind == "tar":
+                with tarfile.open(dst, "w") as archive:
+                    archive.addfile(tarfile.TarInfo("seed"))
+            else:
+                with ZipFile(dst, "w") as archive:
+                    archive.writestr("seed", b"seed")
+                original_zip = dst.read_bytes()
+            mode = {"local": "time-mismatch", "zip": "unsupported"}.get(kind)
+            command = [binary, src, dst]
+            if mode:
+                command.append(mode)
+            subprocess.run(command, cwd=ROOT, check=True, timeout=90)
+            if mode:
+                assert src.read_bytes() == source
+                if kind == "zip":
+                    assert dst.read_bytes() == original_zip
+            else:
+                assert cpio_headers(src.read_bytes()) == {"keep": (789, 321, b"untouched")}
+                if kind == "cpio":
+                    assert cpio_headers(dst.read_bytes()) == {"memo": (123, 456, b"move me"),
+                                                              "keep": (789, 321, b"untouched")}
+                else:
+                    with tarfile.open(dst) as archive:
+                        memo = archive.getmember("memo")
+                        assert (memo.uid, memo.gid) == (123, 456)
+                        assert archive.extractfile(memo).read() == b"move me"
+
+
+    with tempfile.TemporaryDirectory(prefix="listi-local-cpio-") as folder:
+        src, dst = Path(folder) / "local-item", Path(folder) / "target.cpio"
+        src.write_bytes(b"local")
+        if os.geteuid() == 0:
+            os.chown(src, 123, 456)
+        stamp = 1700000000125000000
+        os.utime(src, ns=(stamp, stamp))
+        info = src.stat()
+        assert info.st_mtime_ns % 1000000000 != 0
+        dst.write_bytes(keep + trailer)
+        subprocess.run([binary, src, dst], cwd=ROOT, check=True, timeout=90)
+        assert not src.exists()
+        assert cpio_headers(dst.read_bytes()) == {"local-item": (info.st_uid, info.st_gid, b"local"),
+                                                  "keep": (789, 321, b"untouched")}
 
 
 def run_tar_move_ownership(binary):
@@ -485,6 +546,7 @@ def run():
             run_cpio_edit_ownership(binary)
         elif name == "tar-move-ownership":
             run_tar_move_ownership(binary)
+            run_cpio_move_ownership(binary)
         else:
             subprocess.run([binary], cwd=ROOT, check=True, timeout=90)
         print("PASS", name, flush=True)

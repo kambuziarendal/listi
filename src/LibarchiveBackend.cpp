@@ -357,10 +357,15 @@ std::vector<FileEntry> LibarchiveList(const Location &location,
       if (type != AE_IFREG && !item.link)
         throw std::runtime_error("Archive contains a special device entry");
     }
-    if (!implied) {
-      if (LIBCALL(reader.lib, archive_entry_mtime_is_set)(entry))
-        item.SetModification(LIBCALL(reader.lib, archive_entry_mtime)(entry),
-                             LIBCALL(reader.lib, archive_entry_mtime_nsec)(entry));
+    if (!implied && LIBCALL(reader.lib, archive_entry_mtime_is_set)(entry)) {
+      const auto seconds = LIBCALL(reader.lib, archive_entry_mtime)(entry);
+      // Some libarchive 7z readers clamp pre-epoch dates to zero.
+      if (seconds == 0 && LIBCALL(reader.lib, archive_format)(reader.handle) == ARCHIVE_FORMAT_7ZIP) {
+        if (c.listingWarning)
+          *c.listingWarning = "Ambiguous 7z timestamps are not applied. Install p7zip to preserve these dates.";
+      } else {
+        item.SetModification(seconds, LIBCALL(reader.lib, archive_entry_mtime_nsec)(entry));
+      }
     }
   }
   return children.Finish();

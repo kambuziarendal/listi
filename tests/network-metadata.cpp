@@ -697,6 +697,19 @@ int main() {
                                : !copied.errors.empty() && !std::filesystem::exists(local + "/" + name),
              "FTP copy requires an explicit transferable type: " + name);
     }
+    for (const std::string example : {"cdir", "pdir", "cdir-first", "cdir-last", "pdir-first", "pdir-last"}) {
+      const auto folder = ChildLocation(ftp, example);
+      const bool conflicting = example.find('-') != std::string::npos;
+      typeWarning.clear();
+      Expect(ListFiles(folder, browsing).empty() && (!typeWarning.empty() == conflicting),
+             "FTP panel warns only for a conflicting pseudo-directory: " + example);
+      if (conflicting) {
+        const auto result = Copy(ChildLocation(folder, "pseudo-row"), local);
+        Expect(!result.completed && !result.errors.empty() &&
+                   !std::filesystem::exists(local + "/pseudo-row"),
+               "conflicting FTP types cannot authorize a copy: " + example);
+      }
+    }
     CheckFtpCompare(ftp, local);
     CheckUncertainOperations(ftp, local);
     CheckDownloadConflict(sftp, local);

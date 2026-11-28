@@ -63,6 +63,14 @@ def make_scaling_trees(root):
                 (folder / str(i)).write_text(str(i))
 
 
+# Isolate each pseudo-directory fact so unrelated warnings cannot mask a missing one.
+PSEUDO_TYPES = {
+    "cdir": "type=cdir;", "pdir": "type=pdir;",
+    "cdir-first": "type=cdir;type=file;", "cdir-last": "type=file;type=cdir;",
+    "pdir-first": "type=pdir;type=file;", "pdir-last": "type=file;type=pdir;",
+}
+
+
 class MetadataFS(AbstractedFS):
     def ftp2fs(self, path):
         resolved = Path(super().ftp2fs(path))
@@ -87,6 +95,9 @@ class MetadataFS(AbstractedFS):
                 attrs = re.sub(rb"type=[^;]*;", b"", attrs, flags=re.I)
                 if leaf == "unknown-type":
                     attrs += b"type=OS.fixture=opaque;"
+            if leaf == "pseudo-row" and Path(basedir).name in PSEUDO_TYPES:
+                attrs = re.sub(rb"type=[^;]*;", b"", attrs, flags=re.I)
+                attrs += PSEUDO_TYPES[Path(basedir).name].encode()
             if leaf == "reported-mode":
                 attrs = re.sub(rb"unix\.mode=[^;]*;", b"", attrs, flags=re.I) + b"unix.mode=0640;"
             replacement = FACTS.get(leaf)
@@ -346,6 +357,9 @@ def main():
     types.mkdir()
     for name in ("regular", "no-type", "unknown-type"):
         (types / name).write_bytes(b"fixture type")
+    for case in PSEUDO_TYPES:
+        (ftp_root / case).mkdir()
+        (ftp_root / case / "pseudo-row").write_bytes(b"not transferable")
     for name in FACTS:
         (ftp_root / name).write_bytes(b"fixture contents\n")
     for directory in ("mlsd", "list-only", "list-all"):

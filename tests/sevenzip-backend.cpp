@@ -4,12 +4,20 @@
 #include "ArchivePasswords.h"
 #include <Application.h>
 #include <cstdio>
+#include <cstring>
 #include <fcntl.h>
 #include <fstream>
 #include <sys/stat.h>
 #include <pthread.h>
 #include <unistd.h>
 using namespace Listi;
+static bool hideP7zip = false;
+extern "C" void *__real_dlopen(const char *, int);
+extern "C" void *__wrap_dlopen(const char *path, int flags) {
+  if (hideP7zip && path && strstr(path, "/p7zip/"))
+    return nullptr;
+  return __real_dlopen(path, flags);
+}
 namespace {
 int checks = 0;
 void check(bool ok, const char *name) {
@@ -38,19 +46,26 @@ void copy(const std::string &from, const std::string &to) {
   std::ofstream out(to, std::ios::binary);
   out << in.rdbuf();
 }
-void extractedTimes(const std::string &root, const std::string &archive) {
+void extractedTimes(const std::string &root, const std::string &archive, bool fallback) {
   const timespec expected[] = {{-1, 0}, {0, 0}, {1700000000, 125000000}};
   const char *names[] = {"before", "epoch", "fraction"};
   auto extract = PrepareArchiveJob(true, {archive});
-  SetArchiveDestination(extract, root, "extracted-times");
+  SetArchiveDestination(extract, root, fallback ? "fallback-times" : "extracted-times");
   check(RunArchiveJob(extract, {}).completed == 1, "extract timestamped 7z");
   const auto url = OpenArchive(archive), reference = root + "/reference-time";
   std::ofstream(reference) << "reference";
   for (int i = 0; i < 3; ++i) {
     FileEntry entry;
-    check(StatFile(ChildLocation(url, names[i]), entry) && entry.modifiedKnown &&
+    check(StatFile(ChildLocation(url, names[i]), entry), "listed timestamped member");
+    if (fallback && !entry.modifiedKnown) {
+      struct stat actual;
+      check(i < 2 && !stat((extract.destination + "/" + names[i]).c_str(), &actual) &&
+                actual.st_mtim.tv_sec > 0, "ambiguous fallback time not applied");
+      continue;
+    }
+    check(entry.modifiedKnown &&
               entry.modified == expected[i].tv_sec &&
-              entry.ModifiedNanoseconds() == expected[i].tv_nsec, "exact p7zip member time");
+              entry.ModifiedNanoseconds() == expected[i].tv_nsec, "exact member time");
     // Measure this volume's precision independently of the archive adapter.
     timespec times[2] = {expected[i], expected[i]};
     struct stat stored, actual;
@@ -68,8 +83,12 @@ void *run(void *) {
     char temp[] = "/boot/home/listi-sevenzip-test-XXXXXX";
     auto root = mkdtemp(temp);
     check(root, "test root");
+    hideP7zip = true;
+    check(!SevenZipAvailable(), "test without optional engine");
+    extractedTimes(root, base + "times.7z", true);
+    hideP7zip = false;
     check(SevenZipAvailable(), "optional native engine available");
-    extractedTimes(root, base + "times.7z");
+    extractedTimes(root, base + "times.7z", false);
     for (const char *name : {"data.7z", "headers.7z"}) {
       password("Listi-test-only");
       std::string file = base + name;

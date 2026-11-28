@@ -148,13 +148,13 @@ private:
                       [&](const char *data, size_t n) { localHash.Update(data, n); }, control);
       ReadSftpPrefix(ParseLocation(remotePath), remote, bytes,
                      [&](const char *data, size_t n) { remoteHash.Update(data, n); }, control);
+      FileEntry current;
+      if (!StatFile(remotePath, current, control) || !remote.SameRevision(current))
+        throw std::runtime_error("File changed during transfer preflight: " + remotePath);
     } catch (const WitnessAccessDenied &) {
       control.Check();
       return false; // No evidence either way. Try other stable evidence.
     }
-    FileEntry current;
-    if (!StatFile(remotePath, current, control) || !remote.SameRevision(current))
-      throw std::runtime_error("File changed during transfer preflight: " + remotePath);
     RequireWitness(local);
     return localHash.Finish() != remoteHash.Finish();
   }
@@ -198,6 +198,9 @@ private:
           distinctFolders.emplace(key, std::move(local));
           return true;
         }
+      } catch (const WitnessAccessDenied &) {
+        control.Check();
+        continue; // An inaccessible neighbor is not evidence of absence or difference.
       } catch (const UnsupportedSftpEntry &) {
         continue; // Do not rely on entries whose remote type is unspecified.
       }

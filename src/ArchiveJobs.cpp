@@ -296,15 +296,18 @@ void ChangeMemberMetadataPaths(TarMemberMap &metadata, const std::string &from,
   while (it != metadata.end() && it->first.compare(0, prefix.size(), prefix) == 0)
     change(it++);
 }
-// A TAR move crosses a private filesystem snapshot, whose ownership is not
+bool StoresMemberOwnership(const std::string &format) {
+  return format == "cpio" || IsTarFormat(format);
+}
+// An archive move crosses a private filesystem snapshot, whose ownership is not
 // the source metadata. Map each selected header into the final member namespace.
-TarMemberMap MovedTarMetadata(const Job &remove, const std::string &targetFolder, const Hooks &hooks) {
+TarMemberMap MovedMemberMetadata(const Job &remove, const std::string &targetFolder, const Hooks &hooks) {
   TarMemberMap moved;
-  if (!IsTarFormat(remove.archiveFormat))
+  if (!StoresMemberOwnership(remove.archiveFormat))
     return moved;
   TarMemberMap source;
   Require(DetectArchiveEditFormat(remove.destination, hooks, &source) == remove.archiveFormat,
-          "The source TAR format changed. Source entries were retained.");
+          "The source archive format changed. Source entries were retained.");
   ArchiveMetadataBudget budget;
   for (const auto &from : remove.archiveRemove) {
     const auto leaf = Leaf(from);
@@ -315,14 +318,14 @@ TarMemberMap MovedTarMetadata(const Job &remove, const std::string &targetFolder
                     to.size() + entry.key().size() - from.size() +
                     entry.mapped().user.size() + entry.mapped().group.size());
       entry.key().replace(0, from.size(), to);
-      Require(moved.insert(std::move(entry)).inserted, "Conflicting TAR move destinations.");
+      Require(moved.insert(std::move(entry)).inserted, "Conflicting archive move destinations.");
     };
     auto exact = source.find(from);
     const auto prefix = from + "/";
     auto child = source.lower_bound(prefix);
     Require(exact != source.end() ||
                 (child != source.end() && child->first.compare(0, prefix.size(), prefix) == 0),
-            "No TAR ownership information for " + from + ". Source entries were retained.");
+            "No archive ownership information for " + from + ". Source entries were retained.");
     if (exact != source.end())
       transfer(exact);
     while (child != source.end() && child->first.compare(0, prefix.size(), prefix) == 0)
@@ -331,10 +334,10 @@ TarMemberMap MovedTarMetadata(const Job &remove, const std::string &targetFolder
   return moved;
 }
 
-// A local extraction deliberately does not apply privileged permissions. A non-TAR
-// writer has no verified ownership contract. Reject unrepresentable selections
+// A local extraction deliberately does not apply privileged permissions. Writers
+// other than TAR and CPIO have no verified ownership contract. Reject unrepresentable selections
 // before publishing anything, and check the actual destination before cleanup.
-void RequirePortableTarMove(const TarMemberMap &members, bool toLocal) {
+void RequirePortableMemberMove(const TarMemberMap &members, bool toLocal) {
   for (const auto &[name, member] : members) {
     Require(!member.accessed && !member.changed && !member.created,
             "Cannot preserve additional TAR timestamps for " + name + ". Use Copy; source retained.");
@@ -783,11 +786,11 @@ Result RunArchiveLocalMove(const Job &job, const Hooks &hooks) {
       VerifyArchiveSets(job);
       return true;
     };
-    TarMemberMap fromTar;
+    TarMemberMap sourceMetadata;
     if (target.Local()) {
       const auto removal = PrepareArchiveEditJob(source.archive, {}, job.sources);
-      fromTar = MovedTarMetadata(removal, "", internal);
-      RequirePortableTarMove(fromTar, true);
+      sourceMetadata = MovedMemberMetadata(removal, "", internal);
+      RequirePortableMemberMove(sourceMetadata, true);
     }
     std::unique_ptr<LocalMoveTree> localSource;
     if (source.Local())
@@ -821,11 +824,20 @@ Result RunArchiveLocalMove(const Job &job, const Hooks &hooks) {
       auto add =
           PrepareArchiveEditJob(target.archive, additions, {}, target.path);
       movedMetadata = localSource->TarMetadata(add.archivePath);
-      const bool tarTarget = IsTarFormat(add.archiveFormat);
-      if (!tarTarget)
-        RequirePortableTarMove(movedMetadata, false);
-      auto written = tarTarget ? RunArchiveEdit(add, internal, {}, movedMetadata)
-                               : RunArchiveEdit(add, internal);
+      const bool storesOwnership = StoresMemberOwnership(add.archiveFormat);
+      bool reducedTime = false;
+      if (add.archiveFormat == "cpio") {
+        // newc stores whole seconds. As for other local-to-archive moves,
+        // report precision loss, but require exact owner, group and mode.
+        for (auto &entry : movedMetadata) {
+          reducedTime |= entry.second.nanoseconds != 0;
+          entry.second.nanoseconds = 0;
+        }
+      }
+      if (!storesOwnership)
+        RequirePortableMemberMove(movedMetadata, false);
+      auto written = storesOwnership ? RunArchiveEdit(add, internal, {}, movedMetadata)
+                                     : RunArchiveEdit(add, internal);
       stage.CheckInterrupted(written);
       if (written.cancelled)
         throw Cancelled();
@@ -833,6 +845,11 @@ Result RunArchiveLocalMove(const Job &job, const Hooks &hooks) {
               written.errors.empty() ? "Destination archive update failed."
                                      : written.errors.front());
       copied = true;
+      if (reducedTime) {
+        result.copyLimitations = true;
+        result.outcomes.push_back({{}, job.destination, "archive timestamp precision",
+                                   "CPIO keeps modification times to whole seconds."});
+      }
       published = PublishedArchiveGuard(add, written.publishedArchiveVersion);
     } else {
       // Local directory merges may publish several files. A skipped or failed
@@ -876,8 +893,8 @@ Result RunArchiveLocalMove(const Job &job, const Hooks &hooks) {
     verify.proceed = localDestination ? hooks.proceed : destinationGuard;
     destinationGuard();
     if (!target.Archive())
-      VerifyPortableMove(fromTar, job.destination, verify);
-    else if (IsTarFormat(published.archiveFormat))
+      VerifyPortableMove(sourceMetadata, job.destination, verify);
+    else if (StoresMemberOwnership(published.archiveFormat))
       VerifyMemberMetadata(target.archive, published.archiveFormat, movedMetadata, internal);
     else
       VerifyPortableMove(movedMetadata, job.destination, verify, published.archiveFormat, &result);
@@ -997,12 +1014,12 @@ Result RunArchiveMove(const Job &job, const Hooks &hooks) {
         additions.push_back(Join(snapshot, LocationLeaf(path)));
       auto add =
           PrepareArchiveEditJob(target.archive, additions, {}, target.path);
-      const auto movedMetadata = MovedTarMetadata(sourceGuard, add.archivePath, internal);
-      const bool tarTarget = IsTarFormat(add.archiveFormat);
-      if (!tarTarget)
-        RequirePortableTarMove(movedMetadata, false);
-      auto written = tarTarget ? RunArchiveEdit(add, internal, {}, movedMetadata)
-                               : RunArchiveEdit(add, internal);
+      const auto movedMetadata = MovedMemberMetadata(sourceGuard, add.archivePath, internal);
+      const bool storesOwnership = StoresMemberOwnership(add.archiveFormat);
+      if (!storesOwnership)
+        RequirePortableMemberMove(movedMetadata, false);
+      auto written = storesOwnership ? RunArchiveEdit(add, internal, {}, movedMetadata)
+                                     : RunArchiveEdit(add, internal);
       stage.CheckInterrupted(written);
       if (written.cancelled)
         throw Cancelled();
@@ -1025,7 +1042,7 @@ Result RunArchiveMove(const Job &job, const Hooks &hooks) {
       };
       TransferControl verify;
       verify.proceed = internal.proceed;
-      if (tarTarget)
+      if (storesOwnership)
         VerifyMemberMetadata(target.archive, add.archiveFormat, movedMetadata, internal);
       else
         VerifyPortableMove(movedMetadata, job.destination, verify);

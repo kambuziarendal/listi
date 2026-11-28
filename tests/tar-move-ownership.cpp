@@ -35,12 +35,20 @@ int main(int argc, char **argv) {
   const bool directoryConflict = argc == 4 && !strcmp(argv[3], "directory-conflict");
   const bool extraTime = argc == 4 && !strcmp(argv[3], "extra-time");
   const bool timeMismatch = argc == 4 && !strcmp(argv[3], "time-mismatch");
-  const auto target = S_ISDIR(destination.st_mode)
-                          ? std::string(argv[2]) : ChildLocation(OpenArchive(argv[2]), "recv");
+  const bool cpio = Leaf(input) == "source.cpio";
+  std::string target = argv[2];
+  if (!S_ISDIR(destination.st_mode)) {
+    target = OpenArchive(target);
+    if (!cpio && Leaf(argv[2]) != "target.cpio")
+      target = ChildLocation(target, "recv");
+  }
   std::vector<std::string> sources{input};
   if (!local) {
     const auto source = OpenArchive(input);
-    sources = {ChildLocation(ChildLocation(source, "box"), "tree"), ChildLocation(source, "loose")};
+    if (cpio)
+      sources = {ChildLocation(source, "memo")};
+    else
+      sources = {ChildLocation(ChildLocation(source, "box"), "tree"), ChildLocation(source, "loose")};
   }
   if (argc == 4 && !expectRefusal && !directoryConflict && !timeMismatch && !extraTime)
     changedArchive = argv[3];
@@ -59,6 +67,8 @@ int main(int argc, char **argv) {
     rejectedReplacement |= error.find("Destination archive changed after publication") != std::string::npos;
   }
   if (expectRefusal || directoryConflict || timeMismatch || extraTime) return 1;
+  if (local && Leaf(argv[2]) == "target.cpio" && !result.copyLimitations)
+    return 1;
   if (changedArchive)
     return substituted && rejectedReplacement && result.completed == 0 && result.completedRoots.empty() ? 0 : 1;
   return result.completed == int(sources.size()) && result.errors.empty() ? 0 : 1;

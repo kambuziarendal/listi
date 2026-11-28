@@ -387,7 +387,7 @@ FileEntry ParseList(const std::string &line, const Location &l, bool mlsd) {
     e.name = line.substr(at + 1);
     std::string facts = line.substr(0, at);
     size_t i = 0;
-    bool sawModify = false, sawType = false, validType = false;
+    bool sawModify = false, sawType = false, validType = false, pseudoDirectory = false;
     while (i < facts.size()) {
       auto end = facts.find(';', i);
       if (end == std::string::npos)
@@ -404,8 +404,7 @@ FileEntry ParseList(const std::string &line, const Location &l, bool mlsd) {
         if (sawType)
           throw UnverifiedFtpType(e.name);
         sawType = true;
-        if (v == "cdir" || v == "pdir")
-          return {};
+        pseudoDirectory = v == "cdir" || v == "pdir";
         e.directory = v == "dir";
         e.link = v == "os.unix=slink" || v.rfind("os.unix=slink:", 0) == 0 ||
                  v == "os.unix=symlink" || v.rfind("os.unix=symlink:", 0) == 0;
@@ -435,6 +434,8 @@ FileEntry ParseList(const std::string &line, const Location &l, bool mlsd) {
       }
       i = end + 1;
     }
+    if (pseudoDirectory)
+      return {}; // Only after checking the entire row for conflicting type facts.
     if (!validType)
       throw UnverifiedFtpType(e.name);
   } else {

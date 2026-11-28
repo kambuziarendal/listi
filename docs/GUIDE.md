@@ -568,6 +568,9 @@ capabilities. A successful listing does not establish member-data integrity.
   its owner, group and permissions. If Listi cannot preserve them, it leaves
   the original in place. Renaming CPIO members preserves their numeric
   owner and group, including those of members that were not selected.
+- Without p7zip, the fallback 7z reader can report older dates as the Unix epoch.
+  Listi treats a timestamp reported in second zero as unknown rather than setting
+  a potentially incorrect date on the extracted file. Install p7zip for exact dates.
 - Supported encrypted ZIP, 7z and RAR inputs use a masked password flow.
   Passwords are kept in process memory rather than saved in settings.
 - Selected local multipart 7z and RAR naming families are supported for reading.
@@ -578,7 +581,7 @@ capabilities. A successful listing does not establish member-data integrity.
   transaction and have no automatic crash-resume journal.
 - Archive/local moves refuse unsupported metadata and file types rather than
   silently discarding them, including BFS attributes, source symlinks, special
-  files and some hard-link cases. Use Copy to retain originals. TAR moves check numeric ownership, mode and
+  files and some hard-link cases. Use Copy to retain originals. Moves from TAR and CPIO check numeric ownership, mode and
   modification time before removing selected members. A move can leave a
   verified content copy and retain the source when the destination cannot
   represent its metadata. TAR rewrites also retain access, metadata-change

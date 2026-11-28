@@ -442,10 +442,36 @@ int main() {
           }),
           "can detach after closing the floating window");
     detached = Floating(app);
-    auto copiedLinesMatch = [&](bool history) {
+    auto columnsOf = [](BView &screen) {
+      return int((screen.Bounds().Width() - 10) / std::ceil(screen.StringWidth("M")));
+    };
+    int originalColumns = 0;
+    float originalWidth = 0;
+    Check(WithWindow(detached, [&](BWindow &window) {
+            auto *screen = panel->FindView("terminal screen");
+            if (!screen)
+              return false;
+            originalColumns = columnsOf(*screen);
+            originalWidth = window.Bounds().Width();
+            window.ResizeBy(96, 0);
+            return true;
+          }) && Until([&] {
+            return WithWindow(detached, [&](BWindow &) {
+              auto *screen = panel->FindView("terminal screen");
+              return screen && columnsOf(*screen) > originalColumns;
+            });
+          }), "enlarge floating CLI before creating scrollback");
+    int captureColumns = 0;
+    auto copiedLinesMatch = [&](bool history, int resize = 0) {
       return WithWindow(detached, [&](BWindow &) {
         auto *screen = panel->FindView("terminal screen");
         if (!screen)
+          return false;
+        const int columns = columnsOf(*screen);
+        if (!history)
+          captureColumns = columns;
+        if ((resize < 0 && columns >= captureColumns) ||
+            (resize > 0 && columns <= captureColumns))
           return false;
         if (history) {
           BMessage key(B_KEY_DOWN);
@@ -455,17 +481,26 @@ int main() {
           for (int i = 0; i < 4; ++i)
             panel->HandleKey(&key);
         }
-        const int cols = int((screen->Bounds().Width() - 10) / std::ceil(screen->StringWidth("M")));
-        return clipboard.CopyCells(*screen, 2, 0) == std::string(cols + 1, 'x') + "\nY";
+        return clipboard.CopyCells(*screen, 2, 0) == std::string(captureColumns + 1, 'x') + "  \nY";
       });
     };
     Check(Enter(detached, "set -- $(stty size); printf '\\033[3J\\033[2J\\033[H'; "
-                          "printf '%*s' $((1+$2)) '' | tr ' ' x; printf '\\nY\\n'") &&
+                          "printf '%*s' $((1+$2)) '' | tr ' ' x; printf '  \\nY\\n'") &&
           Until([&] { return copiedLinesMatch(false); }),
-          "clipboard joins a wrapped line but preserves a real newline");
+          "clipboard joins a wrapped line but preserves literal spaces and a real newline");
     Check(Enter(detached, "set -- $(stty size); for ((i=0;i<2*$1;i++)); do echo Z; done; touch scrolled") &&
           Until([&] { return fs::exists(fixture.path / "scrolled") && copiedLinesMatch(true); }),
           "clipboard preserves the same logical lines in scrollback");
+    auto resizeAndCopy = [&](float width, int direction) {
+      return WithWindow(detached, [&](BWindow &window) {
+               window.ResizeTo(width, window.Bounds().Height());
+               return true;
+             }) && Until([&] { return copiedLinesMatch(true, direction); });
+    };
+    Check(resizeAndCopy(originalWidth, -1),
+          "narrower CLI copies the hidden tail of a crossed scrollback row");
+    Check(resizeAndCopy(originalWidth + 192, 1),
+          "wider CLI copies no padding between wrapped scrollback rows");
     Check(Enter(detached, "set -- $(stty size); for ((i=0;i<2*$1;i++)); do "
                           "printf '%03d\\n' \"$i\"; done; exit") &&
               Until([&] { return PanelMatches(detached, panel, 1, false); }),

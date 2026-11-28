@@ -512,24 +512,34 @@ private:
     std::string text;
     const int first = std::min(selection.start, selection.end);
     const int last = std::max(selection.start, selection.end);
-    for (int index = first; index <= last; ++index) {
-      if (index != first && index % columns == 0 &&
-          !ContinuesPreviousLine(index / columns)) {
-        while (!text.empty() && text.back() == ' ')
-          text.pop_back();
+    for (int row = first / columns; row <= last / columns; ++row) {
+      // The selection endpoints are viewport coordinates, but a crossed
+      // scrollback row still contains the columns it had when captured.
+      const int width = row < historyOffset
+                            ? int(history[history.size() + row - historyOffset].cells.size())
+                            : columns;
+      const int from = row == first / columns ? first % columns : 0;
+      const int end = row == last / columns ? std::min(last % columns + 1, width) : width;
+      size_t contentEnd = text.size();
+      for (int col = from; col < end; ++col) {
+        VTermScreenCell cell{};
+        if (!Cell(row, col, cell) || !cell.chars[0]) {
+          text += ' ';
+          continue;
+        }
+        if (cell.chars[0] == UINT32_MAX)
+          continue;
+        for (auto codepoint : cell.chars) {
+          if (!codepoint)
+            break;
+          AppendUtf8(text, codepoint);
+        }
+        contentEnd = text.size();
+      }
+      if (row < last / columns && !ContinuesPreviousLine(row + 1)) {
+        // Drop unused cells, not literal trailing spaces written by the shell.
+        text.resize(contentEnd);
         text += '\n';
-      }
-      VTermScreenCell cell{};
-      if (!Cell(index / columns, index % columns, cell) || !cell.chars[0]) {
-        text += ' ';
-        continue;
-      }
-      if (cell.chars[0] == UINT32_MAX)
-        continue;
-      for (auto codepoint : cell.chars) {
-        if (!codepoint)
-          break;
-        AppendUtf8(text, codepoint);
       }
     }
     if (!be_clipboard->Lock())
