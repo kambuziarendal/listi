@@ -9,6 +9,11 @@ Listi is a native Haiku file manager for people who work with selections and a s
 - **Measure browsing under load.** Compare navigation and cancellation with Tracker on the same Haiku hardware, and measure trees of small files separately from large copies. The existing [folder refresh measurements](VERIFICATION.md#folder-refresh-measurements-0380-development) are from a VM, not a hardware comparison.
 - **Qualify what users install.** Keep portable checks, native Haiku tests and installed-package tests distinct. Record which package, hardware or VM and filesystem were actually exercised; do not infer support for a different server or device. See [qualification gates](CI.md).
 
+## Operations withheld in beta
+
+- **Bulk rename on Haiku:** Keep the preview, but do not apply or undo a batch. A name that was free in the preview can belong to someone else when the rename runs. Decide whether to support only filesystems with an atomic no-replace operation or keep the feature preview-only. Before enabling writes, verify on each supported filesystem that a competing file survives both forward renames and rollback.
+- **FTP and FTPS uploads:** Refuse uploads before the first server write; keep downloads available. Decide whether to keep uploads unsupported or support a documented server capability that prevents replacing an occupied name. Before enabling uploads, verify that guarantee on a real server, including concurrent uploads and interrupted transfers. An empty listing is not evidence that a name is free.
+
 ## Candidates after beta 1
 
 The first two ideas are the priorities for discussion. None of these is a commitment for the beta.

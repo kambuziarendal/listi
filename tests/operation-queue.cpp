@@ -438,10 +438,11 @@ int main(){
  check(!window->queue->CanUndoBulkRename(),
        "undo is unavailable before any completed batch");
  const auto swapped = window->queue->Enqueue(swap);
- check(wait([&] { return finished(swapped, 350, true, false, false); }) &&
-           window->queue->CanUndoBulkRename() &&
-           bytes(one) == std::string(32768, 'D'),
-       "the actual worker retains guarded undo after a successful swap");
+ check(wait([&] { return finished(swapped, 350, false, false, false); }) &&
+           !window->queue->CanUndoBulkRename() &&
+           bytes(one) == std::string(32768, 'C') &&
+           bytes(two) == std::string(32768, 'D'),
+       "the worker refuses queued bulk rename and preserves both selected files");
  const auto busy = window->queue->Enqueue(job(0, 351));
  if (!wait([&] { return window->conflicts.size() == 4; }))
    return 2;
@@ -450,13 +451,8 @@ int main(){
            window->queue->CancelOperation(busy) &&
            wait([&] { return !window->queue->Busy(); }),
        "undo cannot interleave with earlier active operations");
- const auto restored = window->queue->EnqueueBulkRenameUndo();
- check(restored && !window->queue->EnqueueBulkRenameUndo() &&
-           wait([&] { return finished(restored, 0, true, false, false); }) &&
-           !window->queue->CanUndoBulkRename() &&
-           bytes(one) == std::string(32768, 'C') &&
-           bytes(two) == std::string(32768, 'D'),
-       "queued undo consumes the last batch exactly once and restores both names");
+ check(!window->queue->EnqueueBulkRenameUndo(),
+       "a refused batch cannot create a queued undo");
 
  // Failures and successful rows must both remain accessible past page one.
  const auto reportFolder = root + "/in/report-tree";

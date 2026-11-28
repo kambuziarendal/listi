@@ -64,7 +64,6 @@ WRAPS = {
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
     "message-store-faults": ["mkstemp", "write", "close", "fsync", "renameat"],
     "inspector-document": ['fsync'],
-    "bulk-rename": ['renameat', 'fstatat'],
     "clipboard-text-file": ['write', 'close', 'fsync'],
     "archive-move-scaling": ['lstat', 'realpath'],
     "terminal-delivery": ["_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl",

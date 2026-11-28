@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "BulkRename.h"
 #include "BulkRenameWindow.h"
-#include "Common.h"
-#include "JobSnapshot.h"
 #include <Application.h>
 #include <Button.h>
 #include <ColumnListView.h>
@@ -17,23 +15,6 @@
 #include <unistd.h>
 
 namespace {
-class Receiver : public BLooper {
-public:
-  const sem_id accepted = create_sem(0, "rename accepted");
-  BMessage result;
-
-  ~Receiver() override { delete_sem(accepted); }
-
-  void MessageReceived(BMessage *message) override {
-    if (message->what == kBulkRenameAccepted) {
-      result = *message;
-      release_sem(accepted);
-    } else {
-      BLooper::MessageReceived(message);
-    }
-  }
-};
-
 std::string Read(const std::string &path) {
   std::ifstream file(path);
   return {std::istreambuf_iterator<char>(file), {}};
@@ -74,10 +55,8 @@ int main() {
   const std::string folder(temp), a = folder + "/alpha", b = folder + "/beta";
   std::ofstream(a) << "first";
   std::ofstream(b) << "second";
-  auto receiver = new Receiver;
-  receiver->Run();
   const auto dialog = Listi::OpenBulkRenameWindow(
-      Listi::FreezeBulkRename(folder, {a, b}), BMessenger(receiver));
+      Listi::FreezeBulkRename(folder, {a, b}));
 
   auto rows = [](BWindow &window) {
     return dynamic_cast<BColumnListView *>(window.FindView("rename preview"));
@@ -124,16 +103,12 @@ int main() {
   auto swapPreview = [&](BWindow &window) {
     auto list = rows(window);
     auto apply = button(window, "apply-rename");
-    return list && apply && apply->IsEnabled() &&
+    return list && apply && !apply->IsEnabled() &&
            PreviewName(*list, 0) == "beta" && PreviewName(*list, 1) == "alpha";
   };
   auto check = [](bool ok, const char *label) {
     printf("%s %s\n", ok ? "PASS" : "FAIL", label);
     return ok;
-  };
-  auto noSubmission = [&] {
-    return acquire_sem_etc(receiver->accepted, 1, B_RELATIVE_TIMEOUT, 150000) ==
-           B_TIMED_OUT;
   };
   bool ok = check(select(0, "alpha"), "select first preview row");
   ok &= check(edit("beta", true), "set its proposed name");
@@ -149,7 +124,7 @@ int main() {
   ok &= check(edit("alpha", true), "set second proposed name");
   ok &=
       check(WaitFor(dialog, swapPreview) && Read(a) == "first" &&
-                Read(b) == "second" && noSubmission(),
+                Read(b) == "second",
             "editing both native rows previews a swap without modifying files");
 
   ok &= check(edit("uncommitted", false) &&
@@ -165,7 +140,7 @@ int main() {
                                return apply && dialog.SendMessage(
                                                    apply->Message()) == B_OK;
                              }) &&
-                  noSubmission() && Read(a) == "first" && Read(b) == "second",
+                  Read(a) == "first" && Read(b) == "second",
               "an uncommitted row edit cannot apply a different preview");
 
   ok &= check(WithWindow(dialog, [&](BWindow &window) {
@@ -185,7 +160,7 @@ int main() {
                            std::string(editor(window)->Text()) == "uncommitted" &&
                            PreviewName(*list, 1) == "alpha" &&
                            !button(window, "apply-rename")->IsEnabled();
-                  }) && noSubmission(),
+                  }),
               "refresh keeps the selected row and its uncommitted edit separate from the preview");
 
   ok &= check(
@@ -209,43 +184,25 @@ int main() {
                     return list && field && apply && list->CountRows() == 0 &&
                            !list->FocusRow() && !field->IsEnabled() && !apply->IsEnabled() &&
                            std::string(field->Text()).empty();
-                  }) &&
-          noSubmission(),
+                  }),
       "editing a rule invalidates stale row text and the old Apply action");
 
-  const bool confirmed =
-      WithWindow(dialog,
-                 [&](BWindow &window) {
-                   auto update = button(window, "update-preview");
-                   return update && update->Invoke() == B_OK;
-                 }) &&
-      WaitFor(dialog, swapPreview) &&
-      WithWindow(dialog,
-                 [&](BWindow &window) {
-                   auto apply = button(window, "apply-rename");
-                   return apply && apply->Invoke() == B_OK;
-                 }) &&
-      acquire_sem_etc(receiver->accepted, 1, B_RELATIVE_TIMEOUT, 3000000) ==
-          B_OK;
-  const auto job = Listi::DecodeJob(receiver->result);
-  const std::map<std::string, std::string> expected{{a, "beta"}, {b, "alpha"}};
-  ok &= check(
-      confirmed && job.action == Listi::Action::BulkRename &&
-          job.sources == std::vector<std::string>{a, b} &&
-          job.bulkNames == expected && Read(a) == "first" &&
-          Read(b) == "second",
-      "Apply submits exactly the refreshed preview, without doing the worker's writes");
-  if (confirmed) {
-    const auto result = Listi::Run(job, {});
-    ok &= check(result.completed == 2 && result.errors.empty() &&
-                    Read(a) == "second" && Read(b) == "first",
-                "the queued mapping swaps the real entries in the worker");
-  }
+  ok &= check(WithWindow(dialog, [&](BWindow &window) {
+                auto update = button(window, "update-preview");
+                return update && update->Invoke() == B_OK;
+              }) && WaitFor(dialog, swapPreview) &&
+                  WithWindow(dialog, [&](BWindow &window) {
+                    auto apply = button(window, "apply-rename");
+                    auto notice = dynamic_cast<BStringView *>(window.FindView("rename availability"));
+                    if (!apply || !notice || std::string(notice->Text()) != Listi::kBulkRenamePreviewOnly)
+                      return false;
+                    window.MessageReceived(apply->Message());
+                    return !apply->IsEnabled();
+                  }) && Read(a) == "first" && Read(b) == "second",
+              "valid names remain preview-only even after a stale Apply message");
 
   if (dialog.IsValid())
     dialog.SendMessage(B_QUIT_REQUESTED);
-  receiver->Lock();
-  receiver->Quit();
   unlink(a.c_str());
   unlink(b.c_str());
   rmdir(folder.c_str());

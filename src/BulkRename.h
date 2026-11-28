@@ -3,6 +3,8 @@
 #include "FileOperation.h"
 
 namespace Listi {
+inline constexpr char kBulkRenamePreviewOnly[] =
+    "Preview only in beta: bulk rename cannot safely reserve destination names.";
 struct BulkRenameOptions {
   std::string prefix, suffix, search, replacement;
   std::map<std::string, std::string> overrides; // Frozen source path to exact new name.
@@ -18,7 +20,7 @@ struct BulkRenamePreview {
   std::string error;
   size_t changed = 0, blocked = 0;
 
-  bool CanApply() const { return error.empty() && changed && !blocked; }
+  bool HasValidChanges() const { return error.empty() && changed && !blocked; }
 };
 Job FreezeBulkRename(const std::string &folder,
                      const std::vector<std::string> &selection,

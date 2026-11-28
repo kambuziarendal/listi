@@ -3,7 +3,6 @@
 #include "BulkRenameWindow.h"
 #include "BulkRename.h"
 #include "Common.h"
-#include "JobSnapshot.h"
 #include <Button.h>
 #include <CheckBox.h>
 #include "AdaptiveColumnList.h"
@@ -33,7 +32,6 @@ unsigned Number(const BTextControl *field, const char *error) {
 
 class BulkRenameWindow : public BWindow {
   const Listi::Job frozen;
-  const BMessenger target;
   Listi::BulkRenameOptions previewOptions;
   Listi::BulkRenamePreview preview;
   std::map<std::string, std::string> overrides;
@@ -43,9 +41,8 @@ class BulkRenameWindow : public BWindow {
   BCheckBox *number;
   BColumnListView *rows;
   BStringView *status;
-  BButton *apply;
   int32 editedRow = -1;
-  bool queued = false, previewInvalidated = false;
+  bool previewInvalidated = false;
 
   BTextControl *Field(const char *label, const char *initial = "") {
     auto field = new BTextControl(label, label, initial, nullptr);
@@ -106,10 +103,9 @@ class BulkRenameWindow : public BWindow {
            preview.rows[editedRow].after != rowName->Text();
   }
 
-  void UpdateApplyState() {
+  void UpdateStatus() {
     const bool current = HasCurrentPreview();
     const bool pending = HasPendingName();
-    apply->SetEnabled(!queued && current && !pending && preview.CanApply());
     if (!preview.error.empty()) {
       status->SetText(preview.error.c_str());
     } else if (!current) {
@@ -142,21 +138,21 @@ class BulkRenameWindow : public BWindow {
       row->SetField(new BStringField(
                         !entry.error.empty() ? entry.error.c_str()
                         : entry.before == entry.after ? "Unchanged"
-                                                     : "Ready"),
+                                                     : "Valid name"),
                     2);
       rows->AddRow(row);
     }
     if (selected >= 0 && size_t(selected) < preview.rows.size())
       rows->SetFocusRow(rows->RowAt(selected), true);
     UpdateRowEditor();
-    UpdateApplyState();
+    UpdateStatus();
   }
 
 public:
-  BulkRenameWindow(Listi::Job job, const BMessenger &receiver)
+  explicit BulkRenameWindow(Listi::Job job)
       : BWindow(BRect(130, 120, 930, 650), "Listi: Bulk rename",
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
-        frozen(std::move(job)), target(receiver) {
+        frozen(std::move(job)) {
     search = Field("Find:");
     replacement = Field("Replace with:");
     prefix = Field("Prefix:");
@@ -185,7 +181,8 @@ public:
     resetName = new BButton("reset-row-name", "Use rules",
                             new BMessage(kResetName));
     status = new BStringView("rename status", "");
-    apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
+    auto apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
+    apply->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
         .SetInsets(10)
         .Add(new BStringView("rename folder", frozen.destinationFolder.c_str()))
@@ -212,11 +209,12 @@ public:
             .Add(resetName)
         .End()
         .Add(status)
+        .Add(new BStringView("rename availability", Listi::kBulkRenamePreviewOnly))
         .AddGroup(B_HORIZONTAL, 8)
             .Add(new BButton("update-preview", "Update preview",
                              new BMessage(kPreview)))
             .AddGlue()
-            .Add(new BButton("Cancel", new BMessage(B_QUIT_REQUESTED)))
+            .Add(new BButton("Close", new BMessage(B_QUIT_REQUESTED)))
             .Add(apply)
         .End();
     for (auto field : {search, replacement, prefix, suffix, start, digits, rowName})
@@ -239,7 +237,7 @@ public:
         Listi::ClearColumnRows(*rows);
         UpdateRowEditor();
       }
-      UpdateApplyState();
+      UpdateStatus();
       break;
     case kPreview: {
       // A refresh checks the filesystem again; it does not submit or discard
@@ -250,17 +248,17 @@ public:
       Render(selected);
       if (keepDraft && editedRow == selected) {
         rowName->SetText(draft.c_str());
-        UpdateApplyState();
+        UpdateStatus();
       }
       break;
     }
     case kSelectRow:
       if (editedRow != SelectedRow())
         UpdateRowEditor();
-      UpdateApplyState();
+      UpdateStatus();
       break;
     case kRowNameChanged:
-      UpdateApplyState();
+      UpdateStatus();
       break;
     case kSetName:
     case kResetName: {
@@ -277,24 +275,7 @@ public:
       break;
     }
     case kApply:
-      if (HasPendingName()) {
-        UpdateApplyState();
-        break;
-      }
-      if (!queued && preview.CanApply() && HasCurrentPreview()) {
-        try {
-          auto accepted = Listi::EncodeJob(preview.job, kBulkRenameAccepted);
-          if (target.SendMessage(&accepted) == B_OK) {
-            queued = true;
-            apply->SetEnabled(false);
-            PostMessage(B_QUIT_REQUESTED);
-          } else {
-            status->SetText("Could not queue the rename. No changes were made.");
-          }
-        } catch (const std::exception &error) {
-          status->SetText(error.what());
-        }
-      }
+      // Ignore stale Apply messages just as we ignore a disabled button.
       break;
     default:
       BWindow::MessageReceived(message);
@@ -305,8 +286,8 @@ public:
 } // namespace
 
 namespace Listi {
-BMessenger OpenBulkRenameWindow(Job job, const BMessenger &target) {
-  auto window = new BulkRenameWindow(std::move(job), target);
+BMessenger OpenBulkRenameWindow(Job job) {
+  auto window = new BulkRenameWindow(std::move(job));
   BMessenger messenger(window);
   window->Show();
   return messenger;
