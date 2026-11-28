@@ -1468,6 +1468,7 @@ struct Runner {
             !SameEntry(staged, finalTarget))
           throw std::runtime_error(dst + ": published file changed; previous destination retained");
         previous->Discard();
+        previous.reset(); // Remove the empty holder before retiring its journal.
       }
       try {
         // Retire only after directory durability is acknowledged. If the

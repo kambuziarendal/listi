@@ -315,7 +315,9 @@ int main() {
   }
   auto create = PrepareArchiveJob(false, {root + "/item"});
   create.archiveFormat = "tar";
-  SetArchiveDestination(create, root, "ordinary");
+  const auto ordinary = root + "/ordinary-edits";
+  std::filesystem::create_directory(ordinary);
+  SetArchiveDestination(create, ordinary, "ordinary");
   if (Run(create, {}).completed != 1)
     return 2;
   archivePath = create.destination;
@@ -327,7 +329,7 @@ int main() {
   Hooks damage;
   damage.proceed = [&] {
     if (!injected)
-      injected = corrupt(root);
+      injected = corrupt(ordinary);
     return true;
   };
   auto rejected = Run(edit, damage);
@@ -342,7 +344,7 @@ int main() {
   Hooks cancel;
   cancel.proceed = [&] {
     if (!stopped)
-      stopped = corrupt(root);
+      stopped = corrupt(ordinary);
     return !stopped;
   };
   rejected = Run(edit, cancel);
