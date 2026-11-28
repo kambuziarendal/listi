@@ -11,8 +11,8 @@ Listi is a native Haiku file manager for people who work with selections and a s
 
 ## Operations withheld in beta
 
-- **Bulk rename on Haiku:** Keep the preview, but do not apply or undo a batch. A name that was free in the preview can belong to someone else when the rename runs. Decide whether to support only filesystems with an atomic no-replace operation or keep the feature preview-only. Before enabling writes, verify on each supported filesystem that a competing file survives both forward renames and rollback.
-- **FTP and FTPS uploads:** Refuse uploads before the first server write; keep downloads available. Decide whether to keep uploads unsupported or support a documented server capability that prevents replacing an occupied name. Before enabling uploads, verify that guarantee on a real server, including concurrent uploads and interrupted transfers. An empty listing is not evidence that a name is free.
+- **Bulk rename on Haiku:** Keep the preview, but do not apply or undo a batch. An exclusive create reserves only the initial directory entry; another writer can replace that entry before the later rename. Temporary names for cycles do not remove this race. Decide whether to support only filesystems with an atomic no-replace operation or keep the feature preview-only. Before enabling writes, verify on each supported filesystem that a competing file survives both forward renames and rollback, and check BFS attributes, indexes and node-monitor notifications.
+- **FTP and FTPS uploads:** Keep unattended uploads unavailable. Interactive conflict checks are advisory: [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO but gives RNTO no no-overwrite option. Revisit unattended publication only for servers with a documented conditional operation, tested with concurrent writers.
 
 ## Candidates after beta 1
 

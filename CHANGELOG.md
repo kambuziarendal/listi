@@ -2,6 +2,11 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
 
+## Unreleased
+
+- Local single-file rename asks before replacing an existing entry. Bulk rename still previews the whole batch, including swaps, but refuses to apply or undo it: exclusive creation cannot keep another process from replacing a placeholder before the final rename.
+- FTP and FTPS uploads distinguish explicit overwrite from interactive conflict handling. Uploads stage file data before the final rename. Unattended publication is refused: neither a listing nor the FTP rename command guarantees that a competing name will survive.
+
 ## 0.38.0-49 (source and private test package)
 
 - Moving a CPIO member between archives checks its numeric owner and group before removing the source. The 7z fallback reader reports ambiguous epoch timestamps instead of applying a date it cannot verify.

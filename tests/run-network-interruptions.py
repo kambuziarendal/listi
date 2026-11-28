@@ -5,7 +5,8 @@ import os,shlex,subprocess,urllib.request,json,hashlib,sys,time
 modes = ['none', 'corrupt-stage', 'download', 'upload', 'publish-before',
          'backup-reply', 'publish-reply', 'cleanup', 'cancel-download']
 def protocol_modes(protocol):
- return ['blocked-upload', 'download', 'cancel-download'] if protocol == 'ftp' else modes
+ return ['blocked-upload', 'none', 'overwrite', 'skip', 'new-name', 'upload',
+         'publish-before', 'download', 'cancel-download'] if protocol == 'ftp' else modes
 if sys.argv[1:] == ['--list']:
  print('\n'.join(protocol + ':' + mode for protocol in ('smb', 'ftp', 'sftp') for mode in protocol_modes(protocol)))
  sys.exit(0)
@@ -36,19 +37,29 @@ for protocol in protocols:
   (r/(protocol+'-'+mode+os.getenv('NET_RUN','')+'.log')).write_text(p.stdout+p.stderr)
   state=json.load(urllib.request.urlopen('http://127.0.0.1:23990/'))
   files={x.name:{'size':x.stat().st_size,'sha256':hashlib.sha256(x.read_bytes()).hexdigest()} for x in share.iterdir() if x.is_file()}
-  wanted=b'n'*2097152 if mode in ('none','publish-reply','cleanup') else b'old contents'
+  wanted=b'n'*2097152 if mode in ('none','overwrite','publish-reply','cleanup') else b'old contents'
   actual=(share/'input').read_bytes() if (share/'input').exists() else None
   previous=[x.read_bytes() for x in share.glob('*.previous')]
   destination_safe=actual==wanted
-  if protocol == 'smb' and mode in ('backup-reply','publish-before'):
-   # SMB recovery has no hard deadline; retain and report the exact backup.
+  if protocol in ('smb', 'ftp') and mode in ('backup-reply','publish-before'):
+   # A failed FTP publish cannot safely restore with RNTO. SMB cleanup has no hard deadline.
    backups=list(share.glob('*.previous'))
    destination_safe=(actual is None and len(backups)==1 and previous==[wanted]
                      and backups[0].name in p.stdout)
-  ok=p.returncode==0 and (mode in ('none','cancel-download') or state['triggered']) and destination_safe
+  ok=p.returncode==0 and (mode in ('none','overwrite','skip','new-name','cancel-download') or state['triggered']) and destination_safe
   if mode=='blocked-upload':
    ok=(p.returncode==0 and not state['triggered'] and actual==b'old contents'
-       and set(files)=={'input','hello','download'} and 'Cannot publish files safely' in p.stdout)
+       and set(files)=={'input','hello','download'} and 'interactive' in p.stdout.lower())
+  if protocol == 'ftp' and mode in ('none', 'overwrite', 'skip', 'new-name'):
+   expected_names = {'input', 'hello', 'download'}
+   if mode == 'new-name':
+    expected_names.add('alternative')
+    ok = ok and (share/'alternative').is_file() and (share/'alternative').read_bytes() == b'n'*2097152
+   ok = ok and set(files) == expected_names
+  if protocol == 'ftp':
+   stores = state['ftp_stor']
+   no_store = mode in ('blocked-upload', 'skip', 'download', 'cancel-download')
+   ok = ok and (not stores if no_store else len(stores) == 1 and stores[0].endswith('.part'))
   if mode=='corrupt-stage':
    extras=set(files)-{'input','hello','download'}
    ok=ok and len(extras)==1 and next(iter(extras)).endswith('.part') and 'Uploaded content differs' in p.stdout and '.part' in p.stdout

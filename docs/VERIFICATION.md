@@ -320,10 +320,14 @@ prevent the test user from writing.
 ### Bulk rename and undo
 
 Beta check: edit individual names or rules and update the preview. Check that
-neither the original filenames nor their contents change. There is no Apply
-action. Previously queued apply and undo requests must report refusal without
+neither the original filenames nor their contents change. Applying a valid plan must explain the beta restriction and leave
+every entry untouched. Previously queued apply and undo requests must report refusal without
 modifying an entry. The native cases are `bulk-rename`, `bulk-rename-window`
-and `operation-queue`.
+and `operation-queue`. The bulk fixture reproduces the gap between exclusive
+creation and rename with a second writer. Haiku's
+[BEntry implementation](https://github.com/haiku/haiku/blob/1200d7580c88cad19c29845e0e89f461d9979dba/src/kits/storage/Entry.cpp#L724-L732)
+also checks existence separately from its rename syscall. Neither result
+qualifies bulk metadata, BFS index updates or node-monitor events.
 
 **Recovery from earlier builds.** An interrupted rename from an older build may have left a hidden
 `.listi-recovery-rename-*` review record in the affected folder. Open **Listi → Review interrupted

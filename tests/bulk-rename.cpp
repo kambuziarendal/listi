@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fcntl.h>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -42,6 +43,24 @@ template <class F> bool Reject(F action) {
     return true;
   }
 }
+// Reproduce the proposed two-syscall protocol on real filesystem entries.
+// The other writer's rename happens after the exclusive claim but before
+// publication, even with the descriptor to the original claim still open.
+void CheckPlaceholder(const std::string &folder) {
+  const auto target = folder + "/reserved", source = folder + "/source";
+  const auto other = folder + "/other";
+  Write(source, "selected");
+  Write(other, "other writer");
+  const int claim = open(target.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+  Check(claim >= 0, "reserve an unused name exclusively");
+  Check(rename(other.c_str(), target.c_str()) == 0 &&
+            Read(target) == "other writer" &&
+            rename(source.c_str(), target.c_str()) == 0 &&
+            Read(target) == "selected",
+        "an open O_EXCL claim cannot protect a competing rename");
+  close(claim);
+}
+
 // Enumerate all assignments of three source names to five usable names
 // and one unrelated occupied name. Verify the actual directory after every
 // operation, including the unchanged rows of a mixed batch.
@@ -108,6 +127,7 @@ int main() {
     return 2;
   const std::string root(temp), folder = root + "/entries";
   try {
+    CheckPlaceholder(root);
     CheckMappings(root + "/mappings");
     if (mkdir(folder.c_str(), 0700))
       throw std::runtime_error("Cannot create fixture directory");

@@ -36,7 +36,7 @@ class BulkRenameWindow : public BWindow {
   Listi::BulkRenamePreview preview;
   std::map<std::string, std::string> overrides;
   BTextControl *rowName;
-  BButton *setName, *resetName;
+  BButton *setName, *resetName, *apply;
   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
   BCheckBox *number;
   BColumnListView *rows;
@@ -106,6 +106,7 @@ class BulkRenameWindow : public BWindow {
   void UpdateStatus() {
     const bool current = HasCurrentPreview();
     const bool pending = HasPendingName();
+    apply->SetEnabled(current && !pending && preview.HasValidChanges());
     if (!preview.error.empty()) {
       status->SetText(preview.error.c_str());
     } else if (!current) {
@@ -181,7 +182,7 @@ public:
     resetName = new BButton("reset-row-name", "Use rules",
                             new BMessage(kResetName));
     status = new BStringView("rename status", "");
-    auto apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
+    apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
     apply->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
         .SetInsets(10)
@@ -275,7 +276,7 @@ public:
       break;
     }
     case kApply:
-      // Ignore stale Apply messages just as we ignore a disabled button.
+      status->SetText(Listi::kBulkRenamePreviewOnly);
       break;
     default:
       BWindow::MessageReceived(message);

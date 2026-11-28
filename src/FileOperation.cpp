@@ -1574,13 +1574,33 @@ struct Runner {
     }
   }
   void MoveName(const Job &job, const std::string &source,
-                const std::string &destination, const struct stat &original) {
+                const std::string &destination, const struct stat &original,
+                const struct stat *confirmedTarget = nullptr) {
     const auto folder = ParentLocation(destination);
     auto parent = PinParent(folder, job.expectedDestination);
     const auto fromFolder = ParentLocation(source);
     auto oldParent = PinParent(fromFolder);
     oldParent.Verify();
-    CommitUnusedName(source, destination, original, parent);
+    if (confirmedTarget) {
+      // User consent concerns the entry shown in the conflict dialog. A
+      // replacement rename is atomic, but not conditional on an inode.
+      Check();
+      Guard();
+      parent.Verify();
+      parent.RequireExactLeaf(Leaf(destination));
+      struct stat current;
+      if (fstatat(oldParent.Descriptor(), Leaf(source).c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
+          !SameEntry(original, current))
+        throw std::runtime_error(source + ": source changed while waiting; not renamed");
+      if (fstatat(parent.Descriptor(), Leaf(destination).c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
+          !SameEntry(*confirmedTarget, current))
+        throw std::runtime_error(destination + ": destination changed while waiting; not replaced");
+      if (renameat(oldParent.Descriptor(), Leaf(source).c_str(),
+                   parent.Descriptor(), Leaf(destination).c_str()))
+        Fail(destination);
+    } else {
+      CommitUnusedName(source, destination, original, parent);
+    }
     if (S_ISDIR(original.st_mode))
       directoryClaims.emplace(Key(original), source);
     else
@@ -1601,6 +1621,8 @@ struct Runner {
       Outcome(source, target);
     }
     GuardTransferSelection(job);
+    if (job.action == Action::Rename && job.sources.size() != 1)
+      throw std::runtime_error("Rename requires one selected entry. Use the bulk rename preview for a group.");
     if (named) {
       if (job.sources.size() != 1 || job.expectedSources.size() != 1 ||
           job.expectedDestination.device < 0 ||
@@ -1752,10 +1774,23 @@ struct Runner {
                 "Cannot copy or move a directory inside itself");
         }
         if (job.action == Action::Rename) {
-          if (Exists(destination))
-            throw std::runtime_error(
-                destination + ": already exists; rename does not overwrite");
-          MoveName(job, source, destination, sourceStat);
+          struct stat existing;
+          const bool occupied = Exists(destination, &existing);
+          if (occupied) {
+            if (Key(existing) == Key(sourceStat))
+              throw std::runtime_error(destination + ": source and destination are the same entry");
+            if (!h.conflict)
+              throw std::runtime_error(destination + ": replacement requires confirmation");
+            const auto answer = h.conflict(destination);
+            if (answer == Decision::Skip || answer == Decision::SkipAll) {
+              ++result.skipped;
+              Outcome(source, destination).status = "skipped";
+              continue;
+            }
+            if (answer != Decision::Replace && answer != Decision::ReplaceAll)
+              throw Cancelled();
+          }
+          MoveName(job, source, destination, sourceStat, occupied ? &existing : nullptr);
           if (h.fileDone)
             h.fileDone(source, destination);
           result.completed++;

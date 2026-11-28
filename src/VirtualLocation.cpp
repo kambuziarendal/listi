@@ -142,12 +142,6 @@ void CheckNetworkTransferDestination(const std::vector<std::string> &sources,
                                      const Location &destination) {
   if (destination.Local() || destination.Archive())
     return;
-  // FTP RNTO may replace a file created after the last lookup, even when
-  // this upload started with an unused name. Refuse the whole job before
-  // creating staging files or any destination folders.
-  if (destination.scheme == "ftp" || destination.scheme == "ftps")
-    throw std::runtime_error("Cannot publish files safely to FTP or FTPS: the server may replace "
-                             "another writer's file. Use SFTP or SMB for uploads.");
   const auto server = destination.CanonicalAuthority();
   for (const auto &path : sources) {
     const auto source = ParseLocation(path);

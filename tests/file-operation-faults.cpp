@@ -697,6 +697,64 @@ void TestOccupiedReplacement(const fs::path &root) {
             Read(source) == "incoming" && Read(target) == "competitor",
         "occupied replacement keeps competitor, captured original and source");
 }
+void TestRenameConflict(const fs::path &root) {
+  const auto folder = root / "rename-conflict";
+  fs::create_directory(folder);
+  const auto source = folder / "source", target = folder / "target", prior = folder / "prior";
+  std::ofstream(source) << "selected";
+  std::ofstream(target) << "original";
+  Job job{Action::Rename, {source.string()}, folder.string()};
+  FreezeLocalJob(job, folder.string());
+  job.destination = target.string();
+
+  Job malformed = job;
+  malformed.sources.push_back(target.string());
+  Hooks alwaysReplace;
+  alwaysReplace.conflict = [](const auto &) { return Decision::Replace; };
+  const auto invalid = Run(malformed, alwaysReplace);
+  Check(!invalid.completed && !invalid.errors.empty() && Read(source) == "selected" &&
+            Read(target) == "original", "a queued rename cannot silently process multiple sources");
+  const auto unattended = Run(job, {});
+  Check(!unattended.completed && !unattended.errors.empty() &&
+            Read(target) == "original" && Read(source) == "selected",
+        "unattended rename cannot authorize replacement");
+  Hooks hooks;
+  int prompts = 0;
+  hooks.conflict = [&](const auto &path) {
+    Check(path == target.string(), "rename conflict identifies the existing entry");
+    ++prompts;
+    return Decision::Skip;
+  };
+  const auto skipped = Run(job, hooks);
+  Check(prompts == 1 && !skipped.completed && skipped.skipped == 1 &&
+            Read(target) == "original" && Read(source) == "selected",
+        "skip at the rename conflict leaves both entries untouched");
+  hooks.conflict = [&](const auto &) {
+    fs::rename(target, prior);
+    std::ofstream(target) << "late entry";
+    return Decision::Replace;
+  };
+  const auto stale = Run(job, hooks);
+  Check(!stale.completed && !stale.errors.empty() && Read(source) == "selected" &&
+            Read(target) == "late entry" && Read(prior) == "original",
+        "rename refuses consent for an entry swapped during the question");
+
+  const BString attribute("keep on rename");
+  if (BNode(source.c_str()).WriteAttrString("Listi:test", &attribute) != B_OK)
+    throw std::runtime_error("Cannot attach the rename fixture attribute");
+  struct stat before, after;
+  if (lstat(source.c_str(), &before))
+    throw std::runtime_error("Cannot identify selected entry");
+  hooks.conflict = [](const auto &) { return Decision::Replace; };
+  const auto replaced = Run(job, hooks);
+  BString observed;
+  Check(replaced.completed == 1 && replaced.errors.empty() && !fs::exists(source) &&
+            Read(target) == "selected" && !lstat(target.c_str(), &after) &&
+            before.st_dev == after.st_dev && before.st_ino == after.st_ino &&
+            BNode(target.c_str()).ReadAttrString("Listi:test", &observed) == B_OK &&
+            observed == attribute,
+        "confirmed single rename preserves the selected node and its attribute");
+}
 void TestNameFlush(const fs::path &root, const fs::path &out) {
   for (const auto action : {Action::MakeFile, Action::MakeDirectory, Action::Link,
                             Action::Rename, Action::Move}) {
@@ -760,6 +818,7 @@ int main() {
   TestMovePermissions(root, out);
   TestFolderCopyAccess(root, out);
   TestNameFlush(root, out);
+  TestRenameConflict(root);
   {
     const auto inputs = root / "skip-inputs", outputs = root / "skip-outputs";
     fs::create_directory(inputs);

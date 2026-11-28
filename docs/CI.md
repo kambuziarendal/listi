@@ -118,9 +118,9 @@ This requests the same full source and installed-package audit, runs the
 staging-budget and cross-volume tests, builds the interruption client from
 the same objects, generates synthetic archive fixtures and runs the installed
 virtual test with SMB, FTP, SFTP and certificate-verified FTPS over loopback.
-It then requires 21 real-protocol cases with server-side checks: nine interruption/control
-cases each for SMB and SFTP, plus refused upload, interrupted download and
-cancelled download for FTP. FTPS is covered by the installed virtual test.
+It then requires 27 real-protocol cases with server-side checks: nine interruption/control
+cases each for SMB and SFTP, plus nine FTP cases covering unattended refusal, interactive choices,
+interrupted upload/download and failed publication. FTPS is covered by the installed virtual test.
 Recovery and filesystem fault injection cases are in the full native suite.
 Data files, shares, configured keys and raw images are not Actions artifacts.
 Use a dedicated host; the legacy fixture has fixed ports. The extended lane

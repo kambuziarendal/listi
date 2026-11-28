@@ -114,7 +114,7 @@ def extended(config, output, ssh, scratch):
                   '--virtual-test "$PWD/build/virtual" "$PWD/build/known-hosts"',
                   "installed-protocols.log")
         receipts["validate_checks"]((output / "installed-protocols.log").read_text().splitlines(),
-                                    110, "virtual checks")
+                                    112, "virtual checks")
         guest_root = subprocess.check_output([*ssh, "cd ~/listi-ephemeral && pwd"],
                                              text=True, timeout=20).strip()
         (scratch / "ssh").write_text("#!/bin/sh\nexec " + shlex.join(ssh) + ' "$@"\n')
@@ -126,7 +126,7 @@ def extended(config, output, ssh, scratch):
                    LISTI_NETWORK_KNOWN_HOSTS=guest_root + "/build/known-hosts")
         matrix = [sys.executable, ROOT / "tests/run-network-interruptions.py"]
         cases = subprocess.check_output([*matrix, "--list"], text=True).splitlines()
-        if len(cases) != 21 or len(set(cases)) != 21:
+        if len(cases) != 27 or len(set(cases)) != 27:
             raise RuntimeError("Invalid interruption case manifest")
         results = []
         try:
@@ -145,7 +145,7 @@ def extended(config, output, ssh, scratch):
             for entry in (*scratch.glob("*.log"), *scratch.glob("network-results-*.json")):
                 shutil.copyfile(entry, output / entry.name)
         results = json.loads((output / "network-results.json").read_text())
-        if len(results) != 21 or len({(r["protocol"], r["mode"]) for r in results}) != 21:
+        if len(results) != 27 or len({(r["protocol"], r["mode"]) for r in results}) != 27:
             raise RuntimeError("Incomplete interruption matrix")
 
 

@@ -464,11 +464,46 @@ int main() {
       if (occupied)
         files[target] = {"other writer"};
       const auto refused = RunVirtual({Action::Copy, {source}, folder}, hooks);
-      check(!refused.completed && !done && errorHas(refused, "Cannot publish files safely") &&
+      check(!refused.completed && !done && errorHas(refused, "interactive conflict window") &&
                 !statRequests && !mutationRequests && files.size() == size_t(occupied) &&
                 (!occupied || files.at(target).data == "other writer"),
-            "FTP/FTPS copy refuses an occupied or unused name before provider access");
+            "Unattended FTP/FTPS copy refuses an occupied or unused name before provider access");
     }
+    const auto target = ChildLocation(folder, LocationLeaf(source));
+    const auto alternate = ChildLocation(folder, "different name.txt");
+    Hooks interactive = hooks;
+    FtpUploadMode mode = FtpUploadMode::Ask;
+    Decision answer = Decision::Skip;
+    int questions = 0;
+    interactive.ftpUploadMode = [&](const auto &, bool) { return mode; };
+    interactive.ftpConflict = [&](const auto &, auto &name) {
+      ++questions;
+      name = LocationLeaf(alternate);
+      return answer;
+    };
+    Job upload{Action::Copy, {source}, folder};
+    reset();
+    files = {{target, {"original"}}};
+    const auto skipped = RunVirtual(upload, interactive);
+    check(skipped.skipped == 1 && !mutationRequests && questions == 1, "FTP Skip changes nothing");
+    answer = Decision::KeepBoth;
+    const auto renamed = RunVirtual(upload, interactive);
+    check(renamed.completed == 1 && files.at(target).data == "original" &&
+              files.at(alternate).data == "new contents" && done == 1,
+          "FTP new name publishes verified staged contents and preserves the conflict");
+    const auto occupied = RunVirtual(upload, interactive);
+    check(!occupied.completed && errorHas(occupied, "already in use") &&
+              files.at(alternate).data == "new contents", "FTP new name refuses an occupied alternative");
+    mode = FtpUploadMode::Overwrite;
+    questions = 0;
+    const auto replaced = RunVirtual(upload, interactive);
+    check(replaced.completed == 1 && files.at(target).data == "new contents" &&
+              !questions && files.size() == 2, "FTP explicit overwrite commits once");
+    reset();
+    files.clear();
+    const auto deniedBatch = RunVirtual({Action::Copy, {source, source}, folder}, interactive);
+    check(!deniedBatch.completed && !mutationRequests && errorHas(deniedBatch, "Ask on conflict"),
+          "FTP unattended bulk overwrite is refused before mutation");
   }
   reset(); auto r = RunVirtual(job, hooks);
   check(r.completed == 1 && r.errors.empty() && done == 1 &&

@@ -103,7 +103,7 @@ int main() {
   auto swapPreview = [&](BWindow &window) {
     auto list = rows(window);
     auto apply = button(window, "apply-rename");
-    return list && apply && !apply->IsEnabled() &&
+    return list && apply && apply->IsEnabled() &&
            PreviewName(*list, 0) == "beta" && PreviewName(*list, 1) == "alpha";
   };
   auto check = [](bool ok, const char *label) {
@@ -197,7 +197,8 @@ int main() {
                     if (!apply || !notice || std::string(notice->Text()) != Listi::kBulkRenamePreviewOnly)
                       return false;
                     window.MessageReceived(apply->Message());
-                    return !apply->IsEnabled();
+                    auto status = dynamic_cast<BStringView *>(window.FindView("rename status"));
+                    return status && std::string(status->Text()) == Listi::kBulkRenamePreviewOnly;
                   }) && Read(a) == "first" && Read(b) == "second",
               "valid names remain preview-only even after a stale Apply message");
 

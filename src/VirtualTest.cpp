@@ -216,11 +216,20 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
       MakeFolder(folder);
       if (protocol == "ftp" || protocol == "ftps") {
         const Job upload{Action::Copy, {local}, folder};
-        check(rejects([&] { PrepareTransfer(upload); }), protocol + " upload refused at selection");
+        check(!rejects([&] { PrepareTransfer(upload); }), protocol + " upload can reach the interactive queue");
         const auto refused = Run(upload, hooks);
-        check(!refused.completed && !refused.errors.empty(), protocol + " queued upload refused");
+        check(!refused.completed && !refused.errors.empty(), protocol + " unattended upload refused");
         check(ListFiles(folder).empty(), protocol + " no staged or published upload");
         check(contents(local) == "upload contents\n", protocol + " local source retained");
+
+        Hooks interactive = hooks;
+        interactive.ftpUploadMode = [](const auto &, bool) { return FtpUploadMode::Ask; };
+        interactive.ftpConflict = [](const auto &, auto &) { return Decision::Skip; };
+        const auto uploaded = Run(upload, interactive);
+        const auto remote = ChildLocation(folder, LocationLeaf(local));
+        check(uploaded.completed == 1 && contents(remote) == contents(local),
+              protocol + " interactive upload publishes the staged file");
+        RemoveFile(remote, false);
 
         // The server fixture owns this sample. Do not seed it via the job under test.
         const auto sample = ChildLocation(url, "hello world.txt");

@@ -176,7 +176,10 @@ Result RunBulkRename(const Job &job, const Hooks &hooks) {
     result.cancelled = true;
     return result;
   }
-  // Also refuse jobs and undo records created by older versions.
+  // O_EXCL claims a name only at creation. Another writer can replace a
+  // placeholder before rename(), which would then overwrite their entry.
+  // A regular-file placeholder cannot be replaced by a directory either.
+  // Keep apply and undo read-only, including jobs from older versions.
   result.errors.push_back(kBulkRenamePreviewOnly);
   for (const auto &source : job.sources) {
     const auto name = job.bulkNames.find(source);

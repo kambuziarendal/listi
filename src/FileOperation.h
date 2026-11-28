@@ -31,6 +31,7 @@ enum class Action {
   UndoBulkRename,
   MakeFile
 };
+enum class FtpUploadMode { Ask, Overwrite, Cancel };
 enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth };
 struct CopyConflict {
   std::string source, destination, proposed;
@@ -119,6 +120,9 @@ struct Hooks {
   std::function<void(const std::string &, const struct stat &)> checkOverwrite;
   // A staged download still depends on the remote original at replacement.
   std::function<void()> checkReplacementSource;
+  // Supplied only by a caller that can present and wait for live user choices.
+  std::function<FtpUploadMode(const std::string &, bool singleFile)> ftpUploadMode;
+  std::function<Decision(const std::string &, std::string &newLeaf)> ftpConflict;
 };
 enum class Publication { NotAttempted, Unknown, Published };
 struct UploadVerification {
