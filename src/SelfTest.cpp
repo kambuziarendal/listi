@@ -351,7 +351,13 @@ int SelfTest() {
   check(r.skipped >= 1 && text(Join(root, "dst/tree/nested/file")) == "keep me",
         "skip-all preserves destination");
   hooks.conflict = [](auto &) { return Decision::ReplaceAll; };
-  r = Run(copy, hooks);
+  const auto existingLink = Join(root, "dst/tree/link");
+  r = Run({Action::Copy, {Join(root, "src/tree/link")}, Join(root, "dst/tree")}, hooks);
+  const auto length = readlink(existingLink.c_str(), link, sizeof(link));
+  check(!r.errors.empty() && !r.completed && length == 11 &&
+            std::string(link, length) == "nested/file",
+        "unsafe symlink replacement is refused without changing the existing link");
+  r = Run({Action::Copy, {Join(root, "src/tree/nested")}, Join(root, "dst/tree")}, hooks);
   check(r.errors.empty() &&
             text(Join(root, "dst/tree/nested/file")) == "test data\n",
         "replace-all replaces only confirmed conflicts");
