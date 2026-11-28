@@ -329,6 +329,20 @@ creation and rename with a second writer. Haiku's
 also checks existence separately from its rename syscall. Neither result
 qualifies bulk metadata, BFS index updates or node-monitor events.
 
+On Haiku R1 beta 6 (hrev59866+79, BFS in QEMU), the two-writer test
+confirmed that rename can replace the entry installed after exclusive create.
+A separate single-rename test retained the selected node and its typed BFS
+attribute. The native queue test exercised confirmation, FTP mode selection
+and submission of an alternative filename through the window controls.
+
+**FTP publication:** A Haiku client against pyftpdlib on Linux passed nine
+FTP interruption/control cases and five certificate-verified implicit FTPS
+cases. The host independently checked the files left on the server. In a
+separate control the same server accepted RNTO over an existing file. This
+is evidence for one implementation, not a promise about other servers.
+Interrupted publication can leave the original under a reported backup name;
+interrupted staging must not publish a partial file under the requested name.
+
 **Recovery from earlier builds.** An interrupted rename from an older build may have left a hidden
 `.listi-recovery-rename-*` review record in the affected folder. Open **Listi → Review interrupted
 operations…** to see the journal path and check its identity before reading
