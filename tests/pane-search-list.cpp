@@ -10,6 +10,7 @@
 #include <ColumnListView.h>
 #include <LayoutBuilder.h>
 #include <Window.h>
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
@@ -48,36 +49,54 @@ namespace {
 class QueryReplies : public BMessageFilter {
 public:
   int completed = 0;
-  enum Mode { Healthy, Skipped, Limited, Error, Cancelled, DroppedBatch } next = Healthy;
-  std::string omit;
-  int omitted = 0;
+  enum Mode { Healthy, Skipped, Limited, Error, Cancelled, DroppedBatch };
+  BMessage currentBegin, begin, done;
+  std::vector<BMessage> currentBatches, batches;
   QueryReplies() : BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE) {}
   filter_result Filter(BMessage *message, BHandler **) override {
-    if (message->what == Listi::kSearchBegin) omitted = 0;
-    if (message->what == Listi::kSearchRows && next != Healthy) {
-      BMessage hit;
-      for (int32 i = 0; message->FindMessage("hit", i, &hit) == B_OK; ++i) {
-        if (hit.GetString("path", "") == omit) {
-          message->RemoveData("hit", i);
-          ++omitted;
-          break;
-        }
-      }
-      if (!message->HasMessage("hit")) return B_SKIP_MESSAGE;
-    }
-    if (message->what == Listi::kSearchDone) {
+    if (message->what == Listi::kSearchBegin) {
+      currentBegin = *message;
+      currentBatches.clear();
+    } else if (message->what == Listi::kSearchRows) {
+      currentBatches.push_back(*message);
+    } else if (message->what == Listi::kSearchDone) {
       ++completed;
-      if (next != Healthy) {
-        if (next != DroppedBatch)
-          message->SetInt64("rowTotal", message->GetInt64("rowTotal", 0) - omitted);
-        message->SetInt64("skipped", next == Skipped ? 1 : 0);
-        message->SetBool("limited", next == Limited);
-        message->SetBool("cancelled", next == Cancelled);
-        if (next == Error) message->SetString("error", "Fixture read failed.");
-        next = Healthy;
-      }
+      begin = currentBegin;
+      batches.swap(currentBatches);
+      done = *message;
     }
     return B_DISPATCH_MESSAGE;
+  }
+  // Replay on the locked pane. Never mutate live worker messages or expect
+  // ten periodic volume scans to finish within the UI fixture's deadline.
+  int Replay(Pane &pane, int64 revision, Mode mode, const std::string &omit) const {
+    BMessage start(begin), finish(done);
+    start.SetInt64("revision", revision);
+    pane.MessageReceived(&start);
+    int omitted = 0;
+    for (const auto &batch : batches) {
+      BMessage rows(batch);
+      rows.SetInt64("revision", revision);
+      BMessage hit;
+      if (mode != Healthy) {
+        for (int32 i = 0; rows.FindMessage("hit", i, &hit) == B_OK; ++i)
+          if (hit.GetString("path", "") == omit) {
+            rows.RemoveData("hit", i);
+            ++omitted;
+            break;
+          }
+      }
+      if (rows.HasMessage("hit")) pane.MessageReceived(&rows);
+    }
+    finish.SetInt64("revision", revision);
+    if (mode != DroppedBatch)
+      finish.SetInt64("rowTotal", finish.GetInt64("rowTotal", 0) - omitted);
+    finish.SetInt64("skipped", mode == Skipped ? 1 : 0);
+    finish.SetBool("limited", mode == Limited);
+    finish.SetBool("cancelled", mode == Cancelled);
+    if (mode == Error) finish.SetString("error", "Fixture read failed.");
+    pane.MessageReceived(&finish);
+    return omitted;
   }
 };
 }
@@ -91,7 +110,9 @@ int main() {
   std::string root(resolved), a = root + "/one", b = root + "/two";
   if (mkdir(a.c_str(), 0700) || mkdir(b.c_str(), 0700))
     return 2;
-  const std::string leaf = "match.live", left = a + "/" + leaf, right = b + "/" + leaf;
+  const std::string prefix = "pane-" + root.substr(root.rfind('/') + 1);
+  const std::string leaf = prefix + ".live", left = a + "/" + leaf, right = b + "/" + leaf;
+  const std::string extra = a + "/" + prefix + "-extra.live";
   std::ofstream(left) << "first";
   std::ofstream(right) << "second";
 
@@ -126,7 +147,7 @@ int main() {
   pane->Navigate(root.c_str());
   check(await(folder), "physical folder opens");
   BMessage open(kOpenSearchList);
-  SavedSearch saved{"Live documents", {root, "name==\"*.live\"", true}, true};
+  SavedSearch saved{"Live documents", {root, "name==\"" + prefix + "*.live\"", true}, true};
   saved.WriteTo(open);
   pane->MessageReceived(&open);
   // The first volume-wide BFS query can require cold index reads. Live changes
@@ -165,11 +186,10 @@ int main() {
         pane->CaptureNavigation().focused == selected.focused &&
         pane->CaptureNavigation().scroll == selected.scroll,
         "identical healthy live results preserve selection, focus and scroll");
-  replies->omit = right;
+  int64 revision = std::max(replies->done.GetInt64("revision", 0), replies->currentBegin.GetInt64("revision", 0));
   for (auto partial : {QueryReplies::Skipped, QueryReplies::Limited, QueryReplies::Error,
                        QueryReplies::Cancelled, QueryReplies::DroppedBatch}) {
-    replies->next = partial;
-    check(nextCompletion() && replies->omitted == 1 && status &&
+    check(replies->Replay(*pane, ++revision, partial, right) == 1 && status &&
               std::string(status->Text()).find("Stale search") == 0 &&
               pane->CaptureNavigation().selection == selected.selection &&
               pane->CaptureNavigation().focused == selected.focused &&
@@ -181,10 +201,14 @@ int main() {
     check(refusedDrag && !pane->LocationValid() && pane->Selected().empty() &&
               pane->SelectedLocalIdentities().empty() && pane->SelectedPath().empty(),
           "stale rows cannot become clipboard, shelf, drag or file operation inputs");
-    check(nextCompletion() && ready() && pane->Selected().size() == 2 &&
+    replies->Replay(*pane, ++revision, QueryReplies::Healthy, "");
+    check(ready() && pane->Selected().size() == 2 &&
               pane->CaptureNavigation().focused == selected.focused && folderSort(),
           "a later complete refresh re-enables the same verified selection");
   }
+  // End the synthetic sequence before checking genuine live revisions.
+  pane->Reload();
+  check(matches(2) && pane->Selected().size() == 2, "a fresh subscription starts after protocol replay");
   // This time the worker, not the UI filter, observes an incomplete scan.
   // No new request: the live subscription must survive the failure and later
   // establish absence, not merely recover when its old selection still exists.
@@ -196,6 +220,10 @@ int main() {
            std::string(status->Text()).find("Stale search") == 0;
   }, 12000000);
   fault = Recheck::Off;
+  if (!incompleteLive)
+    std::cerr << "Live I/O fault: lookups=" << lookups.load() << ", completions=" << replies->completed
+              << ", last revision=" << replies->done.GetInt64("revision", -1)
+              << ", live=" << replies->done.GetBool("live", false) << ", status=" << status->Text() << '\n';
   check(incompleteLive && pane->CaptureNavigation().selection.count(right) &&
             pane->Selected().empty(), "worker I/O failure keeps B selected for display only");
   const auto retiredRight = b + "/old";
@@ -212,7 +240,7 @@ int main() {
   check(await([&] { return ready() && replies->completed >= beforeRefresh + 2; }, 15000000) &&
             folderSort(), "manual reload preserves a pending refresh and sort");
 
-  std::ofstream(a + "/extra.live") << "extra";
+  std::ofstream(extra) << "extra";
   check(matches(3) && pane->Selected().size() == 2 &&
         pane->CaptureNavigation().focused == reselectedFocus,
         "new live hit preserves multi-selection and focused original");
@@ -332,7 +360,7 @@ int main() {
   unlink((a + "/retained").c_str());
   for (int i = 0; i < 80; ++i)
     unlink((root + "/scroll-" + std::to_string(i)).c_str());
-  for (const auto &path : {left, right, a + "/extra.live", a + "/old"}) unlink(path.c_str());
+  for (const auto &path : {left, right, extra, a + "/old"}) unlink(path.c_str());
   rmdir(a.c_str());
   rmdir(b.c_str());
   rmdir(root.c_str());
