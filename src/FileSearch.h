@@ -13,6 +13,10 @@ struct SearchRequest {
   SearchFilters filters;
   bool flat = false; // Recursive regular files with a root-relative parent.
 
+  // BQuery has no recursive-folder scope. Bound full-volume candidates
+  // independently of entries examined inside the selected folder.
+  size_t volumeVisitLimit = 1000000;
+
   // Shared by saved queries and worker messages; not execution limits or flat mode.
   bool WriteCriteria(BMessage &) const;
   static SearchRequest ReadCriteria(const BMessage &);
@@ -27,6 +31,7 @@ struct SearchSummary {
   size_t visited = 0, matched = 0, skipped = 0;
   bool cancelled = false, limited = false;
   std::string error;
+  size_t volumeVisited = 0;
 };
 // Read-only snapshot. Callbacks execute on the caller's worker, never a UI thread.
 // Returning false from deliver stops the search; it never silently drops rows.

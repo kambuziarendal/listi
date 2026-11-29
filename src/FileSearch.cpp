@@ -84,7 +84,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
       request.expression.size() > 4096 ||
       request.expression.find('\0') != std::string::npos ||
       request.root.find('\0') != std::string::npos || !request.resultLimit ||
-      !request.visitLimit) {
+      !request.visitLimit || (request.predicate && !request.volumeVisitLimit)) {
     out.error =
         "Choose a local folder and a name, file filter or BFS formula (up to 4096 bytes).";
     return out;
@@ -165,11 +165,13 @@ SearchSummary SearchFiles(const SearchRequest &request,
         out.error = std::string("BFS results: ") + strerror(status);
         break;
       }
-      if (out.visited >= request.visitLimit) {
+      if (out.volumeVisited >= request.volumeVisitLimit) {
         out.limited = true;
+        out.error = "BFS searches the whole volume. Its scan limit was reached; "
+                    "matches in the selected folder may be missing.";
         break;
       }
-      ++out.visited;
+      ++out.volumeVisited;
       BPath path;
       struct stat st;
       if (entry.GetPath(&path) != B_OK) {
@@ -179,6 +181,12 @@ SearchSummary SearchFiles(const SearchRequest &request,
       if (!Within(path.Path(), root) || path.Path() == root ||
           excluded(path.Path()))
         continue;
+      if (out.visited >= request.visitLimit) {
+        out.limited = true;
+        out.error = "The search limit for the selected folder was reached.";
+        break;
+      }
+      ++out.visited;
       if (InterruptedVolumes().Contains(path.Path())) {
         ++out.skipped;
         continue;
