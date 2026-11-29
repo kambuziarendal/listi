@@ -353,17 +353,11 @@ On download, an observed tightening of source folder permissions stops further
 publication. Earlier deliveries stay where they were written; an existing
 destination folder keeps its own permissions.
 
-FTP and FTPS servers choose which entries to list, even with MLSD. Folder
-downloads and comparisons can verify individual visible files, not that the
-server showed every file. A missing name does not by itself mean the name is
-free. For an interactive upload, choose **Ask on conflict** to check each name. If a name is occupied,
-skip the file or enter an unused name. Listi does not move the existing file
-aside. The upload is staged and its bytes are checked before publication.
-Ask is not an atomic “never overwrite” mode:
-another client may create the destination after the last check, and the
-server may replace it on rename. Do not use this mode when losing a competing
-file would be unacceptable. Unattended uploads, direct rename and same-server
-move are not supported on FTP or FTPS.
+FTP and FTPS are read-only in Listi. Browse, preview, compare or copy files
+from the server. Use SFTP or SMB to upload or change files: FTP cannot
+publish a file without risking replacement of another client's file.
+Folder downloads and comparisons verify visible files only. Even with MLSD,
+the server may hide entries.
 
 Haiku's native
 same-volume move to an unused local name likewise checks the name before a
@@ -467,9 +461,9 @@ name and click **Set name**. The preview permits a name another selected row
 will release, but rejects duplicate outputs and occupied, unrelated names.
 In beta the preview does not change any files. Applying or undoing a batch is
 unavailable because another program can replace even an exclusively created
-placeholder before the final rename. For a single local rename, Listi asks
-before replacing an existing entry and checks its identity again after the
-answer. That check does not lock the name.
+placeholder before the final rename. A single local rename is also unavailable: Haiku cannot atomically
+rename only if the new name is free. To make a separate copy of a regular file under a new
+name, choose **Duplicate** instead. The original stays in place.
 See the [roadmap](ROADMAP.md#operations-withheld-in-beta).
 
 **Files > Properties** pins one local entry and exposes timestamps, numeric
@@ -574,7 +568,9 @@ Advanced BFS queries can subscribe to live changes. Search results refer to
 original files: deleting a result's file deletes the original. Right-click a result and choose **Show original in panel** to reveal that specific entry.
 
 Search is currently limited to one persistent local volume, 5,000 displayed
-hits and 250,000 examined entries, with explicit incomplete/error outcomes.
+hits and 250,000 entries examined in the search scope. A BFS query also has a
+separate limit on volume-wide work: if that limit is reached, the folder may
+have matches the query did not reach.
 Content, archive-internal, remote and multi-volume search are not supported.
 Date filters apply to current files, not historical snapshots.
 
@@ -586,8 +582,9 @@ list in the originating pane; **Back** returns to the previous location.
 Each row refers to its original file and shows its original folder in Details.
 Use normal multiple selection, Copy, preview or Add to Shelf. For a live BFS
 predicate, additions and removals update the list without transferring a
-selection to a replacement file. An unavailable scope is shown as an error;
-Reload retries the same criteria.
+selection to a replacement file. If an update is incomplete, the last complete
+list and its selection stay visible, marked stale. The panel cannot use those
+rows for file operations until a complete refresh. Reload retries the same criteria.
 
 A search is not a physical folder. To paste or drop files, navigate to an
 actual destination folder. Opening a saved search reruns the criteria; no
@@ -691,8 +688,7 @@ last lookup and the server operation. Panel transfers retain the destination
 identity from the displayed listing through queuing. Recursive Delete rechecks
 the enclosing directories after listing and before removal. The server removes
 by path, not by identity: a receipt confirms the request, not that a concurrent
-replacement was impossible. On FTP and FTPS, the same limitation applies to
-the final rename of an interactive upload.
+replacement was impossible. FTP and FTPS do not allow remote changes in Listi.
 
 An SFTP transfer reuses its authenticated connection for the job, not the
 metadata returned by earlier requests. It checks the named entry without
