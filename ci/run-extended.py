@@ -114,7 +114,7 @@ def extended(config, output, ssh, scratch):
                   '--virtual-test "$PWD/build/virtual" "$PWD/build/known-hosts"',
                   "installed-protocols.log")
         receipts["validate_checks"]((output / "installed-protocols.log").read_text().splitlines(),
-                                    110, "virtual checks")
+                                    112, "virtual checks")
         guest_root = subprocess.check_output([*ssh, "cd ~/listi-ephemeral && pwd"],
                                              text=True, timeout=20).strip()
         (scratch / "ssh").write_text("#!/bin/sh\nexec " + shlex.join(ssh) + ' "$@"\n')

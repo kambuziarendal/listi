@@ -49,33 +49,16 @@ void TestLoopbackTransfer(const std::string &root) {
   for (const auto name : {"first", "second"})
     std::ofstream(Join(source, name)) << name;
   const auto selected = ChildLocation(target, "upload");
-  const auto moved = ChildLocation(target, "previous");
-  std::string delivered;
-  Hooks hooks;
-  hooks.fileDone = [&](const std::string &, const std::string &path) {
-    if (delivered.empty()) {
-      delivered = LocationLeaf(path);
-      RenameFile(selected, moved);
-      MakeFolder(selected);
-    }
-  };
   const Job job{Action::Copy, {source}, target};
-  const auto stopped = Run(job, hooks);
-  require(!delivered.empty() && !stopped.completed && stopped.partialCopies == 1 &&
-              !stopped.errors.empty() && stopped.errors.front().find(selected) != std::string::npos &&
-              ListFiles(moved).size() == 1 && ListFiles(selected).empty() &&
-              bytes(ChildLocation(moved, delivered)) == delivered,
-          "changed destination did not stop at the first acknowledged child");
-  require(std::any_of(stopped.outcomes.begin(), stopped.outcomes.end(), [&](const auto &entry) {
-            return entry.destination == ChildLocation(selected, delivered) &&
-                   entry.upload && entry.upload->publication == Publication::Published;
-          }), "missing first delivery receipt");
-  const auto retry = Run(job, {});
-  require(retry.completed == 1 && retry.errors.empty(), "fresh upload retry failed");
-  for (const auto name : {"first", "second"})
-    require(bytes(Join(source, name)) == name && bytes(ChildLocation(selected, name)) == name,
-            "fresh upload retry did not preserve both originals and both deliveries");
+  const auto refused = Run(job, {});
+  require(!refused.completed && !refused.errors.empty() && ListFiles(target).empty(),
+          "FTP folder upload should be refused before creating its first entry");
 
+  // Seed the private test namespace directly; downloads remain supported.
+  MakeFolder(selected);
+  for (const auto name : {"first", "second"})
+    UploadFile(Join(source, name), ChildLocation(selected, name), {});
+  const std::string delivered = "first";
   FileEntry folder, file;
   require(StatFile(selected, folder) && StatFile(ChildLocation(selected, delivered), file) &&
               !folder.permissionsKnown && !file.permissionsKnown, "fixture unexpectedly supplied modes");
@@ -231,10 +214,10 @@ int SelfTest() {
   if (getenv("LISTI_TEST_FTP_AUDIT")) {
     try {
       TestLoopbackTransfer(root);
-      check(true, "loopback FTP upload folder identity, retry receipts and private download modes");
+      check(true, "loopback FTP upload refusal and private download modes");
     } catch (const std::exception &e) {
       std::cerr << e.what() << std::endl;
-      check(false, "loopback FTP upload folder identity, retry receipts and private download modes");
+      check(false, "loopback FTP upload refusal and private download modes");
     }
   }
   check(MatchesNameFilter("notes.txt", ""), "empty filter shows all names");
@@ -368,7 +351,13 @@ int SelfTest() {
   check(r.skipped >= 1 && text(Join(root, "dst/tree/nested/file")) == "keep me",
         "skip-all preserves destination");
   hooks.conflict = [](auto &) { return Decision::ReplaceAll; };
-  r = Run(copy, hooks);
+  const auto existingLink = Join(root, "dst/tree/link");
+  r = Run({Action::Copy, {Join(root, "src/tree/link")}, Join(root, "dst/tree")}, hooks);
+  const auto length = readlink(existingLink.c_str(), link, sizeof(link));
+  check(!r.errors.empty() && !r.completed && length == 11 &&
+            std::string(link, length) == "nested/file",
+        "unsafe symlink replacement is refused without changing the existing link");
+  r = Run({Action::Copy, {Join(root, "src/tree/nested")}, Join(root, "dst/tree")}, hooks);
   check(r.errors.empty() &&
             text(Join(root, "dst/tree/nested/file")) == "test data\n",
         "replace-all replaces only confirmed conflicts");

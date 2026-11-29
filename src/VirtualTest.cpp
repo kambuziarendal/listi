@@ -214,6 +214,44 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
       check(contents(ChildLocation(url, "Årsrapport.txt")) == "UTF-8 test\n",
             std::string(protocol) + " UTF-8 filename");
       MakeFolder(folder);
+      if (protocol == "ftp" || protocol == "ftps") {
+        const Job upload{Action::Copy, {local}, folder};
+        check(!rejects([&] { PrepareTransfer(upload); }), protocol + " upload can reach the interactive queue");
+        const auto refused = Run(upload, hooks);
+        check(!refused.completed && !refused.errors.empty(), protocol + " unattended upload refused");
+        check(ListFiles(folder).empty(), protocol + " no staged or published upload");
+        check(contents(local) == "upload contents\n", protocol + " local source retained");
+
+        Hooks interactive = hooks;
+        interactive.ftpUploadMode = [](const auto &, bool) { return FtpUploadMode::Ask; };
+        interactive.ftpConflict = [](const auto &, auto &) { return Decision::Skip; };
+        const auto uploaded = Run(upload, interactive);
+        const auto remote = ChildLocation(folder, LocationLeaf(local));
+        check(uploaded.completed == 1 && contents(remote) == contents(local),
+              protocol + " interactive upload publishes the staged file");
+        RemoveFile(remote, false);
+
+        // The server fixture owns this sample. Do not seed it via the job under test.
+        const auto sample = ChildLocation(url, "hello world.txt");
+        const auto localFolder = ChildLocation(root, protocol + "-download");
+        MakeFolder(localFolder);
+        const auto sampleCopy = ChildLocation(localFolder, "hello world.txt");
+        const auto download = Run({Action::Copy, {sample}, localFolder}, hooks);
+        check(download.completed == 1 && download.errors.empty(), protocol + " download through jobs");
+        check(contents(sampleCopy) == "Listi network fixture\n", protocol + " downloaded contents");
+        FileEntry shown, saved;
+        check(StatFile(sample, shown) && StatFile(sampleCopy, saved) &&
+                  (!shown.permissionsKnown || saved.permissions == shown.permissions) &&
+                  (!shown.modifiedKnown || saved.modified == shown.modified),
+              protocol + " download preserves available mode and mtime");
+        check(!unlink(sampleCopy.c_str()) && !rmdir(localFolder.c_str()),
+              protocol + " remove local fixture copy");
+        const auto trash = Run({Action::Trash, {sample}, root}, hooks);
+        check(!trash.errors.empty() && StatFile(sample, stat), protocol + " no permanent delete fallback");
+        RemoveFile(folder, true);
+        check(!StatFile(folder, stat), protocol + " remove empty test folder");
+        continue;
+      }
       auto transfer = Run({Action::Copy, {local}, folder}, hooks);
       check(transfer.errors.empty(), std::string(protocol) + " staged upload");
       for (auto &error : transfer.errors)

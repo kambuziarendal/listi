@@ -181,6 +181,12 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   both the staging file and the final copy. During publication the new name
   can be visible before the copy finishes. If interrupted, consult the job
   report and recovery inventory before using a partial copy.
+- When replacing a local file or editing an archive, Listi first moves the
+  previous entry into a private recovery folder. It then claims the destination
+  name exclusively. If another program takes that name, Listi leaves its file
+  alone. After an interruption, check the recovery path before using the
+  destination: it may be absent or incomplete. For a symbolic link, choose an
+  unused name instead of replacing an existing entry.
 - **Replace all** applies to pre-existing targets, not to a result already delivered by another source in the same job. For a local copy or move, choose **Keep both** when offered, or skip the entry. An existing folder with a different on-disk spelling is not merged automatically on retry; use a separate name if both folders should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.
 - A regular copy to FAT can ask **Copy without attributes**: the file bytes can
@@ -358,13 +364,19 @@ destination folder keeps its own permissions.
 FTP and FTPS servers choose which entries to list, even with MLSD. Folder
 downloads and comparisons can verify individual visible files, not that the
 server showed every file. A missing name does not by itself mean the name is
-free. FTP rename cannot atomically promise not to replace a destination;
-Listi therefore refuses direct FTP and FTPS rename and same-server move. Check any reported recovery
-path after a failed upload, even if a directory listing does not show it.
+free. For an interactive upload, choose **Ask on conflict** to check each name. For one file you may
+instead explicitly authorize **Overwrite**. When Ask finds a conflict, replace the
+file, skip it or enter another name. The file is uploaded under a temporary
+name and its bytes are checked before publication. If the existing file has
+already been moved to a backup and publication fails, inspect the recovery
+path in Job Details: Listi does not use a second, unconditional FTP rename
+to restore over a possible new arrival. Ask is not an atomic “never overwrite” mode:
+another client may create the destination after the last check, and the
+server may replace it on rename. Do not use this mode when losing a competing
+file would be unacceptable. Unattended uploads, direct rename and same-server
+move are not supported on FTP or FTPS.
 
-Avoid concurrent writers to the same destination during FTP upload. Creating a new name requires an exact lookup that distinguishes
-absence from an ambiguous failure; not all FTP servers provide one. The
-final server rename is not an atomic no-replace operation. Haiku's native
+Haiku's native
 same-volume move to an unused local name likewise checks the name before a
 separate rename. A competing process creating that name in between is not
 protected by the check.
@@ -468,13 +480,12 @@ choose **Update preview** to compare current and proposed names.
 Rules preserve extensions. For a swap, select each row, type its complete new
 name and click **Set name**. The preview permits a name another selected row
 will release, but rejects duplicate outputs and occupied, unrelated names.
-**Apply rename** submits only the checked preview. An interrupted batch tries
-to restore its original names; review Operations for any retained entries.
-
-With the queue idle, use **Files > Undo last bulk rename**. Undo rechecks
-identities and contents and refuses changed entries. A batch too large or
-unreadable to verify has no undo. Haiku's rename API cannot atomically exclude
-a competing writer between the final destination check and the rename.
+In beta the preview does not change any files. Applying or undoing a batch is
+unavailable because another program can replace even an exclusively created
+placeholder before the final rename. For a single local rename, Listi asks
+before replacing an existing entry and checks its identity again after the
+answer. That check does not lock the name.
+See the [roadmap](ROADMAP.md#operations-withheld-in-beta).
 
 **Files > Properties** pins one local entry and exposes timestamps, numeric
 ownership, ordinary octal permissions and supported typed BFS attributes. Saves
@@ -729,8 +740,8 @@ last lookup and the server operation. Panel transfers retain the destination
 identity from the displayed listing through queuing. Recursive Delete rechecks
 the enclosing directories after listing and before removal. The server removes
 by path, not by identity: a receipt confirms the request, not that a concurrent
-replacement was impossible. Direct FTP/FTPS Rename and Move are
-refused because those protocols cannot safely preserve a competing target.
+replacement was impossible. On FTP and FTPS, the same limitation applies to
+the final rename of an interactive upload.
 
 An SFTP transfer reuses its authenticated connection for the job, not the
 metadata returned by earlier requests. It checks the named entry without

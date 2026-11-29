@@ -3,7 +3,6 @@
 #include "FileOperation.h"
 #include "FolderCompare.h"
 #include "JobSnapshot.h"
-#include "RecoveryInventory.h"
 #include "VirtualFile.h"
 #include <Application.h>
 #include <TextView.h>
@@ -535,65 +534,20 @@ void CheckIdentity(const std::string &ftp, const std::string &local) {
            mode + ": independent read confirms bytes, size, time and identity");
   }
 }
-void CheckStagedRecovery(const std::string &ftp, const std::string &sftp,
-                         const std::string &local) {
-  const std::string payload = "stage payload";
-  const std::string source = local + "/upload.txt";
-  std::ofstream(source) << payload;
-  const auto signals = ChildLocation(sftp, "signals");
-  for (const std::string mode : {"upload-uncertain", "upload-cancel", "upload-mlsd", "cancel-mlsd", "upload-cleanup"}) {
-    const bool interrupt = mode == "upload-cancel" || mode == "cancel-mlsd";
-    const auto remote = ChildLocation(ftp, mode);
-    bool sent = false, cancel = false;
-    Hooks hooks;
-    if (interrupt) {
-      hooks.proceed = [&] { return !cancel; };
-      hooks.progress = [&](const auto &, uint64_t n) {
-        if (n)
-          sent = true;
-        else if (sent) {
-          // Independent side channel. The fixture signals only upon RETR of
-          // the .part file, after the client has received the STOR reply.
-          FileEntry signal;
-          if (StatFile(ChildLocation(signals, mode), signal)) {
-            cancel = true;
-            throw Cancelled();
-          }
-        }
-      };
-    }
-    auto result = Copy(source, remote, hooks);
-    Expect(!result.completed && result.cancelled == interrupt &&
-               (interrupt || !result.errors.empty()), mode + ": not reported as published");
-    const auto row = std::find_if(result.outcomes.begin(), result.outcomes.end(),
-                                  [](const auto &r) { return r.upload.has_value(); });
-    if (mode == "upload-cleanup") {
-      const auto records = ReviewRecovery("", RecoveryReview::JournalOnly);
-      const auto remaining = ListFiles(remote);
-      Expect(row != result.outcomes.end() && row->upload->contentVerified &&
-                 row->upload->bytesWritten == payload.size() && row->upload->recoveryPaths.empty() &&
-                 remaining.size() == 1 && remaining.front().name == "upload.txt" &&
-                 RemoteBytes(remaining.front().path) == "other client" &&
-                 records.find(remote + "/.listi-") == std::string::npos,
-             "verified FTP cleanup removes actual stage and retires its journal");
-      continue;
-    }
-    Expect(row != result.outcomes.end() && row->upload->bytesWritten == payload.size() &&
-               row->upload->sourceRetained && !row->upload->contentVerified &&
-               row->upload->publication == Publication::NotAttempted &&
-               row->upload->recoveryPaths.size() == 1,
-           mode + ": acknowledged bytes and unpublished recovery path in receipt");
-    const auto &stage = row->upload->recoveryPaths.front();
-    const auto review = ReviewRecovery("", RecoveryReview::JournalOnly);
-    const auto visible = ListFiles(remote);
-    Expect(std::none_of(visible.begin(), visible.end(), [&](const auto &e) { return e.path == stage; }) &&
-               ParentLocation(stage) == remote && RemoteBytes(stage) == payload &&
-               review.find(stage) != std::string::npos && Read(source) == payload,
-           mode + ": receipt and journal identify actual retained upload");
-    FileEntry marker;
-    Expect(!StatFile(ChildLocation(ftp, "rename-command-seen"), marker),
-           mode + ": no publication command reached server");
-  }
+void CheckUploadRefusal(const std::string &ftp, const std::string &local) {
+  // The fixture conceals this existing target from its directory listing.
+  const auto remote = ChildLocation(ftp, "guarded-rename");
+  const auto target = ChildLocation(remote, ".settings");
+  const auto source = local + "/.settings";
+  std::ofstream(source) << "replacement";
+  Hooks hooks;
+  hooks.conflict = [](const auto &) { return Decision::Replace; };
+  const auto result = Copy(source, remote, hooks);
+  FileEntry marker;
+  Expect(!result.completed && !result.errors.empty() && Read(source) == "replacement" &&
+             RemoteBytes(target) == "hidden\n" &&
+             !StatFile(ChildLocation(ftp, "rename-command-seen"), marker),
+         "FTP upload refused without replacing a hidden target");
 }
 void CheckFtpCompare(const std::string &ftp, const std::string &local) {
   auto folder = local + "/ftp-compare";
@@ -747,7 +701,7 @@ int main() {
     Expect(!tooOpen.completed && !tooOpen.errors.empty() && modeOf(finalFolder) == 0755 &&
                modeOf(finalFolder + "/private-memo") < 0, "unknown FTP mode refuses a more accessible merge");
     CheckIdentity(ftp, local);
-    CheckStagedRecovery(ftp, sftp, local);
+    CheckUploadRefusal(ftp, local);
     // An explicit epoch is not the same as an omitted or malformed fact.
     const auto epoch = Stat(ftp, "epoch");
     Expect(epoch.modifiedKnown && epoch.modified == 0, "MLSD explicit epoch");

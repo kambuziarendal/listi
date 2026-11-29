@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "LocalMoveTree.h"
+#include "HeldEntry.h"
+#include "DirectoryFinalization.h"
 #include "MoveVolume.h"
 #include "ArchiveMetadata.h"
 #include "VirtualFile.h"
@@ -182,9 +184,19 @@ void LocalMoveTree::Remove(const std::string &selected, const Hooks &hooks) {
             "Source changed during cleanup: " + path);
     if (portable)
       Portable(path, now);
-    Require(!(directory ? rmdir(path.c_str()) : unlink(path.c_str())),
-            "Source cleanup was incomplete. Verified destination retained: " +
-                path);
+    const auto parentPath = ParentLocation(path);
+    const auto &expectedParent = entries.count(parentPath)
+        ? entries.at(parentPath) : parents.at(parentPath);
+    PinnedDirectory parent(parentPath, expectedParent.st_dev, expectedParent.st_ino);
+    HeldEntry captured(parent.Descriptor(), parentPath, LocationLeaf(path));
+    captured.Take(now);
+    try {
+      Check(hooks); // The verified destination must still exist before source disposal.
+    } catch (...) {
+      throw std::runtime_error("Destination no longer confirmed; inspect captured source in " +
+                               captured.Location());
+    }
+    captured.Discard();
   };
   // Descendants are contiguous in the sorted snapshot. Reverse order
   // removes each child before its parent without listing the live tree.

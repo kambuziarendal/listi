@@ -88,7 +88,7 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 **Collect without copying.** Add local files from different folders to the **Shelf**, or drop them on its sidebar. Save a named collection, relink a missing original, or copy, move or archive the whole Shelf. Removing a reference does not delete its file.
 
-**Name and create.** Right-click a writable folder's background for **New file** or **New folder**. Duplicate creates a copy; a symbolic link points to the original. For a batch rename, preview numbering, prefixes, suffixes or replacements, adjust individual names, then apply. Undo is available for the last eligible batch if its files still match.
+**Name and create.** Right-click a writable folder's background for **New file** or **New folder**. Duplicate creates a copy; a symbolic link points to the original. For a batch rename, preview numbering, prefixes, suffixes or replacements and adjust individual names. The beta does not apply or undo a batch.
 
 **Compare and share a list.** **Listi > Compare folders…** compares names and sizes or reads contents for SHA-256. It shows differences rather than synchronising or deleting, and doesn't compare permissions or BFS attributes. **Copy as** puts names or paths on the clipboard; **Export file list…** writes selected or visible entries to a new CSV. Pasting clipboard text or an image into a writable folder can instead create a new text file or PNG. [Comparison](GUIDE.md#folder-comparison) · [CSV export](GUIDE.md#export-a-file-list)
 
@@ -106,7 +106,7 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 Writable local formats support selected additions, renames and removals through a rebuild. Edit a regular member in an external editor and resume its save-back session later. Decrypted working copies can remain on disk. Reading a format does not imply it is writable: examples include selected multipart archives (read only) and single-volume RAR5 (Store writer). [ZIP, 7z, TAR, RAR, ISO and other formats](GUIDE.md#archives) · [Archive editing](GUIDE.md#editing-an-archive-member)
 
-**Servers.** **Listi > Connect to server…** opens SMB, SFTP, FTP or FTPS in a pane. Browse, preview or transfer against a local folder using the usual queue. Supply passwords separately from the URL; Advanced includes the SMB domain and SSH keys/known hosts. A second login cannot silently change the account used by an existing route. Plain FTP is unencrypted. Network copies do not carry BFS attributes; available timestamps, operations and recovery depend on the server. [Connections and transfer limits](GUIDE.md#network-locations)
+**Servers.** **Listi > Connect to server…** opens SMB, SFTP, FTP or FTPS in a pane. Browse, preview or transfer against a local folder using the usual queue. Supply passwords separately from the URL; Advanced includes the SMB domain and SSH keys/known hosts. A second login cannot silently change the account used by an existing route. Plain FTP is unencrypted. FTP and FTPS offer interactive staged uploads, not guaranteed no-overwrite publication. Network copies do not carry BFS attributes; available timestamps, operations and recovery depend on the server. [Connections and transfer limits](GUIDE.md#network-locations)
 
 ## Use Haiku's tools without losing your place
 

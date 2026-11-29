@@ -241,6 +241,9 @@ std::string ReviewRecovery(const std::string &inventory, RecoveryReview mode,
                   " (" + Printable(message.GetString("outcome", "interrupted or active")) + ")";
         review += "\nSource: " + Printable(message.GetString("source", "")) +
                   "\nDestination: " + Printable(message.GetString("destination", ""));
+        if ((kind == "copy" || kind == "archive") && phase >= int(RecoveryPhase::Publishing))
+          review += "\nIf a previous destination was captured, inspect " + Printable(path + ".previous") +
+                    " (original filename inside).";
         if (remote)
           review += "\nPossible original (manual inspection): " +
                     Printable(message.GetString("backup", ""));

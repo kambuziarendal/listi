@@ -478,6 +478,63 @@ struct Runner {
     else
       result.outcomes.push_back(std::move(entry));
   }
+  std::optional<FtpUploadMode> ftpMode;
+  void ChooseFtpUploadMode() {
+    // RFC 959 defines RNFR/RNTO but no atomic rename-if-absent. Neither a
+    // missing MLST result nor a successful test on one server closes that gap.
+    if (hooks.privateStaging || !hooks.ftpUploadMode || !hooks.ftpConflict)
+      throw std::runtime_error("FTP/FTPS uploads require an interactive conflict window. "
+                               "Unattended uploads cannot protect a name from concurrent writers.");
+    FileEntry source;
+    const bool singleFile = job.sources.size() == 1 &&
+        StatFile(job.sources.front(), source, Control(job.sources.front())) && !source.directory && !source.link;
+    const auto path = singleFile ? ChildLocation(job.destination, LocationLeaf(job.sources.front())) : job.destination;
+    ftpMode = hooks.ftpUploadMode(path, singleFile);
+    if (ftpMode == FtpUploadMode::Cancel)
+      throw Cancelled();
+    if (ftpMode == FtpUploadMode::Overwrite && !singleFile)
+      throw std::runtime_error("For a folder or multiple FTP files, choose Ask on conflict.");
+  }
+  // Keep the digest of the version shown before an overwrite decision. A
+  // missing read permission should not prevent skipping or changing the name.
+  bool ResolveFtpConflict(const std::string &src, std::string &dst, bool &exists,
+                          const FileEntry &source, const FileEntry &target, std::string &digest) {
+    if (!ftpMode || !exists || (source.directory && target.directory && !target.link))
+      return true;
+    std::exception_ptr readFailure;
+    if (!source.directory && !target.directory && !target.link) {
+      try {
+        digest = RemoteDigest(dst, Control(dst, false));
+      } catch (const std::runtime_error &) {
+        readFailure = std::current_exception();
+      }
+    }
+    if (ftpMode == FtpUploadMode::Ask) {
+      std::string newLeaf;
+      const auto decision = hooks.ftpConflict(dst, newLeaf);
+      if (decision == Decision::Abort)
+        throw Cancelled();
+      if (decision == Decision::Skip) {
+        ++result.skipped;
+        RecordOutcome({src, dst, "skipped", ""});
+        return false;
+      }
+      if (decision == Decision::KeepBoth) {
+        const auto alternate = ChildLocation(ParentLocation(dst), newLeaf);
+        FileEntry occupied;
+        if (StatFile(alternate, occupied, Control(dst, false)))
+          throw std::runtime_error("The new FTP name is already in use: " + alternate);
+        exists = false;
+        dst = alternate;
+        return true;
+      }
+      if (decision != Decision::Replace)
+        throw std::runtime_error("Choose Overwrite, Skip, or a new name for this FTP file.");
+    }
+    if (readFailure)
+      std::rethrow_exception(readFailure);
+    return true;
+  }
   bool replaceAll = false, skipAll = false;
   bool selectedDirectory = false;
   size_t visited = 0;
@@ -721,7 +778,7 @@ struct Runner {
     throw std::runtime_error("SFTP download plan changed. Refresh and try again: " + target);
   }
 
-  void Copy(const std::string &src, const std::string &dst, int depth = 0,
+  void Copy(const std::string &src, std::string dst, int depth = 0,
             const FileEntry *discovered = nullptr) {
     if (depth > 128 || ++visited > 200000)
       throw std::runtime_error("Folder tree exceeds the transfer limit");
@@ -784,10 +841,15 @@ struct Runner {
       if (planned == localUploadPlan.end() || planned->second != exists)
         throw std::runtime_error("SFTP upload plan changed. Refresh and try again: " + dst);
     }
+    std::string originalDigest;
+    if (!ResolveFtpConflict(src, dst, exists, source, target, originalDigest))
+      return;
     if (exists && target.link)
       throw std::runtime_error(
           "Destination is a link; choose a real folder or file");
     if (source.directory) {
+      if (ftpMode == FtpUploadMode::Overwrite)
+        throw std::runtime_error("For an FTP folder upload, choose Ask on conflict.");
       if (depth == 0)
         selectedDirectory = true;
       if (exists && !target.directory)
@@ -1044,8 +1106,7 @@ struct Runner {
       throw std::runtime_error(
           "This direct transfer cannot update an archive. Copy entries to a "
           "regular folder to edit them.");
-    std::string originalDigest;
-    if (exists) {
+    if (exists && !ftpMode) {
       if (boundSftpParent)
         VerifyRemoteDirectories(control);
       // The answer authorizes the bytes present before the question, not a
@@ -1138,6 +1199,8 @@ struct Runner {
       // Reserve before the server mutation: a lost acknowledgement still
       // leaves a possible delivery that a later root must not overwrite.
       VerifyRemoteDirectories(control);
+      if (ftpMode && StatFile(dst, check, control))
+        throw std::runtime_error("The FTP destination appeared before publication; upload stopped: " + dst);
       ReservePublishedName(dst);
       commitAttempted = true;
       receipt.publication = Publication::Unknown;
@@ -1149,6 +1212,10 @@ struct Runner {
       recovery.Advance(RecoveryPhase::Published);
       entry.status = "completed";
       entry.detail = "Upload content verified.";
+      if (ftpMode) {
+        result.copyLimitations = true;
+        entry.detail += " FTP cannot exclude concurrent replacement between the last lookup and rename.";
+      }
       for (const auto &[path, folder] : remoteDirectories)
         if (folder.revision.providerIdentity.empty()) {
           result.copyLimitations = true;
@@ -1448,6 +1515,8 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
     if (job.action == Action::Copy || job.action == Action::Move)
       CheckNetworkTransferDestination(job.sources, ParseLocation(job.destination));
     const auto destination = ParseLocation(job.destination);
+    if (job.action == Action::Copy && (destination.scheme == "ftp" || destination.scheme == "ftps"))
+      runner.ChooseFtpUploadMode();
     const bool sftpDestination = (job.action == Action::Copy || job.action == Action::Move) &&
                                  destination.scheme == "sftp";
     const bool sftpDownload = job.action == Action::Copy && destination.Local() &&

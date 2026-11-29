@@ -319,20 +319,31 @@ prevent the test user from writing.
 
 ### Bulk rename and undo
 
-In the bulk rename preview, select a row, enter its exact new leaf name and
-click **Set name**. To swap two names, do this for both rows, then apply the
-checked preview. **Use rules** removes a row override. With the queue idle,
-**Files → Undo last bulk rename** checks the names, entry identities and
-contents again before moving anything. Undo is session-only, covers the latest
-successful batch, and does not overwrite an occupied original name. An
-unreadable, unusually deep or large batch can rename without undo; undo
-verification is limited to 512 MiB and 200,000 entries per batch.
+Beta check: edit individual names or rules and update the preview. Check that
+neither the original filenames nor their contents change. Applying a valid plan must explain the beta restriction and leave
+every entry untouched. Previously queued apply and undo requests must report refusal without
+modifying an entry. The native cases are `bulk-rename`, `bulk-rename-window`
+and `operation-queue`. The bulk fixture reproduces the gap between exclusive
+creation and rename with a second writer. Haiku's
+[BEntry implementation](https://github.com/haiku/haiku/blob/1200d7580c88cad19c29845e0e89f461d9979dba/src/kits/storage/Entry.cpp#L724-L732)
+also checks existence separately from its rename syscall. Neither result
+qualifies bulk metadata, BFS index updates or node-monitor events.
 
-The native regression injects failures after staging, checks rollback and verifies
-that an entry blocking recovery is retained. If rollback cannot finish, the
-operation report lists verified locations (including hidden
-`.listi-rename-*` names) or says when an entry could not be located. Inspect
-these paths before retrying. An interrupted process may leave a hidden
+On Haiku R1 beta 6 (hrev59866+79, BFS in QEMU), the two-writer test
+confirmed that rename can replace the entry installed after exclusive create.
+A separate single-rename test retained the selected node and its typed BFS
+attribute. The native queue test exercised confirmation, FTP mode selection
+and submission of an alternative filename through the window controls.
+
+**FTP publication:** A Haiku client against pyftpdlib on Linux passed nine
+FTP interruption/control cases and five certificate-verified implicit FTPS
+cases. The host independently checked the files left on the server. In a
+separate control the same server accepted RNTO over an existing file. This
+is evidence for one implementation, not a promise about other servers.
+Interrupted publication can leave the original under a reported backup name;
+interrupted staging must not publish a partial file under the requested name.
+
+**Recovery from earlier builds.** An interrupted rename from an older build may have left a hidden
 `.listi-recovery-rename-*` review record in the affected folder. Open **Listi → Review interrupted
 operations…** to see the journal path and check its identity before reading
 it. It records
@@ -344,12 +355,6 @@ identity is absent, ambiguous, or on a remounted/reassigned device, do not
 guess. Keep the record and entries until the correct mapping is confirmed.
 Listi never replays the record or deletes unrelated entries on restart.
 A successful filesystem flush is not a guarantee against power loss.
-
-Haiku does not provide atomic no-replace or identity-conditional rename.
-Listi pins the parent directory and checks the source and target immediately
-before each step, but an unrelated writer changing either name between the
-checks and the kernel call can defeat the guard. Do not run a batch while another
-application is renaming entries in the same folder.
 
 ### Moving between volumes
 
