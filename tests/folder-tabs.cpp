@@ -6,13 +6,16 @@
 #include <atomic>
 #include <cstring>
 #include "WorkingSets.h"
+#include "WindowOverview.h"
 #include "PanelTools.h"
 #include "Pane.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
 #include "TerminalPanel.h"
+#include <Alert.h>
 #include <Application.h>
 #include <Button.h>
+#include <ListView.h>
 #include <MenuBar.h>
 #include <NodeMonitor.h>
 #include <TextView.h>
@@ -85,6 +88,63 @@ bool Enter(TerminalPanel &terminal, const char *command) {
   text.AddString("bytes", command);
   enter.AddString("bytes", "\n");
   return terminal.HandleKey(&text) && terminal.HandleKey(&enter);
+}
+
+void CheckWorkingSetRetry(BApplication &app, WorkingWindow &owner, const BMessage &set) {
+  BMessage store('wks1'), other;
+  other.AddString("name", "Another set");
+  auto snapshot = StoredItem(set, "window", 0);
+  other.AddMessage("window", &snapshot);
+  store.AddMessage("set", &set);
+  store.AddMessage("set", &other);
+  std::vector<int32> attempted, accepted;
+  auto *dialog = CreateWorkingSetDialog(owner, false, [&](BrowserRequest request) {
+    const int32 index = request.workingSet->GetInt32("setIndex", -1);
+    attempted.push_back(index);
+    if (attempted.size() == 2)
+      return false;
+    accepted.push_back(index);
+    return true;
+  }, store);
+  dialog->Show();
+  dialog->Lock();
+  auto *list = dynamic_cast<BListView *>(dialog->FindView("working set choices"));
+  auto *preview = dynamic_cast<BTextView *>(dialog->FindView("working set preview"));
+  auto *button = dynamic_cast<BButton *>(dialog->FindView("working set accept"));
+  Check(list && preview && button, "open the working set chooser");
+  BMessage submit(*button->Message());
+  dialog->MessageReceived(&submit);
+  Check(accepted == std::vector<int32>{1} &&
+        std::string(button->Label()) == "Open remaining windows" &&
+        strstr(preview->Text(), "1 of 3 windows already queued. Remaining: 2."),
+        "rejected second request leaves the chooser ready for remaining windows");
+  bool acknowledged = false;
+  for (int i = 0; i < app.CountWindows(); ++i) {
+    auto *alert = dynamic_cast<BAlert *>(app.WindowAt(i));
+    if (!alert || !alert->Lock())
+      continue;
+    if (strstr(alert->TextView()->Text(), "first 1 of 3"))
+      acknowledged = alert->ButtonAt(0)->Invoke() == B_OK;
+    alert->Unlock();
+    if (acknowledged)
+      break;
+  }
+  Check(acknowledged, "partial submission notice states exactly what was queued");
+  BMessage selection(*list->SelectionMessage());
+  list->Select(1);
+  dialog->MessageReceived(&selection);
+  Check(std::string(button->Label()) == "Open windows" &&
+        strstr(preview->Text(), "Opens 1 new window."),
+        "selecting another set does not inherit retry progress");
+  list->Select(0);
+  dialog->MessageReceived(&selection);
+  Check(std::string(button->Label()) == "Open remaining windows", "return to the partial set");
+  dialog->MessageReceived(&submit);
+  dialog->MessageReceived(&submit); // A second click may already be in the looper queue.
+  Check(attempted == std::vector<int32>{1, 2, 2, 3} &&
+        accepted == std::vector<int32>{1, 2, 3},
+        "retry and a queued double click submit each accepted window exactly once");
+  dialog->Unlock();
 }
 
 void CheckManyTabs(BWindow &window, const fs::path &left, const fs::path &right) {
@@ -244,6 +304,7 @@ int main() {
     Check(refused && matching == 2, "middle append refuses incomplete working set");
   }
   const auto set = CaptureWorkingSet("Test", selected);
+  CheckWorkingSetRetry(app, dynamic_cast<WorkingWindow &>(*window), set);
   int queued = 0;
   QueueWorkingSet(set, [&](BrowserRequest request) {
     const auto panel = StoredItem(*request.workingSet, "panel", 0);

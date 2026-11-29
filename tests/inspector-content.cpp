@@ -51,15 +51,17 @@ void Write(const std::string &path, const std::string &contents) {
   assert(stream);
 }
 
-std::string PdfFixture() {
+std::string PdfFixture(bool singlePage = false, bool blueFirstPage = false) {
   const std::string red = "1 0 0 rg 0 0 80 60 re f\n";
   const std::string blue = "0 0 1 rg 0 0 80 60 re f\n";
+  const std::string &firstColor = blueFirstPage ? blue : red;
   const std::vector<std::string> objects{
       "<< /Type /Catalog /Pages 2 0 R >>",
-      "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+      singlePage ? "<< /Type /Pages /Kids [3 0 R] /Count 1 >>" :
+                   "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 80 60] /Contents 5 0 R >>",
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 80 60] /Contents 6 0 R >>",
-      "<< /Length " + std::to_string(red.size()) + " >>\nstream\n" + red + "endstream",
+      "<< /Length " + std::to_string(firstColor.size()) + " >>\nstream\n" + firstColor + "endstream",
       "<< /Length " + std::to_string(blue.size()) + " >>\nstream\n" + blue + "endstream"};
   std::ostringstream file;
   file << "%PDF-1.4\n";
@@ -248,6 +250,27 @@ void TestPdfNavigation(const std::string &path) {
   assert(pageState("page 2 could not be loaded", true, true, true));
   assert(pageState("PDF · page 2", false, true, true));
   assert(pageState("Showing page 2 (last page)", false, false, false));
+  // A layout change reattaches the inspector and rereads the current page.
+  // Replace the pathname while detached, not just the in-memory fixture.
+  assert(window->Lock());
+  view->RemoveSelf();
+  Write(path + ".new", PdfFixture(true));
+  assert(rename((path + ".new").c_str(), path.c_str()) == 0);
+  window->AddChild(view);
+  window->Unlock();
+  assert(pageState("Showing page 1 (last page)", true, false, false));
+
+  assert(window->Lock());
+  auto *reload = dynamic_cast<BButton *>(view->FindView("reload preview"));
+  assert(reload && reload->Invoke() == B_OK);
+  window->Unlock();
+  assert(pageState("PDF · page 1", true, true, false));
+  // The count is unchanged, but the pixels that used to be on the last
+  // page no longer belong to this file.
+  Write(path + ".new", PdfFixture(true, true));
+  assert(rename((path + ".new").c_str(), path.c_str()) == 0);
+  assert(pageState("PDF · page 1", true, true, true));
+  assert(pageState("Showing page 1 (last page)", false, false, false));
   assert(window->Lock());
   window->Quit();
 }

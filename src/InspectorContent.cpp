@@ -13,6 +13,7 @@
 #include <TranslatorRoster.h>
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <fcntl.h>
@@ -168,14 +169,17 @@ public:
     close(pipeFds[1]);
   }
   int Writer() const { return pipeFds[1]; }
-  bool ConfirmsEnd(int requested) const {
-    const std::string expected = "Wrong page range given: the first page (" +
-        std::to_string(requested) + ") can not be after the last page (" +
-        std::to_string(requested - 1) + ").\n";
+  int LastPage(int requested) const {
+    const std::string prefix = "Wrong page range given: the first page (" +
+        std::to_string(requested) + ") can not be after the last page (";
     char bytes[256];
     const ssize_t size = read(pipeFds[0], bytes, sizeof(bytes));
-    return size == ssize_t(expected.size()) &&
-           memcmp(bytes, expected.data(), expected.size()) == 0;
+    if (size <= ssize_t(prefix.size()) || memcmp(bytes, prefix.data(), prefix.size()) != 0)
+      return 0;
+    int last = 0;
+    const auto parsed = std::from_chars(bytes + prefix.size(), bytes + size, last);
+    return parsed.ec == std::errc{} && std::string_view(parsed.ptr, bytes + size - parsed.ptr) == ").\n" &&
+           last > 0 && last < requested ? last : 0;
   }
 private:
   int pipeFds[2];
@@ -429,12 +433,8 @@ std::string ReadText(Input &input, bool &truncated, size_t limit) {
   return text;
 }
 
-std::unique_ptr<BBitmap> RenderPdf(Input &input, int page,
-                                    const Listi::TransferControl &control) {
-  if (page < 1)
-    throw std::runtime_error("Invalid PDF page");
-  ScratchPdf files;
-  CopyPdf(input, files.Source(), control);
+static std::unique_ptr<BBitmap> RenderPdfPage(ScratchPdf &files, int page,
+                                               const Listi::TransferControl &control) {
   const std::string pageNumber = std::to_string(page);
   const std::string source = files.Source();
   const std::string prefix = files.Prefix();
@@ -461,8 +461,10 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page,
       pid_t done = waitpid(child, &status, WNOHANG);
       if (done == child) {
         child = -1;
-        if (WIFEXITED(status) && WEXITSTATUS(status) == 99 && diagnostics.ConfirmsEnd(page))
-          throw PdfEndOfDocument();
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 99) {
+          if (int last = diagnostics.LastPage(page))
+            throw PdfEndOfDocument(last);
+        }
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
           throw std::runtime_error("PDF page unavailable or document is locked");
         break;
@@ -486,6 +488,25 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page,
   if (access(files.Image().c_str(), R_OK) != 0)
     throw std::runtime_error("PDF page unavailable");
   return std::unique_ptr<BBitmap>(LoadPreviewBitmap(files.Image(), control));
+}
+
+std::unique_ptr<BBitmap> RenderPdf(Input &input, int page, const Listi::TransferControl &control,
+                                   int *fallbackPage) {
+  if (fallbackPage)
+    *fallbackPage = 0;
+  if (page < 1)
+    throw std::runtime_error("Invalid PDF page");
+  ScratchPdf files;
+  CopyPdf(input, files.Source(), control);
+  try {
+    return RenderPdfPage(files, page, control);
+  } catch (const PdfEndOfDocument &end) {
+    if (!fallbackPage)
+      throw;
+    // Render the confirmed last page from the same private PDF snapshot.
+    *fallbackPage = end.lastPage;
+    return RenderPdfPage(files, end.lastPage, control);
+  }
 }
 
 std::string InspectMedia(Input &input, Kind kind, bool play,

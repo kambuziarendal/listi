@@ -27,7 +27,7 @@ a CLI removes its floating window from the list without stopping the shell.
 Names normally last for the life of the window. To reuse a layout, choose
 **Window > Save working set…**, name it and select the file windows to include.
 **Open working set…** previews the number of windows and their active panel locations before opening them. It adds new windows with their saved names, positions,
-layouts and folder tabs. Opening a set does not close other windows, launch
+layouts and folder tabs. If only some windows were queued, retry in the same dialog to open just the remaining ones. Opening a set does not close other windows, launch
 shells, repeat file operations or overwrite the saved set. If a folder is
 unavailable, reconnect its volume and reload, or enter another location.
 
@@ -235,6 +235,9 @@ choices.
 - Favourite formats appear directly; others are grouped under **More formats**.
   Under **Change format…**, use **Format preferences…** to set a favourite, a default or **Ask for a format every time**. Choose a compression level per
   format where supported. Changing format updates the proposed extension.
+  Open dialogs can save different preferences independently. If two dialogs choose
+  different values for the same preference, the later dialog reports the conflict
+  instead of overwriting the first choice.
 - Choose an output folder and name. Extraction proposes a new “... extracted”
   folder rather than merging silently into an existing destination.
 - AES-256 protection for supported ZIP/7z creation, with optional filename

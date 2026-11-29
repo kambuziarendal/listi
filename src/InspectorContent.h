@@ -39,9 +39,11 @@ constexpr size_t TextLimit = 256 * 1024;
 void ValidateText(std::string_view);
 std::string ReadText(Input &, bool &truncated, size_t limit = TextLimit);
 struct PdfEndOfDocument : std::runtime_error {
-  PdfEndOfDocument() : std::runtime_error("End of PDF") {}
+  explicit PdfEndOfDocument(int last) : std::runtime_error("End of PDF"), lastPage(last) {}
+  int lastPage;
 };
-std::unique_ptr<BBitmap> RenderPdf(Input &, int page, const Listi::TransferControl &);
+std::unique_ptr<BBitmap> RenderPdf(Input &, int page, const Listi::TransferControl &,
+                                   int *fallbackPage = nullptr);
 using PresentFrame = std::function<void(std::unique_ptr<BBitmap>)>;
 std::string InspectMedia(Input &, Kind, bool play, const Listi::TransferControl &,
                          const PresentFrame &);

@@ -227,6 +227,7 @@ public:
     std::unique_ptr<BBitmap> image;
     Inspector::Kind kind = Inspector::Kind::Unknown;
     int page = m->GetInt32("page", 1);
+    int fallbackPage = 0;
     try {
       c.Check();
       const std::string source = m->GetString("path", "");
@@ -261,9 +262,14 @@ public:
         break;
       }
       case Inspector::Kind::Pdf: {
-        image = Inspector::RenderPdf(input, page, c);
-        BString caption("PDF · page ");
-        caption << page;
+        image = Inspector::RenderPdf(input, page, c, &fallbackPage);
+        BString caption;
+        if (fallbackPage) {
+          page = fallbackPage;
+          caption << "Showing page " << page << " (last page).";
+        } else {
+          caption << "PDF · page " << page;
+        }
         result.AddString("caption", caption);
         result.AddBool("pageValid", true);
         break;
@@ -309,13 +315,11 @@ public:
       c.Check();
     } catch (const Listi::Cancelled &) {
       return;
-    } catch (const Inspector::PdfEndOfDocument &e) {
-      result.AddBool("pdfEnd", true);
-      result.AddString("caption", e.what());
     } catch (const std::exception &e) {
       result.AddBool("failed", true);
       result.AddString("caption", e.what());
     }
+    result.AddInt32("pdfLastPage", fallbackPage);
     result.AddInt32("kind", static_cast<int32>(kind));
     result.AddInt32("page", page);
     Send(result, std::move(image));
@@ -469,8 +473,10 @@ void ImagePreview::AttachedToWindow() {
     return;
   loader = new Loader(BMessenger(this), generation, replies, terminal);
   Listi::StartReadWorker(loader);
-  if (!path.empty() && !editor)
+  if (!path.empty() && !editor) {
+    lastPage = 0;
     Request(page);
+  }
 }
 void ImagePreview::AllAttached() {
   BView::AllAttached();
@@ -716,9 +722,9 @@ void ImagePreview::MessageReceived(BMessage *m) {
       }
       return;
     }
-    const bool pdfEnd = m->GetBool("pdfEnd", false);
+    const int confirmedLast = m->GetInt32("pdfLastPage", 0);
     const bool keepPdf = kind == Inspector::Kind::Pdf && bitmap &&
-                         (pdfEnd || m->GetBool("failed", false));
+                         !confirmedLast && m->GetBool("failed", false);
     if (!keepPdf)
       kind = static_cast<Inspector::Kind>(m->GetInt32("kind", 0));
     cameraDetails = m->GetString("camera", "");
@@ -728,10 +734,14 @@ void ImagePreview::MessageReceived(BMessage *m) {
     canEdit = m->GetBool("writable", false);
     const int resultPage = m->GetInt32("page", 1);
     const bool validPage = m->GetBool("pageValid", false);
-    if (validPage)
+    if (validPage) {
       page = resultPage;
-    if (pdfEnd && keepPdf && resultPage - 1 == page)
-      lastPage = page;
+      if (confirmedLast || page > lastPage)
+        lastPage = confirmedLast;
+    } else if (confirmedLast) {
+      page = 1;
+      lastPage = 0;
+    }
     if (!keepPdf && !m->GetBool("keepBitmap", false)) {
       delete bitmap;
       bitmap = image.release();
@@ -739,8 +749,10 @@ void ImagePreview::MessageReceived(BMessage *m) {
     caption = m->GetString("caption", "");
     if (keepPdf) {
       const auto shown = "Showing page " + std::to_string(page);
-      caption = shown + (pdfEnd ? " (last page)." : "; page " + std::to_string(resultPage) +
-                         " could not be loaded. Try again. " + caption);
+      caption = shown + "; page " + std::to_string(resultPage) +
+                " could not be loaded. Try again. " + caption;
+    } else if (confirmedLast && !validPage) {
+      caption = "Last page could not be loaded. Reload preview to retry. " + caption;
     }
     if (const char *content = m->GetString("text", nullptr)) {
       text->SetText(content);

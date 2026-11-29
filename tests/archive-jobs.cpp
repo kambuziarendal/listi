@@ -19,8 +19,12 @@
 #include <LayoutBuilder.h>
 #include <Button.h>
 #include <atomic>
+#include <thread>
 #include <Application.h>
 #include <FindDirectory.h>
+#include <Menu.h>
+#include <MenuField.h>
+#include <MenuItem.h>
 #include <FilePanel.h>
 #include <set>
 #include <TextControl.h>
@@ -64,12 +68,17 @@ void checkZipName(const std::string &path) {
   check(marked("PK\x03\x04", 30, 6) && marked("PK\x01\x02", 46, 8),
         "ZIP local and central headers declare UTF-8 for the exact member name");
 }
-void checkSuggestedNames(const std::string &root) {
-  const std::string prefix(250, 'x');
-  const auto source = root + "/" + prefix + "🍕z";
-  write(source, "fixture");
-  auto job = PrepareArchiveJob(false, {source});
-  auto address = OpenArchiveWindow(job, root, {});
+static char settingsDirectory[] = "/tmp/Listi-archive-job-settings-XXXXXX";
+extern "C" status_t __real__Z14find_directory15directory_whichP5BPathbP7BVolume(
+    directory_which, BPath *, bool, BVolume *);
+extern "C" status_t __wrap__Z14find_directory15directory_whichP5BPathbP7BVolume(
+    directory_which which, BPath *path, bool create, BVolume *volume) {
+  if (which == B_USER_SETTINGS_DIRECTORY)
+    return path->SetTo(settingsDirectory);
+  return __real__Z14find_directory15directory_whichP5BPathbP7BVolume(which, path, create, volume);
+}
+
+BWindow *lockReadyArchiveDialog(BMessenger address) {
   BWindow *dialog = nullptr;
   for (int i = 0; i < 200; ++i) {
     if (!address.LockTarget()) throw std::runtime_error("cannot lock archive dialog");
@@ -82,6 +91,52 @@ void checkSuggestedNames(const std::string &root) {
     snooze(50000);
   }
   check(dialog != nullptr, "archive format discovery completed");
+  return dialog;
+}
+
+void checkArchiveDialogPreferences(const std::string &root) {
+  const auto path = Join(settingsDirectory, "Lister_archive_settings");
+  const auto source = Join(root, "prefs-source");
+  write(source, "fixture");
+  const auto job = PrepareArchiveJob(false, {source});
+  for (bool zipFirst : {true, false}) {
+    check(!exists(path), "real dialogs start with implicit ZIP compression");
+    auto zip = OpenArchiveWindow(job, root, BMessenger(be_app));
+    auto seven = OpenArchiveWindow(job, root, BMessenger(be_app));
+    auto editLevel = [](BMessenger dialog, const char *format, int value) {
+      auto *window = lockReadyArchiveDialog(dialog);
+      BMessage select('arfm');
+      select.AddString("format", format);
+      window->MessageReceived(&select);
+      auto *compression = dynamic_cast<BMenuField *>(window->FindView("archive compression"));
+      check(compression && compression->IsEnabled(), std::string(format) + " supports compression");
+      compression->Menu()->ItemAt(value)->SetMarked(true);
+      BMessage options('arop');
+      window->MessageReceived(&options);
+      window->Unlock();
+    };
+    editLevel(zip, "zip", 2);
+    editLevel(seven, "7z", 9);
+    for (auto dialog : {zipFirst ? zip : seven, zipFirst ? seven : zip}) {
+      check(dialog.LockTarget(), "lock archive dialog for submission");
+      auto *window = dynamic_cast<BWindow *>(dialog.Target(nullptr));
+      BMessage go('argo');
+      window->MessageReceived(&go);
+      window->Unlock();
+    }
+    const auto saved = LoadArchiveSettings(path);
+    check(saved.GetInt32("level:zip", -1) == 2 && saved.GetInt32("level:7z", -1) == 9,
+          zipFirst ? "ZIP then 7z dialogs persist both levels" : "7z then ZIP dialogs persist both levels");
+    check(unlink(path.c_str()) == 0, "reset isolated preferences for next dialog pair");
+  }
+}
+void checkSuggestedNames(const std::string &root) {
+  const std::string prefix(250, 'x');
+  const auto source = root + "/" + prefix + "🍕z";
+  write(source, "fixture");
+  auto job = PrepareArchiveJob(false, {source});
+  auto address = OpenArchiveWindow(job, root, {});
+  auto *dialog = lockReadyArchiveDialog(address);
   auto *name = dynamic_cast<BTextControl *>(dialog->FindView("archive name"));
   auto select = [&](const char *id) {
     BMessage msg('arfm');
@@ -390,6 +445,7 @@ void *run(void *) {
  try{
   char pattern[]="/tmp/Listi-archive-jobs-XXXXXX";std::string root=mkdtemp(pattern);
   checkSuggestedNames(root);
+  checkArchiveDialogPreferences(root);
   checkAddPicker(root);
   checkArchiveInspection(root);
   Job moveRequest;
@@ -402,17 +458,58 @@ void *run(void *) {
     moveRefused = std::string(error.what()).find("Use Copy") != std::string::npos;
   }
   check(moveRefused, "archive move is refused rather than opening a misleading confirmation");
-  auto settings=LoadArchiveSettings(root+"/settings");
+  auto baseline=LoadArchiveSettings(root+"/settings");
+  auto settings=baseline;
   check(settings.what!='none',"new archive settings are not the missing-file sentinel");
   settings.SetString("default","7z");settings.SetBool("ask",false);settings.SetBool("favorite:7z",true);settings.SetInt32("level:7z",3);
-  SaveArchiveSettings(root+"/settings",settings);auto restored=LoadArchiveSettings(root+"/settings");
-  check(std::string(restored.GetString("default",""))=="7z" && !restored.GetBool("ask",true) && restored.GetBool("favorite:7z",false) && restored.GetInt32("level:7z",-1)==3,"format preferences survive save and reload");
-  restored.SetBool("ask",true);SaveArchiveSettings(root+"/settings",restored);check(LoadArchiveSettings(root+"/settings").GetBool("ask",false),"ask every time remains explicit with a saved default");
+  SaveArchiveSettings(root+"/settings",baseline,settings);auto restored=LoadArchiveSettings(root+"/settings");
+  check(std::string(restored.GetString("default",""))=="7z" && !restored.GetBool("ask",false) && restored.GetBool("favorite:7z",false) && restored.GetInt32("level:7z",-1)==3,"format preferences survive save and reload");
+  restored.SetBool("ask",true);SaveArchiveSettings(root+"/settings",settings,restored);check(LoadArchiveSettings(root+"/settings").GetBool("ask",false),"ask every time remains explicit with a saved default");
   auto originalSettings=read(root+"/settings");restored.SetInt32("version",99);bool invalid=false;
-  try{SaveArchiveSettings(root+"/settings",restored);}catch(...){invalid=true;}
+  try{SaveArchiveSettings(root+"/settings",settings,restored);}catch(...){invalid=true;}
   check(invalid && read(root+"/settings")==originalSettings,"invalid settings cannot replace valid saved choices");
   write(root+"/bad-settings","broken");invalid=false;try{LoadArchiveSettings(root+"/bad-settings");}catch(...){invalid=true;}
   check(invalid && read(root+"/bad-settings")=="broken","corrupt settings report an error without overwriting the file");
+  for (const std::string order : {"ZIP first", "7z first", "parallel"}) {
+    const auto path = root + "/" + order;
+    const auto opened = LoadArchiveSettings(path);
+    auto zip = opened, seven = opened;
+    zip.SetInt32("level:zip", 2);
+    zip.SetBool("ask", true);
+    // Switching away from ZIP and submitting the dialog materialize unedited defaults.
+    seven.SetInt32("level:zip", 6);
+    seven.SetBool("ask", false);
+    seven.SetInt32("level:7z", 9);
+    if (order == "parallel") {
+      std::exception_ptr firstError, secondError;
+      auto submit = [&](const BMessage &draft, std::exception_ptr &error) {
+        try { SaveArchiveSettings(path, opened, draft); }
+        catch (...) { error = std::current_exception(); }
+      };
+      std::thread a(submit, std::cref(zip), std::ref(firstError));
+      std::thread b(submit, std::cref(seven), std::ref(secondError));
+      a.join();
+      b.join();
+      if (firstError) std::rethrow_exception(firstError);
+      if (secondError) std::rethrow_exception(secondError);
+    } else {
+      SaveArchiveSettings(path, opened, order == "ZIP first" ? zip : seven);
+      SaveArchiveSettings(path, opened, order == "ZIP first" ? seven : zip);
+    }
+    const auto merged = LoadArchiveSettings(path);
+    check(merged.GetInt32("level:zip", -1) == 2 && merged.GetInt32("level:7z", -1) == 9 &&
+              merged.GetBool("ask", false), order + ": both archive dialogs' edits survive");
+    auto conflict = opened;
+    conflict.SetString("default", "7z");
+    conflict.SetInt32("level:zip", 4);
+    const auto before = read(path);
+    bool refused = false;
+    try { SaveArchiveSettings(path, opened, conflict); }
+    catch (const std::exception &e) { refused = std::string(e.what()).find("level:zip") != std::string::npos; }
+    check(refused && read(path) == before, order + ": same-field conflict names the field and saves nothing");
+    SaveArchiveSettings(path, opened, zip);
+    check(read(path) == before, order + ": retry of an already applied preference is idempotent");
+  }
   mkdir((root+"/in").c_str(),0700);mkdir((root+"/out").c_str(),0700);
   mkdir((root+"/.Listi-archive-stage-visible").c_str(),0700);
   auto visible=ListFiles(root);check(std::any_of(visible.begin(),visible.end(),
@@ -838,4 +935,4 @@ void *run(void *) {
   clean(root);std::cout<<"ARCHIVE JOBS COMPLETE "<<passed<<std::endl;return nullptr;
  }catch(const std::exception &e){std::cerr<<e.what()<<std::endl;return reinterpret_cast<void*>(1);}
 }
-int main(){BApplication app("application/x-vnd.Listi-ArchiveJobsTest");pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,256*1024);pthread_t thread;pthread_create(&thread,&attr,run,nullptr);void *result;pthread_join(thread,&result);pthread_attr_destroy(&attr);return result?1:0;}
+int main(){if (!mkdtemp(settingsDirectory)) return 1; BApplication app("application/x-vnd.Listi-ArchiveJobsTest");pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,256*1024);pthread_t thread;pthread_create(&thread,&attr,run,nullptr);void *result;pthread_join(thread,&result);pthread_attr_destroy(&attr);clean(settingsDirectory);return result?1:0;}

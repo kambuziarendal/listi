@@ -6,6 +6,7 @@
 #include "ArchivePasswords.h"
 #include "JobSnapshot.h"
 #include "ArchiveSettings.h"
+#include "StoredFields.h"
 #include "VirtualFile.h"
 #include <Button.h>
 #include <CheckBox.h>
@@ -77,8 +78,7 @@ class ArchiveWindow : public BWindow {
     status->SetToolTip(s.c_str());
   }
   bool Favorite(const std::string &id) const {
-    return settings.GetBool(("favorite:" + id).c_str(),
-                            id == "zip" || id == "tgz");
+    return Listi::ArchiveFormatFavorite(settings, id);
   }
   void BuildFormats() {
     auto menu = format->Menu();
@@ -354,8 +354,8 @@ public:
       case kFormat: {
         auto marked = level->Menu()->FindMarked();
         if (marked)
-          settings.SetInt32(("level:" + formatID).c_str(),
-                            level->Menu()->IndexOf(marked));
+          Listi::CheckStoredField(settings.SetInt32(("level:" + formatID).c_str(),
+                                                   level->Menu()->IndexOf(marked)));
         SelectFormat(m->GetString("format", ""));
         break;
       }
@@ -368,7 +368,7 @@ public:
       case kOptions:
         break;
       case kFavorite:
-        settings.SetBool(("favorite:" + formatID).c_str(), favorite->Value());
+        Listi::CheckStoredField(settings.SetBool(("favorite:" + formatID).c_str(), favorite->Value()));
         BuildFormats();
         break;
       case kProtect: {
@@ -425,11 +425,12 @@ public:
           job.archiveLevel = marked ? level->Menu()->IndexOf(marked) : 6;
           job.archiveEncryptNames =
               secret && encryptNames->Value() == B_CONTROL_ON;
-          settings.SetInt32(("level:" + formatID).c_str(), job.archiveLevel);
-          settings.SetBool("ask", ask->Value());
+          Listi::CheckStoredField(settings.SetInt32(("level:" + formatID).c_str(), job.archiveLevel));
+          Listi::CheckStoredField(settings.SetBool("ask", ask->Value()));
           if (useDefault->Value())
-            settings.SetString("default", formatID.c_str());
-          Listi::SaveArchiveSettings(SettingsPath(), settings);
+            Listi::CheckStoredField(settings.SetString("default", formatID.c_str()));
+          Listi::SaveArchiveSettings(SettingsPath(), loaded->settings, settings);
+          loaded->settings = settings;
           job.archivePasswordToken = Listi::HoldArchiveCreationPassword(secret);
           ClearSecretInputs();
         }

@@ -42,7 +42,7 @@ WRAPS = {
     "archive-panel-version": ["_ZNK8BMessage10WasDroppedEv", "opendir", "_Z20PostMainWindowNoticePKc"],
     "archive-copy-inputs": ["openat", "write", "close"],
     "virtual-operation-faults": ["openat", "write", "close"],
-    "archive-jobs": ["_ZNK8BMessage7FindRefEPKciP9entry_ref", "pread"],
+    "archive-jobs": ["_ZNK8BMessage7FindRefEPKciP9entry_ref", "pread", "_Z14find_directory15directory_whichP5BPathbP7BVolume"],
     "transfer-preflight": ["opendir", "readdir", "closedir"],
     "disk-actions": ["_ZN8BMessage8AddInt64EPKcl"],
     "pane-search-list": ["lstat"],
