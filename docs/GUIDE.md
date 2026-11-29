@@ -50,7 +50,7 @@ Opening **Einn**, switching to it, or detaching a tab to it gives you a compact 
 
 Switch under **View > Workspace**. The examples below use the same project folders so you can compare what changes.
 
-![Einn showing the three files in Field notes](screenshots/einn.png)
+![Einn showing the three files in Field notes](screenshots/workspace-einn.png)
 
 *Einn: use a single list when you only need one folder.*
 
