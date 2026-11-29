@@ -489,7 +489,16 @@ int main() {
           Until([&] { return copiedLinesMatch(false); }),
           "clipboard joins a wrapped line but preserves literal spaces and a real newline");
     Check(Enter(detached, "set -- $(stty size); for ((i=0;i<2*$1;i++)); do echo Z; done; touch scrolled") &&
-          Until([&] { return fs::exists(fixture.path / "scrolled") && copiedLinesMatch(true); }),
+          Until([&] {
+            // The shell can touch its marker before Listi drains the PTY.
+            // Seeing a filler row in the live viewport proves the wrapped
+            // sample has actually been pushed into scrollback before resize.
+            return fs::exists(fixture.path / "scrolled") &&
+                   WithWindow(detached, [&](BWindow &) {
+                     auto *screen = panel->FindView("terminal screen");
+                     return screen && clipboard.CopyCells(*screen, 1, 0) == "Z\nZ";
+                   });
+          }) && Until([&] { return copiedLinesMatch(true); }),
           "clipboard preserves the same logical lines in scrollback");
     auto resizeAndCopy = [&](float width, int direction) {
       return WithWindow(detached, [&](BWindow &window) {
