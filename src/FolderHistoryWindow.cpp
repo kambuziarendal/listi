@@ -200,10 +200,8 @@ public:
       // fall through
     case kLoad:
       EndConfirmation();
-      if (Wanted() != loaded) {
-        Clear();
-        if (!task) Start(kLoad);
-      }
+      if (!task && Wanted() != loaded)
+        Start(kLoad);
       Update();
       break;
     case kSelect: Update(); break;
@@ -267,6 +265,10 @@ private:
     const bool browse = !task || kind == kLoad;
     const auto i = timeline->Value();
     const auto id = Wanted();
+    // The slider value may already have changed when another control notifies
+    // us, before the queued kLoad. Never relabel another version's rows.
+    if (!loaded.empty() && loaded != id)
+      Clear();
     std::string label = id.empty() ? "Saved versions" : PointDate(id) + "  (" +
         std::to_string(i + 1) + "/" + std::to_string(points.size()) + ")";
     timeline->SetLabel(label.c_str());
@@ -396,7 +398,12 @@ private:
       Clear();
       points = std::move(work->points);
       timeline->SetLimits(0, std::max<int32>(1, int32(points.size()) - 1));
-      timeline->SetValue(points.empty() ? 0 : int32(points.size()) - 1);
+      // Refresh retries the selected point if it still exists. Opening a store
+      // or saving a new version selects the newest point.
+      const auto selected = kind == kRefresh ? std::find(points.begin(), points.end(), loading)
+                                             : points.end();
+      timeline->SetValue(selected != points.end() ? int32(selected - points.begin())
+                              : points.empty() ? 0 : int32(points.size()) - 1);
       if (points.empty()) Status("No versions saved yet.");
       else Start(kLoad);
     } else if (kind == kSuggest && !work->failed && loading == Wanted()) {
@@ -407,7 +414,10 @@ private:
       SetViewVisible(confirmRow, true);
     } else if (kind == kLoad) {
       if (Wanted() != loading) Start(kLoad);
-      else if (!work->failed) {
+      else if (work->failed) {
+        Clear();
+        Status("Could not load the selected version: " + work->notice);
+      } else {
         Clear();
         for (auto &[path, entry] : work->rows) {
           std::string label = path + (S_ISDIR(entry.mode) ? "/" : "");
