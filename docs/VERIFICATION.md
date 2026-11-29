@@ -331,17 +331,16 @@ qualifies bulk metadata, BFS index updates or node-monitor events.
 
 On Haiku R1 beta 6 (hrev59866+79, BFS in QEMU), the two-writer test
 confirmed that rename can replace the entry installed after exclusive create.
-A separate single-rename test retained the selected node and its typed BFS
-attribute. The native queue test exercised confirmation, FTP mode selection
-and submission of an alternative filename through the window controls.
+For single local Rename, try both an occupied name and an unused one. Verify
+that no replacement prompt is offered, no job reports a successful rename,
+and the original names, node identities and file bytes are unchanged.
 
-**FTP publication:** A Haiku client against pyftpdlib on Linux passed nine
-FTP interruption/control cases and five certificate-verified implicit FTPS
-cases. The host independently checked the files left on the server. In a
-separate control the same server accepted RNTO over an existing file. This
-is evidence for one implementation, not a promise about other servers.
-Interrupted publication can leave the original under a reported backup name;
-interrupted staging must not publish a partial file under the requested name.
+**FTP and FTPS:** Use a writable test account. Try to upload to both a free
+name and a name occupied by a file with different bytes. Verify refusal
+before any remote mutation, no stage or new name, and unchanged bytes at
+the occupied name. As a read control, download the existing file and compare
+its contents. An earlier pyftpdlib control accepted RNTO over an existing
+file; the client must not rely on the server to reject that operation.
 
 **Recovery from earlier builds.** An interrupted rename from an older build may have left a hidden
 `.listi-recovery-rename-*` review record in the affected folder. Open **Listi → Review interrupted

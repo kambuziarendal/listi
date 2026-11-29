@@ -741,74 +741,44 @@ void TestOccupiedReplacement(const fs::path &root) {
 void TestRenameConflict(const fs::path &root) {
   const auto folder = root / "rename-conflict";
   fs::create_directory(folder);
-  const auto source = folder / "source", target = folder / "target", prior = folder / "prior";
+  const auto source = folder / "source", target = folder / "target";
   std::ofstream(source) << "selected";
   std::ofstream(target) << "original";
   Job job{Action::Rename, {source.string()}, folder.string()};
   FreezeLocalJob(job, folder.string());
   job.destination = target.string();
 
-  Job malformed = job;
-  malformed.sources.push_back(target.string());
-  Hooks alwaysReplace;
-  alwaysReplace.conflict = [](const auto &) { return Decision::Replace; };
-  const auto invalid = Run(malformed, alwaysReplace);
-  Check(!invalid.completed && !invalid.errors.empty() && Read(source) == "selected" &&
-            Read(target) == "original", "a queued rename cannot silently process multiple sources");
-  const auto unattended = Run(job, {});
-  Check(!unattended.completed && !unattended.errors.empty() &&
-            Read(target) == "original" && Read(source) == "selected",
-        "unattended rename cannot authorize replacement");
-  Hooks hooks;
   int prompts = 0;
-  hooks.conflict = [&](const auto &path) {
-    Check(path == target.string(), "rename conflict identifies the existing entry");
-    ++prompts;
-    return Decision::Skip;
-  };
-  const auto skipped = Run(job, hooks);
-  Check(prompts == 1 && !skipped.completed && skipped.skipped == 1 &&
-            Read(target) == "original" && Read(source) == "selected",
-        "skip at the rename conflict leaves both entries untouched");
+  Hooks hooks;
   hooks.conflict = [&](const auto &) {
-    fs::rename(target, prior);
-    std::ofstream(target) << "late entry";
+    ++prompts;
     return Decision::Replace;
   };
-  const auto stale = Run(job, hooks);
-  Check(!stale.completed && !stale.errors.empty() && Read(source) == "selected" &&
-            Read(target) == "late entry" && Read(prior) == "original",
-        "rename refuses consent for an entry swapped during the question");
+  const auto refused = Run(job, hooks);
+  Check(!prompts && !refused.completed && !refused.cancelled && refused.errors.size() == 1 &&
+            refused.errors.front() == kLocalRenameUnavailable &&
+            Read(target) == "original" && Read(source) == "selected",
+        "queued local rename cannot offer or authorize replacement of an occupied name");
 
-  const BString attribute("keep on rename");
-  if (BNode(source.c_str()).WriteAttrString("Listi:test", &attribute) != B_OK)
-    throw std::runtime_error("Cannot attach the rename fixture attribute");
-  struct stat before, after;
-  if (lstat(source.c_str(), &before))
-    throw std::runtime_error("Cannot identify selected entry");
-  hooks.conflict = [](const auto &) { return Decision::Replace; };
-  const auto replaced = Run(job, hooks);
-  BString observed;
-  Check(replaced.completed == 1 && replaced.errors.empty() && !fs::exists(source) &&
-            Read(target) == "selected" && !lstat(target.c_str(), &after) &&
-            before.st_dev == after.st_dev && before.st_ino == after.st_ino &&
-            BNode(target.c_str()).ReadAttrString("Listi:test", &observed) == B_OK &&
-            observed == attribute,
-        "confirmed single rename preserves the selected node and its attribute");
+  job.destination = (folder / "free").string();
+  const auto free = Run(job, hooks);
+  Check(!prompts && !free.completed && free.errors == refused.errors &&
+            Read(source) == "selected" && !fs::exists(job.destination),
+        "a free name does not enable a check-then-rename that could clobber a late arrival");
 }
 void TestNameFlush(const fs::path &root, const fs::path &out) {
   for (const auto action : {Action::MakeFile, Action::MakeDirectory, Action::Link,
-                            Action::Rename, Action::Move}) {
+                            Action::Move}) {
     const auto src = root / "flush-name", dst = out / "flush-name";
     const bool create = action == Action::MakeFile || action == Action::MakeDirectory;
-    const bool move = action == Action::Rename || action == Action::Move;
+    const bool move = action == Action::Move;
     if (!create)
       std::ofstream(src) << "payload";
     Job job{action, {}, out.string()};
     if (!create)
       job.sources.push_back(src.string());
     FreezeLocalJob(job, out.string());
-    if (action == Action::MakeFile || action == Action::MakeDirectory || action == Action::Rename)
+    if (create)
       job.destination = dst.string();
     if (action == Action::Link)
       job.entryName = "flush-name";

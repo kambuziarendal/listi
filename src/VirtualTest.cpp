@@ -217,26 +217,20 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
             std::string(protocol) + " download");
       check(contents(ChildLocation(url, "Årsrapport.txt")) == "UTF-8 test\n",
             std::string(protocol) + " UTF-8 filename");
-      MakeFolder(folder);
       if (protocol == "ftp" || protocol == "ftps") {
         const Job upload{Action::Copy, {local}, folder};
-        check(!rejects([&] { PrepareTransfer(upload); }), protocol + " upload can reach the interactive queue");
+        check(rejects([&] { PrepareTransfer(upload); }), protocol + " upload refused before queuing");
         const auto refused = Run(upload, hooks);
-        check(!refused.completed && !refused.errors.empty(), protocol + " unattended upload refused");
-        check(ListFiles(folder).empty(), protocol + " no staged or published upload");
+        check(!refused.completed && !refused.errors.empty(), protocol + " queued upload refused");
+        check(rejects([&] { MakeFolder(folder); }) && !StatFile(folder, stat),
+              protocol + " direct folder creation refused");
         check(contents(local) == "upload contents\n", protocol + " local source retained");
-
-        Hooks interactive = hooks;
-        interactive.ftpUploadMode = [](const auto &, bool) { return FtpUploadMode::Ask; };
-        interactive.ftpConflict = [](const auto &, auto &) { return Decision::Skip; };
-        const auto uploaded = Run(upload, interactive);
-        const auto remote = ChildLocation(folder, LocationLeaf(local));
-        check(uploaded.completed == 1 && contents(remote) == contents(local),
-              protocol + " interactive upload publishes the staged file");
-        RemoveFile(remote, false);
-
         // The server fixture owns this sample. Do not seed it via the job under test.
         const auto sample = ChildLocation(url, "hello world.txt");
+        check(rejects([&] { UploadFile(local, sample, {}); }) &&
+                  contents(sample) == "Listi network fixture\n", protocol + " adapter refuses direct overwrite");
+        check(rejects([&] { RemoveFile(sample, false); }) &&
+                  contents(sample) == "Listi network fixture\n", protocol + " adapter refuses direct deletion");
         const auto localFolder = ChildLocation(root, protocol + "-download");
         MakeFolder(localFolder);
         const auto sampleCopy = ChildLocation(localFolder, "hello world.txt");
@@ -252,10 +246,9 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
               protocol + " remove local fixture copy");
         const auto trash = Run({Action::Trash, {sample}, root}, hooks);
         check(!trash.errors.empty() && StatFile(sample, stat), protocol + " no permanent delete fallback");
-        RemoveFile(folder, true);
-        check(!StatFile(folder, stat), protocol + " remove empty test folder");
         continue;
       }
+      MakeFolder(folder);
       auto transfer = Run({Action::Copy, {local}, folder}, hooks);
       check(transfer.errors.empty(), std::string(protocol) + " staged upload");
       for (auto &error : transfer.errors)

@@ -36,7 +36,7 @@ def reset(mode):
   (root/'input').write_bytes(b'old contents')
  (root/'download').write_bytes(b'd'*2097152)
  (root/'hello').write_bytes(b'hello')
- with lock:state.update(mode=mode,triggered=False,ftp_stor=[])
+ with lock:state.update(mode=mode,triggered=False,ftp_mutations=[])
 reset('none')
 class Control(BaseHTTPRequestHandler):
  def do_GET(self):
@@ -112,9 +112,10 @@ class DTP(DTPHandler):
   return result
 class FTP(FTPHandler):
  dtp_handler=DTP;use_sendfile=False
- def ftp_STOR(self, path, mode="w"):
-  with lock: state['ftp_stor'].append(pathlib.Path(path).name)
-  return super().ftp_STOR(path, mode)
+ def pre_process_command(self, line, cmd, arg):
+  if cmd in ('STOR', 'STOU', 'APPE', 'MKD', 'RMD', 'DELE', 'RNFR', 'RNTO', 'SITE'):
+   with lock: state['ftp_mutations'].append(cmd)
+  return super().pre_process_command(line, cmd, arg)
  def ftp_RETR(self,path):
   if path.endswith('.part'):corrupt_stage()
   return super().ftp_RETR(path)

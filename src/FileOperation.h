@@ -12,6 +12,10 @@
 #include <vector>
 
 namespace Listi {
+inline constexpr char kLocalRenameUnavailable[] =
+    "Local Rename is unavailable: Haiku cannot guarantee that a competing file will not be replaced. "
+    "For a regular file, use Duplicate to make a separate copy under a new name.";
+
 enum class Action {
   Copy,
   Move,
@@ -31,7 +35,6 @@ enum class Action {
   UndoBulkRename,
   MakeFile
 };
-enum class FtpUploadMode { Ask, Overwrite, Cancel };
 enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth };
 struct CopyConflict {
   std::string source, destination, proposed;
@@ -122,9 +125,6 @@ struct Hooks {
   std::function<bool(const std::string &, const std::string &)> confirmFatCopy;
   // Outlives private staging, whose temporary file is NOT the only input.
   std::function<void(const std::string &, const struct stat &)> checkOverwrite;
-  // Supplied only by a caller that can present and wait for live user choices.
-  std::function<FtpUploadMode(const std::string &, bool singleFile)> ftpUploadMode;
-  std::function<Decision(const std::string &, std::string &newLeaf)> ftpConflict;
 };
 enum class Publication { NotAttempted, Unknown, Published };
 struct UploadVerification {

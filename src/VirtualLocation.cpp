@@ -140,6 +140,7 @@ std::string Location::CanonicalAuthority() const {
 }
 void CheckNetworkTransferDestination(const std::vector<std::string> &sources,
                                      const Location &destination) {
+  destination.RequireNetworkWrite();
   if (destination.Local() || destination.Archive())
     return;
   const auto server = destination.CanonicalAuthority();

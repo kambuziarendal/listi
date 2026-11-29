@@ -180,7 +180,7 @@ public:
         .Add(keyPassphrase);
     advanced->Hide();
     error = new WrappedLabel("network hint",
-                             "SMB, SFTP, FTP or FTPS. Credentials are kept only "
+                             "SMB and SFTP support writing. FTP and FTPS are read-only. Credentials are kept only "
                              "for this session. FTP is unencrypted.");
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
         .Add(url)

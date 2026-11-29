@@ -460,48 +460,24 @@ int main() {
       if (occupied)
         files[target] = {"other writer"};
       const auto refused = RunVirtual({Action::Copy, {source}, folder}, hooks);
-      check(!refused.completed && !done && errorHas(refused, "interactive conflict window") &&
+      check(!refused.completed && !done && errorHas(refused, "read-only") &&
                 !statRequests && !mutationRequests && files.size() == size_t(occupied) &&
                 (!occupied || files.at(target).data == "other writer"),
-            "Unattended FTP/FTPS copy refuses an occupied or unused name before provider access");
+            "FTP/FTPS copy refuses an occupied or unused name before provider access");
     }
     const auto target = ChildLocation(folder, LocationLeaf(source));
-    const auto alternate = ChildLocation(folder, "different name.txt");
-    Hooks interactive = hooks;
-    FtpUploadMode mode = FtpUploadMode::Ask;
-    Decision answer = Decision::Skip;
-    int questions = 0;
-    interactive.ftpUploadMode = [&](const auto &, bool) { return mode; };
-    interactive.ftpConflict = [&](const auto &, auto &name) {
-      ++questions;
-      name = LocationLeaf(alternate);
-      return answer;
-    };
-    Job upload{Action::Copy, {source}, folder};
-    reset();
-    files = {{target, {"original"}}};
-    const auto skipped = RunVirtual(upload, interactive);
-    check(skipped.skipped == 1 && !mutationRequests && questions == 1, "FTP Skip changes nothing");
-    answer = Decision::KeepBoth;
-    const auto renamed = RunVirtual(upload, interactive);
-    check(renamed.completed == 1 && files.at(target).data == "original" &&
-              files.at(alternate).data == "new contents" && done == 1,
-          "FTP new name publishes verified staged contents and preserves the conflict");
-    const auto occupied = RunVirtual(upload, interactive);
-    check(!occupied.completed && errorHas(occupied, "already in use") &&
-              files.at(alternate).data == "new contents", "FTP new name refuses an occupied alternative");
-    mode = FtpUploadMode::Overwrite;
-    questions = 0;
-    const auto mutationsBefore = mutationRequests;
-    const auto replaced = RunVirtual(upload, interactive);
-    check(!replaced.completed && errorHas(replaced, "Cannot safely replace") &&
-              files.at(target).data == "original" && mutationRequests == mutationsBefore &&
-              !questions && files.size() == 2, "FTP explicit overwrite refuses before mutation");
-    reset();
-    files.clear();
-    const auto deniedBatch = RunVirtual({Action::Copy, {source, source}, folder}, interactive);
-    check(!deniedBatch.completed && !mutationRequests && errorHas(deniedBatch, "Ask on conflict"),
-          "FTP unattended bulk overwrite is refused before mutation");
+    for (const Job &change : {Job{Action::Move, {target}, folder},
+                              Job{Action::Delete, {target}, ""},
+                              Job{Action::Rename, {target}, ChildLocation(folder, "new")},
+                              Job{Action::MakeDirectory, {}, ChildLocation(folder, "new")}}) {
+      reset();
+      files = {{target, {"other writer"}}};
+      const auto refused = RunVirtual(change, hooks);
+      check(!refused.completed && !done && errorHas(refused, "read-only") &&
+                !statRequests && !mutationRequests && files.size() == 1 &&
+                files.at(target).data == "other writer",
+            "FTP/FTPS jobs cannot change a read-only provider");
+    }
   }
   resetForCreate(); auto r = RunVirtual(job, hooks);
   check(r.completed == 1 && r.errors.empty() && done == 1 &&
@@ -911,15 +887,12 @@ int main() {
             "upload preserves edits during the conflict even with unchanged size and time");
     }
   }
-  for (const std::string scheme : {"sftp", "smb", "ftp", "ftps"}) {
+  for (const std::string scheme : {"sftp", "smb"}) {
     reset();
     const auto parent = scheme + "://fixture/out";
     const auto target = ChildLocation(parent, LocationLeaf(source));
     files = {{target, {"old contents"}}};
-    Hooks request = hooks;
-    request.ftpUploadMode = [](const auto &, bool) { return FtpUploadMode::Ask; };
-    request.ftpConflict = [](const auto &, auto &) { return Decision::Replace; };
-    r = RunVirtual({Action::Copy, {source}, parent}, request);
+    r = RunVirtual({Action::Copy, {source}, parent}, hooks);
     std::ifstream input(source);
     const std::string retained(std::istreambuf_iterator<char>(input), {});
     check(!r.completed && !done && errorHas(r, "Cannot safely replace") && !mutationRequests &&
@@ -2099,6 +2072,19 @@ int main() {
             !files.count(tree) && r.outcomes.size() == 2 &&
             r.outcomes.back().source == tree && r.outcomes.back().status == "deleted",
         "completed network deletion reports each acknowledged removal");
+  {
+    reset();
+    files[tree] = {"selected file"};
+    const std::string unusedPane = "ftp://fixture/unused";
+    const auto otherFile = ChildLocation(unusedPane, "selection");
+    files[otherFile] = {"other pane"};
+    Job sourceOnly{Action::Delete, {tree}, unusedPane};
+    StatFile(tree, sourceOnly.expectedRemoteSources[tree]);
+    r = RunVirtual(sourceOnly, hooks);
+    check(r.completed == 1 && r.errors.empty() && !files.count(tree) &&
+              files.at(otherFile).data == "other pane",
+          "SFTP delete is source-only even when the other pane is read-only FTP");
+  }
   for (bool nested : {false, true}) {
     for (bool afterChild : {false, true}) {
       reset();

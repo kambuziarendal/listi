@@ -126,7 +126,7 @@ def extended(config, output, ssh, scratch):
                    LISTI_NETWORK_KNOWN_HOSTS=guest_root + "/build/known-hosts")
         matrix = [sys.executable, ROOT / "tests/run-network-interruptions.py"]
         cases = subprocess.check_output([*matrix, "--list"], text=True).splitlines()
-        if len(cases) != 27 or len(set(cases)) != 27:
+        if len(cases) != 22 or len(set(cases)) != 22:
             raise RuntimeError("Invalid interruption case manifest")
         results = []
         try:
@@ -145,7 +145,7 @@ def extended(config, output, ssh, scratch):
             for entry in (*scratch.glob("*.log"), *scratch.glob("network-results-*.json")):
                 shutil.copyfile(entry, output / entry.name)
         results = json.loads((output / "network-results.json").read_text())
-        if len(results) != 27 or len({(r["protocol"], r["mode"]) for r in results}) != 27:
+        if len(results) != 22 or len({(r["protocol"], r["mode"]) for r in results}) != 22:
             raise RuntimeError("Incomplete interruption matrix")
 
 

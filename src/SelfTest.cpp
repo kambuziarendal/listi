@@ -37,42 +37,36 @@ void TestLoopbackTransfer(const std::string &root) {
     ReadFile(path, [&](const char *data, size_t n) { value.append(data, n); });
     return value;
   };
-  const std::string endpoint = "ftp://127.0.0.1:2128/";
+  const std::string endpoint = "ftp://127.0.0.1:2127/";
   Connection auth;
   auth.username = "listitest";
   auth.password = "fixture-only";
   SetConnection(endpoint, auth);
-  const auto target = ChildLocation(endpoint, LocationLeaf(root));
-  MakeFolder(target); // Exclusive, unique test namespace.
+  // network-metadata-fixture.py seeds a folder and file with no unix.mode.
+  const auto selected = ChildLocation(endpoint, "missing-mode");
+  const std::string delivered = "private-memo";
   const auto source = Join(root, "upload");
   MakeFolder(source);
-  for (const auto name : {"first", "second"})
-    std::ofstream(Join(source, name)) << name;
-  const auto selected = ChildLocation(target, "upload");
-  const Job job{Action::Copy, {source}, target};
+  std::ofstream(Join(source, "first")) << "first";
+  const Job job{Action::Copy, {source}, endpoint};
   const auto refused = Run(job, {});
-  require(!refused.completed && !refused.errors.empty() && ListFiles(target).empty(),
+  FileEntry target;
+  require(!refused.completed && !refused.errors.empty() &&
+              !StatFile(ChildLocation(endpoint, "upload"), target),
           "FTP folder upload should be refused before creating its first entry");
-
-  // Seed the private test namespace directly; downloads remain supported.
-  MakeFolder(selected);
-  for (const auto name : {"first", "second"})
-    UploadFile(Join(source, name), ChildLocation(selected, name), {});
-  const std::string delivered = "first";
   FileEntry folder, file;
   require(StatFile(selected, folder) && StatFile(ChildLocation(selected, delivered), file) &&
               !folder.permissionsKnown && !file.permissionsKnown, "fixture unexpectedly supplied modes");
   const auto downloads = Join(root, "downloads");
   MakeFolder(downloads);
   const Job download{Action::Copy, {selected}, downloads};
-  const auto local = Join(downloads, "upload");
+  const auto local = Join(downloads, LocationLeaf(selected));
   const auto partial = Run(download, {});
   struct stat info{};
   require(partial.partialCopies == 1 && !stat(local.c_str(), &info) && (info.st_mode & 0777) == 0700,
           "unknown FTP directory mode did not stay private");
-  for (const auto name : {"first", "second"})
-    require(!stat(Join(local, name).c_str(), &info) && (info.st_mode & 0777) == 0600 &&
-                bytes(Join(local, name)) == name, "unknown FTP file mode did not stay private");
+  require(!stat(Join(local, delivered).c_str(), &info) && (info.st_mode & 0777) == 0600 &&
+              bytes(Join(local, delivered)) == "private", "unknown FTP file mode did not stay private");
   require(!chmod(local.c_str(), 0755) && !unlink(Join(local, delivered).c_str()), "retry setup failed");
   const auto blocked = Run(download, {});
   require(!blocked.completed && !blocked.errors.empty() && access(Join(local, delivered).c_str(), F_OK),
@@ -410,8 +404,9 @@ int SelfTest() {
   r = Run(
       {Action::Rename, {Join(root, "dst/large")}, Join(root, "dst/renamed")},
       hooks);
-  check(r.errors.empty() && exists(Join(root, "dst/renamed")),
-        "rename completes");
+  check(!r.completed && !r.errors.empty() && exists(Join(root, "dst/large")) &&
+            !exists(Join(root, "dst/renamed")),
+        "unsupported local rename leaves the source at its original name");
   r = Run({Action::MakeDirectory, {}, Join(root, "dst/new folder")}, hooks);
   check(r.errors.empty() && exists(Join(root, "dst/new folder")),
         "create folder completes");

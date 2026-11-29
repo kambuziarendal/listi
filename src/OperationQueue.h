@@ -44,7 +44,7 @@ public:
   void ForgetReports(const std::vector<int64> &presented);
   // With an ID, cancel all only if that job is still running.
   bool Cancel(int64 expectedOperation = 0);
-  bool Answer(Listi::Decision, int64 request, const char *newLeaf = "");
+  bool Answer(Listi::Decision, int64 request);
 
 private:
   friend class ProgressView;
@@ -60,12 +60,8 @@ private:
   bool CancelOne(int64 operation, bool waitingOnly);
   void PublishCancelled(const QueuedJob &);
   bool Proceed();
-  enum class FtpQuestion { None, Mode, Conflict };
-  FtpQuestion ftpQuestion = FtpQuestion::None;
-  std::string ftpAnswerLeaf;
   Listi::Decision Ask(const std::string &, const Listi::CopyConflict * = nullptr,
                       const std::string *fatDestination = nullptr,
-                      FtpQuestion ftp = FtpQuestion::None, std::string *newLeaf = nullptr,
                       bool skipOnly = false);
   BGroupView *dock;
   class ProgressView *view;

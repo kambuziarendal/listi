@@ -266,6 +266,11 @@ void FileOperationFlow::BeginOperation(Action action, const Pane &source,
         !ParseLocation(job.sources.front()).Archive())
       job.expectedRemoteSources = source.ExportModel().SelectedRemoteEntries();
   }
+  if (action != Action::Copy) {
+    ParseLocation(source.Path()).RequireNetworkWrite();
+    for (const auto &path : job.sources)
+      ParseLocation(path).RequireNetworkWrite();
+  }
   if (isTransfer)
     target.BindTransferDestination(job);
   if ((action == Action::Trash || action == Action::Delete) &&
@@ -281,6 +286,10 @@ void FileOperationFlow::BeginOperation(Action action, const Pane &source,
   if (rename || create) {
     if (rename && job.sources.size() > 1) {
       ShowBulkRename(source);
+      return;
+    }
+    if (rename && !IsVirtual(job.sources.front())) {
+      PostMainWindowNotice(kLocalRenameUnavailable);
       return;
     }
     job.destination = source.Path();

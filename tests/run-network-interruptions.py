@@ -5,8 +5,7 @@ import os,shlex,subprocess,urllib.request,json,hashlib,sys,time
 modes = ['none', 'corrupt-stage', 'download', 'upload', 'publish-before',
          'overwrite', 'skip', 'publish-reply', 'cancel-download']
 def protocol_modes(protocol):
- return ['blocked-upload', 'none', 'overwrite', 'skip', 'new-name', 'upload',
-         'publish-before', 'download', 'cancel-download'] if protocol == 'ftp' else modes
+ return ['blocked-upload', 'blocked-free', 'download', 'cancel-download'] if protocol == 'ftp' else modes
 if sys.argv[1:] == ['--list']:
  print('\n'.join(protocol + ':' + mode for protocol in ('smb', 'ftp', 'sftp') for mode in protocol_modes(protocol)))
  sys.exit(0)
@@ -43,19 +42,12 @@ for protocol in protocols:
   ok=p.returncode==0 and (mode in ('none','overwrite','skip','new-name','cancel-download') or state['triggered']) and actual==wanted
   if mode == 'overwrite':
    ok = ok and set(files) == {'input','hello','download'} and 'Cannot safely replace' in p.stdout
-  if mode=='blocked-upload':
-   ok=(p.returncode==0 and not state['triggered'] and actual==b'old contents'
-       and set(files)=={'input','hello','download'} and 'interactive' in p.stdout.lower())
-  if protocol == 'ftp' and mode in ('none', 'overwrite', 'skip', 'new-name'):
-   expected_names = {'input', 'hello', 'download'}
-   if mode == 'new-name':
-    expected_names.add('alternative')
-    ok = ok and (share/'alternative').is_file() and (share/'alternative').read_bytes() == b'n'*2097152
-   ok = ok and set(files) == expected_names
   if protocol == 'ftp':
-   stores = state['ftp_stor']
-   no_store = mode in ('blocked-upload', 'overwrite', 'skip', 'download', 'cancel-download')
-   ok = ok and (not stores if no_store else len(stores) == 1 and stores[0].endswith('.part'))
+   if mode in ('blocked-upload', 'blocked-free'):
+    expected = {'input', 'hello', 'download'} if mode == 'blocked-upload' else {'hello', 'download'}
+    ok = (p.returncode == 0 and not state['triggered'] and actual == wanted
+          and {entry.name for entry in share.iterdir()} == expected and 'read-only' in p.stdout)
+   ok = ok and not state['ftp_mutations']
   if mode=='corrupt-stage':
    extras=set(files)-{'input','hello','download'}
    ok=ok and len(extras)==1 and next(iter(extras)).endswith('.part') and 'Uploaded content differs' in p.stdout and '.part' in p.stdout

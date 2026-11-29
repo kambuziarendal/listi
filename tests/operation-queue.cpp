@@ -16,7 +16,6 @@
 #include <MenuItem.h>
 #include <Menu.h>
 #include <TextView.h>
-#include <TextControl.h>
 #include <LayoutBuilder.h>
 #include <Directory.h>
 #include <Entry.h>
@@ -42,20 +41,6 @@ extern "C" status_t __real__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(c
 extern "C" status_t __wrap__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(const BMessenger* self,BMessage* m,BHandler* reply,bigtime_t timeout){
  if(m->what==kQueueWake&&failedWakes.load()>0){--failedWakes;return B_TIMED_OUT;}
  return __real__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(self,m,reply,timeout);
-}
-// Only the remote metadata lookup is simulated. The real queue, transfer
-// worker, conflict decisions, and Haiku controls participate in this test.
-extern "C" bool __real__ZN5Listi11StatNetworkERKNS_8LocationERNS_9FileEntryERKNS_15TransferControlEPKS3_(
-    const Location &, FileEntry &, const TransferControl &, const FileEntry *);
-extern "C" bool __wrap__ZN5Listi11StatNetworkERKNS_8LocationERNS_9FileEntryERKNS_15TransferControlEPKS3_(
-    const Location &location, FileEntry &entry, const TransferControl &control, const FileEntry *discovered) {
-  if (location.host != "queue-fixture.invalid")
-    return __real__ZN5Listi11StatNetworkERKNS_8LocationERNS_9FileEntryERKNS_15TransferControlEPKS3_(
-        location, entry, control, discovered);
-  entry.path = location.URL();
-  entry.directory = true;
-  entry.providerIdentity = entry.path;
-  return true; // All names in this fixture are occupied by folders.
 }
 class QueueWindow:public BWindow {
 public:
@@ -621,32 +606,18 @@ int main(){
            access(firstSource.c_str(), F_OK) != 0 && access(secondSource.c_str(), F_OK) != 0,
        "Keep both transfers both source payloads to separate recoverable names");
 
- // The FTP mode question must be answered in a visible queue before a
- // connection is opened. A loopback endpoint without a server suffices.
- const std::string ftp = "ftp://127.0.0.1:1/";
- SetConnection(ftp, {});
- for (bool batch : {false, true}) {
-   Job upload{Action::Copy, {root + "/in/item0"}, ftp};
-   if (batch)
-     upload.sources.push_back(root + "/in/item1");
-   const auto id = window->queue->Enqueue(upload);
-   if (!id || !wait([&] { return window->conflicts.back().GetInt64("operation", 0) == id; }))
-     return 2;
-   window->Lock();
-   const auto &question = window->conflicts.back();
-   const auto request = question.GetInt64("request", 0);
-   auto *ask = dynamic_cast<BButton *>(window->FindView("Skip"));
-   auto *overwrite = dynamic_cast<BButton *>(window->FindView("Replace"));
-   check(question.GetBool("ftpMode", false) && ask && !ask->IsHidden() &&
-             std::string(ask->Label()) == "Ask on conflict" && overwrite &&
-             overwrite->IsHidden() && repeat->IsHidden() &&
-             !window->queue->Answer(Decision::ReplaceAll, request) &&
-             !window->queue->Answer(Decision::Replace, request),
-         "FTP queue requires an explicit mode and never offers overwrite");
-   window->Unlock();
-   check(window->queue->Answer(Decision::Abort, request) &&
-             wait([&] { return finished(id, 0, false, true, false); }),
-         "cancelling FTP mode selection needs no server and reports cancellation");
+ // Even direct submissions that bypass the panel must not offer a write override.
+ for (const std::string scheme : {"ftp", "ftps"}) {
+   const auto destination = scheme + "://127.0.0.1:1/";
+   SetConnection(destination, {});
+   const auto id = window->queue->Enqueue({Action::Copy, {root + "/in/item0"}, destination});
+   check(id && wait([&] {
+           for (const auto &event : window->completed)
+             if (event.GetInt64("operation", 0) == id)
+               return !event.GetBool("complete", true) &&
+                      std::string(event.GetString("error", "")).find("read-only") != std::string::npos;
+           return false;
+         }), "FTP/FTPS upload finishes with a read-only error, without a conflict dialog");
  }
 
  auto waitForQuestion = [&](int64 id, const char *flag = nullptr) {
@@ -657,10 +628,6 @@ int main(){
      return event.GetInt64("operation", 0) == id && (!flag || event.GetBool(flag, false));
    });
  };
- auto visibleButton = [&](const char *id, const char *label) -> BButton * {
-   auto *button = dynamic_cast<BButton *>(window->FindView(id));
-   return button && !button->IsHidden() && std::string(button->Label()) == label ? button : nullptr;
- };
  const auto renameSource = root + "/in/ui-source", renameTarget = root + "/in/ui-target";
  std::ofstream(renameSource) << "chosen";
  std::ofstream(renameTarget) << "old target";
@@ -668,52 +635,9 @@ int main(){
  FreezeLocalJob(renameJob, renameJob.destination);
  renameJob.destination = renameTarget;
  const auto renameId = window->queue->Enqueue(renameJob);
- if (!waitForQuestion(renameId))
-   return 2;
- window->Lock();
- auto *confirmRename = visibleButton("Replace", "Replace");
- check(confirmRename && repeat->IsHidden() && keep->IsHidden() &&
-           std::string(compactPath->Text()) == renameTarget &&
-           visibleButton("Skip", "Skip") && confirmRename->Invoke() == B_OK,
-       "single rename shows the occupied name and an explicit Replace, without batch choices");
- window->Unlock();
- check(wait([&] { return finished(renameId, 0, true, false, false); }) &&
-           bytes(renameTarget) == "chosen" && access(renameSource.c_str(), F_OK) != 0,
-       "confirming the rename in the native window moves the selected entry");
-
- Job ftpJob{Action::Copy, {renameTarget}, "ftp://queue-fixture.invalid/out"};
- SetConnection(ftpJob.destination, {});
- const auto ftpId = window->queue->Enqueue(ftpJob);
- if (!waitForQuestion(ftpId, "ftpMode"))
-   return 2;
- window->Lock();
- auto *nameField = dynamic_cast<BTextControl *>(window->FindView("ftp-name"));
- auto *ask = visibleButton("Skip", "Ask on conflict");
- check(nameField && nameField->IsHidden() && ask && window->FindView("Replace")->IsHidden() &&
-           repeat->IsHidden() && keep->IsHidden() && ask->Invoke() == B_OK,
-       "single-file FTP requires interactive conflict checks");
- window->Unlock();
- if (!waitForQuestion(ftpId, "ftpConflict"))
-   return 2;
- window->Lock();
- auto *useName = visibleButton("Keep both", "Use new name");
- const bool editable = nameField && !nameField->IsHidden() &&
-                       std::string(nameField->Text()) == Leaf(renameTarget);
- if (editable)
-   nameField->SetText("also-occupied");
- check(editable && useName && window->FindView("Replace")->IsHidden() &&
-           visibleButton("Skip", "Skip") && useName->Invoke() == B_OK,
-       "FTP conflict exposes a real editable name alongside Skip, without Overwrite");
- window->Unlock();
- check(wait([&] {
-         for (const auto &event : window->completed) {
-           if (event.GetInt64("operation", 0) == ftpId)
-             return !event.GetBool("complete", true) &&
-                    std::string(event.GetString("error", "")).find("also-occupied") != std::string::npos;
-         }
-         return false;
-       }) && bytes(renameTarget) == "chosen",
-       "the worker checks the name entered in the native control and reports its collision");
+ check(wait([&] { return finished(renameId, 0, false, false, false); }) &&
+           bytes(renameTarget) == "old target" && bytes(renameSource) == "chosen",
+       "the native queue refuses an occupied local rename without asking to replace");
 
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");

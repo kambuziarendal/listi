@@ -92,6 +92,10 @@ struct Location {
   unsigned port = 0;
   bool Local() const { return scheme.empty(); }
   bool Archive() const { return scheme == "archive"; }
+  void RequireNetworkWrite() const {
+    if (scheme == "ftp" || scheme == "ftps")
+      throw std::runtime_error("FTP and FTPS are read-only. Use SFTP or SMB to change server files.");
+  }
   std::string URL() const;
   std::string Authority() const;
   std::string CanonicalAuthority() const;

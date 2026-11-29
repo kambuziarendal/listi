@@ -15,7 +15,6 @@
 #include <LayoutBuilder.h>
 #include <StatusBar.h>
 #include <StringView.h>
-#include <TextControl.h>
 #include <Window.h>
 #include <algorithm>
 #include <cstdio>
@@ -146,7 +145,6 @@ class ProgressView : public BView {
   }
   BGroupView *choices;
   BCheckBox *repeat;
-  BTextControl *ftpName;
   BButton *replaceChoice, *skipChoice, *keepChoice, *abortChoice;
   void AddChoice(BButton *&button, const char *label, Listi::Decision decision) {
     auto message = new BMessage(kAnswer);
@@ -166,8 +164,6 @@ class ProgressView : public BView {
     if (show == choicesVisible)
       return;
     choicesVisible = show;
-    if (!show)
-      Listi::SetViewVisible(ftpName, false);
     if (!show)
       for (auto line : comparison)
         Listi::SetViewVisible(line, false);
@@ -220,8 +216,6 @@ public:
     cancelAllButton->SetToolTip(
         "Stops the current and waiting jobs. Completed work is kept.");
     results = new JobResultsView(owner);
-    ftpName = new BTextControl("ftp-name", "New name:", "", nullptr);
-    ftpName->Hide();
     details = new BGroupView(B_VERTICAL, 5);
     for (auto &line : comparison) {
       line = new BStringView("conflict-detail", "");
@@ -231,7 +225,6 @@ public:
     }
     BLayoutBuilder::Group<>(details, B_VERTICAL, 5)
         .Add(comparison[0]).Add(comparison[1]).Add(comparison[2])
-        .Add(ftpName)
         .Add(choices)
         .Add(results)
         .AddGroup(B_HORIZONTAL)
@@ -393,7 +386,7 @@ public:
         else if (decision == Listi::Decision::Skip)
           decision = Listi::Decision::SkipAll;
       }
-      if (owner->Answer(decision, m->GetInt64("request", -1), ftpName->Text()))
+      if (owner->Answer(decision, m->GetInt64("request", -1)))
         ShowChoices(false);
       break;
     }
@@ -413,21 +406,13 @@ public:
       }
       const bool fat = m->GetBool("fat", false);
       const bool separate = m->GetBool("separateOnly", false);
-      const bool ftpMode = m->GetBool("ftpMode", false);
-      const bool ftpConflict = m->GetBool("ftpConflict", false);
-      const bool ftp = ftpMode || ftpConflict;
-      if (ftpConflict)
-        ftpName->SetText(Listi::LocationLeaf(m->GetString("path", "")).c_str());
-      Listi::SetViewVisible(ftpName, ftpConflict);
       repeat->SetValue(B_CONTROL_OFF);
       repeat->SetLabel(separate ? "Repeat Skip for remaining conflicts"
                                 : "Repeat Replace or Skip for remaining conflicts");
-      Listi::SetViewVisible(repeat, !singleRename && !fat && !ftp);
-      Listi::SetViewVisible(replaceChoice, !separate && !ftp);
-      Listi::SetViewVisible(keepChoice, !fat && !ftpMode && !m->GetBool("skipOnly", false) && m->HasString("detail"));
+      Listi::SetViewVisible(repeat, !singleRename && !fat);
+      Listi::SetViewVisible(replaceChoice, !separate);
+      Listi::SetViewVisible(keepChoice, !fat && !m->GetBool("skipOnly", false) && m->HasString("detail"));
       Listi::SetViewVisible(skipChoice, !fat);
-      keepChoice->SetLabel(ftpConflict ? "Use new name" : "Keep both");
-      skipChoice->SetLabel(ftpMode ? "Ask on conflict" : "Skip");
       replaceChoice->SetLabel(fat ? "Copy without attributes" : "Replace");
       abortChoice->SetLabel(fat ? "Cancel copy" : "Abort");
       for (auto *button : {replaceChoice, skipChoice, keepChoice, abortChoice}) {
@@ -435,9 +420,7 @@ public:
         answer->SetInt64("request", conflictRequest);
         button->SetMessage(answer);
       }
-      summary->SetText(ftpMode ? "Upload using FTP conflict checks?"
-                           : ftpConflict ? "FTP name in use:"
-                           : fat ? "FAT cannot store Haiku file attributes."
+      summary->SetText(fat ? "FAT cannot store Haiku file attributes."
                            : m->GetBool("skipOnly", false) ? "Destination exists. Skip it or abort the job."
                            : separate ? "Destination exists. Choose a separate name or skip."
                            : "Destination exists. Choose how to continue:");
@@ -932,7 +915,7 @@ void OperationQueue::NotifyErrorDismissed(int64 operation, const char *path) {
   dismissed.AddString("path", path);
   Publish(dismissed);
 }
-bool OperationQueue::Answer(Listi::Decision d, int64 request, const char *newLeaf) {
+bool OperationQueue::Answer(Listi::Decision d, int64 request) {
   {
     std::lock_guard<std::mutex> l(mutex);
     if (cancel || stopping || !awaitingAnswer || request != conflictSerial ||
@@ -944,12 +927,6 @@ bool OperationQueue::Answer(Listi::Decision d, int64 request, const char *newLea
         d != Listi::Decision::SkipAll &&
         d != Listi::Decision::Abort)
       return false;
-    if (ftpQuestion != FtpQuestion::None &&
-        (d == Listi::Decision::ReplaceAll || d == Listi::Decision::SkipAll ||
-         d == Listi::Decision::Replace))
-      return false;
-    if (ftpQuestion == FtpQuestion::Conflict && d == Listi::Decision::KeepBoth)
-      ftpAnswerLeaf = newLeaf;
     answer = int(d);
   }
   changed.notify_all();
@@ -961,7 +938,7 @@ bool OperationQueue::Proceed() {
   return !cancel && !stopping;
 }
 Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyConflict *copy, const std::string *fatDestination,
-                                    FtpQuestion ftp, std::string *newLeaf, bool skipOnly) {
+                                    bool skipOnly) {
   int64 request, operation;
   {
     std::lock_guard<std::mutex> l(mutex);
@@ -970,9 +947,7 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
     answer = -1;
     request = ++conflictSerial;
     operation = runningOperation;
-    ftpQuestion = ftp;
-    ftpAnswerLeaf.clear();
-    allowKeepBoth = copy != nullptr || ftp == FtpQuestion::Conflict;
+    allowKeepBoth = copy != nullptr;
     separateOnly = skipOnly || (copy && copy->separateOnly);
     askingFat = fatDestination != nullptr;
     awaitingAnswer = true;
@@ -981,12 +956,6 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
   m.AddInt64("operation", operation);
   m.AddInt64("request", request);
   m.AddString("path", path.c_str());
-  if (ftp != FtpQuestion::None) {
-    m.AddBool("ftpMode", ftp != FtpQuestion::Conflict);
-    m.AddBool("ftpConflict", ftp == FtpQuestion::Conflict);
-    m.AddString("detail", "FTP cannot guarantee no overwrite: another writer can take a name after the last check.");
-    m.AddString("detail", "If a file exists, skip it or enter an unused name.");
-  }
   if (fatDestination) {
     m.AddBool("fat", true);
     m.AddString("detail", ("Destination: " + *fatDestination).c_str());
@@ -1009,8 +978,6 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
   std::unique_lock<std::mutex> l(mutex);
   changed.wait(l, [this] { return answer >= 0 || cancel || stopping; });
   awaitingAnswer = false;
-  if (newLeaf)
-    *newLeaf = ftpAnswerLeaf;
   return cancel || stopping ? Listi::Decision::Abort
                             : static_cast<Listi::Decision>(answer);
 }
@@ -1080,16 +1047,9 @@ void OperationQueue::Loop() {
     hooks.confirmFatCopy = [this](const auto &path, const auto &destination) {
       return Ask(path, nullptr, &destination) == Listi::Decision::Replace;
     };
-    hooks.ftpUploadMode = [this](const auto &path, bool) {
-      const auto decision = Ask(path, nullptr, nullptr, FtpQuestion::Mode);
-      return decision == Listi::Decision::Skip ? Listi::FtpUploadMode::Ask : Listi::FtpUploadMode::Cancel;
-    };
-    hooks.ftpConflict = [this](const auto &path, auto &leaf) {
-      return Ask(path, nullptr, nullptr, FtpQuestion::Conflict, &leaf);
-    };
     hooks.conflict = [this, &job](auto &path) {
       const bool transfer = job.action == Listi::Action::Copy || job.action == Listi::Action::Move;
-      return Ask(path, nullptr, nullptr, FtpQuestion::None, nullptr, transfer);
+      return Ask(path, nullptr, nullptr, transfer);
     };
     hooks.fileSize = [&](const std::string &path, uint64_t size) {
       activePath = path;
