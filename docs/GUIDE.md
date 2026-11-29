@@ -4,13 +4,14 @@ This guide describes the current source tree (0.38.0-49). If you installed the p
 
 **Start with a task**
 
+- [Compare the four workspaces](#choose-a-workspace) · [Stack or tile windows](#independent-file-windows)
 - [Open two folders or save a working set](#window-names-and-layouts) · [Move a tab to another window](#folder-tabs)
 - [Copy or move a selection and check the result](#panels-and-jobs) · [Compare two folders](#folder-comparison)
 - [Find files across folders](#filtering-and-search) · [Collect originals on the Shelf](#navigation-selection-and-native-tools)
 - [Preview or edit a file](#inspect-and-edit-a-file) · [Work inside an archive](#archives) · [Connect to a server](#network-locations)
 - [Save and restore a folder version](#manual-folder-history) · [Set up automatic history](#automatic-folder-history-optional)
 
-For a shorter introduction with screenshots, see the [feature tour](FEATURES.md).
+For a shorter introduction, see the [feature tour](FEATURES.md). The [screenshot notes](screenshots/CREDITS.md) identify the builds shown; some controls differ between versions.
 
 ## Window names and layouts
 
@@ -45,11 +46,35 @@ introduction…**. Existing preferences are not reset on upgrade.
 
 Opening **Einn**, switching to it, or detaching a tab to it gives you a compact single-panel window. Resize it normally. Switching back in the same window restores the previous multi-panel frame. To save versions while Listi is closed, see [automatic folder history](#automatic-folder-history-optional). The helper remains off until you enable it in its settings.
 
+### Choose a workspace
+
+Switch under **View > Workspace**. The examples below use the same project folders so you can compare what changes.
+
+![Einn showing the three files in Field notes](screenshots/einn.png)
+
+*Einn: use a single list when you only need one folder.*
+
+![Askr with Field notes selected in the folder tree beside its file list](screenshots/askr.png)
+
+*Askr: switch between branches in the tree without losing sight of the project hierarchy.*
+
+![Tvískipt with Field notes on the left and Publication on the right](screenshots/tviskipt.png)
+
+*Tvískipt: keep source and destination in view. Here the Copy button names Publication as the destination.*
+
+![Smiðja with a tree beside each list and an empty Inspector on the right](screenshots/smidja.png)
+
+*Smiðja: navigate two folder trees and select a file to inspect it without leaving the workspace.*
+
 ### Folder tabs
 
 Each file pane has its own folder tabs, separate from the Files, Search and Preview tools in Smiðja. **Window > Folder tabs** opens a new tab in the selected folder (otherwise here), duplicates a tab with its current state, renames or moves it, closes it, or reopens the last tab closed in that pane. A single tab stays hidden unless **Always show folder tabs** is selected or the last closed tab can be reopened from the strip. The last file tab cannot be closed on its own; close the window instead.
 
 Click a tab name to switch to it, or click its **×** to close that tab without switching first. The **…** menu shows tabs that do not fit and lets you reopen the last closed tab.
+
+![Field notes and Publication tabs below the menu in one file window](screenshots/tabs.png)
+
+*Click Field notes to return to the other folder in this pane. These tabs switch folders, not windows.*
 
 While browsing files, use **Command+Option+T** for a new tab, **Command+Option+[** and **Command+Option+]** to cycle, and **Command+Option+W** to close a tab. Command+T and Command+Shift+T still open the terminal. The tab strip is for navigation, not a file-drop target: drop onto the file view of a real folder. Switching tabs does not redirect an already queued copy.
 
@@ -58,6 +83,14 @@ While browsing files, use **Command+Option+T** for a new tab, **Command+Option+[
 ### Independent file windows
 
 Choose **Files → New window** (Command+Shift+N) to browse the active folder in another native window. The new browser uses the saved workspace layout and starts its own history, selection, filter and operation queue; Command+N still creates a folder. Choose **Open in new window** from Files or a folder’s context menu to start in the selected folder. The windows can show the same location, and Haiku’s usual Stack & Tile controls work on them.
+
+![Field notes and Publication window title tabs sharing one frame](screenshots/stack.png)
+
+*Stack: use Haiku’s title tabs above the menu to bring either independent Listi window to the front.*
+
+![Two Listi windows tiled side by side, each with its own title and menus](screenshots/tile.png)
+
+*Tile: keep both windows visible. Unlike Tvískipt, each side is a separate browser with its own operation queue.*
 
 From Terminal, use `/boot/system/apps/Listi --new-window [directory]`. Without a directory it opens the default location. In Preferences, the separate-window launch option controls whether launching Listi again from Tracker or Deskbar opens a browser; selecting an existing window only activates it.
 
@@ -158,6 +191,11 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   CLI in its own window. To do this in one click, add **CLI in its own window**
   under **View > Workspace > Customize workspace…**. **External terminal
   window** launches the separate terminal application configured in Settings.
+
+  ![Shell docked below the Lunar atlas file panels](screenshots/terminal.png)
+
+  *Check the shell’s working directory with `pwd`. Browsing to another folder above does not redirect a running shell.*
+
 - **Open with:** open one file with another application, or change the Haiku default for that file type.
 - **Properties:** inspect metadata and explicitly save supported local typed
   attributes or ordinary permissions; opening the window alone changes nothing.
@@ -253,6 +291,10 @@ choices.
   from current archive:** manage retained external-editor sessions. Decrypted
   working copies may remain on disk; read the recovery notes below.
 
+![Create archive dialog with ZIP selected and an output path in Issue 01](screenshots/create-archive.png)
+
+*Read the output path before creating the ZIP: the folder shown here is where the new archive will appear.*
+
 ## Inspect and edit a file
 
 Choose the view that fits the task:
@@ -286,6 +328,10 @@ An asterisk in the window title marks unsaved changes. **Save** (Command+S)
 preserves the original UTF-8 marker, LF or CRLF convention and BFS attributes.
 Closing with edits offers **Discard**, **Cancel** or **Save**.
 
+![Editor showing palette.py beside the file list](screenshots/source-editor.png)
+
+*Use Detach to give the draft its own window. Done takes you back to the preview.*
+
 If the source was replaced or its bytes changed, Listi refuses the save and
 keeps the edit open. Copy your edited text somewhere safe before reopening
 the file. Listi writes a private original-byte recovery file in the same
@@ -305,6 +351,10 @@ When converting an image on drop, choosing JPEG puts transparent pixels on a whi
 - **PDF:** use **Previous** and **Next** to inspect individual pages.
 - **Audio or video:** **Play preview** plays a sample of up to 15 seconds using installed Haiku codecs. Choose **Stop preview** to stop early. For a local file, **MediaPlayer** opens the full Haiku player instead. Selection alone does not play or launch anything.
 
+![The selected Earth photograph displayed next to its file list](screenshots/photo-quick-view.png)
+
+*Browse the list to change the preview without opening each photograph in a separate application.*
+
 ![The first page of a Lunar atlas guide displayed in the right-hand Quick view](screenshots/pdf-preview.png)
 
 *Read a PDF page beside the folder it belongs to.*
@@ -314,6 +364,10 @@ When converting an image on drop, choosing JPEG puts transparent pixels on a whi
 The highlighted panel is the source. Direct Copy or Move uses the other panel
 as the destination; clipboard Paste uses the active panel. Accepted jobs retain
 their selected paths and target even if you navigate or switch workspace.
+
+![Copy and Move buttons point from the active list to Issue 01](screenshots/two-panels.png)
+
+*Read the destination on the button before copying. Here it is Issue 01, not the folder containing the selection.*
 
 In a writable local folder, use ordinary **Paste** (Command+V in the file
 panel or **Paste here** in its context menu). File references keep their
@@ -431,6 +485,10 @@ Select one or more rows and click **Remove from Shelf** to remove just those
 references. **Actions > Clear Shelf** removes every reference. Neither action deletes or
 moves the original files. Closing and reopening the Shelf keeps its contents;
 quitting Listi clears the working Shelf.
+
+![Shelf showing Observation log.txt and Print checklist.md with their original folders and Ready status](screenshots/shelf.png)
+
+*Check Original folder before acting: the log is in Field notes, while the checklist is in Publication. Adding them to the Shelf did not move either file.*
 
 Use **Collections > Save current Shelf...** to keep a named snapshot of the
 references. **Collections > Load** restores a snapshot to the working Shelf;
@@ -568,6 +626,10 @@ identical filenames; `.` means the starting folder itself. Filter by a literal
 name or relative-folder fragment without rescanning. Filtered-out files are
 deselected. Choose **Refresh** to rescan the same folder with the filter intact.
 
+![Flat View showing six files from Publication and Field notes in one list](screenshots/flat-view.png)
+
+*Read Subfolder to identify the original location: Cover.svg belongs to Publication, while Crater sketches.svg belongs to Field notes.*
+
 Select files and click **Add to Shelf** to collect references to those exact
 originals. If an original is unavailable or has been replaced since the scan,
 the selection is not added. Double-click or press Enter to open a result. You can also
@@ -587,6 +649,10 @@ In **Smiðja**, **Listi > Find files** (Command+Shift+F) opens **Search** in the
 size and date criteria. Saved searches store criteria, not copies of results.
 Advanced BFS queries can subscribe to live changes. Search results refer to
 original files: deleting a result's file deletes the original. Right-click a result and choose **Show original in panel** to reveal that specific entry.
+
+![Search results include the original folder of each observation file](screenshots/recursive-search.png)
+
+*Use the folder shown with each hit to tell similarly named files apart before opening the original.*
 
 Search is currently limited to one persistent local volume, 5,000 displayed
 hits and 250,000 examined entries, with explicit incomplete/error outcomes.
@@ -614,6 +680,10 @@ files are copied into the saved search.
 Size mode does not verify equal content; SHA-256 mode reads content on both
 sides. Comparison is read-only: it does not repair or synchronise anything.
 Permissions, ownership and BFS attributes are not compared.
+
+![Folder comparison shows two different SHA-256 digests for Observations.md](screenshots/folder-compare.png)
+
+*Select a difference to inspect both digests. Equal file sizes alone would miss this change.*
 
 Keep both folders idle for meaningful results. Comparison is not a snapshot;
 remote checks depend on the server's metadata, and hashing can download entire
@@ -805,6 +875,10 @@ saved metadata (attributes, mode and modification time) are relative to the prec
 limited to 2,048 entries per version. Changes are not annotated when truncated.
 **Refresh** reloads saved versions. Versions created since 0.38.0-42 follow save order even if the clock moves backward. Each still shows
 its recorded date. Existing versions keep their previous order.
+
+![Folder history at version three with Contact sheet.txt marked Added](screenshots/history-timeline.png)
+
+*Choose the version first. Restore file copies the selected file; Restore folder copies the whole saved version.*
 
 Select a regular file and click **Restore file…**, or **Restore folder…** for
 the entire version. Choose the containing folder and name the new copy.
