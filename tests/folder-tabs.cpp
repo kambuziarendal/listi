@@ -282,9 +282,9 @@ int main() {
   // Hold a real file operation at its conflict prompt, not a timing-sensitive
   // large copy. The shell also waits until we send input after detaching.
   Command(*window, kCopy);
-  auto *replace = dynamic_cast<BButton *>(window->FindView("Replace"));
-  Check(replace, "original window exposes copy conflict controls");
-  WaitFor(*window, [&] { return !replace->IsHidden(); },
+  auto *keepBoth = dynamic_cast<BButton *>(window->FindView("Keep both"));
+  Check(keepBoth, "original window exposes Keep both on a copy conflict");
+  WaitFor(*window, [&] { return !keepBoth->IsHidden(); },
           "copy waits for a conflict decision before detaching");
   Command(*window, Listi::kRightCLI);
   auto *rightCLI = dynamic_cast<TerminalPanel *>(window->FindView(TerminalName(1)));
@@ -358,15 +358,15 @@ int main() {
           "detached workspace switch preserves the tab and selection");
   }
   Command(*detached, kInlineCancel);
-  Check(!replace->IsHidden() && terminal->Active() && terminal->SessionId() == session &&
+  Check(!keepBoth->IsHidden() && terminal->Active() && terminal->SessionId() == session &&
         ReadText(c/"two") == "existing destination" && !fs::exists(root/"cli-answer"),
         "cancelling in the detached window leaves the original queue and moved CLI waiting");
   Check(Enter(*childCLI, "answer"), "continue the waiting command in the detached lister");
   detached->Unlock();
-  Check(replace->Invoke() == B_OK, "continue the file operation in the original window");
+  Check(keepBoth->Invoke() == B_OK, "continue the file operation in the original window");
   WaitFor(*window, [&] {
-    return ReadText(c/"two") == "another file" &&
-           ReadText(root/"cli-answer") == "live:answer" && replace->IsHidden();
+    return ReadText(c/"two") == "existing destination" && ReadText(c/"two (2)") == "another file" &&
+           ReadText(root/"cli-answer") == "live:answer" && keepBoth->IsHidden();
   }, "copy and transferred CLI complete with the chosen destination and input");
   BMessage closeCLI(Listi::kCloseTerminal);
   detached->Lock();
