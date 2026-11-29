@@ -52,7 +52,8 @@ class SearchView : public BGroupView {
   bool chosenChanged = false;
   ScanRows receivedRows;
   int64 storeRevision = 0, resultRevision = 0;
-  bool writable = true, saving = false, initial = true;
+  bool writable = true, saving = false, initial = true, hasSnapshot = false;
+  BMessage shownCriteria;
   std::vector<SearchHit> pending;
   BCheckBox *predicate, *trash, *live;
   BStringView *status, *selected, *scope, *hint;
@@ -422,6 +423,7 @@ public:
         live->SetValue(0);
         Filters({});
       }
+      hasSnapshot = false;
       results->Clear();
       results->InvalidateLayout();
       show->SetEnabled(false);
@@ -532,12 +534,17 @@ public:
       ++serial;
       generation->store(serial);
       resultRevision = 0;
+      initial = true;
       pending.clear();
-      results->Clear();
-      results->InvalidateLayout();
-      show->SetEnabled(false);
-      selected->SetText("");
-      selected->SetToolTip("");
+      if (!hasSnapshot || !shownCriteria.HasSameData(request, true, true)) {
+        hasSnapshot = false;
+        results->Clear();
+        results->InvalidateLayout();
+        show->SetEnabled(false);
+        selected->SetText("");
+        selected->SetToolTip("");
+      }
+      shownCriteria = request;
       request.AddInt64("serial", serial);
       request.AddBool("live", live->Value() == B_CONTROL_ON);
       BString description(pane == 0 ? "Left panel | " : "Right panel | ");
@@ -560,7 +567,8 @@ public:
       scope->SetText(description);
       scope->SetToolTip(description);
       Busy(true);
-      Status("Searching... Stop keeps only the results received so far.");
+      Status(hasSnapshot ? "Refreshing the last complete snapshot..."
+                         : "Searching... Stop keeps only the results received so far.");
       BMessage check(kDeliveryCheck);
       deliveryTimer = std::make_unique<BMessageRunner>(BMessenger(this), &check, 250000);
       if (!worker) {
@@ -570,21 +578,23 @@ public:
       if (!worker || deliveryTimer->InitCheck() != B_OK ||
           worker->PostMessage(&request) != B_OK) {
         Busy(false);
-        Status("Could not start search.");
+        Status(hasSnapshot ? "Stale: last complete snapshot. Could not start search."
+                           : "Could not start search.");
       }
       break;
     }
     case kDeliveryCheck:
       if (busy && failedSerial->load() == serial) {
         Cancel();
-        Status("Incomplete: search results could not be delivered. Start again to retry.");
+        Status(hasSnapshot ? "Stale: last complete snapshot. Delivery failed; start again to retry."
+                           : "Incomplete: search results could not be delivered. Start again to retry.");
       }
       break;
     case kStop:
       if (busy) {
         Cancel();
         const int32 count = results->CountRows();
-        Status("Stopped: " + std::to_string(count) +
+        Status(std::string(hasSnapshot ? "Stale: stopped. " : "Stopped: ") + std::to_string(count) +
                (count == 1 ? " result kept." : " results kept."));
       }
       break;
@@ -607,14 +617,16 @@ public:
         SearchHit hit{item.GetString("path", ""), item.GetInt64("device", -1),
                       item.GetInt64("node", -1)};
         if (hit.path.empty() || hit.path[0] != '/' || hit.device < 0 ||
-            hit.node < 0)
+            hit.node < 0) {
+          receivedRows.failed = true;
           return;
-        if (initial)
+        }
+        if (initial && !hasSnapshot)
           results->Add(hit);
         else
           pending.push_back(hit);
       });
-      if (initial)
+      if (initial && !hasSnapshot)
         Status("Searching: " + std::to_string(results->CountRows()) +
                " results. Snapshot in progress.");
       break;
@@ -624,30 +636,24 @@ public:
         break;
       if (m->GetInt64("revision", -1) != resultRevision)
         break;
-      const std::string error = m->GetString("error", "");
-      if (error.empty() && !m->GetBool("cancelled", false) && !receivedRows.Complete(*m)) {
-        Cancel();
-        Status("Incomplete: could not read all results. Start again to retry.");
-        break;
+      const auto issue = SearchSnapshotIssue(*m, receivedRows);
+      const bool updating = m->GetBool("live", false);
+      if (issue.empty()) {
+        if (!initial || hasSnapshot) {
+          results->Reconcile(pending);
+          BMessenger(this).SendMessage(kSearchResultPicked);
+        }
+        hasSnapshot = true;
       }
-      bool updating = m->GetBool("live", false);
-      if (!initial) {
-        results->Reconcile(pending);
-        pending.clear();
-        BMessenger(this).SendMessage(kSearchResultPicked);
-      }
+      pending.clear();
       Busy(updating);
-      std::string state =
-          !error.empty()                   ? "Failed / incomplete"
-          : m->GetBool("cancelled", false) ? "Interrupted / incomplete"
-          : m->GetBool("limited", false)   ? "Limit reached / incomplete"
-          : m->GetInt64("skipped", 0)      ? "Finished with skipped areas"
-          : updating                       ? "Live"
-                                           : "Complete snapshot";
+      const std::string state = !issue.empty()
+          ? (hasSnapshot ? "Stale: showing the last complete snapshot" : "Incomplete search")
+          : (updating ? "Live" : "Complete snapshot");
       Status(state + ": " + std::to_string(results->CountRows()) +
              " results; " + std::to_string(m->GetInt64("visited", 0)) +
              " examined; " + std::to_string(m->GetInt64("skipped", 0)) +
-             " skipped." + (error.empty() ? "" : " " + error));
+             " skipped." + (issue.empty() ? "" : " " + issue));
       break;
     }
     case kSearchResultPicked: {

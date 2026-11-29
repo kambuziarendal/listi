@@ -44,6 +44,7 @@ struct SelectionSummary {
 class PaneModel {
 public:
   void Clear();
+  bool searchRowsStale = false; // Keep selection for display, not as a file-operation input.
   std::string archiveVersion; // Set only on complete directory scan, never per member.
   std::string remoteFolderPath, remoteFolderId;
   void BindRemoteView(Listi::Job &, const std::string &destination) const;

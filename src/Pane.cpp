@@ -617,7 +617,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     history.SavePosition(CaptureVisit());
   pendingVisit = restore ? restoring->pendingVisit
                          : target >= 0 ? history.PositionAt(target) : std::nullopt;
-  if (refresh && locationValid)
+  if (refresh && (locationValid || hasQuerySnapshot))
     pendingVisit = CaptureVisit(entries.Visible().size());
   if (!restore) {
     restoring.reset();
@@ -625,6 +625,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
       workingSetView = -1;
   }
   const bool wasQuery = IsSearchList();
+  queryRevision = 0;
   Listi::RetireReadWorker(queryWorker);
   queryRows.clear();
   const bool sameDirectory = !trash && path == request.c_str();
@@ -671,7 +672,12 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   UpdateNavigation();
   generation->store(serial);
   directoryWatch->Begin(serial, sameDirectory, BMessenger(this));
-  ClearRows();
+  if (sameDirectory && refresh && hasQuerySnapshot)
+    entries.searchRowsStale = true;
+  else {
+    ClearRows();
+    hasQuerySnapshot = false;
+  }
   if (IsSearchList() != wasQuery || restore)
     list->SetAttributes(IsSearchList() ? std::vector<std::string>{"Original folder"} : attributeColumns);
   SetDisplayMode(LocationMode());
@@ -709,7 +715,8 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   if (!started) {
     if (connectionAttempt)
       Listi::FinishConnectionAttempt(request, connectionAttempt, false);
-    BMessage failed(kScanDone);
+    BMessage failed(IsSearchList() ? Listi::kSearchDone : kScanDone);
+    failed.AddInt64("revision", queryRevision);
     failed.AddInt64("serial", serial);
     failed.AddString("error",
                      "Cannot start directory reader. Reload to try again.");
@@ -1301,6 +1308,7 @@ void Pane::MessageReceived(BMessage *m) {
       SendSelection();
     break;
   case kInvoke: {
+    if (entries.searchRowsStale) break;
     auto r = entries.Focused();
     if (r && (Listi::InterruptedVolumes().ContainsDevice(r->device) ||
               Listi::InterruptedVolumes().Contains(r->path))) {
@@ -1353,6 +1361,7 @@ void Pane::MessageReceived(BMessage *m) {
         queryFailure->load() == serial) {
       queryFailure->store(-1);
       BMessage failure(Listi::kSearchDone);
+      failure.AddInt64("revision", queryRevision);
       failure.AddString("error", "Search update was not delivered. Reload to try again.");
       failure.AddInt64("serial", serial);
       HandleQueryReply(failure);

@@ -1265,7 +1265,10 @@ public:
       Listi::ForgetArchivePasswords();
       break;
     case kExportFileList:
-      Listi::ShowFileListExport(pane);
+      if (pane.IsSearchList() && !pane.LocationValid())
+        queue.ErrorInfo("Wait for a complete search result before exporting.");
+      else
+        Listi::ShowFileListExport(pane);
       break;
     case kResumeArchiveEdits:
       ResumeArchiveEditors(prefs.editor.String());

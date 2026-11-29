@@ -65,9 +65,11 @@ class SearchWorker : public Listi::ReadWorker {
     };
     SearchSummary summary;
     size_t unverifiedHits = 0;
-    if (Listi::InterruptedVolumes().Contains(request.root))
+    const bool unavailable = Listi::InterruptedVolumes().Contains(request.root);
+    const bool changedRoot = !initial && !unavailable && !SameSearchEntry(root);
+    if (unavailable)
       summary.error = Listi::kUnavailableVolumeText;
-    else if (!initial && !SameSearchEntry(root))
+    else if (changedRoot)
       summary.error =
           "Search folder moved, disappeared or was replaced. Start a new search.";
     else
@@ -123,8 +125,10 @@ class SearchWorker : public Listi::ReadWorker {
       summary.error = "Could not build the search result batch. Reload to retry.";
     if (!flush())
       summary.cancelled = true;
-    if (!summary.error.empty() || summary.cancelled || summary.limited ||
-        summary.skipped)
+    // Keep an established subscription after a partial scan. A later
+    // notification or periodic reconciliation can establish a complete result.
+    if (unavailable || changedRoot || summary.cancelled || summary.limited || buildFailed ||
+        (initial && !summary.error.empty()))
       Stop();
     BMessage done(kSearchDone);
     if (done.AddInt64("events", events) != B_OK ||

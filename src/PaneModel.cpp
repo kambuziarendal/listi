@@ -89,6 +89,7 @@ void PaneModel::BindRemoteView(Listi::Job &job, const std::string &destination) 
   job.displayedRemoteDestination = remoteFolderId;
 }
 void PaneModel::Clear() {
+  searchRowsStale = false;
   remoteFolderPath.clear();
   remoteFolderId.clear();
   archiveVersion.clear();
@@ -158,6 +159,7 @@ std::vector<std::string> PaneModel::Selected() const {
   return result;
 }
 std::vector<std::string> PaneModel::SelectedFiles() const {
+  if (searchRowsStale) return {};
   std::vector<std::string> result;
   for (const auto *row : visible) {
     if (row->parent || !IsSelected(row->path))
@@ -170,6 +172,7 @@ std::vector<std::string> PaneModel::SelectedFiles() const {
 }
 std::map<std::string, Listi::NodeIdentity>
 PaneModel::SelectedLocalIdentities(size_t limit) const {
+  if (searchRowsStale) return {};
   if (selection.size() > limit)
     throw std::runtime_error("Select at most " + std::to_string(limit) + " entries.");
   std::map<std::string, Listi::NodeIdentity> nodes;
@@ -214,7 +217,7 @@ std::map<std::string, Listi::FileEntry> PaneModel::SelectedRemoteEntries() const
 }
 
 const PaneEntry *PaneModel::OnlySelected() const {
-  if (selection.size() != 1)
+  if (searchRowsStale || selection.size() != 1)
     return nullptr;
   const PaneEntry *match = nullptr;
   for (const auto *row : visible) {
