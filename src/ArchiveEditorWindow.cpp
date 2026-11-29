@@ -148,7 +148,7 @@ public:
         new BButton("Start from current archive...", new BMessage(kRestart));
     open = new BButton("Open editor", new BMessage(kOpen));
     outputName = new BTextControl("archive output name", "New archive name:", "", nullptr);
-    save = new BButton("Save archive as", new BMessage(kSave));
+    save = new BButton("save archive copy", "Save archive as", new BMessage(kSave));
     folder = new BButton("Open working folder", new BMessage(kFolder));
     cancel = new BButton("Cancel save", new BMessage(kCancel));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 10)

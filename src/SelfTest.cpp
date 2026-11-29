@@ -353,9 +353,9 @@ int SelfTest() {
             std::string(link, length) == "nested/file",
         "unsafe symlink replacement is refused without changing the existing link");
   r = Run({Action::Copy, {Join(root, "src/tree/nested")}, Join(root, "dst/tree")}, hooks);
-  check(r.errors.empty() &&
-            text(Join(root, "dst/tree/nested/file")) == "test data\n",
-        "replace-all replaces only confirmed conflicts");
+  check(!r.errors.empty() && text(Join(root, "dst/tree/nested/file")) == "keep me" &&
+            text(Join(root, "src/tree/nested/file")) == "test data\n",
+        "replace-all cannot discard an existing file");
   hooks.conflict = [](auto &) { return Decision::Abort; };
   r = Run(copy, hooks);
   check(r.cancelled, "conflict abort is reported");
@@ -451,6 +451,7 @@ int SelfTest() {
   // Force the copy/cleanup move path by providing an existing destination.
   write(Join(root, "src/move-progress"), "new data");
   write(Join(root, "dst/move-progress"), "old data");
+  hooks.copyConflict = [](const CopyConflict &) { return Decision::KeepBoth; };
   int completedEvents = 0;
   bool reportedBeforeCleanup = false;
   hooks.fileDone = [&](const std::string &source, const std::string &) {
@@ -459,22 +460,26 @@ int SelfTest() {
   };
   r = Run({Action::Move, {Join(root, "src/move-progress")}, Join(root, "dst")},
           hooks);
-  check(r.completed == 1 && completedEvents == 1 && !reportedBeforeCleanup,
+  check(r.completed == 1 && completedEvents == 1 && !reportedBeforeCleanup &&
+            text(Join(root, "dst/move-progress")) == "old data" &&
+            text(Join(root, "dst/move-progress (2)")) == "new data",
         "move completion is emitted only after source cleanup");
   write(Join(root, "src/move-cancel"), "new data");
   write(Join(root, "dst/move-cancel"), "old data");
   completedEvents = 0;
   hooks.proceed = [&] {
-    return text(Join(root, "dst/move-cancel")) != "new data";
+    return text(Join(root, "dst/move-cancel (2)")) != "new data";
   };
   r = Run({Action::Move, {Join(root, "src/move-cancel")}, Join(root, "dst")},
           hooks);
   check(r.cancelled && r.completed == 0 && completedEvents == 0 &&
             exists(Join(root, "src/move-cancel")) &&
-            text(Join(root, "dst/move-cancel")) == "new data",
+            text(Join(root, "dst/move-cancel")) == "old data" &&
+            text(Join(root, "dst/move-cancel (2)")) == "new data",
         "cancel before move cleanup retains source without a success event");
   hooks.proceed = [] { return true; };
   hooks.fileDone = {};
+  hooks.copyConflict = {};
   const std::string changing = Join(root, "src/changing");
   write(changing, std::string(262144, 'a'));
   struct stat original;
@@ -501,8 +506,8 @@ int SelfTest() {
   };
   r = Run({Action::Copy, {Join(root, "src/disappearing")}, Join(root, "dst")},
           hooks);
-  check(!r.errors.empty() && !exists(Join(root, "dst/disappearing")),
-        "deleted conflict target is detected before commit");
+  check(!r.errors.empty() && text(Join(root, "dst/disappearing")) == "old data",
+        "conflicting file is refused before transfer progress or writes");
   hooks.progress = {};
   mkfifo(Join(root, "src/pipe").c_str(), 0600);
   r = Run({Action::Copy, {Join(root, "src/pipe")}, Join(root, "dst")}, hooks);

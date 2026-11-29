@@ -130,7 +130,8 @@ void EditFromRefreshedPane(const std::string &url, const std::string &savedArchi
     if (other && other != window && !strcmp(other->Title(), "Listi: Edit archive file") && other->Lock()) {
       editorWindow = BMessenger(other);
       auto *name = dynamic_cast<BTextControl *>(other->FindView("archive output name"));
-      auto *save = dynamic_cast<BButton *>(other->FindView("Save archive as"));
+      auto *save = dynamic_cast<BButton *>(other->FindView("save archive copy"));
+      check(name && save, "native editor exposes the filename and Save archive as controls");
       while (save && !save->IsEnabled() && system_time() < until) {
         other->Unlock();
         snooze(20000);
@@ -240,7 +241,7 @@ int main() {
       check(rejects([&] { saveCopy(ArchiveEditSession::Resume(session->Directory())); }) &&
                 bytes(session->WorkingFile()) == "later private draft" &&
                 bytes(archivePath) == externalBytes,
-            "automatic observation and resumed writeback refuse the unrelated archive");
+            "resumed export refuses the unrelated archive");
     }
     for (const auto &format : WritableArchiveFormats()) {
       const auto a = archive(format.id);
