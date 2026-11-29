@@ -472,20 +472,20 @@ int main() {
     shelf->Load(collection.Find("Dinner")->entries, shelf->Snapshot().revision);
     const auto renamed = fixture.root / "renamed-while-closed";
     fs::rename(original, renamed);
-    const auto extra = renamed.string() + ".extra";
-    std::ofstream(extra) << "added during lookup";
+    const auto concurrentReference = renamed.string() + ".extra";
+    std::ofstream(concurrentReference) << "added during lookup";
     changeDuringLookup.store(shelf.get());
     OpenShelfWindow({}, shelf, messenger, BRect(50, 50, 590, 450), store);
     Check(Until([&] { return Status(app.WindowAt(0), "The Shelf changed during lookup."); }),
           "discarded reference lookup is not reported as a successful refresh");
     const auto raced = shelf->Snapshot();
     Check(raced.entries.size() == 2 && raced.entries[0].path == original.string() &&
-              raced.entries[1].path == extra, "old lookup cannot overwrite the newer Shelf");
+              raced.entries[1].path == concurrentReference, "old lookup cannot overwrite the newer Shelf");
     Check(Click(app.WindowAt(0), "Refresh"), "retry the lookup on the current Shelf");
     Check(Until([&] {
             const auto restored = shelf->Snapshot();
             return Status(app.WindowAt(0), "Shelf refreshed.") && restored.entries.size() == 2 &&
-                   restored.entries[1].path == extra && restored.entries[0].path == renamed.string() &&
+                   restored.entries[1].path == concurrentReference && restored.entries[0].path == renamed.string() &&
                    restored.entries[0].State() == ShelfState::Ready;
           }), "reopening Shelf resolves a rename while its window was closed");
     messenger.SendMessage(B_QUIT_REQUESTED);
