@@ -5,6 +5,7 @@
 #include "ArchiveJobs.h"
 #include "ArchivePasswords.h"
 #include "ArchiveSettings.h"
+#include "ArchiveVolumes.h"
 #include "MessageStore.h"
 #include "RecoveryInventory.h"
 #include "JobSnapshot.h"
@@ -190,9 +191,12 @@ void checkAddPicker(const std::string &root) {
   auto prompt = ArchiveActions::ConfirmAddition(job, {});
   check(job.sources.size() == 3 && strstr(prompt.text.String(), "Add 3 selected entries"),
         "complete retry can confirm all three sources");
-  const auto updated = Run(DecodeJob(prompt.accepted), {});
+  auto accepted = DecodeJob(prompt.accepted);
+  accepted.archiveOutputLeaf = "picker-edited.zip";
+  const auto updated = Run(accepted, {});
   check(updated.errors.empty() && updated.completed == 1, "confirmed file picker retry updates ZIP");
-  auto archive = OpenArchive(create.destination);
+  check(read(create.destination) == original, "Save As retains the original picker archive");
+  auto archive = OpenArchive(Join(root, accepted.archiveOutputLeaf));
   std::set<std::string> names;
   for (const auto &entry : ListFiles(archive))
     names.insert(entry.name);
@@ -326,12 +330,12 @@ void checkArchiveInspection(const std::string &root) {
 
   const auto zip = root + "/picker.zip";
   navigate(OpenArchive(zip));
-  auto createButton = [&]() -> BButton * {
+  auto createButton = [&](const char *label = "Create folder") -> BButton * {
     if (!question->Pending() || !question->CountChildren()) return nullptr;
     auto *buttons = question->ChildAt(question->CountChildren() - 1);
     for (int i = 0; i < buttons->CountChildren(); ++i) {
       auto *button = dynamic_cast<BButton *>(buttons->ChildAt(i));
-      if (button && !strcmp(button->Label(), "Create folder"))
+      if (button && !strcmp(button->Label(), label))
         return button;
     }
     return nullptr;
@@ -344,11 +348,15 @@ void checkArchiveInspection(const std::string &root) {
   queue.Start();
   auto *accept = createButton();
   check(accept && accept->Invoke() == B_OK, "accept inspected archive New Folder");
+  const auto edited = Join(root, SuggestedArchiveCopyName(zip));
+  const auto originalBytes = read(zip);
+  check(wait([&] { return createButton("Save archive as") != nullptr; }) &&
+            createButton("Save archive as")->Invoke() == B_OK, "confirm the new archive name");
   check(wait([&] {
-          if (question->Pending() || queue.Busy()) return false;
+          if (question->Pending() || queue.Busy() || !exists(edited)) return false;
           FileEntry entry;
-          return StatFile(ChildLocation(OpenArchive(zip), "New folder"), entry) && entry.directory;
-        }), "accepted archive folder was actually published");
+          return StatFile(ChildLocation(OpenArchive(edited), "New folder"), entry) && entry.directory;
+        }) && read(zip) == originalBytes, "accepted folder is present in the new archive only");
   watchUI = -1;
   check(uiReads == 0, "name confirmation performed no archive format pread on the UI thread");
 
@@ -388,15 +396,12 @@ void *run(void *) {
   moveRequest.action = Action::MoveArchive;
   moveRequest.sources = {root + "/local.txt"};
   moveRequest.destination = root + "/target.zip";
-  const auto movePrompt = ArchiveActions::ConfirmAddition(moveRequest, "test-lease");
-  const auto acceptedMove = DecodeJob(movePrompt.accepted);
-  check(movePrompt.accepted.what == kArchiveEditAccepted &&
-            std::string(movePrompt.accepted.GetString("clipboardLease", "")) == "test-lease" &&
-            acceptedMove.action == moveRequest.action &&
-            acceptedMove.sources == moveRequest.sources &&
-            acceptedMove.destination == moveRequest.destination &&
-            std::string(movePrompt.button) == "Move entries",
-        "archive move confirmation preserves the frozen request and clipboard lease");
+  bool moveRefused = false;
+  try { ArchiveActions::ConfirmAddition(moveRequest, "test-lease"); }
+  catch (const std::runtime_error &error) {
+    moveRefused = std::string(error.what()).find("Use Copy") != std::string::npos;
+  }
+  check(moveRefused, "archive move is refused rather than opening a misleading confirmation");
   auto settings=LoadArchiveSettings(root+"/settings");
   check(settings.what!='none',"new archive settings are not the missing-file sentinel");
   settings.SetString("default","7z");settings.SetBool("ask",false);settings.SetBool("favorite:7z",true);settings.SetInt32("level:7z",3);
@@ -480,6 +485,7 @@ void *run(void *) {
     const auto originalBytes = read(original);
     const auto child = ChildLocation(OpenArchive(original), "cancelled-folder");
     auto edit = PrepareArchiveMutation(Job{Action::MakeDirectory, {}, child});
+    edit.archiveOutputLeaf = "cancelled-edit.zip";
     BPath inventory;
     check(find_directory(B_USER_SETTINGS_DIRECTORY, &inventory) == B_OK &&
               inventory.Append("Listi-recovery") == B_OK,
@@ -505,7 +511,7 @@ void *run(void *) {
       }
       if (!recordPath.empty()) {
         const auto record = LoadMessageStore(recordPath, true);
-        sawPublishing = record.GetString("destination", "") == edit.destination &&
+        sawPublishing = record.GetString("destination", "") == Join(out, edit.archiveOutputLeaf) &&
                         record.GetInt32("phase", -1) == int(RecoveryPhase::Publishing);
       }
       return !sawPublishing;
@@ -546,6 +552,16 @@ void *run(void *) {
               !exists(create.destination) && finished.empty(),
           "replaced staging output is never published or reported complete");
   }
+  if (madeArchives.count("rar5")) {
+    const auto original = madeArchives.at("rar5");
+    const auto bytes = read(original);
+    auto job = PrepareArchiveEditJob(original, {}, {ChildLocation(OpenArchive(original), "empty")});
+    job.archiveOutputLeaf = Leaf(original).substr(0, Leaf(original).rfind('.')) + ".r00";
+    const auto denied = Run(job, {});
+    check(!denied.completed && !denied.errors.empty() && !exists(Join(out, job.archiveOutputLeaf)) &&
+              read(original) == bytes && FindArchiveVolumes(original).files.size() == 1,
+          "edited RAR cannot create a numbered sibling that changes the source volume set");
+  }
   if (madeArchives.count("tar")) {
     const auto fixture = input + "/" + std::string(180, 'x') + "æ 🍕.txt";
     write(fixture, "PAX payload\n");
@@ -585,8 +601,9 @@ void *run(void *) {
           "unmarked ISO can be read but is never rebuilt");
     const auto iso = OpenArchive(renamed);
     const auto added = ChildLocation(iso, "new-folder");
-    const auto pending = PrepareArchiveMutation(
+    auto pending = PrepareArchiveMutation(
         Job{Action::MakeDirectory, {}, added});
+    pending.archiveOutputLeaf = "tampered.iso";
     auto tampered = image;
     tampered[0] = 1; // System area: outside the visible filesystem.
     write(renamed, tampered);
@@ -598,11 +615,14 @@ void *run(void *) {
               read(renamed) == tampered && !OpenArchive(renamed).empty(),
           "changed ISO retains exact bytes and remains readable");
     write(renamed, image);
-    auto edited = Run(PrepareArchiveMutation(
-        Job{Action::MakeDirectory, {}, added}), {});
+    auto isoEdit = PrepareArchiveMutation(Job{Action::MakeDirectory, {}, added});
+    isoEdit.archiveOutputLeaf = "edited.iso";
+    const auto edited = Run(isoEdit, {});
+    const auto copy = Join(out, isoEdit.archiveOutputLeaf);
     FileEntry info;
-    check(edited.completed == 1 && StatFile(added, info) && info.directory &&
-              PrepareArchiveEditTarget(renamed).archiveFormat == "iso",
+    check(edited.completed == 1 && read(renamed) == image &&
+              StatFile(ChildLocation(OpenArchive(copy), "new-folder"), info) && info.directory &&
+              PrepareArchiveEditTarget(copy).archiveFormat == "iso",
           "data ISO contents can be edited and reverified");
     check(rename(renamed.c_str(), original.c_str()) == 0, "restore renamed ISO fixture");
   }
@@ -624,42 +644,48 @@ void *run(void *) {
       const auto initial = read(original);
       Hooks queued;
       queued.report = std::make_shared<JobReportStore>();
-      auto rejected = RunArchiveJob(PrepareArchiveEditJob(original, {addition}, {removed}), queued);
+      auto invalid = PrepareArchiveEditJob(original, {addition}, {removed});
+      invalid.archiveOutputLeaf = "invalid.zip";
+      auto rejected = RunArchiveJob(invalid, queued);
       check(!rejected.completed && !rejected.errors.empty() && read(original) == initial,
             "queued archive edit with unsupported addition retains every original byte");
       unlink(unsupported.c_str());
       rmdir(addition.c_str());
     }
     auto edit=PrepareArchiveEditJob(original,{input+"/edit/replacement/empty",input+"/edit/new.txt"},{removed},"/");
+    edit.archiveOutputLeaf="edited."+id;
+    const auto copy=Join(out,edit.archiveOutputLeaf), previous=read(original);
     edit.archiveLevel=4;auto encoded=DecodeJob(EncodeJob(edit,0));
-    check(encoded.action==Action::EditArchive&&encoded.archiveRemove.size()==1&&encoded.archivePath.empty(),id+" edit snapshot round trip");
+    check(encoded.action==Action::EditArchive&&encoded.archiveRemove.size()==1&&encoded.archivePath.empty() && encoded.archiveOutputLeaf==edit.archiveOutputLeaf,id+" edit snapshot round trip");
     std::vector<std::string> progressPaths,finishedPaths;
     std::vector<std::string> conflicts;
     Hooks replace;replace.conflict=[&](const std::string &path){conflicts.push_back(path);return Decision::Replace;};
     replace.progress=[&](const std::string &path,uint64_t){progressPaths.push_back(path);};
     replace.fileDone=[&](const std::string &path,const std::string &){finishedPaths.push_back(path);};
     auto updated=RunArchiveJob(encoded,replace);if(!updated.errors.empty())std::cerr<<updated.errors.front()<<std::endl;
-    check(updated.completed==1&&updated.errors.empty(),id+" add replace and remove atomically");
+    check(updated.completed==1&&updated.errors.empty()&&read(original)==previous,id+" edited copy retains original");
     check(!progressPaths.empty()&&std::all_of(progressPaths.begin(),progressPaths.end(),
       [&](const auto &path){return path==original;})&&finishedPaths==std::vector<std::string>{original},
       id+" internal work reports only the archive target");
     check(conflicts.size()==1&&conflicts[0].find(original+" → /")==0&&
       conflicts[0].find(".Listi-archive-stage-")==std::string::npos,
       id+" conflict prompt hides private staging paths");
-    rootURL=OpenArchive(original);FileEntry gone;
+    rootURL=OpenArchive(copy);FileEntry gone;
     check(!StatFile(ChildLocation(ChildLocation(rootURL,"folder"),"æ name ; $(no).txt"),gone),id+" removed member absent");
     check(vread(ChildLocation(rootURL,"empty"))=="replacement\n"&&vread(ChildLocation(rootURL,"new.txt"))=="new\n",id+" replacement and addition exact");
-    BNode preserved(original.c_str());char attr[8]{};
+    BNode preserved(copy.c_str());char attr[8]{};
     check(preserved.ReadAttr("Listi:edit-test",B_STRING_TYPE,0,attr,sizeof(attr))==sizeof(marker)&&!strcmp(attr,marker),id+" archive metadata preserved");
-    auto before=read(original);auto cancelled=PrepareArchiveEditJob(original,{input+"/edit/new.txt"},{},"/");
+    auto before=read(copy);auto cancelled=PrepareArchiveEditJob(copy,{input+"/edit/new.txt"},{},"/");
+    cancelled.archiveOutputLeaf="cancelled."+id;
     Hooks stop;stop.proceed=[] {return false;};auto stopped=RunArchiveJob(cancelled,stop);
-    check(stopped.cancelled&&read(original)==before,id+" cancelled edit preserves original bytes");
+    check(stopped.cancelled&&read(copy)==before,id+" cancelled edit preserves original bytes");
     write(input+"/edit/replacement/new.txt","before");
-    auto changed=PrepareArchiveEditJob(original,{input+"/edit/replacement/new.txt"},{},"/");
+    auto changed=PrepareArchiveEditJob(copy,{input+"/edit/replacement/new.txt"},{},"/");
+    changed.archiveOutputLeaf="changed."+id;
     bool touched=false;Hooks mutateAdd;mutateAdd.conflict=[&](const std::string &){
       touched=true;write(input+"/edit/replacement/new.txt","after");return Decision::Replace;};
     auto refused=RunArchiveJob(changed,mutateAdd);
-    check(touched&&!refused.errors.empty()&&read(original)==before,id+" changed addition preserves original archive");
+    check(touched&&!refused.errors.empty()&&read(copy)==before,id+" changed addition preserves original archive");
     auto frozen=PrepareArchiveEditTarget(original,"/");const auto frozenBytes=read(original);
     write(original,frozenBytes+"changed while picker was open");bool pickerRefused=false;
     try{SetArchiveEditAdditions(frozen,{input+"/edit/new.txt"});}catch(...){pickerRefused=true;}
@@ -669,7 +695,8 @@ void *run(void *) {
     const auto extension=id=="zip"?".zip":".7z";SetArchiveDestination(single,out,"empty-edit-"+id+extension);
     auto singleMade=RunArchiveJob(single,{});auto singleRoot=OpenArchive(single.destination);
     auto only=ChildLocation(singleRoot,"new.txt");auto emptyEdit=PrepareArchiveEditJob(single.destination,{},{only},"/");
-    auto emptied=RunArchiveJob(emptyEdit,{});auto emptyRoot=OpenArchive(single.destination);
+    emptyEdit.archiveOutputLeaf="empty-result."+id;
+    auto emptied=RunArchiveJob(emptyEdit,{});auto emptyRoot=OpenArchive(Join(out,emptyEdit.archiveOutputLeaf));
     check(singleMade.completed==1&&emptied.completed==1&&ListFiles(emptyRoot).empty(),id+" remove-only edit can produce an empty archive");
   }
   for(const auto &format:formats)if(format.encryption){
@@ -713,14 +740,16 @@ void *run(void *) {
       evicted = true;
       return Decision::Replace;
     };
+    encryptedEdit.archiveOutputLeaf="encrypted-edited"+format.extension;
+    const auto editedCopy=Join(out,encryptedEdit.archiveOutputLeaf);
     auto encryptedUpdated=RunArchiveJob(encryptedEdit,evictOnConflict);
     check(evicted, format.id+" edit experienced password-cache eviction");
     if(!encryptedUpdated.errors.empty())std::cerr<<encryptedUpdated.errors.front()<<std::endl;
     check(encryptedUpdated.completed==1&&encryptedUpdated.errors.empty(),format.id+" encrypted archive edit");
-    if (format.id == "zip") checkZipName(encrypted.destination);
+    if (format.id == "zip") checkZipName(editedCopy);
     ForgetArchivePasswords();int editPrompts=0;
     SetArchivePasswordPrompt([&](const std::string &,bool,const TransferControl &){++editPrompts;return secret(password.c_str());});
-    auto editedURL=OpenArchive(encrypted.destination);
+    auto editedURL=OpenArchive(editedCopy);
     const auto editedContent=vread(ChildLocation(editedURL,"encrypted-add.txt"));
     if(editedContent!="private addition\n"||editPrompts!=1)
       std::cerr<<format.id<<" edited prompt count "<<editPrompts<<", content bytes "<<editedContent.size()<<std::endl;

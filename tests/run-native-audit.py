@@ -20,7 +20,7 @@ OUTPUT = ROOT / "build/native-audit-tests"
 REQUIRED = """
 file-operation-faults trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
 operation-queue removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
-archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare
+archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
 sevenzip-backend archive-passwords archive-jobs ar-writer arj-writer rar-store
@@ -36,6 +36,7 @@ audit-io theme-text connection-defaults ssh-key-format folder-history
 """.split()
 
 WRAPS = {
+    "archive-replacement": ["write"],
     "sevenzip-backend": ["dlopen"],
     "archive-editor": ["_ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi"],
     "archive-panel-version": ["_ZNK8BMessage10WasDroppedEv", "opendir", "_Z20PostMainWindowNoticePKc"],
@@ -52,11 +53,10 @@ WRAPS = {
     "working-windows": ["stat", "_ZN10BPopUpMenu2GoE6BPointbbb"],
     "removable-copy": ["fsync", "write", "read"],
     "directory-finalization": ["fsync", "fs_stat_dev"],
-    "tar-move-ownership": ["unlinkat"],
     "tar-edit-ownership": ["fchown"],
-    "archive-move-faults": ["openat", "fsync", "unlinkat"],
-    "archive-editor-faults": ['openat', 'rename', 'renameat', 'fsync', 'fs_stat_dev'],
-    "archive-local-move-faults": ['renameat', 'fsync', 'openat'],
+    "archive-move-faults": ["openat", "fsync"],
+    "archive-editor-faults": ['openat', 'fsync', 'fs_stat_dev'],
+    "archive-local-move-faults": ["openat"],
     "file-operation-faults": ['lstat', 'fs_stat_dev', 'openat', 'write', 'renameat', 'stat', 'close', 'fsync', '_ZN5BNode10RemoveAttrEPKc'],
     "trash-metadata": ["_ZNK5BNode8ReadAttrEPKcjlPvm", "_ZN5BNode9WriteAttrEPKcjlPKvm",
                        "_ZN6BEntry6MoveToEP10BDirectoryPKcb"],
@@ -160,8 +160,10 @@ def run_tar_edit_ownership(binary):
                 header.uname, header.gname = "original-owner", "original-group"
                 header.size = len(name)
                 archive.addfile(header, io.BytesIO(name.encode()))
+        original = path.read_bytes()
         subprocess.run([binary, path], cwd=ROOT, check=True, timeout=90)
-        with tarfile.open(path, "r:gz") as archive:
+        assert path.read_bytes() == original
+        with tarfile.open(path.with_name("updated-owners"), "r:gz") as archive:
             assert sorted(archive.getnames()) == ["keep", "new-name", "shared"]
             directory = archive.getmember("shared")
             assert directory.isdir() and directory.mode == 0o1777
@@ -231,234 +233,57 @@ def run_cpio_edit_ownership(binary):
             assert path.read_bytes() == source
         before = path.stat()
         subprocess.run([binary, path, "rename"], cwd=ROOT, check=True, timeout=90)
-        after = path.stat()
+        assert path.read_bytes() == source
+        updated = path.with_name("updated-owners")
+        after = updated.stat()
         assert (after.st_uid, after.st_gid, after.st_mode) == (before.st_uid, before.st_gid, before.st_mode)
-        assert cpio_headers(path.read_bytes()) == {"new-name": (123, 456, b"rename me"),
+        assert cpio_headers(updated.read_bytes()) == {"new-name": (123, 456, b"rename me"),
                                               "keep": (345, 678, b"keep me")}
 
 
 def run_cpio_move_ownership(binary):
-    from zipfile import ZipFile
-
+    # Distinct numeric owners cannot be inferred from the current account.
     trailer = cpio_member("TRAILER!!!", 0, 0, 0, b"")
-    keep = cpio_member("keep", 2, 789, 321, b"untouched")
-    source = cpio_member("memo", 1, 123, 456, b"move me") + keep + trailer
-    for kind in ("cpio", "tar", "zip", "local"):
-        with tempfile.TemporaryDirectory(prefix="listi-cpio-move-") as folder:
-            src, dst = Path(folder) / "source.cpio", Path(folder) / ("target." + kind)
-            src.write_bytes(source)
-            if kind == "local":
-                dst.mkdir()
-            elif kind == "cpio":
-                dst.write_bytes(keep + trailer)
-            elif kind == "tar":
-                with tarfile.open(dst, "w") as archive:
-                    archive.addfile(tarfile.TarInfo("seed"))
-            else:
-                with ZipFile(dst, "w") as archive:
-                    archive.writestr("seed", b"seed")
-                original_zip = dst.read_bytes()
-            mode = {"local": "time-mismatch", "zip": "unsupported"}.get(kind)
-            command = [binary, src, dst]
-            if mode:
-                command.append(mode)
-            subprocess.run(command, cwd=ROOT, check=True, timeout=90)
-            if mode:
-                assert src.read_bytes() == source
-                if kind == "zip":
-                    assert dst.read_bytes() == original_zip
-            else:
-                assert cpio_headers(src.read_bytes()) == {"keep": (789, 321, b"untouched")}
-                if kind == "cpio":
-                    assert cpio_headers(dst.read_bytes()) == {"memo": (123, 456, b"move me"),
-                                                              "keep": (789, 321, b"untouched")}
-                else:
-                    with tarfile.open(dst) as archive:
-                        memo = archive.getmember("memo")
-                        assert (memo.uid, memo.gid) == (123, 456)
-                        assert archive.extractfile(memo).read() == b"move me"
-
-
-    with tempfile.TemporaryDirectory(prefix="listi-local-cpio-") as folder:
-        src, dst = Path(folder) / "local-item", Path(folder) / "target.cpio"
-        src.write_bytes(b"local")
-        if os.geteuid() == 0:
-            os.chown(src, 123, 456)
-        stamp = 1700000000125000000
-        os.utime(src, ns=(stamp, stamp))
-        info = src.stat()
-        assert info.st_mtime_ns % 1000000000 != 0
+    memo = cpio_member("memo", 1, 123, 456, b"move me")
+    keep = cpio_member("keep", 2, 789, 321, b"retained")
+    with tempfile.TemporaryDirectory(prefix="listi-cpio-move-") as folder:
+        src, dst = Path(folder) / "source.cpio", Path(folder) / "target.cpio"
+        src.write_bytes(memo + keep + trailer)
         dst.write_bytes(keep + trailer)
         subprocess.run([binary, src, dst], cwd=ROOT, check=True, timeout=90)
-        assert not src.exists()
-        assert cpio_headers(dst.read_bytes()) == {"local-item": (info.st_uid, info.st_gid, b"local"),
-                                                  "keep": (789, 321, b"untouched")}
+        assert src.read_bytes() == memo + keep + trailer and dst.read_bytes() == keep + trailer
+        assert cpio_headers(src.read_bytes())["memo"] == (123, 456, b"move me")
 
 
 def run_tar_move_ownership(binary):
-    # Python supplies and verifies headers independently of Listi/libarchive.
-    # Directories are explicit; each entry has a distinct uid/gid and names.
-    source = {"box": (1, None), "box/tree": (2, None), "box/tree/file": (3, b"data"),
-              "loose": (4, b"loose"), "keep": (5, b"keep")}
-    target = {"recv": (6, None), "keep": (7, b"target")}
-    moved = {**target, "recv/tree": source["box/tree"],
-             "recv/tree/file": source["box/tree/file"], "recv/loose": source["loose"]}
-
-    def write(path, entries, *, local_mtime=None, sticky=None):
-        with tarfile.open(path, "w:gz" if path.suffix == ".gz" else "w") as archive:
-            for name, (owner, data) in entries.items():
-                header = tarfile.TarInfo(name)
-                header.uid, header.gid = 1000 + owner, 2000 + owner
-                header.uname, header.gname = f"owner{owner}", f"group{owner}"
-                header.type = tarfile.DIRTYPE if data is None else tarfile.REGTYPE
-                header.mode = 0o755 if data is None else 0o644
-                if name == "recv/local-item":
-                    # Damage only numeric ownership, not content, names, mode or time.
-                    header.uname = header.gname = ""
-                    header.mode = 0o640
-                    if local_mtime is not None:
-                        header.pax_headers["mtime"] = local_mtime
-                if name == sticky:
-                    header.mode = 0o1777
-                header.size = len(data) if data is not None else 0
-                archive.addfile(header, io.BytesIO(data) if data is not None else None)
-
-    def verify(path, expected):
-        with tarfile.open(path) as archive:
-            assert sorted(archive.getnames()) == sorted(expected)
-            for name, (owner, data) in expected.items():
-                member = archive.getmember(name)
-                assert (member.uid, member.gid) == (1000 + owner, 2000 + owner)
-                assert (member.uname, member.gname) == (f"owner{owner}", f"group{owner}")
-                assert member.isdir() if data is None else archive.extractfile(member).read() == data
-
-    for damage in (False, True):
-        with tempfile.TemporaryDirectory(prefix="listi-tar-move-") as folder:
-            src = Path(folder) / "source.tar.gz"
-            dst = Path(folder) / "target.tar"
-            write(src, source)
-            write(dst, target)
-            command = [binary, src, dst]
-            original = src.read_bytes()
-            if damage:
-                # Same paths and content; only one published ownership record differs.
-                different = {**moved, "recv/tree/file": (9, b"data")}
-                substitute = Path(folder) / "changed.tar"
-                write(substitute, different)
-                command.append(substitute)
-            subprocess.run(command, cwd=ROOT, check=True, timeout=90)
-            if damage:
-                assert src.read_bytes() == original
-                verify(dst, different)
-            else:
-                verify(dst, moved)
-                verify(src, {"box": source["box"], "keep": source["keep"]})
-
-    for damage in (False, True):
-        with tempfile.TemporaryDirectory(prefix="listi-local-tar-owner-") as folder:
-            src = Path(folder) / "local-item"
-            src.write_bytes(b"original bytes")
-            os.chown(src, 1003, 2003)
-            os.chmod(src, 0o640)
-            timestamp = 1700000000125000000
-            os.utime(src, ns=(timestamp, timestamp))
-            # BFS can quantize the requested time. Match the actual source, not the request.
-            seconds, nanos = divmod(src.stat().st_mtime_ns, 10**9)
-            observed = f"{seconds}.{nanos:09d}"
-            assert (src.stat().st_uid, src.stat().st_gid) == (1003, 2003)
-            dst = Path(folder) / "target.tar"
-            write(dst, target)
-            command = [binary, src, dst]
-            if damage:
-                substitute = Path(folder) / "changed.tar"
-                write(substitute, {**target, "recv/local-item": (9, b"original bytes")}, local_mtime=observed)
-                command.append(substitute)
-            subprocess.run(command, cwd=ROOT, check=True, timeout=90)
-            with tarfile.open(dst) as archive:
-                header = archive.getmember("recv/local-item")
-                assert (header.uid, header.gid) == ((1009, 2009) if damage else (1003, 2003))
-                assert archive.extractfile(header).read() == b"original bytes"
-                from decimal import Decimal
-                assert header.mode == 0o640
-                assert Decimal(header.pax_headers.get("mtime", str(header.mtime))) == Decimal(observed)
-            if damage:
-                assert src.read_bytes() == b"original bytes"
-                assert (src.stat().st_uid, src.stat().st_gid) == (1003, 2003)
-            else:
-                assert not src.exists()
-
-    for local_source in (False, True):
-        with tempfile.TemporaryDirectory(prefix="listi-tar-directory-conflict-") as folder:
-            src, dst = Path(folder) / "source.tar", Path(folder) / "target.tar"
-            write(src, source)
-            original = src.read_bytes()
-            dest_tree = {**target, "recv/tree": (8, None), "recv/tree/old": (8, b"untouched")}
-            write(dst, dest_tree, sticky="recv/tree")
-            prior_target = dst.read_bytes()
-            local_dir = Path(folder) / "tree"
-            local_dir.mkdir()
-            (local_dir / "new").write_bytes(b"new")
-            subprocess.run([binary, local_dir if local_source else src, dst, "directory-conflict"],
-                           cwd=ROOT, check=True, timeout=90)
-            assert src.read_bytes() == original and (local_dir / "new").read_bytes() == b"new"
-            assert dst.read_bytes() == prior_target
-
-    with tempfile.TemporaryDirectory(prefix="listi-tar-directory-compatible-") as folder:
+    # No provider can commit both logical archive names. Inputs with distinct
+    # ownership, permissions and subsecond timestamps must survive a refusal.
+    with tempfile.TemporaryDirectory(prefix="listi-tar-move-") as folder:
         src, dst = Path(folder) / "source.tar", Path(folder) / "target.tar"
-        write(src, source)
-        old_child = {"recv/tree/old": (8, b"untouched")}
-        write(dst, {**target, "recv/tree": source["box/tree"], **old_child})
-        subprocess.run([binary, src, dst], cwd=ROOT, check=True, timeout=90)
-        verify(dst, {**moved, **old_child})
-        verify(src, {"box": source["box"], "keep": source["keep"]})
-
-    with tempfile.TemporaryDirectory(prefix="listi-tar-portable-") as folder:
-        from zipfile import ZipFile
-        src, dst, local = (Path(folder) / leaf for leaf in ("source.tar", "target.zip", "local"))
-        write(src, source)
-        original = src.read_bytes()
-        local.mkdir()
-        with ZipFile(dst, "w") as archive:
-            archive.writestr("recv/", "")
-        prior_zip = dst.read_bytes()
-        for target_path in (local, dst):
-            subprocess.run([binary, src, target_path, "unsupported"], cwd=ROOT, check=True, timeout=90)
-            assert src.read_bytes() == original and dst.read_bytes() == prior_zip
-            assert list(local.iterdir()) == []
-        # An otherwise portable tree with just a recorded PAX access time
-        # cannot be destructively converted using the generic local/ZIP path.
-        with tarfile.open(src, "w") as archive:
-            for name in ("box/tree", "loose"):
-                header = tarfile.TarInfo(name)
-                if name == "box/tree":
-                    header.type, header.mode = tarfile.DIRTYPE, 0o755
-                else:
-                    header.pax_headers["atime"] = "1710000001.123456789"
-                archive.addfile(header)
-        original = src.read_bytes()
-        for target_path in (local, dst):
-            subprocess.run([binary, src, target_path, "extra-time"], cwd=ROOT, check=True, timeout=90)
-            assert src.read_bytes() == original and dst.read_bytes() == prior_zip
-            assert list(local.iterdir()) == []
-        # ZIP stores full seconds here; keep the source TAR when a selected file
-        # has higher precision, even though names, permissions and bytes all match.
-        with tarfile.open(src, "w") as archive:
-            for name, data in (("box/tree", None), ("box/tree/file", b"data"), ("loose", b"loose")):
-                header = tarfile.TarInfo(name)
-                header.type = tarfile.DIRTYPE if data is None else tarfile.REGTYPE
-                header.mode = 0o755 if data is None else 0o644
-                header.mtime = 1700000000.125 if name == "loose" else 1700000000
-                header.size = len(data) if data else 0
-                archive.addfile(header, io.BytesIO(data) if data else None)
-        original = src.read_bytes()
-        subprocess.run([binary, src, dst, "time-mismatch"], cwd=ROOT, check=True, timeout=90)
-        assert src.read_bytes() == original
-        prior_zip = dst.read_bytes()  # The verified content copy may remain after refusal.
-        local_file = Path(folder) / "local-item"
-        local_file.write_bytes(b"original bytes")
-        os.chown(local_file, 1003, 2003)
-        subprocess.run([binary, local_file, dst, "unsupported"], cwd=ROOT, check=True, timeout=90)
-        assert local_file.read_bytes() == b"original bytes" and dst.read_bytes() == prior_zip
+        for path, name in ((src, "memo"), (dst, "keep")):
+            with tarfile.open(path, "w") as archive:
+                member = tarfile.TarInfo(name)
+                member.uid, member.gid = 1001, 2002
+                member.uname, member.gname = "owner", "group"
+                member.mode = 0o4750
+                member.pax_headers = {"mtime": "1700000001.123456789"}
+                member.size = len(name)
+                archive.addfile(member, io.BytesIO(name.encode()))
+        source_before, dest_before = src.read_bytes(), dst.read_bytes()
+        local_item = Path(folder) / "local-item"
+        local_item.write_bytes(b"original bytes")
+        local_item.chmod(0o640)
+        os.utime(local_item, ns=(1700000000125000000,) * 2)
+        info = local_item.stat()
+        out = Path(folder) / "unpack"
+        out.mkdir()
+        for source, target in ((src, dst), (src, out), (local_item, dst)):
+            subprocess.run([binary, source, target], cwd=ROOT, check=True, timeout=90)
+            assert src.read_bytes() == source_before and dst.read_bytes() == dest_before
+            assert local_item.read_bytes() == b"original bytes" and not list(out.iterdir())
+            after = local_item.stat()
+            assert (after.st_ino, after.st_mode, after.st_uid, after.st_gid, after.st_mtime_ns) == (
+                info.st_ino, info.st_mode, info.st_uid, info.st_gid, info.st_mtime_ns)
 
 
 def build_configuration():

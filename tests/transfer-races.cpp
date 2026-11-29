@@ -54,7 +54,7 @@ int main(){
  Hooks abort;abort.conflict=[](const std::string&){return Decision::Abort;};result=Run({Action::Copy,{member},out},abort);
  check(result.cancelled&&!result.completed&&readFile(out+"/payload")=="keep","aborted download preserves original bytes");
  Hooks replace;replace.conflict=[](const std::string&){return Decision::Replace;};result=Run({Action::Copy,{member},out},replace);
- check(result.errors.empty()&&result.completed==1&&readFile(out+"/payload")==std::string(300000,'p'),"unchanged target accepts download replacement");
+ check(!result.errors.empty()&&!result.completed&&readFile(out+"/payload")=="keep","download refuses unsafe local replacement");
  // Source identity must survive queueing a local-to-network operation too.
  Job upload{Action::Copy,{input+"/payload"},"sftp://fixture.invalid/out"};FreezeLocalJob(upload,upload.destination);
  check(upload.expectedSources.count(input+"/payload")==1,"upload captures local source identity before queueing");
@@ -66,16 +66,18 @@ int main(){
  const auto archiveRoot=OpenArchive(pack.destination);
  writeFile(input+"/new.txt","new archive entry");
  Job transfer{Action::Copy,{input+"/new.txt"},archiveRoot};FreezeLocalJob(transfer,archiveRoot);
- auto edit=PrepareArchiveCopy(transfer);result=Run(edit,{});
+ auto edit=PrepareArchiveCopy(transfer);edit.archiveOutputLeaf="panel.zip";result=Run(edit,{});
  check(result.completed==1&&result.errors.empty()&&exists(input+"/new.txt"),"panel copy adds to archive and retains source");
- auto nested=ChildLocation(archiveRoot,"folder");
- auto drop=PrepareFileDrop(MakeFileDrag({input+"/new.txt"}),nested);result=Run(drop,{});
+ const auto panelRoot = OpenArchive(Join(root,"panel.zip"));
+ auto nested=ChildLocation(panelRoot,"folder");
+ auto drop=PrepareFileDrop(MakeFileDrag({input+"/new.txt"}),nested);drop.archiveOutputLeaf="drop.zip";result=Run(drop,{});
+ nested=ChildLocation(OpenArchive(Join(root,"drop.zip")),"folder");
  check(drop.action==Action::EditArchive&&result.completed==1&&result.errors.empty(),"drop adds to selected internal archive folder");
  std::string content;ReadFile(ChildLocation(nested,"new.txt"),[&](const char*p,size_t n){content.append(p,n);});
  check(content=="new archive entry","archive addition contains exact source bytes");
  BClipboard clipboard("Listi-archive-paste-test");
  writeFile(input+"/pasted.txt","clipboard entry");PutFileClipboard({input+"/pasted.txt"},false,&clipboard);
- auto paste=PrepareFilePaste(nested,&clipboard);result=Run(paste.jobs.at(0),{});
+ auto paste=PrepareFilePaste(nested,&clipboard);paste.jobs.at(0).archiveOutputLeaf="paste.zip";result=Run(paste.jobs.at(0),{});
  check(paste.lease.empty()&&paste.jobs.size()==1&&paste.jobs[0].action==Action::EditArchive&&result.completed==1,"clipboard Copy/Paste adds to open archive without a move lease");
  PutFileClipboard({input+"/pasted.txt"},true,&clipboard);bool refused=false;
  paste=PrepareFilePaste(nested,&clipboard);
@@ -91,8 +93,7 @@ int main(){
  check(result.completed==1&&readFile(out+"/new.txt")=="new archive entry","clipboard Copy/Paste copies archive entry to local folder");
  PutFileClipboard({ChildLocation(nested,"new.txt")},false,&clipboard);
  auto stale=PrepareFilePaste(out,&clipboard);
- auto change=PrepareArchiveMutation(Job{Action::MakeDirectory,{},ChildLocation(archiveRoot,"later")});
- check(Run(change,{}).completed==1,"archive clipboard staleness fixture changes container");
+ check(rename(Join(root,"paste.zip").c_str(),Join(root,"drop.zip").c_str())==0,"external replacement makes archive clipboard stale");
  result=Run(stale.jobs.at(0),{});
  check(!result.errors.empty()&&!result.completed,"queued archive clipboard refuses changed source container");
  refused=false;try{PrepareFilePaste(out,&clipboard);}catch(const std::exception&){refused=true;}

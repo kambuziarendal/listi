@@ -23,5 +23,7 @@ struct ArchiveVolumes {
 struct TransferControl;
 void CheckOpenedArchiveVersion(const std::string &path, const std::string &identity,
                                const TransferControl &);
+// A new standalone output must not become a numbered part or complete a sibling set.
+void ValidateStandaloneArchiveName(const std::string &folder, const std::string &leaf);
 ArchiveVolumes FindArchiveVolumes(const std::string &path);
 } // namespace Listi

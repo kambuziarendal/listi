@@ -101,9 +101,9 @@ int main(int argc, char **argv) {
     paste=PrepareFilePaste(b,&clip); Hooks abort;abort.conflict=[](const auto &){return Decision::Abort;};
     r=Run(paste.jobs[0],abort);FinishFilePaste(paste,Moved(r),&clip);
     Check(r.cancelled && Exists(a+"/one") && ReadFileClipboard(Data(clip))[0].cut,"cancelled conflict retains cut clipboard");
-    paste=PrepareFilePaste(b,&clip);Hooks replace;replace.conflict=[](const auto &){return Decision::Replace;};
+    paste=PrepareFilePaste(b,&clip);Hooks replace;replace.copyConflict=[](const auto &){return Decision::KeepBoth;};
     r=Run(paste.jobs[0],replace);FinishFilePaste(paste,Moved(r),&clip);
-    Check(r.completed==1 && !Exists(a+"/one") && Read(b+"/one")=="original","successful cut replaces only approved target");
+    Check(r.completed==1 && !Exists(a+"/one") && Read(b+"/one")=="original" && Read(b+"/one (2)")=="original","successful cut publishes to a separate name");
     Check(Rejected([&]{ReadFileClipboard(Data(clip));}),"successful move consumes cut entry");
     Write(a+"/one","new source");PutFileClipboard({a+"/one"},true,&clip);
     paste=PrepareFilePaste(c,&clip);

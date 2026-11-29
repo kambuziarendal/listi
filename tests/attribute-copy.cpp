@@ -49,6 +49,7 @@ int main() {
         "moving onto a folder with different attribute bytes preserves both trees");
   check(copiedFolder.WriteAttr("Listi:label",B_STRING_TYPE,0,label,sizeof(label))==sizeof(label),
         "restore matching destination attribute");
+  check(unlink((dest+"/source/file").c_str()) == 0, "leave an unused leaf in matching merge");
   merged=Listi::Run(move,replace);
   check(merged.errors.empty() && merged.completed==1 && access(source.c_str(),F_OK)!=0,
         "matching folder attributes allow a merged move");
@@ -71,7 +72,9 @@ int main() {
         "truncation leaves a present zero-byte typed BFS attribute");
 
   Listi::Job overwrite{Listi::Action::Copy, {tagged}, dest};
-  auto refused = Listi::Run(overwrite, replace);
+  Listi::Hooks separate;
+  separate.copyConflict=[](const Listi::CopyConflict&){return Listi::Decision::KeepBoth;};
+  auto refused = Listi::Run(overwrite, separate);
   std::string stored;
   std::ifstream(original) >> stored;
   check(refused.completed == 0 && !refused.errors.empty() &&
@@ -167,7 +170,7 @@ int main() {
             "EXT copy of untagged file completes without metadata warning");
 
       Listi::Job extMove{Listi::Action::Move, {image}, ext};
-      const auto moved = Listi::Run(extMove, replace);
+      const auto moved = Listi::Run(extMove, separate);
       check(moved.completed == 0 && !moved.errors.empty() &&
                 moved.errors.front().find("BEOS:TYPE") != std::string::npos &&
                 bytes(image) == payload && bytes(published) == existing &&

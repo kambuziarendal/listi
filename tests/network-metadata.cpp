@@ -319,16 +319,18 @@ void CheckDownloadConflict(const std::string &server, const std::string &local) 
   };
   const auto changed = Copy(source, local, hooks);
   Expect(!changed.completed && !changed.errors.empty() &&
-             changed.errors.front().find("Source changed before replacement") != std::string::npos &&
+             changed.errors.front().find("cannot safely replace") != std::string::npos &&
              Read(destination) == "local", "source changed during Replace: kept the local original");
   hooks.conflict = [](const auto &) { return Decision::Skip; };
   const auto skipped = Copy(source, local, hooks);
   Expect(skipped.skipped == 1 && !skipped.completed && skipped.errors.empty() &&
              Read(destination) == "local", "Skip preserved the local original");
   hooks.conflict = [](const auto &) { return Decision::Replace; };
-  const auto retried = Copy(source, local, hooks);
-  Expect(retried.completed == 1 && retried.errors.empty() &&
-             Read(destination) == original + "!", "fresh Replace published current source bytes");
+  const auto alternate = local + "/empty-conflict-target";
+  std::filesystem::create_directory(alternate);
+  const auto retried = Copy(source, alternate, hooks);
+  Expect(retried.completed == 1 && retried.errors.empty() && Read(destination) == "local" &&
+             Read(alternate + "/conflict") == original + "!", "retry to an unused name published current source bytes");
 }
 void CheckPrivateDownload(const std::string &sftp, const std::string &local) {
   const auto source = ChildLocation(sftp, "Private");
@@ -360,11 +362,17 @@ void CheckPrivateDownload(const std::string &sftp, const std::string &local) {
                !exposed && mode(root) == 0700 && reports(interrupted, root, "folder created") &&
                (stage == "root" || (mode(nested) == 0700 && reports(interrupted, nested, "folder created"))),
            "download stays private during and after cancellation at " + stage);
-    Hooks replace;
-    replace.conflict = [](const auto &) { return Decision::Replace; };
-    const auto retry = Copy(source, base, replace);
+    // A previously unused name can have been claimed but not fully written.
+    // Keep that file for inspection and retry into the now free name.
+    const bool appeared = mode(memo) >= 0;
+    const auto saved = memo + ".interrupted";
+    const auto savedBytes = appeared ? Read(memo) : std::string{};
+    if (appeared)
+      std::filesystem::rename(memo, saved);
+    const auto retry = Copy(source, base);
     Expect(retry.completed == 1 && retry.errors.empty() && reports(retry, root, "existing folder") &&
-               mode(root) == 0700 && mode(nested) == 0700 && Read(memo) == "private payload",
+               mode(root) == 0700 && mode(nested) == 0700 && Read(memo) == "private payload" &&
+               (!appeared || Read(saved) == savedBytes),
            "retry identifies existing folder and preserves nested privacy: " + stage);
   }
   const auto base = local + "/existing";
@@ -398,9 +406,11 @@ void CheckRecursiveRevision(const std::string &server, const std::string &local)
              }) && Read(destination) == "original destination",
          server + " recursive copy uses fresh post-read metadata");
   if (ParseLocation(server).scheme == "sftp") {
-    auto retry = Copy(folder, local, hooks);
+    const auto fresh = local + "/recursive-retry";
+    std::filesystem::create_directory(fresh);
+    auto retry = Copy(folder, fresh, hooks);
     const std::string expected = std::string(2 * 1024 * 1024 - 1, 'd') + 'x';
-    Expect(retry.completed == 1 && retry.errors.empty() && Read(destination) == expected,
+    Expect(retry.completed == 1 && retry.errors.empty() && Read(fresh + "/recursive/changed") == expected && Read(destination) == "original destination",
            "retry after source revision change delivers the current file bytes");
   }
 }
@@ -516,13 +526,14 @@ void CheckIdentity(const std::string &ftp, const std::string &local) {
              mode + ": comparison accepts only stable identity across the read");
     }
     if (mode != "identity-compare") {
-      std::ofstream(folder + "/sample") << "original destination";
+      const auto output = local + "/" + mode + "-copy";
+      std::filesystem::create_directory(output);
       Hooks hooks;
       hooks.conflict = [](const auto &) { return Decision::Replace; };
-      auto copied = Copy(path, folder, hooks);
+      auto copied = Copy(path, output, hooks);
       const bool stable = mode == "identity-stable";
       Expect(copied.completed == int(stable) && copied.errors.empty() == stable &&
-                 Read(folder + "/sample") == (stable ? "aaaa" : "original destination"),
+                 (stable ? Read(output + "/sample") == "aaaa" : !std::filesystem::exists(output + "/sample")),
              mode + ": transfer publishes only with stable identity");
     }
     const auto after = Stat(remote, "sample");
@@ -785,9 +796,12 @@ int main() {
            "SFTP permission change during read retains original local file");
     Hooks retryHooks;
     retryHooks.conflict = hooks.conflict;
-    const auto privateRetry = Copy(tightens, local, retryHooks);
-    Expect(privateRetry.completed == 1 && !stat((local + "/tightens").c_str(), &info) &&
-               (info.st_mode & 0777) == 0600 && Read(local + "/tightens") == "private",
+    const auto fresh = local + "/private-retry";
+    std::filesystem::create_directory(fresh);
+    const auto privateRetry = Copy(tightens, fresh, retryHooks);
+    Expect(privateRetry.completed == 1 && !stat((fresh + "/tightens").c_str(), &info) &&
+               (info.st_mode & 0777) == 0600 && Read(fresh + "/tightens") == "private" &&
+               Read(local + "/tightens") == "original",
            "fresh SFTP download preserves tightened mode and contents");
     auto sftpCopy = copy(sftp, "known");
     Expect(sftpCopy.errors.empty() && completed == 3 && notified == 3 &&

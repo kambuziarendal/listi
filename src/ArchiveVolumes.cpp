@@ -48,6 +48,30 @@ ArchiveVolume Capture(const std::string &path) {
   return {path, ArchivePasswordIdentity(st), st.st_size, st.st_dev, st.st_ino};
 }
 } // namespace
+void ValidateStandaloneArchiveName(const std::string &folder, const std::string &leaf) {
+  const auto selected = Parse(leaf);
+  if (!selected.kind)
+    return;
+  if (selected.kind != 3 || selected.index != 0)
+    throw std::runtime_error("Choose a standalone archive name, not a numbered archive part.");
+  // An unused .rar could become the missing first volume for an unrelated .r00.
+  std::unique_ptr<DIR, decltype(&closedir)> entries(opendir(folder.c_str()), closedir);
+  if (!entries)
+    throw std::runtime_error("Cannot inspect the output folder for other archive parts.");
+  for (;;) {
+    errno = 0;
+    auto entry = readdir(entries.get());
+    if (!entry) {
+      if (errno)
+        throw std::runtime_error("Cannot finish inspecting archive parts in the output folder.");
+      return;
+    }
+    const auto other = Parse(entry->d_name);
+    if (other.kind == selected.kind && other.family == selected.family && other.index != 0)
+      throw std::runtime_error("Choose a different archive name. Numbered parts with this name already exist.");
+  }
+}
+
 ArchiveVolumes FindArchiveVolumes(const std::string &path) {
   ArchiveVolumes out;
   auto slash = path.find_last_of('/');

@@ -36,7 +36,9 @@ int main(int argc, char **argv) {
     denyOwner = operation == "deny-owner";
     const auto oldPath = ChildLocation(OpenArchive(argv[1]), "old-name");
     const auto newPath = ChildLocation(OpenArchive(argv[1]), "new-name");
-    auto result = Run(PrepareArchiveMutation(Job{Action::Rename, {oldPath}, newPath}), {});
+    auto edit = PrepareArchiveMutation(Job{Action::Rename, {oldPath}, newPath});
+    edit.archiveOutputLeaf = "updated-owners";
+    auto result = Run(edit, {});
     if (operation == "rename")
       return result.errors.empty() && result.completed == 1 ? 0 : 1;
     const auto reason = denyOwner ? "preserve archive owner" : "extended member metadata";
@@ -60,10 +62,11 @@ int main(int argc, char **argv) {
   const auto member = ChildLocation(OpenArchive(argv[1]), "remove");
   auto edit = PrepareArchiveEditJob(argv[1], {}, {member});
   edit.archiveRenames.emplace("old-name", "new-name");
+  edit.archiveOutputLeaf = "updated-owners";
   auto result = Run(edit, {});
   for (const auto &error : result.errors)
     std::cerr << error << std::endl;
-  const int published = open(argv[1], O_RDONLY);
+  const int published = open(Join(edit.destinationFolder, edit.archiveOutputLeaf).c_str(), O_RDONLY);
   const bool preserved = published >= 0 && isEmpty(published);
   if (published >= 0)
     close(published);

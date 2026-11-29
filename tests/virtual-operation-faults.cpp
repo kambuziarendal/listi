@@ -36,7 +36,6 @@ RecoveryRecord::RecoveryRecord(const std::string &kind, const std::string &folde
   static unsigned sequence = 0;
   const auto name = folder + "/" + prefix + std::to_string(++sequence);
   stage = kind == "upload" ? name + ".part" : name;
-  backup = name + ".previous";
 }
 RecoveryRecord::~RecoveryRecord() = default;
 void RecoveryRecord::Advance(RecoveryPhase next, const struct stat *) {
@@ -75,7 +74,7 @@ std::string StoragePath(std::string path) {
 }
 bool corruptUpload = false, denyReadback = false, cancelReadback = false;
 bool cancelAtReadyCheck = false, cancelAfterStore = false, hideStoredPart = false;
-bool uncertainRollback = false, replaceStageOnRead = false;
+bool replaceStageOnRead = false;
 std::string unresolvedCanonical, canonicalAlias, omittedSftpName, specialSftpName;
 unsigned specialLookups = 0, specialReads = 0;
 std::string changeIdentityOnRead, tightenOnRead, downgradeListing;
@@ -91,9 +90,8 @@ bool commitFailed = false, expireDuringCleanup = false;
 size_t cleanupReadBytes = 0;
 bool editSmbSourceOnRead = false;
 bool truncateUpload = false, omitStageSize = false, growSourceOnRead = false;
-bool failCommit = false, failRollback = false, failPartCleanup = false,
-     failBackupCleanup = false, cancelAfterBackup = false, cancelled = false,
-     mutateDestination = false, loseBackupReply = false, loseCommitReply = false;
+bool failCommit = false, failPartCleanup = false, cancelled = false,
+     mutateDestination = false, loseCommitReply = false;
 const std::string destination = "sftp://fixture/out/input";
 std::string unreadableSource, deniedMetadata, refuseRemoval;
 std::function<void(const std::string &)> afterPrefix;
@@ -123,8 +121,8 @@ Result Run(const Job &job, const Hooks &hooks) {
       entry.status = "skipped";
       return result;
     }
-    if (decision == Decision::Replace && hooks.checkReplacementSource)
-      hooks.checkReplacementSource();
+    if (decision == Decision::Replace)
+      throw std::runtime_error("Cannot safely replace the selected file.");
     if (decision == Decision::Abort) {
       result.cancelled = true;
       entry.detail = "Cancelled before commit.";
@@ -174,11 +172,10 @@ bool StatNetwork(const Location &l, FileEntry &entry, const TransferControl &c,
   if (expireDuringCleanup && c.cleanup)
     c.cleanup->deadline = NetworkCleanupBudget::Clock::now();
   // The target is statted before staging, then again after Ready.
-  if (cancelAtReadyCheck && l.URL() == destination && files.size() == 2)
+  if (cancelAtReadyCheck && l.URL() == destination && !files.empty())
     cancelled = true;
   c.Check();
-  if ((hideStoredPart && suffix(l.URL(), ".part") && files.count(l.URL())) ||
-      (uncertainRollback && commitFailed && c.cleanup && l.URL() == destination))
+  if (hideStoredPart && suffix(l.URL(), ".part") && files.count(l.URL()))
     throw std::runtime_error("FTP LIST cannot confirm absence");
   if (l.URL() == deniedMetadata)
     throw WitnessAccessDenied("Fixture metadata access denied");
@@ -342,8 +339,7 @@ void ChangeNetwork(const Location &l, const char *action,
   if (std::string(action) == "remove") {
     if (source == refuseRemoval || files.at(source).directory)
       throw std::runtime_error("Deletion refused");
-    if ((suffix(source, ".part") && failPartCleanup) ||
-        (suffix(source, ".previous") && failBackupCleanup))
+    if (suffix(source, ".part") && failPartCleanup)
       throw std::runtime_error("injected cleanup failure");
     files.erase(source);
     if (ParentLocation(source) == changedAfterRemove)
@@ -361,8 +357,6 @@ void ChangeNetwork(const Location &l, const char *action,
     commitFailed = true;
     throw std::runtime_error("injected commit failure");
   }
-  if (suffix(source, ".previous") && failRollback)
-    throw std::runtime_error("injected rename failure");
   if (!files.count(source) || files.count(StoragePath(target)))
     throw std::runtime_error("rename precondition");
   if (source == lostMove) {
@@ -378,10 +372,8 @@ void ChangeNetwork(const Location &l, const char *action,
     files.erase(target);
     files.at(ParentLocation(target)).identity = "replacement";
   }
-  if (source == lostMove || (loseBackupReply && suffix(target, ".previous")) ||
-      (loseCommitReply && suffix(source, ".part")))
+  if (source == lostMove || (loseCommitReply && suffix(source, ".part")))
     throw std::runtime_error("reply lost after server rename");
-  if (cancelAfterBackup && suffix(target, ".previous")) cancelled = true;
 }
 }
 int main() {
@@ -404,7 +396,7 @@ int main() {
     postCancelReadCalls = 0;
     commitFailed = expireDuringCleanup = false;
     cleanupReadBytes = 0;
-    cancelAtReadyCheck = cancelAfterStore = hideStoredPart = uncertainRollback = replaceStageOnRead = false;
+    cancelAtReadyCheck = cancelAfterStore = hideStoredPart = replaceStageOnRead = false;
     changeIdentityOnRead.clear();
     tightenOnRead.clear();
     unreadableLookup.clear();
@@ -430,8 +422,12 @@ int main() {
     folderReads = 0;
     cancelReadback = corruptUpload = denyReadback = truncateUpload = omitStageSize = false;
     files = {{destination, {"old contents", 1}}}; done = 0;
-    failCommit = failRollback = failPartCleanup = failBackupCleanup = false;
-    cancelAfterBackup = cancelled = mutateDestination = loseBackupReply = loseCommitReply = false;
+    failCommit = failPartCleanup = false;
+    cancelled = mutateDestination = loseCommitReply = false;
+  };
+  auto resetForCreate = [&] {
+    reset();
+    files.erase(destination);
   };
   auto has = [&](const char *part) {
     for (auto &item : files) if (suffix(item.first, part)) return true;
@@ -496,16 +492,18 @@ int main() {
               files.at(alternate).data == "new contents", "FTP new name refuses an occupied alternative");
     mode = FtpUploadMode::Overwrite;
     questions = 0;
+    const auto mutationsBefore = mutationRequests;
     const auto replaced = RunVirtual(upload, interactive);
-    check(replaced.completed == 1 && files.at(target).data == "new contents" &&
-              !questions && files.size() == 2, "FTP explicit overwrite commits once");
+    check(!replaced.completed && errorHas(replaced, "Cannot safely replace") &&
+              files.at(target).data == "original" && mutationRequests == mutationsBefore &&
+              !questions && files.size() == 2, "FTP explicit overwrite refuses before mutation");
     reset();
     files.clear();
     const auto deniedBatch = RunVirtual({Action::Copy, {source, source}, folder}, interactive);
     check(!deniedBatch.completed && !mutationRequests && errorHas(deniedBatch, "Ask on conflict"),
           "FTP unattended bulk overwrite is refused before mutation");
   }
-  reset(); auto r = RunVirtual(job, hooks);
+  resetForCreate(); auto r = RunVirtual(job, hooks);
   check(r.completed == 1 && r.errors.empty() && done == 1 &&
         files.size() == 1 && files.at(destination).data == "new contents" &&
         r.outcomes.size() == 1 && r.outcomes.front().upload &&
@@ -513,15 +511,15 @@ int main() {
         r.outcomes.front().upload->destinationSizeChecked &&
         r.outcomes.front().upload->contentVerified &&
         r.outcomes.front().upload->publication == Publication::Published,
-        "successful replacement commits once and removes its backup");
-  reset();
+        "successful new upload commits once");
+  resetForCreate();
   replaceStageOnRead = true;
   r = RunVirtual(job, hooks);
-  check(!r.completed && !done && !r.errors.empty() && files.at(destination).data == "old contents" &&
+  check(!r.completed && !done && !r.errors.empty() && !files.count(destination) &&
             reportedCopy(r, ".part", "new contents") && !r.outcomes.front().upload->contentVerified,
         "staged upload replaced during readback cannot be published or silently removed");
   for (bool cancel : {false, true}) {
-    reset();
+    resetForCreate();
     hideStoredPart = true;
     cancelAfterStore = cancel;
     r = RunVirtual(job, hooks);
@@ -530,34 +528,28 @@ int main() {
               r.outcomes.front().upload->bytesWritten == 12 &&
               r.outcomes.front().upload->publication == Publication::NotAttempted &&
               reportedCopy(r, ".part", "new contents") && errorHas(r, ".part") &&
-              files.at(destination).data == "old contents" && !postCancelReadCalls,
+              !files.count(destination) && !postCancelReadCalls,
           cancel ? "cancel after acknowledged STOR retains the exact hidden recovery name"
                  : "unknown stage lookup after acknowledged STOR retains the exact recovery name");
   }
-  reset();
-  failCommit = uncertainRollback = true;
-  r = RunVirtual(job, hooks);
-  check(!r.completed && !done && !files.count(destination) &&
-            reportedCopy(r, ".previous", "old contents") && errorHas(r, ".previous"),
-        "unknown final name during rollback prevents restoring over it and reports the backup");
-  reset(); growSourceOnRead = true;
+  resetForCreate(); growSourceOnRead = true;
   const std::string remote = "sftp://fixture/in/input";
   files[remote] = {"initial", 1};
   r = RunVirtual(Job{Action::Copy, {remote}, "sftp://fixture/out"}, hooks);
   check(!r.completed && !done && !has(".part") &&
         errorHas(r, "exceeded its declared size") &&
         files.at(remote).data == "initial" &&
-        files.at(destination).data == "old contents",
+        !files.count(destination),
         "staging rejects actual bytes beyond the declared source size before upload");
   growSourceOnRead = false;
   for (bool replaced : {false, true}) {
-    reset();
+    resetForCreate();
     files[remote] = {"stable bytes", 1, 0, false, "selected"};
     if (replaced)
       changeIdentityOnRead = remote;
     r = RunVirtual({Action::Copy, {remote}, "sftp://fixture/out"}, hooks);
     check(replaced ? (!r.completed && !done && errorHas(r, "Source changed") &&
-                      files.at(destination).data == "old contents")
+                      !files.count(destination))
                    : (r.completed == 1 && done == 1 && r.errors.empty() &&
                       files.at(destination).data == "stable bytes"),
           replaced ? "changed provider identity with equal size and time stops transfer"
@@ -638,7 +630,7 @@ int main() {
         check(!changed.completed && !done && localContents() == "existing data" &&
                   files.at(remote).data == edit &&
                   (answer == Decision::Skip ? changed.skipped == 1 && changed.errors.empty()
-                                            : errorHas(changed, "Source changed before replacement")),
+                                            : errorHas(changed, "Cannot safely replace")),
               "a changed network source cannot replace a local conflict; Skip still skips");
       }
     }
@@ -649,6 +641,7 @@ int main() {
             aborted.errors.empty() && actualPaths(aborted.outcomes, "unprocessed") &&
             localContents() == "existing data",
         "cancelled download at a conflict reports unprocessed and preserves the target");
+  unlink(localTarget.c_str());
   auto [failed, failedReport] = download(LocalPublish::FlushFailure, Decision::Replace, true);
   page = failedReport->Page(0, 10);
   check(!failed.completed && !failed.skipped && !failed.cancelled && !done &&
@@ -656,6 +649,7 @@ int main() {
             failedReport->OutcomeCount() == 1 && actualPaths(page.outcomes, "published-flush-failed") &&
             localContents() == "downloaded payload",
         "download preserves the published outcome on a durability failure and reports one error");
+  unlink(localTarget.c_str());
   auto cancelledPublish = download(LocalPublish::CancelAfterPublish, Decision::Replace, false).first;
   check(cancelledPublish.cancelled && !cancelledPublish.completed && !cancelledPublish.skipped &&
             !done && cancelledPublish.errors.empty() &&
@@ -663,6 +657,7 @@ int main() {
             cancelledPublish.outcomes.front().detail.find("durability is unknown") != std::string::npos &&
             localContents() == "downloaded payload",
         "download cancelled after publish retains the durability outcome without claiming completion");
+  unlink(localTarget.c_str());
   auto privatePublish = download(LocalPublish::Limited, Decision::Replace, false, true).first;
   check(privatePublish.completed == 1 && privatePublish.errors.empty() &&
             privatePublish.outcomes.empty() && done == 1,
@@ -816,12 +811,12 @@ int main() {
             expected.modified == reference.st_mtim.tv_sec &&
             expected.ModifiedNanoseconds() == reference.st_mtim.tv_nsec,
         "StatFile preserves the local filesystem timestamp precision");
-  reset(); truncateUpload = true; r = RunVirtual(job, hooks);
-  check(!r.completed && !done && !r.errors.empty() && files.size() == 2 && has(".part") && errorHas(r, ".part") &&
-        files.at(destination).data == "old contents",
-        "acknowledged short upload cannot replace the original");
+  resetForCreate(); truncateUpload = true; r = RunVirtual(job, hooks);
+  check(!r.completed && !done && !r.errors.empty() && files.size() == 1 && has(".part") && errorHas(r, ".part") &&
+        !files.count(destination),
+        "acknowledged short upload cannot publish the final name");
   for (const auto publication : {Publication::NotAttempted, Publication::Unknown, Publication::Published}) {
-    reset();
+    resetForCreate();
     truncateUpload = publication == Publication::NotAttempted;
     loseCommitReply = publication == Publication::Unknown;
     auto reporting = hooks;
@@ -835,108 +830,69 @@ int main() {
     const auto &expectedDetail = !attempted ? "Final name not published." :
                                  published ? "Destination published." : "Destination publication not confirmed.";
     check(page.outcomes.size() == 1 && r.completed == int(published) &&
-              files.at(destination).data == (attempted ? "new contents" : "old contents") &&
+              (attempted ? files.at(destination).data == "new contents" : !files.count(destination)) &&
               OutcomeLabel(page.outcomes[0].status) == expectedLabel &&
               page.outcomes[0].detail.find(expectedDetail) != std::string::npos &&
               page.outcomes[0].detail.find("Bytes acknowledged by transport: 12") != std::string::npos &&
               (page.outcomes[0].detail.find("Staged contents verified.") != std::string::npos) == attempted &&
-              (published || page.outcomes[0].detail.find("Recovery path: ") != std::string::npos),
+              (attempted || page.outcomes[0].detail.find("Recovery path: ") != std::string::npos),
           "Job Details distinguishes an acknowledged upload from publication at the final name");
   }
   check(OutcomeLabel("source-retained") == "Copied; source retained",
         "local move receipt still identifies a delivered copy when the original remains");
-  reset(); omitStageSize = true; r = RunVirtual(job, hooks);
+  resetForCreate(); omitStageSize = true; r = RunVirtual(job, hooks);
   check(r.completed == 1 && done == 1 && r.errors.empty() && files.size() == 1 &&
         files.at(destination).data == "new contents",
         "valid upload with no server size is verified by reading back the stage");
-  reset(); omitStageSize = truncateUpload = true; r = RunVirtual(job, hooks);
-  check(!r.completed && !done && !r.errors.empty() && files.size() == 2 && has(".part") && errorHas(r, ".part") &&
-        files.at(destination).data == "old contents",
-        "short upload with no server size cannot replace the original");
+  resetForCreate(); omitStageSize = truncateUpload = true; r = RunVirtual(job, hooks);
+  check(!r.completed && !done && !r.errors.empty() && files.size() == 1 && has(".part") && errorHas(r, ".part") &&
+        !files.count(destination),
+        "short upload with no server size cannot publish the final name");
   for (bool knownSize : {false, true}) {
-    reset(); corruptUpload = true; omitStageSize = !knownSize; r = RunVirtual(job, hooks);
-    check(!r.completed && !done && !r.errors.empty() && files.size() == 2 && has(".part") && errorHas(r, ".part") &&
-          files.at(destination).data == "old contents",
-          "same-length corruption cannot replace the original");
+    resetForCreate(); corruptUpload = true; omitStageSize = !knownSize; r = RunVirtual(job, hooks);
+    check(!r.completed && !done && !r.errors.empty() && files.size() == 1 && has(".part") && errorHas(r, ".part") &&
+          !files.count(destination),
+          "same-length corruption cannot publish the final name");
   }
-  reset(); denyReadback = true; r = RunVirtual(job, hooks);
-  check(!r.completed && !done && !r.errors.empty() && files.size() == 2 && has(".part") && errorHas(r, ".part") &&
-        files.at(destination).data == "old contents", "unreadable stage cannot publish");
+  resetForCreate(); denyReadback = true; r = RunVirtual(job, hooks);
+  check(!r.completed && !done && !r.errors.empty() && files.size() == 1 && has(".part") && errorHas(r, ".part") &&
+        !files.count(destination), "unreadable stage cannot publish");
   denyReadback = false; r = RunVirtual(job, hooks);
   check(r.completed == 1 && done == 1 && files.at(destination).data == "new contents",
         "retry after failed verification succeeds");
-  reset(); cancelReadback = true; r = RunVirtual(job, hooks);
-  check(r.cancelled && !r.completed && !done && files.size() == 2 && has(".part") &&
-        files.at(destination).data == "old contents" && r.outcomes.front().upload &&
+  resetForCreate(); cancelReadback = true; r = RunVirtual(job, hooks);
+  check(r.cancelled && !r.completed && !done && files.size() == 1 && has(".part") &&
+        !files.count(destination) && r.outcomes.front().upload &&
         !r.outcomes.front().upload->contentVerified &&
         r.outcomes.front().upload->publication == Publication::NotAttempted,
-        "cancelled readback never touches the original target");
-  reset(); loseBackupReply = true; r = RunVirtual(job, hooks);
-  check(!r.completed && !done && !r.errors.empty() && files.size()==1 &&
-        files.at(destination).data=="old contents",
-        "lost backup rename acknowledgement restores original after server commit");
-  reset(); loseBackupReply = failRollback = true; r = RunVirtual(job, hooks);
-  check(!r.completed && !done && !files.count(destination) && has(".previous") && errorHas(r,".previous"),
-        "lost backup acknowledgement plus recovery failure reports retained original path");
-  reset(); loseCommitReply = true; r = RunVirtual(job, hooks);
-  check(!r.completed && !done && files.at(destination).data=="new contents" &&
-        has(".previous") && errorHas(r,"not acknowledged") && errorHas(r,".previous"),
-        "lost publication acknowledgement never overwrites new bytes with old backup");
-  reset(); failCommit = true; r = RunVirtual(job, hooks);
-  check(r.completed == 0 && !r.errors.empty() && done == 0 && files.size() == 1 &&
-        files.at(destination).data == "old contents",
-        "failed commit restores original and removes staged upload");
-  reset();
-  const std::string largeOriginal(2 * 1024 * 1024, 'o');
-  files.at(destination).data = largeOriginal;
+        "cancelled readback never publishes the target");
+  resetForCreate(); failCommit = true; r = RunVirtual(job, hooks);
+  check(!r.completed && !r.errors.empty() && !done && files.empty(),
+        "failed new publication removes verified staging without creating a final name");
+  resetForCreate();
+  const std::string oversized(2 * 1024 * 1024, 's');
+  files[remote] = {oversized};
   failCommit = true;
-  r = RunVirtual(job, hooks);
+  r = RunVirtual({Action::Copy, {remote}, "sftp://fixture/out"}, hooks);
+  check(commitFailed && !r.completed && !done && !files.count(destination) &&
+            cleanupReadBytes == 0 && reportedCopy(r, ".part", oversized) &&
+            files.at(remote).data == oversized,
+        "failed publication retains an oversized verified stage without rereading beyond the cleanup budget");
+  resetForCreate(); failCommit = expireDuringCleanup = true; r = RunVirtual(job, hooks);
   check(commitFailed && !r.cancelled && !r.completed && !done && !files.count(destination) &&
-            cleanupReadBytes <= 1024 * 1024 && reportedCopy(r, ".previous", largeOriginal) &&
-            errorHas(r, ".previous"),
-        "failed publication leaves oversized original at reported backup without a full reread");
-  reset();
-  failCommit = expireDuringCleanup = true;
-  r = RunVirtual(job, hooks);
-  check(commitFailed && !r.cancelled && !r.completed && !done && !files.count(destination) &&
-            cleanupReadBytes == 0 && reportedCopy(r, ".previous", "old contents") &&
+            cleanupReadBytes == 0 && reportedCopy(r, ".part", "new contents"),
+        "expired cleanup deadline retains the staged file without further reads");
+  resetForCreate(); cancelAtReadyCheck = true; r = RunVirtual(job, hooks);
+  check(r.cancelled && !r.completed && !done && !postCancelReadCalls &&
+            !files.count(destination) && reportedCopy(r, ".part", "new contents") &&
+            r.outcomes.front().upload->contentVerified &&
+            r.outcomes.front().upload->publication == Publication::NotAttempted,
+        "cancellation after Ready never publishes or starts another remote read");
+  resetForCreate(); failCommit = failPartCleanup = true; r = RunVirtual(job, hooks);
+  check(!r.completed && !done && !files.count(destination) && errorHas(r, ".part") &&
             reportedCopy(r, ".part", "new contents"),
-        "expired cleanup deadline retains both recovery paths without further reads");
-  for (bool afterBackup : {false, true}) {
-    reset();
-    cancelAtReadyCheck = !afterBackup;
-    cancelAfterBackup = afterBackup;
-    r = RunVirtual(job, hooks);
-    check(r.cancelled && !r.completed && !done && postCancelReadCalls == 0,
-          afterBackup ? "cancel after backup starts no further remote reads"
-                      : "cancel after Ready starts no further remote reads");
-    std::ifstream input(source);
-    std::string retained(std::istreambuf_iterator<char>(input), {});
-    const bool verifiedButUnpublished = r.outcomes.size() == 1 && r.outcomes.front().upload &&
-        r.outcomes.front().upload->contentVerified &&
-        r.outcomes.front().upload->publication == Publication::NotAttempted;
-    const auto target = files.find(destination);
-    const bool targetIntact = target != files.end() && target->second.data == "old contents";
-    check(verifiedButUnpublished && retained == "new contents" && files.size() == 2 &&
-              reportedCopy(r, ".part", retained) &&
-              (afterBackup ? target == files.end() && reportedCopy(r, ".previous", "old contents")
-                           : targetIntact),
-          afterBackup ? "cancel after backup retains source and reports both recovery files"
-                      : "cancel after Ready retains source and old target and reports staged bytes");
-  }
-  reset(); failCommit = failRollback = true; r = RunVirtual(job, hooks);
-  check(r.completed == 0 && done == 0 && !files.count(destination) &&
-        has(".previous") && !has(".part") && errorHas(r, ".previous"),
-        "rollback failure retains original and reports exact recovery path");
-  reset(); failBackupCleanup = true; r = RunVirtual(job, hooks);
-  check(r.completed == 0 && done == 0 && files.at(destination).data == "new contents" &&
-        has(".previous") && errorHas(r, "New file committed") && errorHas(r, ".previous"),
-        "post-commit backup failure reports committed bytes without a false success event");
-  reset(); failCommit = failPartCleanup = true; r = RunVirtual(job, hooks);
-  check(r.completed == 0 && done == 0 && files.at(destination).data == "old contents" &&
-        has(".part") && !has(".previous") && errorHas(r, ".part"),
-        "staging cleanup failure reports retained temporary path after restoring original");
-  reset(); mutateDestination = true; r = RunVirtual(job, hooks);
+        "failed stage removal reports the exact retained temporary path");
+  resetForCreate(); mutateDestination = true; r = RunVirtual(job, hooks);
   check(r.completed == 0 && done == 0 && files.size() == 1 &&
         files.at(destination).data == "concurrent edit",
         "observable destination race leaves concurrent edit untouched");
@@ -949,11 +905,28 @@ int main() {
         return answer;
       };
       r = RunVirtual(job, edited);
-      check(!r.completed && !done && files.size() == 1 && files.at(destination).data == edit &&
+      check(!r.completed && !done && files.size() == 1 && !mutationRequests && files.at(destination).data == edit &&
                 (answer == Decision::Skip ? r.skipped == 1 && r.errors.empty()
-                                          : errorHas(r, "Destination changed")),
+                                          : errorHas(r, "Cannot safely replace")),
             "upload preserves edits during the conflict even with unchanged size and time");
     }
+  }
+  for (const std::string scheme : {"sftp", "smb", "ftp", "ftps"}) {
+    reset();
+    const auto parent = scheme + "://fixture/out";
+    const auto target = ChildLocation(parent, LocationLeaf(source));
+    files = {{target, {"old contents"}}};
+    Hooks request = hooks;
+    request.ftpUploadMode = [](const auto &, bool) { return FtpUploadMode::Ask; };
+    request.ftpConflict = [](const auto &, auto &) { return Decision::Replace; };
+    r = RunVirtual({Action::Copy, {source}, parent}, request);
+    std::ifstream input(source);
+    const std::string retained(std::istreambuf_iterator<char>(input), {});
+    check(!r.completed && !done && errorHas(r, "Cannot safely replace") && !mutationRequests &&
+              r.outcomes.size() == 1 && r.outcomes[0].source == source &&
+              r.outcomes[0].destination == target && r.outcomes[0].status == "unprocessed" &&
+              files.size() == 1 && files.at(target).data == "old contents" && retained == "new contents",
+          "unsupported network replacement keeps both original paths intact before any mutation");
   }
   reset(); hooks.conflict = [](const std::string &) { return Decision::Skip; };
   r = RunVirtual(job, hooks);
@@ -1017,6 +990,7 @@ int main() {
         "two remote folders copy to a distinct destination sharing a path prefix");
   for (bool mergeFolder : {false, true}) {
     reset();
+    files.erase(destination);
     const auto target = std::string("sftp://fixture/out");
     const auto input = std::string("sftp://fixture/in/input");
     const auto selected = mergeFolder ? input + "/child" : input;
@@ -1138,10 +1112,10 @@ int main() {
     Hooks observed = hooks;
     observed.conflict = [&](const auto &) { ++prompts; return Decision::Replace; };
     r = RunVirtual({Action::Copy, {localTree + "/inner/memo"}, "sftp://fixture/out"}, observed);
-    check(!r.partialCopies && r.completed == int(!sameBytes) && prompts == int(!sameBytes) &&
-              r.errors.empty() == !sameBytes && (mutationRequests != 0) == !sameBytes &&
-              files.at(remoteMemo).data == "original",
-          "local file conflict requires evidence that the actual replacement is outside the selection");
+    check(!r.partialCopies && !r.completed && prompts == int(!sameBytes) &&
+              !r.errors.empty() && !mutationRequests &&
+              files.at(remoteMemo).data == (sameBytes ? "original" : "separate"),
+          "only a disjoint file reaches conflict handling; neither network file can be overwritten");
   }
   std::filesystem::remove_all(localTree);
   for (const std::string old : {"old", "old-version"}) {
@@ -1157,14 +1131,15 @@ int main() {
     files[remoteBackup + "/edit.txt"] = {old};
     int prompts = 0;
     Hooks observed = hooks;
-    observed.conflict = [&](const auto &) { ++prompts; return Decision::Replace; };
+    observed.conflict = [&](const auto &) { ++prompts; return Decision::Skip; };
+    std::ofstream(backup + "/new.txt") << "added";
     r = RunVirtual({Action::Copy, {backup}, "sftp://fixture/out"}, observed);
-    check(r.completed == 1 && r.errors.empty() && !r.partialCopies && prompts == 2 &&
-              mutationRequests && files.at(remoteBackup + "/common.txt").data == "shared" &&
-              files.at(remoteBackup + "/edit.txt").data == "new-version" &&
-              readBytes(backup + "/common.txt") == "shared" &&
+    check(r.errors.empty() && r.skipped == 2 && prompts == 2 &&
+              files.at(remoteBackup + "/new.txt").data == "added" &&
+              files.at(remoteBackup + "/common.txt").data == "shared" &&
+              files.at(remoteBackup + "/edit.txt").data == old &&
               readBytes(backup + "/edit.txt") == "new-version",
-          "an independent backup can update an edited sibling beside a byte-identical file");
+          "an independent backup can add a new file beside skipped conflicts");
     std::filesystem::remove_all(backup);
   }
   for (const std::string scenario : {"new folder", "replacement", "safe first", "separate"}) {
@@ -1231,17 +1206,20 @@ int main() {
     files[remoteTree] = {"", 1, 0, true};
     files[remoteTree + "/common.txt"] = {"shared"};
     files[remoteTree + "/edit.txt"] = {"new-version"};
+    if (!overlap)
+      files[remoteTree + "/new.txt"] = {"added"};
     const auto before = fixtureTree();
     int prompts = 0;
     Hooks observed = hooks;
-    observed.conflict = [&](const auto &) { ++prompts; return Decision::Replace; };
+    observed.conflict = [&](const auto &) { ++prompts; return Decision::Skip; };
     localPublish = LocalPublish::Limited;
     r = RunVirtual({Action::Copy, {remoteTree}, base}, observed);
     localPublish = LocalPublish::Unexpected;
-    check(r.completed == int(!overlap) && !r.partialCopies && prompts == (overlap ? 0 : 2) &&
-              r.errors.empty() == !overlap && fixtureTree() == before && !mutationRequests &&
+    check(prompts == (overlap ? 0 : 2) && r.errors.empty() == !overlap &&
+              fixtureTree() == before && !mutationRequests &&
+              (overlap ? !std::filesystem::exists(target + "/new.txt") : readBytes(target + "/new.txt") == "added") &&
               readBytes(target + "/common.txt") == "shared" &&
-              readBytes(target + "/edit.txt") == "new-version",
+              readBytes(target + "/edit.txt") == (overlap ? "new-version" : "old-version"),
           overlap ? "identical download tree views still reject a possible source alias"
                   : "same-size edited downloaded sibling distinguishes an independent backup");
     std::filesystem::remove_all(base);
@@ -1273,11 +1251,10 @@ int main() {
       r = RunVirtual(memoJob, observed);
       localPublish = LocalPublish::Unexpected;
       struct stat pipe;
-      check(r.completed == int(!overlap) && !r.partialCopies && prompts == int(!overlap) &&
-                r.errors.empty() == !overlap && !specialLookups && !specialReads &&
-                (mutationRequests != 0) == (upload && !overlap) &&
-                (!overlap || fixtureTree() == before) &&
-                readBytes(localMemo) == "new-version" && files.at(remoteMemo).data == "new-version" &&
+      check(!r.completed && !r.partialCopies && prompts == int(!overlap) &&
+                !r.errors.empty() && !specialLookups && !specialReads &&
+                !mutationRequests &&
+                fixtureTree() == before && readBytes(localMemo) == (upload || overlap ? "new-version" : "old") &&
                 !lstat(localPipe.c_str(), &pipe) && S_ISFIFO(pipe.st_mode),
             overlap ? "an unselected FIFO does not establish disjointness or permit overlap"
                     : "the selected file distinguishes independent folders without accessing a FIFO sibling");
@@ -1320,9 +1297,9 @@ int main() {
       localPublish = LocalPublish::Unexpected;
       const bool boundedEdit = std::find(prefixReads.begin(), prefixReads.end(),
           std::make_pair(remoteEdit, size_t(1024 * 1024))) != prefixReads.end();
-      check(r.completed == 1 && r.errors.empty() && boundedEdit &&
+      check(!r.completed && errorHas(r, "Cannot safely replace") && boundedEdit &&
                 (directory || prefixReads.size() == 1) &&
-                readBytes(localEdit) == edit && files.at(remoteEdit).data == edit,
+                readBytes(localEdit) == (upload ? edit : prior) && files.at(remoteEdit).data == (upload ? prior : edit),
             directory ? "a large changed file distinguishes separate selected folder trees"
                       : "the selected large-file prefix is read before an unreadable sibling");
       unreadableSource.clear();
@@ -1490,11 +1467,15 @@ int main() {
           "denied sibling metadata alone never permits a transfer");
     files.at(first).data = firstData;
     files.at(second).data = secondData;
+    if (upload)
+      files.erase(second);
+    else
+      std::filesystem::remove(folder + "/second");
     localPublish = LocalPublish::Limited;
     r = RunVirtual(batch, decisions);
     localPublish = LocalPublish::Unexpected;
     chmod((folder + "/first").c_str(), 0600);
-    check(r.completed == 1 && r.skipped == 1 && r.errors.empty() && prompts == 2 &&
+    check(r.completed == 1 && r.skipped == 1 && r.errors.empty() && prompts == 1 &&
               readBytes(folder + "/first") == (upload ? "new" : "old") &&
               files.at(remote + "/first").data == (upload ? "old" : "new") &&
               readBytes(folder + "/second") == "new" && files.at(remote + "/second").data == "new",
@@ -1515,17 +1496,18 @@ int main() {
     const auto targetTree = std::string("sftp://fixture/out/album");
     files[sourceTree] = files[targetTree] = {"", 1, 0, true};
     files[sourceTree + "/memo"] = {"selected"};
+    files[sourceTree + "/new"] = {"new bytes"};
     files[targetTree + "/memo"] = {"prior"};
     auto expected = fixtureTree();
     int prompts = 0;
     Hooks observe = hooks;
-    observe.conflict = [&](const auto &) { ++prompts; return Decision::Replace; };
+    observe.conflict = [&](const auto &) { ++prompts; return Decision::Skip; };
     r = RunVirtual({Action::Copy, {sourceTree}, "sftp://fixture/out"}, observe);
     if (trial == "independent") {
-      expected[targetTree + "/memo"] = {false, "selected"};
-      check(r.completed == 1 && !r.partialCopies && r.errors.empty() && prompts == 1 &&
+      expected[targetTree + "/new"] = {false, "new bytes"};
+      check(r.skipped == 1 && r.errors.empty() && prompts == 1 &&
                 mutationRequests > 0 && fixtureTree() == expected,
-            "independent authenticated peers support equal paths without changing source bytes");
+            "independent authenticated peers support equal paths without changing existing files");
     } else {
       check(!r.completed && !r.partialCopies && !r.errors.empty() && !prompts &&
                 !mutationRequests && fixtureTree() == expected,
@@ -1644,7 +1626,7 @@ int main() {
       files[upper] = {"first report"};
       files[lower] = {"second report"};
       files[output] = {"", 1, 0, true};
-      files[output + "/first"] = {"old"};
+
       Hooks replace = hooks;
       int questions = 0;
       replace.conflict = [&](const auto &) { ++questions; return Decision::ReplaceAll; };
@@ -1653,15 +1635,15 @@ int main() {
       r = RunVirtual(batch, replace);
       const bool separate = !fold;
       check(r.completed == (nestedNames ? int(separate) : 2 + int(separate)) &&
-                r.errors.size() == size_t(fold) && questions == 1 &&
+                r.errors.size() == size_t(fold) && questions == 0 &&
                 files.at(output + "/Report").data == "first report" &&
                 files.at(upper).data == "first report" && files.at(lower).data == "second report" &&
                 (separate ? files.at(output + "/report").data == "second report" :
                             !files.count(output + "/report")),
-            "Replace All protects earlier file deliveries including children, without blocking distinct names");
+            "earlier file deliveries, including children, are protected without blocking distinct names");
       if (fold) {
         r = RunVirtual({Action::Copy, {lower}, output}, replace);
-        check(!r.completed && r.errors.size() == 1 && questions == 1 &&
+        check(!r.completed && r.errors.size() == 1 && questions == 0 &&
                   files.at(output + "/Report").data == "first report",
               "retry of just the remaining file cannot replace a differently spelled delivered file");
       }

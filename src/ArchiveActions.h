@@ -23,6 +23,7 @@ struct ArchivePrompt {
   BString text;
   const char *button;
   BMessage accepted;
+  std::string outputLeaf;
 };
 
 class ArchiveActions {

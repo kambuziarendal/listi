@@ -495,20 +495,10 @@ struct Runner {
     if (ftpMode == FtpUploadMode::Overwrite && !singleFile)
       throw std::runtime_error("For a folder or multiple FTP files, choose Ask on conflict.");
   }
-  // Keep the digest of the version shown before an overwrite decision. A
-  // missing read permission should not prevent skipping or changing the name.
   bool ResolveFtpConflict(const std::string &src, std::string &dst, bool &exists,
-                          const FileEntry &source, const FileEntry &target, std::string &digest) {
+                          const FileEntry &source, const FileEntry &target) {
     if (!ftpMode || !exists || (source.directory && target.directory && !target.link))
       return true;
-    std::exception_ptr readFailure;
-    if (!source.directory && !target.directory && !target.link) {
-      try {
-        digest = RemoteDigest(dst, Control(dst, false));
-      } catch (const std::runtime_error &) {
-        readFailure = std::current_exception();
-      }
-    }
     if (ftpMode == FtpUploadMode::Ask) {
       std::string newLeaf;
       const auto decision = hooks.ftpConflict(dst, newLeaf);
@@ -529,10 +519,8 @@ struct Runner {
         return true;
       }
       if (decision != Decision::Replace)
-        throw std::runtime_error("Choose Overwrite, Skip, or a new name for this FTP file.");
+        throw std::runtime_error("Choose Skip or an unused name for this FTP file.");
     }
-    if (readFailure)
-      std::rethrow_exception(readFailure);
     return true;
   }
   bool replaceAll = false, skipAll = false;
@@ -841,8 +829,7 @@ struct Runner {
       if (planned == localUploadPlan.end() || planned->second != exists)
         throw std::runtime_error("SFTP upload plan changed. Refresh and try again: " + dst);
     }
-    std::string originalDigest;
-    if (!ResolveFtpConflict(src, dst, exists, source, target, originalDigest))
+    if (!ResolveFtpConflict(src, dst, exists, source, target))
       return;
     if (exists && target.link)
       throw std::runtime_error(
@@ -1047,18 +1034,6 @@ struct Runner {
           return Decision::Abort;
         }
       };
-      if (IsVirtual(src) && !ParseLocation(src).Archive()) {
-        local.checkReplacementSource = [&] {
-          FileEntry current;
-          // Provider identity and coarse timestamps do not bind file contents.
-          // Only an actual overwrite rereads the source and its private staged copy.
-          auto verify = Control(src, false);
-          if (!StatFile(src, current, verify) || !source.SameRevision(current) ||
-              RemoteDigest(temp.path, verify) != RemoteDigest(src, verify) ||
-              !StatFile(src, current, verify) || !source.SameRevision(current))
-            throw std::runtime_error("Source changed before replacement; destination was not replaced: " + src);
-        };
-      }
       Job publish{Action::Copy, {temp.path}, ParentLocation(dst)};
       // Conflict questions and the final rename happen inside the local publisher.
       if (control.archiveVersion)
@@ -1106,30 +1081,26 @@ struct Runner {
       throw std::runtime_error(
           "This direct transfer cannot update an archive. Copy entries to a "
           "regular folder to edit them.");
-    if (exists && !ftpMode) {
-      if (boundSftpParent)
-        VerifyRemoteDirectories(control);
-      // The answer authorizes the bytes present before the question, not a
-      // new version written while it is open. An unreadable file can still be skipped.
-      std::exception_ptr readFailure;
-      if (!skipAll && (replaceAll || hooks.conflict)) {
-        try {
-          originalDigest = RemoteDigest(dst, Control(dst, false));
-        } catch (const std::runtime_error &) {
-          readFailure = std::current_exception();
-        }
-      }
-      if (!Replace(dst))
+    if (exists) {
+      if (!ftpMode && !Replace(dst)) {
+        if (!hooks.privateStaging)
+          RecordOutcome({src, dst, "skipped", ""});
         return;
-      if (readFailure)
-        std::rethrow_exception(readFailure);
+      }
+      // None of our network adapters can replace the confirmed revision in
+      // one server operation. Moving it aside first can strand the original.
+      const std::string reason = "Cannot safely replace an existing network file. "
+                                 "Choose an unused destination name: " + dst;
+      if (!hooks.privateStaging)
+        RecordOutcome({src, dst, "unprocessed", reason});
+      throw std::runtime_error(reason);
     }
     TempFile temp(LocationLeaf(dst), src, dst);
     Sha256 expected;
     const auto stagedBytes = Stage(src, source, temp, Control(src, false), &expected);
     EntryOutcome entry{src, dst, "upload not published", "", UploadVerification{}};
     try {
-      PublishUpload(src, dst, target, exists, originalDigest, temp, expected, stagedBytes,
+      PublishUpload(src, dst, temp, expected, stagedBytes,
                     control, entry);
     } catch (...) {
       RecordOutcome(std::move(entry));
@@ -1138,21 +1109,18 @@ struct Runner {
     RecordOutcome(std::move(entry));
   }
   void PublishUpload(const std::string &src, const std::string &dst,
-                     const FileEntry &target, bool exists, const std::string &originalDigest,
                      const TempFile &temp,
                      Sha256 &expected, uint64_t stagedBytes,
                      const TransferControl &control, EntryOutcome &entry) {
     auto &receipt = *entry.upload;
     RecoveryRecord recovery("upload", ParentLocation(dst), ".listi-", src, dst);
     const auto &staged = recovery.Stage();
-    const auto &backup = recovery.Backup();
     const auto expectedDigest = expected.Finish();
     FileEntry stagedRevision;
-    bool stagedExists = false, backupExists = false, committed = false,
-         commitAttempted = false;
+    bool stagedExists = false, committed = false, commitAttempted = false;
     try {
       FileEntry check;
-      if (StatFile(staged, check, control) || StatFile(backup, check, control))
+      if (StatFile(staged, check, control))
         throw std::runtime_error("Temporary transfer name collision");
       recovery.Advance(RecoveryPhase::Writing);
       VerifyRemoteDirectories(control);
@@ -1182,19 +1150,9 @@ struct Runner {
             "Staged upload changed during verification; destination was not replaced.");
       receipt.contentVerified = true;
       recovery.Advance(RecoveryPhase::Ready);
-      bool now = StatFile(dst, check, control);
-      if (now != exists || (now && (!target.SameRevision(check) ||
-                                    RemoteDigest(dst, control) != originalDigest)))
-        throw std::runtime_error(
-            "Destination changed during transfer; it was left untouched");
+      if (StatFile(dst, check, control))
+        throw std::runtime_error("Destination appeared during transfer; it was left untouched: " + dst);
       recovery.Advance(RecoveryPhase::Publishing);
-      if (exists) {
-        // The server may rename successfully and lose the acknowledgement.
-        // Track the recovery name before sending the mutation, not afterward.
-        VerifyRemoteDirectories(control);
-        backupExists = true;
-        RenameFile(dst, backup, control);
-      }
       control.Check();
       // Reserve before the server mutation: a lost acknowledgement still
       // leaves a possible delivery that a later root must not overwrite.
@@ -1222,13 +1180,6 @@ struct Runner {
           entry.detail += " Delivered by path. " + DirectoryLimitation(path);
           break;
         }
-      if (backupExists) {
-        if (RemoteDigest(backup, control) != originalDigest)
-          throw std::runtime_error("Original backup changed; retained for manual inspection.");
-        VerifyRemoteDirectories(control);
-        RemoveFile(backup, false, control);
-        backupExists = false;
-      }
       VerifyRemoteDirectories(control);
       recovery.Retire();
       if (hooks.fileDone)
@@ -1258,24 +1209,6 @@ struct Runner {
                uint64_t(file.size) <= budget.remaining &&
                RemoteDigest(path, cleanup) == digest;
       };
-      // Prefer restoring the original if either check would consume the budget.
-      // FTP RNTO cannot restore without clobbering a concurrent writer.
-      // Leave the backup and its journal for explicit recovery instead.
-      if (reconcile && backupExists && !ftp)
-        try {
-          FileEntry current, saved;
-          if (!StatFile(backup, saved, cleanup)) {
-            backupExists = false;
-          } else if (target.SameRevision(saved) && matches(backup, saved, originalDigest) &&
-                     !StatFile(dst, current, cleanup)) {
-            VerifyRemoteDirectories(cleanup);
-            RenameFile(backup, dst, cleanup);
-            backupExists = false;
-          }
-        } catch (const Cancelled &) {
-          result.cancelled = true;
-        } catch (...) {
-        }
       if (reconcile && stagedExists)
         try {
           FileEntry remote;
@@ -1299,17 +1232,11 @@ struct Runner {
         entry.status = "outcome unknown";
       if (stagedExists)
         receipt.recoveryPaths.push_back(staged);
-      if (backupExists)
-        receipt.recoveryPaths.push_back(backup);
-      if (backupExists || stagedExists || (commitAttempted && !committed)) {
+      if (stagedExists || (commitAttempted && !committed)) {
         std::string message = committed ? "New file committed; cleanup failed. "
                                         : "Transfer interrupted. ";
         if (commitAttempted && !committed)
           message += "Publication was not acknowledged. Check " + dst + ". ";
-        if (backupExists)
-          message +=
-              "Original file recovery path (verify before use): " + backup +
-              ". ";
         if (stagedExists)
           message += "Temporary transfer may remain at " + staged + ". ";
         try {

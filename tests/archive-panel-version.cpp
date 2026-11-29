@@ -503,10 +503,14 @@ int main() {
         return !actions.Inspecting();
       }) && prepared, "removal inspection accepts the refreshed selection");
       const auto prompt = ArchiveActions::ConfirmRemoval(target, command.sources.size());
-      const auto removed = Run(DecodeJob(prompt.accepted), {});
+      auto edit = DecodeJob(prompt.accepted);
+      edit.archiveOutputLeaf = "removed-" + archive.filename().string();
+      const auto removed = Run(edit, {});
       auto expected = newFiles;
       expected.erase(nested ? "sub/note.txt" : "note.txt");
-      Check(removed.errors.empty() && Files(url) == expected &&
+      Check(removed.completed == 1 && removed.errors.empty() &&
+                Files(OpenArchive((archive.parent_path() / edit.archiveOutputLeaf).string())) == expected &&
+                Files(url) == newFiles && Bytes(archive) == newBytes &&
                 Files(OpenArchive(held.string())) == oldFiles && Bytes(held) == oldBytes,
             "refreshed Remove affects only the new selected member");
     }

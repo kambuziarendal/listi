@@ -1075,10 +1075,7 @@ int main(int argc, char **argv) {
     waitFor([&] { return !pane->IsScanning(); });
     Listi::PutFileClipboard({file}, true);
     send(kClipboardPaste);
-    auto *move = promptButton("Move entries");
-    assert(move);
-    Listi::InterruptedVolumes().Block(marker);
-    assert(move->Invoke() == B_OK);
+    assert(!promptButton("Move entries") && !promptButton("Save archive as"));
     waitFor([&] {
       assert(be_clipboard->Lock());
       const bool released = !be_clipboard->Data()->HasString("listi:paste-lease");

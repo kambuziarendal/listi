@@ -639,10 +639,10 @@ int main(){
    auto *overwrite = dynamic_cast<BButton *>(window->FindView("Replace"));
    check(question.GetBool("ftpMode", false) && ask && !ask->IsHidden() &&
              std::string(ask->Label()) == "Ask on conflict" && overwrite &&
-             overwrite->IsHidden() == batch && repeat->IsHidden() &&
+             overwrite->IsHidden() && repeat->IsHidden() &&
              !window->queue->Answer(Decision::ReplaceAll, request) &&
-             (!batch || !window->queue->Answer(Decision::Replace, request)),
-         "FTP queue requires an explicit mode and never offers unattended bulk overwrite");
+             !window->queue->Answer(Decision::Replace, request),
+         "FTP queue requires an explicit mode and never offers overwrite");
    window->Unlock();
    check(window->queue->Answer(Decision::Abort, request) &&
              wait([&] { return finished(id, 0, false, true, false); }),
@@ -689,9 +689,9 @@ int main(){
  window->Lock();
  auto *nameField = dynamic_cast<BTextControl *>(window->FindView("ftp-name"));
  auto *ask = visibleButton("Skip", "Ask on conflict");
- check(nameField && nameField->IsHidden() && ask && visibleButton("Replace", "Overwrite") &&
+ check(nameField && nameField->IsHidden() && ask && window->FindView("Replace")->IsHidden() &&
            repeat->IsHidden() && keep->IsHidden() && ask->Invoke() == B_OK,
-       "single-file FTP lets the user choose Overwrite or Ask on conflict");
+       "single-file FTP requires interactive conflict checks");
  window->Unlock();
  if (!waitForQuestion(ftpId, "ftpConflict"))
    return 2;
@@ -701,9 +701,9 @@ int main(){
                        std::string(nameField->Text()) == Leaf(renameTarget);
  if (editable)
    nameField->SetText("also-occupied");
- check(editable && useName && visibleButton("Replace", "Overwrite") &&
+ check(editable && useName && window->FindView("Replace")->IsHidden() &&
            visibleButton("Skip", "Skip") && useName->Invoke() == B_OK,
-       "FTP conflict exposes a real editable name alongside Overwrite and Skip");
+       "FTP conflict exposes a real editable name alongside Skip, without Overwrite");
  window->Unlock();
  check(wait([&] {
          for (const auto &event : window->completed) {

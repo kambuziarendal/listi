@@ -98,6 +98,8 @@ BMessage EncodeJob(const Job &job, uint32 what) {
     RequireJobField(item.AddString("to", rename.second.c_str()));
     RequireJobField(m.AddMessage("archiveRename", &item));
   }
+  if (!job.archiveOutputLeaf.empty())
+    RequireJobField(m.AddString("archiveOutputLeaf", job.archiveOutputLeaf.c_str()));
   RequireJobField(m.AddString("entryName", job.entryName.c_str()));
   RequireJobField(m.AddString("destination", job.destination.c_str()));
   if (job.displayedRemoteDestination)
@@ -163,6 +165,7 @@ Job DecodeJob(const BMessage &m) {
   job.archivePasswordToken = m.GetInt64("archivePasswordToken", 0);
   job.archiveEncryptNames = m.GetBool("archiveEncryptNames", false);
   job.archivePath = m.GetString("archivePath", "");
+  job.archiveOutputLeaf = m.GetString("archiveOutputLeaf", "");
   job.entryName = m.GetString("entryName", "");
   job.destination = m.GetString("destination", "");
   if (FieldCount(m, "remoteDestinationId", B_STRING_TYPE)) {

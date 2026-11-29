@@ -420,23 +420,26 @@ public:
         ftpName->SetText(Listi::LocationLeaf(m->GetString("path", "")).c_str());
       Listi::SetViewVisible(ftpName, ftpConflict);
       repeat->SetValue(B_CONTROL_OFF);
-      Listi::SetViewVisible(repeat, !singleRename && !fat && !separate && !ftp);
-      Listi::SetViewVisible(replaceChoice, !separate && !m->GetBool("ftpBatch", false));
-      Listi::SetViewVisible(keepChoice, !fat && !ftpMode && m->HasString("detail"));
+      repeat->SetLabel(separate ? "Repeat Skip for remaining conflicts"
+                                : "Repeat Replace or Skip for remaining conflicts");
+      Listi::SetViewVisible(repeat, !singleRename && !fat && !ftp);
+      Listi::SetViewVisible(replaceChoice, !separate && !ftp);
+      Listi::SetViewVisible(keepChoice, !fat && !ftpMode && !m->GetBool("skipOnly", false) && m->HasString("detail"));
       Listi::SetViewVisible(skipChoice, !fat);
       keepChoice->SetLabel(ftpConflict ? "Use new name" : "Keep both");
       skipChoice->SetLabel(ftpMode ? "Ask on conflict" : "Skip");
-      replaceChoice->SetLabel(ftp ? "Overwrite" : fat ? "Copy without attributes" : "Replace");
+      replaceChoice->SetLabel(fat ? "Copy without attributes" : "Replace");
       abortChoice->SetLabel(fat ? "Cancel copy" : "Abort");
       for (auto *button : {replaceChoice, skipChoice, keepChoice, abortChoice}) {
         BMessage *answer = new BMessage(*button->Message());
         answer->SetInt64("request", conflictRequest);
         button->SetMessage(answer);
       }
-      summary->SetText(ftpMode ? "Choose FTP upload mode:"
+      summary->SetText(ftpMode ? "Upload using FTP conflict checks?"
                            : ftpConflict ? "FTP name in use:"
                            : fat ? "FAT cannot store Haiku file attributes."
-                           : separate ? "These sources need separate names."
+                           : m->GetBool("skipOnly", false) ? "Destination exists. Skip it or abort the job."
+                           : separate ? "Destination exists. Choose a separate name or skip."
                            : "Destination exists. Choose how to continue:");
       file->SetText(m->GetString("path", ""));
       ShowChoices(true);
@@ -938,11 +941,12 @@ bool OperationQueue::Answer(Listi::Decision d, int64 request, const char *newLea
         int(d) > int(allowKeepBoth ? Listi::Decision::KeepBoth : Listi::Decision::Abort))
       return false;
     if (separateOnly && d != Listi::Decision::KeepBoth && d != Listi::Decision::Skip &&
+        d != Listi::Decision::SkipAll &&
         d != Listi::Decision::Abort)
       return false;
     if (ftpQuestion != FtpQuestion::None &&
         (d == Listi::Decision::ReplaceAll || d == Listi::Decision::SkipAll ||
-         (ftpQuestion == FtpQuestion::BatchMode && d == Listi::Decision::Replace)))
+         d == Listi::Decision::Replace))
       return false;
     if (ftpQuestion == FtpQuestion::Conflict && d == Listi::Decision::KeepBoth)
       ftpAnswerLeaf = newLeaf;
@@ -957,7 +961,7 @@ bool OperationQueue::Proceed() {
   return !cancel && !stopping;
 }
 Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyConflict *copy, const std::string *fatDestination,
-                                    FtpQuestion ftp, std::string *newLeaf) {
+                                    FtpQuestion ftp, std::string *newLeaf, bool skipOnly) {
   int64 request, operation;
   {
     std::lock_guard<std::mutex> l(mutex);
@@ -969,7 +973,7 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
     ftpQuestion = ftp;
     ftpAnswerLeaf.clear();
     allowKeepBoth = copy != nullptr || ftp == FtpQuestion::Conflict;
-    separateOnly = copy && copy->separateOnly;
+    separateOnly = skipOnly || (copy && copy->separateOnly);
     askingFat = fatDestination != nullptr;
     awaitingAnswer = true;
   }
@@ -980,22 +984,21 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
   if (ftp != FtpQuestion::None) {
     m.AddBool("ftpMode", ftp != FtpQuestion::Conflict);
     m.AddBool("ftpConflict", ftp == FtpQuestion::Conflict);
-    m.AddBool("ftpBatch", ftp == FtpQuestion::BatchMode);
     m.AddString("detail", "FTP cannot guarantee no overwrite: another writer can take a name after the last check.");
-    if (ftp == FtpQuestion::BatchMode)
-      m.AddString("detail", "Folder and batch uploads must show each file conflict.");
+    m.AddString("detail", "If a file exists, skip it or enter an unused name.");
   }
   if (fatDestination) {
     m.AddBool("fat", true);
     m.AddString("detail", ("Destination: " + *fatDestination).c_str());
     m.AddString("detail", "Copy file contents without Haiku attributes for this job on this FAT volume? Originals stay unchanged.");
   }
-  if (copy && copy->separateOnly) {
+  if (skipOnly || (copy && copy->separateOnly))
     m.AddBool("separateOnly", true);
-    m.AddString("detail", ("Incoming: " + copy->source).c_str());
-    m.AddString("detail", ("Conflicting destination: " + path).c_str());
-    m.AddString("detail", ("Keep both as: " + copy->proposed).c_str());
-  } else if (copy) {
+  if (skipOnly) {
+    m.AddBool("skipOnly", true);
+    m.AddString("detail", "This transfer cannot safely replace the existing file.");
+  }
+  if (copy) {
     m.AddString("detail", ("Incoming: " + DescribeFile(copy->source, copy->sourceSize,
                                                        copy->sourceModified)).c_str());
     m.AddString("detail", ("Existing: " + DescribeFile(path, copy->destinationSize,
@@ -1077,16 +1080,17 @@ void OperationQueue::Loop() {
     hooks.confirmFatCopy = [this](const auto &path, const auto &destination) {
       return Ask(path, nullptr, &destination) == Listi::Decision::Replace;
     };
-    hooks.ftpUploadMode = [this](const auto &path, bool single) {
-      const auto decision = Ask(path, nullptr, nullptr, single ? FtpQuestion::SingleMode : FtpQuestion::BatchMode);
-      if (decision == Listi::Decision::Replace)
-        return Listi::FtpUploadMode::Overwrite;
+    hooks.ftpUploadMode = [this](const auto &path, bool) {
+      const auto decision = Ask(path, nullptr, nullptr, FtpQuestion::Mode);
       return decision == Listi::Decision::Skip ? Listi::FtpUploadMode::Ask : Listi::FtpUploadMode::Cancel;
     };
     hooks.ftpConflict = [this](const auto &path, auto &leaf) {
       return Ask(path, nullptr, nullptr, FtpQuestion::Conflict, &leaf);
     };
-    hooks.conflict = [this](auto &p) { return Ask(p); };
+    hooks.conflict = [this, &job](auto &path) {
+      const bool transfer = job.action == Listi::Action::Copy || job.action == Listi::Action::Move;
+      return Ask(path, nullptr, nullptr, FtpQuestion::None, nullptr, transfer);
+    };
     hooks.fileSize = [&](const std::string &path, uint64_t size) {
       activePath = path;
       fileSize = size;

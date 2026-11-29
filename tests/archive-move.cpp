@@ -61,65 +61,30 @@ int main(){
    auto source = archive(format.id, {input+"keep", input+"item", secondInput});
    auto target = archive("zip", {input+"keep"});
    auto item = ChildLocation(source, "item"), second = ChildLocation(source, name);
-   auto targetItem = ChildLocation(target, "item"), targetSecond = ChildLocation(target, name);
-   auto job = move({item, second}, target);
-   auto result = workerRun(DecodeJob(EncodeJob(job,0)));
-   if(!result.errors.empty())std::cerr<<result.errors.front()<<std::endl;
-   check(result.completed==2 && result.errors.empty() && !result.cancelled,format.id+" cross-container move completes selected roots");
-   check(!exists(item) && !exists(second) && content(ChildLocation(source,"keep"))=="retained",format.id+" source removes only selected entries");
-   check(content(targetItem)=="payload" && content(flat ? targetSecond : ChildLocation(targetSecond,"nested"))==nestedPayload,format.id+" destination has both payloads");
-   if (hasEmpty) check(exists(ChildLocation(targetSecond,"empty")),format.id+" empty directory preserved");
-   check(result.completedRoots.size()==2&&result.completedRoots[0].first==item,format.id+" completion names original virtual roots");
-   check(PrepareArchiveEditTarget(ParseLocation(source).archive).archiveFormat==format.id,format.id+" source retains container format");
-   auto back = Run(move({targetItem, targetSecond},source),{});
-   check(back.completed==2 && back.errors.empty() && content(item)=="payload" &&
-         content(flat ? second : ChildLocation(second,"nested"))==nestedPayload &&
-         !exists(targetItem) && !exists(targetSecond),format.id+" reverse move into writer");
+   auto beforeSource = fingerprint(source), beforeTarget = fingerprint(target);
+   auto result = workerRun(DecodeJob(EncodeJob(move({item, second}, target), 0)));
+   check(!result.completed && !result.errors.empty() && result.completedRoots.empty() &&
+         fingerprint(source) == beforeSource && fingerprint(target) == beforeTarget,
+         format.id+" cross-archive Move refuses without changing either archive");
+   auto copy = PrepareArchiveCopy(Job{Action::Copy,{item, second},target});
+   copy.archiveOutputLeaf = format.id + "-edited.zip";
+   result = workerRun(copy);
+   const auto saved = OpenArchive(Join(root,copy.archiveOutputLeaf));
+   auto copied = ChildLocation(saved, name);
+   check(result.completed==1 && result.errors.empty() && content(ChildLocation(saved,"item"))=="payload" &&
+         content(flat ? copied : ChildLocation(copied,"nested"))==nestedPayload &&
+         fingerprint(source)==beforeSource && fingerprint(target)==beforeTarget, format.id+" Copy writes only the new archive");
+   if(hasEmpty) check(exists(ChildLocation(copied,"empty")),format.id+" empty directory preserved in new archive");
   }
-  for(const auto &format:WritableArchiveFormats())if(format.encryption){
-   SetArchivePasswordPrompt([](const std::string&,bool,const TransferControl&){return std::make_shared<ArchiveSecret>("Listi-move-test");});
-   auto es=archive(format.id,{input+"keep",input+"item"},true),ed=archive(format.id,{input+"keep"},true);
-   auto ei=ChildLocation(es,"item");auto ej=move({ei},ed);auto beforeSource=fingerprint(es),beforeTarget=fingerprint(ed);
-   ForgetArchivePasswords();SetArchivePasswordPrompt([](const std::string&,bool,const TransferControl&){return ArchiveSecretPtr{};});
-   auto cancelled=Run(ej,{});check(cancelled.cancelled&&!cancelled.completed&&fingerprint(es)==beforeSource&&fingerprint(ed)==beforeTarget,format.id+" cancelled password prompt preserves both encrypted archives");
-   SetArchivePasswordPrompt([](const std::string&,bool,const TransferControl&){return std::make_shared<ArchiveSecret>("Listi-move-test");});
-   auto result=workerRun(move({ei},ed));check(result.completed==1&&result.errors.empty()&&!exists(ei),format.id+" move between encrypted archives");
-   ForgetArchivePasswords();int prompts=0;
-   SetArchivePasswordPrompt([&](const std::string&,bool,const TransferControl&){++prompts;return std::make_shared<ArchiveSecret>("Listi-move-test");});
-   check(content(ChildLocation(es,"keep"))=="retained"&&content(ChildLocation(ed,"item"))=="payload"&&prompts==2,format.id+" source and destination retain encryption after move");
-   ForgetArchivePasswords();SetArchivePasswordPrompt({});
-  }
-  auto emptySource=archive("zip",{input+"item"}),emptyTarget=archive("tgz",{input+"keep"});
-  auto emptied=Run(move({ChildLocation(emptySource,"item")},emptyTarget),{});
-  check(emptied.completed==1&&ListFiles(emptySource).empty(),"moving last member leaves a readable empty source archive");
-  auto s=archive("zip",{input+"keep",input+"item",input+"folder"});auto d=archive("tgz",{input+"keep"});auto item=ChildLocation(s,"item");
-  auto j=move({item},d);auto sb=fingerprint(s),db=fingerprint(d);Hooks cancel;cancel.proceed=[] {return false;};
-  auto r=Run(j,cancel);check(r.cancelled&&!r.completed&&fingerprint(s)==sb&&fingerprint(d)==db,"cancel before copying preserves both archives");
-  auto stale=j;auto change=PrepareArchiveCopy(Job{Action::Copy,{input+"folder"},d});Run(change,{});
-  r=Run(stale,{});check(!r.errors.empty()&&!r.completed&&exists(item),"queued destination replacement rejects stale move");
-  j=move({item},d);db=fingerprint(d);Hooks afterCopy;
-  afterCopy.proceed=[&]{return fingerprint(d)==db;};
-  r=Run(j,afterCopy);check(r.cancelled&&!r.completed&&exists(item)&&content(ChildLocation(d,"item"))=="payload","cancel after destination commit retains both copies and reports no move");
-  j=move({item},d);sb=fingerprint(s);db=fingerprint(d);Hooks skip;skip.conflict=[](const std::string&){return Decision::Skip;};
-  r=Run(j,skip);check(!r.errors.empty()&&!r.completed&&fingerprint(s)==sb&&fingerprint(d)==db,"skip conflict does not remove source or commit partial destination");
-  Hooks abort;abort.conflict=[](const std::string&){return Decision::Abort;};r=Run(move({item},d),abort);
-  check(r.cancelled&&!r.completed&&fingerprint(s)==sb&&fingerprint(d)==db,"abort conflict preserves both archives");
-  Hooks replace;replace.conflict=[](const std::string&){return Decision::Replace;};r=Run(move({item},d),replace);
-  check(r.completed==1&&r.errors.empty()&&!exists(item)&&content(ChildLocation(d,"item"))=="payload","explicit replace completes verified move");
-  // Source changes after copy: never remove entries from the newer source.
-  s=archive("zip",{input+"keep",input+"item"});d=archive("tgz",{input+"keep"});item=ChildLocation(s,"item");j=move({item},d);db=fingerprint(d);bool injected=false;
-  Hooks sourceChange;sourceChange.proceed=[&]{if(!injected&&fingerprint(d)!=db){injected=true;Run(PrepareArchiveCopy(Job{Action::Copy,{input+"folder"},s}),{});}return true;};
-  r=Run(j,sourceChange);check(injected&&!r.errors.empty()&&!r.completed&&exists(item)&&exists(ChildLocation(s,"folder"))&&content(ChildLocation(d,"item"))=="payload","source changed after copy is retained with destination copy");
-  // Destination replacement after commit invalidates cleanup guards.
-  s=archive("zip",{input+"keep",input+"item"});d=archive("tgz",{input+"keep"});item=ChildLocation(s,"item");j=move({item},d);db=fingerprint(d);injected=false;
-  Hooks targetChange;targetChange.proceed=[&]{if(!injected&&fingerprint(d)!=db){injected=true;Run(PrepareArchiveCopy(Job{Action::Copy,{input+"folder"},d}),{});}return true;};
-  r=Run(j,targetChange);check(injected&&!r.errors.empty()&&!r.completed&&exists(item)&&exists(ChildLocation(d,"folder")),"destination changed after copy blocks source cleanup");
-  // Cancellation during source rewrite also leaves original source intact.
-  s=archive("zip",{input+"keep",input+"item"});d=archive("tgz",{input+"keep"});item=ChildLocation(s,"item");bool stop=false;Hooks cleanupCancel;
-  cleanupCancel.progress=[&](const std::string&p,uint64_t){if(p==ParseLocation(s).archive)stop=true;};cleanupCancel.proceed=[&]{return !stop;};
-  r=Run(move({item},d),cleanupCancel);check(stop&&r.cancelled&&!r.completed&&exists(item)&&content(ChildLocation(d,"item"))=="payload","cancel during source rebuild retains both copies");
+  auto s=archive("zip",{input+"keep",input+"item",input+"folder"});
+  auto d=archive("tgz",{input+"keep"});
+  auto item=ChildLocation(s,"item");
+  auto sb=fingerprint(s),db=fingerprint(d);
+  Hooks cancel;cancel.proceed=[] {return false;};
+  auto r=Run(move({item},d),cancel);
+  check(r.cancelled&&!r.completed&&fingerprint(s)==sb&&fingerprint(d)==db,"cancel before copying preserves both archives");
   // Preflight rejects destructive ambiguities and unsupported endpoints.
-  auto folder=ChildLocation(s,"folder");Run(PrepareArchiveCopy(Job{Action::Copy,{input+"folder"},s}),{});
+  auto folder=ChildLocation(s,"folder");
   check(rejects([&]{move({folder,ChildLocation(folder,"nested")},d);}),"overlapping selection rejected");
   check(rejects([&]{move({s},d);}),"archive root cannot be moved");
   check(move({item},root).action==Action::MoveArchive,"archive cut to local folder prepares verified move");
@@ -146,19 +111,43 @@ int main(){
   FinishFilePaste(paste,{},&clipboard);paste=PrepareFilePaste(cdst,&clipboard);
   check(!paste.lease.empty(),"cancel confirmation releases clipboard lease for retry");
   r=Run(paste.jobs[0],{});std::vector<std::string> moved;for(auto &entry:r.completedRoots)moved.push_back(entry.first);FinishFilePaste(paste,moved,&clipboard);
-  check(r.completed==1&&rejects([&]{PrepareFilePaste(cdst,&clipboard);}),"successful move consumes archive Cut selection");
+  check(!r.completed && !r.errors.empty() && exists(ci), "refused archive Move keeps the source");
+  auto retry=PrepareFilePaste(cdst,&clipboard);
+  check(!retry.lease.empty(),"refused move releases Cut selection for retry");
+  FinishFilePaste(retry,{},&clipboard);
   auto cf=ChildLocation(csrc,"folder");PutFileClipboard({cf},true,&clipboard);paste=PrepareFilePaste(cdst,&clipboard);
   PutFileClipboard({input+"keep"},false,&clipboard);FinishFilePaste(paste,{cf},&clipboard);
   auto newer=PrepareFilePaste(root,&clipboard);check(newer.jobs.size()==1&&!newer.archiveCut&&newer.lease.empty()&&content(newer.jobs[0].sources[0])=="retained","late completion preserves newer clipboard selection");
   PutFileClipboard({cf},true,&clipboard);
   check(rejects([&]{PrepareFilePaste(ChildLocation(ChildLocation(csrc,"folder"),"empty"),&clipboard);}),"clipboard same-archive descendant refused before lease");
   auto ck=ChildLocation(csrc,"keep");PutFileClipboard({ck},true,&clipboard);
-  paste=PrepareFilePaste(cf,&clipboard);r=Run(paste.jobs[0],{});moved.clear();for(auto &entry:r.completedRoots)moved.push_back(entry.first);FinishFilePaste(paste,moved,&clipboard);
-  check(r.completed==1&&!exists(ck)&&content(ChildLocation(cf,"keep"))=="retained"&&rejects([&]{PrepareFilePaste(cdst,&clipboard);}),"same-archive clipboard Cut moves and consumes selection");
-  PutFileClipboard({cf},true,&clipboard);Run(PrepareArchiveCopy(Job{Action::Copy,{input+"item"},csrc}),{});
+  paste=PrepareFilePaste(cf,&clipboard);
+  check(paste.archiveCut && !paste.lease.empty() && paste.jobs[0].action==Action::EditArchive,
+        "same-archive Cut prepares Save As rather than a destructive Move");
+  FinishFilePaste(paste,{},&clipboard);
+  paste=PrepareFilePaste(cf,&clipboard);
+  auto reorganize=paste.jobs[0];
+  reorganize.archiveOutputLeaf="reorganized.zip";
+  r=Run(reorganize,{});
+  FinishFilePaste(paste,{},&clipboard);
+  const auto reorganized=OpenArchive(Join(root,reorganize.archiveOutputLeaf));
+  check(r.completed==1 && r.errors.empty() && exists(ck) && !exists(ChildLocation(cf,"keep")) &&
+        !exists(ChildLocation(reorganized,"keep")) &&
+        content(ChildLocation(ChildLocation(reorganized,"folder"),"keep"))=="retained",
+        "same-archive Cut changes member placement only in the saved copy");
+  retry=PrepareFilePaste(cf,&clipboard);
+  check(retry.archiveCut && !retry.lease.empty(),"saving a copy did not consume the original Cut selection");
+  FinishFilePaste(retry,{},&clipboard);
+  PutFileClipboard({cf},true,&clipboard);
+  const auto srcPath=ParseLocation(csrc).archive;
+  const auto alternative=archive("zip",{input+"keep",input+"folder"});
+  check(!rename(ParseLocation(alternative).archive.c_str(),srcPath.c_str()),"externally substitute cut archive");
   check(rejects([&]{PrepareFilePaste(cdst,&clipboard);}),"archive changed since Cut is rejected");
-  PutFileClipboard({cf},false,&clipboard);paste=PrepareFilePaste(cdst,&clipboard);r=Run(paste.jobs[0],{});
-  check(r.completed==1&&exists(cf)&&exists(ChildLocation(cdst,"folder")),"ordinary archive Copy still retains source and requires no cut lease");
+  PutFileClipboard({cf},false,&clipboard);paste=PrepareFilePaste(cdst,&clipboard);
+  auto copy=paste.jobs[0];copy.archiveOutputLeaf="clipboard-edited.tgz";
+  r=Run(copy,{});
+  check(r.completed==1&&exists(cf)&&exists(ChildLocation(OpenArchive(Join(root,copy.archiveOutputLeaf)),"folder"))&&
+        !exists(ChildLocation(cdst,"folder")), "ordinary archive Copy retains both input archives");
  }catch(const std::exception &e){check(false,std::string("unexpected exception: ")+e.what());}
 
  clean(root);std::cout<<checks<<" checks, "<<failures<<" failures\n";return failures?1:0;

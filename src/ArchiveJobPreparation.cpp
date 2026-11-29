@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ArchiveJobs.h"
+#include "LeafName.h"
 #include "ArchiveJobChecks.h"
 #include "ArchiveVolumes.h"
 #include "ArchiveWriting.h"
@@ -14,6 +15,17 @@
 
 namespace Listi {
 using namespace ArchiveJobChecks;
+
+std::string SuggestedArchiveCopyName(const std::string &archive) {
+  const auto leaf = LocationLeaf(archive);
+  // Keep compound extensions such as .tar.gz intact.
+  const auto dot = leaf.find('.', 1);
+  const std::string marker = " (edited)";
+  const auto extension = dot == std::string::npos ? std::string() : leaf.substr(dot);
+  if (extension.size() + marker.size() >= B_FILE_NAME_LENGTH)
+    return SuffixedLeafName(leaf, marker);
+  return SuffixedLeafName(leaf.substr(0, dot), marker + extension);
+}
 
 Job PrepareArchiveJob(bool extract, const std::vector<std::string> &sources) {
   Require(!sources.empty(), "Select files or folders first.");
@@ -332,8 +344,7 @@ Job PrepareArchiveMove(const Job &transfer) {
                   other.compare(0, member.size() + 1, member + "/") != 0,
               "Select either a folder or its contents, not both.");
   if (source.archive == target.archive)
-    PrepareArchiveMutation(
-        Job{Action::Move, transfer.sources, transfer.destination});
+    return PrepareArchiveMemberChange(transfer, std::move(to));
   Job move = transfer;
   move.action = Action::MoveArchive;
   move.expectedSources = from.expectedSources;

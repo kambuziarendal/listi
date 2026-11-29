@@ -172,22 +172,14 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   that folder’s path. The shell stays open after the command finishes.
   Showing the field does not start a shell or run anything.
 - **Operations:** file jobs appear at the bottom of the browser by default. To make progress, errors and conflict prompts easier to see, choose the separate window in Settings. You can stack, tile or minimize it. When a job needs your decision, the window comes forward. The same job controls are available in either location: pause/resume,
-  cancel and choose Replace/Skip/Abort when conflicts occur. Replace and Skip
-  apply to just one collision unless you explicitly tick the repeat option. For a local copy
-  between regular files, **Keep both** preserves the original and gives the
-  incoming file the proposed numbered name. If another program claims that name
-  first, the copy fails without replacing it. The same protection applies to a regular
-  file copied to an initially unused name. Allow room on the destination for
-  both the staging file and the final copy. During publication the new name
-  can be visible before the copy finishes. If interrupted, consult the job
-  report and recovery inventory before using a partial copy.
-- When replacing a local file or editing an archive, Listi first moves the
-  previous entry into a private recovery folder. It then claims the destination
-  name exclusively. If another program takes that name, Listi leaves its file
-  alone. After an interruption, check the recovery path before using the
-  destination: it may be absent or incomplete. For a symbolic link, choose an
-  unused name instead of replacing an existing entry.
-- **Replace all** applies to pre-existing targets, not to a result already delivered by another source in the same job. For a local copy or move, choose **Keep both** when offered, or skip the entry. An existing folder with a different on-disk spelling is not merged automatically on retry; use a separate name if both folders should survive.
+  cancel, skip a conflict or choose **Keep both** when offered. For a local copy
+  or move onto an existing regular file, Keep both gives the incoming file a
+  separate numbered name. Listi does not move the existing file aside to replace
+  it. For a new file, allow space for both the staging file and the final copy.
+  During publication the **new** name may be visible before all bytes arrive.
+  If interrupted, consult the job report before using the new file.
+- Existing folders can merge. A folder with a different on-disk spelling is
+  not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.
 - A regular copy to FAT can ask **Copy without attributes**: the file bytes can
   be copied, but the FAT volume cannot store the Haiku attributes on the source.
@@ -249,7 +241,7 @@ choices.
   encryption for 7z.
 - **Forget archive passwords:** explicitly clear the in-memory password cache
   and pending creation tokens; this does not delete decrypted working copies.
-- **Resume archive edits**, **Save now**, **Open working folder** and **Start
+- **Resume archive edits**, **Save archive as**, **Open working folder** and **Start
   from current archive:** manage retained external-editor sessions. Decrypted
   working copies may remain on disk; read the recovery notes below.
 
@@ -364,13 +356,10 @@ destination folder keeps its own permissions.
 FTP and FTPS servers choose which entries to list, even with MLSD. Folder
 downloads and comparisons can verify individual visible files, not that the
 server showed every file. A missing name does not by itself mean the name is
-free. For an interactive upload, choose **Ask on conflict** to check each name. For one file you may
-instead explicitly authorize **Overwrite**. When Ask finds a conflict, replace the
-file, skip it or enter another name. The file is uploaded under a temporary
-name and its bytes are checked before publication. If the existing file has
-already been moved to a backup and publication fails, inspect the recovery
-path in Job Details: Listi does not use a second, unconditional FTP rename
-to restore over a possible new arrival. Ask is not an atomic “never overwrite” mode:
+free. For an interactive upload, choose **Ask on conflict** to check each name. If a name is occupied,
+skip the file or enter an unused name. Listi does not move the existing file
+aside. The upload is staged and its bytes are checked before publication.
+Ask is not an atomic “never overwrite” mode:
 another client may create the destination after the last check, and the
 server may replace it on rename. Do not use this mode when losing a competing
 file would be unacceptable. Unattended uploads, direct rename and same-server
@@ -389,12 +378,8 @@ See the [virtual USB result](VERIFICATION.md#0361-3-package-results) and the
 [physical USB incident record](VERIFICATION.md#physical-usb-disconnect-during-copy).
 
 Cancelling an upload does not start another
-download to verify or remove temporary files. If the old destination has
-already been renamed, its contents may be at the reported backup path rather
-than the original name. Keep the local source and check the destination and
-reported recovery paths before restoring, deleting, or retrying. A failed
-SMB upload also leaves any uncertain files for manual recovery: Listi cannot
-set an overall time limit on the SMB rollback calls.
+download to verify or remove temporary files. Keep the local source and inspect the destination and any reported recovery
+paths before deleting staged files or retrying.
 
 If Listi stops unexpectedly during a local copy or move, compare the source
 and destination before retrying. A hidden `.listi-copy-*` sibling in the
@@ -630,33 +615,17 @@ capabilities. A successful listing does not establish member-data integrity.
   xz, bzip2, LZMA, lzip or Unix compress (.tar.Z), CPIO and XAR. Zstandard/LZ4 wrappers are gated by the
   installed engine rather than universally promised. Reading support is broader
   than writing support.
-- Unix ar archives support flat regular files. Edits preserve GNU or BSD
-  naming. Debian packages and static libraries are not rebuilt as generic ar;
-  thin archives with external references are not opened.
-- With p7zip installed, Listi can create single-volume ARJ archives with
-  portable ASCII names. Install the optional HaikuPorts `arj` package for
-  compression. Level zero (or no compressor installed) uses Store. Listi
-  can edit archives with its portable header layout. Compatible DOS/Windows ARJ archives can also be read, including
-  compressed members; other header variants are not assumed editable.
-- LHA/LZH can be created and edited when the optional HaikuDepot `lha` tool
-  and libarchive are installed. Level zero stores files; other levels use LH7.
-- Single-volume Microsoft Cabinets support Store at level zero and MSZIP
-  compression at levels 1 to 9 when system zlib is available.
-  Nonempty folders are represented by their member paths. CAB cannot store an
-  empty folder; an edit that would leave one is refused without replacing the
-  archive. Signed, spanned and unsupported Cabinet variants are not editable.
-- Listi can create ISO 9660 data discs. It verifies the member names, contents
-  and permissions and records the image digest in a filesystem attribute.
-  Only images with that matching attribute can be edited. Other images
-  remain browseable where supported; they are not rebuilt as plain data discs.
-- Writable archive folders support Copy/Paste, new folders, rename, entry removal
-  and supported moves. Removing an archive member is not local Trash. Editing
-  rebuilds the container and needs scratch space for extracted content and the
-  new archive; layout, comments and format-specific metadata may change.
-  A read-only archive cannot be edited. Replacing a writable archive keeps
-  its owner, group and permissions. If Listi cannot preserve them, it leaves
-  the original in place. Renaming CPIO members preserves their numeric
-  owner and group, including those of members that were not selected.
+- Local edits are saved as a **new sibling archive**. Add or remove entries,
+  rename a member or create a folder, then enter an unused archive name and
+  choose **Save archive as**. The original archive is not updated. Open the new
+  archive for further changes. Move operations that require removing files
+  from a source after updating an archive are unavailable; use Copy instead.
+- Unix ar archives support flat regular files; Debian packages and static libraries
+  are not rebuilt as generic ar. Portable ARJ creation requires p7zip, with the
+  optional HaikuPorts arj package for compression. LHA/LZH writing requires the
+  optional lha tool and libarchive. Single-volume Microsoft Cabinets support
+  Store and MSZIP. Empty folders cannot be represented. Listi can create ISO
+  9660 data discs; rebuilding requires a matching Listi image digest.
 - Without p7zip, the fallback 7z reader can report older dates as the Unix epoch.
   Listi treats a timestamp reported in second zero as unknown rather than setting
   a potentially incorrect date on the extracted file. Install p7zip for exact dates.
@@ -665,28 +634,9 @@ capabilities. A successful listing does not establish member-data integrity.
 - Selected local multipart 7z and RAR naming families are supported for reading.
   All parts must remain together and unchanged. This does not imply split ZIP,
   split creation or repair support.
-- Supported local archive-to-archive and archive/local moves within the same volume verify destination
-  contents before source cleanup. They are not an atomic two-location
-  transaction and have no automatic crash-resume journal.
-- Archive/local moves refuse unsupported metadata and file types rather than
-  silently discarding them, including BFS attributes, source symlinks, special
-  files and some hard-link cases. Use Copy to retain originals. Moves from TAR and CPIO check numeric ownership, mode and
-  modification time before removing selected members. A move can leave a
-  verified content copy and retain the source when the destination cannot
-  represent its metadata. TAR rewrites also retain access, metadata-change
-  and creation timestamps when present in the original header, and verify
-  them before publication at nanosecond precision. PAX fractions longer than
-  nine decimal places lose the extra digits during a rebuild. A move out of TAR refuses these extra timestamps
-  when their preservation at the destination is not supported.
-  Editing a TAR with recognized extended ACLs,
-  xattrs, sparse records or file flags is refused; a rebuild is not a
-  bit-for-bit preservation of arbitrary vendor-specific PAX headers.
-  When moving local files into other formats, Listi checks the permissions
-  read back and the modification time at the precision the format supports.
-  Job Details records a loss of time precision: generally whole seconds,
-  two-second file times for ARJ and CAB, and no time on implicit CAB folders.
-  Conflicting TAR directory metadata stops a merge rather than changing the
-  existing destination folder.
+- Rebuilding needs scratch space for extracted contents and the new archive.
+  Format-specific limitations still apply. For example, recognized extended
+  ACLs, sparse records and unrepresentable file flags prevent a TAR rebuild.
 - With the p7zip RAR5 reader installed, Listi writes single-volume RAR5 using
   Store (no compression). Ordinary existing RAR5 files, including supported
   compressed members, can be edited if their metadata can be retained.
@@ -694,16 +644,17 @@ capabilities. A successful listing does not establish member-data integrity.
   recovery records and unsupported metadata are not writable.
 - Remote, split and nested archives cannot be edited in place.
 
-A failed or cancelled merge may leave destination copies, and cleanup may stop
-after some verified entries have moved. Inspect both locations before retrying.
+If a write to the new archive fails after its name is claimed, the new file may
+be incomplete. Consult Job Details before opening or retrying it. The original
+archive stays at its original path.
 
 ### Editing an archive member
 
-Select a regular member in a supported writable local archive and choose **Edit**.
-Listi opens a private working copy in the configured external editor. While the
-edit window remains open, stable editor saves can be written back through a
-verified archive rebuild. **Save now** retries a paused save; external archive
-changes stop automatic saving rather than being silently overwritten.
+Choose **Edit** on a supported regular member to open a private working copy.
+Save in the external editor, then enter an unused sibling filename in Listi
+and click **Save archive as**. Saving in the external editor never triggers
+a write into the original archive. If the original changes, Listi refuses
+to rebase the working copy silently.
 
 Working copies and recovery records remain under
 `~/config/settings/Listi_archive_edits/edit-*/`. **Decrypted contents are not
@@ -762,12 +713,9 @@ may not be detected. If both folders are available locally, open both
 in local panes and copy there instead. If a file changes during the
 comparison, wait until the save finishes and retry.
 
-When replacing a local file with an SFTP download, Listi checks the current
-remote contents against the staged download. For an upload that would
-replace a file, Listi reads the destination before asking and checks those
-contents again before publication. If the bytes changed while you were
-deciding, the transfer stops for that file. These checks do not lock the
-server between the last read and the rename.
+Downloads cannot replace an existing local file. Uploads cannot replace an existing remote file:
+none of the supported providers can atomically replace only the specific file
+you selected. Upload under a different name instead.
 
 For SFTP, open **Connect** and enter the address and username. Under **Advanced**,
 **SSH private key** defaults to the first readable `id_ed25519`, `id_ecdsa` or

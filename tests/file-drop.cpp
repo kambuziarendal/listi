@@ -89,7 +89,7 @@ try{
  job=PrepareFileDrop(MakeFileDrag({a+"/two"}),b);job.action=Action::Move;
  Hooks skip;skip.conflict=[](const auto&){return Decision::Skip;};result=Run(job,skip);Check(result.skipped==1 && Exists(a+"/two"),"skip preserves original move source");
  Hooks abort;abort.conflict=[](const auto&){return Decision::Abort;};result=Run(job,abort);Check(result.cancelled && Exists(a+"/two"),"cancel preserves original move source");
- Hooks replace;replace.conflict=[](const auto&){return Decision::Replace;};result=Run(job,replace);Check(result.completed==1 && !Exists(a+"/two") && Read(b+"/two")=="second","explicit move commits then removes original");
+ Hooks replace;replace.copyConflict=[](const auto&){return Decision::KeepBoth;};result=Run(job,replace);Check(result.completed==1 && !Exists(a+"/two") && Read(b+"/two")=="second" && Read(b+"/two (2)")=="second","explicit move commits then removes original");
  job=PrepareFileDrop(MakeFileDrag({f}),b);rename(f.c_str(),(a+"/old").c_str());Write(f,"replacement");
  Check(Reject([&]{PrepareFileDrop(drag,b);}),"source replaced during drag rejected");
  Check(Reject([&]{MakeFileDrag({f}, job.expectedSources);}),

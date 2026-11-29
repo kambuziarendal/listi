@@ -256,17 +256,12 @@ int SelfTest() {
       throw std::runtime_error("could not create receipt fixture");
     auto edit = PrepareArchiveEditJob(create.destination, {added}, {});
     const auto oldVersion = edit.expectedArchiveSets.at(create.destination);
+    edit.archiveOutputLeaf = "edited-receipt.ar";
     const auto saved = Run(edit, {});
-    auto guard = ArchiveJobChecks::PublishedArchiveGuard(edit, saved.publishedArchiveVersion);
-    ArchiveJobChecks::VerifyArchiveSets(guard);
-    bool refused = false;
-    try {
-      ArchiveJobChecks::PublishedArchiveGuard(edit, oldVersion);
-    } catch (const std::runtime_error &) {
-      refused = true;
-    }
-    check(saved.completed == 1 && refused && text(added) == "addition",
-          "move cleanup guard accepts writer receipt and rejects prior archive version");
+    check(saved.completed == 1 &&
+              FindArchiveVolumes(Join(root, edit.archiveOutputLeaf)).Fingerprint() == saved.publishedArchiveVersion &&
+              FindArchiveVolumes(create.destination).Fingerprint() == oldVersion && text(added) == "addition",
+          "archive edit receipt identifies the new archive without changing its source");
   } catch (const std::exception &e) {
     std::cerr << e.what() << std::endl;
     check(false, "archive move publication guard");

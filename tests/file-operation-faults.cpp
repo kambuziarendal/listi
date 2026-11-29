@@ -353,13 +353,13 @@ void TestFileClaims(const fs::path &parent, bool insensitive) {
     const bool move = action == Action::Move;
     const bool fatCopy = insensitive && !move;
     Check(prompts == 1 && metadataChoices == int(fatCopy) && r.copyLimitations == fatCopy &&
-              r.completed == (insensitive ? 2 : 3) &&
-              r.errors.empty() == !insensitive && Read(dest / old.filename()) == "replacement" &&
+              r.completed == (insensitive ? 1 : 2) && r.errors.size() == (insensitive ? 2 : 1) &&
+              Read(dest / old.filename()) == "old" && Read(old) == "replacement" &&
               Read(dest / first.filename()) == "first report" &&
               fs::exists(first) != move && (insensitive ? Read(second) == "second report" &&
                     Has(r, second, dest / second.filename(), "failed", "already delivered")
                   : Read(dest / second.filename()) == "second report" && fs::exists(second) != move),
-          "Replace All cannot discard the earlier file; distinct destination entries still succeed");
+          "refused Replace All retains the existing file; distinct destination entries still succeed");
     if (insensitive) {
       const auto again = Run(PrepareTransfer({action, {second.string()}, dest.string()}), repeat);
       Check(!again.completed && again.errors.size() == 1 && Read(second) == "second report" &&
@@ -393,17 +393,17 @@ void TestClaimedKeepBoth(const fs::path &root) {
   Hooks hooks;
   hooks.conflict = [](const auto &) { return Decision::ReplaceAll; };
   hooks.copyConflict = [&](const CopyConflict &choice) {
-    offered = choice.separateOnly && choice.proposed == (named / "item (2)").string();
+    offered = choice.separateOnly;
     return Decision::KeepBoth;
   };
   // The UI preflight rejects equal top-level spellings. Exercise the worker's
   // exact same claim transition as Report/report on the optional real volume.
   const auto moved = Run({Action::Move, {prior.string(), second.string()}, named.string()}, hooks);
   Check(offered && moved.completed == 2 && moved.errors.empty() &&
-            !fs::exists(prior) && !fs::exists(second) && Read(occupied) == "first" &&
-            Read(named / "item (2)") == "second" &&
-            Has(moved, second, named / "item (2)", "moved"),
-        "even after Replace All, a second source can only use its own unoccupied target");
+            !fs::exists(prior) && !fs::exists(second) && Read(occupied) == "old" &&
+            Read(named / "item (2)") == "first" && Read(named / "item (3)") == "second" &&
+            Has(moved, second, named / "item (3)", "moved"),
+        "moving under separate names preserves the existing file and both incoming files");
   fs::remove_all(base);
 }
 void TestDirectoryClaims(const fs::path &root, const fs::path &out) {
@@ -431,6 +431,31 @@ void TestDirectoryClaims(const fs::path &root, const fs::path &out) {
       fs::remove_all(second.parent_path());
       fs::remove_all(target);
     }
+  }
+  {
+    const auto inputs = root / "skip-folder-aliases";
+    Job job{Action::Copy, {}, out.string()};
+    for (const char *name : {"first", "second", "third"}) {
+      const auto tree = inputs / name / "shared";
+      fs::create_directories(tree);
+      std::ofstream(tree / name) << name;
+      job.sources.push_back(tree.string());
+    }
+    int prompts = 0;
+    Hooks skip;
+    skip.copyConflict = [&](const CopyConflict &choice) {
+      ++prompts;
+      return choice.separateOnly ? Decision::SkipAll : Decision::Abort;
+    };
+    const auto result = Run(job, skip);
+    const auto target = out / "shared";
+    Check(prompts == 1 && result.completed == 1 && result.skipped == 2 &&
+              result.errors.empty() && Read(target / "first") == "first" &&
+              !fs::exists(target / "second") && !fs::exists(target / "third") &&
+              Read(inputs / "second/shared/second") == "second" &&
+              Read(inputs / "third/shared/third") == "third",
+          "Skip All remembers a separate-name directory conflict without merging any folders");
+    fs::remove_all(target);
   }
   const auto source = root / "set";
   fs::create_directories(source / "Drafts" / "one");
@@ -552,7 +577,7 @@ void TestFolderCopyAccess(const fs::path &root, const fs::path &out) {
           !stat(target.c_str(), &mode) && (mode.st_mode & 0777) == (merge ? 0755 : 0700),
           "local folder copy stops after a source access change; prior delivery and mode agree");
     Hooks retry;
-    retry.conflict = [](const auto &) { return Decision::Replace; };
+    retry.copyConflict = [](const auto &) { return Decision::KeepBoth; };
     const auto again = Run(copy, retry);
     Check(merge ? (!again.completed && !again.errors.empty() && !fs::exists(target / other) &&
                    Read(target / "keep") == "untouched")
@@ -666,10 +691,11 @@ void TestCaptureRace(const fs::path &root, bool deletion) {
       return error.find(held.string()) != std::string::npos;
     });
   }
-  Check(captureRaced && !result.completed && recovered &&
-            (deletion || Read(source) == "selected"),
+  Check(!result.completed && (deletion ? (captureRaced && recovered) :
+            (!captureRaced && Read(source) == "selected" && Read(name) == "confirmed original" &&
+             Read(name.parent_path() / "pending-save") == "new revision")),
         deletion ? "late save survives permanent deletion with exact recovery path"
-                 : "late save survives replacement with exact recovery path");
+                 : "rejected replacement never tries to capture the public name");
 }
 void TestOccupiedReplacement(const fs::path &root) {
   const auto folder = root / "occupied-replacement", out = folder / "out";
@@ -677,25 +703,34 @@ void TestOccupiedReplacement(const fs::path &root) {
   const auto source = folder / "item", target = out / "item";
   std::ofstream(source) << "incoming";
   std::ofstream(target) << "original";
-  claimNewLeaf = "item";
-  newLeafClaimed = false;
-  Hooks hooks;
-  hooks.conflict = [](const auto &) { return Decision::Replace; };
-  const auto result = Run({Action::Copy, {source.string()}, out.string()}, hooks);
-  claimNewLeaf.clear();
-  bool kept = false;
-  for (const auto &entry : fs::directory_iterator(out)) {
-    if (!entry.is_directory())
-      continue;
-    const auto backup = entry.path() / "item";
-    if (Read(backup) == "original")
-      kept = std::any_of(result.errors.begin(), result.errors.end(), [&](const auto &error) {
-        return error.find(backup.string()) != std::string::npos;
-      });
+  struct stat original{}, after{};
+  Check(!lstat(target.c_str(), &original), "record original destination identity");
+  for (const auto action : {Action::Copy, Action::Move}) {
+    writes = 0;
+    writeFailure = EIO;
+    watchedStage = out.string();
+    Hooks hooks;
+    hooks.conflict = [](const auto &) { return Decision::Replace; };
+    const auto result = Run({action, {source.string()}, out.string()}, hooks);
+    watchedStage.clear();
+    writeFailure = 0;
+    Check(!writes && !result.completed && !result.errors.empty() &&
+              Has(result, source, target, "failed", "cannot safely replace") &&
+              !lstat(target.c_str(), &after) && original.st_dev == after.st_dev &&
+              original.st_ino == after.st_ino && Read(source) == "incoming" &&
+              Read(target) == "original" &&
+              std::distance(fs::directory_iterator(out), fs::directory_iterator()) == 1,
+          "unsupported copy or move replacement refuses before writing or hiding the original");
   }
-  Check(newLeafClaimed && !result.completed && kept &&
-            Read(source) == "incoming" && Read(target) == "competitor",
-        "occupied replacement keeps competitor, captured original and source");
+  Hooks retry;
+  retry.copyConflict = [](const CopyConflict &choice) {
+    return choice.separateOnly ? Decision::KeepBoth : Decision::Abort;
+  };
+  const auto saved = Run({Action::Copy, {source.string()}, out.string()}, retry);
+  Check(saved.completed == 1 && saved.errors.empty() && Read(source) == "incoming" &&
+            Read(out / "item (2)") == "incoming" && Read(target) == "original" &&
+            !lstat(target.c_str(), &after) && original.st_ino == after.st_ino,
+        "after refusal the same copy can be retried under a free name");
 }
 void TestRenameConflict(const fs::path &root) {
   const auto folder = root / "rename-conflict";
@@ -956,13 +991,16 @@ int main() {
     // This second scenario isolates the metadata policy: Move must copy the
     // attribute rather than borrowing the ordinary Copy waiver.
     synthesizeStageMode = false;
+    consent.copyConflict = [](const auto &) { return Decision::KeepBoth; };
     copy.action = Action::Move;
     const auto moved = Run(copy, consent);
-    BNode movedNode(output.c_str());
+    const auto separate = out / "screen (2).png";
+    BNode movedNode(separate.c_str());
     Check(moved.errors.empty() && moved.completed == 1 && prompts == 2 &&
               movedNode.GetAttrInfo("Media:Width", &attr) == B_OK,
           "copy waiver never applies to Move");
     reportFat = false;
+    fs::remove(separate);
     fs::remove(output);
   }
   Hooks replace;
@@ -1066,7 +1104,7 @@ int main() {
     fs::create_directories(incoming / "sub");
     fs::create_directory(merged);
     std::ofstream(incoming / "replacement") << "new";
-    std::ofstream(merged / "replacement") << "old";
+    std::ofstream(merged / "unrelated") << "old";
     std::ofstream(incoming / "sub" / "new") << "nested";
     fs::create_symlink("replacement", incoming / "link");
     const uid_t owner = geteuid() == 0 ? 1003 : geteuid();
@@ -1107,10 +1145,15 @@ int main() {
     fs::remove_all(merged);
   }
 
+  // Keep Both exercises the full copy-and-cleanup move path on one volume
+  // without touching the existing destination.
+  const auto fresh = out / "file (2)";
+  Hooks keepSeparate;
+  keepSeparate.copyConflict = [](const CopyConflict &) { return Decision::KeepBoth; };
   deniedStage = (out / ".listi-copy-XXXXXX").string();
-  auto result = Run(move, replace);
+  auto result = Run(move, keepSeparate);
   Check(result.errors.size() == 1 && result.completed == 0 &&
-            Has(result, source, target, "failed", strerror(EACCES)) &&
+            Has(result, source, fresh, "failed", strerror(EACCES)) &&
             Read(source) == payload && Read(target) == "original",
         "destination permission failure names both paths and preserves both files");
   deniedStage.clear();
@@ -1119,9 +1162,9 @@ int main() {
   for (const int error : {EIO, EDQUOT}) {
     writes = 0;
     writeFailure = error;
-    result = Run(move, replace);
+    result = Run(move, keepSeparate);
     Check(writes == 3 && !result.completed && result.errors.size() == 1 &&
-              Has(result, source, target, "failed", strerror(error)) &&
+              Has(result, source, fresh, "failed", strerror(error)) &&
               Read(source) == payload && Read(target) == "original" &&
               std::distance(fs::directory_iterator(out), fs::directory_iterator()) == 1,
           error == EDQUOT ? "quota error after partial write preserves both files and removes staging"
@@ -1131,46 +1174,47 @@ int main() {
   writeFailure = 0;
   writes = 0;
   deniedRemoval = source.string();
-  result = Run(move, replace);
+  result = Run(move, keepSeparate);
   Check(writes == 3 && result.errors.size() == 1 && !result.completed &&
-            Has(result, source, target, "source-retained", strerror(EACCES)) &&
-            Read(source) == payload && Read(target) == payload,
+            Has(result, source, fresh, "source-retained", strerror(EACCES)) &&
+            Read(source) == payload && Read(fresh) == payload,
         "retry EINTR and short write; report copied file and denied source cleanup");
   deniedRemoval.clear();
   watchedStage.clear();
 
-  std::ofstream(target) << "original";
+  fs::remove(fresh);
   watchedStage = (out / ".listi-copy-XXXXXX").string();
   failStageClose = true;
-  result = Run(move, replace);
+  result = Run(move, keepSeparate);
   failStageClose = false;
   watchedStage.clear();
   Check(!result.completed && !result.errors.empty() &&
-            Has(result, source, target, "failed", strerror(EIO)) &&
+            Has(result, source, fresh, "failed", strerror(EIO)) &&
             Read(source) == payload && Read(target) == "original",
         "staging close failure retains the previously published file and source");
 
+  fs::remove(fresh);
   struct stat folderStat;
   if (stat(out.c_str(), &folderStat))
     return 2;
   directoryForSync = folderStat.st_ino;
-  syncOnlyAfterClaim = target;
+  syncOnlyAfterClaim = fresh;
   failDirectorySync = true;
-  result = Run(move, replace);
+  result = Run(move, keepSeparate);
   failDirectorySync = false;
   syncOnlyAfterClaim.clear();
   Check(!result.completed && !result.errors.empty() &&
-            Has(result, source, target, "published-flush-failed", "directory flush") &&
-            Read(source) == payload && Read(target) == payload,
+            Has(result, source, fresh, "published-flush-failed", "directory flush") &&
+            Read(source) == payload && Read(fresh) == payload,
         "directory flush failure accurately reports a changed target and retained source");
-  // The completed stage and previous target remain for recovery after this fault.
+  // A completed stage can remain for recovery after this fault.
   for (const auto &entry : fs::directory_iterator(out)) {
     if (entry.path().filename().string().rfind(".listi-copy-", 0) == 0)
       fs::remove_all(entry.path());
   }
 
-  std::ofstream(target) << "original";
-  Hooks disconnect = replace;
+  fs::remove(fresh);
+  Hooks disconnect = keepSeparate;
   disconnect.progress = [](const std::string &, uint64_t bytes) {
     if (bytes)
       deviceGone = true;
@@ -1179,35 +1223,35 @@ int main() {
   deviceGone = false;
   Check(!result.completed && result.errors.size() == 2 &&
             result.errors.front().find("Staging recovery record retained") != std::string::npos &&
-            Has(result, source, target, "failed", "device disconnected") &&
+            Has(result, source, fresh, "failed", "device disconnected") &&
             Read(source) == payload && Read(target) == "original" &&
             std::distance(fs::directory_iterator(out), fs::directory_iterator()) == 1,
         "disconnected device cannot publish a cached copy or replace the destination");
 
   // A conflict forces a copy-and-cleanup move even on a single volume.
-  std::ofstream(target) << "old";
+  fs::remove(fresh);
   bool edited = false;
-  Hooks changeAfterCopy = replace;
+  Hooks changeAfterCopy = keepSeparate;
   changeAfterCopy.proceed = [&] {
-    if (!edited && Read(target) == payload) {
+    if (!edited && Read(fresh) == payload) {
       edited = true;
-      std::ofstream(target) << "changed after commit";
+      std::ofstream(fresh) << "changed after commit";
     }
     return true;
   };
   result = Run(move, changeAfterCopy);
   Check(edited && !result.errors.empty() && !result.completed &&
-            Read(source) == payload && Read(target) == "changed after commit",
+            Read(source) == payload && Read(fresh) == "changed after commit" && Read(target) == "original",
         "changed destination stops move cleanup and preserves the source");
 
   const auto alias = root / "destination-link", alternate = root / "alternate";
   fs::create_directory(alternate);
   fs::create_directory_symlink(out, alias);
-  std::ofstream(target) << "old";
-  Hooks redirectAfterCopy = replace;
+  fs::remove(fresh);
+  Hooks redirectAfterCopy = keepSeparate;
   bool switched = false;
   redirectAfterCopy.proceed = [&] {
-    if (!switched && Read(target) == payload) {
+    if (!switched && Read(fresh) == payload) {
       fs::remove(alias);
       fs::create_directory_symlink(alternate, alias);
       switched = true;
@@ -1216,7 +1260,7 @@ int main() {
   };
   result = Run({Action::Move, {source.string()}, alias.string()}, redirectAfterCopy);
   Check(switched && !result.errors.empty() && !result.completed &&
-            Read(source) == payload && Read(target) == payload &&
+            Read(source) == payload && Read(fresh) == payload &&
             fs::is_empty(alternate),
         "destination alias changed after copy leaves the original in place");
 

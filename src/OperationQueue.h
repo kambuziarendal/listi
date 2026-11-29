@@ -60,12 +60,13 @@ private:
   bool CancelOne(int64 operation, bool waitingOnly);
   void PublishCancelled(const QueuedJob &);
   bool Proceed();
-  enum class FtpQuestion { None, SingleMode, BatchMode, Conflict };
+  enum class FtpQuestion { None, Mode, Conflict };
   FtpQuestion ftpQuestion = FtpQuestion::None;
   std::string ftpAnswerLeaf;
   Listi::Decision Ask(const std::string &, const Listi::CopyConflict * = nullptr,
                       const std::string *fatDestination = nullptr,
-                      FtpQuestion ftp = FtpQuestion::None, std::string *newLeaf = nullptr);
+                      FtpQuestion ftp = FtpQuestion::None, std::string *newLeaf = nullptr,
+                      bool skipOnly = false);
   BGroupView *dock;
   class ProgressView *view;
   class OperationWindow *popup = nullptr;

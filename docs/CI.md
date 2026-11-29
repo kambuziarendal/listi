@@ -146,7 +146,7 @@ guarantee or a full protocol qualification.
 
 For focused SFTP checks, use the same fixture with these environment variables:
 
-- `LISTI_SFTP_CONFLICT_ONLY=1` checks the downloaded source at local replacement.
+- `LISTI_SFTP_CONFLICT_ONLY=1` checks that a download does not replace an occupied local filename.
 - `LISTI_SFTP_COMPARE_SIZE=8` or `64` compares a local tree to SFTP by SHA-256.
   Count `SFTP-CONNECT` lines on the fixture server during each separate run.
 - `LISTI_SFTP_AUTH_CASE=port-pins` also needs `LISTI_METADATA_WRONG_HOSTS`

@@ -7,6 +7,7 @@
 #include "OperationQueue.h"
 #include "Pane.h"
 #include <exception>
+#include <stdexcept>
 #include <utility>
 
 namespace Listi {
@@ -97,10 +98,14 @@ void ClipboardFlow::Begin(uint32 action, Pane &pane) {
     if (clipboardPaste.jobs.size() == 1 &&
         (clipboardPaste.jobs[0].action == Action::EditArchive ||
          clipboardPaste.jobs[0].action == Action::MoveArchive)) {
+      if (clipboardPaste.jobs[0].action == Action::MoveArchive) {
+        FinishPaste({});
+        throw std::runtime_error("Moving would require replacing an existing archive. Use Copy instead.");
+      }
       archiveClipboardPending = !clipboardPaste.lease.empty();
       auto prompt = ArchiveActions::ConfirmAddition(clipboardPaste.jobs[0],
                                                    clipboardPaste.lease);
-      if (!actionArea.Ask(prompt.text.String(), prompt.button, prompt.accepted))
+      if (!actionArea.Ask(prompt.text.String(), prompt.button, prompt.accepted, prompt.outputLeaf.c_str()))
         CancelPrompt();
       if (!archiveClipboardPending)
         clipboardPaste = {};

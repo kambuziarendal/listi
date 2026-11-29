@@ -19,11 +19,11 @@
 namespace fs = std::filesystem;
 using namespace Listi;
 namespace {
-enum Boundary { Intent, Created, Writing, Data, Ready, Publishing, Captured, Claimed, Partial,
+enum Boundary { Intent, Created, Writing, Data, Ready, Publishing, Claimed, Partial,
                 Published, Retired, JournalFull, PublishFull, PrepareFull, RetireFull, Invalid = -1 };
 int at = Invalid, records = 0, targetParent = -1, targetFd = -1;
 const char *names[] = {"intent", "created", "writing", "data", "ready", "publishing",
-                       "captured", "claimed", "partial", "published", "retired", "journal-full", "publish-full", "prepare-full", "retire-full"};
+                       "claimed", "partial", "published", "retired", "journal-full", "publish-full", "prepare-full", "retire-full"};
 void Stop(int point) { if (point == at) _exit(41); }
 void Require(bool value, const char *text) {
   if (!value) throw std::runtime_error(text);
@@ -78,8 +78,6 @@ extern "C" int __wrap_renameat(int from, const char *oldLeaf, int to, const char
   if (status == 0 && journal && at != Invalid) {
     constexpr int phase[] = {Intent, Writing, Publishing};
     if (records < 3) Stop(phase[records++]);
-  } else if (status == 0 && std::string(oldLeaf) == "payload" && std::string(leaf) == "payload") {
-    Stop(Captured);
   }
   return status;
 }
@@ -118,7 +116,7 @@ int main() try {
   Require(find_directory(B_USER_SETTINGS_DIRECTORY, &settings) == B_OK &&
           settings.Append("Listi-recovery") == B_OK, "No recovery settings");
   for (int boundary = Intent; boundary <= RetireFull; ++boundary) {
-    std::ofstream(target) << "original";
+    fs::remove(target);
     const auto child = fork();
     if (!child) {
       at = boundary;
@@ -133,11 +131,11 @@ int main() try {
     Require(child > 0 && waitpid(child, &status, 0) == child &&
             WIFEXITED(status) && WEXITSTATUS(status) == 41, names[boundary]);
     Require(Bytes(source) == payload, "Source bytes changed");
-    if (boundary == Captured || boundary == PublishFull)
+    if (boundary < Claimed || (boundary >= JournalFull && boundary != RetireFull))
       Require(!fs::exists(target), "Failed claim unexpectedly created a destination");
     else {
       const std::string expected = (boundary == Published || boundary == Retired || boundary == RetireFull)
-          ? payload : boundary == Claimed ? "" : boundary == Partial ? "x" : "original";
+          ? payload : boundary == Claimed ? "" : boundary == Partial ? "x" : "";
       Require(fs::is_regular_file(target) && Bytes(target) == expected,
               "Destination bytes wrong after interruption");
     }
@@ -154,21 +152,14 @@ int main() try {
       const auto report = ReviewRecovery(inventory, RecoveryReview::CheckLocalPaths);
       Require(report == ReviewRecovery(inventory, RecoveryReview::CheckLocalPaths) && report.find(source) != std::string::npos &&
               report.find(target) != std::string::npos, "Restart review is not idempotent");
-      if ((boundary >= Publishing && boundary <= Published) || boundary == RetireFull || boundary == PublishFull)
+      if ((boundary >= Publishing && boundary <= Published) || boundary == RetireFull)
         Require(report.find("Uncertain publication") != std::string::npos, "Lost rename mislabelled");
       if (boundary == Ready)
         Require(report.find("not published") != std::string::npos, "Ready stage falsely marked published");
       const auto stage = fs::path(record.GetString("path", ""));
       Require(stage.parent_path() == dest, "Unexpected fixture stage");
-      if ((boundary >= Captured && boundary <= Published) || boundary == PublishFull) {
-        const fs::path previous = stage.string() + ".previous";
-        Require(report.find(previous.string()) != std::string::npos &&
-                Bytes(previous / target.filename()) == "original",
-                "Previous destination not recoverable from the reported directory");
+      if (boundary >= Claimed && boundary <= Published)
         Require(Bytes(stage) == payload, "Verified stage not retained during publication");
-        fs::remove(previous / target.filename());
-        fs::remove(previous);
-      }
       if (fs::exists(stage)) {
         fs::rename(stage, root / "moved");
         fs::create_symlink(source, stage);
@@ -180,7 +171,7 @@ int main() try {
       fs::remove(own);
       fs::remove(entry.path());
     }
-    Require(found == (boundary < Retired || boundary == PublishFull || boundary == RetireFull ? 1u : 0u), "Wrong number of outstanding records");
+    Require(found == (boundary < Retired || boundary == RetireFull ? 1u : 0u), "Wrong number of outstanding records");
     std::cout << "PASS restart boundary " << names[boundary] << std::endl;
   }
   fs::remove_all(root);
