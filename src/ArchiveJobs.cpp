@@ -409,10 +409,11 @@ void VerifyMemberMetadata(const std::string &path, const std::string &format,
 }
 void VerifyMovedEntry(const std::string &, const std::string &,
                       const TransferControl &, bool exactTree = false, unsigned depth = 0);
-// After capture the old archive no longer has its public name. Continue to
-// check cancellation and independent move destinations, not the stale name.
+// After capture the old archive no longer has its public name. Finish this
+// commit before honoring ordinary cancellation. Still check independent move
+// destinations: a changed destination must never authorize source disposal.
 Result RunArchiveEdit(const Job &job, const Hooks &hooks,
-                      const std::function<bool()> &publicationCheck,
+                      const std::function<void()> &publicationGuard = {},
                       const std::function<void()> &beforePublish = {},
                       const TarMemberMap &incomingMetadata = {}) {
   Result result;
@@ -681,12 +682,14 @@ Result RunArchiveEdit(const Job &job, const Hooks &hooks,
     // archive stay recoverable until the exclusive output is durable.
     struct stat published;
     try {
+      check();
       previous.Take(original);
       stage.retainRecovery = true;
       const auto checkpoint = [&] {
-        if (publicationCheck && !publicationCheck())
-          throw Cancelled();
+        if (publicationGuard)
+          publicationGuard();
         stage.namespaceParent->Verify();
+        return true;
       };
       previous.Flush(checkpoint);
       FD final(openat(parent.n, targetLeaf.c_str(),
@@ -698,7 +701,7 @@ Result RunArchiveEdit(const Job &job, const Hooks &hooks,
                                 verifiedOutput, [&](size_t) { checkpoint(); },
                                 false, StagingPermissions::KeepCreationMode);
       Hooks metadataHooks;
-      metadataHooks.proceed = publicationCheck;
+      metadataHooks.proceed = checkpoint;
       CopyMetadata(outputPath, final.n, metadataHooks);
       Require(!fsync(final.n) && !fstat(final.n, &published) &&
                   published.st_mode == original.st_mode && published.st_uid == original.st_uid &&
@@ -706,7 +709,7 @@ Result RunArchiveEdit(const Job &job, const Hooks &hooks,
                   published.st_mtim.tv_sec == verifiedOutput.st_mtim.tv_sec &&
                   published.st_mtim.tv_nsec == verifiedOutput.st_mtim.tv_nsec,
               "Could not confirm the published archive contents.");
-      VerifyMovedEntry(outputPath, job.destination, TransferControl{publicationCheck});
+      VerifyMovedEntry(outputPath, job.destination, TransferControl{checkpoint});
       Require(!fstat(output.n, &named) && Unchanged(verifiedOutput, named),
               "Verified archive stage changed during publication.");
       checkpoint();
@@ -873,8 +876,8 @@ Result RunArchiveLocalMove(const Job &job, const Hooks &hooks) {
       }
       if (!storesOwnership)
         RequirePortableMemberMove(movedMetadata, false);
-      auto written = storesOwnership ? RunArchiveEdit(add, internal, hooks.proceed, {}, movedMetadata)
-                                     : RunArchiveEdit(add, internal, hooks.proceed);
+      auto written = storesOwnership ? RunArchiveEdit(add, internal, {}, {}, movedMetadata)
+                                     : RunArchiveEdit(add, internal);
       stage.CheckInterrupted(written);
       if (written.cancelled)
         throw Cancelled();
@@ -910,15 +913,18 @@ Result RunArchiveLocalMove(const Job &job, const Hooks &hooks) {
       // tree in post-order before reporting success. This snapshot guards
       // the verified bytes through source cleanup.
     }
-    auto destinationGuard = [&] {
-      if (hooks.proceed && !hooks.proceed())
-        throw Cancelled();
+    auto verifyDestination = [&] {
       if (localDestination)
         localDestination->Verify();
       else {
         Guards(published);
         VerifyArchiveSets(published);
       }
+    };
+    auto destinationGuard = [&] {
+      if (hooks.proceed && !hooks.proceed())
+        throw Cancelled();
+      verifyDestination();
       return true;
     };
     internal.proceed = destinationGuard;
@@ -964,7 +970,7 @@ Result RunArchiveLocalMove(const Job &job, const Hooks &hooks) {
         return true;
       };
       cleanup = true;
-      const auto removed = RunArchiveEdit(remove, internal, destinationGuard, [&] {
+      const auto removed = RunArchiveEdit(remove, internal, verifyDestination, [&] {
         destinationGuard();
         Guards(job);
         VerifyArchiveSets(job);
@@ -1030,7 +1036,7 @@ Result RunArchiveMove(const Job &job, const Hooks &hooks) {
     if (source.archive == target.archive) {
       auto rename = PrepareArchiveMutation(
           Job{Action::Move, job.sources, job.destination});
-      result = RunArchiveEdit(rename, internal, hooks.proceed);
+      result = RunArchiveEdit(rename, internal);
     } else {
       Stage stage(job, result, hooks);
       const auto snapshot = PathOf(stage.dir);
@@ -1055,8 +1061,8 @@ Result RunArchiveMove(const Job &job, const Hooks &hooks) {
       const bool storesOwnership = StoresMemberOwnership(add.archiveFormat);
       if (!storesOwnership)
         RequirePortableMemberMove(movedMetadata, false);
-      auto written = storesOwnership ? RunArchiveEdit(add, internal, hooks.proceed, {}, movedMetadata)
-                                     : RunArchiveEdit(add, internal, hooks.proceed);
+      auto written = storesOwnership ? RunArchiveEdit(add, internal, {}, {}, movedMetadata)
+                                     : RunArchiveEdit(add, internal);
       stage.CheckInterrupted(written);
       if (written.cancelled)
         throw Cancelled();
@@ -1091,11 +1097,8 @@ Result RunArchiveMove(const Job &job, const Hooks &hooks) {
       // Rebuild the source only while the verified destination identity and
       // contents remain frozen, including the final pre-rename guard.
       result = RunArchiveEdit(sourceGuard, internal, [&] {
-        if (hooks.proceed && !hooks.proceed())
-          return false;
         Guards(published);
         VerifyArchiveSets(published);
-        return true;
       });
       if (!result.interruptedCopyFolder.empty())
         stage.retainRecovery = true;
@@ -1152,7 +1155,7 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
   if (job.action == Action::MoveArchive)
     return RunArchiveMove(job, hooks);
   if (job.action == Action::EditArchive)
-    return RunArchiveEdit(job, hooks, hooks.proceed);
+    return RunArchiveEdit(job, hooks);
   Result result;
   std::set<std::string> completedPaths;
   std::string lastProgressPath;

@@ -14,7 +14,7 @@
 #include <unistd.h>
 using namespace Listi;
 namespace {
-enum Fault { None, DestinationClaim, SourceClaim, CorruptDestination, MismatchedReceipt } fault=None;
+enum Fault { None, DestinationClaim, SourceClaim, CancelDuringDestinationClaim, CorruptDestination, MismatchedReceipt } fault=None;
 std::string sourceArchive,destinationArchive;
 bool injected=false;
 
@@ -45,6 +45,11 @@ extern "C" int __wrap_openat(int parent, const char *leaf, int flags, ...) {
   va_start(args, flags);
   int mode = va_arg(args, int);
   va_end(args);
+  // Simulate the queue receiving Cancel after capture of the old archive,
+  // before the replacement exists at its final name. Allow the actual open.
+  if (!injected && fault == CancelDuringDestinationClaim && (flags & O_EXCL) &&
+      Leaf(destinationArchive) == leaf)
+    injected = true;
   if (!injected && (flags & O_EXCL) &&
       ((fault == DestinationClaim && Leaf(destinationArchive) == leaf) ||
        (fault == SourceClaim && Leaf(sourceArchive) == leaf))) {
@@ -86,7 +91,7 @@ int main(){
  BApplication app("application/x-vnd.Listi-archive-move-fault-test");char pattern[]="/tmp/Listi-move-fault-XXXXXX";auto made=mkdtemp(pattern);if(!made)return 2;std::string root=made;
  mkdir((root+"/in").c_str(),0700);std::ofstream(root+"/in/item")<<payload;std::ofstream(root+"/in/keep")<<"keep";
  int checks=0,failures=0;auto check=[&](bool ok,const std::string&label){++checks;failures+=!ok;std::cout<<(ok?"PASS ":"FAIL ")<<label<<std::endl;};
- for(auto mode:{DestinationClaim,SourceClaim,CorruptDestination}){
+ for(auto mode:{DestinationClaim,SourceClaim,CorruptDestination,CancelDuringDestinationClaim}){
   fault=None;injected=false;
   auto s=PrepareArchiveJob(false,{root+"/in/item",root+"/in/keep"});s.archiveFormat="zip";SetArchiveDestination(s,root,"source"+std::to_string(mode));
   auto d=PrepareArchiveJob(false,{root+"/in/keep"});d.archiveFormat="tar";SetArchiveDestination(d,root,"dest"+std::to_string(mode));
@@ -95,7 +100,18 @@ int main(){
   auto source=OpenArchive(sourceArchive),target=OpenArchive(destinationArchive),item=ChildLocation(source,"item");
   auto original=readBytes(sourceArchive),targetBefore=readBytes(destinationArchive);
   auto job=PrepareArchiveMove(Job{Action::Move,{item},target});fault=mode;int completions=0;
-  Hooks hooks;hooks.fileDone=[&](const std::string&,const std::string&){++completions;};auto result=Run(job,hooks);fault=None;
+  Hooks hooks;hooks.fileDone=[&](const std::string&,const std::string&){++completions;};if (mode == CancelDuringDestinationClaim)
+    hooks.proceed = [] { return !injected; };
+  auto result=Run(job,hooks);fault=None;
+  if (mode == CancelDuringDestinationClaim) {
+    std::string copied;
+    ReadFile(ChildLocation(OpenArchive(destinationArchive), "item"),
+             [&](const char *data, size_t n) { copied.append(data, n); });
+    check(injected && result.cancelled && !result.completed && !completions &&
+              copied == payload && readBytes(sourceArchive) == original,
+          "cancel during destination claim finishes a readable archive and never removes the source");
+    continue;
+  }
   check(injected&&!result.errors.empty()&&!result.completed&&result.completedRoots.empty()&&!completions,"fault "+std::to_string(mode)+" never reports successful move");
   check(mode == SourceClaim ? !reportedCopy(result, sourceArchive, original).empty() : readBytes(sourceArchive)==original,"fault "+std::to_string(mode)+" retains source archive bytes exactly");
   if(mode==DestinationClaim)check(!reportedCopy(result, destinationArchive, targetBefore).empty(),"destination publication ENOSPC keeps prior archive");
