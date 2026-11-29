@@ -348,7 +348,7 @@ void InboundCases(const fs::path &root) {
     notice.clear();
     submit();
     Check(Until(window, [&] { return notice.find("Reload") != std::string::npos; }) &&
-              !PromptButton(window, "Update archive") && !PromptButton(window, "Move entries"),
+              !PromptButton(window, "Save archive as"),
           "stale archive destination refuses delivery and confirmation");
     Check(Bytes(input) == "incoming bytes" && Bytes(archive) == newBytes && Bytes(held) == oldBytes &&
               Files(url) == newFiles && Files(OpenArchive(held.string())) == oldFiles,
@@ -358,23 +358,32 @@ void InboundCases(const fs::path &root) {
     Check(WaitForPane(window, &destination, folder), "destination reload succeeds");
     if (route == MillerAncestor)
       Check(Until(window, [&] { return replies->miller[url] > before; }), "Miller ancestor reloaded");
+    notice.clear();
     submit();
-    const char *label = route == FlatMove ? "Move entries" : "Update archive";
-    Check(Until(window, [&] { return PromptButton(window, label) != nullptr; }),
-          "refreshed incoming action reaches confirmation");
-    Check(PromptButton(window, label)->Invoke() == B_OK, "accept refreshed action");
-    const auto receiving = route == MillerAncestor ? url : folder;
-    Check(Until(window, [&] {
-      try {
-        return Member(receiving, "incoming.txt") == "incoming bytes" &&
-               (route != FlatMove || !fs::exists(input));
-      } catch (const std::exception &) { return false; }
-    }), "refreshed action delivers bytes to the receiving column");
-    auto expected = newFiles;
-    expected[route == MillerAncestor ? "incoming.txt" : "sub/incoming.txt"] = "incoming bytes";
-    Check(Files(url) == expected && Bytes(held) == oldBytes &&
-              (route == FlatMove ? !fs::exists(input) : Bytes(input) == "incoming bytes"),
-          "only accepted Move removes source; archive retains existing members");
+    if (route == FlatMove) {
+      Check(Until(window, [&] { return notice.find("Use Copy") != std::string::npos; }) &&
+                !PromptButton(window, "Save archive as") && Bytes(input) == "incoming bytes" &&
+                Bytes(archive) == newBytes && Bytes(held) == oldBytes,
+            "Move into an archive refuses without modifying sources or containers");
+    } else {
+      Check(Until(window, [&] { return PromptButton(window, "Save archive as") != nullptr; }),
+            "refreshed incoming action requests an output name");
+      Check(PromptButton(window, "Save archive as")->Invoke() == B_OK, "accept suggested sibling name");
+      const auto saved = work / SuggestedArchiveCopyName(archive.string());
+      Check(Until(window, [&] {
+        try {
+          if (!fs::exists(saved)) return false;
+          const auto savedRoot = OpenArchive(saved.string());
+          const auto receiving = route == MillerAncestor ? savedRoot : ChildLocation(savedRoot, "sub");
+          return Member(receiving, "incoming.txt") == "incoming bytes";
+        } catch (const std::exception &) { return false; }
+      }), "Save As delivers bytes to the chosen column in the new container");
+      auto expected = newFiles;
+      expected[route == MillerAncestor ? "incoming.txt" : "sub/incoming.txt"] = "incoming bytes";
+      Check(Files(OpenArchive(saved.string())) == expected && Bytes(held) == oldBytes &&
+                Bytes(archive) == newBytes && Bytes(input) == "incoming bytes",
+            "selected archive and incoming source retain their original bytes");
+    }
     if (flat) from.CloseCurrent();
   }
   window->Quit();

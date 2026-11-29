@@ -281,9 +281,9 @@ int main() try {
   fault.clear();
   FileEntry originalTree;
   Pass(
-      !result.completed && !done && DurabilityError(result) &&
+      !result.completed && !done && !result.errors.empty() && !fs::exists(target) &&
           StatFile(virtualTree, originalTree) && originalTree.directory,
-      "archive-to-local Move does not update source archive after destination folder flush fails");
+      "archive-to-local Move refuses before creating or flushing a destination");
 
   auto extract = PrepareArchiveJob(true, {archive});
   SetArchiveDestination(extract, destination, "extracted");

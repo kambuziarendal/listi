@@ -36,23 +36,26 @@ int main(){
   auto result=Run(create,{});check(result.completed==1&&result.errors.empty(),format.id+" create");if(!result.errors.empty()){std::cerr<<result.errors[0]<<std::endl;continue;}
   try {
    std::string archive = create.destination;
+   std::string url = OpenArchive(archive);
    check(PrepareArchiveEditTarget(archive).archiveFormat == format.id,
          format.id + " detected from container, not file suffix");
    int revision = 0;
    auto member = [&](const char *path) {
-     return ChildLocation(OpenArchive(archive), path);
+     return ChildLocation(url, path);
    };
    auto save = [&](Job job) {
      const auto original = content(archive);
      job.archiveOutputLeaf = format.id + "-rev" + std::to_string(++revision) + format.extension;
      auto saved = Run(DecodeJob(EncodeJob(job, 0)), {});
      check(content(archive) == original, format.id + " retains prior revision " + std::to_string(revision));
-     if (saved.completed == 1)
+     if (saved.completed == 1) {
        archive = Join(root, job.archiveOutputLeaf);
+       url = OpenArchive(archive);
+     }
      return saved;
    };
    if (format.id == "ar") {
-     result = save(PrepareArchiveCopy(Job{Action::Copy,{root+"/in/new.txt"},OpenArchive(archive)}));
+     result = save(PrepareArchiveCopy(Job{Action::Copy,{root+"/in/new.txt"},url}));
      check(result.completed == 1 && content(member("new.txt")) == "added", "ar adds a file");
      result = save(PrepareArchiveMutation(Job{Action::Rename,{member("new.txt")},member("renamed.txt")}));
      check(result.completed == 1 && content(member("renamed.txt")) == "added", "ar renames a member");
@@ -77,7 +80,7 @@ int main(){
    result = save(PrepareArchiveMutation(Job{Action::Rename,{nested("new.txt")},nested("renamed.txt")}));
    check(result.completed==1 && !StatFile(nested("new.txt"),entry) && content(nested("renamed.txt"))=="added",
          format.id+" rename internal file");
-   result = save(PrepareArchiveMutation(Job{Action::Move,{nested("renamed.txt")},OpenArchive(archive)}));
+   result = save(PrepareArchiveMutation(Job{Action::Move,{nested("renamed.txt")},url}));
    check(result.completed==1 && !StatFile(nested("renamed.txt"),entry) && content(member("renamed.txt"))=="added",
          format.id+" move within the edited copy");
    result = save(PrepareArchiveCopy(Job{Action::Copy,{member("renamed.txt")},folder()}));

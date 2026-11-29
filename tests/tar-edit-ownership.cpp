@@ -37,7 +37,7 @@ int main(int argc, char **argv) {
     const auto oldPath = ChildLocation(OpenArchive(argv[1]), "old-name");
     const auto newPath = ChildLocation(OpenArchive(argv[1]), "new-name");
     auto edit = PrepareArchiveMutation(Job{Action::Rename, {oldPath}, newPath});
-    edit.archiveOutputLeaf = "updated-owners";
+    edit.archiveOutputLeaf = operation == "rename" ? "updated-owners" : operation + "-owners";
     auto result = Run(edit, {});
     if (operation == "rename")
       return result.errors.empty() && result.completed == 1 ? 0 : 1;

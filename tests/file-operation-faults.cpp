@@ -449,6 +449,12 @@ void TestDirectoryClaims(const fs::path &root, const fs::path &out) {
     };
     const auto result = Run(job, skip);
     const auto target = out / "shared";
+    if (prompts != 1 || result.completed != 1 || result.skipped != 2 || !result.errors.empty()) {
+      std::cerr << "Directory Skip All: prompts=" << prompts << " completed=" << result.completed
+                << " skipped=" << result.skipped << '\n';
+      for (const auto &error : result.errors)
+        std::cerr << error << '\n';
+    }
     Check(prompts == 1 && result.completed == 1 && result.skipped == 2 &&
               result.errors.empty() && Read(target / "first") == "first" &&
               !fs::exists(target / "second") && !fs::exists(target / "third") &&
