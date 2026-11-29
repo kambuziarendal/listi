@@ -80,6 +80,7 @@ class CompareWindow : public BWindow {
   BColumnListView *rows;
   std::unique_ptr<BFilePanel> picker;
   std::unique_ptr<BMessageRunner> timer;
+  CompareThreadFactory startThread;
   std::shared_ptr<WorkState> work;
   Listi::CompareResult result;
   bool busy = false, closing = false, haveResults = false;
@@ -134,34 +135,43 @@ class CompareWindow : public BWindow {
     result = {};
     haveResults = false;
     ClearRows();
+    try {
+      Listi::CompareRequest request{left->Text(), right->Text(), checksum};
+      heading = checksum ? "SHA-256 comparison. " : "Quick size comparison. ";
+      work = std::make_shared<WorkState>();
+      const BMessenger target(this);
+      BMessage tick(kTick);
+      timer = std::make_unique<BMessageRunner>(target, &tick, 500000);
+      startThread([state = work, target, request] {
+        Listi::TransferControl control;
+        control.proceed = [state] { return !state->cancel.load(); };
+        control.progress = [state](uint64_t n) { state->bytes += n; };
+        auto compared = Listi::CompareFolders(request, control);
+        {
+          std::lock_guard<std::mutex> lock(state->mutex);
+          state->result = std::move(compared);
+        }
+        target.SendMessage(kDone);
+      }).detach();
+    } catch (const std::exception &error) {
+      timer.reset();
+      work.reset();
+      Controls();
+      summary->SetText((std::string("Could not start comparison: ") + error.what()).c_str());
+      return;
+    }
+    // The window looper cannot receive kDone until this handler returns.
+    // Count only a worker that was actually started.
     busy = true;
     ++activeComparisons;
     Controls();
-    Listi::CompareRequest request{left->Text(), right->Text(), checksum};
-    heading = checksum ? "SHA-256 comparison. " : "Quick size comparison. ";
     summary->SetText((heading + "Reading folders recursively...").c_str());
-    work = std::make_shared<WorkState>();
-    auto state = work;
-    BMessenger target(this);
-    std::thread([state, target, request] {
-      Listi::TransferControl control;
-      control.proceed = [state] { return !state->cancel.load(); };
-      control.progress = [state](uint64_t n) { state->bytes += n; };
-      auto result = Listi::CompareFolders(request, control);
-      {
-        std::lock_guard<std::mutex> lock(state->mutex);
-        state->result = std::move(result);
-      }
-      target.SendMessage(kDone);
-    }).detach();
-    BMessage tick(kTick);
-    timer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, 500000);
   }
 
 public:
-  CompareWindow(const std::string &a, const std::string &b)
+  CompareWindow(const std::string &a, const std::string &b, CompareThreadFactory factory)
       : BWindow(BRect(100, 100, 1160, 690), "Listi: Compare folders",
-                B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS) {
+                B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS), startThread(factory) {
     left = new BTextControl("compare left", "Left folder:", a.c_str(), nullptr);
     right =
         new BTextControl("compare right", "Right folder:", b.c_str(), nullptr);
@@ -352,6 +362,12 @@ public:
 } // namespace
 bool FolderCompareBusy() { return activeComparisons.load() != 0; }
 
+BWindow *OpenFolderCompare(const std::string &left, const std::string &right,
+                           CompareThreadFactory startThread) {
+  return new CompareWindow(left, right, startThread);
+}
 BWindow *OpenFolderCompare(const std::string &left, const std::string &right) {
-  return new CompareWindow(left, right);
+  return OpenFolderCompare(left, right, [](std::function<void()> task) {
+    return std::thread(std::move(task));
+  });
 }

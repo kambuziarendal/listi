@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "VirtualFile.h"
+#include <functional>
+#include <thread>
 #include <string>
 #include <vector>
 namespace Listi {
@@ -46,4 +48,7 @@ bool CompareMatch(CompareState);
 } // namespace Listi
 class BWindow;
 BWindow *OpenFolderCompare(const std::string &left, const std::string &right);
+using CompareThreadFactory = std::thread (*)(std::function<void()>);
+BWindow *OpenFolderCompare(const std::string &left, const std::string &right,
+                           CompareThreadFactory startThread);
 bool FolderCompareBusy();
