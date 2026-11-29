@@ -3,6 +3,7 @@
 #include "TerminalSession.h"
 #include "vterm.h"
 
+#include <Alert.h>
 #include <Button.h>
 #include <Clipboard.h>
 #include <Font.h>
@@ -25,7 +26,8 @@ namespace Listi {
 namespace {
 
 constexpr uint32 kPollTerminal = 'tlpt';
-constexpr size_t kMaxPending = 1024 * 1024;
+// Room for libvterm to emit both bracketed-paste delimiters.
+constexpr size_t kPasteFramingReserve = 32;
 constexpr size_t kMaxHistory = 1000;
 constexpr float kPadding = 5;
 constexpr rgb_color kBackground{20, 22, 25, 255};
@@ -116,8 +118,9 @@ VTermKey SpecialKey(char byte, int32 physicalKey) {
 
 class TerminalView : public BView {
 public:
-  TerminalView()
-      : BView("terminal screen", B_WILL_DRAW | B_NAVIGABLE | B_FRAME_EVENTS) {
+  explicit TerminalView(size_t inputLimit)
+      : BView("terminal screen", B_WILL_DRAW | B_NAVIGABLE | B_FRAME_EVENTS),
+        inputLimit(inputLimit) {
     SetViewColor(B_TRANSPARENT_COLOR);
     SetFont(be_fixed_font);
     font_height metrics{};
@@ -424,7 +427,7 @@ private:
 
   static void Output(const char *bytes, size_t size, void *data) {
     auto &view = *static_cast<TerminalView *>(data);
-    if (size <= kMaxPending - view.pending.size())
+    if (size <= view.inputLimit - view.pending.size())
       view.pending.append(bytes, size);
   }
 
@@ -558,27 +561,37 @@ private:
     const void *data;
     ssize_t size;
     auto *message = be_clipboard->Data();
-    if (message &&
-        message->FindData("text/plain", B_MIME_TYPE, &data, &size) == B_OK &&
-        size >= 0 && size_t(size) + 32 <= kMaxPending - pending.size()) {
-      // Clipboard text may contain raw terminal control bytes, including an
-      // escape sequence that would end bracketed paste prematurely.
-      const auto *bytes = static_cast<const char *>(data);
-      std::string text;
-      text.reserve(size);
-      for (ssize_t index = 0; index < size; ++index) {
-        const auto byte = static_cast<uint8_t>(bytes[index]);
-        if (byte == '\r' || byte == '\n') {
-          if (byte != '\r' || index + 1 == size || bytes[index + 1] != '\n')
-            text += '\r';
-        } else if (byte == '\t' || (byte >= ' ' && byte != 127)) {
-          text += bytes[index];
-        }
-      }
-      vterm_keyboard_start_paste(state);
-      SendUtf8(state, text.data(), text.size(), VTERM_MOD_NONE);
-      vterm_keyboard_end_paste(state);
+    if (!message ||
+        message->FindData("text/plain", B_MIME_TYPE, &data, &size) != B_OK ||
+        size <= 0) {
+      be_clipboard->Unlock();
+      return;
     }
+    if (size_t(size) + kPasteFramingReserve > inputLimit - pending.size()) {
+      be_clipboard->Unlock();
+      (new BAlert("Terminal paste", "Not enough room in the terminal input queue. "
+                  "Nothing was pasted. Try again or paste less text.", "OK"))
+          ->Go(nullptr);
+      return;
+    }
+
+    // Clipboard text may contain raw terminal control bytes, including an
+    // escape sequence that would end bracketed paste prematurely.
+    const auto *bytes = static_cast<const char *>(data);
+    std::string text;
+    text.reserve(size);
+    for (ssize_t index = 0; index < size; ++index) {
+      const auto byte = static_cast<uint8_t>(bytes[index]);
+      if (byte == '\r' || byte == '\n') {
+        if (byte != '\r' || index + 1 == size || bytes[index + 1] != '\n')
+          text += '\r';
+      } else if (byte == '\t' || (byte >= ' ' && byte != 127)) {
+        text += bytes[index];
+      }
+    }
+    vterm_keyboard_start_paste(state);
+    SendUtf8(state, text.data(), text.size(), VTERM_MOD_NONE);
+    vterm_keyboard_end_paste(state);
     be_clipboard->Unlock();
     historyOffset = 0;
     selection = {};
@@ -591,6 +604,7 @@ private:
   VTermScreen *screen = nullptr;
   std::unique_ptr<BMessageRunner> runner;
   int64 pollGeneration = 0;
+  const size_t inputLimit;
   std::string pending;
   struct HistoryLine {
     std::vector<VTermScreenCell> cells;
@@ -608,11 +622,11 @@ private:
   bool selecting = false;
 };
 
-TerminalPanel::TerminalPanel(BMessenger owner, int lister)
+TerminalPanel::TerminalPanel(BMessenger owner, int lister, size_t inputLimit)
     : BGroupView(B_VERTICAL, 0),
       header(new BGroupLayout(B_HORIZONTAL, B_USE_HALF_ITEM_SPACING)),
       location(new BStringView("terminal location", TerminalName(lister))),
-      terminal(new TerminalView()),
+      terminal(new TerminalView(inputLimit)),
       position(new BButton("terminal position", "Move right", nullptr)),
       move(new BButton("Detach CLI", nullptr)),
       close(new BButton("Close CLI", nullptr)) {

@@ -283,7 +283,7 @@ public:
     if (m->what == kLoaded || m->what == kDone) {
       std::lock_guard<std::mutex> lock(delivery->mutex);
       busy = false;
-      if (delivery->session) {
+      if (delivery->session && delivery->session != session) {
         session = delivery->session;
         {
           std::lock_guard<std::mutex> guard(registryMutex);

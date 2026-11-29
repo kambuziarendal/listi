@@ -48,7 +48,7 @@ namespace {
 constexpr uint32 kLoad = 'pimg', kReady = 'pird', kFrame = 'pifr',
                  kFileAction = 'pifa', kPrevious = 'pipv', kNext = 'pinx', kPlay = 'pipl';
 
-constexpr uint32 kPhotoMenu = 'pipm';
+constexpr uint32 kPhotoMenu = 'pipm', kReload = 'pirl';
 constexpr uint32 kDetachEditor = 'pidt', kDoneEditing = 'pide';
 
 // Native JPEG translation writes a bitmap header followed by rows. Decode
@@ -424,6 +424,9 @@ ImagePreview::ImagePreview(bool standalone)
     button->Hide();
     return button;
   };
+  reload = addButton("↻", kReload);
+  reload->SetName("reload preview");
+  reload->SetToolTip("Reload preview from file");
   fileAction = addButton("Edit", kFileAction);
   previous = addButton("Previous", kPrevious);
   photoActions = addButton("Image…", kPhotoMenu);
@@ -453,6 +456,7 @@ void ImagePreview::AttachedToWindow() {
   closeQuickView->SetTarget(Window());
   dockControl->SetTarget(Window());
   fileAction->SetTarget(this);
+  reload->SetTarget(this);
   detachEditor->SetTarget(this);
   doneEditing->SetTarget(this);
   StartWatching(BMessenger(be_app), 'isav');
@@ -500,6 +504,10 @@ bool ImagePreview::ShowFile(const std::string &selection) {
   if (Listi::InterruptedVolumes().Contains(path))
     Listi::RetireReadWorker(loader);
   path = p;
+  ReloadFile();
+  return true;
+}
+void ImagePreview::ReloadFile() {
   photoView = {};
   draggingPhoto = false;
   cameraDetails.clear();
@@ -509,7 +517,6 @@ bool ImagePreview::ShowFile(const std::string &selection) {
   kind = Inspector::Kind::Unknown;
   playing = false;
   Request(1);
-  return true;
 }
 bool ImagePreview::BeginEditing(const std::string &p) {
   if (p.empty() || Listi::IsVirtual(p) || Listi::InterruptedVolumes().Contains(p))
@@ -609,6 +616,7 @@ void ImagePreview::UpdateControls() {
   fileAction->SetEnabled(media || canEdit);
   Listi::SetViewVisible(fileAction, !editor && ready && !path.empty() &&
                        (sourceText || unknown || (media && local)));
+  Listi::SetViewVisible(reload, !editor && !path.empty());
   Listi::SetViewVisible(detachEditor, editor);
   Listi::SetViewVisible(doneEditing, editor);
   previous->SetEnabled(pdf && page > 1);
@@ -627,6 +635,10 @@ void ImagePreview::Pulse() {
 }
 void ImagePreview::MessageReceived(BMessage *m) {
   switch (m->what) {
+  case kReload:
+    if (!editor && !path.empty())
+      ReloadFile();
+    return;
   case kDetachEditor:
     if (editor && DetachInspectorEditor(editor))
       RemoveEditor();
@@ -877,6 +889,10 @@ void ImagePreview::LayoutControls() {
     actionsRight -= dockControl->Bounds().Width() + 4;
     dockControl->MoveTo(std::max(0.f, actionsRight), 3);
   }
+  if (!reload->IsHidden(reload)) {
+    actionsRight -= reload->Bounds().Width() + 4;
+    reload->MoveTo(std::max(0.f, actionsRight), 3);
+  }
   photoActions->MoveTo(std::max(0.f, actionsRight - photoActions->Bounds().Width() - 8), 3);
   fileAction->MoveTo(std::max(0.f, actionsRight - fileAction->Bounds().Width() - 8), 3);
   const float doneLeft = actionsRight - doneEditing->Bounds().Width() - 8;
@@ -905,7 +921,7 @@ void ImagePreview::Draw(BRect update) {
   if (editor || !closeQuickView->IsHidden(closeQuickView)) {
     BString title(editor ? "Edit" : "Quick view");
     float right = Bounds().right;
-    for (auto button : {photoActions, fileAction, closeQuickView, dockControl,
+    for (auto button : {reload, photoActions, fileAction, closeQuickView, dockControl,
                         detachEditor, doneEditing})
       if (!button->IsHidden(button))
         right = std::min(right, button->Frame().left);

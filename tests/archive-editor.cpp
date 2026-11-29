@@ -10,6 +10,7 @@
 #include <Roster.h>
 #include <Button.h>
 #include <TextControl.h>
+#include <StringView.h>
 #include <Window.h>
 #include <mutex>
 #include <Directory.h>
@@ -138,6 +139,34 @@ void EditFromRefreshedPane(const std::string &url, const std::string &savedArchi
         other->Lock();
       }
       if (name && save && save->IsEnabled()) {
+        auto *status = dynamic_cast<BStringView *>(other->FindView("archive edit status"));
+        auto waitForResult = [&](const std::string &previous) {
+          const auto deadline = system_time() + 10000000;
+          while (status && system_time() < deadline) {
+            other->Unlock();
+            snooze(20000);
+            other->Lock();
+            if (save->IsEnabled() && previous != status->Text())
+              return true;
+          }
+          return false;
+        };
+        check(std::string(name->Text()) == SuggestedArchiveCopyName(physical(url)),
+              "new edit session suggests a sibling archive name");
+        const std::string draft = "already-taken.zip";
+        const auto occupied = Join(root, draft);
+        writeFile(occupied, "other file");
+        name->SetText(draft.c_str());
+        std::string previous = status ? status->Text() : "";
+        check(save->Invoke() == B_OK && waitForResult(previous) &&
+                  std::string(status->Text()).find("already exists") != std::string::npos &&
+                  draft == name->Text() && bytes(occupied) == "other file",
+              "failed save keeps the filename draft and occupied target bytes");
+        previous = status ? status->Text() : "";
+        check(other->PostMessage('aeop') == B_OK && waitForResult(previous) &&
+                  std::string(status->Text()).find("Editor opened") != std::string::npos &&
+                  draft == name->Text(),
+              "opening the external editor again preserves the filename draft");
         name->SetText(Leaf(output).c_str());
         check(save->Invoke() == B_OK, "submit the chosen unused archive filename");
       }

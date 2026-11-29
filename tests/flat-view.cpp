@@ -4,6 +4,7 @@
 #include "Common.h"
 #include "FileClipboard.h"
 #include "FlatView.h"
+#include "MainWindowMenu.h"
 #include "SearchWorker.h"
 #include "SearchWindow.h"
 #include "SavedSearches.h"
@@ -37,11 +38,13 @@ using namespace Listi;
 namespace {
 std::string root, denied;
 std::atomic<bool> pauseRoot{false}, dropCompletion{false};
+std::atomic<bool> rejectOpen{false};
 sem_id openedRoot, resumeRoot;
 }
 
 extern "C" status_t __real__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(const BMessenger *, BMessage *, BHandler *, bigtime_t);
 extern "C" status_t __wrap__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(const BMessenger *target, BMessage *m, BHandler *reply, bigtime_t timeout) {
+  if (m->what == kOpenPaths && rejectOpen.load()) return B_TIMED_OUT;
   if (m->what == kSearchDone && dropCompletion.load()) return B_TIMED_OUT;
   return __real__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(target,m,reply,timeout);
 }
@@ -110,14 +113,17 @@ std::set<std::string> Folders(const BColumnListView &results) {
 class TestWindow : public BWindow {
 public:
   std::string opened;
+  int openCount = 0;
   int contextClicks = 0;
   TestWindow() : BWindow(BRect(50, 50, 700, 450), "Test lister", B_TITLED_WINDOW,
                          B_ASYNCHRONOUS_CONTROLS) {}
   void MessageReceived(BMessage *message) override {
     if (message->what == kFlatContext)
       ++contextClicks;
-    else if (message->what == kOpenPaths)
+    else if (message->what == kOpenPaths) {
+      ++openCount;
       opened = message->GetString("path", "");
+    }
     else
       BWindow::MessageReceived(message);
   }
@@ -304,12 +310,25 @@ int main() {
     *be_clipboard->Data() = previous;
     be_clipboard->Commit();
     be_clipboard->Unlock();
+    rejectOpen = true;
     rows->ItemInvoked();
     return copied.size() == 1 && copied.front().path == second;
   }), "selection commands, native file clipboard and invocation use the selected nested file");
+  Check(Await([&] { return Inspect(flat, [](BWindow &window) {
+    return TextContains(window, "flat Shelf status", "Open request was not sent") &&
+           static_cast<TestWindow &>(window).openCount == 0;
+  }); }), "rejected double-click reports non-delivery and does not open the file");
+  rejectOpen = false;
+  Inspect(flat, [](BWindow &window) {
+    BMessage retry(kOpenSystem);
+    window.FindView("flat view")->MessageReceived(&retry);
+    return true;
+  });
   Check(Await([&] { return Inspect(flat, [&](BWindow &window) {
-    return static_cast<TestWindow &>(window).opened == second;
-  }); }), "double-click dispatches the actual nested file to the opener");
+    auto &host = static_cast<TestWindow &>(window);
+    return host.opened == second && host.openCount == 1 &&
+           TextContains(window, "flat Shelf status", "Open request sent");
+  }); }), "explicit retry dispatches the nested file exactly once");
 
   auto rightClickRootFile = [&](bool selectAll) {
     return Inspect(flat, [&](BWindow &window) {
@@ -443,15 +462,23 @@ int main() {
              rows->CurrentSelection() == rows->RowAt(1);
     });
   }), "descending sort keeps the selected original");
+  // Same-criteria refresh reconciles with the last complete snapshot. A new
+  // hit distinguishes the finished refresh from the still-visible old rows.
+  const auto newest = nested + "/same.zzz";
+  std::ofstream(newest) << "new hit";
   search.SendMessage(kSearchStart);
   Check(Await([&] {
     return Inspect(search, [&](BWindow &window) {
       auto rows = searchRows(window);
-      return rows && rows->CountRows() == 2 && !rows->CurrentSelection() &&
-             resultName(rows->RowAt(0)) == "same.txt.old" &&
+      return rows && rows->CountRows() == 3 &&
+             resultName(rows->RowAt(0)) == "same.zzz" &&
+             resultName(rows->RowAt(1)) == "same.txt.old" &&
+             resultName(rows->RowAt(2)) == "same.txt" &&
+             rows->CurrentSelection() == rows->RowAt(2) &&
              TextContains(window, "search status", "Complete snapshot");
     });
-  }), "new search inserts arriving hits in the selected order");
+  }), "refresh inserts the new hit in sort order and keeps the selected original");
+  unlink(newest.c_str());
   search.SendMessage(B_QUIT_REQUESTED);
   Check(Await([&] { return !search.IsValid(); }), "Find files closes after retry");
   bool closedEveryTime = true;

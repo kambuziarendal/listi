@@ -214,6 +214,12 @@ void CheckDiscardPreview(BApplication &app, const std::string &folder) {
   Check(view->BeginEditing(path), "open text in Inspector");
   auto *body = View<BTextView>(host, "editor text");
   body->Insert("unwanted draft");
+  const std::string dirty = body->Text();
+  auto *reload = View<BButton>(host, "reload preview");
+  BMessage queuedReload(*reload->Message());
+  view->MessageReceived(&queuedReload);
+  Check(reload->IsHidden(reload) && view->HasEditor() && dirty == body->Text() &&
+            Read(path) == original, "queued preview reload leaves the active draft intact");
   auto *done = VisibleButton(view, "Done");
   Check(done && done->Invoke() == B_OK, "ask to close dirty editor");
   host->Unlock();
@@ -259,6 +265,24 @@ void CheckDiscardPreview(BApplication &app, const std::string &folder) {
   host->Unlock();
   await(imageVisible, "PNG still draws after hide and re-enable");
   Check(Read(path) == original, "discard never wrote the draft");
+  host->Lock();
+  view->ShowFile(path);
+  host->Unlock();
+  auto displays = [&](const std::string &value) {
+    auto *shown = dynamic_cast<BTextView *>(view->FindView("preview text"));
+    return shown && value == shown->Text();
+  };
+  await([&] { return displays(original); }, "Quick view shows original bytes");
+  const std::string updated = "New bytes from an external save.\n";
+  std::ofstream(path) << updated;
+  host->Lock();
+  Check(view->ShowFile(path) && displays(original),
+        "same selection does not reset the loaded preview on every UI signal");
+  Check(!reload->IsHidden(reload) && reload->Invoke() == B_OK,
+        "reload preview is available without changing selection");
+  host->Unlock();
+  await([&] { return view->File() == path && displays(updated); },
+        "explicit Quick view reload displays externally changed bytes at the same path");
   host->Lock(); host->Quit();
   unlink(photo.c_str()); unlink(path.c_str());
 }

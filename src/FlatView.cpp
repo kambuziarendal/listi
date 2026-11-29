@@ -278,9 +278,13 @@ class FlatView : public BGroupView {
 
   void Open(const std::string &path) {
     BMessage open(kOpenPaths);
-    open.AddString("path", path.c_str());
-    open.AddString("mode", "system");
-    owner.SendMessage(&open, (BHandler *)nullptr, 0);
+    const bool sent = open.AddString("path", path.c_str()) == B_OK &&
+                      open.AddString("mode", "system") == B_OK &&
+                      owner.SendMessage(&open, (BHandler *)nullptr, 0) == B_OK;
+    const char *notice = sent ? "Open request sent."
+                              : "Open request was not sent. Try again.";
+    shelfStatus->SetText(notice);
+    shelfStatus->SetToolTip(notice);
   }
 
   void Collect() {
