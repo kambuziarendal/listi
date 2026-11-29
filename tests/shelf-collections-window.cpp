@@ -13,6 +13,7 @@
 #include <StringView.h>
 #include <TextControl.h>
 #include <Window.h>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -22,6 +23,15 @@
 
 using namespace Listi;
 namespace fs = std::filesystem;
+// Add a real reference after resolution but before the revision is committed.
+static std::atomic<Shelf *> changeDuringLookup{nullptr};
+extern "C" void __real__ZN5Listi22ResolveShelfReferencesERSt6vectorINS_10ShelfEntryESaIS1_EE(std::vector<ShelfEntry> &);
+extern "C" void __wrap__ZN5Listi22ResolveShelfReferencesERSt6vectorINS_10ShelfEntryESaIS1_EE(std::vector<ShelfEntry> &entries) {
+  __real__ZN5Listi22ResolveShelfReferencesERSt6vectorINS_10ShelfEntryESaIS1_EE(entries);
+  if (auto *changing = changeDuringLookup.exchange(nullptr))
+    changing->Add({entries.front().path + ".extra"});
+}
+
 namespace {
 struct Fixture {
   fs::path root;
@@ -462,10 +472,20 @@ int main() {
     shelf->Load(collection.Find("Dinner")->entries, shelf->Snapshot().revision);
     const auto renamed = fixture.root / "renamed-while-closed";
     fs::rename(original, renamed);
+    const auto extra = renamed.string() + ".extra";
+    std::ofstream(extra) << "added during lookup";
+    changeDuringLookup.store(shelf.get());
     OpenShelfWindow({}, shelf, messenger, BRect(50, 50, 590, 450), store);
+    Check(Until([&] { return Status(app.WindowAt(0), "The Shelf changed during lookup."); }),
+          "discarded reference lookup is not reported as a successful refresh");
+    const auto raced = shelf->Snapshot();
+    Check(raced.entries.size() == 2 && raced.entries[0].path == original.string() &&
+              raced.entries[1].path == extra, "old lookup cannot overwrite the newer Shelf");
+    Check(Click(app.WindowAt(0), "Refresh"), "retry the lookup on the current Shelf");
     Check(Until([&] {
             const auto restored = shelf->Snapshot();
-            return restored.entries[0].path == renamed.string() &&
+            return Status(app.WindowAt(0), "Shelf refreshed.") && restored.entries.size() == 2 &&
+                   restored.entries[1].path == extra && restored.entries[0].path == renamed.string() &&
                    restored.entries[0].State() == ShelfState::Ready;
           }), "reopening Shelf resolves a rename while its window was closed");
     messenger.SendMessage(B_QUIT_REQUESTED);

@@ -171,12 +171,12 @@ void Shelf::Load(std::vector<ShelfEntry> entries, size_t revision) {
   ++current.revision;
 }
 
-void Shelf::RefreshSavedReferences() {
+bool Shelf::RefreshSavedReferences() {
   auto next = Snapshot();
   ResolveShelfReferences(next.entries);
   std::lock_guard<std::mutex> lock(mutex);
   if (current.revision != next.revision)
-    return;
+    return false;
   for (size_t i = 0; i < next.entries.size(); ++i) {
     auto &old = current.entries[i];
     auto &updated = next.entries[i];
@@ -187,9 +187,10 @@ void Shelf::RefreshSavedReferences() {
          !(old.proof->parent == updated.proof->parent))) {
       current.entries = std::move(next.entries);
       ++current.revision;
-      return;
+      break;
     }
   }
+  return true;
 }
 
 void Shelf::Relink(const std::string &oldPath, const std::string &newPath,

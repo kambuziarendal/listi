@@ -52,6 +52,7 @@ struct Delivery {
   std::unique_ptr<PropertySnapshot> snapshot;
   std::shared_ptr<PropertySession> session;
   std::string error;
+  bool changed = false;
 };
 class PropertiesWindow : public BWindow {
   std::shared_ptr<PropertySession> session;
@@ -69,7 +70,8 @@ class PropertiesWindow : public BWindow {
   BButton *save, *remove, *discard, *edit, *create, *refresh, *apply;
   BButton *showColumn, *index;
   bool busy = false, creating = false, confirmRemove = false;
-  std::string originalName, originalValue;
+  bool stale = false, retainPermissions = false;
+  std::string originalName, originalValue, cleanPermissions;
   type_code originalType = B_STRING_TYPE;
   mode_t permissionBase = 0;
   type_code Type() const {
@@ -90,7 +92,7 @@ class PropertiesWindow : public BWindow {
     return current.str();
   }
   bool PermissionDirty() const {
-    return session && PermissionText() != permissions->Text();
+    return session && cleanPermissions != permissions->Text();
   }
   void Status(const std::string &s) {
     status->SetText(s.c_str());
@@ -104,19 +106,20 @@ class PropertiesWindow : public BWindow {
     return line;
   }
   void Controls() {
+    const bool ready = !busy && !stale;
     bool writable = (editing && editing->editable) || creating;
-    name->SetEnabled(!busy && creating);
-    value->MakeEditable(!busy && writable);
-    typeField->SetEnabled(!busy && creating);
-    save->SetEnabled(!busy && writable);
-    remove->SetEnabled(!busy && editing && editing->editable);
-    discard->SetEnabled(!busy);
-    edit->SetEnabled(!busy);
-    showColumn->SetEnabled(!busy && pane.IsValid());
-    index->SetEnabled(!busy && session);
-    create->SetEnabled(!busy && snapshot.writableKind);
+    name->SetEnabled(ready && creating);
+    value->MakeEditable(ready && writable);
+    typeField->SetEnabled(ready && creating);
+    save->SetEnabled(ready && writable);
+    remove->SetEnabled(ready && editing && editing->editable);
+    discard->SetEnabled(!busy && (!stale || PermissionDirty()));
+    edit->SetEnabled(ready);
+    showColumn->SetEnabled(ready && pane.IsValid());
+    index->SetEnabled(ready && session);
+    create->SetEnabled(ready && snapshot.writableKind);
     refresh->SetEnabled(!busy);
-    permissions->SetEnabled(!busy && snapshot.writableKind &&
+    permissions->SetEnabled(ready && snapshot.writableKind &&
                             !(snapshot.stat.st_mode & 07000));
     apply->SetEnabled(permissions->IsEnabled());
     remove->SetLabel(confirmRemove ? "Confirm remove" : "Remove attribute");
@@ -134,11 +137,16 @@ class PropertiesWindow : public BWindow {
     heading->SetText("Choose an attribute and Edit, or create a new one.");
     if (!keepPermissionDraft) {
       permissionBase = snapshot.stat.st_mode & 07777;
-      permissions->SetText(PermissionText().c_str());
+      cleanPermissions = stale ? "" : PermissionText();
+      permissions->SetText(cleanPermissions.c_str());
     }
     Controls();
   }
   bool MayReplaceDraft() {
+    if (stale) {
+      Status("Properties are out of date. Refresh before editing.");
+      return false;
+    }
     if (Dirty() || PermissionDirty()) {
       Status(
           "Save or Discard your draft before loading another value or refreshing.");
@@ -148,9 +156,11 @@ class PropertiesWindow : public BWindow {
   }
   void Work(std::function<void(PropertySession &)> change = {},
             bool keepPermissionDraft = false) {
-    if (busy)
+    if (busy || (stale && change))
       return;
     delivery->completion.clear();
+    delivery->changed = false;
+    retainPermissions = keepPermissionDraft;
     busy = true;
     Controls();
     Status(change ? "Saving metadata..." : "Reading properties...");
@@ -158,9 +168,8 @@ class PropertiesWindow : public BWindow {
     auto current = session;
     auto target = BMessenger(this);
     auto originalPath = path;
-    std::thread([holder, current, target, originalPath, change, keepPermissionDraft]() mutable {
+    std::thread([holder, current, target, originalPath, change]() mutable {
       BMessage done(kFinished);
-      done.AddBool("keepPermissionDraft", keepPermissionDraft);
       bool changed = false;
       try {
         if (!current)
@@ -177,10 +186,8 @@ class PropertiesWindow : public BWindow {
       } catch (const std::exception &e) {
         std::lock_guard<std::mutex> lock(holder->mutex);
         holder->snapshot.reset();
-        holder->error =
-            (changed ? std::string("Metadata saved, but refresh failed: ")
-                     : std::string()) +
-            e.what();
+        holder->changed = changed;
+        holder->error = e.what();
       }
       target.SendMessage(&done);
     }).detach();
@@ -333,10 +340,20 @@ public:
       busy = false;
       std::lock_guard<std::mutex> lock(delivery->mutex);
       if (!delivery->error.empty()) {
-        Status(delivery->error);
+        if (delivery->changed) {
+          stale = true;
+          Listi::ClearColumnRows(*attributes);
+          details->SetText("Properties are out of date. Refresh to read the saved metadata.");
+          // A successful attribute save consumes that draft, not a separate
+          // mode edit. Keep its original expected mode for the next Apply.
+          Reset(retainPermissions);
+        }
+        Status((stale ? std::string("Metadata saved, but refresh failed: ") : std::string()) +
+               delivery->error);
         Controls();
         break;
       }
+      stale = false;
       snapshot = std::move(*delivery->snapshot);
       delivery->snapshot.reset();
       session = delivery->session;
@@ -350,10 +367,9 @@ public:
         if (a.name == selectedName)
           attributes->SetFocusRow(row, true);
       }
-      const bool keepPermissions = message->GetBool("keepPermissionDraft", false);
-      Reset(keepPermissions);
+      Reset(retainPermissions);
       Status(
-          keepPermissions ? "Attribute saved. Apply or Discard the permission draft."
+          retainPermissions ? "Attribute saved. Apply or Discard the permission draft."
           : !delivery->completion.empty() ? delivery->completion
           : snapshot.limited
               ? "Attribute limit reached. Some entries are not shown."
@@ -361,13 +377,14 @@ public:
       break;
     }
     case kRefresh:
-      if (!busy && MayReplaceDraft())
-        Work();
+      if (!busy && (stale || MayReplaceDraft()))
+        Work({}, stale && PermissionDirty());
       break;
     case kDiscard:
       if (!busy) {
         Reset();
-        Status("Draft discarded. Stored metadata is unchanged.");
+        Status(stale ? "Draft cleared. Saved changes remain on disk. Refresh to reload."
+                     : "Draft cleared. No changes were written by Discard.");
       }
       break;
     case kNew:

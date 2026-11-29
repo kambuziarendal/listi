@@ -55,7 +55,8 @@ public:
               std::optional<size_t> expectedRevision = std::nullopt);
   void Clear();
   void Load(std::vector<ShelfEntry> entries, size_t revision);
-  void RefreshSavedReferences();
+  // False if a newer Shelf revision displaced the lookup.
+  bool RefreshSavedReferences();
   void Relink(const std::string &oldPath, const std::string &newPath,
               size_t revision,
               const std::optional<NodeIdentity> &expected = std::nullopt,

@@ -309,7 +309,11 @@ public:
       c.Check();
     } catch (const Listi::Cancelled &) {
       return;
+    } catch (const Inspector::PdfEndOfDocument &e) {
+      result.AddBool("pdfEnd", true);
+      result.AddString("caption", e.what());
     } catch (const std::exception &e) {
+      result.AddBool("failed", true);
       result.AddString("caption", e.what());
     }
     result.AddInt32("kind", static_cast<int32>(kind));
@@ -700,7 +704,11 @@ void ImagePreview::MessageReceived(BMessage *m) {
       }
       return;
     }
-    kind = static_cast<Inspector::Kind>(m->GetInt32("kind", 0));
+    const bool pdfEnd = m->GetBool("pdfEnd", false);
+    const bool keepPdf = kind == Inspector::Kind::Pdf && bitmap &&
+                         (pdfEnd || m->GetBool("failed", false));
+    if (!keepPdf)
+      kind = static_cast<Inspector::Kind>(m->GetInt32("kind", 0));
     cameraDetails = m->GetString("camera", "");
     hasLocation = m->FindDouble("latitude", &latitude) == B_OK &&
                   m->FindDouble("longitude", &longitude) == B_OK;
@@ -710,17 +718,18 @@ void ImagePreview::MessageReceived(BMessage *m) {
     const bool validPage = m->GetBool("pageValid", false);
     if (validPage)
       page = resultPage;
-    bool beyondLastPage = kind == Inspector::Kind::Pdf && !validPage &&
-                          resultPage > page && bitmap;
-    if (beyondLastPage)
+    if (pdfEnd && keepPdf && resultPage - 1 == page)
       lastPage = page;
-    if (!beyondLastPage && !m->GetBool("keepBitmap", false)) {
+    if (!keepPdf && !m->GetBool("keepBitmap", false)) {
       delete bitmap;
       bitmap = image.release();
     }
     caption = m->GetString("caption", "");
-    if (beyondLastPage)
-      caption += " (showing page " + std::to_string(page) + ")";
+    if (keepPdf) {
+      const auto shown = "Showing page " + std::to_string(page);
+      caption = shown + (pdfEnd ? " (last page)." : "; page " + std::to_string(resultPage) +
+                         " could not be loaded. Try again. " + caption);
+    }
     if (const char *content = m->GetString("text", nullptr)) {
       text->SetText(content);
       text->Select(0, 0);

@@ -328,7 +328,7 @@ class ShelfWindow : public BWindow {
       BMessage done(kResolveFinished);
       try {
         if (name.empty()) {
-          working->RefreshSavedReferences();
+          done.AddBool("refreshed", working->RefreshSavedReferences());
         } else {
           working->Load(std::move(entries), revision);
           done.AddString("loaded", name.c_str());
@@ -596,8 +596,10 @@ public:
         else if (const char *loaded = message->GetString("loaded", nullptr))
           Status(std::string("Loaded “") + loaded +
                  "”. Relink any unavailable references.");
-        else
+        else if (message->GetBool("refreshed", false))
           Status("Shelf refreshed.");
+        else
+          Status("The Shelf changed during lookup. Refresh again to check the current references.");
         return;
       case kSelect:
         UpdateSelection(shelf->Snapshot());

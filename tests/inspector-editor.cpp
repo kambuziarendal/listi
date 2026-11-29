@@ -24,6 +24,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -74,6 +75,66 @@ std::vector<uint32> Capture(ImagePreview *view, BRect local) {
       pixels.push_back((uint32(row[2]) << 16) | (uint32(row[1]) << 8) | row[0]);
   }
   return pixels;
+}
+
+void CheckSharedSave(BApplication &app, const std::string &pair) {
+  const auto entry = pair + "/entry", sibling = pair + "/sibling";
+  struct stat node{}, alias{};
+  Check(!stat(entry.c_str(), &node) && !stat(sibling.c_str(), &alias) &&
+            node.st_dev == alias.st_dev && node.st_ino == alias.st_ino && node.st_nlink == 2,
+        "editor fixture has two names for one inode");
+  const auto original = Read(entry);
+  OpenInspectorEditor(entry, nullptr);
+  auto *window = app.WindowAt(0);
+  Check(window && window->Lock(), "linked editor opened");
+  BMessenger editor(window);
+  auto *body = View<BTextView>(window, "editor text");
+  const auto draft = original + " updated";
+  body->Select(body->TextLength(), body->TextLength());
+  body->Insert(" updated");
+  Check(draft == body->Text(), "linked document draft prepared without changing the file");
+  window->Unlock();
+
+  for (int choice : {0, 1}) {
+    Check(editor.SendMessage('ieSv') == B_OK, "request shared-file save");
+    bool answered = false;
+    const auto deadline = system_time() + 5000000;
+    while (!answered && system_time() < deadline) {
+      for (int i = 0; i < app.CountWindows(); ++i) {
+        auto *alert = dynamic_cast<BAlert *>(app.WindowAt(i));
+        if (!alert || !alert->Lock())
+          continue;
+        const bool expected = std::string(alert->TextView()->Text()).find("2 hard links") != std::string::npos &&
+            alert->DefaultButton() == alert->ButtonAt(0) &&
+            std::string(alert->ButtonAt(0)->Label()) == "Cancel" && alert->ButtonAt(1) &&
+            std::string(alert->ButtonAt(1)->Label()) == "Save all links";
+        if (expected)
+          answered = alert->ButtonAt(choice)->Invoke() == B_OK;
+        alert->Unlock();
+        if (answered)
+          break;
+      }
+      if (!answered)
+        snooze(20000);
+    }
+    Check(answered, "shared-file prompt identifies both links and defaults to Cancel");
+    Send(editor, 'ieTk');
+    if (!choice) {
+      Check(window->Lock(), "inspect cancelled save");
+      const bool keptDraft = draft == body->Text();
+      window->Unlock();
+      Check(keptDraft && !InspectorEditorsAllowQuit() && Read(entry) == original && Read(sibling) == original,
+            "cancel keeps both linked names unchanged and the draft open");
+    }
+  }
+  Check(Read(entry) == draft && Read(sibling) == draft &&
+            !stat(sibling.c_str(), &alias) && alias.st_dev == node.st_dev &&
+            alias.st_ino == node.st_ino && alias.st_nlink == 2 && InspectorEditorsAllowQuit(),
+        "explicit shared save updates both names on the original inode");
+  editor.SendMessage(B_QUIT_REQUESTED);
+  for (int i = 0; i < 100 && editor.IsValid(); ++i)
+    snooze(20000);
+  Check(!editor.IsValid(), "linked editor closed");
 }
 
 void CheckDiscardPreview(BApplication &app, const std::string &folder) {
@@ -286,6 +347,8 @@ void CheckInlineEditor(BApplication &app, const std::string &path,
 
 int main() {
   BApplication app("application/x-vnd.Listi-InspectorEditorTest");
+  if (const char *pair = getenv("LISTI_EDITOR_LINK_PAIR"))
+    CheckSharedSave(app, pair);
   char tmp[] = "/tmp/Listi-editor-XXXXXX";
   Check(mkdtemp(tmp) != nullptr, "private test directory");
   for (bool crlf : {false, true}) {

@@ -276,6 +276,10 @@ responsive. Use **Search > Find and replace…** (Command+F) for literal text,
 changes the display only. Undo and redo are available in the Edit menu.
 An asterisk in the window title marks unsaved changes. **Save** (Command+S)
 preserves the original UTF-8 marker, LF or CRLF convention and BFS attributes.
+If the file has multiple hard links, Save asks before changing the contents
+under all those names. Cancel leaves the draft open and the file untouched.
+Listi checks the link count again just before writing. This is not a lock
+against another process creating a link during the write.
 Closing with edits offers **Discard**, **Cancel** or **Save**.
 
 If the source was replaced or its bytes changed, Listi refuses the save and

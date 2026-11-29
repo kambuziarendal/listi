@@ -19,11 +19,38 @@
 #include <TextControl.h>
 #include <TextView.h>
 #include <Window.h>
+#include <atomic>
 #include <fstream>
 #include <iostream>
 #include <set>
 #include <stdexcept>
 #include <unistd.h>
+
+namespace {
+std::atomic_bool failNextRead{false};
+std::atomic_int fixtureWrites{0};
+}
+
+Listi::PropertySnapshot RealRead(Listi::PropertySession *)
+    asm("__real__ZN5Listi15PropertySession4ReadEv");
+Listi::PropertySnapshot WrappedRead(Listi::PropertySession *session)
+    asm("__wrap__ZN5Listi15PropertySession4ReadEv");
+Listi::PropertySnapshot WrappedRead(Listi::PropertySession *session) {
+  if (failNextRead.exchange(false))
+    throw std::runtime_error("Injected properties refresh failure");
+  return RealRead(session);
+}
+
+ssize_t RealWrite(BNode *, const char *, type_code, off_t, const void *, size_t)
+    asm("__real__ZN5BNode9WriteAttrEPKcjlPKvm");
+ssize_t WrappedWrite(BNode *, const char *, type_code, off_t, const void *, size_t)
+    asm("__wrap__ZN5BNode9WriteAttrEPKcjlPKvm");
+ssize_t WrappedWrite(BNode *node, const char *name, type_code type, off_t offset,
+                     const void *data, size_t size) {
+  if (BString(name) == "Listi:ui-label" || BString(name) == "Listi:ui-draft")
+    ++fixtureWrites;
+  return RealWrite(node, name, type, offset, data, size);
+}
 
 namespace {
 constexpr const char *kLabel = "Listi:ui-label", *kNumber = "Listi:ui-number";
@@ -197,6 +224,7 @@ int main() {
           }),
           "both panes start in their shared remembered Icons view");
 
+    const int setupWrites = fixtureWrites.load();
     const auto device = first.Read().stat.st_dev;
     index_info beforeIndex{};
     const bool hadIndex = fs_stat_index(device, kLabel, &beforeIndex) == 0;
@@ -238,7 +266,22 @@ int main() {
       permissions->SetText("0600");
       // Changing mode elsewhere must not rebase the pending permission edit.
       Check(chmod(f.first.c_str(), 0640) == 0, "simulate external permission edit");
+      failNextRead = true;
       properties->MessageReceived(&save);
+    }
+    Check(Await([&] {
+      WindowLock lock(properties);
+      return ContainsStatus(*properties, "Metadata saved, but refresh failed");
+    }), "attribute write and subsequent read failure are reported separately");
+    {
+      WindowLock lock(properties);
+      auto mode = dynamic_cast<BTextControl *>(properties->FindView("property permissions"));
+      BNode stored(f.first.c_str());
+      Check(Listi::AttributeCell(stored, "Listi:ui-draft") == "saved independently" &&
+                mode && std::string(mode->Text()) == "0600" &&
+                fixtureWrites == setupWrites + 1 && !properties->QuitRequested(),
+            "saved attribute is on disk; only the unrelated permission draft blocks closing");
+      Check(Click(*properties, "Refresh"), "retry the read with a pending permission draft");
     }
     Check(Await([&] {
             WindowLock lock(properties);
@@ -486,21 +529,39 @@ int main() {
       Check(editor && editor->IsEditable() &&
                 BString(editor->Text()) == "edited",
             "editable Properties draft remains intact");
+      failNextRead = true;
       Check(Click(*properties, "Save attribute"),
             "draft saves through Properties");
+    }
+    Check(Await([&] {
+      WindowLock lock(properties);
+      return ContainsStatus(*properties, "Metadata saved, but refresh failed");
+    }), "existing attribute saved even when its refreshed snapshot is unavailable");
+    {
+      WindowLock lock(properties);
+      Check(Listi::AttributeCell(node, kLabel) == "edited" && fixtureWrites == setupWrites + 2 &&
+                properties->QuitRequested() && !Click(*properties, "Save attribute"),
+            "a saved edit is not a pending draft or eligible for another Save");
+      BMessage discard('prdc');
+      properties->MessageReceived(&discard);
+      Check(ContainsStatus(*properties, "Saved changes remain on disk") &&
+                Click(*properties, "Refresh"), "Discard never claims to undo the saved value; Refresh retries");
     }
     Check(Await([&] {
             WindowLock lock(properties);
             return ContainsStatus(*properties, "Properties loaded.") &&
                    Listi::AttributeCell(node, kLabel) == "edited" &&
-                   Listi::AttributeCell(node, kNumber) == "-14";
+                   Listi::AttributeCell(node, kNumber) == "-14" &&
+                   fixtureWrites == setupWrites + 2;
           }),
-          "saved draft edits only its original attribute");
+          "read-only retry reloads the saved edit without a second attribute write");
     {
       WindowLock lock(properties);
       auto *list = dynamic_cast<BColumnListView *>(
           properties->FindView("property attributes"));
       SelectAttribute(*list, kLabel);
+      Check(Cell(*list->CurrentSelection(), 2) == "edited",
+            "Properties displays the newly committed value after retry");
       list->SetFocusRow(list->CurrentSelection(), true);
       Check(chmod(f.first.c_str(), 0064) == 0, "set a mode with no owner bits");
       BMessage refresh('prrf');

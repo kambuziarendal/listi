@@ -4,6 +4,11 @@ The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain 
 
 ## Unreleased
 
+- If saving an attribute succeeds but reading the updated properties fails, Refresh reloads the saved value without writing again. Separate unsaved permission edits are retained.
+- Saving edited text through one of several hard links asks before changing the shared file. Cancel keeps all names and bytes unchanged.
+- PDF preview keeps the displayed page after a rendering error and lets you retry. Next is disabled only at a confirmed end of document.
+- The Shelf reports when a newer edit caused a reference lookup to be discarded. Refresh checks the current references again.
+
 - Folder history clears the previous version's files when the timeline changes. After a read failure, Refresh retries the selected version.
 - If a folder comparison cannot start its worker, the window shows the error and stays available for retry or close.
 

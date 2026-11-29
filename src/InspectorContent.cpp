@@ -154,6 +154,33 @@ private:
   std::string directory;
 };
 
+// Only the exact range diagnostic identifies the last displayed page. Other
+// Poppler failures can share its exit code. Keep stderr bounded and never
+// block the renderer if a malformed document produces many diagnostics.
+class PdfDiagnostics {
+public:
+  PdfDiagnostics() {
+    if (pipe2(pipeFds, O_NONBLOCK | O_CLOEXEC) != 0)
+      throw std::runtime_error("Cannot prepare PDF renderer diagnostics");
+  }
+  ~PdfDiagnostics() {
+    close(pipeFds[0]);
+    close(pipeFds[1]);
+  }
+  int Writer() const { return pipeFds[1]; }
+  bool ConfirmsEnd(int requested) const {
+    const std::string expected = "Wrong page range given: the first page (" +
+        std::to_string(requested) + ") can not be after the last page (" +
+        std::to_string(requested - 1) + ").\n";
+    char bytes[256];
+    const ssize_t size = read(pipeFds[0], bytes, sizeof(bytes));
+    return size == ssize_t(expected.size()) &&
+           memcmp(bytes, expected.data(), expected.size()) == 0;
+  }
+private:
+  int pipeFds[2];
+};
+
 void CopyPdf(Input &input, const std::string &destination,
              const Listi::TransferControl &control) {
   int fd = open(destination.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -416,11 +443,11 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page,
                         source.c_str(), prefix.c_str(), nullptr};
   pid_t child;
   control.Check();
+  PdfDiagnostics diagnostics;
   posix_spawn_file_actions_t actions;
   if (posix_spawn_file_actions_init(&actions) != 0)
     throw std::runtime_error("Cannot prepare PDF renderer");
-  int result = posix_spawn_file_actions_addopen(
-      &actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+  int result = posix_spawn_file_actions_adddup2(&actions, diagnostics.Writer(), STDERR_FILENO);
   if (result == 0)
     result = posix_spawn(&child, args[0], &actions, nullptr,
                          const_cast<char *const *>(args), environ);
@@ -434,6 +461,8 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page,
       pid_t done = waitpid(child, &status, WNOHANG);
       if (done == child) {
         child = -1;
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 99 && diagnostics.ConfirmsEnd(page))
+          throw PdfEndOfDocument();
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
           throw std::runtime_error("PDF page unavailable or document is locked");
         break;

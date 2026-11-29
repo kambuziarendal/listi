@@ -63,6 +63,8 @@ WRAPS = {
     "recovery-inventory": ["lstat", "access"],
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
     "message-store-faults": ["mkstemp", "write", "close", "fsync", "renameat"],
+    "inspector-content": ["_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_",
+                          "_ZN5BView10DrawStringEPKc6BPointP16escapement_delta"],
     "inspector-document": ['fsync'],
     "clipboard-text-file": ['write', 'close', 'fsync'],
     "archive-move-scaling": ['lstat', 'realpath'],
@@ -72,7 +74,9 @@ WRAPS = {
     "directory-delivery": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', 'fstatat', 'opendir', 'readdir', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl'],
     "operation-queue": ['_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
     "flat-view": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
+    "shelf-collections-window": ["_ZN5Listi22ResolveShelfReferencesERSt6vectorINS_10ShelfEntryESaIS1_EE"],
     "folder-compare": ['opendir'],
+    "attribute-columns-ui": ["_ZN5Listi15PropertySession4ReadEv", "_ZN5BNode9WriteAttrEPKcjlPKvm"],
     "properties-faults": ['_ZN5BNode9WriteAttrEPKcjlPKvm', '_ZN5BNode4SyncEv', '_ZN8BMessage9AddStringEPKcS1_', 'fsync'],
 }
 
@@ -94,6 +98,8 @@ def run_hardlink_case(binary, name, seed):
             env = os.environ.copy()
             if name == "archive-copy-inputs":
                 env["LISTI_ARCHIVE_ALIAS_DIR"] = str(mountpoint / "archive-aliases")
+            elif name in ("inspector-document", "inspector-editor"):
+                env["LISTI_EDITOR_LINK_PAIR"] = str(mountpoint / "move-pair")
             else:
                 env["LISTI_DELETE_HARDLINK_FIXTURE"] = str(mountpoint / "deletion")
                 env["LISTI_HARDLINK_TEST_PAIR"] = str(mountpoint / "move-pair")
@@ -361,7 +367,8 @@ def run():
             *(f"-Wl,--wrap={symbol}" for symbol in WRAPS.get(name, [])),
             "-o", binary,
         ], cwd=SRC, check=True)
-        if name in ("archive-copy-inputs", "file-operation-faults") and os.getenv("LISTI_QUALIFICATION_LINK_IMAGE"):
+        if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")
+                and os.getenv("LISTI_QUALIFICATION_LINK_IMAGE")):
             run_hardlink_case(binary, name, os.environ["LISTI_QUALIFICATION_LINK_IMAGE"])
         elif name == "disk-actions" and not os.environ.get("LISTI_TEST_DISK_DEVICE"):
             run_disk_actions(binary)

@@ -157,7 +157,7 @@ private:
 
 } // namespace
 
-void Document::Guard() const {
+nlink_t Document::Guard() const {
   struct stat opened, named;
   if (source.GetStat(&opened) != B_OK || lstat(path.c_str(), &named) ||
       !S_ISREG(named.st_mode) || !SameNode(opened, named))
@@ -169,6 +169,9 @@ void Document::Guard() const {
       access(path.c_str(), W_OK))
     throw std::runtime_error(
         "This file is read-only or has protected permissions.");
+  if (named.st_nlink < 1)
+    throw std::runtime_error("Cannot establish how many names refer to this file.");
+  return named.st_nlink;
 }
 
 Document::Document(const std::string &selected) : path(selected) {
@@ -209,7 +212,8 @@ size_t Document::EncodedTextBytes(std::string_view part) const {
   return part.size() + (crlf ? std::count(part.begin(), part.end(), '\n') : 0);
 }
 
-void Document::Save(const std::string &edited) {
+bool Document::Save(const std::string &edited,
+                    const std::function<bool(nlink_t)> &confirmSharedWrite) {
   if (EncodedTextBytes(edited) > TextBudget() || edited.find('\r') != std::string::npos)
     throw std::runtime_error("Use LF editor text within the 256 KiB limit.");
   ValidateText(edited);
@@ -228,6 +232,13 @@ void Document::Save(const std::string &edited) {
     throw std::runtime_error("Encoded text exceeds the 256 KiB editing limit.");
   // Prepare allocations before committing. A successful save only swaps strings.
   std::string newText = edited;
+  const nlink_t links = Guard();
+  if (original != encoded && links > 1) {
+    if (!confirmSharedWrite)
+      throw std::runtime_error("Saving this file changes all its hard links. Confirmation is required.");
+    if (!confirmSharedWrite(links))
+      return false;
+  }
   Lock lock(source);
   FD pinned(source.Dup());
   Guard();
@@ -235,13 +246,16 @@ void Document::Save(const std::string &edited) {
     throw std::runtime_error(
         "File contents changed since opening. Your edit was not written.");
   if (original == encoded)
-    return;
+    return true;
 
   Recovery recovery(path, original);
-  Guard();
   if (Bytes(pinned.fd) != original || !recovery.AtPath())
     throw std::runtime_error(
         "The file or recovery copy changed before saving.");
+  // Confirm the current name and link count after the prompt and recovery I/O,
+  // immediately before modifying the pinned file descriptor.
+  if (Guard() != links)
+    throw std::runtime_error("The number of hard links changed. Nothing was written. Try Save again.");
   size_t written = 0;
   bool resized = false;
   try {
@@ -283,5 +297,6 @@ void Document::Save(const std::string &edited) {
   }
   original.swap(encoded);
   text.swap(newText);
+  return true;
 }
 }
