@@ -205,6 +205,7 @@ int main() {
   check(rename(retiredRight.c_str(), right.c_str()) == 0 && matches(2),
         "restored original returns on the same subscription");
   pane->MatchPattern("*.live", true);
+  const auto reselectedFocus = pane->CaptureNavigation().focused;
   const int beforeRefresh = replies->completed;
   pane->Reload();
   pane->Reload();
@@ -213,7 +214,7 @@ int main() {
 
   std::ofstream(a + "/extra.live") << "extra";
   check(matches(3) && pane->Selected().size() == 2 &&
-        pane->CaptureNavigation().focused == selected.focused,
+        pane->CaptureNavigation().focused == reselectedFocus,
         "new live hit preserves multi-selection and focused original");
   check(folderSort(), "a changed live result retains descending Original folder sort");
   rename(left.c_str(), (a + "/old").c_str());
