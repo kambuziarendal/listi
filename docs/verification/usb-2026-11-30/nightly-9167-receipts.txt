@@ -1,0 +1,55 @@
+F12.log  sha256=73e20ee255e6524cb71ac405724ceb96ea6c4411df3abb35e39ab264fa0a6ebc
+SUMMARY Move: 0 completed, 0 skipped, 1 errors. Temporary file cleanup unconfirmed; see Details.
+RESULT F12 Move REFUSED
+SUMMARY Copy: 0 completed, 0 skipped, 1 errors. 1 folder partially copied.
+RESULT F12 Copy REFUSED
+FINAL unmounted F12
+
+F16.log  sha256=ec514f91ec66a8831ac42a6d84c8188b95b2ebff628fe7d365002cb591f9537b
+SUMMARY Move: 0 completed, 0 skipped, 1 errors. Temporary file cleanup unconfirmed; see Details.
+RESULT F16 Move REFUSED
+SUMMARY Copy: 0 completed, 0 skipped, 1 errors. 1 folder partially copied.
+RESULT F16 Copy REFUSED
+FINAL unmounted F16
+
+NTFS.log  sha256=129b660f1adaa0135f77ca7e8f0d04017712eeafc92b242a650d8cb641e86d2c
+SUMMARY Move: 0 completed, 0 skipped, 1 errors
+RESULT NTFS Move REFUSED
+SUMMARY Copy: 1 completed, 0 skipped, 0 errors. Metadata or filesystem limitations: see Details. Safely eject removable disks.
+RESULT NTFS Copy PASS
+FINAL unmounted NTFS
+
+Ex.log  sha256=8a3cc8824a828cc572856a7cdfe7694debedbdce3ec13f86869b1a93be2aac3c
+SUMMARY Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.
+RESULT Ex Move PASS
+SUMMARY Copy: 1 completed, 0 skipped, 0 errors. Metadata or filesystem limitations: see Details. Safely eject removable disks.
+RESULT Ex Copy PASS
+FINAL unmounted Ex
+
+Ext2.log  sha256=0b2521a5d466a3947828c2a9d62cf8c9a6579593ecde89a2653ddc246e6d5fa4
+SUMMARY Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.
+RESULT Ext2 Move PASS
+SUMMARY Copy: 0 completed, 0 skipped, 1 errors
+RESULT Ext2 Copy REFUSED
+FINAL unmounted Ext2
+
+Ext3.log  sha256=0d3c1e80603c1bee62e41269505c8c2a2cb14f242c835568cbb79b891bbdc5e3
+SUMMARY Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.
+RESULT Ext3 Move PASS
+SUMMARY Copy: 0 completed, 0 skipped, 1 errors
+RESULT Ext3 Copy REFUSED
+FINAL unmounted Ext3
+
+Ext4.log  sha256=578110aab24b12e497d674a252c824e8343f5d162605416960bddd03d78c417d
+SUMMARY Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.
+RESULT Ext4 Move PASS
+SUMMARY Copy: 0 completed, 0 skipped, 1 errors
+RESULT Ext4 Copy REFUSED
+FINAL unmounted Ext4
+
+BFS.log  sha256=59d16c8471ecb626d04cbbcc6e6718ae8c13f422e3fb684d4f6779211a253a0b
+SUMMARY Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.
+RESULT BFS Move PASS
+SUMMARY Copy: 1 completed, 0 skipped, 0 errors
+RESULT BFS Copy PASS
+FINAL unmounted BFS

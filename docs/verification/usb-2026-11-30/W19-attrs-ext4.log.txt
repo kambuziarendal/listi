@@ -1,0 +1,11 @@
+PASS source opened
+PASS correct endpoints
+PASS finished receipt
+SUMMARY Copy: 1 completed, 0 skipped, 0 errors
+HISTORY #1 Copy: 1 completed, 0 skipped, 0 errors
+tree-W11Ext4 → /boot/home/white-readback-W19Attrs4/tree-W11Ext4
+PASS real Copy from USB, two matching trees, no extra names, original and guard intact
+PASS final normal unmount
+PASS /boot/home/white-readback-W19Attrs4/tree-W11Ext4/middle/deeper linux.user.white-note type=XATR bytes=29
+PASS /boot/home/white-readback-W19Attrs4/tree-W11Ext4/middle/deeper linux.user.white-empty-dir type=XATR bytes=0
+PASS /boot/home/white-readback-W19Attrs4/tree-W11Ext4/hello.txt linux.user.white-empty-file type=XATR bytes=0

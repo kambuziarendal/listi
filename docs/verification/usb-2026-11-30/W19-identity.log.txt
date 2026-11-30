@@ -1,0 +1,6 @@
+Haiku shredder R1~beta6 hrev59866+101 Nov 13 2026 16:49 x86_64 x86_64 Haiku
+5ac41eed5e4063d013ccaf07912ddd4a3bfdcb4d2310c37dbe5440d098cc9c20  /boot/system/packages/listi-0.38.0-9167-x86_64.hpkg
+2bb292ca5e7eda07c195ab5b741e9cbfcd00b6e427f50b0cd46ba3a42cd76cac  /boot/system/non-packaged/add-ons/kernel/file_systems/ext_priv5
+bcd08cce69f8b5997f9be9d253292a97656b0584eb68229101edbc239760e807  /boot/system/non-packaged/add-ons/kernel/file_systems/fat
+9f8f11b913f7aa6affbaac6694470d1fc74246238f58ffa6e5c1184139b93a58  /boot/system/non-packaged/add-ons/kernel/file_systems/ntfs
+41e36488bfb53678fa0889387e347ad300d8d4fee9ddb0706b7dc656291d4b77  /boot/system/packages/fuse_exfat-1.4.0-1-x86_64.hpkg
