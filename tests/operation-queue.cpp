@@ -635,6 +635,9 @@ int main(){
  FreezeLocalJob(renameJob, renameJob.destination);
  renameJob.destination = renameTarget;
  window->Lock();
+ for (int i = 0; i < 24; ++i)
+   progressView->MessageReceived(&dismissMessage);
+ auto *errorText = dynamic_cast<BStringView *>(window->FindView("operation error"));
  const auto questionsBeforeRename = window->conflicts.size();
  window->Unlock();
  const auto renameId = window->queue->Enqueue(renameJob);
@@ -645,6 +648,15 @@ int main(){
            bytes(renameTarget) == "old target" && bytes(renameSource) == "chosen",
        "the native queue refuses an occupied local rename without asking to replace");
 
+ window->Lock();
+ const auto renameReport = window->queue->Report(renameId);
+ const auto errors = renameReport && renameReport->details ? renameReport->details->Page(0, 1).errors : std::vector<std::string>{};
+ const std::string cause = errors.empty() ? "" : errors.front();
+ check(!cause.empty() && errorText &&
+           std::string(errorText->Text()).find("Error: " + cause) == 0,
+       "current error banner leads with the actual first report error");
+ window->Unlock();
+
  renameJob.destination = root + "/in/ui-renamed";
  const auto renameRetry = window->queue->Enqueue(renameJob);
  check(wait([&] {
@@ -654,6 +666,16 @@ int main(){
            access(renameSource.c_str(), F_OK) != 0 &&
            bytes(renameJob.destination) == "chosen" && bytes(renameTarget) == "old target",
        "the native queue completes a local rename under a free name");
+
+ window->Lock();
+ check(errorText && !cause.empty() &&
+           std::string(errorText->Text()).find("Earlier error: " + cause) == 0 &&
+           !window->queue->ErrorDismissed(renameId) && window->queue->Report(renameId),
+       "a later success labels the earlier unread error without discarding its report");
+ progressView->MessageReceived(&dismissMessage);
+ check(window->queue->ErrorDismissed(renameId) && window->queue->Report(renameId),
+       "earlier failure can still be dismissed without deleting its report");
+ window->Unlock();
 
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");

@@ -125,8 +125,10 @@ class ProgressView : public BView {
     Listi::SetViewVisible(errorRow, !unreadErrors.empty());
     if (unreadErrors.empty())
       return;
-    BString label("Error: ");
-    label << unreadErrors.front().text.c_str();
+    const auto &error = unreadErrors.front();
+    BString label(error.operation > 0 && error.operation < lastStarted
+                      ? "Earlier error: " : "Error: ");
+    label << error.text.c_str();
     if (unreadErrors.size() > 1)
       label << " (+" << int64(unreadErrors.size() - 1) << ")";
     errorText->SetText(label);
@@ -439,6 +441,7 @@ public:
         if (operation <= lastStarted)
           break;
         lastStarted = activeOperation = operation;
+        ShowNextError();
         singleRename = m->GetBool("singleRename", false);
         results->Started(operation);
         hasCompletion = false;
@@ -1222,6 +1225,7 @@ void OperationQueue::Loop() {
       done.AddString("retainedSource", source.c_str());
       done.AddString("retainedDestination", destination.c_str());
     }
+    const auto sample = details.Page(0, 4);
     if (details.ErrorCount() || details.Incomplete()) {
       if (details.ErrorCount() == 1 && !details.Incomplete() && failedFiles == 1)
         done.AddString("onlyFailedFile", failedSource.c_str());
@@ -1233,9 +1237,10 @@ void OperationQueue::Loop() {
       if (!job.destination.empty() && transfer)
         issue += " → " + job.destination;
       issue += ". Check Details before retrying.";
+      if (!sample.errors.empty())
+        issue = sample.errors.front() + "  " + issue;
       done.AddString("issue", issue.c_str());
     }
-    const auto sample = details.Page(0, 4);
     for (const auto &error : sample.errors)
       done.AddString("error", error.c_str());
     if (details.ErrorCount() > sample.errors.size() || details.Incomplete())
