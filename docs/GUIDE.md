@@ -62,9 +62,9 @@ Switch under **View > Workspace**. The examples below use the same project folde
 
 *Tvískipt: keep source and destination in view. Here the Copy button names Publication as the destination.*
 
-![Smiðja with a tree beside each list and an empty Inspector on the right](screenshots/smidja.png)
+[![Smiðja with the src folder tree, tests in Flat View, a C++ header open for editing, two docked terminals and a Shelf title tab](screenshots/smidja.png)](screenshots/smidja.png)
 
-*Smiðja: navigate two folder trees and select a file to inspect it without leaving the workspace.*
+*Smiðja at work on Listi itself: browse src on the left, scan tests in Flat View and edit the selected header in the Inspector. The terminals are open in src and tests; the Shelf shares the window stack. Select the image to see all 2560 × 1440 pixels.*
 
 ### Folder tabs
 
