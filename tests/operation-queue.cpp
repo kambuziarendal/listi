@@ -15,6 +15,7 @@
 #include <StringView.h>
 #include <StatusBar.h>
 #include <MenuField.h>
+#include <MenuBar.h>
 #include <MenuItem.h>
 #include <Menu.h>
 #include <TextView.h>
@@ -848,6 +849,62 @@ int main(){
  if (!abortNewer || abortNewer->Invoke() != B_OK) return 2;
  window->Unlock();
  if (!wait([&] {return window->queue->Report(repeatJob) != nullptr;})) return 2;
+ // Use both directions through the size menu. A zero-byte file is known;
+ // equal sizes, including two empty files, never authorize a skip.
+ for (bool smaller : {false, true}) {
+   Job sizeJob{Action::Copy, {}, previewOut};
+   const char *direction = smaller ? "Destination smaller" : "Destination larger";
+   const char *shorter = "", *longer = "XYZ";
+   const char *matchSource = smaller ? longer : shorter;
+   const char *matchTarget = smaller ? shorter : longer;
+   struct Fixture { const char *name, *source, *target; };
+   const Fixture fixtures[] = {{"size-match", matchSource, matchTarget}, {"size-other", matchTarget, matchSource},
+                               {"size-equal", "A", "B"}, {"size-empty", "", ""},
+                               {"size-stale", matchSource, matchTarget}};
+   for (const auto &fixture : fixtures) {
+     const auto from = previewIn + "/" + fixture.name;
+     std::ofstream(from) << fixture.source;
+     std::ofstream(previewOut + "/" + fixture.name) << fixture.target;
+     sizeJob.sources.push_back(from);
+   }
+   FreezeLocalJob(sizeJob, sizeJob.destination);
+   const auto sizeId = window->queue->Enqueue(sizeJob);
+   if (!atConflict(sizeId, 0, "size-match")) return 2;
+   window->Lock();
+   auto *bar = dynamic_cast<BMenuBar *>(window->FindView("preview size menu"));
+   if (!bar || bar->IsHidden()) return 2;
+   auto *pick = bar->SubmenuAt(0)->ItemAt(smaller ? 1 : 0);
+   if (!pick || static_cast<BInvoker *>(pick)->Invoke() != B_OK) return 2;
+   window->Unlock();
+   check(previewDisplays(5, smaller ? "Skip when destination is smaller" : "Skip when destination is larger") &&
+             observed["/size-match"] == direction && observed["/size-stale"] == direction &&
+             observed["/size-other"] == (smaller ? "Destination larger" : "Destination smaller") &&
+             observed["/size-equal"] == "Same size" && observed["/size-empty"] == "Same size",
+         "size preview distinguishes both directions, equal lengths and known empty files");
+   std::ofstream(previewOut + "/size-stale", std::ios::app) << "!";
+   if (!ruleWindow || !ruleWindow->Lock()) return 2;
+   apply = dynamic_cast<BButton *>(ruleWindow->FindView("apply conflict preview"));
+   if (!apply || !apply->IsEnabled() || apply->Invoke() != B_OK) return 2;
+   ruleWindow->Unlock();
+   for (const char *name : {"size-other", "size-equal", "size-empty", "size-stale"}) {
+     if (!atConflict(sizeId, 0, name)) return 2;
+     window->Lock();
+     skipRule->Invoke();
+     window->Unlock();
+   }
+   if (!wait([&] { return window->queue->Report(sizeId) != nullptr; })) return 2;
+   const auto page = window->queue->Report(sizeId)->details->Page(0, 10);
+   const char *reason = smaller ? "Skipped by smaller-destination rule." : "Skipped by larger-destination rule.";
+   std::set<std::string> credited;
+   for (const auto &row : page.outcomes)
+     if (row.status == "skipped" && row.detail == reason) credited.insert(row.source);
+   check(!page.incomplete && page.outcomes.size() == 5 &&
+             credited == std::set<std::string>{previewIn + "/size-match"} &&
+             bytes(previewOut + "/size-match") == (smaller ? "" : "XYZ") &&
+             bytes(previewIn + "/size-match") == (smaller ? "XYZ" : "") &&
+             bytes(previewOut + "/size-equal") == "B" && bytes(previewIn + "/size-equal") == "A",
+         "size rule credits only the still-current match and leaves files unchanged");
+ }
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");
  window->Lock();

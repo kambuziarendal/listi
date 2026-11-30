@@ -9,6 +9,23 @@
 #include <set>
 
 namespace Listi {
+const CopyRuleLabels &LabelsFor(CopyRule rule) {
+  static constexpr CopyRuleLabels identical{"Skip verified identical files", "Skip verified matches",
+      "Verified identical", "verified identical", "Skipped by verified-identical rule (SHA-256)."};
+  static constexpr CopyRuleLabels newer{"Skip when destination is newer", "Skip newer destinations",
+      "Destination newer", "newer destinations", "Skipped by newer-destination rule."};
+  static constexpr CopyRuleLabels larger{"Skip when destination is larger", "Skip larger destinations",
+      "Destination larger", "larger destinations", "Skipped by larger-destination rule."};
+  static constexpr CopyRuleLabels smaller{"Skip when destination is smaller", "Skip smaller destinations",
+      "Destination smaller", "smaller destinations", "Skipped by smaller-destination rule."};
+  switch (rule) {
+    case CopyRule::Identical: return identical;
+    case CopyRule::DestinationNewer: return newer;
+    case CopyRule::DestinationLarger: return larger;
+    case CopyRule::DestinationSmaller: return smaller;
+  }
+  throw std::logic_error("Unknown copy rule.");
+}
 namespace {
 using namespace ManifestFiles;
 bool SameNode(const struct stat &a, const struct stat &b) {
@@ -35,6 +52,27 @@ int CompareModified(const timespec &destination, const timespec &source) {
   if (destination.tv_sec != source.tv_sec) return destination.tv_sec > source.tv_sec ? 1 : -1;
   if (destination.tv_nsec == source.tv_nsec) return 0;
   return destination.tv_nsec > source.tv_nsec ? 1 : -1;
+}
+// A null result means the metadata does not disqualify this pair. Even then,
+// both files must pass the existing content and identity checks.
+const char *MetadataMismatch(CopyRule rule, const CopyPairRevision &revision) {
+  const auto &source = revision.source, &destination = revision.destination;
+  if (rule == CopyRule::DestinationNewer) {
+    const int order = CompareModified(destination.st_mtim, source.st_mtim);
+    if (order == 0) return "Same modification time";
+    if (order < 0) return "Source newer";
+  } else if (IsSizeRule(rule)) {
+    Require(source.st_size >= 0 && destination.st_size >= 0, "File size unavailable.");
+    if (destination.st_size == source.st_size) return "Same size";
+    if (rule == CopyRule::DestinationLarger && destination.st_size < source.st_size)
+      return "Destination smaller";
+    if (rule == CopyRule::DestinationSmaller && destination.st_size > source.st_size)
+      return "Destination larger";
+  }
+  return nullptr;
+}
+off_t ObservedSize(const struct stat &node) {
+  return S_ISREG(node.st_mode) && node.st_size >= 0 ? node.st_size : -1;
 }
 struct ScanLimit : std::runtime_error { using std::runtime_error::runtime_error; };
 struct Pair {
@@ -123,8 +161,7 @@ bool StillMatchesCopyRule(const std::string &source, const CopyRuleMatch &match,
   try {
     if (!match.pins) return false;
     if (!proceed()) throw Cancelled();
-    if (match.rule == CopyRule::DestinationNewer &&
-        CompareModified(match.revision.destination.st_mtim, match.revision.source.st_mtim) <= 0)
+    if (MetadataMismatch(match.rule, match.revision))
       return false;
     if (Digest(source, match.revision.source, proceed) != match.sourceDigest ||
         Digest(match.destination, match.revision.destination, proceed) != match.destinationDigest)
@@ -168,17 +205,23 @@ void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const C
         (depth != 0 || outcome.destination != Join(job.destination, Leaf(from))))
       to = outcome.destination;
     if (from == at.source) to = at.destination;
+    off_t sourceBytes = -1, destinationBytes = -1;
     const auto unknown = [&](const std::string &why) {
-      preview.rows.push_back({from, to, "Unknown: " + why});
+      preview.rows.push_back({from, to, "Unknown: " + why, sourceBytes, destinationBytes});
     };
     try {
       Available(from);
-      Available(to);
       CopyPairRevision pair{};
       const auto root = roots.find(from);
-      if (lstat(from.c_str(), &pair.source)) { unknown("source unavailable"); return; }
-      if (lstat(to.c_str(), &pair.destination)) {
-        if (errno != ENOENT || from == at.source || (root != roots.end() && root->second.destination.st_mode))
+      const bool sourceKnown = lstat(from.c_str(), &pair.source) == 0;
+      if (sourceKnown) sourceBytes = ObservedSize(pair.source);
+      Available(to);
+      const bool destinationKnown = lstat(to.c_str(), &pair.destination) == 0;
+      const int destinationError = errno;
+      if (destinationKnown) destinationBytes = ObservedSize(pair.destination);
+      if (!sourceKnown) { unknown("source unavailable"); return; }
+      if (!destinationKnown) {
+        if (destinationError != ENOENT || from == at.source || (root != roots.end() && root->second.destination.st_mode))
           unknown("destination unavailable");
         return;
       }
@@ -237,21 +280,19 @@ void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const C
   Require(start != job.sources.end(), "Current selection no longer available.");
   for (auto it = start; it != job.sources.end(); ++it)
     scan(scan, *it, Join(destination, Leaf(*it)), 0);
-  const bool newer = preview.rule == CopyRule::DestinationNewer;
-  const char *matchedLabel = newer ? "Destination newer" : "Verified identical";
+  const char *matchedLabel = LabelsFor(preview.rule).matched;
   for (const auto &pair : files) {
     if (!proceed()) throw Cancelled();
-    CopyRuleRow row{pair.source, pair.destination, {}};
+    CopyRuleRow row{pair.source, pair.destination, {}, ObservedSize(pair.revision.source),
+                    ObservedSize(pair.revision.destination)};
     Comparison checked{preview.rows.size(), {}, {}};
     try {
-      int order = 0;
-      if (newer) order = CompareModified(pair.revision.destination.st_mtim, pair.revision.source.st_mtim);
-      if (newer && order <= 0) {
-        row.result = order == 0 ? "Same modification time" : "Source newer";
+      if (const auto *mismatch = MetadataMismatch(preview.rule, pair.revision)) {
+        row.result = mismatch;
       } else {
         auto source = Digest(pair.source, pair.revision.source, proceed);
         auto destination = Digest(pair.destination, pair.revision.destination, proceed);
-        if (newer || source == destination) {
+        if (preview.rule != CopyRule::Identical || source == destination) {
           row.result = matchedLabel;
           checked.sourceDigest = std::move(source);
           checked.destinationDigest = std::move(destination);

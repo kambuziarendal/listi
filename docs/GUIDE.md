@@ -242,6 +242,14 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   rechecks both files against the preview, including their identities, times
   and contents. A changed or replaced file returns to the normal conflict
   question; **Details** identifies the files the rule actually skipped.
+- To compare file lengths, choose **Preview by size → Destination larger than source…**
+  or **Destination smaller than source…**. The preview lists source and
+  destination paths with their exact byte counts. Zero is a known size;
+  **Same size** does not mean the contents are identical. Close to leave the
+  job waiting, or choose **Skip larger destinations** or **Skip smaller destinations**
+  to skip only the displayed matches in this copy. Equal, unknown, changed
+  or replaced pairs still require an ordinary decision. **Details** records
+  which files the size rule actually skipped.
 - Existing folders can merge. A folder with a different on-disk spelling is
   not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.

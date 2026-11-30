@@ -12,6 +12,8 @@
 #include <Button.h>
 #include <CheckBox.h>
 #include <MessageRunner.h>
+#include <MenuBar.h>
+#include <MenuItem.h>
 #include <GroupView.h>
 #include <LayoutBuilder.h>
 #include <StatusBar.h>
@@ -27,7 +29,8 @@
 #include <sys/stat.h>
 namespace {
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp',
-                 kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn', kApplyCopyRule = 'japr';
+                 kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
+                 kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
 
 void RequireAvailableEndpoints(const Listi::Job &job, bool resolveLinks = false) {
   const auto requireAvailable = [resolveLinks](const std::string &path) {
@@ -146,6 +149,7 @@ class ProgressView : public BView {
   }
   BGroupView *choices;
   BCheckBox *repeat;
+  BMenuBar *sizeRules;
   BButton *previewChoice, *previewNewer, *replaceChoice, *skipChoice, *keepChoice, *abortChoice;
   void AddChoice(BButton *&button, const char *label, Listi::Decision decision) {
     auto message = new BMessage(kAnswer);
@@ -169,6 +173,7 @@ class ProgressView : public BView {
       for (auto line : comparison) Listi::SetViewVisible(line, false);
       Listi::SetViewVisible(previewChoice, false);
       Listi::SetViewVisible(previewNewer, false);
+      Listi::SetViewVisible(sizeRules, false);
     }
     if (show)
       choices->Show();
@@ -210,6 +215,15 @@ public:
     choices = new BGroupView(B_HORIZONTAL, 4);
     previewChoice = new BButton("preview identical conflicts", "Preview identical files…", new BMessage(kPreviewIdentical));
     previewNewer = new BButton("preview newer destinations", "Preview newer destinations…", new BMessage(kPreviewNewer));
+    sizeRules = new BMenuBar("preview size menu");
+    auto *sizeMenu = new BMenu("Preview by size");
+    for (bool smaller : {false, true}) {
+      auto *message = new BMessage(kPreviewSize);
+      message->AddBool("smaller", smaller);
+      sizeMenu->AddItem(new BMenuItem(smaller ? "Destination smaller than source…"
+                                              : "Destination larger than source…", message));
+    }
+    sizeRules->AddItem(sizeMenu);
     AddChoice(keepChoice, "Keep both", Listi::Decision::KeepBoth);
     AddChoice(skipChoice, "Skip", Listi::Decision::Skip);
     AddChoice(replaceChoice, "Replace", Listi::Decision::Replace);
@@ -222,6 +236,7 @@ public:
         "Stops the current and waiting jobs. Completed work is kept.");
     previewChoice->Hide();
     previewNewer->Hide();
+    sizeRules->Hide();
     results = new JobResultsView(owner);
     details = new BGroupView(B_VERTICAL, 5);
     for (auto &line : comparison) {
@@ -232,7 +247,7 @@ public:
     }
     BLayoutBuilder::Group<>(details, B_VERTICAL, 5)
         .Add(comparison[0]).Add(comparison[1]).Add(comparison[2])
-        .AddGroup(B_HORIZONTAL, 4).Add(previewChoice).Add(previewNewer).AddGlue().End()
+        .AddGroup(B_HORIZONTAL, 4).Add(previewChoice).Add(previewNewer).Add(sizeRules).AddGlue().End()
         .Add(choices)
         .Add(results)
         .AddGroup(B_HORIZONTAL)
@@ -269,6 +284,7 @@ public:
   void AttachedToWindow() override {
     previewChoice->SetTarget(this);
     previewNewer->SetTarget(this);
+    sizeRules->SubmenuAt(0)->SetTargetForItems(this);
     pause->SetTarget(this);
     dismissError->SetTarget(this);
     detailsButton->SetTarget(this);
@@ -388,6 +404,10 @@ public:
       summary->SetText("Cancelling. Finishing the current safe step...");
       break;
     }
+    case kPreviewSize:
+      owner->PreviewCopyRule(m->GetInt64("request", -1), m->GetBool("smaller", false)
+          ? Listi::CopyRule::DestinationSmaller : Listi::CopyRule::DestinationLarger);
+      break;
     case kPreviewIdentical:
     case kPreviewNewer:
       owner->PreviewCopyRule(m->GetInt64("request", -1), m->what == kPreviewNewer
@@ -436,11 +456,16 @@ public:
       abortChoice->SetLabel(fat ? "Cancel copy" : "Abort");
       Listi::SetViewVisible(previewChoice, m->GetBool("copyRulePreview", false));
       Listi::SetViewVisible(previewNewer, m->GetBool("copyRulePreview", false));
-      for (auto *button : {previewChoice, previewNewer, replaceChoice, skipChoice, keepChoice, abortChoice}) {
-        BMessage *answer = new BMessage(*button->Message());
+      Listi::SetViewVisible(sizeRules, m->GetBool("copyRulePreview", false));
+      auto bindRequest = [&](BInvoker *choice) {
+        BMessage *answer = new BMessage(*choice->Message());
         answer->SetInt64("request", conflictRequest);
-        button->SetMessage(answer);
-      }
+        choice->SetMessage(answer);
+      };
+      for (auto *button : {previewChoice, previewNewer, replaceChoice, skipChoice, keepChoice, abortChoice})
+        bindRequest(button);
+      for (int32 i = 0; auto *item = sizeRules->SubmenuAt(0)->ItemAt(i); ++i)
+        bindRequest(item);
       summary->SetText(fat ? "FAT cannot store Haiku file attributes."
                            : m->GetBool("skipOnly", false) ? "Destination exists. Skip it or abort the job."
                            : separate ? "Destination exists. Choose a separate name or skip."

@@ -24,18 +24,20 @@ class PreviewWindow : public BWindow {
   std::unique_ptr<BMessageRunner> timer;
 public:
   PreviewWindow(std::shared_ptr<CopyRulePreview> preview, const BMessenger &target, const BMessage &request)
-      : BWindow(BRect(95, 90, 985, 510), preview->rule == CopyRule::DestinationNewer
-                  ? "Skip when destination is newer" : "Skip verified identical files",
+      : BWindow(BRect(95, 90, 985, 510), LabelsFor(preview->rule).title,
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS), state(std::move(preview)),
         owner(target), applyRequest(request) {
     rows = new AdaptiveColumnList("copy conflict preview rows", B_WILL_DRAW | B_NAVIGABLE, B_FANCY_BORDER);
     rows->SetSortingEnabled(false);
+    const bool sizes = IsSizeRule(state->rule);
     for (const char *title : {"Source", "Destination", "Rule preview"})
-      rows->AddColumn(new BStringColumn(title, 260, 80, 2000, B_TRUNCATE_MIDDLE), rows->CountColumns());
+      rows->AddColumn(new BStringColumn(title, sizes ? 200 : 260, 80, 2000, B_TRUNCATE_MIDDLE), rows->CountColumns());
+    if (sizes)
+      for (const char *title : {"Source bytes", "Destination bytes"})
+        rows->AddColumn(new BStringColumn(title, 115, 85, 350, B_TRUNCATE_END), rows->CountColumns());
     status = new BStringView("copy conflict preview status", "Checking remaining local conflicts…");
     close = new BButton("cancel conflict preview", "Cancel preview", new BMessage(B_QUIT_REQUESTED));
-    apply = new BButton("apply conflict preview", state->rule == CopyRule::DestinationNewer
-        ? "Skip newer destinations" : "Skip verified matches", new BMessage(kApply));
+    apply = new BButton("apply conflict preview", LabelsFor(state->rule).apply, new BMessage(kApply));
     apply->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6).SetInsets(B_USE_WINDOW_INSETS)
         .Add(rows).Add(status).AddGroup(B_HORIZONTAL).AddGlue().Add(close).Add(apply).End();
@@ -72,11 +74,16 @@ public:
         row->SetField(new BStringField(pair.source.c_str()), 0);
         row->SetField(new BStringField(pair.destination.c_str()), 1);
         row->SetField(new BStringField(pair.result.c_str()), 2);
+        if (IsSizeRule(state->rule)) {
+          auto bytes = [](off_t size) { return size >= 0 ? std::to_string(size) : std::string("Unknown"); };
+          row->SetField(new BStringField(bytes(pair.sourceBytes).c_str()), 3);
+          row->SetField(new BStringField(bytes(pair.destinationBytes).c_str()), 4);
+        }
         rows->AddRow(row);
       }
       status->SetText(state->error.empty()
           ? ("Snapshot: " + std::to_string(state->matchCount)
-              + (state->rule == CopyRule::DestinationNewer ? " newer destinations" : " verified identical")
+              + " " + LabelsFor(state->rule).summary
               + ". No decision applied.").c_str()
           : state->error.c_str());
       close->SetLabel("Close");

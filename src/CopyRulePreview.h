@@ -8,9 +8,17 @@ class BMessenger;
 class BMessage;
 
 namespace Listi {
-enum class CopyRule { Identical, DestinationNewer };
+enum class CopyRule { Identical, DestinationNewer, DestinationLarger, DestinationSmaller };
+inline bool IsSizeRule(CopyRule rule) {
+  return rule == CopyRule::DestinationLarger || rule == CopyRule::DestinationSmaller;
+}
+struct CopyRuleLabels {
+  const char *title, *apply, *matched, *summary, *detail;
+};
+const CopyRuleLabels &LabelsFor(CopyRule);
 struct CopyRuleRow {
   std::string source, destination, result;
+  off_t sourceBytes = -1, destinationBytes = -1;
 };
 struct CopyPairRevision {
   struct stat source{}, destination{};
