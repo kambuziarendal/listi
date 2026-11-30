@@ -1483,6 +1483,8 @@ void Pane::MessageReceived(BMessage *m) {
       restoring->focused.clear();
     }
     locationValid = error == nullptr;
+    if (locationValid && restoring)
+      Listi::RestoreWorkingMarks(entries, *restoring);
     folderIdentity = {m->GetInt64("folderDevice", -1), m->GetInt64("folderNode", -1)};
     if (!locationValid) pendingVisit.reset();
     if (locationValid && mode != 0)

@@ -237,6 +237,7 @@ bool Pane::HandleQueryReply(BMessage &message) {
       entries.AddScanned(std::move(row), einn ? "" : filter->Text(),
                          selected != state.selection.end() && selected->second == identity);
     }
+    Listi::RestoreWorkingMarks(entries, state);
     entries.SetSelection(entries.Selected(), focus);
     scanning = false;
     savedSelection.clear();

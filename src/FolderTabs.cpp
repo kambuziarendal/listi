@@ -67,6 +67,7 @@ BMessage FolderTabs::ArchiveTabs() {
     CheckStoredField(item.AddInt32("folderView", state.folderView));
     CheckStoredField(item.AddInt32("sort", state.sorting.column));
     CheckStoredField(item.AddBool("ascending", state.sorting.ascending));
+    WriteWorkingMarks(item, state);
     auto found = state.queries.find(state.location);
     if (found != state.queries.end()) {
       BMessage query;
@@ -95,6 +96,7 @@ void FolderTabs::RestoreTabs(const BMessage &archive) {
     state.folderView = item.GetInt32("folderView", -1);
     state.sorting = {item.GetInt32("sort", 0), item.GetBool("ascending", true)};
     item.FindPoint("scroll", &state.scroll);
+    ReadWorkingMarks(item, state);
     if (StoredCount(item, "query", 1)) {
       const auto query = StoredItem(item, "query", 0);
       state.location = "@set-query:" + std::to_string(tab.id);

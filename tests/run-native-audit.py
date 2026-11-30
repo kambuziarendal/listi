@@ -24,7 +24,7 @@ archive-replacement archive-local-move-faults archive-local-move archive-copy-in
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
 sevenzip-backend archive-passwords archive-jobs ar-writer arj-writer rar-store
-cab-writer lha-writer preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows folder-tabs application-services settings-window
+cab-writer lha-writer preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows working-set-selection folder-tabs application-services settings-window
 workspace-layout workspace-editor miller-columns navigation-history selection-model type-to-select
 pane-filter pane-search-list file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller file-search
 live-search path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
@@ -47,6 +47,7 @@ WRAPS = {
     "disk-actions": ["_ZN8BMessage8AddInt64EPKcl"],
     "pane-search-list": ["lstat"],
     "stored-collection-faults": ["_ZN8BMessage10AddMessageEPKcPKS_"],
+    "working-set-selection": ["_Z12SettingsPathPKc"],
     "folder-tabs": ["_ZN8BMessage10AddMessageEPKcPKS_"],
     "job-snapshot": ["_ZN8BMessage9AddStringEPKcS1_"],
     "folder-history": ["write", "fstat", "real_time_clock_usecs", "_ZNK8BMessage11FindMessageEPKciPS_"],

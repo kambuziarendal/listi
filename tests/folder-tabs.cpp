@@ -304,7 +304,7 @@ int main() {
     siblings.push_back(sibling);
     selected.emplace_back(sibling);
   }
-  for (const char *field : {"window", "tab"}) {
+  for (const char *field : {"window", "tab", "selected"}) {
     matching = 0;
     failAppend = field;
     bool refused = false;
@@ -347,6 +347,15 @@ int main() {
         restoredTabs.Snapshot().state.location == b.string() &&
         Panel(*restored, 1).Files().CaptureNavigation().location == c.string(),
         "working set restores both panels and active named tab with fresh identity");
+  Check(Panel(*restored).Files().SelectedPath() == (b/"two").string(),
+        "saved active tab restores its own selection");
+  const auto savedAgain = restoredTabs.ArchiveTabs();
+  restoredTabs.RestoreTabs(savedAgain);
+  Ready(*restored);
+  Command(*restored, kTabNext);
+  Ready(*restored);
+  Check(Panel(*restored).Files().SelectedPath() == (a/"one").string(),
+        "suspended tab keeps its own marks when saved again before activation");
   restored->Quit();
   window->Lock();
   std::ofstream(c/"two") << "existing destination";
@@ -532,6 +541,21 @@ int main() {
   bar.Rename("My archive");
   Check(bar.DescribeTab(zipTab) == tabPrefix + "My archive", "custom archive tab label wins");
   Check(files.Path() == zipFolder, "display labels do not change archive navigation");
+  Check(files.MatchPattern("fixture", true) == 1, "select an archive member");
+  auto archiveTabs = bar.ArchiveTabs();
+  const auto activeArchive = archiveTabs.GetInt32("active", -1);
+  auto savedArchive = StoredItem(archiveTabs, "tab", activeArchive);
+  bar.RestoreTabs(archiveTabs);
+  Ready(*window);
+  Check(files.SelectedPath() == ChildLocation(zipFolder, "fixture"),
+        "unchanged archive restores the saved member selection");
+  Check(savedArchive.ReplaceString("selectionArchive", "different saved revision") == B_OK &&
+        archiveTabs.ReplaceMessage("tab", activeArchive, &savedArchive) == B_OK,
+        "model a saved selection from another archive revision");
+  bar.RestoreTabs(archiveTabs);
+  Ready(*window);
+  Check(files.LocationValid() && files.Selected().empty(),
+        "another archive revision does not inherit member selection");
   Check(window->QuitRequested(), "original may close independently");
   window->Quit();
   detached->Lock();
@@ -543,7 +567,8 @@ int main() {
   search.WriteTo(openSearch);
   moved.Files().MessageReceived(&openSearch);
   Ready(*detached);
-  Check(moved.Files().IsSearchList(), "working-set fixture opens a search");
+  Check(moved.Files().IsSearchList() && moved.Files().MatchPattern("two", true) == 1,
+        "working-set fixture selects an existing search hit");
   detached->Unlock();
   BMessage searchSnapshot;
   Check(BMessenger(detached).SendMessage(&capture, &searchSnapshot, 1000000, 1000000) == B_OK,
@@ -560,6 +585,8 @@ int main() {
   Check(restoredSearch.IsSearchList() && restoredSearch.LocationValid() &&
         state.location.rfind("@set-query:", 0) == 0 && state.history.RecentFolders().empty(),
         "restored working-set search never enters Recent folders");
+  Check(restoredSearch.SelectedPath() == (b/"two").string(),
+        "restored working-set search marks the same result on its completed snapshot");
   restoredSearch.Navigate(a.c_str());
   Ready(*searchWindow);
   BMessage back(kBack);

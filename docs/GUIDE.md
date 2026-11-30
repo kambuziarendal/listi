@@ -28,7 +28,11 @@ a CLI removes its floating window from the list without stopping the shell.
 Names normally last for the life of the window. To reuse a layout, choose
 **Window > Save working set…**, name it and select the file windows to include.
 **Open working set…** previews the number of windows and their active panel locations before opening them. It adds new windows with their saved names, positions,
-layouts and folder tabs. If only some windows were queued, retry in the same dialog to open just the remaining ones. Opening a set does not close other windows, launch
+layouts and folder tabs. Each tab restores its own selection after its listing completes.
+Missing entries stay unselected. Local files are matched by identity, archive members
+require the saved archive version, and server entries are matched by their listed paths.
+Older sets without selections still open normally. If only some windows were queued,
+retry in the same dialog to open just the remaining ones. Opening a set does not close other windows, launch
 shells, repeat file operations or overwrite the saved set. If a folder is
 unavailable, reconnect its volume and reload, or enter another location.
 
