@@ -2,12 +2,16 @@
 #include "FolderCompare.h"
 #include "ArchiveVolumes.h"
 #include "Sha256.h"
+#include "ManifestFiles.h"
+#include "PreviewPinBudget.h"
 #include "UnavailableVolume.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <limits.h>
+#include <cstdlib>
 #include <set>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -35,6 +39,22 @@ bool Stable(const struct stat &a, const struct stat &b) {
          a.st_ctim.tv_sec == b.st_ctim.tv_sec &&
          a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
 }
+// Keep both observed nodes alive until application or rescan. In particular,
+// removing a target folder must not allow its inode number to be recycled.
+struct HeldComparedFile : ComparedFile {
+  PreviewPinBudget budget;
+  ManifestFiles::Descriptor source, parent;
+  HeldComparedFile(const Item &file, const Item &folder)
+      : ComparedFile{file.native, folder.native.st_dev, folder.native.st_ino},
+        source(open(file.entry.path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)),
+        parent(open(folder.entry.path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) {
+    struct stat current;
+    Need(source.fd >= 0 && !fstat(source.fd, &current) && Stable(file.native, current),
+         "Cannot retain the compared source identity.");
+    Need(parent.fd >= 0 && !fstat(parent.fd, &current) && Stable(folder.native, current),
+         "Cannot retain the compared destination folder identity.");
+  }
+};
 Item Inspect(FileEntry e) {
   Need(!e.sizeKnown || e.size >= 0,
        "Invalid file size reported for: " + e.path);
@@ -319,6 +339,15 @@ CompareResult CompareFolders(const CompareRequest &r,
         (ContainsNestedRoot(left, right.at("").native) ||
          ContainsNestedRoot(right, left.at("").native)))
       result.planScope = ComparePlanScope::Overlapping;
+    if (result.planScope == ComparePlanScope::Local) {
+      auto freeze = [](const Item &root) {
+        char canonical[PATH_MAX];
+        Need(realpath(root.entry.path.c_str(), canonical), "Cannot locate comparison root.");
+        return ComparedFolder{root.entry.path, canonical, root.native.st_dev, root.native.st_ino};
+      };
+      result.leftFolder = freeze(left.at(""));
+      result.rightFolder = freeze(right.at(""));
+    }
     std::set<std::string> names;
     for (auto &p : left)
       if (!p.first.empty())
@@ -355,9 +384,20 @@ CompareResult CompareFolders(const CompareRequest &r,
           else if (!S_ISDIR(parent->second.native.st_mode)) {
             e.plan = ComparePlan::Conflict;
             e.detail = "The right-side parent is not a folder: " + parent->first;
-          } else if (S_ISREG(a->second.native.st_mode))
+          } else if (S_ISREG(a->second.native.st_mode)) {
             e.plan = ComparePlan::CopyFile;
-          else if (S_ISDIR(a->second.native.st_mode))
+            const auto slash = name.rfind('/');
+            const auto immediate = slash == std::string::npos ? "" : name.substr(0, slash);
+            if (parent->first == immediate) {
+              try {
+                e.copyFile = std::make_shared<HeldComparedFile>(a->second, parent->second);
+              } catch (const std::runtime_error &error) {
+                e.plan = ComparePlan::Review;
+                e.detail = error.what();
+              }
+            } else
+              e.detail = "Destination folder missing. Create it and compare again before copying.";
+          } else if (S_ISDIR(a->second.native.st_mode))
             e.plan = ComparePlan::MissingFolder;
           else {
             e.plan = ComparePlan::Review;
@@ -463,8 +503,10 @@ CompareResult CompareFolders(const CompareRequest &r,
     }
   }
   if (result.planScope == ComparePlanScope::Local && !result.complete)
-    for (auto &entry : result.entries)
+    for (auto &entry : result.entries) {
       entry.plan = ComparePlan::Review;
+      entry.copyFile.reset();
+    }
   return result;
 }
 } // namespace Listi

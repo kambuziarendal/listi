@@ -2,6 +2,7 @@
 #pragma once
 #include "VirtualFile.h"
 #include <functional>
+#include <memory>
 #include <thread>
 #include <string>
 #include <vector>
@@ -29,11 +30,23 @@ enum class ComparePlan {
   Review
 };
 enum class ComparePlanScope { NotLocal, Local, Overlapping };
+struct ComparedFolder {
+  std::string path, canonical;
+  dev_t device = -1;
+  ino_t node = -1;
+};
+struct ComparedFile {
+  struct stat revision {};
+  dev_t parentDevice = -1;
+  ino_t parentNode = -1;
+};
 struct CompareEntry {
   std::string relative, left, right, leftHash, rightHash, detail;
   CompareState state = CompareState::Error;
   int64_t leftBytes = -1, rightBytes = -1;
   ComparePlan plan = ComparePlan::None;
+  std::shared_ptr<const ComparedFile> copyFile;
+  std::string copyOutcome;
 };
 struct CompareRequest {
   std::string left, right;
@@ -42,6 +55,7 @@ struct CompareRequest {
 };
 struct CompareResult {
   std::vector<CompareEntry> entries;
+  ComparedFolder leftFolder, rightFolder;
   bool complete = false, cancelled = false, checksum = false;
   size_t different = 0, verified = 0, sizeOnly = 0, unverified = 0;
   std::string error;
@@ -55,6 +69,7 @@ CompareRows SelectCompareRows(const CompareResult &, bool showMatches,
                               size_t limit);
 CompareResult CompareFolders(const CompareRequest &,
                              const TransferControl & = {});
+std::string CopyComparedFile(const CompareResult &, size_t index, const TransferControl &);
 const char *CompareLabel(CompareState);
 const char *ComparePlanLabel(ComparePlan);
 bool CompareMatch(CompareState);

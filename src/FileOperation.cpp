@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "FileOperation.h"
 #include "CopyRulePreview.h"
+#include "ComparedCopyJob.h"
 #include "TransferCommand.h"
 #include "UnavailableVolume.h"
 #include "JobReportStore.h"
@@ -105,6 +106,7 @@ using KeptMatch = std::optional<CopyRuleMatch>;
 
 struct Runner {
   const Hooks &h;
+  const struct stat *comparedFile = nullptr;
   bool skipAll = false, replaceStagedMembers = false;
   Result result;
   const Job *guardedJob = nullptr;
@@ -1066,6 +1068,7 @@ struct Runner {
         throw StaleKeepBoth();
       parentDirectory.Verify();
     }
+    if (comparedFile) Guard();
     FD final(openat(parent, Leaf(dst).c_str(), O_RDWR | O_CREAT | O_EXCL |
                     O_NOFOLLOW | O_CLOEXEC, 0600));
     if (final.n < 0) {
@@ -1195,11 +1198,15 @@ struct Runner {
     struct stat st;
     if (lstat(src.c_str(), &st) != 0)
       Fail(src);
+    if (comparedFile && (!S_ISREG(st.st_mode) || !SameEntry(*comparedFile, st)))
+      throw std::runtime_error(src + ": source changed since comparison");
     folder = S_ISDIR(st.st_mode);
     if (h.fileSize && S_ISREG(st.st_mode))
       h.fileSize(src, st.st_size);
     struct stat before {};
     bool existed = Exists(dst, &before);
+    if (comparedFile && existed)
+      throw std::runtime_error(dst + ": destination now exists; not replaced");
     CheckSourceDevice(st.st_dev);
     if (existed && (deferCompletion || guardedJob->copyForArchiveMove))
       RequireSameMoveVolume(guardedJob->expectedDestination.device, before.st_dev);
@@ -1347,6 +1354,9 @@ struct Runner {
     struct stat parentIdentity;
     if (lstat(parentPath.c_str(), &parentIdentity))
       Fail(parentPath);
+    if (comparedFile && (parentIdentity.st_dev != guardedJob->expectedDestination.device ||
+                         parentIdentity.st_ino != guardedJob->expectedDestination.inode))
+      throw std::runtime_error(parentPath + ": destination folder replaced since comparison");
     PinnedDirectory parentDirectory(parentPath, parentIdentity.st_dev,
                                     parentIdentity.st_ino);
     if (existed) {
@@ -2006,6 +2016,7 @@ Hooks VirtualTransferHooks(Job &job, const Hooks &hooks) {
   return guarded;
 }
 } // namespace
+static Result RunLocal(const Job &, const Hooks &, const struct stat *);
 Result Run(const Job &j, const Hooks &h) {
   if (j.action == Action::BulkRename || j.action == Action::UndoBulkRename)
     return RunBulkRename(j, h);
@@ -2049,7 +2060,19 @@ Result Run(const Job &j, const Hooks &h) {
     }
   }
 
-  Runner r{h};
+  return RunLocal(j, h, nullptr);
+}
+
+// Synchronous, in-process only: use the regular staged copier but never
+// reinterpret a compared regular file as a directory, link or replacement.
+Result RunComparedCopy(const Job &j, const Hooks &h, const struct stat &revision) {
+  if (j.action != Action::Copy || j.sources.size() != 1 || !S_ISREG(revision.st_mode)
+      || j.expectedDestination.device < 0 || !j.checkDestinationWindow)
+    throw std::runtime_error("Invalid comparison copy request.");
+  return RunLocal(j, h, &revision);
+}
+static Result RunLocal(const Job &j, const Hooks &h, const struct stat *revision) {
+  Runner r{h, revision};
   try {
     if (j.action == Action::Move) {
       Job move = j;

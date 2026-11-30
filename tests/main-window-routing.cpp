@@ -1010,7 +1010,7 @@ int main(int argc, char **argv) {
     auto *summary = dynamic_cast<BTextView *>(dialog->FindView("compare summary"));
     assert(rows && detail);
     assert(rows->ColumnAt(4)->IsVisible() && summary &&
-           std::string(summary->Text()).find("Left to right preview only.") != std::string::npos);
+           std::string(summary->Text()).find("Select missing files to copy left to right.") != std::string::npos);
     int verified = 0;
     for (int32 i = 0; i < rows->CountRows(); ++i) {
       auto *row = rows->RowAt(i);

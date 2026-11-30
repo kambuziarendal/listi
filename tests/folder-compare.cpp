@@ -134,7 +134,8 @@ bool ShowsIncompletePath(const std::string &left,
       incomplete = text.find("Incomplete:") != std::string::npos &&
                    text.find(blocked) != std::string::npos &&
                    text.find("No copy candidates confirmed.") != std::string::npos &&
-                   text.find("No differences found") == std::string::npos;
+                   text.find("No differences found") == std::string::npos &&
+                   !static_cast<BButton *>(window->FindView("copy selected candidates"))->IsEnabled();
       window->Unlock();
     }
     snooze(10000);

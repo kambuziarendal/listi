@@ -790,7 +790,7 @@ files are copied into the saved search.
 
 ## Folder comparison
 
-**Listi > Compare folders...** compares relative names and types recursively.
+**View > Compare folders...** (also under **Listi**) compares relative names and types recursively.
 The left and right paths, result labels and details refer to the physical panels,
 not to which panel is active when you open the comparison.
 Size mode does not verify equal content; SHA-256 mode reads content on both
@@ -808,8 +808,12 @@ to inspect equal-size pairs; in size mode their contents are unchecked.
 An incomplete comparison does not confirm any copy candidates. Nested roots,
 archives and server folders still compare but do not get a copy plan. The
 preview compares listed relative names: it does not check whether the target
-can accept a particular name or file. There is no Apply action and nothing is
-copied, overwritten or removed.
+can accept a particular name or file. Scanning and selection write nothing. Select the desired candidates and choose
+**Copy selected left to right**. Only regular files whose source revision and destination
+folder still match the comparison can be copied, and only to an unused name.
+If a containing folder is missing, create it explicitly and compare again.
+Listi holds the source and target folder open to detect replaced entries. If the live identity limit is reached, finish the current batch and compare again. Each selected row reports its outcome. Cancel stops the remaining work without
+rolling back earlier copies. No entries are deleted or replaced.
 
 ![Folder comparison shows two different SHA-256 digests for Observations.md](screenshots/folder-compare.png)
 

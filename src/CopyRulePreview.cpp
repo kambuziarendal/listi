@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "CopyRulePreview.h"
 #include "ManifestFiles.h"
+#include "PreviewPinBudget.h"
 #include "Sha256.h"
 #include <algorithm>
 #include <array>
@@ -31,18 +32,6 @@ using namespace ManifestFiles;
 bool SameNode(const struct stat &a, const struct stat &b) {
   return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
-// Reserve only a small share of process descriptors, even across queue windows.
-std::atomic<unsigned> pinnedPairs{0};
-struct PinBudget {
-  PinBudget() {
-    static const unsigned limit = std::clamp<long>(sysconf(_SC_OPEN_MAX) / 16, 1, 128);
-    if (pinnedPairs.fetch_add(1) >= limit) {
-      --pinnedPairs;
-      throw std::runtime_error("Live file identity limit reached; use ordinary conflict handling.");
-    }
-  }
-  ~PinBudget() { --pinnedPairs; }
-};
 // A local stat supplies an explicit timestamp, including the Unix epoch.
 int CompareModified(const timespec &destination, const timespec &source) {
   auto known = [](const timespec &stamp) {
@@ -117,7 +106,7 @@ std::string Digest(const std::string &path, const struct stat &expected,
 // Keep both nodes alive: a stat tuple alone cannot detect an inode recycled
 // for a byte-identical replacement on a filesystem with coarse timestamps.
 struct CopyRulePins {
-  PinBudget budget;
+  PreviewPinBudget budget;
   ManifestFiles::Descriptor source, destination;
   static int Open(const std::string &path, const struct stat &revision) {
     const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
