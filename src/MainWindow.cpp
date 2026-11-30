@@ -941,9 +941,14 @@ public:
     }
     if (m->what == Listi::kReadHistoryConfig) {
       readingConfig = false;
+      if (refreshConfig) {
+        // This result may predate the refresh requested while it was in flight.
+        refreshConfig = false;
+        ReadHistoryConfig();
+        return;
+      }
       historyPairs = Listi::HistoryPairs(*m);
       automaticEnabled = m->GetBool("enabled", false);
-      if (refreshConfig) { refreshConfig = false; ReadHistoryConfig(); }
       return;
     }
     if (m->what == kMoveTabToWindow) {
@@ -1180,6 +1185,8 @@ public:
       return;
     }
     auto &panel = split->Panel(source);
+    if (m->what == kRefresh)
+      ReadHistoryConfig();
     if (panel.Current() == PanelPage::Flat) {
       auto *flat = panel.Page(PanelPage::Flat);
       switch (m->what) {
@@ -1255,7 +1262,10 @@ public:
         // Keep dispatch synchronous so a queued activation cannot redirect it.
         if (result.command.what == Listi::kAddToShelf)
           shelf.Add(*panes[owner], result.shelfSources);
-        else if (result.command.what)
+        else if (result.command.what == kRefresh) {
+          panes[owner]->Reload();
+          ReadHistoryConfig();
+        } else if (result.command.what)
           MessageReceived(&result.command);
       } catch (const std::exception &e) {
         PostMainWindowNotice(e.what());
@@ -1338,7 +1348,7 @@ public:
         Listi::OpenRecoveryReview(Frame());
       break;
     case kCompareFolders:
-      OpenFolderCompare(pane.Path(), panes[1 - source]->Path());
+      OpenFolderCompare(panes[0]->Path(), panes[1]->Path());
       break;
     case kOpenPaths:
       m->AddMessenger("origin", BMessenger(this));

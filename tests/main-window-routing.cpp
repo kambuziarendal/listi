@@ -7,6 +7,8 @@
 #include "../src/InspectorEditor.h"
 #include "../src/FileClipboard.h"
 #include "../src/FolderTabs.h"
+#include "../src/FolderHistory.h"
+#include "../src/HistorySettings.h"
 #include "../src/MainWindow.h"
 #include "../src/MainWindowMenu.h"
 #include "../src/Pane.h"
@@ -23,6 +25,7 @@
 #include <Application.h>
 #include <Button.h>
 #include <ColumnListView.h>
+#include <ColumnTypes.h>
 #include <GridView.h>
 #include <Layout.h>
 #include <LayoutItem.h>
@@ -37,6 +40,7 @@
 #include <List.h>
 #include <ListView.h>
 #include <StringItem.h>
+#include <atomic>
 #include <cassert>
 #include <cctype>
 #include <cmath>
@@ -44,6 +48,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -65,6 +70,21 @@ private:
   const char *field;
   int64 before, after;
 };
+
+// Use fixture settings without touching the user's configuration. The worker
+// still opens the native history store and counts its saved points.
+static std::mutex historySettingsMutex;
+static BMessage historySettings;
+
+extern "C" BMessage __wrap__ZN5Listi19ReadHistorySettingsEv() {
+  const std::lock_guard lock(historySettingsMutex);
+  return historySettings;
+}
+
+static void SetHistorySettings(const BMessage &settings) {
+  const std::lock_guard lock(historySettingsMutex);
+  historySettings = settings;
+}
 
 static void CheckFunctionButtons() {
   MainWindowMenu menu;
@@ -661,11 +681,101 @@ int main(int argc, char **argv) {
     assert(condition());
   };
   waitFor([&] { return !pane->IsScanning(); });
+  {
+    auto *history = dynamic_cast<BButton *>(pane->FindView("history indicator"));
+    assert(history);
+    const std::string folder = pane->Path();
+    char storePath[] = "/boot/home/Listi-history-routing-XXXXXX";
+    assert(mkdtemp(storePath));
+    {
+      const Listi::HistoryStore store(folder, storePath);
+      BMessage settings(Listi::kHistoryConfigFormat);
+      const auto pair = store.FolderIdentity();
+      assert(settings.AddMessage("pair", &pair) == B_OK);
+      SetHistorySettings(settings);
+
+      auto refresh = [&] { assert(static_cast<BInvoker *>(item(kRefresh))->Invoke() == B_OK); };
+      auto labelIs = [&](const char *label) {
+        return !pane->IsScanning() && pane->HasHistoryHint() &&
+               std::string(history->Label()) == label;
+      };
+      refresh();
+      waitFor([&] { return labelIs("History · No versions yet…"); });
+      const std::atomic_bool cancel{false};
+      store.Save(cancel);
+      refresh();
+      waitFor([&] { return labelIs("History (1)…"); });
+
+      store.Save(cancel);
+      refresh();
+      refresh();
+      waitFor([&] { return labelIs("History (2)…"); });
+      assert(folder == pane->Path());
+      SetHistorySettings(BMessage());
+      refresh();
+      waitFor([&] { return !pane->HasHistoryHint() && !pane->IsScanning(); });
+    }
+    assert(std::filesystem::remove_all(storePath) > 0);
+  }
   assert(pane->MatchPattern("visible.txt", true) == 1);
   // Haiku can resolve /tmp through an alias when loading the folder.
   const auto selected = pane->Selected();
   assert(selected == std::vector<std::string>{
                          std::string(pane->Path()) + "/visible.txt"});
+  workspace(Workspace::tviskipt);
+  const std::string previousRight = rightPane->Path();
+  rightPane->Navigate(otherFolder.c_str());
+  waitFor([&] { return !rightPane->IsScanning(); });
+  for (int focus = 0; focus < 2; ++focus) {
+    send(kCompareFolders);
+    BWindow *dialog = nullptr;
+    for (int32 i = 0; i < app.CountWindows(); ++i) {
+      auto *candidate = app.WindowAt(i);
+      if (candidate && !strcmp(candidate->Title(), "Listi: Compare folders"))
+        dialog = candidate;
+    }
+    assert(dialog && dialog->Lock());
+    auto *leftPath = dynamic_cast<BTextControl *>(dialog->FindView("compare left"));
+    auto *rightPath = dynamic_cast<BTextControl *>(dialog->FindView("compare right"));
+    assert(leftPath && std::string(leftPath->Text()) == pane->Path());
+    assert(rightPath && std::string(rightPath->Text()) == rightPane->Path());
+    BMessage compare('cmqu');
+    dialog->MessageReceived(&compare);
+    dialog->Unlock();
+    waitFor([&] {
+      assert(dialog->Lock());
+      const bool ready = leftPath->IsEnabled();
+      dialog->Unlock();
+      return ready;
+    });
+    assert(dialog->Lock());
+    auto *rows = dynamic_cast<BColumnListView *>(dialog->FindView("folder comparison results"));
+    auto *detail = dynamic_cast<BTextView *>(dialog->FindView("compare detail"));
+    assert(rows && detail);
+    int verified = 0;
+    for (int32 i = 0; i < rows->CountRows(); ++i) {
+      auto *row = rows->RowAt(i);
+      const std::string name = static_cast<BStringField *>(row->GetField(0))->String();
+      if (name != "visible.txt" && name != "another.zip")
+        continue;
+      const bool onLeft = name == "visible.txt";
+      assert(std::string(static_cast<BStringField *>(row->GetField(1))->String()) ==
+             (onLeft ? "Only in left" : "Only in right"));
+      rows->DeselectAll();
+      rows->AddToSelection(row);
+      BMessage selectedRow('cmse');
+      dialog->MessageReceived(&selectedRow);
+      const auto expected = onLeft ? "Left: " + file : "Right: " + marker;
+      assert(std::string(detail->Text()).find(expected) != std::string::npos);
+      ++verified;
+    }
+    assert(verified == 2);
+    dialog->Quit();
+    send(kSwitch);
+  }
+  rightPane->Navigate(previousRight.c_str());
+  waitFor([&] { return !rightPane->IsScanning(); });
+  puts("Folder comparison keeps paths, rows and details on their physical side with either panel active");
   // Use the actual File view menu in each workspace. A recursive snapshot
   // must replace only the active file list, never open another window.
   for (auto mode : {Workspace::einn, Workspace::askr, Workspace::tviskipt,

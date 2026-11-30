@@ -50,6 +50,7 @@ WRAPS = {
     "folder-tabs": ["_ZN8BMessage10AddMessageEPKcPKS_"],
     "job-snapshot": ["_ZN8BMessage9AddStringEPKcS1_"],
     "folder-history": ["write", "fstat", "real_time_clock_usecs", "_ZNK8BMessage11FindMessageEPKciPS_"],
+    "main-window-routing": ["_ZN5Listi19ReadHistorySettingsEv"],
     "working-windows": ["stat", "_ZN10BPopUpMenu2GoE6BPointbbb"],
     "removable-copy": ["fsync", "write", "read"],
     "directory-finalization": ["fsync", "fs_stat_dev"],

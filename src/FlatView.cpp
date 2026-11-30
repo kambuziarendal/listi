@@ -144,7 +144,11 @@ public:
 
   Job SelectedEntries() const {
     Job selection;
-    for (auto row = CurrentSelection(); row; row = CurrentSelection(row)) {
+    // CurrentSelection follows the selection chain, not the displayed sort order.
+    for (int32 i = 0; i < CountRows(); ++i) {
+      const auto *row = RowAt(i);
+      if (!row->IsSelected())
+        continue;
       const auto &hit = static_cast<const FlatRow *>(row)->hit;
       selection.sources.push_back(hit.path);
       selection.expectedSources.emplace(hit.path, NodeIdentity{int32(hit.device), hit.node});

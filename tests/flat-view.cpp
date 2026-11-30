@@ -509,6 +509,87 @@ int main() {
     });
   };
   Check(scanShows(3, "Scan complete"), "Flat View initially scans the whole folder");
+
+  auto copyInOrder = [&](bool ascending, const std::string &earlier,
+                         const std::string &later) {
+    const bool requested = Inspect(refreshed, [&](BWindow &window) {
+      auto *rows = Results(window);
+      rows->SetSortColumn(rows->ColumnAt(0), false, ascending);
+      return true;
+    });
+    const auto &firstPath = ascending ? earlier : later;
+    const auto &lastPath = ascending ? later : earlier;
+    return requested && Await([&] {
+      return Inspect(refreshed, [&](BWindow &window) {
+        auto *rows = Results(window);
+        return rows && rows->CountRows() >= 2 &&
+               resultName(rows->RowAt(0)) == firstPath.substr(firstPath.rfind('/') + 1) &&
+               resultName(rows->RowAt(rows->CountRows() - 1)) ==
+                   lastPath.substr(lastPath.rfind('/') + 1);
+      });
+    }) && Inspect(refreshed, [&](BWindow &window) {
+      if (!be_clipboard->Lock())
+        return false;
+      const BMessage previous(*be_clipboard->Data());
+      be_clipboard->Unlock();
+      BMessage copy(kCopyPaths);
+      window.FindView("flat view")->MessageReceived(&copy);
+      if (!be_clipboard->Lock())
+        return false;
+      const void *data = nullptr;
+      ssize_t size = 0;
+      const bool matches =
+          be_clipboard->Data()->FindData("text/plain", B_MIME_TYPE, &data, &size) == B_OK &&
+          std::string(static_cast<const char *>(data), size) == firstPath + "\n" + lastPath;
+      *be_clipboard->Data() = previous;
+      const status_t restored = be_clipboard->Commit();
+      be_clipboard->Unlock();
+      return matches && restored == B_OK &&
+             TextContains(window, "flat Shelf status", "Selection copied as text.");
+    });
+  };
+  const auto oldSecond = second + ".old";
+  const bool selectedSubset = Inspect(refreshed, [&](BWindow &window) {
+    auto *rows = Results(window);
+    if (!rows || rows->CountRows() != 3)
+      return false;
+    // Select the earlier filename first, then leave selections intact across
+    // the sort reversal so selection order cannot match both display orders.
+    for (const char *name : {"same.txt", "third.txt"}) {
+      for (int32 i = 0; i < rows->CountRows(); ++i) {
+        auto *row = rows->RowAt(i);
+        if (resultName(row) == name)
+          rows->AddToSelection(row);
+      }
+    }
+    rows->SelectionChanged();
+    return true;
+  });
+  Check(selectedSubset && copyInOrder(true, second, blockedFile),
+        "Copy paths follows ascending Flat View order for a noncontiguous subset");
+  Check(selectedSubset && copyInOrder(false, second, blockedFile),
+        "Copy paths follows descending Flat View order without reselecting");
+
+  Inspect(refreshed, [](BWindow &window) {
+    SetFilter(window, "same");
+    return true;
+  });
+  const bool selectedFiltered = scanShows(2, "Scan complete") &&
+      Inspect(refreshed, [](BWindow &window) {
+        BMessage all(kAll);
+        window.FindView("flat view")->MessageReceived(&all);
+        return true;
+      });
+  Check(selectedFiltered && copyInOrder(true, second, oldSecond),
+        "Copy paths follows ascending Flat View order after filtering");
+  Check(selectedFiltered && copyInOrder(false, second, oldSecond),
+        "Copy paths follows descending Flat View order after filtering");
+  Inspect(refreshed, [](BWindow &window) {
+    SetFilter(window, "");
+    return true;
+  });
+  Check(scanShows(3, "Scan complete"), "clearing the filter restores all rows");
+
   auto refresh = [&] {
     return Inspect(refreshed, [](BWindow &window) {
       return window.PostMessage(kRefresh, window.FindView("flat view")) == B_OK;

@@ -183,10 +183,8 @@ PaneContextMenuResult RunPaneContextMenu(
       OpenFileProperties(folder, BMessenger(&pane));
       return {};
     }
-    if (action == kRefresh) {
-      pane.Reload();
-      return {};
-    }
+    if (action == kRefresh)
+      return {BMessage(action), {}};
   } else if (local) {
     if (fileSnapshotError)
       std::rethrow_exception(fileSnapshotError);
