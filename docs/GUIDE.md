@@ -576,7 +576,8 @@ save-back workflow described below.
 *Open once leaves Haiku’s type default alone; changing the default is a separate button.*
 
 **Copy as** in the file context menu copies human-readable text, one item per
-line, without shell quoting. Names retain their extensions. Relative paths
+line, without shell quoting. In Details and Flat View the lines follow the visible
+sort order, including when you filter the list or select only some rows. Names retain their extensions. Relative paths
 start at the displayed folder (the root in Flat View); this option is disabled
 in search results. A newline in a filename remains a newline in the text.
 
@@ -681,6 +682,8 @@ files are copied into the saved search.
 ## Folder comparison
 
 **Listi > Compare folders...** compares relative names and types recursively.
+The left and right paths, result labels and details refer to the physical panels,
+not to which panel is active when you open the comparison.
 Size mode does not verify equal content; SHA-256 mode reads content on both
 sides. Comparison is read-only: it does not repair or synchronise anything.
 Permissions, ownership and BFS attributes are not compared.
@@ -897,7 +900,8 @@ reopen it to explicitly connect again.
    configured source to open its saved versions directly, even if Listi was closed.
 4. Open the configured source folder and click **History…** beside the pane
    status. The indicator shows the saved version count, no versions yet, or
-   an unavailable store. No reconnection is needed after restarting Listi or Haiku. Or
+   an unavailable store. After a save, choose **Listi → Refresh** in the source
+   folder to reread the count without leaving the folder. No reconnection is needed after restarting Listi or Haiku. Or
    right-click the folder background and choose **Folder history → Preview in
    other panel** in a two-panel workspace. The opposite folder is kept intact;
    close the preview with **×** to return to it. **Open in window** also

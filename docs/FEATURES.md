@@ -4,7 +4,7 @@ Pick a task below to see how it works on Haiku. If you're new to Listi, start wi
 
 [Download the public alpha](../README.md#install) · [Detailed workflow guide](GUIDE.md) · [Release history](../CHANGELOG.md)
 
-The examples describe the current source tree. The [screenshots](screenshots/CREDITS.md) show version 0.38.0-23; controls in newer builds can differ.
+The examples describe the current source tree. The original tour images show revision 23; the workflow guide also includes revision 49 captures. See the [screenshot notes](screenshots/CREDITS.md) for provenance and the [BFS candidate record](VERIFICATION.md#closed-bfs-test-candidate) for the exact tested package.
 
 [Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Restore versions](#go-back-to-an-earlier-version) · [Preview and edit](#look-inside-a-file) · [Organise](#organise-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
 

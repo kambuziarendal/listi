@@ -4,6 +4,12 @@ The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain 
 
 ## Unreleased
 
+The [closed BFS test candidate](docs/VERIFICATION.md#closed-bfs-test-candidate) is a private build of revision 49. The public download remains revision 37.
+
+- Folder comparison keeps the physical left and right folders in the same order, including paths and result details, whichever panel has focus.
+- Refresh rereads the saved history count for the current folder without navigating away.
+- In Flat View, copying paths follows the displayed sort order, including filtered lists and partial selections.
+
 - If saving an attribute succeeds but reading the updated properties fails, Refresh reloads the saved value without writing again. Separate unsaved permission edits are retained.
 - Saving edited text through one of several hard links asks before changing the shared file. Cancel keeps all names and bytes unchanged.
 - PDF preview keeps the displayed page after a rendering error and lets you retry. Next is disabled only at a confirmed end of document.

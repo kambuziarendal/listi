@@ -2,6 +2,8 @@
 
 A merged change is available in source, not necessarily as a download. [GitHub releases](https://github.com/kambuziarendal/listi/releases) lists published packages; the [verification notes](VERIFICATION.md) also cover test packages that were not released.
 
+The [closed BFS candidate record](VERIFICATION.md#closed-bfs-test-candidate) identifies the tested HPKG by hash. Do not treat a later rebuild with the same version number as that artifact.
+
 Use this procedure to qualify a specific binary:
 
 1. Choose the exact commit to qualify. Use a clean release checkout on Haiku;

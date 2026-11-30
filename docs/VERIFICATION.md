@@ -4,9 +4,21 @@ Listi is alpha software that works directly on files. Tests provide evidence for
 specific cases, not proof that every filesystem, server or archive variant is
 safe. Use disposable fixtures and independent backups.
 
+## Closed BFS test candidate
+
+On November 30, 2026, [commit be2c761](https://github.com/kambuziarendal/listi/commit/be2c7617aaddac1ca7f2985508f0bc1ad6eb88b0) passed the full native audit in QEMU on Haiku R1/beta6 x86_64 (hrev59866+79): 98 of 98 suites and 62 of 62 built-in checks, with no skipped cases. This qualifies the following private package for closed testing on BFS:
+
+| Package | SHA-256 |
+| --- | --- |
+| `Listi-0.38.0-49-x86_64.hpkg` | `f034f0080fac58d8b950a21de602a1402657dc789461c2877b37d4f45881e9d7` |
+
+A separate, fresh BFS guest installed that file with its declared dependencies. The installed package, Listi executable and history helper matched the build hashes. The installed app passed all 62 self-tests. Panel copy and move were checked by reopening the destination, checking the source was retained or removed as appropriate, and verifying an unrelated file remained unchanged. The multiwindow test, including archive browsing, passed with the optional libarchive package installed.
+
+This was **not** a physical FAT/USB retest, a public beta or a new download. The [disconnect incident](#physical-usb-disconnect-during-copy) remains unresolved. The revision number alone does not distinguish earlier private builds from this package; use the digest above.
+
 ## Revision 49: source and test package
 
-[Revision 49](https://github.com/kambuziarendal/listi/commit/ada74ccb370fadbfc55fda6c62e0dcb18f561af7) was tested as a Haiku x86_64 package; it is not the [public revision 37 download](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37).
+An earlier [revision 49 build](https://github.com/kambuziarendal/listi/commit/ada74ccb370fadbfc55fda6c62e0dcb18f561af7) was tested as a Haiku x86_64 package; it is not the [public revision 37 download](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37).
 
 - **Local Haiku VM:** All 96 required programs passed across multiple runs of the unchanged candidate. The tab-move check failed on the first run; a later Inspector screenshot check failed while the screen blanker was active. Both passed on rerun. The installed app passed 61 self-tests and the installed multiwindow test.
 - **Optional network fixture:** The FTP metadata test timed out on a passive data connection. It passed on a fresh fixture with a wider forwarded passive-port range and a higher SSH descriptor limit.
