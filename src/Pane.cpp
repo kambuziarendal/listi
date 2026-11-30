@@ -537,11 +537,13 @@ void Pane::Navigate(const char *p) {
   std::string request = p;
   if (IsSearchList() && request == LocationLabel())
     request = path.String();
-  if (request.empty())
+  if (request.empty()) {
+    RejectAddress("Enter a folder path.");
     return;
+  }
   try {
     if (!queries.count(request) && IsSearchList() && request[0] != '/' && request != "@disks" && !Listi::IsVirtual(request)) {
-      SetStatus("Enter an absolute folder path.");
+      RejectAddress("Enter an absolute folder path.");
       return;
     }
     if (!queries.count(request) && request[0] != '/' && request != "@disks" && !Listi::IsVirtual(request))
@@ -551,7 +553,7 @@ void Pane::Navigate(const char *p) {
     if (Listi::IsVirtual(request))
       request = Listi::ParseLocation(request).URL();
   } catch (const std::exception &error) {
-    SetNavigationError(error.what());
+    RejectAddress(error.what());
     return;
   }
   StartNavigation(request);
@@ -587,6 +589,11 @@ void Pane::SetStatus(const char *text) {
   if (!navigationFailed)
     status->SetMessage(text);
 }
+void Pane::RejectAddress(const char *text) {
+  // No scan was started: the existing rows and destination are still current.
+  edit->SetText(LocationLabel().c_str());
+  SetStatus(text);
+}
 void Pane::SetNavigationError(const char *text) {
   navigationFailed = true;
   status->SetMessage(text);
@@ -610,7 +617,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
       Listi::RequireConnection(request);
   } catch (const std::exception &error) {
     restoring.reset();
-    SetNavigationError(error.what());
+    RejectAddress(error.what());
     return;
   }
   if (!restore && locationValid && !scanning)
@@ -1267,8 +1274,12 @@ void Pane::MessageReceived(BMessage *m) {
       Listi::VisitPosition up;
       auto entry = child;
       const auto location = Listi::ParseLocation(child);
-      if (location.Archive() && location.path == "/")
-        entry = location.archive;
+      if (location.Archive()) {
+        if (location.path == "/")
+          entry = location.archive;
+        else
+          up.archiveVersion = entries.archiveVersion;
+      }
       if (locationValid && (Listi::IsVirtual(entry) || folderIdentity.second >= 0)) {
         up.focusId = folderIdentity;
         up.focus = up.anchor = entry;

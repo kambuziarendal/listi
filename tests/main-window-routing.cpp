@@ -795,8 +795,8 @@ int main(int argc, char **argv) {
   BMessage switchTab(Listi::kPanelPage);
   switchTab.AddInt32("pane", 1);
   switchTab.AddInt32("page", static_cast<int32>(Page::Search));
-  for (const char *answer : {"Cancel", "Discard"}) {
-    assert(window->PostMessage(&switchTab) == B_OK);
+  // Release the owner lock while its document confirmation is running.
+  auto answerDocument = [&](const char *answer) {
     window->Unlock();
     BAlert *prompt = nullptr;
     for (int i = 0; i < 250 && !prompt; ++i) {
@@ -814,6 +814,10 @@ int main(int argc, char **argv) {
     queryTitle.AddSpecifier("Title");
     assert(BMessenger(window).SendMessage(&queryTitle, &reply, 2000000, 2000000) == B_OK);
     assert(window->Lock());
+  };
+  for (const char *answer : {"Cancel", "Discard"}) {
+    assert(window->PostMessage(&switchTab) == B_OK);
+    answerDocument(answer);
     if (std::string(answer) == "Cancel") {
       assert(right->Current() == Page::Preview && right->FindView("editor text") == editor);
       assert(std::string(editor->Text()) == "unsaved draft");
@@ -823,6 +827,55 @@ int main(int argc, char **argv) {
   assert(pane->Selected() == selected && std::string(rightQuery->Text()) == "right-only");
   std::string onDisk;
   assert(std::getline(std::ifstream(file), onDisk) && onDisk == "visible selection");
+  // Edit the selected file in the left pane, not the currently active search tool.
+  select(Page::Files);
+  send(kPreviewOtherPanel);
+  send(kEdit);
+  editor = dynamic_cast<BTextView *>(right->FindView("editor text"));
+  assert(editor);
+  editor->SetText("second unsaved draft");
+  auto openCustomization = [&] {
+    send(kOpenWorkspaceEditor);
+    for (int32 i = 0; i < app.CountWindows(); ++i) {
+      auto *dialog = app.WindowAt(i);
+      if (dialog && !strcmp(dialog->Title(), "Customize workspace"))
+        return BMessenger(dialog);
+    }
+    return BMessenger();
+  };
+  auto customization = openCustomization();
+  assert(customization.LockTarget());
+  auto *draftWindow = dynamic_cast<BWindow *>(customization.Target(nullptr));
+  auto *labels = dynamic_cast<BListView *>(draftWindow->FindView("saved profiles"));
+  assert(labels && labels->CountItems() == 0);
+  auto *nameProfile = dynamic_cast<BTextControl *>(draftWindow->FindView("profile name"));
+  assert(nameProfile);
+  nameProfile->SetText("Cancellation check");
+  BMessage addProfile('wpad'), saveProfile('wsav');
+  draftWindow->MessageReceived(&addProfile);
+  assert(labels->CountItems() == 1);
+  draftWindow->MessageReceived(&saveProfile);
+  draftWindow->MessageReceived(&saveProfile); // A queued repeat must not apply twice.
+  draftWindow->Unlock();
+  answerDocument("Cancel");
+  assert(right->FindView("editor text") == editor && std::string(editor->Text()) == "second unsaved draft");
+  waitFor([&] {
+    if (!customization.LockTarget()) return false;
+    const bool kept = !draftWindow->IsHidden() && labels->CountItems() == 1;
+    draftWindow->Unlock();
+    return kept;
+  });
+  assert(customization.SendMessage(&saveProfile) == B_OK);
+  answerDocument("Discard");
+  waitFor([&] { return !customization.IsValid(); });
+  customization = openCustomization();
+  assert(customization.LockTarget());
+  draftWindow = dynamic_cast<BWindow *>(customization.Target(nullptr));
+  labels = dynamic_cast<BListView *>(draftWindow->FindView("saved profiles"));
+  assert(labels && labels->CountItems() == 1 &&
+         !strcmp(dynamic_cast<BStringItem *>(labels->ItemAt(0))->Text(), "Cancellation check"));
+  draftWindow->Quit();
+  puts("Workspace save cancellation retains both drafts; retry applies one profile");
   BMessage closePreview(Listi::kClosePanelPage);
   closePreview.AddInt32("pane", 1);
   window->MessageReceived(&focusPreview);

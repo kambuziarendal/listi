@@ -193,7 +193,7 @@ public:
   void DetachedFromWindow() override {
     runner.reset();
     ++pollGeneration;
-    selecting = false;
+    selection.tracking = false;
     BView::DetachedFromWindow();
   }
 
@@ -305,19 +305,25 @@ public:
   void MouseDown(BPoint point) override {
     MakeFocus();
     selection.start = selection.end = CellIndex(point);
-    selecting = true;
+    selection.origin = point;
+    selection.active = false;
+    selection.tracking = true;
     SetMouseEventMask(B_POINTER_EVENTS, B_LOCK_WINDOW_FOCUS);
     Invalidate();
   }
 
   void MouseMoved(BPoint point, uint32, const BMessage *) override {
-    if (selecting) {
+    if (selection.tracking) {
       selection.end = CellIndex(point);
+      selection.active = point != selection.origin;
       Invalidate();
     }
   }
 
-  void MouseUp(BPoint) override { selecting = false; }
+  void MouseUp(BPoint point) override {
+    MouseMoved(point, B_INSIDE_VIEW, nullptr);
+    selection.tracking = false;
+  }
 
   void Draw(BRect update) override {
     SetHighColor(kBackground);
@@ -339,7 +345,7 @@ public:
         vterm_screen_convert_color_to_rgb(screen, &cell.fg);
         vterm_screen_convert_color_to_rgb(screen, &cell.bg);
         const bool selected =
-            selection.start != selection.end &&
+            selection.active &&
             row * columns + col >= std::min(selection.start, selection.end) &&
             row * columns + col <= std::max(selection.start, selection.end);
         if (cell.attrs.reverse != selected)
@@ -388,6 +394,9 @@ private:
   struct Selection {
     int start = 0;
     int end = 0;
+    BPoint origin;
+    bool tracking = false;
+    bool active = false;
   } selection;
 
   static const VTermScreenCallbacks &Callbacks() {
@@ -510,7 +519,7 @@ private:
   }
 
   void Copy() {
-    if (!screen || selection.start == selection.end)
+    if (!screen || !selection.active)
       return;
     std::string text;
     const int first = std::min(selection.start, selection.end);
@@ -619,7 +628,6 @@ private:
   float columnWidth = 0;
   bool cursorVisible = true;
   bool alternate = false;
-  bool selecting = false;
 };
 
 TerminalPanel::TerminalPanel(BMessenger owner, int lister, size_t inputLimit)

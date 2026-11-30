@@ -2,7 +2,7 @@
 #include "FileSearch.h"
 #include "UnavailableVolume.h"
 #include "VirtualFile.h"
-#include <UnicodeChar.h>
+#include "NameFilter.h"
 #include <Entry.h>
 #include <Message.h>
 #include <FindDirectory.h>
@@ -40,12 +40,6 @@ namespace {
 bool Within(const std::string &path, const std::string &root) {
   return path == root || (root == "/" && path[0] == '/') ||
          path.compare(0, root.size() + 1, root + "/") == 0;
-}
-std::u32string Fold(const char *text) {
-  std::u32string result;
-  while (*text)
-    result += BUnicodeChar::ToLower(BUnicodeChar::FromUTF8(&text));
-  return result;
 }
 struct Pending {
   std::string path;
@@ -204,7 +198,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
     }
     return out;
   }
-  const auto needle = Fold(request.expression.c_str());
+  const auto needle = FoldName(request.expression.c_str());
   std::vector<Pending> pending{{root, rootStat, 0}};
   std::set<ino_t> seen;
   while (!pending.empty() && alive() && !out.limited) {
@@ -266,13 +260,12 @@ SearchSummary SearchFiles(const SearchRequest &request,
         ++out.skipped;
         continue;
       }
-      if (st.st_dev != rootStat.st_dev) {
-        ++out.skipped;
+      // A mounted volume is explicitly outside this search, not an unreadable entry.
+      if (st.st_dev != rootStat.st_dev)
         continue;
-      }
       if ((!request.flat || S_ISREG(st.st_mode)) &&
           (needle.empty() ||
-           Fold(item->d_name).find(needle) != std::u32string::npos) &&
+           FoldName(item->d_name).find(needle) != std::string::npos) &&
           !accept(path, st, folder))
         break;
       // Never recurse through symlinks or other mounted volumes. Bound depth,

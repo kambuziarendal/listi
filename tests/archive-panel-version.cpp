@@ -465,6 +465,14 @@ int main() {
       const auto url = OpenArchive(archive.string());
       const auto oldFiles = Files(url), newFiles = Files(OpenArchive(fresh.string()));
       const auto folder = nested ? ChildLocation(url, "sub") : url;
+      BMessage parent(kParent);
+      if (nested) {
+        select(folder);
+        source->MessageReceived(&parent);
+        Check(WaitForPane(window, source, url) && source->SelectedPath() == folder &&
+                  source->CaptureNavigation().focused == folder,
+              "Parent focuses and selects the directory just left inside the same archive");
+      }
       select(folder);
       Job shown;
       source->ExportModel().BindArchiveView(shown, source->Path());
@@ -492,7 +500,15 @@ int main() {
       Check(fs::is_empty(out) && Bytes(held) == oldBytes && Bytes(archive) == newBytes &&
                 Files(OpenArchive(held.string())) == oldFiles && Files(url) == newFiles,
             "neither container, output nor unselected member changed");
-      if (nested) source->Navigate(folder.c_str()); else source->Reload();
+      if (nested) {
+        source->MessageReceived(&parent);
+        Check(WaitForPane(window, source, url) && source->Selected().empty() &&
+                  source->CaptureNavigation().focused != folder,
+              "Parent never selects a namesake directory in a replaced archive");
+        source->Navigate(folder.c_str());
+      } else {
+        source->Reload();
+      }
       Check(WaitForPane(window, source, folder) && source->Selected().empty(),
             "refresh does not select the replacement namesake");
       Check(source->MatchPattern("note.txt", true) == 1, "explicitly select refreshed row");

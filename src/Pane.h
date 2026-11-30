@@ -182,6 +182,7 @@ private:
   void SetFilterEmptyState(bool noMatches);
   void SetStatus(const char *);
   void SetNavigationError(const char *);
+  void RejectAddress(const char *);
   void UpdateActivityAppearance();
   void InvalidateActivityBorder();
   std::unique_ptr<BMessageRunner> activityTimer;

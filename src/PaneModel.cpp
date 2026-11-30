@@ -3,15 +3,12 @@
 #include "NameFilter.h"
 #include "VirtualFile.h"
 #include <algorithm>
-#include <fnmatch.h>
+#include "NamePattern.h"
 #include <limits>
 #include <stdexcept>
 #include <strings.h>
 std::string FileTypeKey(const std::string &name) {
-  std::string folded = name;
-  for (char &c : folded)
-    if (c >= 'A' && c <= 'Z')
-      c += 'a' - 'A';
+  const auto folded = Listi::FoldName(name);
   // A compressed TAR is a different type from a single compressed stream.
   for (const char *suffix :
        {".tar.gz", ".tar.bz2", ".tar.xz", ".tar.lzma", ".tar.lz", ".tar.zst",
@@ -46,9 +43,10 @@ bool PaneModel::SelectSameFileType() {
   return true;
 }
 size_t PaneModel::MatchPattern(const char *pattern, bool apply) {
+  const Listi::NamePattern matcher(pattern);
   size_t matches = 0;
   for (const auto *entry : visible) {
-    if (entry->parent || fnmatch(pattern, entry->name.c_str(), 0) != 0)
+    if (entry->parent || !matcher.Matches(entry->name))
       continue;
     if (apply) {
       if (matches == 0) {
@@ -67,7 +65,7 @@ bool PaneModel::MatchesSnapshot(const std::vector<std::unique_ptr<PaneEntry>> &r
     const auto &a = *entries[i], &b = *rows[i];
     if (a.path != b.path || a.device != b.device || a.node != b.node ||
         a.kind != b.kind || a.directory != b.directory || a.size != b.size ||
-        a.modified != b.modified)
+        a.modified != b.modified || a.HasModified() != b.HasModified())
       return false;
   }
   return true;
@@ -138,7 +136,10 @@ void PaneModel::Sort(PaneSort value) {
       const auto y = b->directory || !b->sizeKnown ? -1 : b->size;
       order = (x > y) - (x < y);
     } else if (sorting.column == 2) {
-      order = (a->modified > b->modified) - (a->modified < b->modified);
+      if (a->HasModified() != b->HasModified())
+        order = a->HasModified() ? 1 : -1;
+      else
+        order = (a->modified > b->modified) - (a->modified < b->modified);
     } else {
       if (a->parent != b->parent)
         order = a->parent ? -1 : 1;

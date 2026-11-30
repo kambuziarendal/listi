@@ -151,7 +151,7 @@ int main() {
     return 2;
   root = pattern;
   denied = root + "/denied";
-  const auto nested = root + "/Kitchen";
+  const auto nested = root + "/Kitchen BLÅBÆR.ØL";
   const auto first = root + "/same.txt";
   const auto second = nested + "/same.txt";
   mkdir(nested.c_str(), 0700);
@@ -186,12 +186,12 @@ int main() {
         return Inspect(flat, [&](BWindow &window) {
           auto rows = Results(window);
           return rows && rows->CountRows() == 2 &&
-                 Folders(*rows) == std::set<std::string>{".", "Kitchen"} &&
+                 Folders(*rows) == std::set<std::string>{".", "Kitchen BLÅBÆR.ØL"} &&
                  TextContains(window, "flat status", "Incomplete: 1");
         });
       }),
       "duplicate names retain their origin; links and denied branch are not traversed");
-  // Equal names and extensions break ties by the exact path ("Kitchen" < "same.txt").
+  // Equal names and extensions break ties by the exact path ("Kitchen BLÅBÆR.ØL" < "same.txt").
   // The root file is smaller, but newer, than the nested file.
   Inspect(flat, [&](BWindow &window) {
     auto *rows = Results(window);
@@ -236,7 +236,7 @@ int main() {
       Check(FlatSelectedFile(*window.FindView("flat view")) == first,
             "Inspector selection uses the exact original path");
     }
-    SetFilter(window, "KITCHEN");
+    SetFilter(window, "blåbær.øl");
     return true;
   });
   Check(Await([&] {
@@ -245,7 +245,7 @@ int main() {
             return rows && rows->CountRows() == 1 &&
                    !rows->CurrentSelection() &&
                    FlatSelectedFile(*window.FindView("flat view")).empty() &&
-                   Folders(*rows) == std::set<std::string>{"Kitchen"};
+                   Folders(*rows) == std::set<std::string>{"Kitchen BLÅBÆR.ØL"};
           });
         }),
         "folder filtering preserves shown origins and deselects hidden files");
@@ -296,7 +296,7 @@ int main() {
       return false;
     for (int32 i = 0; i < rows->CountRows(); ++i) {
       auto *row = rows->RowAt(i);
-      if (BString(static_cast<BStringField *>(row->GetField(1))->String()) == "Kitchen")
+      if (BString(static_cast<BStringField *>(row->GetField(1))->String()) == "Kitchen BLÅBÆR.ØL")
         rows->SetFocusRow(row, true);
     }
     if (!be_clipboard->Lock())

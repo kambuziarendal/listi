@@ -45,15 +45,17 @@ int main() {
   BApplication app("application/x-vnd.Listi-HistoryWindowTest");
   char temp[] = "/boot/home/listi-history-window-XXXXXX";
   assert(mkdtemp(temp));
-  const fs::path root(temp), source = root/"source", store = root/"store";
+  const fs::path root(temp), source = root/(std::string(245, 's') + "🍕s"), store = root/"store";
+  const std::string longStem = "only-B" + std::string(240, 'x');
+  const auto fileB = longStem + "🍕z.txt";
   fs::create_directory(source);
   fs::create_directory(store);
   const std::atomic_bool cancel(false);
   Listi::HistoryStore history(source, store);
-  std::ofstream(source/"only-B") << "B";
+  std::ofstream(source/fileB) << "B";
   history.Save(cancel);
   const std::string pointB = history.Points().GetString("point", "");
-  fs::remove(source/"only-B");
+  fs::remove(source/fileB);
   std::ofstream(source/"only-A") << "A";
   history.Save(cancel);
 
@@ -115,7 +117,7 @@ int main() {
   auto suggestion = FolderReply('fbsu', root);
   assert(suggestion.AddString("point", pointB.c_str()) == B_OK);
   assert(target.SendMessage(&suggestion) == B_OK);
-  const auto copy = root/"source restored";
+  const auto copy = root/(std::string(245, 's') + " restored");
   assert(Wait(window, [&] {
     return !confirm->IsHidden() && destination->Text() == copy.string();
   }));
@@ -126,8 +128,25 @@ int main() {
     return std::string(status->Text()) == "Restored copy: " + copy.string();
   }));
   std::string data;
-  std::ifstream(copy/"only-B") >> data;
+  std::ifstream(copy/fileB) >> data;
   assert(data == "B" && !fs::exists(copy/"only-A"));
+  std::ofstream(root/fileB) << "keep";
+  assert(suggestion.AddString("file", fileB.c_str()) == B_OK);
+  assert(target.SendMessage(&suggestion) == B_OK);
+  const auto fileCopy = root/(longStem + " (2).txt");
+  assert(Wait(window, [&] {
+    return !confirm->IsHidden() && destination->Text() == fileCopy.string();
+  }));
+  assert(window->Lock());
+  assert(confirm->Invoke() == B_OK);
+  window->Unlock();
+  assert(Wait(window, [&] {
+    return std::string(status->Text()) == "Restored copy: " + fileCopy.string();
+  }));
+  std::ifstream(fileCopy) >> data;
+  assert(data == "B");
+  std::ifstream(root/fileB) >> data;
+  assert(data == "keep");
   assert(window->Lock());
   window->Quit();
   fs::remove_all(root);

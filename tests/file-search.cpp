@@ -11,6 +11,7 @@
 #include <Query.h>
 #include <Volume.h>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <sys/stat.h>
@@ -60,6 +61,22 @@ int main() {
   check(hits[0].path != hits[1].path && SameSearchEntry(hits[0]), "results retain full original path and node identity");
   bool outside = false; for (const auto &h : hits) outside |= h.path.find(sibling) == 0;
   check(!outside, "directory symlink never traversed");
+  const auto mountpoint = root + "/other-volume";
+  if (mkdir(mountpoint.c_str(), 0700) ||
+      system(("mount -t ramfs " + mountpoint).c_str()) != 0)
+    return 2;
+  file(mountpoint + "/same.txt");
+  struct stat scopeInfo{}, mountedFile{};
+  check(!stat(root.c_str(), &scopeInfo) && !stat((mountpoint + "/same.txt").c_str(), &mountedFile) &&
+            scopeInfo.st_dev != mountedFile.st_dev,
+        "out-of-scope fixture is a matching file on another mounted device");
+  result = run();
+  check(result.error.empty() && !result.skipped && !result.limited && !result.cancelled &&
+            result.matched == 2 && hits.size() == 2 &&
+            hits[0].path != mountpoint + "/same.txt" && hits[1].path != mountpoint + "/same.txt",
+        "mounted subvolume is out of scope and does not invalidate matching rows");
+  if (system(("unmount " + mountpoint).c_str()) != 0 || rmdir(mountpoint.c_str()))
+    return 2;
   request.expression = "SAME"; check(run().matched == 2, "case-insensitive literal name search");
   request.expression = "[1]"; check(run().matched == 1, "name search does not interpret wildcards");
   request.expression = "Å space"; check(run().matched == 1, "UTF-8 and spaces survive result identity");

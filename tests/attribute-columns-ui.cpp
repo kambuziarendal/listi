@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FileProperties.h"
+#include "FileDetails.h"
 #include "Pane.h"
 #include "FileListExportWindow.h"
 #include <Entry.h>
@@ -176,6 +177,44 @@ std::set<std::pair<std::string, std::string>> Values(BColumnListView &list) {
   return values;
 }
 
+void CheckOptionalDates(Pane &owner, const Preferences &prefs) {
+  PaneModel model;
+  for (const char *name : {"epoch", "unknown", "pre-epoch"}) {
+    auto row = std::make_unique<PaneEntry>();
+    row->name = row->path = name;
+    row->modifiedKnown = row->name != "unknown";
+    row->modified = row->name == "pre-epoch" ? -1 : 0;
+    model.Add(std::move(row));
+  }
+  model.Filter("");
+  model.Sort({2, true});
+  Check(model.Visible()[0]->name == "unknown" && model.Visible()[1]->name == "pre-epoch",
+        "model separates missing dates from both epoch and older dates");
+  auto *window = new BWindow(BRect(60, 60, 800, 360), "Optional file dates", B_TITLED_WINDOW, 0);
+  auto *details = CreateFileDetails(&owner, &model, prefs);
+  BLayoutBuilder::Group<>(window, B_VERTICAL).Add(details);
+  details->Append(0);
+  window->Show();
+  window->Lock();
+  auto &list = List(*details, "files");
+  auto *date = list.ColumnAt(2);
+  BDateField *epoch = nullptr, *unknown = nullptr, *older = nullptr;
+  for (int i = 0; i < list.CountRows(); ++i) {
+    auto *row = list.RowAt(i);
+    const std::string name = static_cast<BStringField *>(row->GetField(0))->String();
+    auto *field = static_cast<BDateField *>(row->GetField(2));
+    date->DrawField(field, BRect(0, 0, 270, 25), list.ScrollView());
+    if (name == "epoch") epoch = field;
+    if (name == "unknown") unknown = field;
+    if (name == "pre-epoch") older = field;
+  }
+  Check(epoch && unknown && older && *epoch->ClippedString() && !*unknown->ClippedString(),
+        "Details formats epoch but leaves an unknown timestamp blank");
+  Check(date->CompareFields(unknown, older) < 0 && date->CompareFields(epoch, unknown) > 0 &&
+        date->CompareFields(older, epoch) < 0, "native column orders unknown separately from dates");
+  window->Quit();
+}
+
 bool ContainsStatus(BWindow &window, const char *text) {
   auto status = dynamic_cast<BStringView *>(window.FindView("property status"));
   return status && BString(status->Text()).FindFirst(text) >= 0;
@@ -224,6 +263,7 @@ int main() {
           }),
           "both panes start in their shared remembered Icons view");
 
+    CheckOptionalDates(*left, prefs);
     const int setupWrites = fixtureWrites.load();
     const auto device = first.Read().stat.st_dev;
     index_info beforeIndex{};

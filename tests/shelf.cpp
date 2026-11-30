@@ -381,9 +381,14 @@ int main() {
     Check(shelf.Snapshot().entries.front().State() ==
               Listi::ShelfState::Replaced,
           "same-path replacement is visibly stale");
-    Check(shelf.Add({first}) == 0 && shelf.Snapshot().entries.front().State() ==
-                                         Listi::ShelfState::Replaced,
-          "adding the same path does not silently accept a replacement");
+    const auto beforeConflict = shelf.Snapshot();
+    Refused([&] { shelf.Add({link, first}); }, "choose Relink or remove",
+            "same path with a different identity explains safe options and rejects the batch");
+    const auto afterConflict = shelf.Snapshot();
+    Check(afterConflict.revision == beforeConflict.revision &&
+              afterConflict.entries.front().identity.inode == beforeConflict.entries.front().identity.inode &&
+              afterConflict.entries.front().State() == Listi::ShelfState::Replaced,
+          "refused add preserves the old reference and does not collect the replacement");
     Refused([&] { shelf.Add({first}, job.expectedSources); }, "changed",
             "a drag with the old inode cannot collect its replacement");
     Refused(

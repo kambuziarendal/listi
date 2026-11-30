@@ -37,6 +37,7 @@ public:
       return;
     }
     result = *message;
+    message->SendReply(kWorkspaceEditApplied);
     release_sem(saved);
   }
 };

@@ -379,6 +379,22 @@ void CheckPasteLimit(BApplication &app, const fs::path &folder, ClipboardFixture
   }
   Check(notices == 1 && Until([&] { return !notice.IsValid(); }),
         "exactly one visible paste rejection");
+  Check(WithWindow(target, [&](BWindow &) {
+          auto *screen = panel->FindView("terminal screen");
+          const float width = std::ceil(screen->StringWidth("M"));
+          auto copyDrag = [&](float from, float to) {
+            BPoint start(5 + from * width, 6), end(5 + to * width, 6);
+            screen->MouseDown(start);
+            screen->MouseMoved(end, B_INSIDE_VIEW, nullptr);
+            screen->MouseUp(end);
+            return clipboard.CopySelection(*screen);
+          };
+          return clipboard.SetText("sentinel") &&
+                 copyDrag(1.2f, 1.2f) == "sentinel" &&
+                 copyDrag(1.2f, 1.8f) == "L" &&
+                 copyDrag(0.2f, 1.8f) == "OL" &&
+                 copyDrag(2.8f, 1.2f) == "LD";
+        }), "a click leaves clipboard unchanged; a drag can copy one cell or reverse across two");
   Check(clipboard.SetText("accepted") && Key(target, "v", B_KEY_DOWN, B_COMMAND_KEY) &&
         Key(target, "\n") && Until([&] { return Read(folder / "paste-result") == "accepted"; }),
         "no rejected bytes reach the shell and the next smaller paste arrives intact");

@@ -93,6 +93,7 @@ void SetChoice(BMenuField *field, int32 choice) {
 
 class WorkspaceEditor : public BWindow {
   BMessenger target;
+  bool awaitingApply = false;
   WorkspaceLayout layout;
   WorkspaceProfiles profiles;
   BListView *available, *actions, *profileList;
@@ -268,8 +269,10 @@ class WorkspaceEditor : public BWindow {
     profiles.Archive(savedProfiles);
     if (apply.AddMessage("layout", &savedLayout) == B_OK &&
         apply.AddMessage("profiles", &savedProfiles) == B_OK &&
-        target.SendMessage(&apply) == B_OK) {
-      PostMessage(B_QUIT_REQUESTED);
+        target.SendMessage(&apply, this, 0) == B_OK) {
+      awaitingApply = true;
+      // Let the main window ask about unsaved documents without discarding our draft.
+      Hide();
     } else {
       status->SetText("Could not send workspace changes. Try again or cancel.");
     }
@@ -459,6 +462,19 @@ public:
   }
 
   void MessageReceived(BMessage *message) override {
+    if (awaitingApply) {
+      if (message->what == kWorkspaceEditApplied) {
+        Quit();
+      } else if (message->what == kWorkspaceEditRejected || message->what == B_NO_REPLY) {
+        awaitingApply = false;
+        status->SetText("Workspace changes were not applied. Your draft is still open.");
+        Show();
+        Activate();
+      } else if (message->what != kSave) {
+        BWindow::MessageReceived(message);
+      }
+      return;
+    }
     switch (message->what) {
     case kActionSelection:
       UpdateActionButtons();

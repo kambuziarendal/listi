@@ -116,7 +116,7 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 - **Selection summary:** selected file bytes, folder/link counts and unavailable
   sizes are distinguished. Folder contents and link targets are not recursively
   included in that byte total.
-- **Filter this folder** matches visible names in this pane only. Use **Listi → Find files…** to search subfolders. Clear or Escape removes the filter; Enter returns to the list.
+- **Filter this folder** matches literal text without regard to case, including letters such as Å and Æ. It filters only the visible names in this pane. Use **Listi → Find files…** to search subfolders. Clear or Escape removes the filter; Enter returns to the list.
   The filter is a literal name match, not a wildcard expression.
 - **Keyboard selection:** Space toggles the focused entry; icon views also
   support arrows, Shift+arrows for range selection, Home/End and Enter to open.
@@ -397,7 +397,8 @@ Reinstalling an older application package does not undo file operations.
 ## Navigation, selection and native tools
 
 **Select > By pattern** previews the number of visible
-names matching a case-sensitive shell pattern, for example `*.pdf`. It
+names matching a case-sensitive shell pattern, for example `*.pdf`. A question
+mark matches one character: `?.pdf` matches `å.pdf`. The command
 includes matching files, folders, links and visible dotfiles, never the
 parent row. Choose **Select** to replace the panel selection, or **Cancel**
 to keep it. Zero matches leave the selection alone. Changing the panel or
@@ -432,7 +433,9 @@ original. A move that also changed the name, an unavailable volume, or an
 unverifiable reference can require manual attention. Select one unavailable
 row and choose **Relink...** to point it at a file or folder you recognize,
 then save again to keep that change. On filesystems without a supported
-identity proof, reloaded paths require explicit relinking.
+identity proof, reloaded paths require explicit relinking. If **Add to Shelf** finds a
+different file at an existing reference’s path, it leaves the whole selection untouched.
+Relink the old reference, or remove it before adding the new file.
 
 In the Shelf window’s **Actions** menu, **Copy all...** and **Move all...** act on the whole Shelf, not just
 highlighted rows. Choose a destination folder and follow progress in

@@ -663,13 +663,14 @@ class MainWindow : public Listi::WorkingWindow {
         OpenWorkspaceEditor(BMessenger(this), prefs, m->GetBool("modules", false));
       break;
     case kApplyWorkspaceEditor: {
-      if (PromptBlocksCommand())
+      if (PromptBlocksCommand() || !split->ApplyWorkspaceEdit(*m)) {
+        m->SendReply(kWorkspaceEditRejected);
         break;
-      if (!split->ApplyWorkspaceEdit(*m))
-        break;
+      }
       ApplyWorkspace();
       split->Focus();
       Save();
+      m->SendReply(kWorkspaceEditApplied);
       break;
     }
     case kPreferences:

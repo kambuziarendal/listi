@@ -21,6 +21,8 @@ struct PaneEntry {
   int64_t size = 0, modified = 0;
   int32_t permissions = -1; // A virtual listing may omit its mode.
   bool modifiedKnown = false;
+  // Older providers supply nonzero times without an explicit presence flag.
+  bool HasModified() const { return modifiedKnown || modified != 0; }
   std::string modifiedFraction, providerIdentity;
   float fraction = 0;
   std::shared_ptr<BBitmap> icon;

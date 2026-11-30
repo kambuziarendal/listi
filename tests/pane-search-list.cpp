@@ -146,6 +146,21 @@ int main() {
   };
   pane->Navigate(root.c_str());
   check(await(folder), "physical folder opens");
+  // Ordinary name search traverses the root volume. A nested volume is a
+  // scope boundary, not a failed read that should discard the pane's rows.
+  const std::string mountpoint = root + "/other-volume";
+  if (mkdir(mountpoint.c_str(), 0700) || system(("mount -t ramfs " + mountpoint).c_str()))
+    return 2;
+  std::ofstream(mountpoint + "/" + leaf) << "out of scope";
+  BMessage scoped(kOpenSearchList);
+  SavedSearch{"Scoped documents", {root, prefix, false}, false}.WriteTo(scoped);
+  pane->MessageReceived(&scoped);
+  check(matches(2) && replies->done.GetInt64("skipped", -1) == 0,
+        "Open as file list keeps in-scope files and excludes the mounted volume");
+  pane->Navigate(root.c_str());
+  check(await(folder), "return from volume-scoped search");
+  if (system(("unmount " + mountpoint).c_str()) || rmdir(mountpoint.c_str()))
+    return 2;
   BMessage open(kOpenSearchList);
   SavedSearch saved{"Live documents", {root, "name==\"" + prefix + "*.live\"", true}, true};
   saved.WriteTo(open);
