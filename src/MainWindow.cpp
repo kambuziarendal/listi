@@ -652,7 +652,7 @@ class MainWindow : public Listi::WorkingWindow {
         Save();
       break;
     case kToggleFullBank:
-      if (!prefs.SinglePane() && !prefs.actionButtons.empty()) {
+      if (prefs.CanToggleFullActionButtons()) {
         prefs.fullActionButtons = !prefs.fullActionButtons;
         toolbar.Resize(Bounds().Width(), actionArea->Pending());
         Save();

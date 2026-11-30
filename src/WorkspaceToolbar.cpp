@@ -130,7 +130,7 @@ void WorkspaceToolbar::Refresh(bool promptPending) {
       SetBankVisible(false);
   }
   fMenu.SetFunctionButtonState(available, requested, overflow,
-                             !fPrefs.SinglePane() && !fPrefs.actionButtons.empty(),
+                             fPrefs.CanToggleFullActionButtons(),
                              fPrefs.fullActionButtons);
 }
 

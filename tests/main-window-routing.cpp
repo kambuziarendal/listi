@@ -178,17 +178,24 @@ static void CheckToolPlacement(BWindow *window) {
     window->MessageReceived(&change);
   };
   BMessage hideBank(kToggleBank);
+  window->MessageReceived(&compact);
+  assert(full->IsMarked());
   window->MessageReceived(&hideBank);
   assert(!toggle->IsMarked() && bank->IsHidden(bank));
+  assert(!full->IsEnabled() && !full->IsMarked());
+  window->MessageReceived(&compact); // A stale menu command must not change the saved mode.
   selectWorkspace(Workspace::askr);
-  assert(!toggle->IsEnabled() && command->IsHidden(command));
+  assert(!toggle->IsEnabled() && !full->IsEnabled() && command->IsHidden(command));
   assert(bottom->IsHidden(bottom));
   selectWorkspace(Workspace::smidja);
   assert(toggle->IsEnabled() && toggle->IsMarked() && !command->IsHidden(command));
+  assert(full->IsEnabled() && full->IsMarked());
   selectWorkspace(Workspace::tviskipt);
+  assert(!full->IsEnabled());
   assert(toggle->IsEnabled() && !toggle->IsMarked() && bank->IsHidden(bank));
   assert(std::string(command->Text()) == "echo retained draft");
   window->MessageReceived(&hideBank);
+  assert(full->IsEnabled() && full->IsMarked());
 }
 
 static void CheckWorkspaceSplit(Listi::WorkspaceSplit &split, BView *first) {

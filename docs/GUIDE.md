@@ -140,7 +140,9 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 ### Tools and preferences
 
 - **View > Show function buttons:** toggle the button bank in Tvískipt or
-  Smiðja. Each remembers its own choice. If the buttons do not fit, use
+  Smiðja. Each remembers its own choice. **Full action buttons** can be
+  changed only while **Show function buttons** is checked. Hiding the buttons
+  preserves the selected mode. If the buttons do not fit, use
   **View > Function actions** instead.
 - **Terminal here:** **Active lister** (Command+T) starts a shell in the active
   local folder. Choose **Left CLI** or **Right CLI** to open or focus the shell

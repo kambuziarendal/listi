@@ -39,6 +39,7 @@ constexpr uint32 kLoadProfile = 'wpld';
 constexpr uint32 kUpdateProfile = 'wpup';
 constexpr uint32 kRenameProfile = 'wprn';
 constexpr uint32 kRemoveProfile = 'wprm';
+constexpr uint32 kShowBankChanged = 'wsbc';
 constexpr uint32 kReset = 'wrst';
 constexpr uint32 kSave = 'wsav';
 
@@ -170,6 +171,7 @@ class WorkspaceEditor : public BWindow {
     SetChoice(leftSidebar, static_cast<int32>(layout.smidjaSidebar[0]));
     SetChoice(rightSidebar, static_cast<int32>(layout.smidjaSidebar[1]));
     showBank->SetValue(layout.buttons ? B_CONTROL_ON : B_CONTROL_OFF);
+    fullBank->SetEnabled(layout.buttons);
     fullBank->SetValue(layout.fullActionButtons ? B_CONTROL_ON : B_CONTROL_OFF);
     showCommand->SetValue(layout.command ? B_CONTROL_ON : B_CONTROL_OFF);
     adaptive->SetValue(layout.adaptive ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -295,7 +297,7 @@ class WorkspaceEditor : public BWindow {
     later = new BButton("move action down", "Move down",
                         new BMessage(kActionLater));
 
-    fullBank = new BCheckBox("Use full action buttons", nullptr);
+    fullBank = new BCheckBox("full action buttons", "Use full action buttons", nullptr);
     auto page = new BGroupView("Action buttons", B_VERTICAL);
     BLayoutBuilder::Group<>(page, B_VERTICAL, 8)
         .SetInsets(B_USE_WINDOW_SPACING)
@@ -327,7 +329,8 @@ class WorkspaceEditor : public BWindow {
   }
 
   BGroupView *ModulePage() {
-    showBank = new BCheckBox("Show action buttons", nullptr);
+    showBank = new BCheckBox("show action buttons", "Show action buttons",
+                             new BMessage(kShowBankChanged));
     showCommand = new BCheckBox("Show command field", nullptr);
     panelArrangement =
         Choice("File panel arrangement:", {"Side by side", "Stacked"});
@@ -476,6 +479,9 @@ public:
       return;
     }
     switch (message->what) {
+    case kShowBankChanged:
+      fullBank->SetEnabled(showBank->Value() == B_CONTROL_ON);
+      break;
     case kActionSelection:
       UpdateActionButtons();
       break;

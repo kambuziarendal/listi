@@ -135,6 +135,9 @@ struct Preferences : WorkspaceLayout {
     int32 choice = IsSmidja() ? smidjaButtons : tviskiptButtons;
     return SinglePane() || choice < 0 ? buttons : choice == 1;
   }
+  bool CanToggleFullActionButtons() const {
+    return !SinglePane() && ActionButtonsVisible() && !actionButtons.empty();
+  }
   WorkspaceProfiles profiles;
   WorkspaceLayout CaptureLayout() const { return *this; }
   void ApplyLayout(const WorkspaceLayout &layout) {
