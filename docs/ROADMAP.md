@@ -4,6 +4,7 @@ Listi is a native Haiku file manager for people who work with selections and a s
 
 ## Before beta: trustworthy file operations
 
+- **Restore ordinary local rename (release blocker).** A user must be able to rename a single file or folder in Listi. The current candidate blocks this action. Verify the normal UI flow for both files and folders, preservation of contents and attributes, and collision handling on Haiku. A separate copy, a batch preview or opening Tracker does not satisfy this gate. A preflight name check alone cannot guarantee that a concurrently created destination survives.
 - **Interrupt a transfer without losing track of the originals.** Keep the browser usable when a device stops responding. Distinguish a cancellation request from a stopped write, report files already delivered, and leave enough information to inspect both sides before retrying. A physical FAT USB disconnect during a write has caused a kernel panic. Do not repeat that test. See the [USB incident record](VERIFICATION.md#physical-usb-disconnect-during-copy).
 - **Check metadata as well as file bytes.** Exercise moves between archives, filesystems and server folders that represent names, ownership, attributes or timestamps differently. If the destination cannot preserve required information, retain the source and explain what happened.
 - **Measure browsing under load.** Compare navigation and cancellation with Tracker on the same Haiku hardware, and measure trees of small files separately from large copies. The existing [folder refresh measurements](VERIFICATION.md#folder-refresh-measurements-0380-development) are from a VM, not a hardware comparison.
@@ -11,7 +12,6 @@ Listi is a native Haiku file manager for people who work with selections and a s
 
 ## Operations withheld in beta
 
-- **Local rename on Haiku:** Single rename is unavailable: a preflight lookup cannot bind a replacement to the entry the user saw, or reserve an unused name through the rename syscall. Re-enable it only with an enforceable destination guarantee.
 - **Bulk rename on Haiku:** Keep the preview, but do not apply or undo a batch. An exclusive create reserves only the initial directory entry; another writer can replace that entry before the later rename. Temporary names for cycles do not remove this race. Decide whether to support only filesystems with an atomic no-replace operation or keep the feature preview-only. Before enabling writes, verify on each supported filesystem that a competing file survives both forward renames and rollback, and check BFS attributes, indexes and node-monitor notifications.
 - **FTP and FTPS writes:** Keep these connections read-only. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option. Revisit uploads only for adapters with a documented conditional publication operation, tested with concurrent writers.
 
