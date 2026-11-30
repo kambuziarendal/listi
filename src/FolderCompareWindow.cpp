@@ -64,6 +64,7 @@ struct Row : BRow {
     SetField(new BStringField(Listi::CompareLabel(e.state)), 1);
     SetField(new ByteField(e.leftBytes), 2);
     SetField(new ByteField(e.rightBytes), 3);
+    SetField(new BStringField(Listi::ComparePlanLabel(e.plan)), 4);
   }
 };
 struct WorkState {
@@ -77,7 +78,8 @@ class CompareWindow : public BWindow {
   BButton *quick, *hash, *cancel, *browseLeft, *browseRight;
   BCheckBox *matches;
   BTextView *summary, *detail;
-  BColumnListView *rows;
+  Listi::AdaptiveColumnList *rows;
+  BStringColumn *planColumn;
   std::unique_ptr<BFilePanel> picker;
   std::unique_ptr<BMessageRunner> timer;
   CompareThreadFactory startThread;
@@ -97,8 +99,23 @@ class CompareWindow : public BWindow {
     Listi::ClearColumnRows(*rows);
     detail->SetText("");
   }
+  void ShowPlanColumn(bool visible) {
+    if (planColumn->IsVisible() != visible) {
+      planColumn->SetVisible(visible);
+      rows->UpdateScrollBars();
+    }
+  }
+  void PathsChanged() {
+    haveResults = false;
+    result = {};
+    ClearRows();
+    ShowPlanColumn(false);
+    summary->SetText("Folders changed. Run a new comparison for these paths.");
+    Controls();
+  }
   void Render() {
     ClearRows();
+    ShowPlanColumn(result.planScope == Listi::ComparePlanScope::Local);
     const auto visible =
         Listi::SelectCompareRows(result, matches->Value(), 5000);
     for (const auto index : visible.indices)
@@ -126,6 +143,12 @@ class CompareWindow : public BWindow {
               " rows, prioritizing differences and unverified entries.";
     else
       text += std::to_string(displayed) + " rows shown.";
+    if (result.planScope == Listi::ComparePlanScope::Local) {
+      text += result.complete
+                  ? "\nLeft to right preview only. No copying, overwriting or deleting."
+                  : "\nLeft to right preview incomplete. No copy candidates confirmed.";
+    } else if (result.planScope == Listi::ComparePlanScope::Overlapping)
+      text += "\nNo copy preview: one folder is inside the other.";
     summary->SetText(text.c_str());
   }
   void Start(bool checksum) {
@@ -135,6 +158,7 @@ class CompareWindow : public BWindow {
     result = {};
     haveResults = false;
     ClearRows();
+    ShowPlanColumn(false);
     try {
       Listi::CompareRequest request{left->Text(), right->Text(), checksum};
       heading = checksum ? "SHA-256 comparison. " : "Quick size comparison. ";
@@ -197,14 +221,19 @@ public:
                     1);
     rows->AddColumn(new ByteColumn("Left bytes"), 2);
     rows->AddColumn(new ByteColumn("Right bytes"), 3);
+    planColumn = new BStringColumn("Left to right plan", 180, 120, 400,
+                                   B_TRUNCATE_END);
+    rows->AddColumn(planColumn, 4);
+    planColumn->SetVisible(false);
     rows->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     rows->SetSelectionMessage(new BMessage(kSelected));
     rows->SetTarget(this);
     rows->SetExplicitMinSize(BSize(760, 180));
-    summary = Text("compare summary", 70);
+    summary = Text("compare summary", 90);
     summary->SetText(
         "Compare recursively without changing either folder. Quick mode checks "
-        "sizes only; SHA-256 also reads file contents.");
+        "sizes only; SHA-256 also reads file contents. Two local folders also "
+        "show a left to right copy preview.");
     detail = Text("compare detail", 85);
     auto scroll =
         new Listi::AdaptiveScrollView("compare detail scroll", detail, false);
@@ -261,14 +290,8 @@ public:
   void MessageReceived(BMessage *m) override {
     switch (m->what) {
     case kPathsChanged:
-      if (!busy) {
-        haveResults = false;
-        result = {};
-        ClearRows();
-        summary->SetText(
-            "Folders changed. Run a new comparison for these paths.");
-        Controls();
-      }
+      if (!busy)
+        PathsChanged();
       return;
     case kQuick:
       Start(false);
@@ -317,6 +340,8 @@ public:
       }
       auto &e = result.entries[row->index];
       std::string s = e.relative + "\nLeft: " + e.left + "\nRight: " + e.right;
+      if (e.plan != Listi::ComparePlan::None)
+        s += std::string("\nLeft to right plan: ") + Listi::ComparePlanLabel(e.plan);
       if (!e.leftHash.empty())
         s += "\nLeft SHA-256: " + e.leftHash;
       if (!e.rightHash.empty())
@@ -350,8 +375,10 @@ public:
       entry_ref ref;
       if (m->FindRef("refs", &ref) == B_OK) {
         BPath path(&ref);
-        if (path.InitCheck() == B_OK)
+        if (path.InitCheck() == B_OK) {
           (m->GetBool("right", false) ? right : left)->SetText(path.Path());
+          PathsChanged();
+        }
       }
       return;
     }

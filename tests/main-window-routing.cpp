@@ -724,7 +724,11 @@ int main(int argc, char **argv) {
                          std::string(pane->Path()) + "/visible.txt"});
   workspace(Workspace::tviskipt);
   const std::string previousRight = rightPane->Path();
-  rightPane->Navigate(otherFolder.c_str());
+  char compareTarget[] = "/tmp/listi-compare-routing-XXXXXX";
+  assert(mkdtemp(compareTarget));
+  const std::string compareMarker = std::string(compareTarget) + "/another.zip";
+  assert(std::filesystem::copy_file(marker, compareMarker));
+  rightPane->Navigate(compareTarget);
   waitFor([&] { return !rightPane->IsScanning(); });
   for (int focus = 0; focus < 2; ++focus) {
     send(kCompareFolders);
@@ -751,7 +755,10 @@ int main(int argc, char **argv) {
     assert(dialog->Lock());
     auto *rows = dynamic_cast<BColumnListView *>(dialog->FindView("folder comparison results"));
     auto *detail = dynamic_cast<BTextView *>(dialog->FindView("compare detail"));
+    auto *summary = dynamic_cast<BTextView *>(dialog->FindView("compare summary"));
     assert(rows && detail);
+    assert(rows->ColumnAt(4)->IsVisible() && summary &&
+           std::string(summary->Text()).find("Left to right preview only.") != std::string::npos);
     int verified = 0;
     for (int32 i = 0; i < rows->CountRows(); ++i) {
       auto *row = rows->RowAt(i);
@@ -761,12 +768,16 @@ int main(int argc, char **argv) {
       const bool onLeft = name == "visible.txt";
       assert(std::string(static_cast<BStringField *>(row->GetField(1))->String()) ==
              (onLeft ? "Only in left" : "Only in right"));
+      const std::string expectedPlan = onLeft ? "Copy candidate" : "Keep on right";
+      assert(std::string(static_cast<BStringField *>(row->GetField(4))->String()) == expectedPlan);
       rows->DeselectAll();
       rows->AddToSelection(row);
       BMessage selectedRow('cmse');
       dialog->MessageReceived(&selectedRow);
-      const auto expected = onLeft ? "Left: " + file : "Right: " + marker;
+      const auto expected = onLeft ? "Left: " + file
+                                   : "Right: " + std::string(rightPath->Text()) + "/another.zip";
       assert(std::string(detail->Text()).find(expected) != std::string::npos);
+      assert(std::string(detail->Text()).find("Left to right plan: " + expectedPlan) != std::string::npos);
       ++verified;
     }
     assert(verified == 2);
@@ -775,7 +786,8 @@ int main(int argc, char **argv) {
   }
   rightPane->Navigate(previousRight.c_str());
   waitFor([&] { return !rightPane->IsScanning(); });
-  puts("Folder comparison keeps paths, rows and details on their physical side with either panel active");
+  assert(std::filesystem::remove_all(compareTarget) == 2);
+  puts("Folder comparison preview keeps paths, rows and details on their physical side with either panel active");
   // Use the actual File view menu in each workspace. A recursive snapshot
   // must replace only the active file list, never open another window.
   for (auto mode : {Workspace::einn, Workspace::askr, Workspace::tviskipt,

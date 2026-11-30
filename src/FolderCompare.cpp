@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sys/stat.h>
@@ -108,14 +109,38 @@ Tree Scan(std::string root, size_t limit,
   }
   return out;
 }
-bool UncertainAbsence(const Tree &tree, std::string name) {
+Tree::const_iterator ExistingParent(const Tree &tree, std::string name) {
   // For a missing subtree only the first absent component needs checking.
   for (;;) {
     auto slash = name.rfind('/');
     name.resize(slash == std::string::npos ? 0 : slash);
     auto parent = tree.find(name);
     if (parent != tree.end())
-      return VisibleEntriesOnly(parent->second.listing);
+      return parent;
+  }
+}
+bool ContainsNestedRoot(const Tree &tree, const struct stat &root) {
+  // Match filesystem identities, not spelling. A parent path can be reached
+  // through an alias even though the selected root is not itself a symlink.
+  return std::any_of(std::next(tree.begin()), tree.end(), [&](const auto &row) {
+    const auto &node = row.second.native;
+    return S_ISDIR(node.st_mode) && node.st_dev == root.st_dev &&
+           node.st_ino == root.st_ino;
+  });
+}
+ComparePlan PlanForPair(CompareState state) {
+  switch (state) {
+  case CompareState::TypeDifferent:
+  case CompareState::SizeDifferent:
+  case CompareState::ContentDifferent:
+    return ComparePlan::Conflict;
+  case CompareState::SizeMatch:
+    return ComparePlan::UncheckedContent;
+  case CompareState::Unverified:
+  case CompareState::Error:
+    return ComparePlan::Review;
+  default:
+    return ComparePlan::None;
   }
 }
 bool Same(const Item &a, const Item &b) {
@@ -233,6 +258,25 @@ bool CompareMatch(CompareState s) {
   return s == CompareState::Verified || s == CompareState::SizeMatch ||
          s == CompareState::DirectoryMatch || s == CompareState::LinkMatch;
 }
+const char *ComparePlanLabel(ComparePlan plan) {
+  switch (plan) {
+  case ComparePlan::CopyFile:
+    return "Copy candidate";
+  case ComparePlan::MissingFolder:
+    return "Missing folder";
+  case ComparePlan::KeepRight:
+    return "Keep on right";
+  case ComparePlan::Conflict:
+    return "Conflict: review";
+  case ComparePlan::UncheckedContent:
+    return "Contents unchecked";
+  case ComparePlan::Review:
+    return "Not planned: review";
+  case ComparePlan::None:
+    return "";
+  }
+  return "";
+}
 CompareRows SelectCompareRows(const CompareResult &result, bool showMatches,
                               size_t limit) {
   const auto &entries = result.entries;
@@ -264,11 +308,17 @@ CompareResult CompareFolders(const CompareRequest &r,
   result.checksum = r.checksum;
   bool finalChecksPassed = false;
   try {
+    if (ParseLocation(r.left).Local() && ParseLocation(r.right).Local())
+      result.planScope = ComparePlanScope::Local;
     Need(r.entryLimit > 0 && !r.left.empty() && !r.right.empty(),
          "Choose two folders to compare.");
     auto leftGuard = ArchiveGuard(r.left), rightGuard = ArchiveGuard(r.right);
     auto left = Scan(r.left, r.entryLimit, control),
          right = Scan(r.right, r.entryLimit, control);
+    if (result.planScope == ComparePlanScope::Local &&
+        (ContainsNestedRoot(left, right.at("").native) ||
+         ContainsNestedRoot(right, left.at("").native)))
+      result.planScope = ComparePlanScope::Overlapping;
     std::set<std::string> names;
     for (auto &p : left)
       if (!p.first.empty())
@@ -292,12 +342,28 @@ CompareResult CompareFolders(const CompareRequest &r,
           e.rightBytes = b->second.entry.size;
       }
       if (a == left.end() || b == right.end()) {
-        if (UncertainAbsence(a == left.end() ? left : right, name)) {
+        const bool onlyRight = a == left.end();
+        const auto parent = ExistingParent(onlyRight ? left : right, name);
+        if (VisibleEntriesOnly(parent->second.listing)) {
           e.state = CompareState::Unverified;
           e.detail = "Not shown by the FTP server; absence is not verified.";
         } else
-          e.state = a == left.end() ? CompareState::OnlyRight
-                                    : CompareState::OnlyLeft;
+          e.state = onlyRight ? CompareState::OnlyRight : CompareState::OnlyLeft;
+        if (result.planScope == ComparePlanScope::Local) {
+          if (onlyRight)
+            e.plan = ComparePlan::KeepRight;
+          else if (!S_ISDIR(parent->second.native.st_mode)) {
+            e.plan = ComparePlan::Conflict;
+            e.detail = "The right-side parent is not a folder: " + parent->first;
+          } else if (S_ISREG(a->second.native.st_mode))
+            e.plan = ComparePlan::CopyFile;
+          else if (S_ISDIR(a->second.native.st_mode))
+            e.plan = ComparePlan::MissingFolder;
+          else {
+            e.plan = ComparePlan::Review;
+            e.detail = "Links and special files are not copy candidates.";
+          }
+        }
       } else {
         auto &x = a->second;
         auto &y = b->second;
@@ -343,6 +409,8 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.detail = error.what();
           }
         }
+        if (result.planScope == ComparePlanScope::Local)
+          e.plan = PlanForPair(e.state);
       }
       if (e.state == CompareState::Verified)
         ++result.verified;
@@ -394,6 +462,9 @@ CompareResult CompareFolders(const CompareRequest &r,
         entry.detail = "Final comparison checks did not finish successfully.";
     }
   }
+  if (result.planScope == ComparePlanScope::Local && !result.complete)
+    for (auto &entry : result.entries)
+      entry.plan = ComparePlan::Review;
   return result;
 }
 } // namespace Listi

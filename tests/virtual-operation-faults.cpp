@@ -2142,6 +2142,91 @@ int main() {
             "replaying original selection never deletes replacement after failed removal");
     }
   }
+  {
+    namespace fs = std::filesystem;
+    const auto left = std::string(dir) + "/plan-source";
+    const auto right = std::string(dir) + "/plan-target";
+    fs::create_directories(left + "/new-folder");
+    fs::create_directories(left + "/blocked-file/sub");
+    fs::create_directories(left + "/blocked-link/sub");
+    fs::create_directories(right);
+    std::ofstream(left + "/new-folder/missing") << "source";
+    std::ofstream(left + "/blocked-file/sub/child") << "source";
+    std::ofstream(left + "/blocked-link/sub/child") << "source";
+    std::ofstream(right + "/blocked-file") << "target file, not a folder";
+    std::ofstream(right + "/extra") << "target only";
+    std::ofstream(left + "/different-size") << "x";
+    std::ofstream(right + "/different-size") << "yy";
+    std::ofstream(left + "/same-size") << "XXX";
+    std::ofstream(right + "/same-size") << "YYY";
+    fs::create_symlink(left + "/blocked-link", right + "/blocked-link");
+    fs::create_symlink("new-folder/missing", left + "/new-link");
+    check(mkfifo((left + "/new-fifo").c_str(), 0600) == 0, "plan special-file fixture exists");
+    const auto plan = [](const CompareResult &result, const std::string &name) {
+      for (const auto &entry : result.entries)
+        if (entry.relative == name)
+          return entry.plan;
+      return ComparePlan::None;
+    };
+    const auto quick = CompareFolders({left, right, false});
+    check(quick.complete && quick.planScope == ComparePlanScope::Local &&
+              plan(quick, "new-folder/missing") == ComparePlan::CopyFile &&
+              plan(quick, "new-folder") == ComparePlan::MissingFolder &&
+              plan(quick, "extra") == ComparePlan::KeepRight &&
+              plan(quick, "different-size") == ComparePlan::Conflict &&
+              plan(quick, "same-size") == ComparePlan::UncheckedContent,
+          "local quick preview separates missing files, preserved targets, conflicts and unchecked content");
+    check(plan(quick, "blocked-file") == ComparePlan::Conflict &&
+              plan(quick, "blocked-file/sub/child") == ComparePlan::Conflict &&
+              plan(quick, "blocked-link/sub/child") == ComparePlan::Conflict &&
+              plan(quick, "new-link") == ComparePlan::Review &&
+              plan(quick, "new-fifo") == ComparePlan::Review,
+          "copy preview excludes special entries and descendants of a target file or link");
+    const auto hashed = CompareFolders({left, right, true});
+    check(hashed.complete && plan(hashed, "same-size") == ComparePlan::Conflict &&
+              fs::exists(left + "/new-folder/missing") &&
+              !fs::exists(right + "/new-folder") && fs::exists(right + "/extra"),
+          "SHA-256 exposes content conflicts without copying or deleting files");
+    for (bool cancel : {false, true}) {
+      TransferControl control;
+      bool changed = false;
+      control.progress = [&](uint64_t) {
+        if (!cancel && !changed)
+          std::ofstream(right + "/late-file") << "changed during preview";
+        changed = true;
+      };
+      control.proceed = [&] { return !cancel || !changed; };
+      const auto partial = CompareFolders({left, right, true}, control);
+      check(changed && !partial.complete && partial.cancelled == cancel &&
+                !partial.entries.empty() &&
+                std::all_of(partial.entries.begin(), partial.entries.end(), [](const auto &entry) {
+                  return entry.plan == ComparePlan::Review;
+                }),
+            "changed or cancelled comparisons never confirm copy candidates from partial rows");
+    }
+    const auto alias = std::string(dir) + "/plan-alias";
+    fs::create_symlink(left, alias);
+    for (const auto &request : {CompareRequest{left, alias + "/new-folder"},
+                                CompareRequest{alias + "/new-folder", left}}) {
+      const auto overlapping = CompareFolders(request);
+      check(overlapping.complete && overlapping.planScope == ComparePlanScope::Overlapping &&
+                overlapping.different &&
+                std::all_of(overlapping.entries.begin(), overlapping.entries.end(), [](const auto &entry) {
+                  return entry.plan == ComparePlan::None;
+                }),
+            "nested roots through an alias still compare but do not receive a copy preview");
+    }
+    const auto sameRoot = CompareFolders({right, right, true});
+    check(sameRoot.complete && sameRoot.planScope == ComparePlanScope::Local &&
+              !sameRoot.different &&
+              std::all_of(sameRoot.entries.begin(), sameRoot.entries.end(), [](const auto &entry) {
+                return entry.plan == ComparePlan::None;
+              }),
+          "comparing a folder against itself gives an empty plan, not a nested-root conflict");
+    fs::remove(alias);
+    fs::remove_all(left);
+    fs::remove_all(right);
+  }
   unlink(sibling.c_str());
   rmdir(folder.c_str());
   unlink(source.c_str()); rmdir(dir);
@@ -2158,7 +2243,8 @@ int main() {
   for (bool checksum : {false, true}) {
     const CompareRequest comparison{leftCompare, rightCompare, checksum};
     auto compared = CompareFolders(comparison);
-    check(compared.complete && compared.verified == (checksum ? 2u : 0u) &&
+    check(compared.complete && compared.planScope == ComparePlanScope::NotLocal &&
+              compared.verified == (checksum ? 2u : 0u) &&
               compared.sizeOnly == (checksum ? 0u : 3u) &&
               compared.different == (checksum ? 2u : 1u) && !compared.unverified &&
               SelectCompareRows(compared, false, 10).total == compared.different,

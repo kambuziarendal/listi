@@ -690,6 +690,20 @@ Size mode does not verify equal content; SHA-256 mode reads content on both
 sides. Comparison is read-only: it does not repair or synchronise anything.
 Permissions, ownership and BFS attributes are not compared.
 
+For two local folders, the **Left to right plan** column shows regular files
+missing on the right as copy candidates, marks missing folders separately and
+keeps entries found only on the right. A different type, size or checked
+content is a conflict, not a replacement suggestion. If a file or link blocks
+a folder on the right, its missing descendants are conflicts too. Left-only
+links and special files are not copy candidates. Use **Show matching entries**
+to inspect equal-size pairs; in size mode their contents are unchecked.
+
+An incomplete comparison does not confirm any copy candidates. Nested roots,
+archives and server folders still compare but do not get a copy plan. The
+preview compares listed relative names: it does not check whether the target
+can accept a particular name or file. There is no Apply action and nothing is
+copied, overwritten or removed.
+
 ![Folder comparison shows two different SHA-256 digests for Observations.md](screenshots/folder-compare.png)
 
 *Select a difference to inspect both digests. Equal file sizes alone would miss this change.*

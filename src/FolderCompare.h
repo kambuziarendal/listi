@@ -19,10 +19,21 @@ enum class CompareState {
   Unverified,
   Error
 };
+enum class ComparePlan {
+  None,
+  CopyFile,
+  MissingFolder,
+  KeepRight,
+  Conflict,
+  UncheckedContent,
+  Review
+};
+enum class ComparePlanScope { NotLocal, Local, Overlapping };
 struct CompareEntry {
   std::string relative, left, right, leftHash, rightHash, detail;
   CompareState state = CompareState::Error;
   int64_t leftBytes = -1, rightBytes = -1;
+  ComparePlan plan = ComparePlan::None;
 };
 struct CompareRequest {
   std::string left, right;
@@ -34,6 +45,7 @@ struct CompareResult {
   bool complete = false, cancelled = false, checksum = false;
   size_t different = 0, verified = 0, sizeOnly = 0, unverified = 0;
   std::string error;
+  ComparePlanScope planScope = ComparePlanScope::NotLocal;
 };
 struct CompareRows {
   std::vector<size_t> indices;
@@ -44,6 +56,7 @@ CompareRows SelectCompareRows(const CompareResult &, bool showMatches,
 CompareResult CompareFolders(const CompareRequest &,
                              const TransferControl & = {});
 const char *CompareLabel(CompareState);
+const char *ComparePlanLabel(ComparePlan);
 bool CompareMatch(CompareState);
 } // namespace Listi
 class BWindow;

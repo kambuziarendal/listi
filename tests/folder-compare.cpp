@@ -133,6 +133,7 @@ bool ShowsIncompletePath(const std::string &left,
       text = summary ? summary->Text() : "(missing summary view)";
       incomplete = text.find("Incomplete:") != std::string::npos &&
                    text.find(blocked) != std::string::npos &&
+                   text.find("No copy candidates confirmed.") != std::string::npos &&
                    text.find("No differences found") == std::string::npos;
       window->Unlock();
     }
