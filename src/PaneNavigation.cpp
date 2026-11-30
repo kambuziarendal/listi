@@ -161,23 +161,30 @@ bool Pane::HandleQueryReply(BMessage &message) {
   if (message.what != kSearchBegin && message.what != kSearchRows &&
       message.what != kSearchDone)
     return false;
-  if (!IsSearchList() || message.GetInt64("serial", -1) != serial || !queryWorker)
+  if (!IsSearchList() || message.GetInt64("serial", -1) != serial || (!queryWorker && !scanning))
     return true;
+  const int64 revision = message.GetInt64("revision", -1);
   if (message.what == kSearchBegin) {
+    if (revision <= queryRevision) return true;
+    queryRevision = revision;
     receivedRows = {};
     queryRows.clear();
     return true;
   }
+  if (revision != queryRevision) return true;
   if (message.what == kSearchRows) {
     receivedRows.Read(message, "hit", [&](const BMessage &hit) {
       auto row = std::make_unique<PaneEntry>();
       row->path = hit.GetString("path", "");
       row->name = Leaf(row->path);
       row->device = hit.GetInt64("device", -1);
-      if (Listi::InterruptedVolumes().ContainsDevice(row->device) ||
-          Listi::InterruptedVolumes().Contains(row->path))
-        return;
       row->node = hit.GetInt64("node", -1);
+      if (row->path.empty() || row->path.front() != '/' || row->device < 0 || row->node < 0 ||
+          Listi::InterruptedVolumes().ContainsDevice(row->device) ||
+          Listi::InterruptedVolumes().Contains(row->path)) {
+        receivedRows.failed = true;
+        return;
+      }
       row->kind = hit.GetInt32("kind", 0);
       row->directory = hit.GetBool("directory", false);
       row->size = hit.GetInt64("size", 0);
@@ -190,27 +197,35 @@ bool Pane::HandleQueryReply(BMessage &message) {
   }
   const bool initial = scanning;
   auto state = CaptureNavigation();
-  std::string error = message.GetString("error", "");
-  if (error.empty() && !message.GetBool("cancelled", false) && !receivedRows.Complete(message))
-    error = "Incomplete search results. Reload to try again.";
-  if (!error.empty() || message.GetBool("cancelled", false)) {
-    Listi::RetireReadWorker(queryWorker);
-    ClearRows();
+  const std::string issue = SearchSnapshotIssue(message, receivedRows);
+  const bool live = message.GetBool("live", false);
+  if (!issue.empty()) {
     queryRows.clear();
-    savedSelection.clear();
-    restoring.reset();
-    pendingVisit.reset();
-    scanTimer.reset();
     scanning = locationValid = false;
-    history.Complete(serial, path.String(), false);
+    entries.searchRowsStale = true;
+    ++selectionRevision;
+    if (!live) {
+      RetireReadWorker(queryWorker);
+      scanTimer.reset();
+      history.Complete(serial, path.String(), false);
+    }
     UpdateNavigation();
-    SetNavigationError(error.empty() ? "Search cancelled. Reload to retry." : error.c_str());
+    std::string status = hasQuerySnapshot
+        ? "Stale search results. Showing the last complete snapshot. "
+        : "Incomplete search. No complete snapshot. ";
+    SetNavigationError((status + issue + (live ? " Waiting for a complete update." : " Reload to retry.")).c_str());
     SendSelection();
+    if (refreshPending) Reload();
     return true;
   }
   // A live query reconciles periodically even without a notification. Do
   // not discard native rows, selection gestures or scroll on an unchanged list.
-  const bool rebuild = initial || !entries.MatchesSnapshot(queryRows);
+  const bool recovering = entries.searchRowsStale;
+  const bool rebuild = initial || !hasQuerySnapshot || !entries.MatchesSnapshot(queryRows);
+  entries.searchRowsStale = false;
+  hasQuerySnapshot = true;
+  locationValid = true;
+  navigationFailed = false;
   if (rebuild) {
     ClearRows();
     std::string focus;
@@ -224,20 +239,17 @@ bool Pane::HandleQueryReply(BMessage &message) {
     }
     entries.SetSelection(entries.Selected(), focus);
     scanning = false;
-    locationValid = true;
     savedSelection.clear();
     restoring.reset();
-    history.Complete(serial, path.String(), true);
-    UpdateNavigation();
     SetDisplayMode(0);
     Sort(state.sorting);
     RestoreScroll(state.scroll);
     RestoreVisit();
   }
+  if (history.Complete(serial, path.String(), true)) UpdateNavigation();
   queryRows.clear();
-  if (message.GetBool("limited", false) || message.GetInt64("skipped", 0) > 0)
-    ShowStatus("Partial search results. Some entries were skipped or a search limit was reached.");
-  else if (rebuild && !initial && entries.Selected().size() < state.selection.size())
+  if (recovering) SendSelection();
+  if (rebuild && !initial && entries.Selected().size() < state.selection.size())
     ShowStatus("A selected original disappeared, changed identity or no longer matches.");
   if (!message.GetBool("live", false)) {
     scanTimer.reset();

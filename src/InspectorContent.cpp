@@ -13,6 +13,7 @@
 #include <TranslatorRoster.h>
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <fcntl.h>
@@ -152,6 +153,36 @@ public:
   std::string Image() const { return Prefix() + ".png"; }
 private:
   std::string directory;
+};
+
+// Only the exact range diagnostic identifies the last displayed page. Other
+// Poppler failures can share its exit code. Keep stderr bounded and never
+// block the renderer if a malformed document produces many diagnostics.
+class PdfDiagnostics {
+public:
+  PdfDiagnostics() {
+    if (pipe2(pipeFds, O_NONBLOCK | O_CLOEXEC) != 0)
+      throw std::runtime_error("Cannot prepare PDF renderer diagnostics");
+  }
+  ~PdfDiagnostics() {
+    close(pipeFds[0]);
+    close(pipeFds[1]);
+  }
+  int Writer() const { return pipeFds[1]; }
+  int LastPage(int requested) const {
+    const std::string prefix = "Wrong page range given: the first page (" +
+        std::to_string(requested) + ") can not be after the last page (";
+    char bytes[256];
+    const ssize_t size = read(pipeFds[0], bytes, sizeof(bytes));
+    if (size <= ssize_t(prefix.size()) || memcmp(bytes, prefix.data(), prefix.size()) != 0)
+      return 0;
+    int last = 0;
+    const auto parsed = std::from_chars(bytes + prefix.size(), bytes + size, last);
+    return parsed.ec == std::errc{} && std::string_view(parsed.ptr, bytes + size - parsed.ptr) == ").\n" &&
+           last > 0 && last < requested ? last : 0;
+  }
+private:
+  int pipeFds[2];
 };
 
 void CopyPdf(Input &input, const std::string &destination,
@@ -384,30 +415,53 @@ Kind Identify(const std::string &leaf, Input &input) {
 
 void ValidateText(std::string_view text) { Utf8Length(text, false); }
 
-std::string ReadText(Input &input, bool &truncated, size_t limit) {
+LineEndings NormalizeNewlines(std::string &text) {
+  bool lf = false, crlf = false, classicCR = false;
+  size_t out = 0;
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '\r') {
+      if (i + 1 < text.size() && text[i + 1] == '\n') {
+        ++i;
+        crlf = true;
+      } else {
+        classicCR = true;
+      }
+      text[out++] = '\n';
+    } else {
+      lf |= text[i] == '\n';
+      text[out++] = text[i];
+    }
+  }
+  text.resize(out);
+  if (classicCR)
+    return LineEndings::ClassicCR;
+  if (lf && crlf)
+    return LineEndings::Mixed;
+  return crlf ? LineEndings::CRLF : LineEndings::LF;
+}
+
+const char *ReadOnlyReason(LineEndings endings) {
+  if (endings == LineEndings::ClassicCR)
+    return "Classic CR line endings are preview-only.";
+  if (endings == LineEndings::Mixed)
+    return "Mixed line endings are preview-only.";
+  return nullptr;
+}
+
+std::string ReadText(Input &input, bool &truncated, size_t limit, LineEndings *endings) {
   auto content = ReadPrefix(input, limit + 1);
   truncated = content.size() > limit;
   content.resize(Utf8Length(std::string_view(content).substr(0, limit), truncated));
   if (content.rfind("\xef\xbb\xbf", 0) == 0)
     content.erase(0, 3);
-  // Normalize CRLF and classic CR, without creating an extra blank line.
-  std::string text;
-  text.reserve(content.size());
-  for (size_t i = 0; i < content.size(); ++i) {
-    if (content[i] != '\r')
-      text.push_back(content[i]);
-    else if (i + 1 == content.size() || content[i + 1] != '\n')
-      text.push_back('\n');
-  }
-  return text;
+  const auto detected = NormalizeNewlines(content);
+  if (endings)
+    *endings = detected;
+  return content;
 }
 
-std::unique_ptr<BBitmap> RenderPdf(Input &input, int page,
-                                    const Listi::TransferControl &control) {
-  if (page < 1)
-    throw std::runtime_error("Invalid PDF page");
-  ScratchPdf files;
-  CopyPdf(input, files.Source(), control);
+static std::unique_ptr<BBitmap> RenderPdfPage(ScratchPdf &files, int page,
+                                               const Listi::TransferControl &control) {
   const std::string pageNumber = std::to_string(page);
   const std::string source = files.Source();
   const std::string prefix = files.Prefix();
@@ -416,11 +470,11 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page,
                         source.c_str(), prefix.c_str(), nullptr};
   pid_t child;
   control.Check();
+  PdfDiagnostics diagnostics;
   posix_spawn_file_actions_t actions;
   if (posix_spawn_file_actions_init(&actions) != 0)
     throw std::runtime_error("Cannot prepare PDF renderer");
-  int result = posix_spawn_file_actions_addopen(
-      &actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+  int result = posix_spawn_file_actions_adddup2(&actions, diagnostics.Writer(), STDERR_FILENO);
   if (result == 0)
     result = posix_spawn(&child, args[0], &actions, nullptr,
                          const_cast<char *const *>(args), environ);
@@ -434,6 +488,10 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page,
       pid_t done = waitpid(child, &status, WNOHANG);
       if (done == child) {
         child = -1;
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 99) {
+          if (int last = diagnostics.LastPage(page))
+            throw PdfEndOfDocument(last);
+        }
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
           throw std::runtime_error("PDF page unavailable or document is locked");
         break;
@@ -457,6 +515,25 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page,
   if (access(files.Image().c_str(), R_OK) != 0)
     throw std::runtime_error("PDF page unavailable");
   return std::unique_ptr<BBitmap>(LoadPreviewBitmap(files.Image(), control));
+}
+
+std::unique_ptr<BBitmap> RenderPdf(Input &input, int page, const Listi::TransferControl &control,
+                                   int *fallbackPage) {
+  if (fallbackPage)
+    *fallbackPage = 0;
+  if (page < 1)
+    throw std::runtime_error("Invalid PDF page");
+  ScratchPdf files;
+  CopyPdf(input, files.Source(), control);
+  try {
+    return RenderPdfPage(files, page, control);
+  } catch (const PdfEndOfDocument &end) {
+    if (!fallbackPage)
+      throw;
+    // Render the confirmed last page from the same private PDF snapshot.
+    *fallbackPage = end.lastPage;
+    return RenderPdfPage(files, end.lastPage, control);
+  }
 }
 
 std::string InspectMedia(Input &input, Kind kind, bool play,

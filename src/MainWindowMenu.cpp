@@ -283,7 +283,7 @@ void MainWindowMenu::SetFunctionButtonState(bool available, bool requested, bool
   bankToggle->SetEnabled(available);
   bankToggle->SetMarked(available && requested);
   fullBankToggle->SetEnabled(fullAvailable);
-  fullBankToggle->SetMarked(full);
+  fullBankToggle->SetMarked(fullAvailable && full);
   compactActions->Superitem()->SetEnabled(overflow);
 }
 

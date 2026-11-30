@@ -61,6 +61,20 @@ int main() {
     char note[32] = {}; BNode copied(copy.c_str()); copied.ReadAttr("user:note",B_STRING_TYPE,0,note,sizeof(note));
     Check((st.st_mode & 0777) == 0640 && std::string(note) == "retained", "duplicate preserves permissions and BFS attributes");
     Check(PrepareNamedEntry(Action::Duplicate,{file}).entryName == "æ $' report copy 2.txt", "next duplicate suggestion avoids existing copy");
+    const auto crowded = a + "/crowded.txt";
+    Write(crowded, "source");
+    for (int i = 1; i <= 1000; ++i) {
+      auto suffix = i == 1 ? "" : " " + std::to_string(i);
+      Write(a + "/crowded copy" + suffix + ".txt", "occupied");
+    }
+    auto custom = PrepareNamedEntry(Action::Duplicate, {crowded});
+    Check(custom.entryName.empty(), "an exhausted suggestion list allows manual naming");
+    custom.entryName = "crowded copy 1000.txt";
+    Check(!Run(custom, {}).errors.empty() && Read(Join(a,custom.entryName)) == "occupied",
+          "custom duplicate name cannot replace an existing suggestion");
+    custom.entryName = "outside.txt";
+    Check(Run(custom, {}).completed == 1 && Read(Join(a,custom.entryName)) == "source" &&
+          Read(crowded) == "source", "manual name outside the suggestion range succeeds");
     bool asked = false; Hooks replace;
     replace.conflict = [&](const auto &) { asked = true; return Decision::Replace; };
     result = Run(duplicate,replace);

@@ -170,7 +170,8 @@ public:
 };
 struct DateField : BDateField {
   uint64 fontRevision = 0;
-  explicit DateField(time_t *value) : BDateField(value) {}
+  const bool known;
+  DateField(time_t value, bool known) : BDateField(&value), known(known) {}
 };
 class DateColumn : public ChronologicalColumn {
 public:
@@ -180,6 +181,8 @@ public:
       : ChronologicalColumn("Modified", 160, 80, 280), font(value) {}
   void DrawField(BField *field, BRect rect, BView *view) override {
     auto date = static_cast<DateField *>(field);
+    if (!date->known)
+      return;
     view->SetFont(&font);
     if (date->fontRevision != fontRevision)
       date->SetWidth(-1);
@@ -189,6 +192,13 @@ public:
     // not rerun locale formatting for every visible date on every frame.
     date->SetWidth(rect.Width());
     date->fontRevision = fontRevision;
+  }
+  int CompareFields(BField *left, BField *right) override {
+    const bool leftKnown = static_cast<DateField *>(left)->known;
+    const bool rightKnown = static_cast<DateField *>(right)->known;
+    if (leftKnown != rightKnown)
+      return leftKnown ? 1 : -1;
+    return ChronologicalColumn::CompareFields(left, right);
   }
 };
 struct SizeField : BSizeField {
@@ -637,8 +647,7 @@ public:
                                       ? -1
                                       : entry->size),
                     1);
-      time_t date = entry->modified;
-      row->SetField(new DateField(&date), 2);
+      row->SetField(new DateField(entry->modified, entry->HasModified()), 2);
       for (size_t i = 0; i < attributes.size(); ++i)
         row->SetField(new AttributeField(i < entry->attributeCells.size()
                                             ? entry->attributeCells[i]

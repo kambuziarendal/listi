@@ -50,8 +50,7 @@ std::string Suggest(const std::string &folder, const std::string &leaf,
     if (!Exists(Join(folder, name)))
       return name;
   }
-  throw std::runtime_error(
-      "Too many matching names. Choose another destination or rename an entry first.");
+  return {}; // No automatic suggestion; the dialog still accepts a custom name.
 }
 std::vector<std::string> Components(const std::string &path) {
   std::vector<std::string> parts;

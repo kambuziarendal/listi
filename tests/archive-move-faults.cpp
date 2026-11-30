@@ -14,7 +14,7 @@
 #include <unistd.h>
 using namespace Listi;
 namespace {
-enum Fault { None, DestinationClaim, SourceClaim, CancelDuringDestinationClaim, CorruptDestination, MismatchedReceipt } fault=None;
+enum Fault { None, DestinationClaim, SourceClaim, CancelDuringDestinationClaim, CorruptDestination } fault=None;
 std::string sourceArchive,destinationArchive;
 bool injected=false;
 
@@ -22,20 +22,6 @@ bool injected=false;
 const std::string payload="Listi move fault payload";
 std::string readBytes(const std::string &path){std::ifstream in(path,std::ios::binary);return {std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};}
 void clean(const std::string &p){BDirectory d(p.c_str());BEntry e;while(d.GetNextEntry(&e,false)==B_OK){struct stat s;e.GetStat(&s);if(S_ISDIR(s.st_mode)){BPath path;e.GetPath(&path);clean(path.Path());}e.Remove();}rmdir(p.c_str());}
-std::string reportedCopy(const Result &result, const std::string &publicPath, const std::string &expected) {
-  const std::string prefix = "Inspect the previous archive at ";
-  for (const auto &error : result.errors) {
-    const auto start = error.find(prefix);
-    if (start == std::string::npos) continue;
-    const auto path = start + prefix.size();
-    const auto end = error.find(" and verified output at ", path);
-    if (end == std::string::npos) continue;
-    const auto previous = error.substr(path, end - path);
-    if (Leaf(previous) == Leaf(publicPath) && readBytes(previous) == expected)
-      return previous;
-  }
-  return {};
-}
 }
 extern "C" int __real_openat(int, const char *, int, ...);
 extern "C" int __wrap_openat(int parent, const char *leaf, int flags, ...) {
@@ -71,22 +57,6 @@ extern "C" int __wrap_fsync(int fd) {
   }
   return __real_fsync(fd);
 }
-// A metadata-only revision after final verification has identical member
-// bytes but must not be accepted as the writer's receipt.
-extern "C" int __real_unlinkat(int, const char *, int);
-extern "C" int __wrap_unlinkat(int parent, const char *name, int flags) {
-  const int status = __real_unlinkat(parent, name, flags);
-  if (!status && !flags && fault == MismatchedReceipt && !injected &&
-      Leaf(destinationArchive) == name) {
-    struct stat published;
-    if (!lstat(destinationArchive.c_str(), &published)) {
-      timespec times[] = {published.st_atim, published.st_mtim};
-      times[1].tv_sec += 2;
-      injected = !utimensat(AT_FDCWD, destinationArchive.c_str(), times, 0);
-    }
-  }
-  return status;
-}
 int main(){
  BApplication app("application/x-vnd.Listi-archive-move-fault-test");char pattern[]="/tmp/Listi-move-fault-XXXXXX";auto made=mkdtemp(pattern);if(!made)return 2;std::string root=made;
  mkdir((root+"/in").c_str(),0700);std::ofstream(root+"/in/item")<<payload;std::ofstream(root+"/in/keep")<<"keep";
@@ -103,47 +73,24 @@ int main(){
   Hooks hooks;hooks.fileDone=[&](const std::string&,const std::string&){++completions;};if (mode == CancelDuringDestinationClaim)
     hooks.proceed = [] { return !injected; };
   auto result=Run(job,hooks);fault=None;
-  if (mode == CancelDuringDestinationClaim) {
-    std::string copied;
-    ReadFile(ChildLocation(OpenArchive(destinationArchive), "item"),
-             [&](const char *data, size_t n) { copied.append(data, n); });
-    check(injected && result.cancelled && !result.completed && !completions &&
-              copied == payload && readBytes(sourceArchive) == original,
-          "cancel during destination claim finishes a readable archive and never removes the source");
-    continue;
+  check(!injected && !result.completed && result.completedRoots.empty() && !completions &&
+        !result.errors.empty() && readBytes(sourceArchive)==original && readBytes(destinationArchive)==targetBefore,
+        "cross-archive Move never enters publication or cleanup");
+  if (mode==DestinationClaim || mode==CorruptDestination) {
+    // Exercise real I/O failures on the supported operation: edit a new sibling.
+    const auto originalName=destinationArchive;
+    auto edit=PrepareArchiveCopy(Job{Action::Copy,{item},target});
+    edit.archiveOutputLeaf="edited-"+std::to_string(mode)+".tar";
+    destinationArchive=Join(root,edit.archiveOutputLeaf);
+    fault=mode;
+    const auto failed=Run(edit,{});
+    fault=None;
+    check(injected && !failed.completed && !failed.errors.empty() && failed.completedRoots.empty() &&
+          readBytes(sourceArchive)==original && readBytes(originalName)==targetBefore,
+          "failed copy publication damages neither input archive");
+    if (mode==DestinationClaim)
+      check(access(destinationArchive.c_str(), F_OK)!=0, "ENOSPC at reserve leaves no new filename");
   }
-  check(injected&&!result.errors.empty()&&!result.completed&&result.completedRoots.empty()&&!completions,"fault "+std::to_string(mode)+" never reports successful move");
-  check(mode == SourceClaim ? !reportedCopy(result, sourceArchive, original).empty() : readBytes(sourceArchive)==original,"fault "+std::to_string(mode)+" retains source archive bytes exactly");
-  if(mode==DestinationClaim)check(!reportedCopy(result, destinationArchive, targetBefore).empty(),"destination publication ENOSPC keeps prior archive");
-  if(mode==SourceClaim)check(readBytes(destinationArchive).find(payload) != std::string::npos,"source publication failure retains committed destination copy");
-  if (mode == CorruptDestination) {
-    check(!reportedCopy(result, destinationArchive, targetBefore).empty() && readBytes(destinationArchive).find("X" + payload.substr(1)) != std::string::npos,
-          "damaged published destination detected before source cleanup");
-  }
- }
- for (const bool localSource : {false, true}) {
-   fault = None;
-   injected = false;
-   auto dest = PrepareArchiveJob(false, {root + "/in/keep"});
-   dest.archiveFormat = localSource ? "tar" : "ar";
-   SetArchiveDestination(dest, root, localSource ? "receipt-local" : "receipt-archive");
-   if (Run(dest, {}).completed != 1) return 2;
-   destinationArchive = dest.destination;
-   const auto source = localSource ? root + "/in/item"
-                                  : ChildLocation(OpenArchive(sourceArchive), "item");
-   const auto original = readBytes(sourceArchive);
-   const auto job = PrepareArchiveMove(Job{Action::Move, {source}, OpenArchive(destinationArchive)});
-   fault = MismatchedReceipt;
-   auto result = Run(job, {});
-   fault = None;
-   check(injected && !result.errors.empty() && !result.completed && result.completedRoots.empty(),
-         "mismatched writer receipt prevents move completion");
-   std::string kept, copied;
-   ReadFile(source, [&](const char *data, size_t n) { kept.append(data, n); });
-   ReadFile(ChildLocation(OpenArchive(destinationArchive), "item"),
-            [&](const char *data, size_t n) { copied.append(data, n); });
-   check(kept == payload && copied == payload && readBytes(sourceArchive) == original,
-         "identical destination member does not authorize source cleanup");
  }
  clean(root);std::cout<<checks<<" checks, "<<failures<<" failures\n";return failures?1:0;
 }

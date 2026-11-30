@@ -15,7 +15,7 @@ using Inspector::Document;
 namespace {
 struct stat sourceNode;
 int failSync = 0, concurrentWriter = -1;
-std::string moveSource;
+std::string moveSource, unlinkOnRecoverySync;
 
 void Check(bool ok, const char *label) {
   if (!ok)
@@ -59,6 +59,11 @@ std::string RecoveryPath(const std::string &error) {
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
   struct stat st;
+  if (!unlinkOnRecoverySync.empty() && !fstat(fd, &st) && S_ISDIR(st.st_mode)) {
+    if (unlink(unlinkOnRecoverySync.c_str()))
+      abort();
+    unlinkOnRecoverySync.clear();
+  }
   if (!fstat(fd, &st) && st.st_dev == sourceNode.st_dev &&
       st.st_ino == sourceNode.st_ino) {
     if (!moveSource.empty()) {
@@ -90,6 +95,34 @@ int main() {
   const std::string path = std::string(root) + "/note";
   const std::string bom = "\xef\xbb\xbf";
   try {
+    if (const char *pair = getenv("LISTI_EDITOR_LINK_PAIR")) {
+      const std::string entry = std::string(pair) + "/entry", sibling = std::string(pair) + "/sibling";
+      Document shared(entry);
+      struct stat first{}, second{};
+      Check(!stat(entry.c_str(), &first) && !stat(sibling.c_str(), &second) &&
+                first.st_dev == second.st_dev && first.st_ino == second.st_ino &&
+                first.st_nlink == 2, "document has two names for one inode");
+      const auto original = shared.Text();
+      Error([&] { shared.Save("not approved"); });
+      Check(Read(entry) == original && Read(sibling) == original,
+            "noninteractive save refuses a shared file");
+      // The directory sync is after consent and the recovery write, but before
+      // the first source write. Change the link count in that interval.
+      unlinkOnRecoverySync = sibling;
+      bool asked = false;
+      const auto error = Error([&] {
+        shared.Save("stale consent", [&](nlink_t count) {
+          asked = count == 2;
+          return asked;
+        });
+      });
+      Check(asked && unlinkOnRecoverySync.empty() && error.find("hard links changed") != std::string::npos &&
+                Read(entry) == original && shared.Text() == original &&
+                access(sibling.c_str(), F_OK) != 0,
+            "link count change after consent stops the write");
+      Check(shared.Save("single name") && Read(entry) == "single name",
+            "single-link retry saves without a shared-file prompt");
+    }
     Write(path, bom + "æ\r\nline\r\n");
     Check(chmod(path.c_str(), 0750) == 0 && !stat(path.c_str(), &sourceNode),
           "editable mode fixture");

@@ -14,16 +14,14 @@ std::vector<ArchiveEditRecord> ListArchiveEdits(const std::string &root);
 // journal.
 class ArchiveEditSession {
 public:
-  enum Observation { Waiting, Unchanged, Changed };
   static std::shared_ptr<ArchiveEditSession>
   Open(const std::string &member, const std::string &root, const Hooks & = {},
        const Job &shown = {});
   static std::shared_ptr<ArchiveEditSession>
   Resume(const std::string &directory);
-  Observation Observe(const Hooks & = {});
   std::shared_ptr<ArchiveEditSession>
   StartFresh(const Hooks & = {}); // Explicit user choice; old copy is kept.
-  bool Save(const Hooks & = {});  // false means the working copy is unchanged
+  void SaveAs(const std::string &outputLeaf, const Hooks & = {});
   const std::string &Member() const { return member; }
   const std::string &ArchiveVersion() const { return target.expectedArchiveSets.at(target.destination); }
   const std::string &WorkingFile() const { return working; }
@@ -37,15 +35,11 @@ private:
   Job target;
   unsigned permissions = 0644;
   struct stat directoryIdentity {
-  }, workIdentity{}, observed{};
-  bool haveObserved = false, checked = false, journalPending = false;
-  int stable = 0;
+  }, workIdentity{};
   void ValidateDirectory() const;
   void ValidateArchive() const;
   void RequireActive() const;
   void Persist();
-  void FinishSaveJournal();
-  bool ChangedBytes(const Hooks &);
 };
 } // namespace Listi
 // These functions are called only from the application's UI thread.

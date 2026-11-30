@@ -2,14 +2,17 @@
 #include "TerminalDock.h"
 #include "Common.h"
 
+#include <Alert.h>
 #include <Application.h>
 #include <Button.h>
 #include <Clipboard.h>
 #include <Layout.h>
+#include <LayoutBuilder.h>
 #include <GroupLayout.h>
 #include <OS.h>
 #include <SplitView.h>
 #include <StringView.h>
+#include <TextView.h>
 #include <Window.h>
 #include <cmath>
 #include <cstdlib>
@@ -76,6 +79,10 @@ public:
     screen.MouseDown(first);
     screen.MouseMoved(third, B_INSIDE_VIEW, nullptr);
     screen.MouseUp(third);
+    return CopySelection(screen);
+  }
+
+  std::string CopySelection(BView &screen) {
     BMessage copy(B_COPY);
     screen.MessageReceived(&copy);
     if (!be_clipboard->Lock())
@@ -88,6 +95,18 @@ public:
     sequence = be_clipboard->SystemCount();
     be_clipboard->Unlock();
     return result;
+  }
+
+  bool SetText(const std::string &text) {
+    if (!be_clipboard->Lock())
+      return false;
+    be_clipboard->Clear();
+    const bool ok = be_clipboard->Data()->AddData(
+        "text/plain", B_MIME_TYPE, text.data(), text.size()) == B_OK &&
+        be_clipboard->Commit(true) == B_OK;
+    sequence = be_clipboard->SystemCount();
+    be_clipboard->Unlock();
+    return ok;
   }
 
 private:
@@ -308,6 +327,108 @@ bool Enter(const BMessenger &target, const char *command, int lister = 0) {
 std::string Read(const fs::path &path) {
   std::ifstream file(path);
   return {std::istreambuf_iterator<char>(file), {}};
+}
+
+void CheckPasteLimit(BApplication &app, const fs::path &folder, ClipboardFixture &clipboard) {
+  auto *window = new BWindow(BRect(40, 40, 710, 390), "Paste limit test",
+                             B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS);
+  BMessenger target(window);
+  auto *panel = new TerminalPanel(target, 0, 256);
+  BLayoutBuilder::Group<>(window, B_VERTICAL).Add(panel);
+  window->Show();
+  Check(WithWindow(target, [&](BWindow &) {
+          panel->Focus();
+          return panel->Start(folder.c_str()) == 0;
+        }),
+        "start a shell with a small input queue");
+  Check(Enter(target, "printf '\\033[3J\\033[2J\\033[HOLD\\n'; "
+                      "for ((i=0;i<80;i++)); do echo ZZZ; done; "
+                      "read -r answer; printf %s \"$answer\" > paste-result") &&
+            Until([&] {
+              return WithWindow(target, [&](BWindow &) {
+                return clipboard.CopyCells(*panel->FindView("terminal screen")) == "ZZZ";
+              });
+            }), "shell is waiting with a distinct scrollback row");
+  Check(WithWindow(target, [&](BWindow &) {
+          auto *screen = panel->FindView("terminal screen");
+          BMessage page(B_KEY_DOWN);
+          const char bytes[] = {B_PAGE_UP, 0};
+          page.AddString("bytes", bytes);
+          page.AddInt32("modifiers", B_SHIFT_KEY);
+          for (int i = 0; i < 80; ++i)
+            panel->HandleKey(&page);
+          if (clipboard.CopyCells(*screen) != "OLD" ||
+              !clipboard.SetText(std::string(300, 'X')))
+            return false;
+          BMessage paste(B_PASTE);
+          screen->MessageReceived(&paste);
+          return clipboard.CopySelection(*screen) == "OLD";
+        }), "rejected paste preserves the selection and scrolled viewport");
+  int notices = 0;
+  BMessenger notice;
+  for (int i = app.CountWindows() - 1; i >= 0; --i) {
+    auto *alert = dynamic_cast<BAlert *>(app.WindowAt(i));
+    if (alert && alert->Lock()) {
+      if (strstr(alert->TextView()->Text(), "Nothing was pasted")) {
+        ++notices;
+        notice = BMessenger(alert);
+        alert->ButtonAt(0)->Invoke();
+      }
+      alert->Unlock();
+    }
+  }
+  Check(notices == 1 && Until([&] { return !notice.IsValid(); }),
+        "exactly one visible paste rejection");
+  Check(WithWindow(target, [&](BWindow &) {
+          auto *screen = panel->FindView("terminal screen");
+          const float width = std::ceil(screen->StringWidth("M"));
+          auto copyDrag = [&](float from, float to) {
+            BPoint start(5 + from * width, 6), end(5 + to * width, 6);
+            screen->MouseDown(start);
+            screen->MouseMoved(end, B_INSIDE_VIEW, nullptr);
+            screen->MouseUp(end);
+            return clipboard.CopySelection(*screen);
+          };
+          return clipboard.SetText("sentinel") &&
+                 copyDrag(1.2f, 1.2f) == "sentinel" &&
+                 copyDrag(1.2f, 1.8f) == "L" &&
+                 copyDrag(0.2f, 1.8f) == "OL" &&
+                 copyDrag(2.8f, 1.2f) == "LD";
+        }), "a click leaves clipboard unchanged; a drag can copy one cell or reverse across two");
+  Check(clipboard.SetText("accepted") && Key(target, "v", B_KEY_DOWN, B_COMMAND_KEY) &&
+        Key(target, "\n") && Until([&] { return Read(folder / "paste-result") == "accepted"; }),
+        "no rejected bytes reach the shell and the next smaller paste arrives intact");
+  Check(Enter(target, "printf '\\033[2J\\033[HA界B'; "
+                      "while [ ! -f rewrite ]; do sleep .05; done; "
+                      "printf '\\033[HAXYZ'; read -r hold") &&
+        Until([&] {
+          return WithWindow(target, [&](BWindow &) {
+            return clipboard.CopyCells(*panel->FindView("terminal screen"), 0, 3) == "A界B";
+          });
+        }), "terminal displays the wide glyph in its original four cells");
+  Check(WithWindow(target, [&](BWindow &) {
+          auto *screen = panel->FindView("terminal screen");
+          const float width = std::ceil(screen->StringWidth("M"));
+          auto drag = [&](float from, float to) {
+            screen->MouseDown(BPoint(5 + from * width, 6));
+            screen->MouseUp(BPoint(5 + to * width, 6));
+            return clipboard.CopySelection(*screen);
+          };
+          return drag(2.2f, 2.8f) == "界" && drag(2.2f, 3.8f) == "界B" &&
+                 drag(3.8f, 2.2f) == "界B" && drag(2.8f, 0.2f) == "A界" &&
+                 drag(0.2f, 2.8f) == "A界" && drag(0.2f, 3.8f) == "A界B";
+        }), "selection includes the full glyph once from either direction");
+  std::ofstream(folder / "rewrite") << "go";
+  Check(Until([&] {
+          return WithWindow(target, [&](BWindow &) {
+            auto *screen = panel->FindView("terminal screen");
+            if (!clipboard.SetText("untouched") || clipboard.CopySelection(*screen) != "untouched")
+              return false;
+            return clipboard.CopyCells(*screen, 0, 3) == "AXYZ";
+          });
+        }), "overwriting selected cells clears the old selection; only a fresh drag copies AXYZ");
+  Check(target.SendMessage(B_QUIT_REQUESTED) == B_OK && Until([&] { return !target.IsValid(); }),
+        "close paste test window");
 }
 
 } // namespace
@@ -574,6 +695,7 @@ int main() {
           }), "same-window moves to either lister preserve the CLI and its originating tab");
     Check(next.SendMessage(B_QUIT_REQUESTED) == B_OK &&
               Until([&] { return !next.IsValid(); }), "close the new CLI owner");
+    CheckPasteLimit(app, fixture.path, clipboard);
   } catch (const std::exception &e) {
     std::cerr << "FAIL " << e.what() << '\n';
     return 1;

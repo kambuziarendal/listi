@@ -2,6 +2,7 @@
 #include "VirtualFile.h"
 #include <algorithm>
 #include <cctype>
+#include <string_view>
 
 namespace Listi {
 namespace {
@@ -25,12 +26,22 @@ std::string Normalize(const std::string &p) {
     result += "/" + s;
   return result.empty() ? "/" : result;
 }
-} // namespace
-bool IsVirtual(const std::string &p) {
-  return p.rfind("smb://", 0) == 0 || p.rfind("sftp://", 0) == 0 ||
-         p.rfind("ftp://", 0) == 0 || p.rfind("ftps://", 0) == 0 ||
-         p.rfind("archive://", 0) == 0;
+// URI schemes are ASCII and case insensitive. Never fold the path.
+std::string_view VirtualScheme(std::string_view url) {
+  const auto end = url.find(':');
+  if (end == std::string_view::npos || url.substr(end, 3) != "://")
+    return {};
+  for (std::string_view scheme : {"smb", "sftp", "ftp", "ftps", "archive"}) {
+    if (end == scheme.size() && std::equal(scheme.begin(), scheme.end(), url.begin(),
+          [](char lower, char input) {
+            return input == lower || input == lower - 'a' + 'A';
+          }))
+      return scheme;
+  }
+  return {};
 }
+} // namespace
+bool IsVirtual(const std::string &p) { return !VirtualScheme(p).empty(); }
 std::string EncodePath(const std::string &s) {
   const char *hex = "0123456789ABCDEF";
   std::string out;
@@ -90,8 +101,8 @@ Location ParseLocation(const std::string &s) {
     l.path = s;
     return l;
   }
-  l.scheme = s.substr(0, split);
-  if (!IsVirtual(s))
+  l.scheme = VirtualScheme(s);
+  if (l.scheme.empty())
     throw std::runtime_error("Unsupported location protocol");
   auto rest = s.substr(split + 3);
   if (l.Archive()) {
@@ -140,6 +151,7 @@ std::string Location::CanonicalAuthority() const {
 }
 void CheckNetworkTransferDestination(const std::vector<std::string> &sources,
                                      const Location &destination) {
+  destination.RequireNetworkWrite();
   if (destination.Local() || destination.Archive())
     return;
   const auto server = destination.CanonicalAuthority();

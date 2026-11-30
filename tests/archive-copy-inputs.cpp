@@ -107,10 +107,11 @@ void ZipCases(const fs::path &root, fs::path &outer, std::string &outerBytes) {
   fs::create_directory(safe);
   Write(safe / "backup.zip", "replaceable");
   auto good = Run(Copy({ChildLocation(url, "backup.zip")}, safe), Replace());
-  Check(good.completed == 1 && good.errors.empty() && Read(safe / "backup.zip") == inner &&
+  Check(!good.completed && !good.errors.empty() && Read(safe / "backup.zip") == "replaceable" &&
             Read(outer) == outerBytes && Members(outer) == names,
-        "ordinary Replace delivers the member and preserves every original member");
+        "refused Replace preserves the existing target and every original member");
 
+  fs::rename(safe / "backup.zip", safe / "previous");
   auto disjoint = Run(Copy({first, waiting.string()}, safe), Replace());
   Check(disjoint.completed == 2 && disjoint.errors.empty() &&
             Read(safe / "first") == "incoming" && Read(safe / "backup.zip") == "existing local source",
@@ -119,9 +120,10 @@ void ZipCases(const fs::path &root, fs::path &outer, std::string &outerBytes) {
   fs::permissions(mixed / "nested", fs::perms::owner_all);
   const auto sibling = mixed / "nested/unrelated.txt";
   Write(sibling, "other selected bytes");
+  fs::rename(waiting, mixed / "nested/previous.zip");
   const auto nestedSafe = Run(Copy({ChildLocation(url, "nested"), sibling.string()}, mixed), Replace());
   Check(nestedSafe.completed == 2 && nestedSafe.errors.empty() &&
-            Read(waiting) == inner && Read(sibling) == "other selected bytes" &&
+            Read(waiting) == inner && Read(mixed / "nested/previous.zip") == "existing local source" && Read(sibling) == "other selected bytes" &&
             Read(mixed / "unrelated.txt") == "other selected bytes" && Read(outer) == outerBytes,
         "virtual folder may merge beside a selected local source without overwriting it");
 
@@ -174,9 +176,12 @@ void SourceVersionCases(const fs::path &root) {
             failed == std::vector<std::string>{members.back()} &&
             Read(output / "one") == "A-one" && Read(output / "two") == "existing",
         "archive replacement between deliveries preserves the first receipt and the existing second target");
-  const auto retry = Run(Copy(members, output), Replace());
+  const auto retryFolder=root/"retry-versions";
+  fs::create_directory(retryFolder);
+  const auto retry = Run(Copy(members, retryFolder), Replace());
   Check(retry.completed == 2 && retry.errors.empty() &&
-            Read(output / "one") == "B-one" && Read(output / "two") == "B-two",
+            Read(retryFolder / "one") == "B-one" && Read(retryFolder / "two") == "B-two" &&
+            Read(output / "one") == "A-one" && Read(output / "two") == "existing",
         "reloading the replacement permits a complete copy of the new version");
 
   const auto duringPrompt = build("C");

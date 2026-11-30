@@ -4,6 +4,7 @@
 #include "Pane.h"
 #include "PanelAppearance.h"
 #include "ViewVisibility.h"
+#include "VirtualFile.h"
 #include <MenuItem.h>
 #include <PopUpMenu.h>
 #include <Window.h>
@@ -298,6 +299,17 @@ std::string FolderTabs::LabelAt(size_t index) const {
   const auto location = index == active ? pane.LocationLabel() : tab.state.displayLabel;
   if (location.rfind("Search: ", 0) == 0)
     return location;
+  const auto &address = index == active ? location : tab.state.location;
+  if (IsVirtual(address)) {
+    try {
+      const auto parsed = ParseLocation(address);
+      if (parsed.path != "/")
+        return ShortName(parsed.path);
+      return parsed.Archive() ? ShortName(parsed.archive) : parsed.Authority();
+    } catch (const std::runtime_error &) {
+      // A restored tab may contain an invalid address. Keep its label usable.
+    }
+  }
   return ShortName(location.empty() ? tab.state.location : location);
 }
 

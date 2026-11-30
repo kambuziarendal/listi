@@ -209,25 +209,12 @@ ArchivePrompt ArchiveActions::ConfirmAddition(const Job &job,
   if (!lease.empty())
     RequireJobField(accepted.AddString("clipboardLease", lease.c_str()));
   BString text;
-  if (job.action == Action::MoveArchive) {
-    text << "Move " << int32(job.sources.size()) << " selected entries to:\n"
-         << job.destination.c_str();
-    const bool sameArchive =
-        !job.sources.empty() &&
-        ParseLocation(job.sources.front()).archive ==
-            ParseLocation(job.destination).archive;
-    text
-        << (sameArchive
-                ? "\nEntries move within this archive. Existing names are never replaced."
-                : "\nSource entries are removed only after the saved destination is verified."
-                  " If interrupted after copying, both copies may remain. Existing names require a choice.");
-    if (!job.sources.empty() && ParseLocation(job.sources.front()).Local())
-      text
-          << "\nFiles with links or filesystem attributes must be copied instead, so the original metadata is retained.";
-    return {text, "Move entries", accepted};
-  }
+  if (job.action == Action::MoveArchive)
+    throw std::runtime_error("Moving would require replacing an existing archive. Use Copy instead.");
   if (!job.archiveRenames.empty())
     text << "Move selected entries inside this archive:\n";
+  else if (!job.archiveFolders.empty())
+    text << "Create a folder in a copy of:\n";
   else
     text << "Add " << int32(job.sources.size()) << " selected entries to:\n";
   text << job.destination.c_str();
@@ -238,11 +225,9 @@ ArchivePrompt ArchiveActions::ConfirmAddition(const Job &job,
     text << "\n" << LocationLeaf(job.sources[i]).c_str();
   if (job.sources.size() > shown)
     text << "\n…and " << int32(job.sources.size() - shown) << " more";
-  text
-      << (job.archiveRenames.empty()
-              ? "\nOriginal files are kept. Existing names require a Replace or Skip choice."
-              : "\nEntries move within this archive. Existing names are never replaced.");
-  return {text, "Update archive", accepted};
+  text << "\nSave the changed archive beside the original under an unused name.";
+  RequireJobField(accepted.AddString("newEntryIn", job.destinationFolder.c_str()));
+  return {text, "Save archive as", accepted, SuggestedArchiveCopyName(job.destination)};
 }
 
 void ArchiveActions::InspectRemoval(const Pane &source, BMessenger owner) {
@@ -260,13 +245,14 @@ void ArchiveActions::InspectRemoval(const Pane &source, BMessenger owner) {
 }
 
 ArchivePrompt ArchiveActions::ConfirmRemoval(const Job &job, size_t selectedCount) {
-  const auto accepted = EncodeJob(job, kArchiveEditAccepted);
+  auto accepted = EncodeJob(job, kArchiveEditAccepted);
   BString text;
   text
       << "Remove " << int32(selectedCount)
       << " selected entries from this archive?\n\n"
       << job.destination.c_str()
-      << "\n\nThe archive is rebuilt safely. The original remains unchanged if the job fails.";
-  return {text, "Remove from archive", accepted};
+      << "\n\nSave a new archive without these entries. The original stays unchanged.";
+  RequireJobField(accepted.AddString("newEntryIn", job.destinationFolder.c_str()));
+  return {text, "Save archive as", accepted, SuggestedArchiveCopyName(job.destination)};
 }
 }

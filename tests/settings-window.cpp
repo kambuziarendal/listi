@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "Common.h"
 #include "WorkspaceEditor.h"
+#include <Alert.h>
 #include <Button.h>
 #include <Application.h>
 #include <CardLayout.h>
@@ -39,6 +40,9 @@ int main() {
   auto receiver = new Receiver;
   receiver->Run();
   Preferences prefs;
+  font_family validFamily;
+  font_style validStyle;
+  be_fixed_font->GetFamilyAndStyle(&validFamily, &validStyle);
   int failures = 0;
   auto check = [&](bool ok, const char *label) {
     std::cout << (ok ? "PASS " : "FAIL ") << label << std::endl;
@@ -149,6 +153,24 @@ int main() {
     if (choice) {
       choice->SetMarked(true);
     }
+    if (save) {
+      auto *family = dynamic_cast<BTextControl *>(window->FindView("settings font family"));
+      auto *size = dynamic_cast<BTextControl *>(window->FindView("settings font size"));
+      if (!family || !size) return 2;
+      family->SetText("Listi missing font fixture");
+      size->SetText("17");
+      BMessage submit(kApplyPreferences);
+      window->MessageReceived(&submit);
+      BAlert *alert = nullptr;
+      for (int32 i = 0; i < app.CountWindows(); ++i)
+        if ((alert = dynamic_cast<BAlert *>(app.WindowAt(i)))) break;
+      check(alert && dialog.IsValid() && pages->CardLayout()->VisibleIndex() == 1 &&
+                !strcmp(family->Text(), "Listi missing font fixture") && !strcmp(size->Text(), "17") &&
+                acquire_sem_etc(receiver->saved, 1, B_RELATIVE_TIMEOUT, 0) != B_OK,
+            "invalid font shows an error, keeps both drafts and sends no settings");
+      if (alert && alert->Lock()) alert->Quit();
+      family->SetText(validFamily);
+    }
     window->Unlock();
     OpenPreferences(BMessenger(receiver), prefs);
     check(app.CountWindows() == 1, "reopening activates the existing dialog");
@@ -169,6 +191,10 @@ int main() {
         "only chosen default changed");
   check(prefs.editor == "Settings test editor",
         "an application setting survives category changes and Save");
+  font_family appliedFamily;
+  prefs.font.GetFamilyAndStyle(&appliedFamily, &validStyle);
+  check(!strcmp(appliedFamily, validFamily) && prefs.font.Size() == 17,
+        "corrected font family and retained size are applied together");
   check(prefs.operationsInWindow, "the separate operations option survives Settings Save");
   return failures ? 1 : 0;
 }

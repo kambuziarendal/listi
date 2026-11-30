@@ -37,6 +37,7 @@ public:
       return;
     }
     result = *message;
+    message->SendReply(kWorkspaceEditApplied);
     release_sem(saved);
   }
 };
@@ -63,6 +64,8 @@ int main() {
   auto *receiver = new Receiver;
   receiver->Run();
   Preferences prefs;
+  prefs.buttons = false;
+  prefs.fullActionButtons = true;
   for (bool save : {false, true}) {
     OpenWorkspaceEditor(BMessenger(receiver), prefs, save);
     auto *window = app.WindowAt(0);
@@ -73,6 +76,9 @@ int main() {
     Check(tabs->Selection() == (save ? 1 : 0),
           "settings entry opens Modules; menu entry opens Action buttons");
     tabs->Select(0);
+    auto *full = Control<BCheckBox>(window, "full action buttons");
+    Check(!full->IsEnabled() && full->Value() == B_CONTROL_ON,
+          "a hidden bank retains the full mode without allowing changes");
     auto *actions = Control<BListView>(window, "visible actions");
     Check(actions->CountItems() == int32(prefs.actionButtons.size()),
           "the standard action bank is unchanged");
@@ -95,6 +101,13 @@ int main() {
     if (!window->Lock())
       return 2;
     tabs->Select(1);
+    auto *show = Control<BCheckBox>(window, "show action buttons");
+    for (bool visible : {true, false}) {
+      show->SetValue(visible ? B_CONTROL_ON : B_CONTROL_OFF);
+      window->MessageReceived(show->Message());
+      Check(full->IsEnabled() == visible && full->Value() == B_CONTROL_ON,
+            "full mode follows draft bank visibility without losing its value");
+    }
     auto *adaptive = Control<BCheckBox>(window, "adaptive workspace");
     Check(adaptive->Value() == B_CONTROL_OFF, "adaptation defaults to off");
 
@@ -146,6 +159,8 @@ int main() {
   WorkspaceProfiles profiles;
   layout.Load(layoutMessage);
   profiles.Load(profilesMessage);
+  Check(!layout.buttons && layout.fullActionButtons,
+        "saving with the bank hidden preserves full mode");
   Check(layout.adaptive && layout.actionButtons.size() >= 2 &&
             layout.actionButtons[0] == 1 && layout.actionButtons[1] == 0,
         "saved layout preserves reordered actions and explicit adaptation");

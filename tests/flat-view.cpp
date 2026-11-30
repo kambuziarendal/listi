@@ -4,6 +4,7 @@
 #include "Common.h"
 #include "FileClipboard.h"
 #include "FlatView.h"
+#include "MainWindowMenu.h"
 #include "SearchWorker.h"
 #include "SearchWindow.h"
 #include "SavedSearches.h"
@@ -37,11 +38,13 @@ using namespace Listi;
 namespace {
 std::string root, denied;
 std::atomic<bool> pauseRoot{false}, dropCompletion{false};
+std::atomic<bool> rejectOpen{false};
 sem_id openedRoot, resumeRoot;
 }
 
 extern "C" status_t __real__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(const BMessenger *, BMessage *, BHandler *, bigtime_t);
 extern "C" status_t __wrap__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(const BMessenger *target, BMessage *m, BHandler *reply, bigtime_t timeout) {
+  if (m->what == kOpenPaths && rejectOpen.load()) return B_TIMED_OUT;
   if (m->what == kSearchDone && dropCompletion.load()) return B_TIMED_OUT;
   return __real__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(target,m,reply,timeout);
 }
@@ -110,14 +113,17 @@ std::set<std::string> Folders(const BColumnListView &results) {
 class TestWindow : public BWindow {
 public:
   std::string opened;
+  int openCount = 0;
   int contextClicks = 0;
   TestWindow() : BWindow(BRect(50, 50, 700, 450), "Test lister", B_TITLED_WINDOW,
                          B_ASYNCHRONOUS_CONTROLS) {}
   void MessageReceived(BMessage *message) override {
     if (message->what == kFlatContext)
       ++contextClicks;
-    else if (message->what == kOpenPaths)
+    else if (message->what == kOpenPaths) {
+      ++openCount;
       opened = message->GetString("path", "");
+    }
     else
       BWindow::MessageReceived(message);
   }
@@ -145,7 +151,7 @@ int main() {
     return 2;
   root = pattern;
   denied = root + "/denied";
-  const auto nested = root + "/Kitchen";
+  const auto nested = root + "/Kitchen BLÅBÆR.ØL";
   const auto first = root + "/same.txt";
   const auto second = nested + "/same.txt";
   mkdir(nested.c_str(), 0700);
@@ -180,12 +186,12 @@ int main() {
         return Inspect(flat, [&](BWindow &window) {
           auto rows = Results(window);
           return rows && rows->CountRows() == 2 &&
-                 Folders(*rows) == std::set<std::string>{".", "Kitchen"} &&
+                 Folders(*rows) == std::set<std::string>{".", "Kitchen BLÅBÆR.ØL"} &&
                  TextContains(window, "flat status", "Incomplete: 1");
         });
       }),
       "duplicate names retain their origin; links and denied branch are not traversed");
-  // Equal names and extensions break ties by the exact path ("Kitchen" < "same.txt").
+  // Equal names and extensions break ties by the exact path ("Kitchen BLÅBÆR.ØL" < "same.txt").
   // The root file is smaller, but newer, than the nested file.
   Inspect(flat, [&](BWindow &window) {
     auto *rows = Results(window);
@@ -230,7 +236,7 @@ int main() {
       Check(FlatSelectedFile(*window.FindView("flat view")) == first,
             "Inspector selection uses the exact original path");
     }
-    SetFilter(window, "KITCHEN");
+    SetFilter(window, "blåbær.øl");
     return true;
   });
   Check(Await([&] {
@@ -239,7 +245,7 @@ int main() {
             return rows && rows->CountRows() == 1 &&
                    !rows->CurrentSelection() &&
                    FlatSelectedFile(*window.FindView("flat view")).empty() &&
-                   Folders(*rows) == std::set<std::string>{"Kitchen"};
+                   Folders(*rows) == std::set<std::string>{"Kitchen BLÅBÆR.ØL"};
           });
         }),
         "folder filtering preserves shown origins and deselects hidden files");
@@ -290,7 +296,7 @@ int main() {
       return false;
     for (int32 i = 0; i < rows->CountRows(); ++i) {
       auto *row = rows->RowAt(i);
-      if (BString(static_cast<BStringField *>(row->GetField(1))->String()) == "Kitchen")
+      if (BString(static_cast<BStringField *>(row->GetField(1))->String()) == "Kitchen BLÅBÆR.ØL")
         rows->SetFocusRow(row, true);
     }
     if (!be_clipboard->Lock())
@@ -304,12 +310,25 @@ int main() {
     *be_clipboard->Data() = previous;
     be_clipboard->Commit();
     be_clipboard->Unlock();
+    rejectOpen = true;
     rows->ItemInvoked();
     return copied.size() == 1 && copied.front().path == second;
   }), "selection commands, native file clipboard and invocation use the selected nested file");
+  Check(Await([&] { return Inspect(flat, [](BWindow &window) {
+    return TextContains(window, "flat Shelf status", "Open request was not sent") &&
+           static_cast<TestWindow &>(window).openCount == 0;
+  }); }), "rejected double-click reports non-delivery and does not open the file");
+  rejectOpen = false;
+  Inspect(flat, [](BWindow &window) {
+    BMessage retry(kOpenSystem);
+    window.FindView("flat view")->MessageReceived(&retry);
+    return true;
+  });
   Check(Await([&] { return Inspect(flat, [&](BWindow &window) {
-    return static_cast<TestWindow &>(window).opened == second;
-  }); }), "double-click dispatches the actual nested file to the opener");
+    auto &host = static_cast<TestWindow &>(window);
+    return host.opened == second && host.openCount == 1 &&
+           TextContains(window, "flat Shelf status", "Open request sent");
+  }); }), "explicit retry dispatches the nested file exactly once");
 
   auto rightClickRootFile = [&](bool selectAll) {
     return Inspect(flat, [&](BWindow &window) {
@@ -443,15 +462,23 @@ int main() {
              rows->CurrentSelection() == rows->RowAt(1);
     });
   }), "descending sort keeps the selected original");
+  // Same-criteria refresh reconciles with the last complete snapshot. A new
+  // hit distinguishes the finished refresh from the still-visible old rows.
+  const auto newest = nested + "/same.zzz";
+  std::ofstream(newest) << "new hit";
   search.SendMessage(kSearchStart);
   Check(Await([&] {
     return Inspect(search, [&](BWindow &window) {
       auto rows = searchRows(window);
-      return rows && rows->CountRows() == 2 && !rows->CurrentSelection() &&
-             resultName(rows->RowAt(0)) == "same.txt.old" &&
+      return rows && rows->CountRows() == 3 &&
+             resultName(rows->RowAt(0)) == "same.zzz" &&
+             resultName(rows->RowAt(1)) == "same.txt.old" &&
+             resultName(rows->RowAt(2)) == "same.txt" &&
+             rows->CurrentSelection() == rows->RowAt(2) &&
              TextContains(window, "search status", "Complete snapshot");
     });
-  }), "new search inserts arriving hits in the selected order");
+  }), "refresh inserts the new hit in sort order and keeps the selected original");
+  unlink(newest.c_str());
   search.SendMessage(B_QUIT_REQUESTED);
   Check(Await([&] { return !search.IsValid(); }), "Find files closes after retry");
   bool closedEveryTime = true;
@@ -482,6 +509,87 @@ int main() {
     });
   };
   Check(scanShows(3, "Scan complete"), "Flat View initially scans the whole folder");
+
+  auto copyInOrder = [&](bool ascending, const std::string &earlier,
+                         const std::string &later) {
+    const bool requested = Inspect(refreshed, [&](BWindow &window) {
+      auto *rows = Results(window);
+      rows->SetSortColumn(rows->ColumnAt(0), false, ascending);
+      return true;
+    });
+    const auto &firstPath = ascending ? earlier : later;
+    const auto &lastPath = ascending ? later : earlier;
+    return requested && Await([&] {
+      return Inspect(refreshed, [&](BWindow &window) {
+        auto *rows = Results(window);
+        return rows && rows->CountRows() >= 2 &&
+               resultName(rows->RowAt(0)) == firstPath.substr(firstPath.rfind('/') + 1) &&
+               resultName(rows->RowAt(rows->CountRows() - 1)) ==
+                   lastPath.substr(lastPath.rfind('/') + 1);
+      });
+    }) && Inspect(refreshed, [&](BWindow &window) {
+      if (!be_clipboard->Lock())
+        return false;
+      const BMessage previous(*be_clipboard->Data());
+      be_clipboard->Unlock();
+      BMessage copy(kCopyPaths);
+      window.FindView("flat view")->MessageReceived(&copy);
+      if (!be_clipboard->Lock())
+        return false;
+      const void *data = nullptr;
+      ssize_t size = 0;
+      const bool matches =
+          be_clipboard->Data()->FindData("text/plain", B_MIME_TYPE, &data, &size) == B_OK &&
+          std::string(static_cast<const char *>(data), size) == firstPath + "\n" + lastPath;
+      *be_clipboard->Data() = previous;
+      const status_t restored = be_clipboard->Commit();
+      be_clipboard->Unlock();
+      return matches && restored == B_OK &&
+             TextContains(window, "flat Shelf status", "Selection copied as text.");
+    });
+  };
+  const auto oldSecond = second + ".old";
+  const bool selectedSubset = Inspect(refreshed, [&](BWindow &window) {
+    auto *rows = Results(window);
+    if (!rows || rows->CountRows() != 3)
+      return false;
+    // Select the earlier filename first, then leave selections intact across
+    // the sort reversal so selection order cannot match both display orders.
+    for (const char *name : {"same.txt", "third.txt"}) {
+      for (int32 i = 0; i < rows->CountRows(); ++i) {
+        auto *row = rows->RowAt(i);
+        if (resultName(row) == name)
+          rows->AddToSelection(row);
+      }
+    }
+    rows->SelectionChanged();
+    return true;
+  });
+  Check(selectedSubset && copyInOrder(true, second, blockedFile),
+        "Copy paths follows ascending Flat View order for a noncontiguous subset");
+  Check(selectedSubset && copyInOrder(false, second, blockedFile),
+        "Copy paths follows descending Flat View order without reselecting");
+
+  Inspect(refreshed, [](BWindow &window) {
+    SetFilter(window, "same");
+    return true;
+  });
+  const bool selectedFiltered = scanShows(2, "Scan complete") &&
+      Inspect(refreshed, [](BWindow &window) {
+        BMessage all(kAll);
+        window.FindView("flat view")->MessageReceived(&all);
+        return true;
+      });
+  Check(selectedFiltered && copyInOrder(true, second, oldSecond),
+        "Copy paths follows ascending Flat View order after filtering");
+  Check(selectedFiltered && copyInOrder(false, second, oldSecond),
+        "Copy paths follows descending Flat View order after filtering");
+  Inspect(refreshed, [](BWindow &window) {
+    SetFilter(window, "");
+    return true;
+  });
+  Check(scanShows(3, "Scan complete"), "clearing the filter restores all rows");
+
   auto refresh = [&] {
     return Inspect(refreshed, [](BWindow &window) {
       return window.PostMessage(kRefresh, window.FindView("flat view")) == B_OK;

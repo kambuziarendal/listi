@@ -4,8 +4,26 @@ The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain 
 
 ## Unreleased
 
-- Local single-file rename asks before replacing an existing entry. Bulk rename still previews the whole batch, including swaps, but refuses to apply or undo it: exclusive creation cannot keep another process from replacing a placeholder before the final rename.
-- FTP and FTPS uploads distinguish explicit overwrite from interactive conflict handling. Uploads stage file data before the final rename. Unattended publication is refused: neither a listing nor the FTP rename command guarantees that a competing name will survive.
+The [closed BFS test candidate](docs/VERIFICATION.md#closed-bfs-test-candidate) is a private build of revision 49. The public download remains revision 37.
+
+- Folder comparison keeps the physical left and right folders in the same order, including paths and result details, whichever panel has focus.
+- Refresh rereads the saved history count for the current folder without navigating away.
+- In Flat View, copying paths follows the displayed sort order, including filtered lists and partial selections.
+
+- If saving an attribute succeeds but reading the updated properties fails, Refresh reloads the saved value without writing again. Separate unsaved permission edits are retained.
+- Saving edited text through one of several hard links asks before changing the shared file. Cancel keeps all names and bytes unchanged.
+- PDF preview keeps the displayed page after a rendering error and lets you retry. Next is disabled only at a confirmed end of document.
+- The Shelf reports when a newer edit caused a reference lookup to be discarded. Refresh checks the current references again.
+
+- Folder history clears the previous version's files when the timeline changes. After a read failure, Refresh retries the selected version.
+- If a folder comparison cannot start its worker, the window shows the error and stays available for retry or close.
+
+- An incomplete live search refresh no longer removes previously confirmed results or their selection. The panel marks them stale and does not use them for file operations until the results are refreshed.
+- BFS queries count entries in the selected folder separately from work on the entire volume. If a volume-wide scan hits its own limit, Listi warns that matches in the selected folder may be missing.
+
+- Local Copy and Move offer Keep both rather than replacing an occupied file. Network uploads refuse an existing target. Archive changes, including external-editor saves, can be written to a new sibling archive; the original stays at its original name. Moves requiring an archive rewrite are refused.
+- Rename one local file or folder using ordinary Haiku behaviour. An occupied name is refused without a Replace prompt. If another program creates the name between Haiku’s check and the rename, its entry can be overwritten. Bulk rename remains preview-only.
+- FTP and FTPS are read-only. Browsing and downloads remain available; use a writable protocol such as SFTP for uploads.
 
 ## 0.38.0-49 (source and private test package)
 

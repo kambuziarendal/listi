@@ -80,6 +80,7 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
                 (!original.modified || original.modified == extracted.modified),
             std::string(name) +
                 " extraction preserves available mode and mtime");
+      unlink(ChildLocation(root, "hello world.txt").c_str());
       std::string folderTarget =
           ChildLocation(root, std::string(name) + "-tree");
       MakeFolder(folderTarget);
@@ -119,6 +120,7 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
                 contents(ChildLocation(root, "single.txt")) ==
                     "single content\n",
             std::string(name) + " single-file extraction");
+      unlink(ChildLocation(root, "single.txt").c_str());
     } catch (const std::exception &e) {
       check(false, std::string(name) + ": " + e.what());
     }
@@ -137,7 +139,9 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
               file.permissions == 0751 && file.modified == 1600000020,
           "archive executable mode preserved without setuid");
     chmod(ChildLocation(root, "explicit").c_str(), 0700);
-    copied = Run({Action::Copy, {directory}, root}, hooks);
+    Hooks skip = hooks;
+    skip.conflict = [](const auto &) { return Decision::Skip; };
+    copied = Run({Action::Copy, {directory}, root}, skip);
     check(copied.errors.empty() &&
               StatFile(ChildLocation(root, "explicit"), folder) &&
               folder.permissions == 0700,
@@ -213,26 +217,20 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
             std::string(protocol) + " download");
       check(contents(ChildLocation(url, "Årsrapport.txt")) == "UTF-8 test\n",
             std::string(protocol) + " UTF-8 filename");
-      MakeFolder(folder);
       if (protocol == "ftp" || protocol == "ftps") {
         const Job upload{Action::Copy, {local}, folder};
-        check(!rejects([&] { PrepareTransfer(upload); }), protocol + " upload can reach the interactive queue");
+        check(rejects([&] { PrepareTransfer(upload); }), protocol + " upload refused before queuing");
         const auto refused = Run(upload, hooks);
-        check(!refused.completed && !refused.errors.empty(), protocol + " unattended upload refused");
-        check(ListFiles(folder).empty(), protocol + " no staged or published upload");
+        check(!refused.completed && !refused.errors.empty(), protocol + " queued upload refused");
+        check(rejects([&] { MakeFolder(folder); }) && !StatFile(folder, stat),
+              protocol + " direct folder creation refused");
         check(contents(local) == "upload contents\n", protocol + " local source retained");
-
-        Hooks interactive = hooks;
-        interactive.ftpUploadMode = [](const auto &, bool) { return FtpUploadMode::Ask; };
-        interactive.ftpConflict = [](const auto &, auto &) { return Decision::Skip; };
-        const auto uploaded = Run(upload, interactive);
-        const auto remote = ChildLocation(folder, LocationLeaf(local));
-        check(uploaded.completed == 1 && contents(remote) == contents(local),
-              protocol + " interactive upload publishes the staged file");
-        RemoveFile(remote, false);
-
         // The server fixture owns this sample. Do not seed it via the job under test.
         const auto sample = ChildLocation(url, "hello world.txt");
+        check(rejects([&] { UploadFile(local, sample, {}); }) &&
+                  contents(sample) == "Listi network fixture\n", protocol + " adapter refuses direct overwrite");
+        check(rejects([&] { RemoveFile(sample, false); }) &&
+                  contents(sample) == "Listi network fixture\n", protocol + " adapter refuses direct deletion");
         const auto localFolder = ChildLocation(root, protocol + "-download");
         MakeFolder(localFolder);
         const auto sampleCopy = ChildLocation(localFolder, "hello world.txt");
@@ -248,10 +246,9 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
               protocol + " remove local fixture copy");
         const auto trash = Run({Action::Trash, {sample}, root}, hooks);
         check(!trash.errors.empty() && StatFile(sample, stat), protocol + " no permanent delete fallback");
-        RemoveFile(folder, true);
-        check(!StatFile(folder, stat), protocol + " remove empty test folder");
         continue;
       }
+      MakeFolder(folder);
       auto transfer = Run({Action::Copy, {local}, folder}, hooks);
       check(transfer.errors.empty(), std::string(protocol) + " staged upload");
       for (auto &error : transfer.errors)
@@ -269,8 +266,8 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
             std::string(protocol) + " conflict skip");
       hooks.conflict = [](const std::string &) { return Decision::Replace; };
       auto replaced = Run({Action::Copy, {local}, folder}, hooks);
-      check(replaced.errors.empty() && contents(remote) == "replacement\n",
-            std::string(protocol) + " conflict replace");
+      check(!replaced.completed && !replaced.errors.empty() && contents(remote) == "upload contents\n" &&
+                contents(local) == "replacement\n", std::string(protocol) + " conflict refuses unsafe replace");
       bool stopUpload = false;
       int completedFiles = 0;
       Hooks interrupted = hooks;
@@ -282,24 +279,26 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
       interrupted.fileDone = [&](const std::string &, const std::string &) {
         ++completedFiles;
       };
-      auto cancelled = Run({Action::Copy, {local}, folder}, interrupted);
+      auto cancelled = Run({Action::Copy, {changing}, folder}, interrupted);
       auto remaining = ListFiles(folder);
       check(cancelled.cancelled && completedFiles == 0 &&
-                contents(remote) == "replacement\n" && remaining.size() == 1,
+                contents(remote) == "upload contents\n" && remaining.size() == 1,
             std::string(protocol) +
                 " cancelled upload preserves original and removes staging");
       auto renamed = ChildLocation(folder, "renamed space.txt");
       RenameFile(remote, renamed);
-      check(contents(renamed) == "replacement\n",
+      check(contents(renamed) == "upload contents\n",
             std::string(protocol) + " rename");
-      auto download = Run({Action::Copy, {renamed}, root}, hooks);
+      const auto downloadFolder = ChildLocation(root, protocol + "-renamed-download");
+      MakeFolder(downloadFolder);
+      auto download = Run({Action::Copy, {renamed}, downloadFolder}, hooks);
       check(download.errors.empty() &&
-                contents(ChildLocation(root, "renamed space.txt")) ==
-                    "replacement\n",
+                contents(ChildLocation(downloadFolder, "renamed space.txt")) ==
+                    "upload contents\n",
             std::string(protocol) + " download through jobs");
       FileEntry remoteInfo, downloadedInfo;
       check(StatFile(renamed, remoteInfo) &&
-                StatFile(ChildLocation(root, "renamed space.txt"),
+                StatFile(ChildLocation(downloadFolder, "renamed space.txt"),
                          downloadedInfo) &&
                 remoteInfo.permissions == downloadedInfo.permissions &&
                 (!remoteInfo.modified ||
@@ -336,7 +335,7 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
           const auto refusedMove = Run(DecodeJob(queuedMove), hooks);
           check(!refusedCopy.completed && !refusedCopy.errors.empty() &&
                     !refusedMove.completed && !refusedMove.errors.empty() &&
-                    contents(renamed) == "replacement\n" && contents(second) == "replacement\n" &&
+                    contents(renamed) == "upload contents\n" && contents(second) == "replacement\n" &&
                     ListFiles(target).size() == 1 && !StatFile(ChildLocation(target, LocationLeaf(local)), stat),
                 "SMB copy and move retain queued folder identity before first transfer");
           RemoveFile(signal, true);
@@ -348,7 +347,7 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
           const auto firstDelivered = ChildLocation(target, LocationLeaf(renamed));
           check(partial.completed == 1 && !partial.errors.empty() &&
                     partial.completedRoots.size() == 1 && !StatFile(renamed, stat) &&
-                    contents(firstDelivered) == "replacement\n" && contents(second) == "replacement\n" &&
+                    contents(firstDelivered) == "upload contents\n" && contents(second) == "replacement\n" &&
                     !StatFile(ChildLocation(target, LocationLeaf(second)), stat),
                 "SMB destination identity change stops before moving the second file");
           RemoveFile(signal, true);
@@ -362,7 +361,7 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
               "SMB multi-file move confirms both selected roots");
         for (const auto &source : move.sources) {
           const auto delivered = ChildLocation(target, LocationLeaf(source));
-          check(!StatFile(source, stat) && contents(delivered) == "replacement\n",
+          check(!StatFile(source, stat) && contents(delivered) == (source == renamed ? "upload contents\n" : "replacement\n"),
                 "SMB move delivers selected bytes and removes only the source name");
           RemoveFile(delivered, false);
         }

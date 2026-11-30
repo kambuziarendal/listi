@@ -21,6 +21,30 @@ int main() {
   scan.Sort(scan.Sorting());
   check(scan.Selected() == std::vector<std::string>{"match-a", "match-b"},
         "scan completion sorts visible rows and keeps restored selections");
+  PaneModel unicode;
+  for (const auto *name : {"BLÅBÆR.ØL", "å.pdf", "å*.pdf", "blue.txt"}) {
+    auto row = std::make_unique<PaneEntry>();
+    row->path = row->name = name;
+    unicode.Add(std::move(row));
+  }
+  unicode.Filter("blåbær.øl");
+  check(unicode.Visible().size() == 1 && unicode.Visible().front()->name == "BLÅBÆR.ØL",
+        "literal Unicode filter matches the panel row independent of case");
+  unicode.Filter("*");
+  check(unicode.Visible().size() == 1 && unicode.Visible().front()->name == "å*.pdf",
+        "literal pane filter does not interpret shell wildcards");
+  unicode.Filter("");
+  check(unicode.MatchPattern("BLÅBÆR.ØL", true) == 1 &&
+            unicode.MatchPattern("blåbær.øl", true) == 0 &&
+            unicode.Selected() == std::vector<std::string>{"BLÅBÆR.ØL"},
+        "exact Unicode pattern is case-sensitive and zero matches preserve selection");
+  check(unicode.MatchPattern("?.pdf", true) == 1 &&
+            unicode.Selected() == std::vector<std::string>{"å.pdf"} &&
+            unicode.MatchPattern("[ä-æ].pdf", false) == 1 &&
+            unicode.MatchPattern("[!å].pdf", false) == 0 &&
+            unicode.MatchPattern("å\\*.pdf", false) == 1 &&
+            unicode.MatchPattern("*.pdf", false) == 2,
+        "Unicode patterns support single characters, sets, ranges, escaping and stars");
   PaneModel model;
   std::vector<std::string> paths;
   for (int i = 0; i < 10000; ++i) {

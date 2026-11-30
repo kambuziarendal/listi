@@ -152,12 +152,15 @@ int main() try {
   check(result.skipped == 1 && !result.completed && result.errors.empty() &&
             Read(item) == "original" && Read(destItem) == "previous target",
         "skipped cross-volume conflict retains both entries");
-  crossHooks.conflict = [](const std::string &) { return Decision::Replace; };
-  crossHooks.proceed = [&] { return Read(destItem) != "original"; };
+  const auto separate = dest.path / "item (2)";
+  crossHooks.copyConflict = [](const CopyConflict &) { return Decision::KeepBoth; };
+  crossHooks.proceed = [&] { return Read(separate) != "original"; };
   result = Run(move, crossHooks);
   check(result.cancelled && !result.completed && !result.recoverableMoves &&
-            Read(item) == "original" && Read(destItem) == "original",
+            Read(item) == "original" && Read(separate) == "original" && Read(destItem) == "previous target",
         "cancellation after publish preserves original at source");
+  crossHooks.copyConflict = {};
+  fs::remove(separate);
   fs::remove(destItem);
 
   bool edited = false;
@@ -247,7 +250,8 @@ int main() try {
   result = Run({Action::Move, {tree.string()}, localTarget.path.string()}, hooks);
   check(result.cancelled && !result.completed && Read(tree / "child") == "child" &&
             Read(tree / "z") == "last", "cancelled merge retains source files");
-  hooks.conflict = [](const std::string &) { return Decision::Replace; };
+  fs::remove(merged / "child");
+  fs::remove(merged / "z");
   hooks.proceed = [&] { return fs::exists(tree / "z"); };
   result = Run({Action::Move, {tree.string()}, localTarget.path.string()}, hooks);
   check(result.cancelled && !result.completed && !fs::exists(tree / "z") &&
@@ -270,7 +274,7 @@ int main() try {
     const std::string contents(space.capacity + 1, 'z');
     Write(oversized, contents);
     hooks = {};
-    hooks.conflict = [](const std::string &) { return Decision::Replace; };
+    hooks.copyConflict = [](const CopyConflict &) { return Decision::KeepBoth; };
     result =
         Run({Action::Copy, {oversized.string()}, full.path.string()}, hooks);
     check(
@@ -279,7 +283,7 @@ int main() try {
                 std::string::npos &&
             !result.cancelled && !result.completed &&
             result.completedRoots.empty() && !result.retainedMoveCopy &&
-            Has(result, oversized, original, "failed") &&
+            Has(result, oversized, full.path / "oversized (2)", "failed") &&
             Read(oversized) == contents &&
             Read(original) == "existing destination" &&
             std::distance(fs::directory_iterator(full.path),

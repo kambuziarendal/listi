@@ -20,6 +20,12 @@ def validate_link_receipts(case, lines):
     if case == "archive-copy-inputs":
         required = {"PASS mounted fixture contains both real hard-link pairs": 1,
                     "PASS protected both mounted archive aliases through replacement and retry": 1}
+    elif case == "inspector-document":
+        required = {"PASS link count change after consent stops the write": 1,
+                    "PASS single-link retry saves without a shared-file prompt": 1}
+    elif case == "inspector-editor":
+        required = {"PASS cancel keeps both linked names unchanged and the draft open": 1,
+                    "PASS explicit shared save updates both names on the original inode": 1}
     elif case == "file-operation-faults":
         required = {
             "PASS Tracker original-path strings are present and distinct on the native Trash volume": 1,

@@ -44,7 +44,7 @@ bool FileDropFlow::Handle(const BMessage &message) {
       }
       if (job.action == Action::EditArchive) {
         auto prompt = ArchiveActions::ConfirmAddition(job, {});
-        actionArea.Ask(prompt.text.String(), prompt.button, prompt.accepted);
+        actionArea.Ask(prompt.text.String(), prompt.button, prompt.accepted, prompt.outputLeaf.c_str());
         break;
       }
       const bool canConvert = CanProbeImageDrop(job);

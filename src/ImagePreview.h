@@ -39,6 +39,7 @@ public:
 
 private:
   std::shared_ptr<TerminalReplies> terminal = std::make_shared<TerminalReplies>();
+  void ReloadFile();
   void Request(int page, bool playback = false);
   void UpdateControls();
   void RemoveEditor();
@@ -60,7 +61,7 @@ private:
   ThemeTextView *text;
   BScrollView *textScroll;
   BButton *previous, *next, *play;
-  BButton *fileAction, *closeQuickView, *dockControl;
+  BButton *reload, *fileAction, *closeQuickView, *dockControl;
   BButton *detachEditor, *doneEditing;
   BView *editor = nullptr;
   bool submissionFailed = false;

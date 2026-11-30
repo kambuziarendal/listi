@@ -70,12 +70,15 @@ int main(){BApplication app("application/x-vnd.Listi-AuditScaleProbe");char base
  for(int i=0;i<count;++i)std::ofstream(tree+"/item"+std::to_string(i))<<payload;
  auto create=PrepareArchiveJob(false,{tree});create.archiveFormat=format;SetArchiveDestination(create,root,"fixture");auto made=Run(create,{});if(made.completed!=1||!made.errors.empty())return 3;
  auto archive=OpenArchive(create.destination);auto job=PrepareArchiveMove(Job{Action::Move,{ChildLocation(archive,"tree")},out});
+ auto refused=Run(job,{});
+ if(refused.completed || refused.errors.empty() || access((out+"/tree").c_str(),F_OK)==0)return 4;
+ job=Job{Action::Copy,{ChildLocation(archive,"tree")},out};
  calls=0;counting=true;bigtime_t start=system_time();auto result=Run(job,{});auto elapsed=system_time()-start;counting=false;
  if(result.completed!=1||!result.errors.empty()){for(auto&e:result.errors)std::cerr<<e<<std::endl;return 4;}
  int verified=0;for(int i=0;i<count;++i){std::string content;ReadFile(out+"/tree/item"+std::to_string(i),[&](const char*p,size_t n){content.append(p,n);});if(content==payload)++verified;}
- FileEntry removed;bool sourceGone=!StatFile(ChildLocation(archive,"tree"),removed);
- std::cout<<"files="<<count<<" bytes_each="<<byteCount<<" format="<<format<<" lstat_calls="<<calls<<" elapsed_us="<<elapsed<<" verified="<<verified<<" source_removed="<<sourceGone<<std::endl;
- if(verified!=count||!sourceGone)return 5;
+ FileEntry removed;bool sourceRetained=StatFile(ChildLocation(archive,"tree"),removed);
+ std::cout<<"files="<<count<<" bytes_each="<<byteCount<<" format="<<format<<" lstat_calls="<<calls<<" elapsed_us="<<elapsed<<" verified="<<verified<<" source_retained="<<sourceRetained<<std::endl;
+ if(verified!=count||!sourceRetained)return 5;
  // A generous structural work budget, not a wall-clock performance promise.
  if(calls > uint64_t(count)*500 + uint64_t(count)*((byteCount+65535)/65536)*32 + 10000) { std::cerr<<"FAIL repeated metadata work budget"<<std::endl; return 7; }
  }clean(base);std::cout<<sizes.size()*3<<" checks, 0 failures"<<std::endl;return 0;}catch(const std::exception&e){std::cerr<<e.what()<<std::endl;return 6;}}

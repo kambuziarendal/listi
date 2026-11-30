@@ -157,6 +157,8 @@ private:
   int restoredView = -1;
   Listi::ReadWorker *queryWorker = nullptr;
   std::shared_ptr<std::atomic<int64>> queryFailure = std::make_shared<std::atomic<int64>>(-1);
+  int64 queryRevision = 0;
+  bool hasQuerySnapshot = false;
   std::vector<std::unique_ptr<PaneEntry>> queryRows;
   void OpenSearchList(const Listi::SavedSearch &);
   bool HandleQueryReply(BMessage &);
@@ -180,6 +182,7 @@ private:
   void SetFilterEmptyState(bool noMatches);
   void SetStatus(const char *);
   void SetNavigationError(const char *);
+  void RejectAddress(const char *);
   void UpdateActivityAppearance();
   void InvalidateActivityBorder();
   std::unique_ptr<BMessageRunner> activityTimer;

@@ -332,6 +332,21 @@ int main() {
              pane->LocationValid() &&
              std::string(status->Text()).find("Cannot open:") == std::string::npos,
          "explicit same-path navigation replaces the error after recovery");
+
+   const std::string loadedFolder = pane->Path();
+   pathControl->SetText("sftp://");
+   BMessage enterAddress(kNavigate);
+   pane->MessageReceived(&enterAddress);
+   const std::string refusal = status->Text();
+   Job bound;
+   pane->BindTransferDestination(bound);
+   check(std::string(pathControl->Text()) == loadedFolder && pane->Path() == loadedFolder &&
+             pane->LocationValid() && bound.destination == loadedFolder &&
+             refusal != error && !refusal.empty() && lastDoneSerial == retrySerial + 1,
+         "rejecting an invalid address restores the real folder without starting a scan");
+   check(pane->MatchPattern("file-159", true) == 1 &&
+             pane->SelectedPath() == loadedFolder + "/file-159" && status->Text() != refusal,
+         "a successful selection in the restored folder can update the status");
  } else {
    check(false, "native pane has controls for the navigation retry test");
  }

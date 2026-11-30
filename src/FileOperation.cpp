@@ -97,7 +97,7 @@ bool Exists(const std::string &p, struct stat *st = nullptr) {
 }
 struct Runner {
   const Hooks &h;
-  bool replaceAll = false, skipAll = false;
+  bool skipAll = false, replaceStagedMembers = false;
   Result result;
   const Job *guardedJob = nullptr;
   std::set<dev_t> approvedFatVolumes;
@@ -617,6 +617,10 @@ struct Runner {
   }
   bool ChooseSeparate(const std::string &src, std::string &dst, const struct stat &source,
                       const struct stat &existing, const std::string &reason) {
+    if (skipAll) {
+      ++result.skipped;
+      return false;
+    }
     const auto proposed = SeparateName(dst, S_ISDIR(source.st_mode));
     if (h.copyConflict && !h.privateStaging && !guardedJob->copyForArchiveMove &&
         !proposed.empty()) {
@@ -624,7 +628,8 @@ struct Runner {
                                             source.st_mtime, existing.st_mtime, true});
       if (decision == Decision::Abort)
         throw Cancelled();
-      if (decision == Decision::Skip) {
+      if (decision == Decision::Skip || decision == Decision::SkipAll) {
+        skipAll = decision == Decision::SkipAll;
         ++result.skipped;
         return false;
       }
@@ -642,18 +647,18 @@ struct Runner {
     if (guardedJob && guardedJob->action == Action::Duplicate)
       throw std::runtime_error(
           dst + ": already exists; duplicate does not overwrite");
-    if (replaceAll)
-      return true;
     Decision d;
-    if (h.copyConflict && !h.privateStaging && !guardedJob->copyForArchiveMove &&
-        guardedJob->action == Action::Copy && S_ISREG(incoming.st_mode) &&
+    if (replaceStagedMembers)
+      d = Decision::Replace;
+    else if (h.copyConflict && !h.privateStaging && !guardedJob->copyForArchiveMove &&
+        S_ISREG(incoming.st_mode) &&
         S_ISREG(existing.st_mode)) {
       const auto proposed = SeparateName(dst, false);
       if (proposed.empty())
         d = h.conflict ? h.conflict(dst) : Decision::Abort;
       else
         d = h.copyConflict({src, dst, proposed, incoming.st_size, existing.st_size,
-                            incoming.st_mtime, existing.st_mtime});
+                            incoming.st_mtime, existing.st_mtime, true});
       if (d == Decision::KeepBoth) {
         if (proposed.empty())
           throw std::runtime_error(dst + ": no suitable new name");
@@ -674,8 +679,17 @@ struct Runner {
       return false;
     }
     Guard();
-    if (d == Decision::ReplaceAll)
-      replaceAll = true;
+    // renameat() can overwrite a different inode installed after confirmation.
+    // Capturing the old entry first would expose a missing or partial target.
+    if (h.privateStaging && h.discardStagedMember && S_ISREG(incoming.st_mode) &&
+        (d == Decision::Replace || d == Decision::ReplaceAll)) {
+      h.discardStagedMember(dst, existing);
+      replaceStagedMembers |= d == Decision::ReplaceAll;
+      return true;
+    }
+    if (!keepBoth)
+      throw std::runtime_error(dst + ": Haiku cannot safely replace the selected file. "
+                                     "The existing entry was left untouched; choose a separate name.");
     return true;
   }
   using Snapshot = std::map<std::string, struct stat>;
@@ -926,7 +940,8 @@ struct Runner {
       Fail(path);
   }
   void CommitUnusedName(const std::string &source, const std::string &dst,
-                        const struct stat &selected, const PinnedDirectory &parent) {
+                        const struct stat &selected, const PinnedDirectory &parent,
+                        bool renameInPlace = false) {
     Guard();
     parent.Verify();
     if (Exists(dst))
@@ -936,12 +951,20 @@ struct Runner {
     if (directory.GetStat(&opened) != B_OK || fstat(parent.Descriptor(), &pinned) ||
         opened.st_dev != pinned.st_dev || opened.st_ino != pinned.st_ino)
       throw std::runtime_error(dst + ": destination folder changed; left untouched");
-    BEntry entry(source.c_str(), false);
+    BEntry entry;
+    if (renameInPlace)
+      entry.SetTo(&directory, Leaf(source).c_str(), false);
+    else
+      entry.SetTo(source.c_str(), false);
     if (entry.GetStat(&opened) != B_OK || opened.st_dev != selected.st_dev ||
         opened.st_ino != selected.st_ino)
       throw std::runtime_error(source + ": entry changed; left untouched");
     // Haiku's native no-replace option is not atomic against concurrent writers.
-    const status_t status = entry.MoveTo(&directory, Leaf(dst).c_str(), false);
+    const auto leaf = Leaf(dst);
+    const status_t status = renameInPlace ? entry.Rename(leaf.c_str(), false)
+                                          : entry.MoveTo(&directory, leaf.c_str(), false);
+    if (renameInPlace && status == B_FILE_EXISTS)
+      throw std::runtime_error(dst + ": already exists; not replaced");
     if (status != B_OK)
       throw std::runtime_error(dst + ": " + strerror(status));
   }
@@ -1251,12 +1274,9 @@ struct Runner {
       Fail(parentPath);
     const bool publishNewFile =
         S_ISREG(st.st_mode) && (existed || keepBoth || !h.privateStaging);
-    if (existed && !publishNewFile)
-      throw std::runtime_error(dst + ": cannot safely replace an entry with a symbolic link; use an unused name.");
     RecoveryRecord recovery("copy", parentPath, ".listi-copy-", src, dst);
     const auto &tmp = recovery.Stage();
     const auto leaf = Leaf(tmp);
-    std::optional<HeldEntry> previous;
     FD out(-1), stagedInput(-1);
     BNode stagedMetadata;
     struct stat stagingIdentity{};
@@ -1407,31 +1427,12 @@ struct Runner {
           namedParent.st_ino != parentIdentity.st_ino)
         throw std::runtime_error(parentPath + ": destination folder changed");
       recovery.PrepareCopyPublication();
-      if (existed && h.checkReplacementSource)
-        h.checkReplacementSource();
       Guard();
       struct stat currentTarget;
       if (fstatat(parent, leaf.c_str(), &currentTarget, AT_SYMLINK_NOFOLLOW) ||
           currentTarget.st_dev != stagingIdentity.st_dev ||
           currentTarget.st_ino != stagingIdentity.st_ino)
         throw std::runtime_error(tmp + ": staging identity changed before publication");
-      if (existed) {
-        const auto target = Leaf(dst);
-        // A conflict answer can wait while another writer renames the target.
-        // Check the actual spelling again even if the same inode still resolves.
-        parentDirectory.RequireExactLeaf(target);
-        if (fstatat(parent, target.c_str(), &currentTarget, AT_SYMLINK_NOFOLLOW) ||
-            !SameEntry(before, currentTarget))
-          throw std::runtime_error(dst + ": destination changed during operation; left untouched");
-        if (h.checkOverwrite)
-          h.checkOverwrite(dst, currentTarget);
-        GuardSourceDirectories();
-        if (!StagingSpaceAvailable(parent, staged.st_size))
-          Fail(dst);
-        previous.emplace(parent, parentPath, target, tmp + ".previous");
-        previous->Take(currentTarget);
-        previous->Flush([&] { CheckDestinationDevice(before.st_dev); Check(); });
-      }
       if (publishNewFile) {
         staged = PublishNewFile(src, dst, tmp, parentDirectory, stagedInput,
                                 stagedMetadata, staged, published, ntfsTarget);
@@ -1460,16 +1461,6 @@ struct Runner {
         throw std::runtime_error(dst + ": published, but its parent directory "
                                  "was not flushed. " + error.what());
       }
-      if (previous) {
-        if (!flushed)
-          throw std::runtime_error(dst + ": replacement not durably published; original retained");
-        struct stat finalTarget;
-        if (fstatat(parent, Leaf(dst).c_str(), &finalTarget, AT_SYMLINK_NOFOLLOW) ||
-            !SameEntry(staged, finalTarget))
-          throw std::runtime_error(dst + ": published file changed; previous destination retained");
-        previous->Discard();
-        previous.reset(); // Remove the empty holder before retiring its journal.
-      }
       try {
         // Retire only after directory durability is acknowledged. If the
         // driver cannot do that, leave a review record even on successful I/O.
@@ -1486,18 +1477,11 @@ struct Runner {
       }
       Done(src, dst, staged);
     } catch (const RemovableCopyInterrupted &) {
-      if (previous)
-        AddError("Check the previous destination in " + previous->Location());
       recovery.NoteFailure(false);
       // The mount may still answer cached lookups or hang on cleanup. Never
       // remove a similarly named stage by path on a reconnected disk.
       throw;
     } catch (...) {
-      if (previous && previous->HasEntry()) {
-        AddError("Inspect the captured destination in " + previous->Location());
-        recovery.NoteFailure(false);
-        throw; // Keep both the staged output and the captured object.
-      }
       bool cancelled = false;
       try { throw; }
       catch (const Cancelled &) { cancelled = true; }
@@ -1574,33 +1558,13 @@ struct Runner {
     }
   }
   void MoveName(const Job &job, const std::string &source,
-                const std::string &destination, const struct stat &original,
-                const struct stat *confirmedTarget = nullptr) {
+                const std::string &destination, const struct stat &original) {
     const auto folder = ParentLocation(destination);
     auto parent = PinParent(folder, job.expectedDestination);
     const auto fromFolder = ParentLocation(source);
     auto oldParent = PinParent(fromFolder);
     oldParent.Verify();
-    if (confirmedTarget) {
-      // User consent concerns the entry shown in the conflict dialog. A
-      // replacement rename is atomic, but not conditional on an inode.
-      Check();
-      Guard();
-      parent.Verify();
-      parent.RequireExactLeaf(Leaf(destination));
-      struct stat current;
-      if (fstatat(oldParent.Descriptor(), Leaf(source).c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
-          !SameEntry(original, current))
-        throw std::runtime_error(source + ": source changed while waiting; not renamed");
-      if (fstatat(parent.Descriptor(), Leaf(destination).c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
-          !SameEntry(*confirmedTarget, current))
-        throw std::runtime_error(destination + ": destination changed while waiting; not replaced");
-      if (renameat(oldParent.Descriptor(), Leaf(source).c_str(),
-                   parent.Descriptor(), Leaf(destination).c_str()))
-        Fail(destination);
-    } else {
-      CommitUnusedName(source, destination, original, parent);
-    }
+    CommitUnusedName(source, destination, original, parent);
     if (S_ISDIR(original.st_mode))
       directoryClaims.emplace(Key(original), source);
     else
@@ -1621,8 +1585,16 @@ struct Runner {
       Outcome(source, target);
     }
     GuardTransferSelection(job);
-    if (job.action == Action::Rename && job.sources.size() != 1)
-      throw std::runtime_error("Rename requires one selected entry. Use the bulk rename preview for a group.");
+    if (job.action == Action::Rename) {
+      const auto leaf = Leaf(job.destination);
+      ValidateEntryLeaf(leaf);
+      const auto &folder = job.destinationFolder;
+      if (job.sources.size() != 1 || job.expectedSources.size() != 1 ||
+          job.expectedDestination.device < 0 || folder.empty() || folder.front() != '/' ||
+          job.sources.front() != Join(folder, Leaf(job.sources.front())) ||
+          job.destination != Join(folder, leaf))
+        throw std::runtime_error("Rename requires one selected entry and a new name in the same folder.");
+    }
     if (named) {
       if (job.sources.size() != 1 || job.expectedSources.size() != 1 ||
           job.expectedDestination.device < 0 ||
@@ -1715,6 +1687,17 @@ struct Runner {
                 source +
                 ": mounted volumes cannot be deleted, moved or renamed");
         }
+        if (job.action == Action::Rename) {
+          auto parent = PinParent(job.destinationFolder, job.expectedDestination);
+          CommitUnusedName(source, job.destination, sourceStat, parent, true);
+          FlushPublishedName(source, job.destination, parent);
+          Outcome(source, job.destination).status = "completed";
+          result.completedRoots.emplace_back(source, job.destination);
+          ++result.completed;
+          if (h.fileDone)
+            h.fileDone(source, job.destination);
+          continue;
+        }
         if (job.action == Action::Trash || job.action == Action::Restore) {
           std::string warning;
           const auto frozen = job.expectedSources.find(source);
@@ -1760,10 +1743,7 @@ struct Runner {
           result.completed++;
           continue;
         }
-        std::string destination = job.action == Action::Rename
-                                      ? job.destination
-                                      : Join(Canonical(job.destination),
-                                             named ? job.entryName : leaf);
+        std::string destination = Join(Canonical(job.destination), named ? job.entryName : leaf);
         if (S_ISDIR(sourceStat.st_mode)) {
           const auto slash = destination.find_last_of('/');
           const auto parent = Canonical(slash == 0 ? "/" : destination.substr(0, slash));
@@ -1772,29 +1752,6 @@ struct Runner {
               parent.compare(0, from.size() + 1, from + "/") == 0)
             throw std::runtime_error(
                 "Cannot copy or move a directory inside itself");
-        }
-        if (job.action == Action::Rename) {
-          struct stat existing;
-          const bool occupied = Exists(destination, &existing);
-          if (occupied) {
-            if (Key(existing) == Key(sourceStat))
-              throw std::runtime_error(destination + ": source and destination are the same entry");
-            if (!h.conflict)
-              throw std::runtime_error(destination + ": replacement requires confirmation");
-            const auto answer = h.conflict(destination);
-            if (answer == Decision::Skip || answer == Decision::SkipAll) {
-              ++result.skipped;
-              Outcome(source, destination).status = "skipped";
-              continue;
-            }
-            if (answer != Decision::Replace && answer != Decision::ReplaceAll)
-              throw Cancelled();
-          }
-          MoveName(job, source, destination, sourceStat, occupied ? &existing : nullptr);
-          if (h.fileDone)
-            h.fileDone(source, destination);
-          result.completed++;
-          continue;
         }
         recoverableMove = job.action == Action::Move &&
                           sourceStat.st_dev != job.expectedDestination.device;

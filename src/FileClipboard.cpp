@@ -435,13 +435,14 @@ void FinishFilePaste(const ClipboardPaste &paste,
     if (paste.lease != message.GetString(kLease, ""))
       return;
     if (paste.archiveCut) {
-      // A move is all-or-nothing for one source archive. Failed/cancelled jobs
-      // release the lease without silently refreshing the original snapshot.
-      bool complete = !paste.jobs.empty();
-      for (const auto &path : paste.jobs.front().sources)
-        complete = complete &&
-                   std::find(moved.begin(), moved.end(), path) != moved.end();
-      if (complete)
+      // Editing a new sibling archive never consumes a Cut selection, even
+      // when the submitted edit consisted solely of member renames.
+      if (paste.jobs.size() == 1 && paste.jobs.front().action == Action::MoveArchive &&
+          !paste.jobs.front().sources.empty() &&
+          std::all_of(paste.jobs.front().sources.begin(), paste.jobs.front().sources.end(),
+                      [&](const auto &path) {
+                        return std::find(moved.begin(), moved.end(), path) != moved.end();
+                      }))
         message.RemoveName("listi:archive-copy");
       message.RemoveName(kLease);
       Commit(clipboard, message);

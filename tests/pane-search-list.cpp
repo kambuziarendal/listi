@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FileClipboard.h"
+#include "FileDrop.h"
 #include "Pane.h"
 #include "Shelf.h"
 #include "SearchWorker.h"
@@ -9,6 +10,7 @@
 #include <ColumnListView.h>
 #include <LayoutBuilder.h>
 #include <Window.h>
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
@@ -47,17 +49,54 @@ namespace {
 class QueryReplies : public BMessageFilter {
 public:
   int completed = 0;
-  enum Mode { Healthy, Skipped, Limited } next = Healthy;
-  explicit QueryReplies() : BMessageFilter(Listi::kSearchDone) {}
+  enum Mode { Healthy, Skipped, Limited, Error, Cancelled, DroppedBatch };
+  BMessage currentBegin, begin, done;
+  std::vector<BMessage> currentBatches, batches;
+  QueryReplies() : BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE) {}
   filter_result Filter(BMessage *message, BHandler **) override {
-    ++completed;
-    if (next != Healthy) {
-      message->SetBool("live", false);
-      message->SetInt64("skipped", next == Skipped ? 1 : 0);
-      message->SetBool("limited", next == Limited);
-      next = Healthy;
+    if (message->what == Listi::kSearchBegin) {
+      currentBegin = *message;
+      currentBatches.clear();
+    } else if (message->what == Listi::kSearchRows) {
+      currentBatches.push_back(*message);
+    } else if (message->what == Listi::kSearchDone) {
+      ++completed;
+      begin = currentBegin;
+      batches.swap(currentBatches);
+      done = *message;
     }
     return B_DISPATCH_MESSAGE;
+  }
+  // Replay on the locked pane. Never mutate live worker messages or expect
+  // ten periodic volume scans to finish within the UI fixture's deadline.
+  int Replay(Pane &pane, int64 revision, Mode mode, const std::string &omit) const {
+    BMessage start(begin), finish(done);
+    start.SetInt64("revision", revision);
+    pane.MessageReceived(&start);
+    int omitted = 0;
+    for (const auto &batch : batches) {
+      BMessage rows(batch);
+      rows.SetInt64("revision", revision);
+      BMessage hit;
+      if (mode != Healthy) {
+        for (int32 i = 0; rows.FindMessage("hit", i, &hit) == B_OK; ++i)
+          if (hit.GetString("path", "") == omit) {
+            rows.RemoveData("hit", i);
+            ++omitted;
+            break;
+          }
+      }
+      if (rows.HasMessage("hit")) pane.MessageReceived(&rows);
+    }
+    finish.SetInt64("revision", revision);
+    if (mode != DroppedBatch)
+      finish.SetInt64("rowTotal", finish.GetInt64("rowTotal", 0) - omitted);
+    finish.SetInt64("skipped", mode == Skipped ? 1 : 0);
+    finish.SetBool("limited", mode == Limited);
+    finish.SetBool("cancelled", mode == Cancelled);
+    if (mode == Error) finish.SetString("error", "Fixture read failed.");
+    pane.MessageReceived(&finish);
+    return omitted;
   }
 };
 }
@@ -71,7 +110,9 @@ int main() {
   std::string root(resolved), a = root + "/one", b = root + "/two";
   if (mkdir(a.c_str(), 0700) || mkdir(b.c_str(), 0700))
     return 2;
-  const std::string leaf = "match.live", left = a + "/" + leaf, right = b + "/" + leaf;
+  const std::string prefix = "pane-" + root.substr(root.rfind('/') + 1);
+  const std::string leaf = prefix + ".live", left = a + "/" + leaf, right = b + "/" + leaf;
+  const std::string extra = a + "/" + prefix + "-extra.live";
   std::ofstream(left) << "first";
   std::ofstream(right) << "second";
 
@@ -105,8 +146,23 @@ int main() {
   };
   pane->Navigate(root.c_str());
   check(await(folder), "physical folder opens");
+  // Ordinary name search traverses the root volume. A nested volume is a
+  // scope boundary, not a failed read that should discard the pane's rows.
+  const std::string mountpoint = root + "/other-volume";
+  if (mkdir(mountpoint.c_str(), 0700) || system(("mount -t ramfs " + mountpoint).c_str()))
+    return 2;
+  std::ofstream(mountpoint + "/" + leaf) << "out of scope";
+  BMessage scoped(kOpenSearchList);
+  SavedSearch{"Scoped documents", {root, prefix, false}, false}.WriteTo(scoped);
+  pane->MessageReceived(&scoped);
+  check(matches(2) && replies->done.GetInt64("skipped", -1) == 0,
+        "Open as file list keeps in-scope files and excludes the mounted volume");
+  pane->Navigate(root.c_str());
+  check(await(folder), "return from volume-scoped search");
+  if (system(("unmount " + mountpoint).c_str()) || rmdir(mountpoint.c_str()))
+    return 2;
   BMessage open(kOpenSearchList);
-  SavedSearch saved{"Live documents", {root, "name==\"*.live\"", true}, true};
+  SavedSearch saved{"Live documents", {root, "name==\"" + prefix + "*.live\"", true}, true};
   saved.WriteTo(open);
   pane->MessageReceived(&open);
   // The first volume-wide BFS query can require cold index reads. Live changes
@@ -145,24 +201,63 @@ int main() {
         pane->CaptureNavigation().focused == selected.focused &&
         pane->CaptureNavigation().scroll == selected.scroll,
         "identical healthy live results preserve selection, focus and scroll");
-  for (auto partial : {QueryReplies::Skipped, QueryReplies::Limited}) {
-    replies->next = partial;
-    check(nextCompletion() && status && std::string(status->Text()).find("Partial search") == 0,
-          partial == QueryReplies::Skipped ? "identical skipped result shows partial status" :
-                                            "identical limited result shows partial status");
-    const int before = replies->completed;
-    check(!await([&] { return replies->completed > before; }, 4000000),
-          "stopped identical result retires the live reader");
-    pane->Reload();
-    pane->Reload(); // Queue a refresh while the first reload is still scanning.
-    check(await([&] { return ready() && replies->completed >= before + 2; }, 15000000),
-          "Reload starts another reader and preserves a pending refresh");
-    check(folderSort(), "Reload retains descending Original folder sort");
+  int64 revision = std::max(replies->done.GetInt64("revision", 0), replies->currentBegin.GetInt64("revision", 0));
+  for (auto partial : {QueryReplies::Skipped, QueryReplies::Limited, QueryReplies::Error,
+                       QueryReplies::Cancelled, QueryReplies::DroppedBatch}) {
+    check(replies->Replay(*pane, ++revision, partial, right) == 1 && status &&
+              std::string(status->Text()).find("Stale search") == 0 &&
+              pane->CaptureNavigation().selection == selected.selection &&
+              pane->CaptureNavigation().focused == selected.focused &&
+              pane->MatchPattern("*.live", false) == 2,
+          "a partial refresh omitting a selected row keeps the verified snapshot and selection");
+    bool refusedDrag = false;
+    try { MakePaneFileDrag(pane->ExportModel()); }
+    catch (const std::exception &) { refusedDrag = true; }
+    check(refusedDrag && !pane->LocationValid() && pane->Selected().empty() &&
+              pane->SelectedLocalIdentities().empty() && pane->SelectedPath().empty(),
+          "stale rows cannot become clipboard, shelf, drag or file operation inputs");
+    replies->Replay(*pane, ++revision, QueryReplies::Healthy, "");
+    check(ready() && pane->Selected().size() == 2 &&
+              pane->CaptureNavigation().focused == selected.focused && folderSort(),
+          "a later complete refresh re-enables the same verified selection");
   }
+  // End the synthetic sequence before checking genuine live revisions.
+  pane->Reload();
+  check(matches(2) && pane->Selected().size() == 2, "a fresh subscription starts after protocol replay");
+  // This time the worker, not the UI filter, observes an incomplete scan.
+  // No new request: the live subscription must survive the failure and later
+  // establish absence, not merely recover when its old selection still exists.
+  targetPath = right;
+  lookups = 0;
+  fault = Recheck::IO;
+  const bool incompleteLive = await([&] {
+    return lookups >= 2 && !pane->LocationValid() &&
+           std::string(status->Text()).find("Stale search") == 0;
+  }, 12000000);
+  fault = Recheck::Off;
+  if (!incompleteLive)
+    std::cerr << "Live I/O fault: lookups=" << lookups.load() << ", completions=" << replies->completed
+              << ", last revision=" << replies->done.GetInt64("revision", -1)
+              << ", live=" << replies->done.GetBool("live", false) << ", status=" << status->Text() << '\n';
+  check(incompleteLive && pane->CaptureNavigation().selection.count(right) &&
+            pane->Selected().empty(), "worker I/O failure keeps B selected for display only");
+  const auto retiredRight = b + "/old";
+  check(rename(right.c_str(), retiredRight.c_str()) == 0 && matches(1) &&
+            pane->Selected() == std::vector<std::string>{left},
+        "a later complete live scan with only A retires B without a manual restart");
+  check(rename(retiredRight.c_str(), right.c_str()) == 0 && matches(2),
+        "restored original returns on the same subscription");
+  pane->MatchPattern("*.live", true);
+  const auto reselectedFocus = pane->CaptureNavigation().focused;
+  const int beforeRefresh = replies->completed;
+  pane->Reload();
+  pane->Reload();
+  check(await([&] { return ready() && replies->completed >= beforeRefresh + 2; }, 15000000) &&
+            folderSort(), "manual reload preserves a pending refresh and sort");
 
-  std::ofstream(a + "/extra.live") << "extra";
+  std::ofstream(extra) << "extra";
   check(matches(3) && pane->Selected().size() == 2 &&
-        pane->CaptureNavigation().focused == selected.focused,
+        pane->CaptureNavigation().focused == reselectedFocus,
         "new live hit preserves multi-selection and focused original");
   check(folderSort(), "a changed live result retains descending Original folder sort");
   rename(left.c_str(), (a + "/old").c_str());
@@ -241,28 +336,37 @@ int main() {
     return await([&] { return ready() && pane->IsSearchList() &&
                               pane->MatchPattern("row-?", false) == count; });
   };
-  auto partialStatus = [&] {
-    return status && std::string(status->Text()).find("Partial search") == 0;
-  };
-  check(rowCount(3) && !partialStatus(), "control shows three verified hits");
+  check(rowCount(3), "control shows three verified hits");
   for (auto mode : {Recheck::IO, Recheck::Replace, Recheck::Vanish}) {
     lookups = 0;
     fault = mode;
     pane->Reload();
-    const bool observed = rowCount(2) && lookups >= 2;
+    if (mode == Recheck::IO) {
+      check(await([&] { return !pane->IsScanning(); }) && !pane->LocationValid() &&
+                lookups >= 2 && pane->MatchPattern("row-?", false) == 3 &&
+                pane->SelectedLocalIdentities().empty() &&
+                std::string(status->Text()).find("Stale search") == 0,
+            "I/O loss on manual reload preserves the last complete snapshot as stale");
+    } else {
+      check(rowCount(2) && lookups >= 2, "vanished or replaced entry no longer matches");
+      pane->MatchPattern("row-?", true);
+      const auto remaining = pane->SelectedLocalIdentities();
+      check(remaining.size() == 2 && remaining.count(firstHit) && remaining.count(lastHit),
+            "replacement never enters the file selection");
+      check(rename(heldPath.c_str(), targetPath.c_str()) == 0, "restore original for retry");
+    }
     fault = Recheck::Off;
-    check(observed && partialStatus() == (mode == Recheck::IO),
-          "I/O loss is marked partial, removed or replaced identity is stale");
-    pane->MatchPattern("row-?", true);
-    const auto remaining = pane->SelectedLocalIdentities();
-    check(remaining.size() == 2 && remaining.count(firstHit) && remaining.count(lastHit),
-          "unchecked hit or replacement never enters the file selection");
-    if (mode != Recheck::IO)
-      check(rename(heldPath.c_str(), targetPath.c_str()) == 0,
-            "restore original for retry");
     pane->Reload();
-    check(rowCount(3) && !partialStatus(), "retry restores all three verified hits");
+    check(rowCount(3), "retry restores all three verified hits");
   }
+  lookups = 0;
+  fault = Recheck::IO;
+  pane->MessageReceived(&recheckRequest);
+  check(await([&] { return !pane->IsScanning(); }) && !pane->LocationValid() &&
+            std::string(status->Text()).find("Incomplete search") == 0 &&
+            pane->MatchPattern("row-?", false) == 0 && pane->Selected().empty(),
+        "a new incomplete query cannot borrow the last query's snapshot");
+  fault = Recheck::Off;
   for (const auto &path : {firstHit, targetPath, lastHit})
     unlink(path.c_str());
   rmdir(scope.c_str());
@@ -271,7 +375,7 @@ int main() {
   unlink((a + "/retained").c_str());
   for (int i = 0; i < 80; ++i)
     unlink((root + "/scroll-" + std::to_string(i)).c_str());
-  for (const auto &path : {left, right, a + "/extra.live", a + "/old"}) unlink(path.c_str());
+  for (const auto &path : {left, right, extra, a + "/old"}) unlink(path.c_str());
   rmdir(a.c_str());
   rmdir(b.c_str());
   rmdir(root.c_str());

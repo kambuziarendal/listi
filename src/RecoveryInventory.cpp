@@ -121,9 +121,7 @@ RecoveryRecord::RecoveryRecord(const std::string &kind, const std::string &folde
   const auto id = path.substr(path.rfind('-') + 1);
   stage = folder + (folder.back() == '/' ? "" : "/") + prefix + id;
   if (kind == "upload") {
-    backup = stage + ".previous";
     stage += ".part";
-    Field(message->AddString("backup", backup.c_str()));
   } else {
     // Haiku FAT rejects a leading-dot filename without an extension.
     if (kind == "copy")
@@ -244,7 +242,8 @@ std::string ReviewRecovery(const std::string &inventory, RecoveryReview mode,
         if ((kind == "copy" || kind == "archive") && phase >= int(RecoveryPhase::Publishing))
           review += "\nIf a previous destination was captured, inspect " + Printable(path + ".previous") +
                     " (original filename inside).";
-        if (remote)
+        // Older two-rename uploads could have moved the original aside.
+        if (remote && message.HasString("backup"))
           review += "\nPossible original (manual inspection): " +
                     Printable(message.GetString("backup", ""));
         const char *labels[] = {"Stage creation not confirmed; inspect manually.",

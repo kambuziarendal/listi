@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "FileProperties.h"
+#include "BulkRename.h"
+#include "FileClipboard.h"
+#include <Clipboard.h>
+#include "FileDetails.h"
 #include "Pane.h"
 #include "FileListExportWindow.h"
 #include <Entry.h>
@@ -19,11 +23,38 @@
 #include <TextControl.h>
 #include <TextView.h>
 #include <Window.h>
+#include <atomic>
 #include <fstream>
 #include <iostream>
 #include <set>
 #include <stdexcept>
 #include <unistd.h>
+
+namespace {
+std::atomic_bool failNextRead{false};
+std::atomic_int fixtureWrites{0};
+}
+
+Listi::PropertySnapshot RealRead(Listi::PropertySession *)
+    asm("__real__ZN5Listi15PropertySession4ReadEv");
+Listi::PropertySnapshot WrappedRead(Listi::PropertySession *session)
+    asm("__wrap__ZN5Listi15PropertySession4ReadEv");
+Listi::PropertySnapshot WrappedRead(Listi::PropertySession *session) {
+  if (failNextRead.exchange(false))
+    throw std::runtime_error("Injected properties refresh failure");
+  return RealRead(session);
+}
+
+ssize_t RealWrite(BNode *, const char *, type_code, off_t, const void *, size_t)
+    asm("__real__ZN5BNode9WriteAttrEPKcjlPKvm");
+ssize_t WrappedWrite(BNode *, const char *, type_code, off_t, const void *, size_t)
+    asm("__wrap__ZN5BNode9WriteAttrEPKcjlPKvm");
+ssize_t WrappedWrite(BNode *node, const char *name, type_code type, off_t offset,
+                     const void *data, size_t size) {
+  if (BString(name) == "Listi:ui-label" || BString(name) == "Listi:ui-draft")
+    ++fixtureWrites;
+  return RealWrite(node, name, type, offset, data, size);
+}
 
 namespace {
 constexpr const char *kLabel = "Listi:ui-label", *kNumber = "Listi:ui-number";
@@ -149,6 +180,44 @@ std::set<std::pair<std::string, std::string>> Values(BColumnListView &list) {
   return values;
 }
 
+void CheckOptionalDates(Pane &owner, const Preferences &prefs) {
+  PaneModel model;
+  for (const char *name : {"epoch", "unknown", "pre-epoch"}) {
+    auto row = std::make_unique<PaneEntry>();
+    row->name = row->path = name;
+    row->modifiedKnown = row->name != "unknown";
+    row->modified = row->name == "pre-epoch" ? -1 : 0;
+    model.Add(std::move(row));
+  }
+  model.Filter("");
+  model.Sort({2, true});
+  Check(model.Visible()[0]->name == "unknown" && model.Visible()[1]->name == "pre-epoch",
+        "model separates missing dates from both epoch and older dates");
+  auto *window = new BWindow(BRect(60, 60, 800, 360), "Optional file dates", B_TITLED_WINDOW, 0);
+  auto *details = CreateFileDetails(&owner, &model, prefs);
+  BLayoutBuilder::Group<>(window, B_VERTICAL).Add(details);
+  details->Append(0);
+  window->Show();
+  window->Lock();
+  auto &list = List(*details, "files");
+  auto *date = list.ColumnAt(2);
+  BDateField *epoch = nullptr, *unknown = nullptr, *older = nullptr;
+  for (int i = 0; i < list.CountRows(); ++i) {
+    auto *row = list.RowAt(i);
+    const std::string name = static_cast<BStringField *>(row->GetField(0))->String();
+    auto *field = static_cast<BDateField *>(row->GetField(2));
+    date->DrawField(field, BRect(0, 0, 270, 25), list.ScrollView());
+    if (name == "epoch") epoch = field;
+    if (name == "unknown") unknown = field;
+    if (name == "pre-epoch") older = field;
+  }
+  Check(epoch && unknown && older && *epoch->ClippedString() && !*unknown->ClippedString(),
+        "Details formats epoch but leaves an unknown timestamp blank");
+  Check(date->CompareFields(unknown, older) < 0 && date->CompareFields(epoch, unknown) > 0 &&
+        date->CompareFields(older, epoch) < 0, "native column orders unknown separately from dates");
+  window->Quit();
+}
+
 bool ContainsStatus(BWindow &window, const char *text) {
   auto status = dynamic_cast<BStringView *>(window.FindView("property status"));
   return status && BString(status->Text()).FindFirst(text) >= 0;
@@ -160,7 +229,7 @@ int main() {
   try {
     Fixture f;
     Windows windows;
-    std::ofstream(f.first) << "first";
+    std::ofstream(f.first) << "first is larger";
     std::ofstream(f.second) << "second";
     std::ofstream(f.third) << "third";
     Check(chmod(f.first.c_str(), 0644) == 0, "set known starting permissions");
@@ -169,6 +238,9 @@ int main() {
     first.Save(nullptr, kNumber, B_INT32_TYPE, "-14");
     second.Save(nullptr, kLabel, B_STRING_TYPE, "");
 
+    const std::string longPrefix(199, 'a');
+    first.Save(nullptr, "test:two-byte", B_STRING_TYPE, longPrefix + "Øtail");
+    first.Save(nullptr, "test:four-byte", B_STRING_TYPE, longPrefix + "🌍tail");
     const std::vector<std::pair<std::string, time_t>> dates = {
         {f.first, -2208988800LL}, {f.second, 0}, {f.third, 946684800}};
     for (const auto &[path, date] : dates) {
@@ -197,6 +269,8 @@ int main() {
           }),
           "both panes start in their shared remembered Icons view");
 
+    CheckOptionalDates(*left, prefs);
+    const int setupWrites = fixtureWrites.load();
     const auto device = first.Read().stat.st_dev;
     index_info beforeIndex{};
     const bool hadIndex = fs_stat_index(device, kLabel, &beforeIndex) == 0;
@@ -222,6 +296,14 @@ int main() {
       auto attributes = dynamic_cast<BColumnListView *>(
           properties->FindView("property attributes"));
       Check(attributes != nullptr, "Properties exposes its attribute list");
+      BNode storedAttributes(f.first.c_str());
+      for (const auto &sample : {std::make_pair("test:two-byte", "Øtail"),
+                                 std::make_pair("test:four-byte", "🌍tail")}) {
+        SelectAttribute(*attributes, sample.first);
+        Check(Cell(*attributes->CurrentSelection(), 2) == longPrefix + "..." &&
+                  Listi::AttributeCell(storedAttributes, sample.first) == longPrefix + sample.second,
+              "Properties truncates before a multibyte glyph without changing its stored value");
+      }
       SelectAttribute(*attributes, kLabel);
       auto permissions = dynamic_cast<BTextControl *>(
           properties->FindView("property permissions"));
@@ -238,7 +320,22 @@ int main() {
       permissions->SetText("0600");
       // Changing mode elsewhere must not rebase the pending permission edit.
       Check(chmod(f.first.c_str(), 0640) == 0, "simulate external permission edit");
+      failNextRead = true;
       properties->MessageReceived(&save);
+    }
+    Check(Await([&] {
+      WindowLock lock(properties);
+      return ContainsStatus(*properties, "Metadata saved, but refresh failed");
+    }), "attribute write and subsequent read failure are reported separately");
+    {
+      WindowLock lock(properties);
+      auto mode = dynamic_cast<BTextControl *>(properties->FindView("property permissions"));
+      BNode stored(f.first.c_str());
+      Check(Listi::AttributeCell(stored, "Listi:ui-draft") == "saved independently" &&
+                mode && std::string(mode->Text()) == "0600" &&
+                fixtureWrites == setupWrites + 1 && !properties->QuitRequested(),
+            "saved attribute is on disk; only the unrelated permission draft blocks closing");
+      Check(Click(*properties, "Refresh"), "retry the read with a pending permission draft");
     }
     Check(Await([&] {
             WindowLock lock(properties);
@@ -437,6 +534,50 @@ int main() {
               "saved CSV follows panel order");
       Check(!std::getline(saved, line), "no extra CSV rows");
     }
+    BClipboard pathsClipboard("Listi-column-order-test");
+    for (bool ascending : {true, false}) {
+      const auto expected = ascending ? std::vector<std::string>{f.second, f.first}
+                                      : std::vector<std::string>{f.first, f.second};
+      for (bool header : {true, false}) {
+        {
+          WindowLock lock(browser);
+          auto &list = List(*left, "files");
+          left->Sort({0, true});
+          if (header)
+            list.SetSortColumn(list.ColumnAt(1), false, ascending);
+          else
+            left->Sort({1, ascending});
+        }
+        Check(Await([&] {
+          WindowLock lock(browser);
+          std::vector<std::string> visible;
+          for (const auto *row : left->DisplayedRows())
+            if (row->path == f.first || row->path == f.second)
+              visible.push_back(row->path);
+          return visible == expected;
+        }), "native header and menu size sort order settles");
+        WindowLock lock(browser);
+        auto &list = List(*left, "files");
+        list.DeselectAll();
+        for (int32 i = 0; i < list.CountRows(); ++i) {
+          auto *row = list.RowAt(i);
+          if (Cell(*row, 0) == "first" || Cell(*row, 0) == "second")
+            list.AddToSelection(row);
+        }
+        list.SelectionChanged();
+        const auto selected = left->Selected();
+        Listi::BulkRenameOptions options;
+        options.number = true;
+        auto job = Listi::FreezeBulkRename(f.root, selected, left->SelectedLocalIdentities());
+        const auto preview = Listi::PreviewBulkRename(job, options);
+        Check(preview.rows.size() == 2 && preview.rows[0].after == Listi::Leaf(expected[0]) + " 1" &&
+              preview.rows[1].after == Listi::Leaf(expected[1]) + " 2",
+              "Bulk Rename numbering matches the visible size order");
+        Listi::PutPathsAsText(selected, &pathsClipboard);
+        Check(Listi::ReadClipboardText(&pathsClipboard) == expected[0] + "\n" + expected[1],
+              "Copy Paths matches the visible size order");
+      }
+    }
     for (bool ascending : {true, false}) {
       {
         WindowLock lock(browser);
@@ -486,21 +627,39 @@ int main() {
       Check(editor && editor->IsEditable() &&
                 BString(editor->Text()) == "edited",
             "editable Properties draft remains intact");
+      failNextRead = true;
       Check(Click(*properties, "Save attribute"),
             "draft saves through Properties");
+    }
+    Check(Await([&] {
+      WindowLock lock(properties);
+      return ContainsStatus(*properties, "Metadata saved, but refresh failed");
+    }), "existing attribute saved even when its refreshed snapshot is unavailable");
+    {
+      WindowLock lock(properties);
+      Check(Listi::AttributeCell(node, kLabel) == "edited" && fixtureWrites == setupWrites + 2 &&
+                properties->QuitRequested() && !Click(*properties, "Save attribute"),
+            "a saved edit is not a pending draft or eligible for another Save");
+      BMessage discard('prdc');
+      properties->MessageReceived(&discard);
+      Check(ContainsStatus(*properties, "Saved changes remain on disk") &&
+                Click(*properties, "Refresh"), "Discard never claims to undo the saved value; Refresh retries");
     }
     Check(Await([&] {
             WindowLock lock(properties);
             return ContainsStatus(*properties, "Properties loaded.") &&
                    Listi::AttributeCell(node, kLabel) == "edited" &&
-                   Listi::AttributeCell(node, kNumber) == "-14";
+                   Listi::AttributeCell(node, kNumber) == "-14" &&
+                   fixtureWrites == setupWrites + 2;
           }),
-          "saved draft edits only its original attribute");
+          "read-only retry reloads the saved edit without a second attribute write");
     {
       WindowLock lock(properties);
       auto *list = dynamic_cast<BColumnListView *>(
           properties->FindView("property attributes"));
       SelectAttribute(*list, kLabel);
+      Check(Cell(*list->CurrentSelection(), 2) == "edited",
+            "Properties displays the newly committed value after retry");
       list->SetFocusRow(list->CurrentSelection(), true);
       Check(chmod(f.first.c_str(), 0064) == 0, "set a mode with no owner bits");
       BMessage refresh('prrf');

@@ -3,6 +3,7 @@
 #include "TerminalSession.h"
 #include "vterm.h"
 
+#include <Alert.h>
 #include <Button.h>
 #include <Clipboard.h>
 #include <Font.h>
@@ -25,7 +26,8 @@ namespace Listi {
 namespace {
 
 constexpr uint32 kPollTerminal = 'tlpt';
-constexpr size_t kMaxPending = 1024 * 1024;
+// Room for libvterm to emit both bracketed-paste delimiters.
+constexpr size_t kPasteFramingReserve = 32;
 constexpr size_t kMaxHistory = 1000;
 constexpr float kPadding = 5;
 constexpr rgb_color kBackground{20, 22, 25, 255};
@@ -116,8 +118,9 @@ VTermKey SpecialKey(char byte, int32 physicalKey) {
 
 class TerminalView : public BView {
 public:
-  TerminalView()
-      : BView("terminal screen", B_WILL_DRAW | B_NAVIGABLE | B_FRAME_EVENTS) {
+  explicit TerminalView(size_t inputLimit)
+      : BView("terminal screen", B_WILL_DRAW | B_NAVIGABLE | B_FRAME_EVENTS),
+        inputLimit(inputLimit) {
     SetViewColor(B_TRANSPARENT_COLOR);
     SetFont(be_fixed_font);
     font_height metrics{};
@@ -190,7 +193,7 @@ public:
   void DetachedFromWindow() override {
     runner.reset();
     ++pollGeneration;
-    selecting = false;
+    selection.tracking = false;
     BView::DetachedFromWindow();
   }
 
@@ -302,19 +305,27 @@ public:
   void MouseDown(BPoint point) override {
     MakeFocus();
     selection.start = selection.end = CellIndex(point);
-    selecting = true;
+    selection.origin = point;
+    selection.active = false;
+    selection.tracking = true;
     SetMouseEventMask(B_POINTER_EVENTS, B_LOCK_WINDOW_FOCUS);
     Invalidate();
   }
 
   void MouseMoved(BPoint point, uint32, const BMessage *) override {
-    if (selecting) {
+    if (selection.tracking) {
       selection.end = CellIndex(point);
+      selection.active = point != selection.origin;
       Invalidate();
     }
   }
 
-  void MouseUp(BPoint) override { selecting = false; }
+  void MouseUp(BPoint point) override {
+    MouseMoved(point, B_INSIDE_VIEW, nullptr);
+    selection.tracking = false;
+    if (selection.active)
+      selection.text = SelectedText();
+  }
 
   void Draw(BRect update) override {
     SetHighColor(kBackground);
@@ -336,7 +347,7 @@ public:
         vterm_screen_convert_color_to_rgb(screen, &cell.fg);
         vterm_screen_convert_color_to_rgb(screen, &cell.bg);
         const bool selected =
-            selection.start != selection.end &&
+            selection.active &&
             row * columns + col >= std::min(selection.start, selection.end) &&
             row * columns + col <= std::max(selection.start, selection.end);
         if (cell.attrs.reverse != selected)
@@ -385,6 +396,10 @@ private:
   struct Selection {
     int start = 0;
     int end = 0;
+    BPoint origin;
+    std::string text;
+    bool tracking = false;
+    bool active = false;
   } selection;
 
   static const VTermScreenCallbacks &Callbacks() {
@@ -424,7 +439,7 @@ private:
 
   static void Output(const char *bytes, size_t size, void *data) {
     auto &view = *static_cast<TerminalView *>(data);
-    if (size <= kMaxPending - view.pending.size())
+    if (size <= view.inputLimit - view.pending.size())
       view.pending.append(bytes, size);
   }
 
@@ -468,6 +483,8 @@ private:
     FlushInput();
     if (changed) {
       vterm_screen_flush_damage(screen);
+      if (selection.tracking || (selection.active && SelectedText() != selection.text))
+        selection = {};
       Invalidate();
     }
   }
@@ -496,6 +513,10 @@ private:
         std::clamp(int((point.y - kPadding) / rowHeight), 0, rows - 1);
     const int col =
         std::clamp(int((point.x - kPadding) / columnWidth), 0, columns - 1);
+    // A wide glyph is drawn and stored at its leading cell.
+    VTermScreenCell cell{};
+    if (screen && col > 0 && Cell(row, col, cell) && cell.chars[0] == UINT32_MAX)
+      return row * columns + col - 1;
     return row * columns + col;
   }
 
@@ -506,9 +527,7 @@ private:
     return vterm_state_get_lineinfo(vterm_obtain_state(state), row)->continuation;
   }
 
-  void Copy() {
-    if (!screen || selection.start == selection.end)
-      return;
+  std::string SelectedText() const {
     std::string text;
     const int first = std::min(selection.start, selection.end);
     const int last = std::max(selection.start, selection.end);
@@ -542,8 +561,13 @@ private:
         text += '\n';
       }
     }
-    if (!be_clipboard->Lock())
+    return text;
+  }
+
+  void Copy() {
+    if (!screen || !selection.active || !be_clipboard->Lock())
       return;
+    const std::string text = selection.tracking ? SelectedText() : selection.text;
     be_clipboard->Clear();
     if (auto *message = be_clipboard->Data()) {
       message->AddData("text/plain", B_MIME_TYPE, text.data(), text.size());
@@ -558,27 +582,37 @@ private:
     const void *data;
     ssize_t size;
     auto *message = be_clipboard->Data();
-    if (message &&
-        message->FindData("text/plain", B_MIME_TYPE, &data, &size) == B_OK &&
-        size >= 0 && size_t(size) + 32 <= kMaxPending - pending.size()) {
-      // Clipboard text may contain raw terminal control bytes, including an
-      // escape sequence that would end bracketed paste prematurely.
-      const auto *bytes = static_cast<const char *>(data);
-      std::string text;
-      text.reserve(size);
-      for (ssize_t index = 0; index < size; ++index) {
-        const auto byte = static_cast<uint8_t>(bytes[index]);
-        if (byte == '\r' || byte == '\n') {
-          if (byte != '\r' || index + 1 == size || bytes[index + 1] != '\n')
-            text += '\r';
-        } else if (byte == '\t' || (byte >= ' ' && byte != 127)) {
-          text += bytes[index];
-        }
-      }
-      vterm_keyboard_start_paste(state);
-      SendUtf8(state, text.data(), text.size(), VTERM_MOD_NONE);
-      vterm_keyboard_end_paste(state);
+    if (!message ||
+        message->FindData("text/plain", B_MIME_TYPE, &data, &size) != B_OK ||
+        size <= 0) {
+      be_clipboard->Unlock();
+      return;
     }
+    if (size_t(size) + kPasteFramingReserve > inputLimit - pending.size()) {
+      be_clipboard->Unlock();
+      (new BAlert("Terminal paste", "Not enough room in the terminal input queue. "
+                  "Nothing was pasted. Try again or paste less text.", "OK"))
+          ->Go(nullptr);
+      return;
+    }
+
+    // Clipboard text may contain raw terminal control bytes, including an
+    // escape sequence that would end bracketed paste prematurely.
+    const auto *bytes = static_cast<const char *>(data);
+    std::string text;
+    text.reserve(size);
+    for (ssize_t index = 0; index < size; ++index) {
+      const auto byte = static_cast<uint8_t>(bytes[index]);
+      if (byte == '\r' || byte == '\n') {
+        if (byte != '\r' || index + 1 == size || bytes[index + 1] != '\n')
+          text += '\r';
+      } else if (byte == '\t' || (byte >= ' ' && byte != 127)) {
+        text += bytes[index];
+      }
+    }
+    vterm_keyboard_start_paste(state);
+    SendUtf8(state, text.data(), text.size(), VTERM_MOD_NONE);
+    vterm_keyboard_end_paste(state);
     be_clipboard->Unlock();
     historyOffset = 0;
     selection = {};
@@ -591,6 +625,7 @@ private:
   VTermScreen *screen = nullptr;
   std::unique_ptr<BMessageRunner> runner;
   int64 pollGeneration = 0;
+  const size_t inputLimit;
   std::string pending;
   struct HistoryLine {
     std::vector<VTermScreenCell> cells;
@@ -605,14 +640,13 @@ private:
   float columnWidth = 0;
   bool cursorVisible = true;
   bool alternate = false;
-  bool selecting = false;
 };
 
-TerminalPanel::TerminalPanel(BMessenger owner, int lister)
+TerminalPanel::TerminalPanel(BMessenger owner, int lister, size_t inputLimit)
     : BGroupView(B_VERTICAL, 0),
       header(new BGroupLayout(B_HORIZONTAL, B_USE_HALF_ITEM_SPACING)),
       location(new BStringView("terminal location", TerminalName(lister))),
-      terminal(new TerminalView()),
+      terminal(new TerminalView(inputLimit)),
       position(new BButton("terminal position", "Move right", nullptr)),
       move(new BButton("Detach CLI", nullptr)),
       close(new BButton("Close CLI", nullptr)) {

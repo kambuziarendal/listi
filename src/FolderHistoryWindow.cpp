@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FolderHistory.h"
+#include "LeafName.h"
 #include "HistorySettings.h"
 #include "AutomaticHistory.h"
 #include "FolderHistoryListing.h"
@@ -30,6 +31,7 @@
 #include <sys/stat.h>
 #include <thread>
 #include <vector>
+#include <unistd.h>
 
 namespace Listi {
 namespace {
@@ -50,12 +52,19 @@ std::string PointDate(const std::string &id) {
 }
 
 // A suggestion is not a reservation. Restore still creates the result exclusively.
-std::string SuggestCopy(const fs::path &parent, const std::string &name) {
-  const fs::path base(name);
+std::string SuggestCopy(const fs::path &parent, const fs::path &base, bool folder) {
+  const long reported = pathconf(parent.c_str(), _PC_NAME_MAX);
+  const size_t limit = reported > 0 ? std::min<long>(reported, B_FILE_NAME_LENGTH - 1)
+                                    : B_FILE_NAME_LENGTH - 1;
+  const auto extension = folder ? std::string() : base.extension().string();
   for (unsigned i = 1; i <= 1000; ++i) {
-    auto proposal = i == 1 ? base : fs::path(base.stem().string() + " (" +
-        std::to_string(i) + ")" + base.extension().string());
-    auto path = parent / proposal;
+    std::string suffix = folder ? " restored" : "";
+    if (i > 1)
+      suffix += " (" + std::to_string(i) + ")";
+    const auto name = !extension.empty() && suffix.size() + extension.size() < limit
+        ? SuffixedLeafName(base.stem().string(), suffix + extension, limit)
+        : SuffixedLeafName(base.string(), suffix, limit);
+    auto path = parent / name;
     if (!fs::exists(fs::symlink_status(path))) return path.string();
   }
   throw std::runtime_error("Choose another containing folder: no unused copy name was found.");
@@ -200,10 +209,8 @@ public:
       // fall through
     case kLoad:
       EndConfirmation();
-      if (Wanted() != loaded) {
-        Clear();
-        if (!task) Start(kLoad);
-      }
+      if (!task && Wanted() != loaded)
+        Start(kLoad);
       Update();
       break;
     case kSelect: Update(); break;
@@ -267,6 +274,10 @@ private:
     const bool browse = !task || kind == kLoad;
     const auto i = timeline->Value();
     const auto id = Wanted();
+    // The slider value may already have changed when another control notifies
+    // us, before the queued kLoad. Never relabel another version's rows.
+    if (!loaded.empty() && loaded != id)
+      Clear();
     std::string label = id.empty() ? "Saved versions" : PointDate(id) + "  (" +
         std::to_string(i + 1) + "/" + std::to_string(points.size()) + ")";
     timeline->SetLabel(label.c_str());
@@ -353,9 +364,8 @@ private:
             } else if (action == kLoad) {
               work->rows = DescribeVersion(*history, id, previous, work->notice, work->cancel);
             } else if (action == kSuggest) {
-              auto name = file.empty() ? fs::path(history->SourcePath()).filename().string() + " restored" :
-                  fs::path(file).filename().string();
-              work->suggestion = SuggestCopy(path, name);
+              const fs::path original(file.empty() ? history->SourcePath() : file);
+              work->suggestion = SuggestCopy(path, original.filename(), file.empty());
               work->file = file;
               work->notice = "Review the new copy. Existing files will not be replaced.";
             } else {
@@ -396,7 +406,12 @@ private:
       Clear();
       points = std::move(work->points);
       timeline->SetLimits(0, std::max<int32>(1, int32(points.size()) - 1));
-      timeline->SetValue(points.empty() ? 0 : int32(points.size()) - 1);
+      // Refresh retries the selected point if it still exists. Opening a store
+      // or saving a new version selects the newest point.
+      const auto selected = kind == kRefresh ? std::find(points.begin(), points.end(), loading)
+                                             : points.end();
+      timeline->SetValue(selected != points.end() ? int32(selected - points.begin())
+                              : points.empty() ? 0 : int32(points.size()) - 1);
       if (points.empty()) Status("No versions saved yet.");
       else Start(kLoad);
     } else if (kind == kSuggest && !work->failed && loading == Wanted()) {
@@ -407,7 +422,10 @@ private:
       SetViewVisible(confirmRow, true);
     } else if (kind == kLoad) {
       if (Wanted() != loading) Start(kLoad);
-      else if (!work->failed) {
+      else if (work->failed) {
+        Clear();
+        Status("Could not load the selected version: " + work->notice);
+      } else {
         Clear();
         for (auto &[path, entry] : work->rows) {
           std::string label = path + (S_ISDIR(entry.mode) ? "/" : "");

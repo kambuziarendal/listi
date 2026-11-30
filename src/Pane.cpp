@@ -537,11 +537,13 @@ void Pane::Navigate(const char *p) {
   std::string request = p;
   if (IsSearchList() && request == LocationLabel())
     request = path.String();
-  if (request.empty())
+  if (request.empty()) {
+    RejectAddress("Enter a folder path.");
     return;
+  }
   try {
     if (!queries.count(request) && IsSearchList() && request[0] != '/' && request != "@disks" && !Listi::IsVirtual(request)) {
-      SetStatus("Enter an absolute folder path.");
+      RejectAddress("Enter an absolute folder path.");
       return;
     }
     if (!queries.count(request) && request[0] != '/' && request != "@disks" && !Listi::IsVirtual(request))
@@ -551,7 +553,7 @@ void Pane::Navigate(const char *p) {
     if (Listi::IsVirtual(request))
       request = Listi::ParseLocation(request).URL();
   } catch (const std::exception &error) {
-    SetNavigationError(error.what());
+    RejectAddress(error.what());
     return;
   }
   StartNavigation(request);
@@ -587,6 +589,11 @@ void Pane::SetStatus(const char *text) {
   if (!navigationFailed)
     status->SetMessage(text);
 }
+void Pane::RejectAddress(const char *text) {
+  // No scan was started: the existing rows and destination are still current.
+  edit->SetText(LocationLabel().c_str());
+  SetStatus(text);
+}
 void Pane::SetNavigationError(const char *text) {
   navigationFailed = true;
   status->SetMessage(text);
@@ -610,14 +617,14 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
       Listi::RequireConnection(request);
   } catch (const std::exception &error) {
     restoring.reset();
-    SetNavigationError(error.what());
+    RejectAddress(error.what());
     return;
   }
   if (!restore && locationValid && !scanning)
     history.SavePosition(CaptureVisit());
   pendingVisit = restore ? restoring->pendingVisit
                          : target >= 0 ? history.PositionAt(target) : std::nullopt;
-  if (refresh && locationValid)
+  if (refresh && (locationValid || hasQuerySnapshot))
     pendingVisit = CaptureVisit(entries.Visible().size());
   if (!restore) {
     restoring.reset();
@@ -625,6 +632,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
       workingSetView = -1;
   }
   const bool wasQuery = IsSearchList();
+  queryRevision = 0;
   Listi::RetireReadWorker(queryWorker);
   queryRows.clear();
   const bool sameDirectory = !trash && path == request.c_str();
@@ -671,7 +679,12 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   UpdateNavigation();
   generation->store(serial);
   directoryWatch->Begin(serial, sameDirectory, BMessenger(this));
-  ClearRows();
+  if (sameDirectory && refresh && hasQuerySnapshot)
+    entries.searchRowsStale = true;
+  else {
+    ClearRows();
+    hasQuerySnapshot = false;
+  }
   if (IsSearchList() != wasQuery || restore)
     list->SetAttributes(IsSearchList() ? std::vector<std::string>{"Original folder"} : attributeColumns);
   SetDisplayMode(LocationMode());
@@ -709,7 +722,8 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   if (!started) {
     if (connectionAttempt)
       Listi::FinishConnectionAttempt(request, connectionAttempt, false);
-    BMessage failed(kScanDone);
+    BMessage failed(IsSearchList() ? Listi::kSearchDone : kScanDone);
+    failed.AddInt64("revision", queryRevision);
     failed.AddInt64("serial", serial);
     failed.AddString("error",
                      "Cannot start directory reader. Reload to try again.");
@@ -768,7 +782,8 @@ void Pane::Reload() {
   if (mode == MillerMode) columns->ReloadArchiveColumns();
 }
 std::vector<std::string> Pane::Selected() const {
-  return entries.SelectedFiles();
+  // Native Details headers can sort independently of the model, including by attribute.
+  return mode == 0 ? entries.SelectedFiles(list->DisplayedRows()) : entries.SelectedFiles();
 }
 
 const PaneEntry *Pane::SelectedDisk() const {
@@ -1260,8 +1275,12 @@ void Pane::MessageReceived(BMessage *m) {
       Listi::VisitPosition up;
       auto entry = child;
       const auto location = Listi::ParseLocation(child);
-      if (location.Archive() && location.path == "/")
-        entry = location.archive;
+      if (location.Archive()) {
+        if (location.path == "/")
+          entry = location.archive;
+        else
+          up.archiveVersion = entries.archiveVersion;
+      }
       if (locationValid && (Listi::IsVirtual(entry) || folderIdentity.second >= 0)) {
         up.focusId = folderIdentity;
         up.focus = up.anchor = entry;
@@ -1301,6 +1320,7 @@ void Pane::MessageReceived(BMessage *m) {
       SendSelection();
     break;
   case kInvoke: {
+    if (entries.searchRowsStale) break;
     auto r = entries.Focused();
     if (r && (Listi::InterruptedVolumes().ContainsDevice(r->device) ||
               Listi::InterruptedVolumes().Contains(r->path))) {
@@ -1353,6 +1373,7 @@ void Pane::MessageReceived(BMessage *m) {
         queryFailure->load() == serial) {
       queryFailure->store(-1);
       BMessage failure(Listi::kSearchDone);
+      failure.AddInt64("revision", queryRevision);
       failure.AddString("error", "Search update was not delivered. Reload to try again.");
       failure.AddInt64("serial", serial);
       HandleQueryReply(failure);

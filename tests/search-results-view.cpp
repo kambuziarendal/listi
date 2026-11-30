@@ -80,6 +80,49 @@ int main() {
   BMessage stop(Listi::kSearchStop);
   search->MessageReceived(&stop);
   assert(std::string(status->Text()).find("Stopped: 1 result kept.") == 0);
+  // A complete A+B followed by a delivered prefix containing only A.
+  // The selected B remains until absence is established by a complete update.
+  search->MessageReceived(&start);
+  auto *table = dynamic_cast<Listi::SearchResultsView *>(search->FindView("search results"));
+  assert(table);
+  auto revisionResult = [&](int64 revision, bool includeSecond, const char *failure) {
+    BMessage scanning(Listi::kSearchBegin), batch(Listi::kSearchRows), done(Listi::kSearchDone);
+    for (auto *message : {&scanning, &batch, &done}) {
+      message->AddInt64("serial", 3);
+      message->AddInt64("revision", revision);
+    }
+    scanning.AddBool("initial", revision == 1);
+    search->MessageReceived(&scanning);
+    batch.AddMessage("hit", &item);
+    if (includeSecond) {
+      BMessage next(item);
+      next.SetString("path", second.path.c_str());
+      next.SetInt64("node", second.node);
+      batch.AddMessage("hit", &next);
+    }
+    search->MessageReceived(&batch);
+    done.AddInt64("rowTotal", includeSecond || std::string(failure) == "lost" ? 2 : 1);
+    done.AddBool("live", true);
+    if (std::string(failure) == "error") done.AddString("error", "Volume scan limit: matches may be missing.");
+    if (std::string(failure) == "skipped") done.AddInt64("skipped", 1);
+    if (std::string(failure) == "limited") done.AddBool("limited", true);
+    if (std::string(failure) == "cancelled") done.AddBool("cancelled", true);
+    search->MessageReceived(&done);
+  };
+  revisionResult(1, true, "");
+  assert(table->CountRows() == 2);
+  table->AddToSelection(table->RowAt(1));
+  int64 epoch = 1;
+  for (const char *failure : {"limited", "skipped", "error", "cancelled", "lost"}) {
+    revisionResult(++epoch, false, failure);
+    assert(table->CountRows() == 2 && table->SelectedHit() && table->SelectedHit()->path == second.path);
+    assert(std::string(status->Text()).find("Stale") == 0);
+    if (std::string(failure) == "error")
+      assert(std::string(status->Text()).find("Volume scan limit") != std::string::npos);
+  }
+  revisionResult(++epoch, false, "");
+  assert(table->CountRows() == 1 && !table->SelectedHit() && std::string(status->Text()).find("Live") == 0);
+  search->MessageReceived(&stop);
   auto *save = dynamic_cast<BButton *>(search->FindView("save search"));
   auto *forget = dynamic_cast<BButton *>(search->FindView("forget search"));
   auto *name = dynamic_cast<BTextControl *>(search->FindView("search name"));

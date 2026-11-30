@@ -152,7 +152,7 @@ void FileOperationFlow::ShowArchive(uint32 action, const Pane &source,
 
 void FileOperationFlow::ConfirmArchiveAddition(const Job &job) {
   auto prompt = ArchiveActions::ConfirmAddition(job, {});
-  AskInline(prompt.text.String(), prompt.button, prompt.accepted);
+  AskInline(prompt.text.String(), prompt.button, prompt.accepted, prompt.outputLeaf.c_str());
 }
 
 void FileOperationFlow::AskNamedEntry(Action action, const Pane &source,
@@ -220,7 +220,7 @@ void FileOperationFlow::FinishInspection(const Pane &source) {
     archiveActions.OpenAddPicker(target, owner);
   else if (command.action == Action::Delete) {
     auto prompt = ArchiveActions::ConfirmRemoval(target, command.sources.size());
-    AskInline(prompt.text.String(), prompt.button, prompt.accepted);
+    AskInline(prompt.text.String(), prompt.button, prompt.accepted, prompt.outputLeaf.c_str());
   } else
     AskEntryName(command, &target);
 }
@@ -266,6 +266,11 @@ void FileOperationFlow::BeginOperation(Action action, const Pane &source,
         !ParseLocation(job.sources.front()).Archive())
       job.expectedRemoteSources = source.ExportModel().SelectedRemoteEntries();
   }
+  if (action != Action::Copy) {
+    ParseLocation(source.Path()).RequireNetworkWrite();
+    for (const auto &path : job.sources)
+      ParseLocation(path).RequireNetworkWrite();
+  }
   if (isTransfer)
     target.BindTransferDestination(job);
   if ((action == Action::Trash || action == Action::Delete) &&
@@ -289,8 +294,7 @@ void FileOperationFlow::BeginOperation(Action action, const Pane &source,
       PostMainWindowNotice("Open a folder first.");
       return;
     }
-    if ((create && !IsVirtual(job.destination)) ||
-        (IsVirtual(job.destination) && !ParseLocation(job.destination).Archive()))
+    if (!ParseLocation(job.destination).Archive())
       source.BindTransferDestination(job);
     FreezeLocalJob(job, job.destination);
     if (ParseLocation(job.destination).Archive()) {
@@ -355,6 +359,7 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
                                     {Action::EditArchive, Action::MoveArchive});
       if (!job || message.GetInt32("which", 0) != 1)
         break;
+      job->archiveOutputLeaf = message.GetString("name", "");
       const std::string lease = message.GetString("clipboardLease", "");
       if (lease.empty())
         queue.Enqueue(*job);
@@ -456,7 +461,8 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
       if (ParseLocation(job->destination).Archive()) {
         BMessage target;
         RequireJobField(message.FindMessage("inspectedArchive", &target));
-        *job = PrepareArchiveMemberChange(*job, DecodeJob(target));
+        ConfirmArchiveAddition(PrepareArchiveMemberChange(*job, DecodeJob(target)));
+        break;
       }
       queue.Enqueue(*job);
       break;

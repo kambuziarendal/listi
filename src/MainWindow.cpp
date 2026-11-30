@@ -652,7 +652,7 @@ class MainWindow : public Listi::WorkingWindow {
         Save();
       break;
     case kToggleFullBank:
-      if (!prefs.SinglePane() && !prefs.actionButtons.empty()) {
+      if (prefs.CanToggleFullActionButtons()) {
         prefs.fullActionButtons = !prefs.fullActionButtons;
         toolbar.Resize(Bounds().Width(), actionArea->Pending());
         Save();
@@ -663,13 +663,14 @@ class MainWindow : public Listi::WorkingWindow {
         OpenWorkspaceEditor(BMessenger(this), prefs, m->GetBool("modules", false));
       break;
     case kApplyWorkspaceEditor: {
-      if (PromptBlocksCommand())
+      if (PromptBlocksCommand() || !split->ApplyWorkspaceEdit(*m)) {
+        m->SendReply(kWorkspaceEditRejected);
         break;
-      if (!split->ApplyWorkspaceEdit(*m))
-        break;
+      }
       ApplyWorkspace();
       split->Focus();
       Save();
+      m->SendReply(kWorkspaceEditApplied);
       break;
     }
     case kPreferences:
@@ -940,9 +941,14 @@ public:
     }
     if (m->what == Listi::kReadHistoryConfig) {
       readingConfig = false;
+      if (refreshConfig) {
+        // This result may predate the refresh requested while it was in flight.
+        refreshConfig = false;
+        ReadHistoryConfig();
+        return;
+      }
       historyPairs = Listi::HistoryPairs(*m);
       automaticEnabled = m->GetBool("enabled", false);
-      if (refreshConfig) { refreshConfig = false; ReadHistoryConfig(); }
       return;
     }
     if (m->what == kMoveTabToWindow) {
@@ -1179,6 +1185,8 @@ public:
       return;
     }
     auto &panel = split->Panel(source);
+    if (m->what == kRefresh)
+      ReadHistoryConfig();
     if (panel.Current() == PanelPage::Flat) {
       auto *flat = panel.Page(PanelPage::Flat);
       switch (m->what) {
@@ -1254,7 +1262,10 @@ public:
         // Keep dispatch synchronous so a queued activation cannot redirect it.
         if (result.command.what == Listi::kAddToShelf)
           shelf.Add(*panes[owner], result.shelfSources);
-        else if (result.command.what)
+        else if (result.command.what == kRefresh) {
+          panes[owner]->Reload();
+          ReadHistoryConfig();
+        } else if (result.command.what)
           MessageReceived(&result.command);
       } catch (const std::exception &e) {
         PostMainWindowNotice(e.what());
@@ -1265,7 +1276,10 @@ public:
       Listi::ForgetArchivePasswords();
       break;
     case kExportFileList:
-      Listi::ShowFileListExport(pane);
+      if (pane.IsSearchList() && !pane.LocationValid())
+        queue.ErrorInfo("Wait for a complete search result before exporting.");
+      else
+        Listi::ShowFileListExport(pane);
       break;
     case kResumeArchiveEdits:
       ResumeArchiveEditors(prefs.editor.String());
@@ -1334,7 +1348,7 @@ public:
         Listi::OpenRecoveryReview(Frame());
       break;
     case kCompareFolders:
-      OpenFolderCompare(pane.Path(), panes[1 - source]->Path());
+      OpenFolderCompare(panes[0]->Path(), panes[1]->Path());
       break;
     case kOpenPaths:
       m->AddMessenger("origin", BMessenger(this));

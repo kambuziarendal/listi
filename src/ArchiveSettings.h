@@ -4,5 +4,7 @@
 #include <string>
 namespace Listi {
 BMessage LoadArchiveSettings(const std::string &path);
-void SaveArchiveSettings(const std::string &path, const BMessage &settings);
+bool ArchiveFormatFavorite(const BMessage &settings, const std::string &format);
+void SaveArchiveSettings(const std::string &path, const BMessage &baseline,
+                         const BMessage &draft);
 }

@@ -10,9 +10,9 @@
 #include "ArchiveVolumes.h"
 #include "ArchiveWriting.h"
 #include "JobSnapshot.h"
-#include "LocalMoveTree.h"
 #include "RecoveryInventory.h"
 #include "HeldEntry.h"
+#include "NamedEntry.h"
 #include "PrivateScratch.h"
 #include "StagingSpace.h"
 #include <utility>
@@ -32,9 +32,6 @@
 #include <cstring>
 #include <cctype>
 #include <memory>
-#include <mutex>
-#include <thread>
-#include <chrono>
 #include <set>
 
 namespace Listi {
@@ -56,7 +53,7 @@ struct Stage {
   std::optional<PinnedDirectory> namespaceParent;
   bool published = false;
   bool retainRecovery = false;
-  Stage(const Job &job, Result &result, const Hooks &hooks)
+  Stage(const Job &job, Result &result, const Hooks &hooks, const std::string &outputPath = {})
       : parent(job.destinationFolder.c_str()), result(result) {
     Require(parent.InitCheck() == B_OK, "Cannot open destination folder.");
     const auto parentPath = PathOf(parent);
@@ -65,7 +62,8 @@ struct Stage {
             "Cannot identify the publication directory.");
     namespaceParent.emplace(parentPath, parentIdentity.device, parentIdentity.node);
     recovery.emplace("archive", parentPath, ".Listi-archive-stage-",
-                     job.sources.empty() ? job.destination : job.sources.front(), job.destination);
+                     job.sources.empty() ? job.destination : job.sources.front(),
+                     outputPath.empty() ? job.destination : outputPath);
     path = recovery->Stage();
     Require(mkdir(path.c_str(), 0700) == 0, "Cannot create archive staging folder.");
     leaf = Leaf(path);
@@ -297,103 +295,6 @@ void ChangeMemberMetadataPaths(TarMemberMap &metadata, const std::string &from,
   while (it != metadata.end() && it->first.compare(0, prefix.size(), prefix) == 0)
     change(it++);
 }
-bool StoresMemberOwnership(const std::string &format) {
-  return format == "cpio" || IsTarFormat(format);
-}
-// An archive move crosses a private filesystem snapshot, whose ownership is not
-// the source metadata. Map each selected header into the final member namespace.
-TarMemberMap MovedMemberMetadata(const Job &remove, const std::string &targetFolder, const Hooks &hooks) {
-  TarMemberMap moved;
-  if (!StoresMemberOwnership(remove.archiveFormat))
-    return moved;
-  TarMemberMap source;
-  Require(DetectArchiveEditFormat(remove.destination, hooks, &source) == remove.archiveFormat,
-          "The source archive format changed. Source entries were retained.");
-  ArchiveMetadataBudget budget;
-  for (const auto &from : remove.archiveRemove) {
-    const auto leaf = Leaf(from);
-    const auto to = targetFolder.empty() ? leaf : Join(targetFolder, leaf);
-    auto transfer = [&](TarMemberMap::iterator it) {
-      auto entry = source.extract(it);
-      budget.Charge(sizeof(TarMemberMap::value_type) + ArchiveMetadataBudget::NodeOverhead +
-                    to.size() + entry.key().size() - from.size() +
-                    entry.mapped().user.size() + entry.mapped().group.size());
-      entry.key().replace(0, from.size(), to);
-      Require(moved.insert(std::move(entry)).inserted, "Conflicting archive move destinations.");
-    };
-    auto exact = source.find(from);
-    const auto prefix = from + "/";
-    auto child = source.lower_bound(prefix);
-    Require(exact != source.end() ||
-                (child != source.end() && child->first.compare(0, prefix.size(), prefix) == 0),
-            "No archive ownership information for " + from + ". Source entries were retained.");
-    if (exact != source.end())
-      transfer(exact);
-    while (child != source.end() && child->first.compare(0, prefix.size(), prefix) == 0)
-      transfer(child++);
-  }
-  return moved;
-}
-
-// A local extraction deliberately does not apply privileged permissions. Writers
-// other than TAR and CPIO have no verified ownership contract. Reject unrepresentable selections
-// before publishing anything, and check the actual destination before cleanup.
-void RequirePortableMemberMove(const TarMemberMap &members, bool toLocal) {
-  for (const auto &[name, member] : members) {
-    Require(!member.accessed && !member.changed && !member.created,
-            "Cannot preserve additional TAR timestamps for " + name + ". Use Copy; source retained.");
-    Require(!(member.mode & 07000) && member.user.empty() && member.group.empty() &&
-                (toLocal || (member.uid == 0 && member.gid == 0)),
-            "Cannot preserve selected permissions or ownership for " + name + ". Use Copy; source retained.");
-  }
-}
-// Only local sources use the documented non-TAR timestamp precision.
-void VerifyPortableMove(const TarMemberMap &members, const std::string &target,
-                        const TransferControl &control, const std::string &localToFormat = {},
-                        Result *receipt = nullptr) {
-  auto location = ParseLocation(target);
-  const bool dosTime = localToFormat == "arj" || localToFormat == "cab";
-  bool reducedTime = false;
-  for (const auto &[name, member] : members) {
-    control.Check();
-    bool matches = false;
-    if (location.Local()) {
-      struct stat st;
-      matches = !lstat(Join(target, name).c_str(), &st) &&
-                st.st_uid == member.uid && st.st_gid == member.gid &&
-                (st.st_mode & 07777) == member.mode &&
-                st.st_mtim.tv_sec == member.modified && st.st_mtim.tv_nsec == member.nanoseconds;
-    } else {
-      location.path = "/" + name;
-      FileEntry entry;
-      const bool exists = StatFile(location.URL(), entry, control);
-      Require(exists && !entry.link && entry.directory == member.directory,
-              "Destination member type differs for " + name + ". Source entries were retained.");
-      Require(entry.permissions == member.mode,
-              "Destination permissions differ for " + name + ". Source entries were retained.");
-      matches = entry.modifiedKnown && entry.modified == member.modified &&
-                entry.ModifiedNanoseconds() == member.nanoseconds;
-      if (!matches && !localToFormat.empty()) {
-        const auto expectedSeconds = dosTime ? member.modified - (member.modified % 2) : member.modified;
-        // No timestamp field for CAB's implicit directories. DOS writers store
-        // even seconds; other archive writers must at least reproduce the second.
-        matches = (entry.modifiedKnown && entry.modified == expectedSeconds) ||
-                  (localToFormat == "cab" && member.directory && !entry.modifiedKnown);
-        reducedTime |= matches;
-      }
-    }
-    Require(matches, "Destination timestamp or ownership differs for " + name +
-                         ". Source entries were retained.");
-  }
-  if (reducedTime && receipt) {
-    receipt->copyLimitations = true;
-    receipt->outcomes.push_back({{}, target, "archive timestamp precision",
-                                localToFormat == "cab" ? "CAB keeps file times to two seconds and stores no folder times." :
-                                dosTime ? "ARJ keeps modification times to two seconds." :
-                                "Non-TAR modification times verified to the second; finer precision was not retained."});
-  }
-}
-
 void VerifyMemberMetadata(const std::string &path, const std::string &format,
                      const TarMemberMap &expected, const Hooks &hooks) {
   if (expected.empty())
@@ -409,13 +310,7 @@ void VerifyMemberMetadata(const std::string &path, const std::string &format,
 }
 void VerifyMovedEntry(const std::string &, const std::string &,
                       const TransferControl &, bool exactTree = false, unsigned depth = 0);
-// After capture the old archive no longer has its public name. Finish this
-// commit before honoring ordinary cancellation. Still check independent move
-// destinations: a changed destination must never authorize source disposal.
-Result RunArchiveEdit(const Job &job, const Hooks &hooks,
-                      const std::function<void()> &publicationGuard = {},
-                      const std::function<void()> &beforePublish = {},
-                      const TarMemberMap &incomingMetadata = {}) {
+Result RunArchiveEdit(const Job &job, const Hooks &hooks) {
   Result result;
   try {
     Require(!job.destination.empty() && !job.destinationFolder.empty(),
@@ -423,25 +318,26 @@ Result RunArchiveEdit(const Job &job, const Hooks &hooks,
     Require(!job.sources.empty() || !job.archiveRemove.empty() ||
                 !job.archiveFolders.empty() || !job.archiveRenames.empty(),
             "Choose an archive change first.");
+    if (hooks.proceed && !hooks.proceed())
+      throw Cancelled();
+    Require(!job.archiveOutputLeaf.empty(), "Haiku cannot safely replace an existing archive. "
+            "Choose a new name for the edited copy.");
+    Require(ParentLocation(job.destination) == job.destinationFolder,
+            "The edited copy must be in the original archive folder.");
+    ValidateNewEntryName(job.destinationFolder, job.archiveOutputLeaf);
+    ValidateStandaloneArchiveName(job.destinationFolder, job.archiveOutputLeaf);
+    const auto savedPath = Join(job.destinationFolder, job.archiveOutputLeaf);
     Guards(job);
     VerifyArchiveSets(job);
     TarMemberMap metadata;
     const auto format = DetectArchiveEditFormat(job.destination, hooks, &metadata);
     Require(format == job.archiveFormat,
             "Archive format changed after selection.");
-    for (const auto &[name, member] : incomingMetadata) {
-      const auto existing = metadata.find(name);
-      Require(existing == metadata.end() || !member.directory || !existing->second.directory ||
-                  existing->second == member,
-              "Cannot merge directories with conflicting TAR metadata: " + name +
-                  ". Both original entries were retained.");
-      metadata.insert_or_assign(name, member);
-    }
     const auto passwordGeneration = ArchivePasswordGeneration();
     const auto originalSet = FindArchiveVolumes(job.destination);
     ArchiveEditProtection protection(originalSet.files.front().identity,
                                      originalSet.Fingerprint());
-    Stage stage(job, result, hooks);
+    Stage stage(job, result, hooks, savedPath);
     const auto work = Join(PathOf(stage.dir), "contents");
     Require(!mkdir(work.c_str(), 0700),
             "Cannot create archive edit staging folder.");
@@ -556,6 +452,28 @@ Result RunArchiveEdit(const Job &job, const Hooks &hooks,
         }
       }
       auto adding = internal;
+      // Only unpacked members inside this job's scratch tree are expendable.
+      // Walk from the stage descriptor: never follow a substituted ancestor.
+      adding.discardStagedMember = [&](const std::string &path, const struct stat &expected) {
+        Require(path.compare(0, work.size() + 1, work + "/") == 0 && S_ISREG(expected.st_mode),
+                "Cannot replace an entry outside the archive work tree.");
+        const auto relative = MemberPath(path.substr(work.size() + 1));
+        Require(work + "/" + relative == path, "Invalid archive work path.");
+        FD pinnedStage(stage.dir.Dup());
+        FD parent(openat(pinnedStage.n, "contents", O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
+        size_t start = 0;
+        for (auto end = relative.find('/'); end != std::string::npos; end = relative.find('/', start)) {
+          const auto child = relative.substr(start, end - start);
+          FD next(openat(parent.n, child.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
+          Require(next.n >= 0, "Archive work directory changed.");
+          std::swap(parent.n, next.n);
+          start = end + 1;
+        }
+        Require(parent.n >= 0, "Archive work directory changed.");
+        HeldEntry old(parent.n, ParentLocation(path), Leaf(path));
+        old.Take(expected);
+        old.Discard();
+      };
       adding.conflict = [&](const std::string &destination) {
         if (!hooks.conflict)
           return Decision::Abort;
@@ -571,7 +489,7 @@ Result RunArchiveEdit(const Job &job, const Hooks &hooks,
         adding.fileDone = [&](const std::string &, const std::string &destination) {
           const auto name = destination.substr(work.size() + 1);
           auto replaced = metadata.find(name);
-          if (replaced == metadata.end() || replaced->second.directory || incomingMetadata.count(name))
+          if (replaced == metadata.end() || replaced->second.directory)
             return;
           // A replacement is not the old member. In particular, never attach
           // its set-id bits to different bytes.
@@ -647,8 +565,6 @@ Result RunArchiveEdit(const Job &job, const Hooks &hooks,
     }
     stage.recovery->Advance(RecoveryPhase::Ready);
     stage.recovery->Advance(RecoveryPhase::Publishing);
-    if (beforePublish)
-      beforePublish();
     // Journal writes and callbacks can take time. Never adopt a fresh baseline
     // here: the output was built from the revision captured before extraction.
     check();
@@ -656,45 +572,30 @@ Result RunArchiveEdit(const Job &job, const Hooks &hooks,
     FD parent(stage.parent.Dup()), stageDir(stage.dir.Dup());
     Require(parent.n >= 0 && stageDir.n >= 0,
             "Cannot open the archive directory before publishing. Original archive was retained.");
-    const auto targetLeaf = Leaf(job.destination);
-    FD originalFd(openat(parent.n, targetLeaf.c_str(),
-                         O_RDWR | O_NOFOLLOW | O_NONBLOCK));
-    Require(originalFd.n >= 0, "Archive is no longer writable. Original archive retained.");
     struct stat original, named;
-    Require(!fstat(originalFd.n, &original) &&
-                S_ISREG(original.st_mode) &&
+    Require(!lstat(job.destination.c_str(), &original) &&
                 ArchivePasswordIdentity(original) == originalSet.files.front().identity,
-            "The archive changed while it was being edited. Nothing was changed.");
-    Require(!fstatat(stageDir.n, "updated", &named, AT_SYMLINK_NOFOLLOW) &&
-                Unchanged(verifiedOutput, named),
-            "The verified output changed. Original archive was retained.");
-    Require((original.st_mode & 0222) && original.st_mode == named.st_mode &&
-                original.st_uid == named.st_uid && original.st_gid == named.st_gid,
-            "Archive ownership or permissions could not be preserved. Original archive retained.");
-    Require(StagingSpaceAvailable(parent.n, verifiedOutput.st_size),
-            "Not enough space for safe archive replacement. Original retained.");
+            "The source archive changed while it was being edited.");
     FD input(openat(stageDir.n, "updated", O_RDONLY | O_NOFOLLOW));
-    Require(input.n >= 0 && !fstat(input.n, &named) && Unchanged(verifiedOutput, named),
-            "The verified archive output is no longer available.");
-    HeldEntry previous(parent.n, job.destinationFolder, targetLeaf, stage.path + ".previous");
-    // The old name is now free. Another publisher may acquire it first.
-    // Never rename over that publisher. The verified stage and previous
-    // archive stay recoverable until the exclusive output is durable.
+    Require(input.n >= 0 && !fstat(input.n, &named) && Unchanged(verifiedOutput, named) &&
+                original.st_mode == named.st_mode && original.st_uid == named.st_uid &&
+                original.st_gid == named.st_gid,
+            "The verified archive output or its metadata changed.");
+    Require(StagingSpaceAvailable(parent.n, verifiedOutput.st_size),
+            "Not enough space to publish the edited archive copy.");
+    auto checkpoint = [&] {
+      check();
+      stage.namespaceParent->Verify();
+      return true;
+    };
+    checkpoint();
+    ValidateStandaloneArchiveName(job.destinationFolder, job.archiveOutputLeaf);
+    FD final(openat(parent.n, job.archiveOutputLeaf.c_str(),
+                    O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+    Require(final.n >= 0, savedPath + ": cannot claim new archive name. No file was replaced.");
+    stage.retainRecovery = true;
     struct stat published;
     try {
-      check();
-      previous.Take(original);
-      stage.retainRecovery = true;
-      const auto checkpoint = [&] {
-        if (publicationGuard)
-          publicationGuard();
-        stage.namespaceParent->Verify();
-        return true;
-      };
-      previous.Flush(checkpoint);
-      FD final(openat(parent.n, targetLeaf.c_str(),
-                      O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
-      Require(final.n >= 0, "Could not exclusively claim the archive name.");
       FD writer(dup(final.n));
       Require(writer.n >= 0, "Cannot pin archive output.");
       WriteRemovableStagingFile(std::exchange(input.n, -1), std::exchange(writer.n, -1),
@@ -708,30 +609,31 @@ Result RunArchiveEdit(const Job &job, const Hooks &hooks,
                   published.st_gid == original.st_gid && published.st_size == verifiedOutput.st_size &&
                   published.st_mtim.tv_sec == verifiedOutput.st_mtim.tv_sec &&
                   published.st_mtim.tv_nsec == verifiedOutput.st_mtim.tv_nsec,
-              "Could not confirm the published archive contents.");
-      VerifyMovedEntry(outputPath, job.destination, TransferControl{checkpoint});
+              "Could not confirm the published archive copy.");
+      VerifyMovedEntry(outputPath, savedPath, TransferControl{checkpoint});
       Require(!fstat(output.n, &named) && Unchanged(verifiedOutput, named),
               "Verified archive stage changed during publication.");
-      checkpoint();
       stage.namespaceParent->Flush(checkpoint);
-      Require(!fstatat(parent.n, targetLeaf.c_str(), &named, AT_SYMLINK_NOFOLLOW) &&
+      ValidateStandaloneArchiveName(job.destinationFolder, job.archiveOutputLeaf);
+      Require(!fstatat(parent.n, job.archiveOutputLeaf.c_str(), &named, AT_SYMLINK_NOFOLLOW) &&
                   Unchanged(published, named),
-              "Published archive moved or changed; previous archive retained.");
-      previous.Discard();
+              "Published archive copy moved or changed.");
     } catch (...) {
-      if (previous.HasEntry()) {
-        stage.retainRecovery = true;
-        result.errors.push_back("Archive replacement incomplete. Inspect the previous archive at " +
-                                previous.Location() + " and verified output at " + outputPath);
-      }
+      result.errors.push_back("Edited copy not confirmed. Inspect " + savedPath +
+                              " and verified output at " + outputPath + ". Original archive retained.");
       throw;
     }
     const auto identity = ArchivePasswordIdentity(published);
     ArchiveVolumes receipt;
-    receipt.files.push_back({job.destination, identity, published.st_size,
+    receipt.files.push_back({savedPath, identity, published.st_size,
                              published.st_dev, published.st_ino});
     result.publishedArchiveVersion = receipt.Fingerprint();
-    stage.recovery->Advance(RecoveryPhase::Published);
+    try {
+      stage.recovery->Advance(RecoveryPhase::Published);
+    } catch (const std::exception &error) {
+      throw std::runtime_error(savedPath + ": edited copy was published, but recovery bookkeeping failed: " +
+                               error.what());
+    }
     stage.retainRecovery = false;
     if (secret)
       try {
@@ -742,9 +644,9 @@ Result RunArchiveEdit(const Job &job, const Hooks &hooks,
           ...) { /* Password caching is optional after the archive is durable. */
       }
     result.completed = 1;
-    result.completedRoots.push_back({job.destination, job.destination});
+    result.completedRoots.push_back({job.destination, savedPath});
     if (hooks.fileDone)
-      hooks.fileDone(job.destination, job.destination);
+      hooks.fileDone(job.destination, savedPath);
   } catch (const RemovableCopyInterrupted &error) {
     result.interruptedCopyFolder = error.folder.empty() ? job.destinationFolder : error.folder;
     result.errors.push_back(error.what());
@@ -812,348 +714,18 @@ void VerifyMovedEntry(const std::string &local, const std::string &destination,
       total == st.st_size,
       "Destination verification was incomplete. Source entries were retained.");
 }
-Result RunArchiveLocalMove(const Job &job, const Hooks &hooks) {
-  Result result;
-  bool copied = false, cleanup = false;
-  try {
-    const auto source = ParseLocation(job.sources.front());
-    const auto target = ParseLocation(job.destination);
-    auto internal = InnerCopyHooks(hooks, true);
-    internal.proceed = [&] {
-      if (hooks.proceed && !hooks.proceed())
-        throw Cancelled();
-      Guards(job);
-      VerifyArchiveSets(job);
-      return true;
-    };
-    TarMemberMap sourceMetadata;
-    if (target.Local()) {
-      const auto removal = PrepareArchiveEditJob(source.archive, {}, job.sources);
-      sourceMetadata = MovedMemberMetadata(removal, "", internal);
-      RequirePortableMemberMove(sourceMetadata, true);
-    }
-    std::unique_ptr<LocalMoveTree> localSource;
-    if (source.Local())
-      localSource = std::make_unique<LocalMoveTree>(
-          job.sources, internal, true, job.expectedDestination.device);
-    Stage stage(job, result, hooks);
-    const auto snapshot = PathOf(stage.dir);
-    Job extract{Action::Copy, job.sources, snapshot};
-    FreezeLocalJob(extract, snapshot);
-    auto extracted = Run(extract, internal);
-    stage.CheckInterrupted(extracted);
-    if (extracted.cancelled)
-      throw Cancelled();
-    Require(extracted.errors.empty() && !extracted.skipped &&
-                extracted.completed == int(job.sources.size()),
-            extracted.errors.empty()
-                ? "Could not snapshot the complete selection. Sources retained."
-                : extracted.errors.front());
-    if (localSource)
-      localSource->Verify();
-    std::vector<std::string> additions, destinations;
-    for (const auto &path : job.sources) {
-      additions.push_back(Join(snapshot, LocationLeaf(path)));
-      destinations.push_back(
-          ChildLocation(job.destination, LocationLeaf(path)));
-    }
-    Job published;
-    TarMemberMap movedMetadata;
-    std::unique_ptr<LocalMoveTree> localDestination;
-    if (target.Archive()) {
-      auto add =
-          PrepareArchiveEditJob(target.archive, additions, {}, target.path);
-      movedMetadata = localSource->TarMetadata(add.archivePath);
-      const bool storesOwnership = StoresMemberOwnership(add.archiveFormat);
-      bool reducedTime = false;
-      if (add.archiveFormat == "cpio") {
-        // newc stores whole seconds. As for other local-to-archive moves,
-        // report precision loss, but require exact owner, group and mode.
-        for (auto &entry : movedMetadata) {
-          reducedTime |= entry.second.nanoseconds != 0;
-          entry.second.nanoseconds = 0;
-        }
-      }
-      if (!storesOwnership)
-        RequirePortableMemberMove(movedMetadata, false);
-      auto written = storesOwnership ? RunArchiveEdit(add, internal, {}, {}, movedMetadata)
-                                     : RunArchiveEdit(add, internal);
-      stage.CheckInterrupted(written);
-      if (written.cancelled)
-        throw Cancelled();
-      Require(written.errors.empty() && written.completed == 1,
-              written.errors.empty() ? "Destination archive update failed."
-                                     : written.errors.front());
-      copied = true;
-      if (reducedTime) {
-        result.copyLimitations = true;
-        result.outcomes.push_back({{}, job.destination, "archive timestamp precision",
-                                   "CPIO keeps modification times to whole seconds."});
-      }
-      published = PublishedArchiveGuard(add, written.publishedArchiveVersion);
-    } else {
-      // Local directory merges may publish several files. A skipped or failed
-      // file retains every source member; never treat a partial copy as a move.
-      Job copy{Action::Copy, additions, job.destination};
-      copy.copyForArchiveMove = true;
-      FreezeLocalJob(copy, job.destination);
-      copied = true;
-      auto written = Run(copy, InnerCopyHooks(internal, false));
-      stage.CheckInterrupted(written);
-      if (written.cancelled)
-        throw Cancelled();
-      Require(written.errors.empty() && !written.skipped &&
-                  written.completed == int(additions.size()),
-              written.errors.empty()
-                  ? "Incomplete destination copy. Source archive retained."
-                  : written.errors.front());
-      localDestination = std::make_unique<LocalMoveTree>(
-          destinations, internal, false, job.expectedDestination.device);
-      // The local copy already flushed files and finalized the directory
-      // tree in post-order before reporting success. This snapshot guards
-      // the verified bytes through source cleanup.
-    }
-    auto verifyDestination = [&] {
-      if (localDestination)
-        localDestination->Verify();
-      else {
-        Guards(published);
-        VerifyArchiveSets(published);
-      }
-    };
-    auto destinationGuard = [&] {
-      if (hooks.proceed && !hooks.proceed())
-        throw Cancelled();
-      verifyDestination();
-      return true;
-    };
-    internal.proceed = destinationGuard;
-    TransferControl verify;
-    // The frozen local tree is checked before and after byte verification and
-    // again immediately before removing the source archive. Rechecking the
-    // whole tree for every read/header makes a move superlinear without making
-    // publication atomic. Archive destinations have cheap fingerprint guards.
-    verify.proceed = localDestination ? hooks.proceed : destinationGuard;
-    destinationGuard();
-    if (!target.Archive())
-      VerifyPortableMove(sourceMetadata, job.destination, verify);
-    else if (StoresMemberOwnership(published.archiveFormat))
-      VerifyMemberMetadata(target.archive, published.archiveFormat, movedMetadata, internal);
-    else
-      VerifyPortableMove(movedMetadata, job.destination, verify, published.archiveFormat, &result);
-    for (size_t i = 0; i < additions.size(); ++i)
-      VerifyMovedEntry(additions[i], destinations[i], verify);
-    destinationGuard();
-    if (localSource) {
-      localSource->Verify();
-      destinationGuard();
-      cleanup = true;
-      for (const auto &path : job.sources) {
-        localSource->Remove(path, internal);
-        ++result.completed;
-        const auto destination =
-            ChildLocation(job.destination, LocationLeaf(path));
-        result.completedRoots.emplace_back(path, destination);
-        if (hooks.fileDone)
-          hooks.fileDone(path, destination);
-      }
-    } else {
-      Guards(job);
-      VerifyArchiveSets(job);
-      auto remove = PrepareArchiveEditJob(source.archive, {}, job.sources);
-      // Bind source and verified destination guards through the final rewrite.
-      internal.proceed = [&] {
-        if (hooks.proceed && !hooks.proceed())
-          throw Cancelled();
-        Guards(job);
-        VerifyArchiveSets(job);
-        return true;
-      };
-      cleanup = true;
-      const auto removed = RunArchiveEdit(remove, internal, verifyDestination, [&] {
-        destinationGuard();
-        Guards(job);
-        VerifyArchiveSets(job);
-      });
-      stage.CheckInterrupted(removed);
-      if (removed.cancelled)
-        throw Cancelled();
-      Require(removed.errors.empty() && removed.completed == 1,
-              removed.errors.empty() ? "Source cleanup did not complete."
-                                     : removed.errors.front());
-      for (const auto &path : job.sources) {
-        ++result.completed;
-        const auto destination =
-            ChildLocation(job.destination, LocationLeaf(path));
-        result.completedRoots.emplace_back(path, destination);
-        if (hooks.fileDone)
-          hooks.fileDone(path, destination);
-      }
-    }
-  } catch (const RemovableCopyInterrupted &error) {
-    result.interruptedCopyFolder = error.folder.empty() ? job.destinationFolder : error.folder;
-    result.errors.push_back(error.what());
-  } catch (const Cancelled &) {
-    result.cancelled = true;
-  } catch (const std::exception &e) {
-    result.errors.push_back(e.what());
-  }
-  if (copied && (result.cancelled || !result.errors.empty()))
-    result.errors.push_back(
-        cleanup
-            ? "Destination copies were verified, but source cleanup was interrupted. Check both locations; remaining sources were retained."
-            : "Destination copies may remain. Source entries were retained. Check both locations before retrying.");
-  return result;
-}
-Result RunArchiveMove(const Job &job, const Hooks &hooks) {
-  ArchiveListingScope listingScope;
-  Result result;
-  bool copied = false;
-  try {
-    Guards(job);
-    VerifyArchiveSets(job);
-    Require(job.action == Action::MoveArchive, "Invalid archive move job.");
-    // Revalidate the complete structure even for decoded/queued jobs.
-    PrepareArchiveMove(job);
-    const auto source = ParseLocation(job.sources.front());
-    const auto target = ParseLocation(job.destination);
-    if (source.Local() || target.Local())
-      return RunArchiveLocalMove(job, hooks);
-    auto internal = InnerCopyHooks(hooks, true);
-    auto sourceGuard = PrepareArchiveEditJob(source.archive, {}, job.sources);
-    auto checkSource = [&] {
-      if (hooks.proceed && !hooks.proceed())
-        throw Cancelled();
-      Guards(sourceGuard);
-      VerifyArchiveSets(sourceGuard);
-    };
-    internal.proceed = [&] {
-      checkSource();
-      Guards(job);
-      VerifyArchiveSets(job);
-      return true;
-    };
-    if (source.archive == target.archive) {
-      auto rename = PrepareArchiveMutation(
-          Job{Action::Move, job.sources, job.destination});
-      result = RunArchiveEdit(rename, internal);
-    } else {
-      Stage stage(job, result, hooks);
-      const auto snapshot = PathOf(stage.dir);
-      Job extract{Action::Copy, job.sources, snapshot};
-      FreezeLocalJob(extract, snapshot);
-      auto extracted = Run(extract, internal);
-      stage.CheckInterrupted(extracted);
-      if (extracted.cancelled)
-        throw Cancelled();
-      Require(
-          extracted.errors.empty() && !extracted.skipped &&
-              extracted.completed == int(job.sources.size()),
-          extracted.errors.empty()
-              ? "Could not snapshot the complete selection. Archives are unchanged."
-              : extracted.errors.front());
-      std::vector<std::string> additions;
-      for (const auto &path : job.sources)
-        additions.push_back(Join(snapshot, LocationLeaf(path)));
-      auto add =
-          PrepareArchiveEditJob(target.archive, additions, {}, target.path);
-      const auto movedMetadata = MovedMemberMetadata(sourceGuard, add.archivePath, internal);
-      const bool storesOwnership = StoresMemberOwnership(add.archiveFormat);
-      if (!storesOwnership)
-        RequirePortableMemberMove(movedMetadata, false);
-      auto written = storesOwnership ? RunArchiveEdit(add, internal, {}, {}, movedMetadata)
-                                     : RunArchiveEdit(add, internal);
-      stage.CheckInterrupted(written);
-      if (written.cancelled)
-        throw Cancelled();
-      Require(written.errors.empty() && written.completed == 1,
-              written.errors.empty() ? "Destination archive update failed."
-                                     : written.errors.front());
-      copied = true;
-      // Destination is now committed and fsynced. Never roll it back to stale
-      // bytes if source cleanup fails; retain both copies and report the failure.
-      auto published = PublishedArchiveGuard(add, written.publishedArchiveVersion);
-      sourceGuard.expectedSources.insert(published.expectedSources.begin(),
-                                         published.expectedSources.end());
-      sourceGuard.expectedArchiveSets.insert(
-          published.expectedArchiveSets.begin(),
-          published.expectedArchiveSets.end());
-      internal.proceed = [&] {
-        checkSource();
-        Guards(published);
-        return true;
-      };
-      TransferControl verify;
-      verify.proceed = internal.proceed;
-      if (storesOwnership)
-        VerifyMemberMetadata(target.archive, add.archiveFormat, movedMetadata, internal);
-      else
-        VerifyPortableMove(movedMetadata, job.destination, verify);
-      for (const auto &path : job.sources)
-        VerifyMovedEntry(Join(snapshot, LocationLeaf(path)),
-                         ChildLocation(job.destination, LocationLeaf(path)),
-                         verify);
-      checkSource();
-      // Rebuild the source only while the verified destination identity and
-      // contents remain frozen, including the final pre-rename guard.
-      result = RunArchiveEdit(sourceGuard, internal, [&] {
-        Guards(published);
-        VerifyArchiveSets(published);
-      });
-      if (!result.interruptedCopyFolder.empty())
-        stage.retainRecovery = true;
-    }
-    if (!result.cancelled && result.errors.empty() && result.completed == 1) {
-      result.completedRoots.clear();
-      result.completed = job.sources.size();
-      for (const auto &path : job.sources) {
-        const auto destination =
-            ChildLocation(job.destination, LocationLeaf(path));
-        result.completedRoots.emplace_back(path, destination);
-        if (hooks.fileDone)
-          hooks.fileDone(path, destination);
-      }
-    } else {
-      result.completed = 0;
-      result.completedRoots.clear();
-      if (copied)
-        result.errors.push_back(
-            "Destination copy was saved, but source cleanup did not complete. Check both archives before retrying.");
-    }
-  } catch (const RemovableCopyInterrupted &error) {
-    result.interruptedCopyFolder = error.folder.empty() ? job.destinationFolder : error.folder;
-    result.errors.push_back(error.what());
-  } catch (const Cancelled &) {
-    result.cancelled = true;
-    if (copied)
-      result.errors.push_back(
-          "Move cancelled after copying. Source entries were retained; destination copies may remain.");
-  } catch (const std::exception &e) {
-    result.errors.push_back(e.what());
-    if (copied)
-      result.errors.push_back(
-          "Destination copy was saved. Source cleanup did not complete; check both archives before retrying.");
-  }
-  return result;
-}
+
 }
 Result RunArchiveJob(const Job &job, const Hooks &hooks) {
-  // Editor workers and the operation queue must not publish competing edits.
-  // Waiting remains cancellable; external processes are covered by fingerprints.
-  static std::recursive_mutex edits;
-  std::unique_lock<std::recursive_mutex> ownership(edits, std::defer_lock);
-  if (job.action == Action::EditArchive || job.action == Action::MoveArchive) {
-    while (!ownership.try_lock()) {
-      if (hooks.proceed && !hooks.proceed()) {
-        Result result;
-        result.cancelled = true;
-        return result;
-      }
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
+  if (job.action == Action::MoveArchive) {
+    Result refused;
+    if (hooks.proceed && !hooks.proceed())
+      refused.cancelled = true;
+    else
+      refused.errors.emplace_back("Haiku cannot safely replace an existing archive during Move. "
+                                  "Use Copy; no source entries were removed.");
+    return refused;
   }
-  if (job.action == Action::MoveArchive)
-    return RunArchiveMove(job, hooks);
   if (job.action == Action::EditArchive)
     return RunArchiveEdit(job, hooks);
   Result result;

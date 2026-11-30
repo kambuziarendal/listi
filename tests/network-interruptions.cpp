@@ -18,24 +18,8 @@ int main(int argc,char **argv) {
  char temp[]="/tmp/Listi-net-break-XXXXXX";if(!mkdtemp(temp))return 2;std::string root=temp;
  std::string payload(2097152,'n');std::ofstream(root+"/input",std::ios::binary)<<payload;
  std::ofstream(root+"/download")<<"original retained";
- Hooks h;h.conflict=[](const std::string&){return Decision::Replace;};int done=0;
+ Hooks h;h.conflict=[&](const std::string&){return mode == "skip" ? Decision::Skip : Decision::Replace;};int done=0;
  const bool ftp = protocol == "ftp" || protocol == "ftps";
- int prompts = 0, modeChoices = 0;
- if (ftp && mode != "blocked-upload") {
-   h.ftpUploadMode = [&](const std::string &, bool single) {
-     ++modeChoices;
-     return mode == "overwrite" && single ? FtpUploadMode::Overwrite : FtpUploadMode::Ask;
-   };
-   h.ftpConflict = [&](const std::string &, std::string &newLeaf) {
-     ++prompts;
-     if (mode == "skip") return Decision::Skip;
-     if (mode == "new-name") {
-       newLeaf = "alternative";
-       return Decision::KeepBoth;
-     }
-     return Decision::Replace;
-   };
- }
  h.fileDone=[&](const std::string&,const std::string&){++done;};
  bool cancelling=mode=="cancel-download";bigtime_t cancelledAt=0;uint64_t received=0;bool proceed=true;
  h.proceed=[&]{return proceed;};
@@ -45,17 +29,20 @@ int main(int argc,char **argv) {
  std::cout<<"RESULT protocol="<<protocol<<" mode="<<mode<<" completed="<<r.completed<<" notifications="<<done<<" cancelled="<<r.cancelled<<" elapsed_us="<<system_time()-start<<std::endl;
  for(auto&e:r.errors)std::cout<<"ERROR "<<e<<std::endl;
  int checks=0,failed=0;auto check=[&](bool ok,const char*label){++checks;failed+=!ok;std::cout<<(ok?"PASS ":"FAIL ")<<label<<std::endl;};
- const bool published = mode == "none" || mode == "overwrite" || mode == "new-name";
- if (published)
+ const bool refusedUpload = ftp && mode != "download" && !cancelling;
+ if (refusedUpload)
+   check(!r.completed && !done && !r.errors.empty() &&
+             r.errors.front().find("read-only") != std::string::npos,
+         "read-only protocol refuses upload without delivery");
+ else if (mode == "none")
    check(r.completed == 1 && done == 1 && r.errors.empty(), "completed file is acknowledged exactly once");
  else if (mode == "skip")
    check(!r.completed && !done && r.skipped == 1 && r.errors.empty(), "skip does not acknowledge a delivery");
  else
    check(!r.completed && !done && (!r.errors.empty() || r.cancelled), "failure never claims completion");
- if (ftp && mode != "blocked-upload" && mode != "download" && !cancelling) {
-   check(modeChoices == 1, "interactive mode explicitly chosen");
-   check(prompts == (mode == "overwrite" ? 0 : 1), "visible target receives the chosen conflict policy");
- }
+ if (mode == "overwrite")
+   check(!r.errors.empty() && r.errors.front().find("Cannot safely replace") != std::string::npos,
+         "occupied server name refused before publication");
  check(bytes(root+"/input")==payload,"local upload source retains exact bytes");
  if(mode=="download"||cancelling)check(bytes(root+"/download")=="original retained","broken download retains existing local destination");
  if(cancelling){auto latency=system_time()-cancelledAt;std::cout<<"CANCEL latency_us="<<latency<<std::endl;check(cancelledAt&&latency<5000000,"active download cancels within measured five-second test budget");}

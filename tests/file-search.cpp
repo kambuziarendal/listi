@@ -3,18 +3,39 @@
 #include "UnavailableVolume.h"
 #include "VirtualFile.h"
 #include <Application.h>
+#include <Entry.h>
 #include <FindDirectory.h>
 #include <fs_index.h>
 #include <Node.h>
 #include <Path.h>
+#include <Query.h>
 #include <Volume.h>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 using namespace Listi;
+namespace {
+// Real BFS setup and entries; only the order of the query cursor is supplied
+// by the fixture, since the OS does not promise an enumeration order.
+class OrderedQuery : public BQuery {
+public:
+  explicit OrderedQuery(std::vector<std::string> paths) : entries(std::move(paths)) {}
+  status_t GetNextEntry(BEntry *entry, bool traverse) override {
+    if (next == entries.size())
+      return B_ENTRY_NOT_FOUND;
+    return entry->SetTo(entries[next++].c_str(), traverse);
+  }
+private:
+  std::vector<std::string> entries;
+  size_t next = 0;
+};
+}
+
 int main() {
   BApplication app("application/x-vnd.Kambuzi-Listi-SearchTest");
   int checks = 0, failed = 0;
@@ -40,6 +61,22 @@ int main() {
   check(hits[0].path != hits[1].path && SameSearchEntry(hits[0]), "results retain full original path and node identity");
   bool outside = false; for (const auto &h : hits) outside |= h.path.find(sibling) == 0;
   check(!outside, "directory symlink never traversed");
+  const auto mountpoint = root + "/other-volume";
+  if (mkdir(mountpoint.c_str(), 0700) ||
+      system(("mount -t ramfs " + mountpoint).c_str()) != 0)
+    return 2;
+  file(mountpoint + "/same.txt");
+  struct stat scopeInfo{}, mountedFile{};
+  check(!stat(root.c_str(), &scopeInfo) && !stat((mountpoint + "/same.txt").c_str(), &mountedFile) &&
+            scopeInfo.st_dev != mountedFile.st_dev,
+        "out-of-scope fixture is a matching file on another mounted device");
+  result = run();
+  check(result.error.empty() && !result.skipped && !result.limited && !result.cancelled &&
+            result.matched == 2 && hits.size() == 2 &&
+            hits[0].path != mountpoint + "/same.txt" && hits[1].path != mountpoint + "/same.txt",
+        "mounted subvolume is out of scope and does not invalidate matching rows");
+  if (system(("unmount " + mountpoint).c_str()) != 0 || rmdir(mountpoint.c_str()))
+    return 2;
   request.expression = "SAME"; check(run().matched == 2, "case-insensitive literal name search");
   request.expression = "[1]"; check(run().matched == 1, "name search does not interpret wildcards");
   request.expression = "Å space"; check(run().matched == 1, "UTF-8 and spaces survive result identity");
@@ -81,6 +118,33 @@ int main() {
   bool privateHit = false;
   for (const auto &h : hits) privateHit |= h.path.find(stage) == 0;
   check(!privateHit, "BFS results exclude staged files matching the query");
+  const auto scopedBudget = request.visitLimit, volumeBudget = request.volumeVisitLimit;
+  request.visitLimit = 1;
+  request.volumeVisitLimit = 2;
+  auto ordered = [&](std::vector<std::string> paths) {
+    OrderedQuery query(std::move(paths));
+    hits.clear();
+    return SearchFiles(request, [] { return true; }, [&](const SearchHit &hit) {
+      hits.push_back(hit);
+      return true;
+    }, &query);
+  };
+  result = ordered({sibling + "/same.txt", root + "/same.txt"});
+  check(result.error.empty() && !result.limited && result.visited == 1 &&
+            result.volumeVisited == 2 && hits.size() == 1 && hits[0].path == root + "/same.txt",
+        "outside BFS candidate does not exhaust scoped budget; exact fit is complete");
+  request.volumeVisitLimit = 1;
+  result = ordered({sibling + "/same.txt", root + "/same.txt"});
+  check(result.limited && result.error.find("whole volume") != std::string::npos &&
+            result.visited == 0 && result.volumeVisited == 1 && hits.empty(),
+        "whole-volume cutoff reports potentially missing in-folder matches");
+  request.volumeVisitLimit = 3;
+  result = ordered({sibling + "/same.txt", root + "/same.txt", root + "/nested/same.txt"});
+  check(result.limited && result.error.find("limit for the selected folder") != std::string::npos &&
+            result.visited == 1 && result.volumeVisited == 3 && hits.size() == 1,
+        "in-folder candidates still obey the independent scoped limit");
+  request.visitLimit = scopedBudget;
+  request.volumeVisitLimit = volumeBudget;
   request.expression = "name==\".Listi-archive-stage-search-test\"";
   result = run();
   check(result.error.empty() && !result.matched,

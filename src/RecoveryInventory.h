@@ -20,7 +20,6 @@ public:
   ~RecoveryRecord();
   RecoveryRecord(const RecoveryRecord &) = delete;
   const std::string &Stage() const { return stage; }
-  const std::string &Backup() const { return backup; }
   void Advance(RecoveryPhase next, const struct stat *bound = nullptr);
   void PrepareCopyPublication();
   void NoteFailure(bool cancelled) noexcept;
@@ -30,7 +29,7 @@ private:
   void Reserve(const std::string &directory);
   void Save();
   std::unique_ptr<BMessage> message;
-  std::string path, stage, backup;
+  std::string path, stage;
   struct stat identity{}, inventoryIdentity{};
   RecoveryPhase phase = RecoveryPhase::Intent;
 };

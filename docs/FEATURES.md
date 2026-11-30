@@ -4,7 +4,7 @@ Pick a task below to see how it works on Haiku. If you're new to Listi, start wi
 
 [Download the public alpha](../README.md#install) · [Detailed workflow guide](GUIDE.md) · [Release history](../CHANGELOG.md)
 
-The examples describe the current source tree. The [screenshots](screenshots/CREDITS.md) show version 0.38.0-23; controls in newer builds can differ.
+The examples describe the current source tree. The original tour images show revision 23; the workflow guide also includes revision 49 captures. See the [screenshot notes](screenshots/CREDITS.md) for provenance and the [BFS candidate record](VERIFICATION.md#closed-bfs-test-candidate) for the exact tested package.
 
 [Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Restore versions](#go-back-to-an-earlier-version) · [Preview and edit](#look-inside-a-file) · [Organise](#organise-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
 
@@ -88,7 +88,7 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 **Collect without copying.** Add local files from different folders to the **Shelf**, or drop them on its sidebar. Save a named collection, relink a missing original, or copy, move or archive the whole Shelf. Removing a reference does not delete its file.
 
-**Name and create.** Right-click a writable folder's background for **New file** or **New folder**. Duplicate creates a copy; a symbolic link points to the original. For a batch rename, preview numbering, prefixes, suffixes or replacements and adjust individual names. The beta does not apply or undo a batch.
+**Name and create.** Right-click a writable folder's background for **New file** or **New folder**. Duplicate creates a copy; a symbolic link points to the original. For a batch rename, preview numbering, prefixes, suffixes or replacements and adjust individual names. Use **Rename** for one local file or folder. Occupied names are refused, subject to the [native Haiku race](GUIDE.md#rename-one-file-or-folder). Batch apply and undo remain unavailable.
 
 **Compare and share a list.** **Listi > Compare folders…** compares names and sizes or reads contents for SHA-256. It shows differences rather than synchronising or deleting, and doesn't compare permissions or BFS attributes. **Copy as** puts names or paths on the clipboard; **Export file list…** writes selected or visible entries to a new CSV. Pasting clipboard text or an image into a writable folder can instead create a new text file or PNG. [Comparison](GUIDE.md#folder-comparison) · [CSV export](GUIDE.md#export-a-file-list)
 
@@ -104,9 +104,9 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 *For an ordinary ZIP, confirm the destination and filename. Format options stay one click away.*
 
-Writable local formats support selected additions, renames and removals through a rebuild. Edit a regular member in an external editor and resume its save-back session later. Decrypted working copies can remain on disk. Reading a format does not imply it is writable: examples include selected multipart archives (read only) and single-volume RAR5 (Store writer). [ZIP, 7z, TAR, RAR, ISO and other formats](GUIDE.md#archives) · [Archive editing](GUIDE.md#editing-an-archive-member)
+Supported local formats can be rebuilt under a new name with selected additions, renames or removals. Edit a regular member in an external editor, then save a separate archive. Retained working copies can be resumed later. Decrypted working copies can remain on disk. Reading a format does not imply it is writable: examples include selected multipart archives (read only) and single-volume RAR5 (Store writer). [ZIP, 7z, TAR, RAR, ISO and other formats](GUIDE.md#archives) · [Archive editing](GUIDE.md#editing-an-archive-member)
 
-**Servers.** **Listi > Connect to server…** opens SMB, SFTP, FTP or FTPS in a pane. Browse, preview or transfer against a local folder using the usual queue. Supply passwords separately from the URL; Advanced includes the SMB domain and SSH keys/known hosts. A second login cannot silently change the account used by an existing route. Plain FTP is unencrypted. FTP and FTPS offer interactive staged uploads, not guaranteed no-overwrite publication. Network copies do not carry BFS attributes; available timestamps, operations and recovery depend on the server. [Connections and transfer limits](GUIDE.md#network-locations)
+**Servers.** **Listi > Connect to server…** opens SMB, SFTP, FTP or FTPS in a pane. Browse, preview or transfer against a local folder using the usual queue. Supply passwords separately from the URL; Advanced includes the SMB domain and SSH keys/known hosts. A second login cannot silently change the account used by an existing route. Plain FTP is unencrypted. FTP and FTPS are read-only: browse, compare and download. Use SFTP or SMB to upload or change files. Network copies do not carry BFS attributes; available timestamps, operations and recovery depend on the server. [Connections and transfer limits](GUIDE.md#network-locations)
 
 ## Use Haiku's tools without losing your place
 

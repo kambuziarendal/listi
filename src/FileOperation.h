@@ -31,7 +31,6 @@ enum class Action {
   UndoBulkRename,
   MakeFile
 };
-enum class FtpUploadMode { Ask, Overwrite, Cancel };
 enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth };
 struct CopyConflict {
   std::string source, destination, proposed;
@@ -75,6 +74,8 @@ struct Job {
   // to add, archivePath as the internal destination folder, and archiveRemove
   // as normalized member paths without a leading slash.
   std::string archivePath;
+  // Explicit unused sibling for a rebuilt archive; destination remains the original.
+  std::string archiveOutputLeaf;
   std::vector<std::string> archiveRemove;
   std::vector<std::string> archiveFolders;
   std::map<std::string, std::string> archiveRenames;
@@ -110,6 +111,8 @@ struct Hooks {
   // solely for a progress estimate.
   std::function<void(const std::string &, uint64_t)> fileSize;
   bool privateStaging = false;
+  // Only the archive rebuilder can consume a member in its pinned private tree.
+  std::function<void(const std::string &, const struct stat &)> discardStagedMember;
   // Optional disk-backed detail stream owned by the operation queue.
   std::shared_ptr<JobReportStore> report;
   // Only for regular-file collisions in a user-facing local copy.
@@ -118,11 +121,6 @@ struct Hooks {
   std::function<bool(const std::string &, const std::string &)> confirmFatCopy;
   // Outlives private staging, whose temporary file is NOT the only input.
   std::function<void(const std::string &, const struct stat &)> checkOverwrite;
-  // A staged download still depends on the remote original at replacement.
-  std::function<void()> checkReplacementSource;
-  // Supplied only by a caller that can present and wait for live user choices.
-  std::function<FtpUploadMode(const std::string &, bool singleFile)> ftpUploadMode;
-  std::function<Decision(const std::string &, std::string &newLeaf)> ftpConflict;
 };
 enum class Publication { NotAttempted, Unknown, Published };
 struct UploadVerification {

@@ -29,6 +29,29 @@ BMessage ReadSets() {
   return store;
 }
 
+void QueueRemainingWindows(const BMessage &set, const BrowserOpener &open, int32 &queued) {
+  const auto count = StoredCount(set, "window");
+  if (!count)
+    throw std::runtime_error("There are no windows in this saved set.");
+  for (; queued < count; ++queued) {
+    try {
+      BrowserRequest request;
+      auto &snapshot = request.workingSet.emplace();
+      if (set.FindMessage("window", queued, &snapshot) != B_OK)
+        throw std::runtime_error("Unreadable saved window.");
+      CheckStoredField(snapshot.AddString("workingSetName", set.GetString("name", "")));
+      CheckStoredField(snapshot.AddInt32("setIndex", queued + 1));
+      if (!open(std::move(request)))
+        throw std::runtime_error("Could not queue the window.");
+    } catch (const std::exception &error) {
+      const auto progress = queued == 0 ? std::string("No windows were queued.") :
+          "The first " + std::to_string(queued) + " of " + std::to_string(count) +
+          " windows were already queued.";
+      throw std::runtime_error(progress + " Window " + std::to_string(queued + 1) + ": " + error.what());
+    }
+  }
+}
+
 class SetDialog : public BWindow {
   bool saving;
   BrowserOpener open;
@@ -36,15 +59,22 @@ class SetDialog : public BWindow {
   BListView *list;
   BTextControl *name = nullptr;
   BMessage saved;
+  // The saved store is immutable for this dialog. Switching selection must
+  // neither reuse another set's progress nor forget accepted requests.
+  std::vector<int32> queuedBySet;
+  BButton *accept;
 
   BTextView *preview = nullptr;
   void Preview() {
     BMessage set, window;
     std::string folders;
     int32 count = 0;
-    if (list->CurrentSelection() >= 0 &&
-        saved.FindMessage("set", list->CurrentSelection(), &set) == B_OK) {
+    const auto selected = list->CurrentSelection();
+    const int32 queued = selected >= 0 ? queuedBySet.at(selected) : 0;
+    if (selected >= 0 && saved.FindMessage("set", selected, &set) == B_OK) {
       for (; set.FindMessage("window", count, &window) == B_OK; ++count) {
+        if (count < queued)
+          continue;
         folders += "\n" + std::to_string(count + 1) + ".";
         BMessage panel, tab;
         for (int side = 0; window.FindMessage("panel", side, &panel) == B_OK; ++side) {
@@ -56,9 +86,17 @@ class SetDialog : public BWindow {
         }
       }
     }
-    const auto summary = count == 0 ? std::string("Select a saved working set.") :
-        "Opens " + std::to_string(count) + (count == 1 ? " new window." : " new windows.") +
-        " Your current windows stay open." + folders;
+    std::string summary = "Select a saved working set.";
+    if (queued > 0) {
+      summary = std::to_string(queued) + " of " + std::to_string(count) +
+          " windows already queued. Remaining: " + std::to_string(count - queued) + "." + folders;
+    } else if (count > 0) {
+      summary = "Opens " + std::to_string(count) +
+          (count == 1 ? " new window." : " new windows.") +
+          " Your current windows stay open." + folders;
+    }
+    accept->SetLabel(queued > 0 ? "Open remaining windows" : "Open windows");
+    accept->SetEnabled(count > queued);
     preview->SetText(summary.c_str());
     preview->ScrollTo(0, 0);
   }
@@ -90,7 +128,7 @@ class SetDialog : public BWindow {
     if (list->CurrentSelection() < 0 ||
         saved.FindMessage("set", list->CurrentSelection(), &set) != B_OK)
       throw std::runtime_error("Select a saved working set.");
-    QueueWorkingSet(set, open);
+    QueueRemainingWindows(set, open, queuedBySet.at(list->CurrentSelection()));
   }
 
 public:
@@ -109,6 +147,7 @@ public:
       }
     } else {
       const auto count = StoredCount(saved, "set");
+      queuedBySet.resize(count);
       for (int32 i = 0; i < count; ++i)
         list->AddItem(new BStringItem(StoredItem(saved, "set", i).GetString("name", "")));
       if (list->CountItems())
@@ -123,7 +162,8 @@ public:
       name->TextView()->SetMaxBytes(120);
       group.Add(name);
     }
-    auto *accept = new BButton(save ? "Save selected windows" : "Open windows", new BMessage(kAccept));
+    accept = new BButton("working set accept", save ? "Save selected windows" : "Open windows",
+                         new BMessage(kAccept));
     accept->SetEnabled(list->CountItems() > 0);
     group.Add(scroll);
     if (!save) {
@@ -157,6 +197,8 @@ public:
         Open();
       PostMessage(B_QUIT_REQUESTED);
     } catch (const std::exception &error) {
+      if (!saving)
+        Preview();
       (new BAlert("Working set", error.what(), "Close"))->Go(nullptr);
     }
   }
@@ -180,26 +222,12 @@ BMessage CaptureWorkingSet(const std::string &label, const std::vector<BMessenge
 }
 
 void QueueWorkingSet(const BMessage &set, const BrowserOpener &open) {
-  const auto count = StoredCount(set, "window");
-  if (!count)
-    throw std::runtime_error("There are no windows in this saved set.");
-  for (int32 i = 0; i < count; ++i) {
-    try {
-      BrowserRequest request;
-      auto &snapshot = request.workingSet.emplace();
-      if (set.FindMessage("window", i, &snapshot) != B_OK)
-        throw std::runtime_error("Unreadable saved window.");
-      CheckStoredField(snapshot.AddString("workingSetName", set.GetString("name", "")));
-      CheckStoredField(snapshot.AddInt32("setIndex", i + 1));
-      if (!open(std::move(request)))
-        throw std::runtime_error("Could not queue the window.");
-    } catch (const std::exception &error) {
-      const auto queued = i == 0 ? std::string("No windows were queued.") :
-          "The first " + std::to_string(i) + " of " + std::to_string(count) +
-          " windows were already queued.";
-      throw std::runtime_error(queued + " Window " + std::to_string(i + 1) + ": " + error.what());
-    }
-  }
+  int32 queued = 0;
+  QueueRemainingWindows(set, open, queued);
+}
+
+BWindow *CreateWorkingSetDialog(WorkingWindow &owner, bool saving, BrowserOpener open, BMessage store) {
+  return new SetDialog(owner, saving, std::move(open), std::move(store));
 }
 
 void ShowWorkingSets(WorkingWindow &owner, bool saving, BrowserOpener open) {
@@ -207,7 +235,7 @@ void ShowWorkingSets(WorkingWindow &owner, bool saving, BrowserOpener open) {
     BMessage store = ReadSets();
     if (!saving && !store.HasMessage("set"))
       throw std::runtime_error("No working sets have been saved yet.");
-    (new SetDialog(owner, saving, std::move(open), std::move(store)))->Show();
+    CreateWorkingSetDialog(owner, saving, std::move(open), std::move(store))->Show();
   } catch (const std::exception &error) {
     (new BAlert("Working set", error.what(), "Close"))->Go(nullptr);
   }

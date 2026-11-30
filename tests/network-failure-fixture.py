@@ -32,10 +32,11 @@ def cut(sock):
 def reset(mode):
  for p in root.iterdir():
   if p.is_file():p.unlink()
- (root/'input').write_bytes(b'old contents')
+ if mode in ('overwrite', 'skip', 'new-name', 'blocked-upload'):
+  (root/'input').write_bytes(b'old contents')
  (root/'download').write_bytes(b'd'*2097152)
  (root/'hello').write_bytes(b'hello')
- with lock:state.update(mode=mode,triggered=False,ftp_stor=[])
+ with lock:state.update(mode=mode,triggered=False,ftp_mutations=[])
 reset('none')
 class Control(BaseHTTPRequestHandler):
  def do_GET(self):
@@ -87,23 +88,14 @@ def setinfo(old,cid,srv,packet):
  fid=req['FileID'].getData()
  if fid==b'\xff'*16:fid=conn.get('LastRequest',{}).get('SMB2_CREATE',{}).get('FileID',fid)
  source=str(conn.get('OpenedFiles',{}).get(fid,{}).get('FileName',''))
- kind=req['FileInfoClass'];destination=''
+ kind=req['FileInfoClass']
  if kind==smb2.SMB2_FILE_RENAME_INFO:
-  destination=smb2.FILE_RENAME_INFORMATION_TYPE_2(req['Buffer'])['FileName'].decode('utf-16le')
   if source.endswith('.part') and fire('publish-before'):disconnect_smb()
- if kind==smb2.SMB2_FILE_DISPOSITION_INFO and source.endswith('.previous') and fire('cleanup'):disconnect_smb()
  result=old(cid,srv,packet)
  if kind==smb2.SMB2_FILE_RENAME_INFO:
-  if destination.endswith('.previous') and fire('backup-reply'):disconnect_smb()
   if source.endswith('.part') and fire('publish-reply'):disconnect_smb()
  return result
 hook(smb2.SMB2_SET_INFO,setinfo)
-def create_hook(old,cid,srv,packet):
- req=smb2.SMB2Create(packet['Data'])
- name=req['Buffer'][:req['NameLength']].decode('utf-16le')
- if name.endswith('.previous') and req['CreateOptions'] & 0x1000 and fire('cleanup'):disconnect_smb()
- return old(cid,srv,packet)
-hook(smb2.SMB2_CREATE,create_hook)
 threading.Thread(target=smb.start,daemon=True).start()
 # FTP control reply loss and data-channel interruption.
 auth=DummyAuthorizer();auth.add_user(user,password,str(root),perm='elradfmwMT')
@@ -120,23 +112,21 @@ class DTP(DTPHandler):
   return result
 class FTP(FTPHandler):
  dtp_handler=DTP;use_sendfile=False
- def ftp_STOR(self, path, mode="w"):
-  with lock: state['ftp_stor'].append(pathlib.Path(path).name)
-  return super().ftp_STOR(path, mode)
+ def pre_process_command(self, line, cmd, arg):
+  if cmd in ('STOR', 'STOU', 'APPE', 'MKD', 'RMD', 'DELE', 'RNFR', 'RNTO', 'SITE'):
+   with lock: state['ftp_mutations'].append(cmd)
+  return super().pre_process_command(line, cmd, arg)
  def ftp_RETR(self,path):
   if path.endswith('.part'):corrupt_stage()
   return super().ftp_RETR(path)
  def ftp_RNTO(self,path):
   source=self._rnfr or ''
   if source.endswith('.part') and fire('publish-before'):self.close();return
-  if (path.endswith('.previous') and state['mode']=='backup-reply') or (source.endswith('.part') and state['mode']=='publish-reply'):
+  if source.endswith('.part') and state['mode']=='publish-reply':
    mode=state['mode']
    if fire(mode):
     self._rnfr=None;self.run_as_current_user(self.fs.rename,source,path);self.close();return
   return super().ftp_RNTO(path)
- def ftp_DELE(self,path):
-  if path.endswith('.previous') and fire('cleanup'):self.close();return
-  return super().ftp_DELE(path)
 FTP.authorizer=auth;FTP.passive_ports=range(31000,31020)
 ftp=FTPServer(('127.0.0.1',2121),FTP);threading.Thread(target=ftp.serve_forever,daemon=True).start()
 keypath=base/'sftp-key'
@@ -190,13 +180,12 @@ class SFTP(paramiko.SFTPServerInterface):
   except OSError as e:return paramiko.SFTPServer.convert_errno(e.errno)
  def mkdir(self,path,attr):return self.action(os.mkdir,path)
  def remove(self,path):
-  if path.endswith('.previous') and fire('cleanup'):self.transport.close();return paramiko.SFTP_FAILURE
   return self.action(os.unlink,path)
  def rmdir(self,path):return self.action(os.rmdir,path)
  def rename(self,a,b):
   if a.endswith('.part') and fire('publish-before'):self.transport.close();return paramiko.SFTP_FAILURE
   result=self.action(os.rename,a,b)
-  if result==paramiko.SFTP_OK and ((b.endswith('.previous') and fire('backup-reply')) or (a.endswith('.part') and fire('publish-reply'))):self.transport.close();return paramiko.SFTP_FAILURE
+  if result==paramiko.SFTP_OK and a.endswith('.part') and fire('publish-reply'):self.transport.close();return paramiko.SFTP_FAILURE
   return result
  def chattr(self,path,attr):return paramiko.SFTP_OK
 listener=socket.socket();listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);listener.bind(('127.0.0.1',2222));listener.listen(10)

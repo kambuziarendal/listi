@@ -48,7 +48,7 @@ namespace {
 constexpr uint32 kLoad = 'pimg', kReady = 'pird', kFrame = 'pifr',
                  kFileAction = 'pifa', kPrevious = 'pipv', kNext = 'pinx', kPlay = 'pipl';
 
-constexpr uint32 kPhotoMenu = 'pipm';
+constexpr uint32 kPhotoMenu = 'pipm', kReload = 'pirl';
 constexpr uint32 kDetachEditor = 'pidt', kDoneEditing = 'pide';
 
 // Native JPEG translation writes a bitmap header followed by rows. Decode
@@ -227,6 +227,7 @@ public:
     std::unique_ptr<BBitmap> image;
     Inspector::Kind kind = Inspector::Kind::Unknown;
     int page = m->GetInt32("page", 1);
+    int fallbackPage = 0;
     try {
       c.Check();
       const std::string source = m->GetString("path", "");
@@ -240,8 +241,9 @@ public:
       struct stat st;
       const bool writable = !Listi::IsVirtual(source) && length <= off_t(Inspector::kDocumentLimit) &&
           lstat(source.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
-          (st.st_mode & 0222) != 0 && access(source.c_str(), W_OK) == 0;
-      result.AddBool("writable", writable);
+          (st.st_mode & 0222) != 0 && !(st.st_mode & (S_ISUID | S_ISGID)) && access(source.c_str(), W_OK) == 0;
+      if (kind == Inspector::Kind::Unknown)
+        result.AddBool("writable", writable); // "Try as text" still validates on open.
       switch (kind) {
       case Inspector::Kind::Text:
       case Inspector::Kind::Code:
@@ -249,21 +251,32 @@ public:
       case Inspector::Kind::Html: {
         bool truncated;
         const bool standalone = m->GetBool("standalone", false);
-        const auto text = Inspector::ReadText(input, truncated, standalone ? 1024 * 1024 : 256 * 1024);
+        Inspector::LineEndings endings;
+        const auto text = Inspector::ReadText(input, truncated,
+            standalone ? 1024 * 1024 : Inspector::TextLimit, &endings);
+        const char *reason = Inspector::ReadOnlyReason(endings);
+        result.AddBool("writable", writable && !truncated && !reason);
         BString caption = kind == Inspector::Kind::Markdown ? "Markdown source"
                           : kind == Inspector::Kind::Html ? "HTML source"
                           : kind == Inspector::Kind::Code ? "Code"
                           : "Text";
         if (truncated)
           caption << (standalone ? " (first 1 MiB)" : " (first 256 KiB)");
+        else if (reason)
+          caption << ": " << reason;
         result.AddString("caption", caption);
         result.AddString("text", text.c_str());
         break;
       }
       case Inspector::Kind::Pdf: {
-        image = Inspector::RenderPdf(input, page, c);
-        BString caption("PDF · page ");
-        caption << page;
+        image = Inspector::RenderPdf(input, page, c, &fallbackPage);
+        BString caption;
+        if (fallbackPage) {
+          page = fallbackPage;
+          caption << "Showing page " << page << " (last page).";
+        } else {
+          caption << "PDF · page " << page;
+        }
         result.AddString("caption", caption);
         result.AddBool("pageValid", true);
         break;
@@ -310,8 +323,10 @@ public:
     } catch (const Listi::Cancelled &) {
       return;
     } catch (const std::exception &e) {
+      result.AddBool("failed", true);
       result.AddString("caption", e.what());
     }
+    result.AddInt32("pdfLastPage", fallbackPage);
     result.AddInt32("kind", static_cast<int32>(kind));
     result.AddInt32("page", page);
     Send(result, std::move(image));
@@ -420,6 +435,9 @@ ImagePreview::ImagePreview(bool standalone)
     button->Hide();
     return button;
   };
+  reload = addButton("↻", kReload);
+  reload->SetName("reload preview");
+  reload->SetToolTip("Reload preview from file");
   fileAction = addButton("Edit", kFileAction);
   previous = addButton("Previous", kPrevious);
   photoActions = addButton("Image…", kPhotoMenu);
@@ -449,6 +467,7 @@ void ImagePreview::AttachedToWindow() {
   closeQuickView->SetTarget(Window());
   dockControl->SetTarget(Window());
   fileAction->SetTarget(this);
+  reload->SetTarget(this);
   detachEditor->SetTarget(this);
   doneEditing->SetTarget(this);
   StartWatching(BMessenger(be_app), 'isav');
@@ -461,8 +480,10 @@ void ImagePreview::AttachedToWindow() {
     return;
   loader = new Loader(BMessenger(this), generation, replies, terminal);
   Listi::StartReadWorker(loader);
-  if (!path.empty() && !editor)
+  if (!path.empty() && !editor) {
+    lastPage = 0;
     Request(page);
+  }
 }
 void ImagePreview::AllAttached() {
   BView::AllAttached();
@@ -496,6 +517,10 @@ bool ImagePreview::ShowFile(const std::string &selection) {
   if (Listi::InterruptedVolumes().Contains(path))
     Listi::RetireReadWorker(loader);
   path = p;
+  ReloadFile();
+  return true;
+}
+void ImagePreview::ReloadFile() {
   photoView = {};
   draggingPhoto = false;
   cameraDetails.clear();
@@ -505,7 +530,6 @@ bool ImagePreview::ShowFile(const std::string &selection) {
   kind = Inspector::Kind::Unknown;
   playing = false;
   Request(1);
-  return true;
 }
 bool ImagePreview::BeginEditing(const std::string &p) {
   if (p.empty() || Listi::IsVirtual(p) || Listi::InterruptedVolumes().Contains(p))
@@ -605,6 +629,7 @@ void ImagePreview::UpdateControls() {
   fileAction->SetEnabled(media || canEdit);
   Listi::SetViewVisible(fileAction, !editor && ready && !path.empty() &&
                        (sourceText || unknown || (media && local)));
+  Listi::SetViewVisible(reload, !editor && !path.empty());
   Listi::SetViewVisible(detachEditor, editor);
   Listi::SetViewVisible(doneEditing, editor);
   previous->SetEnabled(pdf && page > 1);
@@ -623,6 +648,10 @@ void ImagePreview::Pulse() {
 }
 void ImagePreview::MessageReceived(BMessage *m) {
   switch (m->what) {
+  case kReload:
+    if (!editor && !path.empty())
+      ReloadFile();
+    return;
   case kDetachEditor:
     if (editor && DetachInspectorEditor(editor))
       RemoveEditor();
@@ -700,7 +729,11 @@ void ImagePreview::MessageReceived(BMessage *m) {
       }
       return;
     }
-    kind = static_cast<Inspector::Kind>(m->GetInt32("kind", 0));
+    const int confirmedLast = m->GetInt32("pdfLastPage", 0);
+    const bool keepPdf = kind == Inspector::Kind::Pdf && bitmap &&
+                         !confirmedLast && m->GetBool("failed", false);
+    if (!keepPdf)
+      kind = static_cast<Inspector::Kind>(m->GetInt32("kind", 0));
     cameraDetails = m->GetString("camera", "");
     hasLocation = m->FindDouble("latitude", &latitude) == B_OK &&
                   m->FindDouble("longitude", &longitude) == B_OK;
@@ -708,19 +741,26 @@ void ImagePreview::MessageReceived(BMessage *m) {
     canEdit = m->GetBool("writable", false);
     const int resultPage = m->GetInt32("page", 1);
     const bool validPage = m->GetBool("pageValid", false);
-    if (validPage)
+    if (validPage) {
       page = resultPage;
-    bool beyondLastPage = kind == Inspector::Kind::Pdf && !validPage &&
-                          resultPage > page && bitmap;
-    if (beyondLastPage)
-      lastPage = page;
-    if (!beyondLastPage && !m->GetBool("keepBitmap", false)) {
+      if (confirmedLast || page > lastPage)
+        lastPage = confirmedLast;
+    } else if (confirmedLast) {
+      page = 1;
+      lastPage = 0;
+    }
+    if (!keepPdf && !m->GetBool("keepBitmap", false)) {
       delete bitmap;
       bitmap = image.release();
     }
     caption = m->GetString("caption", "");
-    if (beyondLastPage)
-      caption += " (showing page " + std::to_string(page) + ")";
+    if (keepPdf) {
+      const auto shown = "Showing page " + std::to_string(page);
+      caption = shown + "; page " + std::to_string(resultPage) +
+                " could not be loaded. Try again. " + caption;
+    } else if (confirmedLast && !validPage) {
+      caption = "Last page could not be loaded. Reload preview to retry. " + caption;
+    }
     if (const char *content = m->GetString("text", nullptr)) {
       text->SetText(content);
       text->Select(0, 0);
@@ -868,6 +908,10 @@ void ImagePreview::LayoutControls() {
     actionsRight -= dockControl->Bounds().Width() + 4;
     dockControl->MoveTo(std::max(0.f, actionsRight), 3);
   }
+  if (!reload->IsHidden(reload)) {
+    actionsRight -= reload->Bounds().Width() + 4;
+    reload->MoveTo(std::max(0.f, actionsRight), 3);
+  }
   photoActions->MoveTo(std::max(0.f, actionsRight - photoActions->Bounds().Width() - 8), 3);
   fileAction->MoveTo(std::max(0.f, actionsRight - fileAction->Bounds().Width() - 8), 3);
   const float doneLeft = actionsRight - doneEditing->Bounds().Width() - 8;
@@ -896,7 +940,7 @@ void ImagePreview::Draw(BRect update) {
   if (editor || !closeQuickView->IsHidden(closeQuickView)) {
     BString title(editor ? "Edit" : "Quick view");
     float right = Bounds().right;
-    for (auto button : {photoActions, fileAction, closeQuickView, dockControl,
+    for (auto button : {reload, photoActions, fileAction, closeQuickView, dockControl,
                         detachEditor, doneEditing})
       if (!button->IsHidden(button))
         right = std::min(right, button->Frame().left);

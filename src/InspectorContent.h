@@ -3,6 +3,7 @@
 #include <DataIO.h>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -36,8 +37,17 @@ private:
 Kind Identify(const std::string &, Input &);
 constexpr size_t TextLimit = 256 * 1024;
 void ValidateText(std::string_view);
-std::string ReadText(Input &, bool &truncated, size_t limit = TextLimit);
-std::unique_ptr<BBitmap> RenderPdf(Input &, int page, const Listi::TransferControl &);
+enum class LineEndings { LF, CRLF, ClassicCR, Mixed };
+LineEndings NormalizeNewlines(std::string &text);
+const char *ReadOnlyReason(LineEndings);
+std::string ReadText(Input &, bool &truncated, size_t limit = TextLimit,
+                     LineEndings *endings = nullptr);
+struct PdfEndOfDocument : std::runtime_error {
+  explicit PdfEndOfDocument(int last) : std::runtime_error("End of PDF"), lastPage(last) {}
+  int lastPage;
+};
+std::unique_ptr<BBitmap> RenderPdf(Input &, int page, const Listi::TransferControl &,
+                                   int *fallbackPage = nullptr);
 using PresentFrame = std::function<void(std::unique_ptr<BBitmap>)>;
 std::string InspectMedia(Input &, Kind, bool play, const Listi::TransferControl &,
                          const PresentFrame &);

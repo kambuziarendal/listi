@@ -11,6 +11,7 @@ struct ArchiveFormat {
   bool encryptedNames = false;
 };
 std::vector<ArchiveFormat> WritableArchiveFormats();
+std::string SuggestedArchiveCopyName(const std::string &archive);
 Job PrepareArchiveJob(bool extract, const std::vector<std::string> &sources);
 Job PrepareArchiveEditTarget(const std::string &archive,
                              const std::string &internalFolder = "/",

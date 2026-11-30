@@ -144,7 +144,11 @@ public:
 
   Job SelectedEntries() const {
     Job selection;
-    for (auto row = CurrentSelection(); row; row = CurrentSelection(row)) {
+    // CurrentSelection follows the selection chain, not the displayed sort order.
+    for (int32 i = 0; i < CountRows(); ++i) {
+      const auto *row = RowAt(i);
+      if (!row->IsSelected())
+        continue;
       const auto &hit = static_cast<const FlatRow *>(row)->hit;
       selection.sources.push_back(hit.path);
       selection.expectedSources.emplace(hit.path, NodeIdentity{int32(hit.device), hit.node});
@@ -278,9 +282,13 @@ class FlatView : public BGroupView {
 
   void Open(const std::string &path) {
     BMessage open(kOpenPaths);
-    open.AddString("path", path.c_str());
-    open.AddString("mode", "system");
-    owner.SendMessage(&open, (BHandler *)nullptr, 0);
+    const bool sent = open.AddString("path", path.c_str()) == B_OK &&
+                      open.AddString("mode", "system") == B_OK &&
+                      owner.SendMessage(&open, (BHandler *)nullptr, 0) == B_OK;
+    const char *notice = sent ? "Open request sent."
+                              : "Open request was not sent. Try again.";
+    shelfStatus->SetText(notice);
+    shelfStatus->SetToolTip(notice);
   }
 
   void Collect() {

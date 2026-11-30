@@ -19,10 +19,10 @@
 #include <unistd.h>
 using namespace Listi;
 namespace {
-enum Fault { None, ArchiveClaim, Journal, Baseline, DirectorySync } fault = None;
-std::string archivePath, journalPath, baselinePath;
+enum Fault { None, ArchiveClaim, DirectorySync } fault = None;
+std::string archivePath, outputLeaf;
 bool injected = false, published = false;
-enum class ReserveFault { None, Working, Saved, Candidate };
+enum class ReserveFault { None, Working, Candidate };
 ReserveFault reserveFault = ReserveFault::None;
 std::filesystem::path sessionsRoot, activeDirectory;
 bool targetCopyExists() {
@@ -37,9 +37,7 @@ bool targetCopyExists() {
     for (const auto &entry : fs::directory_iterator(sessionsRoot)) {
       if (entry.path() == activeDirectory)
         continue;
-      const bool saved = fs::exists(entry.path() / "saved");
-      if (fs::exists(entry.path() / "work" / "item") &&
-          saved == (reserveFault == ReserveFault::Saved))
+      if (fs::exists(entry.path() / "work" / "item"))
         return true;
     }
   }
@@ -92,14 +90,6 @@ bool corrupt(const std::string &root) {
   closedir(dir);
   return changed;
 }
-bool originalAtReportedPath(const std::string &error, const std::string &original) {
-  const std::string prefix = "Inspect the previous archive at ";
-  const auto start = error.find(prefix);
-  if (start == std::string::npos) return false;
-  const auto path = start + prefix.size();
-  const auto end = error.find(" and verified output at ", path);
-  return end != std::string::npos && bytes(error.substr(path, end - path)) == original;
-}
 } // namespace
 extern "C" int __real_fs_stat_dev(dev_t, fs_info *);
 extern "C" int __wrap_fs_stat_dev(dev_t dev, fs_info *info) {
@@ -110,15 +100,6 @@ extern "C" int __wrap_fs_stat_dev(dev_t dev, fs_info *info) {
   }
   return result;
 }
-extern "C" int __real_rename(const char *, const char *);
-extern "C" int __wrap_rename(const char *from, const char *to) {
-  if (!injected && fault == Baseline && published && to == baselinePath) {
-    injected = true;
-    errno = EIO;
-    return -1;
-  }
-  return __real_rename(from, to);
-}
 extern "C" int __real_openat(int, const char *, int, ...);
 extern "C" int __wrap_openat(int parent, const char *name, int flags, ...) {
   if (!(flags & O_CREAT))
@@ -127,7 +108,7 @@ extern "C" int __wrap_openat(int parent, const char *name, int flags, ...) {
   va_start(args, flags);
   const auto mode = va_arg(args, int);
   va_end(args);
-  const bool archive = (flags & O_EXCL) && !archivePath.empty() && Leaf(archivePath) == name;
+  const bool archive = (flags & O_EXCL) && !outputLeaf.empty() && outputLeaf == name;
   if (archive && !injected && fault == ArchiveClaim) {
     injected = true;
     errno = EIO;
@@ -137,17 +118,6 @@ extern "C" int __wrap_openat(int parent, const char *name, int flags, ...) {
   if (archive && fd >= 0)
     published = true;
   return fd;
-}
-extern "C" int __real_renameat(int, const char *, int, const char *);
-extern "C" int __wrap_renameat(int from, const char *oldPath, int to,
-                                const char *newPath) {
-  if (!injected && fault == Journal && published &&
-      Leaf(journalPath) == newPath) {
-    injected = true;
-    errno = EIO;
-    return -1;
-  }
-  return __real_renameat(from, oldPath, to, newPath);
 }
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
@@ -174,7 +144,7 @@ int main() {
     failures += !ok;
     std::cout << (ok ? "PASS " : "FAIL ") << label << std::endl;
   };
-  for (int scenario = 0; scenario < 4; ++scenario) {
+  for (int scenario = 0; scenario < 2; ++scenario) {
     fault = None;
     injected = published = false;
     auto job = PrepareArchiveJob(false, {root + "/item"});
@@ -205,21 +175,21 @@ int main() {
     }
     auto session = ArchiveEditSession::Open(ChildLocation(url, "item"),
                                             root + "/sessions");
-    journalPath = Join(session->Directory(), "session");
-    baselinePath = Join(session->Directory(), "saved");
+    const auto journalPath = Join(session->Directory(), "session");
+    outputLeaf = "export-" + Leaf(archivePath);
     auto original = bytes(archivePath);
     writeFile(session->WorkingFile(), "editor corruption probe");
     if (!scenario) {
       sessionsRoot = root + "/sessions";
       activeDirectory = session->Directory();
-      const auto baseline = bytes(baselinePath), journal = bytes(journalPath);
-      for (auto phase : {ReserveFault::Working, ReserveFault::Saved, ReserveFault::Candidate}) {
+      const auto journal = bytes(journalPath);
+      for (auto phase : {ReserveFault::Working, ReserveFault::Candidate}) {
         reserveFault = phase;
         injected = false;
         std::string error;
         try {
           if (phase == ReserveFault::Candidate)
-            session->Save();
+            session->SaveAs(outputLeaf);
           else
             session->StartFresh();
         } catch (const std::exception &e) {
@@ -227,7 +197,7 @@ int main() {
         }
         reserveFault = ReserveFault::None;
         const std::string label = phase == ReserveFault::Working ? "working copy" :
-                                  phase == ReserveFault::Saved ? "baseline" : "save candidate";
+                                  "save candidate";
         check(injected && error.find("Not enough free space") != std::string::npos,
               label + " stops at the shared reserve");
         bool clean = true;
@@ -236,7 +206,6 @@ int main() {
         for (const auto &entry : std::filesystem::directory_iterator(activeDirectory))
           clean &= entry.path().filename().string().find("save-") != 0;
         check(clean && bytes(archivePath) == original && bytes(journalPath) == journal &&
-                  bytes(baselinePath) == baseline &&
                   bytes(session->WorkingFile()) == "editor corruption probe" &&
                   ArchiveEditSession::Open(ChildLocation(url, "item"), sessionsRoot.string())->Directory()
                       == session->Directory(),
@@ -252,10 +221,10 @@ int main() {
         return true;
       };
     else
-      fault = scenario == 1 ? ArchiveClaim : scenario == 2 ? Journal : Baseline;
+      fault = ArchiveClaim;
     std::string error;
     try {
-      session->Save(hooks);
+      session->SaveAs(outputLeaf, hooks);
     } catch (const std::exception &e) {
       error = e.what();
     }
@@ -269,49 +238,10 @@ int main() {
       check(bytes(archivePath) == original,
             "fault " + std::to_string(scenario) +
                 " preserves original archive before commit");
-    else if (scenario == 1)
-      check(!published && !std::filesystem::exists(archivePath) && originalAtReportedPath(error, original),
-            "exclusive claim failure retains original archive at the reported path");
-    else {
-      check(published && bytes(archivePath) != original &&
-                error.find("Archive was saved") != std::string::npos,
-            "recovery failure after publication reports saved archive and "
-            "retained working copy");
-      if (scenario == 3) {
-        // Returning the working copy to the previous baseline must not be
-        // mistaken for "already saved" against the newly published archive.
-        writeFile(session->WorkingFile(), "original");
-        bool liveRefused = false;
-        try {
-          session->Save();
-        } catch (const std::exception &) {
-          liveRefused = true;
-        }
-        std::string memberBytes;
-        ReadFile(ChildLocation(url, "item"), [&](const char *data, size_t n) {
-          memberBytes.append(data, n);
-        });
-        check(liveRefused && memberBytes == "editor corruption probe",
-              "failed baseline publication never certifies old bytes as current");
-      }
-      bool refused = false;
-      try {
-        ArchiveEditSession::Resume(session->Directory())->Save();
-      } catch (const std::exception &) {
-        refused = true;
-      }
-      check(refused,
-            "ambiguous recovery does not silently rebase source snapshot");
-      if (scenario == 2) {
-        published = false;
-        const auto committed = bytes(archivePath);
-        check(!session->Save() && !published && bytes(archivePath) == committed,
-              "live retry repairs the missing journal without republishing the archive");
-        check(!ArchiveEditSession::Resume(session->Directory())->Save() &&
-                  !published,
-              "repaired journal resumes against the committed baseline");
-      }
-    }
+    else
+      check(!published && bytes(archivePath) == original &&
+                !std::filesystem::exists(Join(root, outputLeaf)),
+            "failed exclusive claim preserves original archive and leaves the output name unused");
   }
   auto create = PrepareArchiveJob(false, {root + "/item"});
   create.archiveFormat = "tar";
@@ -325,6 +255,7 @@ int main() {
   const auto addition = root + "/addition";
   writeFile(addition, "editor corruption probe");
   auto edit = PrepareArchiveEditJob(archivePath, {addition}, {});
+  edit.archiveOutputLeaf = outputLeaf = "edited.tar";
   injected = published = false;
   Hooks damage;
   damage.proceed = [&] {
@@ -355,9 +286,8 @@ int main() {
   auto uncertain = Run(edit, {});
   fault = None;
   check(injected && published && !uncertain.completed && !uncertain.errors.empty() &&
-            originalAtReportedPath(uncertain.errors.front(), original) &&
-            bytes(archivePath) != original,
-        "post-publication directory sync failure reports visible archive replacement");
+            std::filesystem::exists(Join(ordinary, outputLeaf)) && bytes(archivePath) == original,
+        "post-publication directory sync failure reports failure without damaging original");
   clean(root);
   std::cout << checks << " checks, " << failures << " failures\n";
   return failures ? 1 : 0;

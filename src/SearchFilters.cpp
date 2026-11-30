@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "SearchFilters.h"
 #include <Message.h>
-#include <UnicodeChar.h>
+#include "NameFilter.h"
 #include <cerrno>
 #include <ctime>
 #include <limits>
@@ -13,13 +13,6 @@ std::string Trim(const std::string &s) {
   return first == std::string::npos
              ? ""
              : s.substr(first, s.find_last_not_of(" \t") - first + 1);
-}
-std::u32string Fold(const std::string &s) {
-  std::u32string result;
-  const char *p = s.c_str();
-  while (*p)
-    result += BUnicodeChar::ToLower(BUnicodeChar::FromUTF8(&p));
-  return result;
 }
 int64_t Size(const std::string &raw) {
   auto s = Trim(raw);
@@ -136,8 +129,8 @@ bool CompiledSearchFilters::Matches(const std::string &path,
   if (until != INT64_MIN && stamp >= until)
     return false;
   if (!extension.empty()) {
-    auto name = Fold(path.substr(path.find_last_of('/') + 1));
-    auto suffix = Fold("." + extension);
+    auto name = FoldName(path.substr(path.find_last_of('/') + 1));
+    auto suffix = FoldName("." + extension);
     if (name.size() <= suffix.size() ||
         name.compare(name.size() - suffix.size(), suffix.size(), suffix))
       return false;

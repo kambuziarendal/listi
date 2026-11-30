@@ -214,7 +214,6 @@ struct CurlSession {
   Connection auth;
   const TransferControl &control;
   DataSink sink;
-  FILE *input = nullptr;
   std::exception_ptr failure;
   char error[CURL_ERROR_SIZE] = {};
   curl_slist *commands = nullptr;
@@ -248,8 +247,6 @@ struct CurlSession {
       LIBCALL(lib, curl_easy_cleanup)(curl);
     if (commands)
       LIBCALL(lib, curl_slist_free_all)(commands);
-    if (input)
-      fclose(input);
   }
   template <class T> void Set(CURLoption option, T value) {
     auto r = LIBCALL(lib, curl_easy_setopt)(curl, option, value);
@@ -275,20 +272,6 @@ struct CurlSession {
       return 0;
     }
   }
-  static size_t Read(char *p, size_t size, size_t count, void *data) {
-    auto &self = *static_cast<CurlSession *>(data);
-    try {
-      self.control.Check();
-      size_t n = fread(p, size, count, self.input) * size;
-      if (ferror(self.input))
-        throw std::runtime_error("Could not read upload source");
-      self.control.Tick(n);
-      return n;
-    } catch (...) {
-      self.failure = std::current_exception();
-      return CURL_READFUNC_ABORT;
-    }
-  }
   static int Progress(void *data, curl_off_t, curl_off_t, curl_off_t,
                       curl_off_t) {
     auto &s = *static_cast<CurlSession *>(data);
@@ -300,7 +283,7 @@ struct CurlSession {
       return 1;
     }
   }
-  CURLcode Perform(bool missingOK = false, bool accessDeniedOK = false, bool quoteErrorOK = false, bool mutation = false) {
+  CURLcode Perform(bool missingOK = false, bool accessDeniedOK = false, bool quoteErrorOK = false) {
     control.Check();
     if (control.cleanup) {
       // NOSIGNAL with a synchronous DNS resolver cannot bound a lookup.
@@ -309,8 +292,6 @@ struct CurlSession {
         throw std::runtime_error("Remote cleanup deferred: resolver has no deadline.");
       Set(CURLOPT_TIMEOUT_MS, control.cleanup->TimeoutMs());
     }
-    if (mutation && control.mutationSubmitted)
-      *control.mutationSubmitted = true;
     auto r = LIBCALL(lib, curl_easy_perform)(curl);
     if (failure)
       std::rethrow_exception(failure);
@@ -736,6 +717,7 @@ void UploadNetwork(const std::string &local, const Location &l,
                    const TransferControl &c) {
   if (l.scheme == "sftp")
     return UploadSftp(local, l, c);
+  l.RequireNetworkWrite();
   int fd = open(local.c_str(), O_RDONLY | O_NOFOLLOW);
   if (fd < 0)
     Error("Open upload source");
@@ -745,102 +727,60 @@ void UploadNetwork(const std::string &local, const Location &l,
     Error("Upload source");
   }
   std::unique_ptr<FILE, decltype(&fclose)> holder(input, &fclose);
-  if (l.scheme == "smb") {
-    SMBSession s(l, c);
-    SMBHandle f(s, l, false, O_WRONLY | O_CREAT | O_EXCL);
-    char buf[32768];
-    for (;;) {
-      c.Check();
-      size_t n = fread(buf, 1, sizeof(buf), input);
-      if (!n) {
-        if (ferror(input))
-          Error("Read upload source");
-        break;
-      }
-      size_t at = 0;
-      while (at < n) {
-        ssize_t wrote;
-        {
-          SMBPermit permit(&c);
-          wrote = LIBCALL(s.lib, smbc_getFunctionWrite)(s.ctx)(
-              s.ctx, f.file, buf + at, n - at);
-          if (wrote <= 0)
-            Error("SMB write");
-        }
-        at += wrote;
-        c.Tick(wrote);
-      }
+  SMBSession s(l, c);
+  SMBHandle f(s, l, false, O_WRONLY | O_CREAT | O_EXCL);
+  char buf[32768];
+  for (;;) {
+    c.Check();
+    size_t n = fread(buf, 1, sizeof(buf), input);
+    if (!n) {
+      if (ferror(input))
+        Error("Read upload source");
+      break;
     }
-    f.Close();
-    return;
+    size_t at = 0;
+    while (at < n) {
+      ssize_t wrote;
+      {
+        SMBPermit permit(&c);
+        wrote = LIBCALL(s.lib, smbc_getFunctionWrite)(s.ctx)(
+            s.ctx, f.file, buf + at, n - at);
+        if (wrote <= 0)
+          Error("SMB write");
+      }
+      at += wrote;
+      c.Tick(wrote);
+    }
   }
-  CurlSession s(l, c);
-  s.input = holder.release();
-  struct stat st;
-  if (fstat(fd, &st))
-    Error("Upload source size");
-  s.Set(CURLOPT_UPLOAD, 1L);
-  s.Set(CURLOPT_READFUNCTION, &CurlSession::Read);
-  s.Set(CURLOPT_READDATA, &s);
-  s.Set(CURLOPT_INFILESIZE_LARGE, static_cast<curl_off_t>(st.st_size));
-  s.Perform();
+  f.Close();
 }
 void ChangeNetwork(const Location &l, const char *action,
                    const std::string &destination, const TransferControl &c) {
   c.Check();
   if (l.scheme == "sftp")
     return ChangeSftp(l, action, destination, c);
+  l.RequireNetworkWrite();
   std::string a = action;
-  if (l.scheme == "smb") {
-    SMBSession s(l, c);
-    SMBPermit permit(&c);
-    int r;
-    if (c.mutationSubmitted)
-      *c.mutationSubmitted = true;
-    if (a == "mkdir")
-      r = LIBCALL(s.lib, smbc_getFunctionMkdir)(s.ctx)(s.ctx, s.URL(l).c_str(),
-                                                       0755);
-    else if (a == "rmdir")
-      r = LIBCALL(s.lib, smbc_getFunctionRmdir)(s.ctx)(s.ctx, s.URL(l).c_str());
-    else if (a == "remove")
-      r = LIBCALL(s.lib, smbc_getFunctionUnlink)(s.ctx)(s.ctx,
-                                                        s.URL(l).c_str());
-    else if (a == "rename")
-      r = LIBCALL(s.lib, smbc_getFunctionRename)(s.ctx)(
-          s.ctx, s.URL(l).c_str(), s.ctx,
-          s.URL(ParseLocation(destination)).c_str());
-    else
-      throw std::runtime_error("Unknown network operation");
-    if (r)
-      Error("SMB " + a);
-    return;
-  }
-  CurlSession s(l, c);
-  auto root = l;
-  root.path = "/";
-  s.Set(CURLOPT_URL, root.URL().c_str());
-  s.Set(CURLOPT_NOBODY, 1L);
-  {
-    // A single slash after the FTP authority in a curl URL denotes the
-    // login directory, not the server's filesystem root. QUOTE commands
-    // must address the same entry that listing and transfer showed.
-    auto relativePath = [](const Location &location) {
-      if (location.path.size() < 2 || location.path.front() != '/' ||
-          location.path.find_first_of("\r\n") != std::string::npos)
-        throw std::runtime_error("Invalid FTP entry path");
-      return location.path.substr(1);
-    };
-    const auto path = relativePath(l);
-    if (a == "rename") {
-      s.Command("RNFR " + path);
-      s.Command("RNTO " + relativePath(ParseLocation(destination)));
-    } else
-      s.Command((a == "mkdir"   ? "MKD "
-                 : a == "rmdir" ? "RMD "
-                                : "DELE ") +
-                path);
-  }
-  s.Set(CURLOPT_QUOTE, s.commands);
-  s.Perform(false, false, false, true);
+  SMBSession s(l, c);
+  SMBPermit permit(&c);
+  int r;
+  if (c.mutationSubmitted)
+    *c.mutationSubmitted = true;
+  if (a == "mkdir")
+    r = LIBCALL(s.lib, smbc_getFunctionMkdir)(s.ctx)(s.ctx, s.URL(l).c_str(),
+                                                     0755);
+  else if (a == "rmdir")
+    r = LIBCALL(s.lib, smbc_getFunctionRmdir)(s.ctx)(s.ctx, s.URL(l).c_str());
+  else if (a == "remove")
+    r = LIBCALL(s.lib, smbc_getFunctionUnlink)(s.ctx)(s.ctx,
+                                                      s.URL(l).c_str());
+  else if (a == "rename")
+    r = LIBCALL(s.lib, smbc_getFunctionRename)(s.ctx)(
+        s.ctx, s.URL(l).c_str(), s.ctx,
+        s.URL(ParseLocation(destination)).c_str());
+  else
+    throw std::runtime_error("Unknown network operation");
+  if (r)
+    Error("SMB " + a);
 }
 } // namespace Listi

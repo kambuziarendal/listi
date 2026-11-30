@@ -4,6 +4,9 @@
 #include "VirtualFile.h"
 #include <Application.h>
 #include <Bitmap.h>
+#include <Button.h>
+#include <LayoutBuilder.h>
+#include <Window.h>
 #include <cassert>
 #include <fstream>
 #include <iomanip>
@@ -13,6 +16,34 @@
 #include <vector>
 
 namespace {
+struct PdfPaint {
+  int red = -1, blue = -1;
+  std::string caption;
+};
+thread_local PdfPaint *capture = nullptr;
+}
+
+extern "C" void __real__ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_(
+    BView *, const BBitmap *, BRect, BRect);
+extern "C" void __wrap__ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_(
+    BView *view, const BBitmap *bitmap, BRect src, BRect dst) {
+  if (capture) {
+    const auto bytes = static_cast<const uint8 *>(bitmap->Bits());
+    capture->red = bytes[2];
+    capture->blue = bytes[0];
+  }
+  __real__ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_(view, bitmap, src, dst);
+}
+extern "C" void __real__ZN5BView10DrawStringEPKc6BPointP16escapement_delta(
+    BView *, const char *, BPoint, escapement_delta *);
+extern "C" void __wrap__ZN5BView10DrawStringEPKc6BPointP16escapement_delta(
+    BView *view, const char *text, BPoint point, escapement_delta *delta) {
+  if (capture)
+    capture->caption += text;
+  __real__ZN5BView10DrawStringEPKc6BPointP16escapement_delta(view, text, point, delta);
+}
+
+namespace {
 void Write(const std::string &path, const std::string &contents) {
   std::ofstream stream(path, std::ios::binary);
   stream.write(contents.data(), contents.size());
@@ -20,15 +51,17 @@ void Write(const std::string &path, const std::string &contents) {
   assert(stream);
 }
 
-std::string PdfFixture() {
+std::string PdfFixture(bool singlePage = false, bool blueFirstPage = false) {
   const std::string red = "1 0 0 rg 0 0 80 60 re f\n";
   const std::string blue = "0 0 1 rg 0 0 80 60 re f\n";
+  const std::string &firstColor = blueFirstPage ? blue : red;
   const std::vector<std::string> objects{
       "<< /Type /Catalog /Pages 2 0 R >>",
-      "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+      singlePage ? "<< /Type /Pages /Kids [3 0 R] /Count 1 >>" :
+                   "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 80 60] /Contents 5 0 R >>",
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 80 60] /Contents 6 0 R >>",
-      "<< /Length " + std::to_string(red.size()) + " >>\nstream\n" + red + "endstream",
+      "<< /Length " + std::to_string(firstColor.size()) + " >>\nstream\n" + firstColor + "endstream",
       "<< /Length " + std::to_string(blue.size()) + " >>\nstream\n" + blue + "endstream"};
   std::ostringstream file;
   file << "%PDF-1.4\n";
@@ -161,7 +194,7 @@ void TestPdf(const std::string &path) {
   bool unavailable = false;
   try {
     Inspector::RenderPdf(input, 3, control);
-  } catch (const std::runtime_error &) {
+  } catch (const Inspector::PdfEndOfDocument &) {
     unavailable = true;
   }
   assert(unavailable);
@@ -173,6 +206,73 @@ void TestPdf(const std::string &path) {
     cancelled = true;
   }
   assert(cancelled);
+}
+
+void TestPdfNavigation(const std::string &path) {
+  auto *window = new BWindow(BRect(30, 30, 720, 420), "PDF navigation", B_TITLED_WINDOW, 0);
+  auto *view = new ImagePreview();
+  BLayoutBuilder::Group<>(window, B_VERTICAL).Add(view);
+  view->ShowFile(path);
+  window->Show();
+  auto pageState = [&](const char *caption, bool red, bool nextEnabled, bool advance) {
+    const auto deadline = system_time() + 15000000;
+    do {
+      assert(window->Lock());
+      PdfPaint painted;
+      capture = &painted;
+      view->Draw(view->Bounds());
+      capture = nullptr;
+      BButton *next = nullptr;
+      for (int i = 0; i < view->CountChildren(); ++i) {
+        auto *button = dynamic_cast<BButton *>(view->ChildAt(i));
+        if (button && std::string(button->Label()) == "Next")
+          next = button;
+      }
+      const bool found = next && !next->IsHidden(next) &&
+          next->IsEnabled() == nextEnabled && painted.caption.find(caption) != std::string::npos &&
+          (red ? painted.red > 240 && painted.blue < 10 : painted.blue > 240 && painted.red < 10);
+      if (found && advance)
+        assert(next->Invoke() == B_OK);
+      window->Unlock();
+      if (found)
+        return true;
+      snooze(20000);
+    } while (system_time() < deadline);
+    return false;
+  };
+  assert(pageState("PDF · page 1", true, true, false));
+  // The same displayed path is briefly unreadable by Poppler, but remains
+  // identifiable as PDF. There has been no evidence of a last page.
+  Write(path, "%PDF-1.4\npartial document\n");
+  assert(pageState("PDF · page 1", true, true, true));
+  assert(pageState("page 2 could not be loaded", true, true, false));
+  Write(path, PdfFixture());
+  assert(pageState("page 2 could not be loaded", true, true, true));
+  assert(pageState("PDF · page 2", false, true, true));
+  assert(pageState("Showing page 2 (last page)", false, false, false));
+  // A layout change reattaches the inspector and rereads the current page.
+  // Replace the pathname while detached, not just the in-memory fixture.
+  assert(window->Lock());
+  view->RemoveSelf();
+  Write(path + ".new", PdfFixture(true));
+  assert(rename((path + ".new").c_str(), path.c_str()) == 0);
+  window->AddChild(view);
+  window->Unlock();
+  assert(pageState("Showing page 1 (last page)", true, false, false));
+
+  assert(window->Lock());
+  auto *reload = dynamic_cast<BButton *>(view->FindView("reload preview"));
+  assert(reload && reload->Invoke() == B_OK);
+  window->Unlock();
+  assert(pageState("PDF · page 1", true, true, false));
+  // The count is unchanged, but the pixels that used to be on the last
+  // page no longer belong to this file.
+  Write(path + ".new", PdfFixture(true, true));
+  assert(rename((path + ".new").c_str(), path.c_str()) == 0);
+  assert(pageState("PDF · page 1", true, true, true));
+  assert(pageState("Showing page 1 (last page)", false, false, false));
+  assert(window->Lock());
+  window->Quit();
 }
 
 void TestMedia(const std::string &path, bool expectNoAudio) {
@@ -230,6 +330,7 @@ int main(int argc, char **) {
   std::string path = std::string(directory) + "/fixture";
   TestText(path);
   TestPdf(path);
+  TestPdfNavigation(path);
   TestMedia(path, argc > 1);
   assert(unlink(path.c_str()) == 0);
   assert(mkfifo(path.c_str(), 0600) == 0);

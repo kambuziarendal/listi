@@ -111,41 +111,6 @@ void Snapshot(const std::string &from, const std::string &to,
   Require(!futimens(output.n, times) && !fsync(output.n),
           "Cannot flush edited file snapshot.");
 }
-bool Equal(const std::string &a, const std::string &b, const Hooks &hooks) {
-  auto x = Regular(a), y = Regular(b);
-  if (x.st_size != y.st_size)
-    return false;
-  FD left(open(a.c_str(), O_RDONLY | O_NOFOLLOW)),
-      right(open(b.c_str(), O_RDONLY | O_NOFOLLOW));
-  Require(left.n >= 0 && right.n >= 0,
-          "Cannot compare archive working copies.");
-  std::vector<char> l(65536), r(65536);
-  bool equal = true;
-  for (;;) {
-    Check(hooks);
-    auto n = read(left.n, l.data(), l.size());
-    if (n < 0 && errno == EINTR)
-      continue;
-    Require(n >= 0, "Cannot read archive working copy.");
-    if (!n)
-      break;
-    size_t have = 0;
-    while (have < size_t(n)) {
-      auto got = read(right.n, r.data() + have, n - have);
-      if (got < 0 && errno == EINTR)
-        continue;
-      Require(got > 0, "Saved snapshot changed while comparing.");
-      have += got;
-    }
-    if (memcmp(l.data(), r.data(), n)) {
-      equal = false;
-      break;
-    }
-  }
-  Require(Stable(x, Regular(a)) && Stable(y, Regular(b)),
-          "Editor is still saving. Try again shortly.");
-  return equal;
-}
 } // namespace
 std::vector<ArchiveEditRecord> ListArchiveEdits(const std::string &root) {
   if (access(root.c_str(), F_OK) && errno == ENOENT)
@@ -266,7 +231,6 @@ ArchiveEditSession::Resume(const std::string &directory) {
           "Archive edit recovery record has unexpected changes.");
   s->ValidateDirectory();
   Regular(s->working);
-  Regular(Join(directory, "saved"));
   return s;
 }
 std::shared_ptr<ArchiveEditSession>
@@ -344,7 +308,6 @@ ArchiveEditSession::Create(const std::string &member, const std::string &root,
             "Archive member did not match its declared size.");
     Require(!fsync(output.n), "Cannot flush editor working file.");
     s->ValidateArchive();
-    Snapshot(s->working, Join(s->directory, "saved"), hooks);
     FlushDirectory(work);
     // Make the parent entry durable before publishing a discoverable journal.
     FlushDirectory(root);
@@ -358,7 +321,6 @@ ArchiveEditSession::Create(const std::string &member, const std::string &root,
       if (workFolder.n >= 0)
         unlinkat(workFolder.n, leaf.c_str(), 0);
       unlinkat(folder.n, "work", AT_REMOVEDIR);
-      unlinkat(folder.n, "saved", 0);
     }
     if (!lstat(made, &now) && Identity(s->directoryIdentity, now))
       rmdir(made); // Only removes an empty, unpublished session.
@@ -384,61 +346,10 @@ ArchiveEditSession::StartFresh(const Hooks &hooks) {
   (void)rename(journal.c_str(), previous.c_str());
   return fresh;
 }
-bool ArchiveEditSession::ChangedBytes(const Hooks &hooks) {
-  ValidateDirectory();
-  ValidateArchive();
-  return !Equal(working, Join(directory, "saved"), hooks);
-}
-ArchiveEditSession::Observation ArchiveEditSession::Observe(const Hooks &hooks) {
-  ValidateDirectory();
-  ValidateArchive();
-  struct stat now;
-  if (lstat(working.c_str(), &now) && errno == ENOENT) {
-    haveObserved = false;
-    stable = 0;
-    return Waiting;
-  }
-  now = Regular(working);
-  if (!haveObserved || !Stable(observed, now)) {
-    observed = now;
-    haveObserved = true;
-    stable = 0;
-    checked = false;
-    return Waiting;
-  }
-  if (++stable < 2)
-    return Waiting;
-  if (checked)
-    return Unchanged;
-  if (ChangedBytes(hooks))
-    return Changed;
-  checked = true;
-  return Unchanged;
-}
-void ArchiveEditSession::FinishSaveJournal() {
-  try {
-    ValidateDirectory();
-    RequireActive();
-    ValidateArchive();
-    FlushDirectory(directory);
-    Persist();
-  } catch (const std::exception &e) {
-    throw std::runtime_error(
-        std::string("Archive was saved, but recovery metadata could not be "
-                    "updated. Working copy kept: ") +
-        e.what());
-  }
-  journalPending = false;
-  haveObserved = false;
-  checked = false;
-  stable = 0;
-}
-bool ArchiveEditSession::Save(const Hooks &hooks) {
+void ArchiveEditSession::SaveAs(const std::string &outputLeaf, const Hooks &hooks) {
   Check(hooks);
-  if (journalPending)
-    FinishSaveJournal();
-  if (!ChangedBytes(hooks))
-    return false;
+  ValidateDirectory();
+  ValidateArchive();
   RequireActive();
   // Snapshot a stable editor save. Later editor writes never become part of
   // this archive transaction, and are detected by the next observation cycle.
@@ -459,6 +370,7 @@ bool ArchiveEditSession::Save(const Hooks &hooks) {
   ValidateDirectory();
   ValidateArchive();
   auto edit = target;
+  edit.archiveOutputLeaf = outputLeaf;
   SetArchiveEditAdditions(edit, {candidate});
   Hooks internal = hooks;
   // Saving this one selected member explicitly replaces its previous version.
@@ -471,24 +383,10 @@ bool ArchiveEditSession::Save(const Hooks &hooks) {
           result.errors.empty()
               ? "Could not save the archive. Working copy was retained."
               : result.errors.front());
-  const auto current = FindArchiveVolumes(target.destination);
-  Require(current.Fingerprint() == result.publishedArchiveVersion,
-          "Archive changed after this save was published. Working copy kept. "
-          "Reconcile it with the current archive before continuing.");
-  auto published = target;
-  const auto &file = current.files.front();
-  published.expectedSources.at(target.destination) = {int32_t(file.device), int64_t(file.inode)};
-  published.expectedArchiveSets.at(target.destination) = result.publishedArchiveVersion;
-  // The journal certifies both the archive fingerprint and the saved bytes.
-  // Install and flush the baseline first. An interruption must leave a stale
-  // fingerprint that refuses writeback, never a current one with old bytes.
-  Require(!chmod(candidate.c_str(), 0600) &&
-              !rename(candidate.c_str(), Join(directory, "saved").c_str()),
-          "Archive was saved, but the local recovery baseline could not be "
-          "updated. Working copy was retained.");
-  target = std::move(published);
-  journalPending = true;
-  FinishSaveJournal();
-  return true;
+  const auto output = Join(target.destinationFolder, outputLeaf);
+  Require(FindArchiveVolumes(output).Fingerprint() == result.publishedArchiveVersion,
+          "The new archive changed after publication. The working copy was kept.");
+  ValidateArchive();
+
 }
 } // namespace Listi

@@ -23,7 +23,7 @@ If you only need one folder, choose **Einn**. For a longer session, **Smiðja** 
 
 ## Install
 
-Download **[Listi 0.38.0-37 for Haiku x86_64](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37)** and open the HPKG in HaikuDepot. This is the public alpha. The default branch contains newer work, including revision 49; the [changelog](CHANGELOG.md) distinguishes source changes from downloadable releases.
+Download **[Listi 0.38.0-37 for Haiku x86_64](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37)** and open the HPKG in HaikuDepot. This is the public alpha. The newer revision 49 package has been qualified for **closed testing on BFS**, not released as a public beta. See the [exact build and test results](docs/VERIFICATION.md#closed-bfs-test-candidate) or the [changelog](CHANGELOG.md) for changes since the public alpha.
 
 **Test on copies of your files.** Unplugging a FAT USB drive during a write can crash Haiku and leave data incomplete. Wait for the copy to finish and unmount the volume before disconnecting it. Do not run the physical disconnect test described in the guide bundled with revision 37. [USB findings and recovery limits](docs/VERIFICATION.md#physical-usb-disconnect-during-copy).
 
@@ -37,6 +37,6 @@ make
 make test
 ```
 
-Use `make package` to build an HPKG in `dist/`. The [verification guide](docs/VERIFICATION.md) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. Hands-on testing includes Haiku R1/beta6 on a ThinkPad X1 Carbon (6th Gen); automated Haiku VM results are recorded separately.
+Use `make package` to build an HPKG in `dist/`. The [verification guide](docs/VERIFICATION.md) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. Hands-on testing includes intensive use on a physical PC running Haiku nightly and earlier testing on a ThinkPad X1 Carbon (6th Gen) running R1/beta6. The [field reports](docs/VERIFICATION.md#what-the-evidence-covers) are separate from automated VM results.
 
 [Report a bug](https://github.com/kambuziarendal/listi/issues) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md) · [MIT licence](https://github.com/kambuziarendal/listi/blob/haiku-native/LICENSE) · [Third-party licences and RAR restrictions](docs/LICENSING.md)

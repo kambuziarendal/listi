@@ -7,6 +7,8 @@
 #include "../src/InspectorEditor.h"
 #include "../src/FileClipboard.h"
 #include "../src/FolderTabs.h"
+#include "../src/FolderHistory.h"
+#include "../src/HistorySettings.h"
 #include "../src/MainWindow.h"
 #include "../src/MainWindowMenu.h"
 #include "../src/Pane.h"
@@ -23,6 +25,7 @@
 #include <Application.h>
 #include <Button.h>
 #include <ColumnListView.h>
+#include <ColumnTypes.h>
 #include <GridView.h>
 #include <Layout.h>
 #include <LayoutItem.h>
@@ -37,6 +40,7 @@
 #include <List.h>
 #include <ListView.h>
 #include <StringItem.h>
+#include <atomic>
 #include <cassert>
 #include <cctype>
 #include <cmath>
@@ -44,6 +48,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -65,6 +70,21 @@ private:
   const char *field;
   int64 before, after;
 };
+
+// Use fixture settings without touching the user's configuration. The worker
+// still opens the native history store and counts its saved points.
+static std::mutex historySettingsMutex;
+static BMessage historySettings;
+
+extern "C" BMessage __wrap__ZN5Listi19ReadHistorySettingsEv() {
+  const std::lock_guard lock(historySettingsMutex);
+  return historySettings;
+}
+
+static void SetHistorySettings(const BMessage &settings) {
+  const std::lock_guard lock(historySettingsMutex);
+  historySettings = settings;
+}
 
 static void CheckFunctionButtons() {
   MainWindowMenu menu;
@@ -178,17 +198,24 @@ static void CheckToolPlacement(BWindow *window) {
     window->MessageReceived(&change);
   };
   BMessage hideBank(kToggleBank);
+  window->MessageReceived(&compact);
+  assert(full->IsMarked());
   window->MessageReceived(&hideBank);
   assert(!toggle->IsMarked() && bank->IsHidden(bank));
+  assert(!full->IsEnabled() && !full->IsMarked());
+  window->MessageReceived(&compact); // A stale menu command must not change the saved mode.
   selectWorkspace(Workspace::askr);
-  assert(!toggle->IsEnabled() && command->IsHidden(command));
+  assert(!toggle->IsEnabled() && !full->IsEnabled() && command->IsHidden(command));
   assert(bottom->IsHidden(bottom));
   selectWorkspace(Workspace::smidja);
   assert(toggle->IsEnabled() && toggle->IsMarked() && !command->IsHidden(command));
+  assert(full->IsEnabled() && full->IsMarked());
   selectWorkspace(Workspace::tviskipt);
+  assert(!full->IsEnabled());
   assert(toggle->IsEnabled() && !toggle->IsMarked() && bank->IsHidden(bank));
   assert(std::string(command->Text()) == "echo retained draft");
   window->MessageReceived(&hideBank);
+  assert(full->IsEnabled() && full->IsMarked());
 }
 
 static void CheckWorkspaceSplit(Listi::WorkspaceSplit &split, BView *first) {
@@ -654,11 +681,101 @@ int main(int argc, char **argv) {
     assert(condition());
   };
   waitFor([&] { return !pane->IsScanning(); });
+  {
+    auto *history = dynamic_cast<BButton *>(pane->FindView("history indicator"));
+    assert(history);
+    const std::string folder = pane->Path();
+    char storePath[] = "/boot/home/Listi-history-routing-XXXXXX";
+    assert(mkdtemp(storePath));
+    {
+      const Listi::HistoryStore store(folder, storePath);
+      BMessage settings(Listi::kHistoryConfigFormat);
+      const auto pair = store.FolderIdentity();
+      assert(settings.AddMessage("pair", &pair) == B_OK);
+      SetHistorySettings(settings);
+
+      auto refresh = [&] { assert(static_cast<BInvoker *>(item(kRefresh))->Invoke() == B_OK); };
+      auto labelIs = [&](const char *label) {
+        return !pane->IsScanning() && pane->HasHistoryHint() &&
+               std::string(history->Label()) == label;
+      };
+      refresh();
+      waitFor([&] { return labelIs("History · No versions yet…"); });
+      const std::atomic_bool cancel{false};
+      store.Save(cancel);
+      refresh();
+      waitFor([&] { return labelIs("History (1)…"); });
+
+      store.Save(cancel);
+      refresh();
+      refresh();
+      waitFor([&] { return labelIs("History (2)…"); });
+      assert(folder == pane->Path());
+      SetHistorySettings(BMessage());
+      refresh();
+      waitFor([&] { return !pane->HasHistoryHint() && !pane->IsScanning(); });
+    }
+    assert(std::filesystem::remove_all(storePath) > 0);
+  }
   assert(pane->MatchPattern("visible.txt", true) == 1);
   // Haiku can resolve /tmp through an alias when loading the folder.
   const auto selected = pane->Selected();
   assert(selected == std::vector<std::string>{
                          std::string(pane->Path()) + "/visible.txt"});
+  workspace(Workspace::tviskipt);
+  const std::string previousRight = rightPane->Path();
+  rightPane->Navigate(otherFolder.c_str());
+  waitFor([&] { return !rightPane->IsScanning(); });
+  for (int focus = 0; focus < 2; ++focus) {
+    send(kCompareFolders);
+    BWindow *dialog = nullptr;
+    for (int32 i = 0; i < app.CountWindows(); ++i) {
+      auto *candidate = app.WindowAt(i);
+      if (candidate && !strcmp(candidate->Title(), "Listi: Compare folders"))
+        dialog = candidate;
+    }
+    assert(dialog && dialog->Lock());
+    auto *leftPath = dynamic_cast<BTextControl *>(dialog->FindView("compare left"));
+    auto *rightPath = dynamic_cast<BTextControl *>(dialog->FindView("compare right"));
+    assert(leftPath && std::string(leftPath->Text()) == pane->Path());
+    assert(rightPath && std::string(rightPath->Text()) == rightPane->Path());
+    BMessage compare('cmqu');
+    dialog->MessageReceived(&compare);
+    dialog->Unlock();
+    waitFor([&] {
+      assert(dialog->Lock());
+      const bool ready = leftPath->IsEnabled();
+      dialog->Unlock();
+      return ready;
+    });
+    assert(dialog->Lock());
+    auto *rows = dynamic_cast<BColumnListView *>(dialog->FindView("folder comparison results"));
+    auto *detail = dynamic_cast<BTextView *>(dialog->FindView("compare detail"));
+    assert(rows && detail);
+    int verified = 0;
+    for (int32 i = 0; i < rows->CountRows(); ++i) {
+      auto *row = rows->RowAt(i);
+      const std::string name = static_cast<BStringField *>(row->GetField(0))->String();
+      if (name != "visible.txt" && name != "another.zip")
+        continue;
+      const bool onLeft = name == "visible.txt";
+      assert(std::string(static_cast<BStringField *>(row->GetField(1))->String()) ==
+             (onLeft ? "Only in left" : "Only in right"));
+      rows->DeselectAll();
+      rows->AddToSelection(row);
+      BMessage selectedRow('cmse');
+      dialog->MessageReceived(&selectedRow);
+      const auto expected = onLeft ? "Left: " + file : "Right: " + marker;
+      assert(std::string(detail->Text()).find(expected) != std::string::npos);
+      ++verified;
+    }
+    assert(verified == 2);
+    dialog->Quit();
+    send(kSwitch);
+  }
+  rightPane->Navigate(previousRight.c_str());
+  waitFor([&] { return !rightPane->IsScanning(); });
+  puts("Folder comparison keeps paths, rows and details on their physical side with either panel active");
   // Use the actual File view menu in each workspace. A recursive snapshot
   // must replace only the active file list, never open another window.
   for (auto mode : {Workspace::einn, Workspace::askr, Workspace::tviskipt,
@@ -760,6 +877,13 @@ int main(int argc, char **argv) {
   send(kPreviewOtherPanel);
   assert(right->Page(Page::Preview) == inspect &&
          right->Current() == Page::Preview);
+  send(kCreateLink);
+  assert(!window->FindView("question"));
+  send(kDuplicate);
+  const auto *duplicateQuestion = dynamic_cast<BTextView *>(window->FindView("question"));
+  assert(duplicateQuestion && std::string(duplicateQuestion->Text()) ==
+         "Duplicate: " + file + "\nIn: " + temp);
+  send(kInlineCancel);
   auto textVisible = [&] {
     auto *scroll = inspect->FindView("preview scroll");
     return scroll && !scroll->IsHidden();
@@ -795,8 +919,8 @@ int main(int argc, char **argv) {
   BMessage switchTab(Listi::kPanelPage);
   switchTab.AddInt32("pane", 1);
   switchTab.AddInt32("page", static_cast<int32>(Page::Search));
-  for (const char *answer : {"Cancel", "Discard"}) {
-    assert(window->PostMessage(&switchTab) == B_OK);
+  // Release the owner lock while its document confirmation is running.
+  auto answerDocument = [&](const char *answer) {
     window->Unlock();
     BAlert *prompt = nullptr;
     for (int i = 0; i < 250 && !prompt; ++i) {
@@ -814,6 +938,10 @@ int main(int argc, char **argv) {
     queryTitle.AddSpecifier("Title");
     assert(BMessenger(window).SendMessage(&queryTitle, &reply, 2000000, 2000000) == B_OK);
     assert(window->Lock());
+  };
+  for (const char *answer : {"Cancel", "Discard"}) {
+    assert(window->PostMessage(&switchTab) == B_OK);
+    answerDocument(answer);
     if (std::string(answer) == "Cancel") {
       assert(right->Current() == Page::Preview && right->FindView("editor text") == editor);
       assert(std::string(editor->Text()) == "unsaved draft");
@@ -823,6 +951,55 @@ int main(int argc, char **argv) {
   assert(pane->Selected() == selected && std::string(rightQuery->Text()) == "right-only");
   std::string onDisk;
   assert(std::getline(std::ifstream(file), onDisk) && onDisk == "visible selection");
+  // Edit the selected file in the left pane, not the currently active search tool.
+  select(Page::Files);
+  send(kPreviewOtherPanel);
+  send(kEdit);
+  editor = dynamic_cast<BTextView *>(right->FindView("editor text"));
+  assert(editor);
+  editor->SetText("second unsaved draft");
+  auto openCustomization = [&] {
+    send(kOpenWorkspaceEditor);
+    for (int32 i = 0; i < app.CountWindows(); ++i) {
+      auto *dialog = app.WindowAt(i);
+      if (dialog && !strcmp(dialog->Title(), "Customize workspace"))
+        return BMessenger(dialog);
+    }
+    return BMessenger();
+  };
+  auto customization = openCustomization();
+  assert(customization.LockTarget());
+  auto *draftWindow = dynamic_cast<BWindow *>(customization.Target(nullptr));
+  auto *labels = dynamic_cast<BListView *>(draftWindow->FindView("saved profiles"));
+  assert(labels && labels->CountItems() == 0);
+  auto *nameProfile = dynamic_cast<BTextControl *>(draftWindow->FindView("profile name"));
+  assert(nameProfile);
+  nameProfile->SetText("Cancellation check");
+  BMessage addProfile('wpad'), saveProfile('wsav');
+  draftWindow->MessageReceived(&addProfile);
+  assert(labels->CountItems() == 1);
+  draftWindow->MessageReceived(&saveProfile);
+  draftWindow->MessageReceived(&saveProfile); // A queued repeat must not apply twice.
+  draftWindow->Unlock();
+  answerDocument("Cancel");
+  assert(right->FindView("editor text") == editor && std::string(editor->Text()) == "second unsaved draft");
+  waitFor([&] {
+    if (!customization.LockTarget()) return false;
+    const bool kept = !draftWindow->IsHidden() && labels->CountItems() == 1;
+    draftWindow->Unlock();
+    return kept;
+  });
+  assert(customization.SendMessage(&saveProfile) == B_OK);
+  answerDocument("Discard");
+  waitFor([&] { return !customization.IsValid(); });
+  customization = openCustomization();
+  assert(customization.LockTarget());
+  draftWindow = dynamic_cast<BWindow *>(customization.Target(nullptr));
+  labels = dynamic_cast<BListView *>(draftWindow->FindView("saved profiles"));
+  assert(labels && labels->CountItems() == 1 &&
+         !strcmp(dynamic_cast<BStringItem *>(labels->ItemAt(0))->Text(), "Cancellation check"));
+  draftWindow->Quit();
+  puts("Workspace save cancellation retains both drafts; retry applies one profile");
   BMessage closePreview(Listi::kClosePanelPage);
   closePreview.AddInt32("pane", 1);
   window->MessageReceived(&focusPreview);
@@ -986,6 +1163,38 @@ int main(int argc, char **argv) {
          displayedFolder.st_ino != alternateFolder.st_ino);
   auto *jobHistory = dynamic_cast<BTextView *>(window->FindView("history"));
   assert(jobHistory);
+  // Exercise the same selection, inline prompt and queue as the Rename action.
+  for (const bool directory : {false, true}) {
+    const std::string oldLeaf = directory ? "ui-folder" : "ui-file";
+    const std::string newLeaf = oldLeaf + "-renamed";
+    const auto original = std::filesystem::path(sourcePath) / oldLeaf;
+    const auto renamed = original.parent_path() / newLeaf;
+    if (directory)
+      assert(std::filesystem::create_directory(original));
+    assert(std::ofstream(directory ? original / "child" : original) << "rename payload");
+    pane->Reload();
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern(oldLeaf.c_str(), true) == 1; });
+    send(kRename);
+    auto *accept = promptButton("Rename");
+    assert(accept && !promptButton("Replace"));
+    auto *question = window->FindView("question")->Parent();
+    BTextControl *name = nullptr;
+    for (int32 i = 0; i < question->CountChildren() && !name; ++i)
+      name = dynamic_cast<BTextControl *>(question->ChildAt(i));
+    assert(name && oldLeaf == name->Text());
+    name->SetText(newLeaf.c_str());
+    assert(accept->Invoke() == B_OK);
+    waitFor([&] { return std::filesystem::exists(renamed); });
+    assert(!std::filesystem::exists(original));
+    std::string payload;
+    std::ifstream contents(directory ? renamed / "child" : renamed);
+    assert(std::getline(contents, payload) && payload == "rename payload");
+    contents.close();
+    if (directory)
+      assert(std::filesystem::remove(renamed / "child"));
+    assert(std::filesystem::remove(renamed));
+  }
+  fprintf(stderr, "PASS local file and folder rename through inline prompt and queue\n");
   struct GuardCase { uint32 command, acceptance; const char *button, *name; };
   for (const auto &test : {GuardCase{kNewFile, kNameAccepted, "Create file", "New file"},
                            GuardCase{kMkdir, kNameAccepted, "Create folder", "New folder"},
@@ -1075,10 +1284,7 @@ int main(int argc, char **argv) {
     waitFor([&] { return !pane->IsScanning(); });
     Listi::PutFileClipboard({file}, true);
     send(kClipboardPaste);
-    auto *move = promptButton("Move entries");
-    assert(move);
-    Listi::InterruptedVolumes().Block(marker);
-    assert(move->Invoke() == B_OK);
+    assert(!promptButton("Move entries") && !promptButton("Save archive as"));
     waitFor([&] {
       assert(be_clipboard->Lock());
       const bool released = !be_clipboard->Data()->HasString("listi:paste-lease");

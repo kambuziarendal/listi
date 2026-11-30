@@ -4,6 +4,10 @@
 #include "Sha256.h"
 #include "UnavailableVolume.h"
 #include <Application.h>
+#include <Button.h>
+#include <TextControl.h>
+#include <thread>
+#include <system_error>
 #include <CheckBox.h>
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
@@ -51,6 +55,39 @@ bool state(const CompareResult &r, const std::string &name, CompareState s) {
     if (e.relative == name)
       return e.state == s;
   return false;
+}
+bool RecoversFromLaunchFailure(const std::string &left, const std::string &right) {
+  static bool failNext;
+  failNext = true;
+  auto *window = OpenFolderCompare(left, right, [](std::function<void()> run) {
+    if (failNext) {
+      failNext = false;
+      throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+    }
+    return std::thread(std::move(run));
+  });
+  BMessenger target(window);
+  if (!window->Lock()) return false;
+  BMessage compare('cmqu');
+  window->MessageReceived(&compare);
+  const auto *summary = dynamic_cast<BTextView *>(window->FindView("compare summary"));
+  const auto *path = dynamic_cast<BTextControl *>(window->FindView("compare left"));
+  const bool recovered = !failNext && !FolderCompareBusy() &&
+      window->QuitRequested() && path && path->IsEnabled() && summary &&
+      std::string(summary->Text()).find("Could not start comparison:") == 0;
+  if (recovered) window->MessageReceived(&compare);
+  window->Unlock();
+  bool retried = false;
+  for (int i = 0; recovered && i < 500 && !retried; ++i) {
+    if (window->LockWithTimeout(20000) == B_OK) {
+      retried = !FolderCompareBusy() && path->IsEnabled() &&
+          std::string(summary->Text()).find("Names and sizes match.") != std::string::npos;
+      window->Unlock();
+    }
+    if (!retried) snooze(10000);
+  }
+  target.SendMessage(B_QUIT_REQUESTED);
+  return recovered && retried;
 }
 bool NumericSizeOrder(const std::string &left,
                       const std::string &right) {
@@ -184,6 +221,8 @@ int main() {
   mkdir(l.c_str(), 0700);
   mkdir(r.c_str(), 0700);
   try {
+    check(RecoversFromLaunchFailure(l, r),
+          "worker launch failure reports an error, permits close and retries successfully");
     put(l + "/a", std::string(10, 'a'));
     put(l + "/b", "bb");
     check(NumericSizeOrder(l, r),

@@ -103,10 +103,20 @@ void CheckMappings(const std::string &folder) {
         if (a == 1 && b == 2 && c == 5 && preview.blocked != 3)
           fail();
         auto result = Run(preview.job, {});
-        if (result.completed || result.errors.empty() ||
+        if (result.completed || result.cancelled ||
+            result.errors != std::vector<std::string>{kBulkRenamePreviewOnly} ||
             result.bulkRenameUndo || result.bulkRenameRecoveryNeeded ||
             result.outcomes.size() != sources.size())
           fail();
+        const std::array<size_t, 3> targets{a, b, c};
+        for (size_t i = 0; i < sources.size(); ++i) {
+          const auto &outcome = result.outcomes[i];
+          if (outcome.source != sources[i] ||
+              outcome.destination != Join(folder, names[targets[i]]) ||
+              outcome.status != "unprocessed" ||
+              outcome.detail != kBulkRenamePreviewOnly)
+            fail();
+        }
         if (snapshot() != original)
           fail();
       }
@@ -116,7 +126,8 @@ void CheckMappings(const std::string &folder) {
     unlink(source.c_str());
   unlink(occupied.c_str());
   rmdir(folder.c_str());
-  Check(true, "216 mappings preview valid names and blocked chains without permitting writes");
+  Check(true, "216 mappings (including free, occupied and duplicate targets) "
+              "retain all names and bytes; every row reports unprocessed");
 }
 } // namespace
 

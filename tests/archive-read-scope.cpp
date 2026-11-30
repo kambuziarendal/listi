@@ -30,11 +30,15 @@ int main(){BApplication app("application/x-vnd.Listi-ArchiveReadScope");char tem
    TransferControl cancelled;cancelled.proceed=[] {return false;};bool stopped=false;try{content(b,cancelled);}catch(const Cancelled&){stopped=true;}
    check(stopped&&content(b)=="bbbb",std::string(format)+" cancellation discards reader and next operation recovers");
    std::ofstream(root+"/a")<<"new content";auto edit=PrepareArchiveEditJob(create.destination,{root+"/a"},{});Hooks replace;replace.conflict=[](const std::string&){return Decision::Replace;};
-   check(Run(edit,replace).completed==1&&StatFile(a,entry)&&entry.size==11&&content(a)=="new content",std::string(format)+" publication invalidates metadata and reader in same scope");
+   edit.archiveOutputLeaf=std::string("first-")+format;
+   check(Run(edit,replace).completed==1 && content(a)=="aaaa" &&
+         rename(Join(root,edit.archiveOutputLeaf).c_str(),create.destination.c_str())==0 && StatFile(a,entry)&&entry.size==11&&content(a)=="new content",std::string(format)+" external replacement invalidates metadata and reader in same scope");
    if (std::string(format) == "tgz")
      check(StatFile(b,entry)&&entry.modifiedKnown&&entry.modified==0,"editing TAR preserves an unchanged member's explicit Unix epoch");
    std::ofstream(root+"/c")<<"cccc";edit=PrepareArchiveEditJob(create.destination,{root+"/c"},{});
-   check(Run(edit,{}).completed==1&&ListFiles(archive).size()==3,std::string(format)+" added member invalidates cached directory set");
+   edit.archiveOutputLeaf=std::string("second-")+format;
+   check(Run(edit,{}).completed==1 && ListFiles(archive).size()==2 &&
+         rename(Join(root,edit.archiveOutputLeaf).c_str(),create.destination.c_str())==0 && ListFiles(archive).size()==3,std::string(format)+" added member invalidates cached directory set");
   }
   check(content(a)=="new content",std::string(format)+" reader is usable after scope cleanup");
  }

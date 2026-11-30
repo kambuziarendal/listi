@@ -8,6 +8,9 @@
 #include "Pane.h"
 #include "MainWindowMenu.h"
 #include <Roster.h>
+#include <Button.h>
+#include <TextControl.h>
+#include <StringView.h>
 #include <Window.h>
 #include <mutex>
 #include <Directory.h>
@@ -82,6 +85,12 @@ std::string physical(const std::string &a) { return ParseLocation(a).archive; }
 std::string fingerprint(const std::string &a) {
   return FindArchiveVolumes(physical(a)).Fingerprint();
 }
+std::string saveCopy(const std::shared_ptr<ArchiveEditSession> &session, const Hooks &hooks = {}) {
+  const auto source = ParseLocation(session->Member()).archive;
+  const auto leaf = std::to_string(++serial) + "-" + Leaf(source);
+  session->SaveAs(leaf, hooks);
+  return OpenArchive(Join(ParentLocation(source), leaf));
+}
 // Observe the exact B_REFS_RECEIVED file handed to the external editor,
 // without launching or closing an unrelated desktop application in the VM.
 std::mutex launchedMutex;
@@ -115,19 +124,66 @@ void EditFromRefreshedPane(const std::string &url, const std::string &savedArchi
   if (work.empty()) throw std::runtime_error("external editor never received its working file");
   check(bytes(work) == "intentional edit", "external editor receives refreshed member");
   writeFile(work, "external save");
-  const auto limit = system_time() + 20000000;
-  while (bytes(member(url)) != "external save" && system_time() < limit)
-    snooze(100000);
-  check(bytes(member(url)) == "external save" && bytes(ChildLocation(url, "keep")) == "keep" &&
-            bytes(savedArchive) == savedBytes, "automatic editor save updates only the chosen archive");
   BMessenger editorWindow;
+  const auto output = Join(root, "pane-export.zip");
   for (int32 i = 0; i < be_app->CountWindows(); ++i) {
     auto *other = be_app->WindowAt(i);
-    if (other && other != window && !strcmp(other->Title(), "Listi: Edit archive file")) {
+    if (other && other != window && !strcmp(other->Title(), "Listi: Edit archive file") && other->Lock()) {
       editorWindow = BMessenger(other);
+      auto *name = dynamic_cast<BTextControl *>(other->FindView("archive output name"));
+      auto *save = dynamic_cast<BButton *>(other->FindView("save archive copy"));
+      check(name && save, "native editor exposes the filename and Save archive as controls");
+      while (save && !save->IsEnabled() && system_time() < until) {
+        other->Unlock();
+        snooze(20000);
+        other->Lock();
+      }
+      if (name && save && save->IsEnabled()) {
+        auto *status = dynamic_cast<BStringView *>(other->FindView("archive edit status"));
+        auto waitForResult = [&](const std::string &previous) {
+          const auto deadline = system_time() + 10000000;
+          while (status && system_time() < deadline) {
+            other->Unlock();
+            snooze(20000);
+            other->Lock();
+            if (save->IsEnabled() && previous != status->Text())
+              return true;
+          }
+          return false;
+        };
+        check(std::string(name->Text()) == SuggestedArchiveCopyName(physical(url)),
+              "new edit session suggests a sibling archive name");
+        const std::string draft = "already-taken.zip";
+        const auto occupied = Join(root, draft);
+        writeFile(occupied, "other file");
+        name->SetText(draft.c_str());
+        std::string previous = status ? status->Text() : "";
+        check(save->Invoke() == B_OK && waitForResult(previous) &&
+                  std::string(status->Text()).find("already exists") != std::string::npos &&
+                  draft == name->Text() && bytes(occupied) == "other file",
+              "failed save keeps the filename draft and occupied target bytes");
+        previous = status ? status->Text() : "";
+        check(other->PostMessage('aeop') == B_OK && waitForResult(previous) &&
+                  std::string(status->Text()).find("Editor opened") != std::string::npos &&
+                  draft == name->Text(),
+              "opening the external editor again preserves the filename draft");
+        name->SetText(Leaf(output).c_str());
+        check(save->Invoke() == B_OK, "submit the chosen unused archive filename");
+      }
+      other->Unlock();
       break;
     }
   }
+  const auto untilSaved = system_time() + 20000000;
+  bool exported = false;
+  while (!exported && system_time() < untilSaved) {
+    try { exported = bytes(member(OpenArchive(output))) == "external save"; }
+    catch (const std::exception &) {}
+    if (!exported) snooze(100000);
+  }
+  check(exported && bytes(member(url)) == "intentional edit" &&
+            bytes(ChildLocation(url, "keep")) == "keep" && bytes(savedArchive) == savedBytes,
+        "explicit editor export creates a readable new archive without changing either original");
   editorWindow.SendMessage(B_QUIT_REQUESTED);
   const auto closing = system_time() + 5000000;
   while (editorWindow.IsValid() && system_time() < closing) snooze(20000);
@@ -186,37 +242,35 @@ int main() {
       check(bytes(current->WorkingFile()) == "replacement member",
             "fresh panel edit opens the displayed replacement bytes");
       writeFile(current->WorkingFile(), "intentional edit");
-      check(current->Save() && bytes(path) == "intentional edit" &&
+      const auto edited = saveCopy(current);
+      check(bytes(member(edited)) == "intentional edit" && bytes(path) == "replacement member" &&
                 bytes(ChildLocation(displayed, "keep")) == "keep" && bytes(saved) == originalBytes,
             "refreshed edit saves only the selected replacement member");
-      EditFromRefreshedPane(displayed, saved, originalBytes);
+      EditFromRefreshedPane(edited, saved, originalBytes);
     }
     {
       const auto a = archive("zip"), other = archive("zip");
       const auto archivePath = physical(a), externalPath = physical(other);
       const auto externalBytes = bytes(externalPath);
       auto session = ArchiveEditSession::Open(member(a), sessions);
-      const auto saved = Join(session->Directory(), "saved");
       const auto journal = Join(session->Directory(), "session");
       const auto oldJournal = bytes(journal), oldVersion = session->ArchiveVersion();
       writeFile(session->WorkingFile(), "private draft");
       bool replaced = false;
       Hooks replaceAfterPublication;
       replaceAfterPublication.fileDone = [&](const std::string &, const std::string &destination) {
-        if (destination == archivePath && bytes(member(a)) == "private draft")
+        if (destination != archivePath && bytes(member(OpenArchive(destination))) == "private draft")
           replaced = rename(externalPath.c_str(), archivePath.c_str()) == 0;
       };
-      check(rejects([&] { session->Save(replaceAfterPublication); }) && replaced &&
-                bytes(archivePath) == externalBytes && bytes(saved) == "original" &&
-                bytes(journal) == oldJournal && session->ArchiveVersion() == oldVersion &&
+      check(rejects([&] { saveCopy(session, replaceAfterPublication); }) && replaced &&
+                bytes(archivePath) == externalBytes && bytes(journal) == oldJournal && session->ArchiveVersion() == oldVersion &&
                 bytes(session->WorkingFile()) == "private draft",
             "external replacement before editor receipt keeps the private draft and old journal");
       writeFile(session->WorkingFile(), "later private draft");
-      check(rejects([&] { session->Observe(); }) &&
-                rejects([&] { ArchiveEditSession::Resume(session->Directory())->Save(); }) &&
+      check(rejects([&] { saveCopy(ArchiveEditSession::Resume(session->Directory())); }) &&
                 bytes(session->WorkingFile()) == "later private draft" &&
                 bytes(archivePath) == externalBytes,
-            "automatic observation and resumed writeback refuse the unrelated archive");
+            "resumed export refuses the unrelated archive");
     }
     for (const auto &format : WritableArchiveFormats()) {
       const auto a = archive(format.id);
@@ -234,33 +288,26 @@ int main() {
       check(!(dir.st_mode & 0077) && !(file.st_mode & 0077) &&
                 bytes(session->WorkingFile()) == "original",
             format.id + " creates private exact working copy");
-      check(!session->Save() && fingerprint(a) == before,
-            format.id + " unchanged working copy never rewrites archive");
       writeFile(session->WorkingFile(), "Edited snapshot " + format.id);
-      check(session->Observe() == ArchiveEditSession::Waiting &&
-                session->Observe() == ArchiveEditSession::Waiting &&
-                session->Observe() == ArchiveEditSession::Changed,
-            format.id + " auto-save waits for stable observations");
-      bool saved = session->Save();
+      const auto edited = saveCopy(session);
+      const auto editedMember = format.id == "ar" ? ChildLocation(edited, "edit.txt") : member(edited);
       FileEntry info;
-      StatFile(m, info);
-      check(saved && bytes(m) == "Edited snapshot " + format.id &&
-                bytes(ChildLocation(a, "keep")) == "keep" &&
-                info.permissions == initial.permissions,
-            format.id + " verified save preserves unrelated member and "
-                        "original permissions");
-      check(PrepareArchiveEditTarget(physical(a)).archiveFormat == format.id,
+      StatFile(editedMember, info);
+      check(bytes(editedMember) == "Edited snapshot " + format.id &&
+                bytes(ChildLocation(edited, "keep")) == "keep" && bytes(m) == "original" &&
+                fingerprint(a) == before && info.permissions == initial.permissions,
+            format.id + " new archive preserves other members and original permissions");
+      check(PrepareArchiveEditTarget(physical(edited)).archiveFormat == format.id,
             format.id + " preserves archive container and compression");
       auto path = session->Directory();
       session.reset();
       session = ArchiveEditSession::Resume(path);
       before = fingerprint(a);
-      check(!session->Save() && fingerprint(a) == before,
-            format.id + " recovery recognizes already saved baseline");
       auto replacement = session->WorkingFile() + ".replacement";
       writeFile(replacement, "atomic editor save");
       rename(replacement.c_str(), session->WorkingFile().c_str());
-      check(session->Save() && bytes(m) == "atomic editor save",
+      const auto next = saveCopy(session);
+      check(bytes(format.id == "ar" ? ChildLocation(next, "edit.txt") : member(next)) == "atomic editor save" && fingerprint(a) == before,
             format.id + " supports atomic editor file replacement");
       check(ArchiveEditSession::Open(m, sessions)->Directory() == path,
             format.id + " reopening member resumes retained session");
@@ -275,9 +322,7 @@ int main() {
         auto session = ArchiveEditSession::Open(m, sessions);
         writeFile(session->WorkingFile(), "encrypted edit");
         ForgetArchivePasswords();
-        check(session->Save(),
-              format.id +
-                  " encrypted edit saves with memory-only password prompt");
+        const auto edited = saveCopy(session);
         ForgetArchivePasswords();
         int prompts = 0;
         SetArchivePasswordPrompt(
@@ -285,7 +330,7 @@ int main() {
               ++prompts;
               return std::make_shared<ArchiveSecret>("Listi-edit-test");
             });
-        check(bytes(m) == "encrypted edit" && prompts == 1,
+        check(bytes(member(edited)) == "encrypted edit" && prompts == 1,
               format.id + " updated archive remains encrypted");
         check(bytes(Join(session->Directory(), "session"))
                       .find("Listi-edit-test") == std::string::npos,
@@ -301,7 +346,7 @@ int main() {
     cancel.proceed = [] { return false; };
     bool cancelled = false;
     try {
-      session->Save(cancel);
+      saveCopy(session, cancel);
     } catch (const Cancelled &) {
       cancelled = true;
     }
@@ -310,13 +355,14 @@ int main() {
           "cancel retains original archive and edited working file");
     auto newFile = root + "/outside";
     writeFile(newFile, "external");
-    Run(PrepareArchiveCopy(Job{Action::Copy, {newFile}, a}), {});
+    auto external = archive("zip");
+    check(rename(physical(external).c_str(), physical(a).c_str()) == 0, "externally replace source archive");
     before = bytes(physical(a));
-    check(rejects([&] { session->Save(); }) && bytes(physical(a)) == before &&
+    check(rejects([&] { saveCopy(session); }) && bytes(physical(a)) == before &&
               bytes(session->WorkingFile()) == "local changes",
           "external archive change blocks save without losing local changes");
     session = ArchiveEditSession::Resume(session->Directory());
-    check(rejects([&] { session->Save(); }),
+    check(rejects([&] { saveCopy(session); }),
           "recovery never silently rebases a stale archive snapshot");
     auto oldWorking = session->WorkingFile();
     // Restart can wait on an archive read or password prompt. Until it
@@ -369,7 +415,7 @@ int main() {
                  Join(intermediate->Directory(), "session").c_str()) == 0,
           "restore unretired intermediate journal for stale-handle checks");
     writeFile(intermediate->WorkingFile(), "draft in retired editor");
-    check(rejects([&] { intermediate->Save(); }) &&
+    check(rejects([&] { saveCopy(intermediate); }) &&
               rejects([&] { intermediate->StartFresh(); }) &&
               bytes(m) == "original" &&
               bytes(intermediate->WorkingFile()) == "draft in retired editor",
@@ -380,45 +426,20 @@ int main() {
     writeFile(root + "/in/other/edit.txt", "original sibling");
     a = archive("zip");
     auto add = PrepareArchiveCopy(Job{Action::Copy, {root + "/in/other"}, a});
+    add.archiveOutputLeaf = "siblings.zip";
     check(Run(add, {}).completed == 1, "created same-basename sibling fixture");
+    a = OpenArchive(Join(root, add.archiveOutputLeaf));
     const auto firstMember = member(a);
     const auto otherMember = ChildLocation(ChildLocation(a, "other"), "edit.txt");
     auto first = ArchiveEditSession::Open(firstMember, sessions);
     auto other = ArchiveEditSession::Open(otherMember, sessions);
     writeFile(first->WorkingFile(), "first edit");
     writeFile(other->WorkingFile(), "sibling draft");
-    check(first->Save() && rejects([&] { other->Save(); }) &&
-              bytes(firstMember) == "first edit" && bytes(otherMember) == "original sibling" &&
-              bytes(other->WorkingFile()) == "sibling draft",
-          "same-basename edits keep separate working copies and reject stale writeback");
-    // Stable unchanged documents can still be large. Cancel while comparing
-    // their second block, before any archive write or change to the baseline.
-    const std::string large(3 * 65536, 'a');
-    writeFile(root + "/in/folder/edit.txt", large);
-    a = archive("tar");
-    auto largeSession = ArchiveEditSession::Open(member(a), sessions);
-    auto unchanged = fingerprint(a);
-    auto cancelledComparison = [&](bool manual) {
-      int polls = 0;
-      Hooks stop;
-      stop.proceed = [&] { return ++polls < 3; };
-      try {
-        if (manual)
-          largeSession->Save(stop);
-        else
-          largeSession->Observe(stop);
-      } catch (const Cancelled &) {
-        return polls == 3;
-      }
-      return false;
-    };
-    check(largeSession->Observe() == ArchiveEditSession::Waiting &&
-              largeSession->Observe() == ArchiveEditSession::Waiting &&
-              cancelledComparison(false) &&
-              largeSession->Observe() == ArchiveEditSession::Unchanged &&
-              cancelledComparison(true) && !largeSession->Save() &&
-              fingerprint(a) == unchanged && bytes(largeSession->WorkingFile()) == large,
-          "cancel interrupts automatic and manual baseline comparisons; retry is unchanged");
+    const auto firstOutput = saveCopy(first), otherOutput = saveCopy(other);
+    check(bytes(member(firstOutput)) == "first edit" && bytes(member(otherOutput)) == "original" &&
+              bytes(ChildLocation(ChildLocation(otherOutput, "other"), "edit.txt")) == "sibling draft" &&
+              bytes(otherMember) == "original sibling" && bytes(firstMember) == "original",
+          "independent same-basename edits export separate versions without rebasing each other");
     writeFile(root + "/in/folder/edit.txt", "original");
     a = archive("tar");
     m = member(a);
@@ -432,12 +453,12 @@ int main() {
         writeFile(session->WorkingFile(), "later editor version");
       }
     };
-    check(session->Save(newer) && changed &&
-              bytes(m) == "first saved version" &&
+    const auto snapshot = saveCopy(session, newer);
+    check(changed && bytes(member(snapshot)) == "first saved version" &&
               bytes(session->WorkingFile()) == "later editor version",
           "editor changes during packing remain local without changing "
           "in-flight snapshot");
-    check(session->Save() && bytes(m) == "later editor version",
+    check(bytes(member(saveCopy(session))) == "later editor version" && bytes(m) == "original",
           "later editor save is applied by the following transaction");
     // Replace a working file with a link: neither target nor archive is
     // touched.
@@ -447,7 +468,7 @@ int main() {
     unlink(session->WorkingFile().c_str());
     symlink(newFile.c_str(), session->WorkingFile().c_str());
     before = bytes(physical(a));
-    check(rejects([&] { session->Save(); }) && bytes(physical(a)) == before &&
+    check(rejects([&] { saveCopy(session); }) && bytes(physical(a)) == before &&
               bytes(newFile) == "external",
           "symlink working file rejected");
     unlink(session->WorkingFile().c_str());
@@ -457,7 +478,7 @@ int main() {
     mkdir(session->Directory().c_str(), 0700);
     mkdir((session->Directory() + "/work").c_str(), 0700);
     writeFile(session->WorkingFile(), "replacement");
-    check(rejects([&] { session->Save(); }) && bytes(physical(a)) == before,
+    check(rejects([&] { saveCopy(session); }) && bytes(physical(a)) == before,
           "replaced private working directory is rejected");
     a = archive("zip");
     m = member(a);
@@ -466,7 +487,7 @@ int main() {
     auto directory = session->Directory();
     session.reset();
     session = ArchiveEditSession::Resume(directory);
-    check(session->Save() && bytes(m) == "retained after process restart",
+    check(bytes(member(saveCopy(session))) == "retained after process restart" && bytes(m) == "original",
           "unsaved disk copy survives session recreation and saves on explicit "
           "resume");
     const auto broken = sessions + "/edit-broken";
@@ -487,6 +508,7 @@ int main() {
     writeFile(two, "two");
     auto j1 = PrepareArchiveCopy(Job{Action::Copy, {one}, a}),
          j2 = PrepareArchiveCopy(Job{Action::Copy, {two}, a});
+    j1.archiveOutputLeaf = j2.archiveOutputLeaf = "race.zip";
     Result r1, r2;
     std::thread t1([&] { r1 = Run(j1, {}); }), t2([&] { r2 = Run(j2, {}); });
     t1.join();

@@ -152,7 +152,19 @@ class InspectorEditor : public BGroupView {
   bool Save() {
     try {
       if (Changed()) {
-        document->Save(std::string(body->Content()));
+        const auto confirmSharedWrite = [&](nlink_t links) {
+          const std::string warning = "“" + leaf + "” has " + std::to_string(links) +
+              " hard links. Saving changes the contents at every name for this file.";
+          auto *alert = new BAlert("Save linked file", warning.c_str(), "Cancel",
+                                   "Save all links", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+          alert->SetDefaultButton(alert->ButtonAt(0));
+          alert->SetShortcut(0, B_ESCAPE);
+          return alert->Go() == 1;
+        };
+        if (!document->Save(std::string(body->Content()), confirmSharedWrite)) {
+          Status("Not saved. Your edits are still open.");
+          return false;
+        }
         BMessage changed('isav');
         changed.AddString("path", path.c_str());
         be_app->PostMessage(&changed);

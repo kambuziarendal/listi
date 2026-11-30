@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ArchiveEditor.h"
+#include "ArchiveJobs.h"
+#include <TextControl.h>
 #include "ReadWorker.h"
 #include "ReadStatus.h"
 #include "VirtualFile.h"
@@ -89,18 +91,19 @@ struct Delivery {
 class EditorWindow : public BWindow {
   std::shared_ptr<Delivery> delivery = std::make_shared<Delivery>();
   std::shared_ptr<Listi::ArchiveEditSession> session;
-  std::unique_ptr<BMessageRunner> timer;
+  BTextControl *outputName;
   BStringView *status, *copy;
   BButton *open, *save, *folder, *cancel, *restart;
   std::string editor, member, recoveryDirectory;
   Listi::Job shown;
-  bool busy = false, paused = false, closing = false;
+  bool busy = false, closing = false;
   void Status(const std::string &s) {
     status->SetText(s.c_str());
     status->SetToolTip(s.c_str());
   }
   void Controls() {
     open->SetEnabled(!busy && bool(session));
+    outputName->SetEnabled(!busy && bool(session));
     save->SetEnabled(!busy && bool(session));
     folder->SetEnabled(!busy && bool(session));
     cancel->SetEnabled(busy);
@@ -144,18 +147,19 @@ public:
     restart =
         new BButton("Start from current archive...", new BMessage(kRestart));
     open = new BButton("Open editor", new BMessage(kOpen));
-    save = new BButton("Save now", new BMessage(kSave));
+    outputName = new BTextControl("archive output name", "New archive name:", "", nullptr);
+    save = new BButton("save archive copy", "Save archive as", new BMessage(kSave));
     folder = new BButton("Open working folder", new BMessage(kFolder));
     cancel = new BButton("Cancel save", new BMessage(kCancel));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 10)
         .SetInsets(12)
         .Add(Line("archive edit member", member))
         .Add(Line("archive edit instructions",
-                  "Save in your editor. Stable file saves are written back "
-                  "while this window stays open."))
+                  "Save in your editor first, then save a new archive beside the original."))
         .Add(Line("archive edit recovery",
                   "Working copies, including decrypted files, are kept "
                   "privately on this computer after closing."))
+        .Add(outputName)
         .Add(copy)
         .Add(status)
         .AddGroup(B_HORIZONTAL, 8)
@@ -177,13 +181,10 @@ public:
           ? std::string() : view.expectedArchiveSets.begin()->second});
     }
     Controls();
-    BMessage tick(kTick);
-    timer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, 1000000);
     PostMessage(kBegin);
     Show();
   }
   ~EditorWindow() override {
-    timer.reset();
     std::lock_guard<std::mutex> lock(registryMutex);
     windows.erase(std::remove_if(windows.begin(), windows.end(),
                                  [this](const auto &r) {
@@ -209,7 +210,7 @@ public:
                                      : Listi::ArchiveEditSession::Resume(recovery);
         Launch(d.session->WorkingFile(), application);
         d.status =
-            "Editor opened. Saved changes will be written back automatically.";
+            "Editor opened. The original archive will not be changed.";
       });
       return;
     }
@@ -236,7 +237,7 @@ public:
       if (!busy && session) {
         std::string question = "Start a new edit from the current archive? The "
                                "previous working copy is kept here, but will "
-                               "no longer save back automatically:\n\n" +
+                               "no longer be the active edit:\n\n" +
                                session->WorkingFile() +
                                "\n\nClose the old document in your editor "
                                "before using the new copy.";
@@ -267,42 +268,35 @@ public:
       }
       return;
     }
-    if (m->what == kTick || m->what == kSave) {
-      bool manual = m->what == kSave;
-      if (closing || busy || !session || (!manual && paused))
+    if (m->what == kSave) {
+      if (closing || busy || !session)
         return;
-      if (manual) {
-        paused = false;
-        Status("Saving working copy to archive...");
-      }
-      Work(kDone, [this, manual](auto &d, const auto &hooks) {
-        if (manual || session->Observe(hooks) == Listi::ArchiveEditSession::Changed)
-          d.status =
-              session->Save(hooks)
-                  ? "Saved to archive. Working copy retained."
-                  : "Working copy already matches the last saved version.";
+      const std::string leaf = outputName->Text();
+      Status("Saving a new archive...");
+      Work(kDone, [this, leaf](auto &d, const auto &hooks) {
+        const auto archive = Listi::ParseLocation(session->Member()).archive;
+        session->SaveAs(leaf, hooks);
+        d.status = "Saved new archive: " + Listi::ChildLocation(Listi::ParentLocation(archive), leaf);
       });
       return;
     }
     if (m->what == kLoaded || m->what == kDone) {
       std::lock_guard<std::mutex> lock(delivery->mutex);
       busy = false;
-      if (delivery->session) {
+      if (delivery->session && delivery->session != session) {
         session = delivery->session;
         {
           std::lock_guard<std::mutex> guard(registryMutex);
           for (auto &record : windows)
             if (record.window == BMessenger(this)) record.archiveVersion = session->ArchiveVersion();
         }
+        outputName->SetText(Listi::SuggestedArchiveCopyName(Listi::ParseLocation(session->Member()).archive).c_str());
         copy->SetText(session->WorkingFile().c_str());
         copy->SetToolTip(session->WorkingFile().c_str());
       }
       if (!delivery->error.empty()) {
-        paused = true;
-        Status(delivery->error + " Automatic save paused.");
+        Status(delivery->error);
       } else {
-        if (m->what == kLoaded)
-          paused = false;
         if (!delivery->status.empty())
           Status(delivery->status);
       }

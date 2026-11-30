@@ -3,6 +3,7 @@
 #include "ArchiveJobs.h"
 #include "ArchiveVolumes.h"
 #include "FileOperation.h"
+#include "JobSnapshot.h"
 #include "NameFilter.h"
 #include "PaneModel.h"
 #include "Trash.h"
@@ -37,42 +38,36 @@ void TestLoopbackTransfer(const std::string &root) {
     ReadFile(path, [&](const char *data, size_t n) { value.append(data, n); });
     return value;
   };
-  const std::string endpoint = "ftp://127.0.0.1:2128/";
+  const std::string endpoint = "ftp://127.0.0.1:2127/";
   Connection auth;
   auth.username = "listitest";
   auth.password = "fixture-only";
   SetConnection(endpoint, auth);
-  const auto target = ChildLocation(endpoint, LocationLeaf(root));
-  MakeFolder(target); // Exclusive, unique test namespace.
+  // network-metadata-fixture.py seeds a folder and file with no unix.mode.
+  const auto selected = ChildLocation(endpoint, "missing-mode");
+  const std::string delivered = "private-memo";
   const auto source = Join(root, "upload");
   MakeFolder(source);
-  for (const auto name : {"first", "second"})
-    std::ofstream(Join(source, name)) << name;
-  const auto selected = ChildLocation(target, "upload");
-  const Job job{Action::Copy, {source}, target};
+  std::ofstream(Join(source, "first")) << "first";
+  const Job job{Action::Copy, {source}, endpoint};
   const auto refused = Run(job, {});
-  require(!refused.completed && !refused.errors.empty() && ListFiles(target).empty(),
+  FileEntry target;
+  require(!refused.completed && !refused.errors.empty() &&
+              !StatFile(ChildLocation(endpoint, "upload"), target),
           "FTP folder upload should be refused before creating its first entry");
-
-  // Seed the private test namespace directly; downloads remain supported.
-  MakeFolder(selected);
-  for (const auto name : {"first", "second"})
-    UploadFile(Join(source, name), ChildLocation(selected, name), {});
-  const std::string delivered = "first";
   FileEntry folder, file;
   require(StatFile(selected, folder) && StatFile(ChildLocation(selected, delivered), file) &&
               !folder.permissionsKnown && !file.permissionsKnown, "fixture unexpectedly supplied modes");
   const auto downloads = Join(root, "downloads");
   MakeFolder(downloads);
   const Job download{Action::Copy, {selected}, downloads};
-  const auto local = Join(downloads, "upload");
+  const auto local = Join(downloads, LocationLeaf(selected));
   const auto partial = Run(download, {});
   struct stat info{};
   require(partial.partialCopies == 1 && !stat(local.c_str(), &info) && (info.st_mode & 0777) == 0700,
           "unknown FTP directory mode did not stay private");
-  for (const auto name : {"first", "second"})
-    require(!stat(Join(local, name).c_str(), &info) && (info.st_mode & 0777) == 0600 &&
-                bytes(Join(local, name)) == name, "unknown FTP file mode did not stay private");
+  require(!stat(Join(local, delivered).c_str(), &info) && (info.st_mode & 0777) == 0600 &&
+              bytes(Join(local, delivered)) == "private", "unknown FTP file mode did not stay private");
   require(!chmod(local.c_str(), 0755) && !unlink(Join(local, delivered).c_str()), "retry setup failed");
   const auto blocked = Run(download, {});
   require(!blocked.completed && !blocked.errors.empty() && access(Join(local, delivered).c_str(), F_OK),
@@ -256,17 +251,12 @@ int SelfTest() {
       throw std::runtime_error("could not create receipt fixture");
     auto edit = PrepareArchiveEditJob(create.destination, {added}, {});
     const auto oldVersion = edit.expectedArchiveSets.at(create.destination);
+    edit.archiveOutputLeaf = "edited-receipt.ar";
     const auto saved = Run(edit, {});
-    auto guard = ArchiveJobChecks::PublishedArchiveGuard(edit, saved.publishedArchiveVersion);
-    ArchiveJobChecks::VerifyArchiveSets(guard);
-    bool refused = false;
-    try {
-      ArchiveJobChecks::PublishedArchiveGuard(edit, oldVersion);
-    } catch (const std::runtime_error &) {
-      refused = true;
-    }
-    check(saved.completed == 1 && refused && text(added) == "addition",
-          "move cleanup guard accepts writer receipt and rejects prior archive version");
+    check(saved.completed == 1 &&
+              FindArchiveVolumes(Join(root, edit.archiveOutputLeaf)).Fingerprint() == saved.publishedArchiveVersion &&
+              FindArchiveVolumes(create.destination).Fingerprint() == oldVersion && text(added) == "addition",
+          "archive edit receipt identifies the new archive without changing its source");
   } catch (const std::exception &e) {
     std::cerr << e.what() << std::endl;
     check(false, "archive move publication guard");
@@ -358,9 +348,9 @@ int SelfTest() {
             std::string(link, length) == "nested/file",
         "unsafe symlink replacement is refused without changing the existing link");
   r = Run({Action::Copy, {Join(root, "src/tree/nested")}, Join(root, "dst/tree")}, hooks);
-  check(r.errors.empty() &&
-            text(Join(root, "dst/tree/nested/file")) == "test data\n",
-        "replace-all replaces only confirmed conflicts");
+  check(!r.errors.empty() && text(Join(root, "dst/tree/nested/file")) == "keep me" &&
+            text(Join(root, "src/tree/nested/file")) == "test data\n",
+        "replace-all cannot discard an existing file");
   hooks.conflict = [](auto &) { return Decision::Abort; };
   r = Run(copy, hooks);
   check(r.cancelled, "conflict abort is reported");
@@ -412,11 +402,13 @@ int SelfTest() {
           hasNext ? "cancel between moves counts first and leaves next in place"
                   : "cancel after last atomic move does not undo completion");
   }
-  r = Run(
-      {Action::Rename, {Join(root, "dst/large")}, Join(root, "dst/renamed")},
-      hooks);
-  check(r.errors.empty() && exists(Join(root, "dst/renamed")),
-        "rename completes");
+  Job rename{Action::Rename, {Join(root, "dst/large")}, Join(root, "dst")};
+  FreezeLocalJob(rename, rename.destination);
+  rename.destination = Join(root, "dst/renamed");
+  r = Run(rename, hooks);
+  check(r.completed == 1 && r.errors.empty() && !exists(rename.sources.front()) &&
+            exists(rename.destination),
+        "local rename publishes the new name and removes the old name");
   r = Run({Action::MakeDirectory, {}, Join(root, "dst/new folder")}, hooks);
   check(r.errors.empty() && exists(Join(root, "dst/new folder")),
         "create folder completes");
@@ -456,6 +448,7 @@ int SelfTest() {
   // Force the copy/cleanup move path by providing an existing destination.
   write(Join(root, "src/move-progress"), "new data");
   write(Join(root, "dst/move-progress"), "old data");
+  hooks.copyConflict = [](const CopyConflict &) { return Decision::KeepBoth; };
   int completedEvents = 0;
   bool reportedBeforeCleanup = false;
   hooks.fileDone = [&](const std::string &source, const std::string &) {
@@ -464,22 +457,26 @@ int SelfTest() {
   };
   r = Run({Action::Move, {Join(root, "src/move-progress")}, Join(root, "dst")},
           hooks);
-  check(r.completed == 1 && completedEvents == 1 && !reportedBeforeCleanup,
+  check(r.completed == 1 && completedEvents == 1 && !reportedBeforeCleanup &&
+            text(Join(root, "dst/move-progress")) == "old data" &&
+            text(Join(root, "dst/move-progress (2)")) == "new data",
         "move completion is emitted only after source cleanup");
   write(Join(root, "src/move-cancel"), "new data");
   write(Join(root, "dst/move-cancel"), "old data");
   completedEvents = 0;
   hooks.proceed = [&] {
-    return text(Join(root, "dst/move-cancel")) != "new data";
+    return text(Join(root, "dst/move-cancel (2)")) != "new data";
   };
   r = Run({Action::Move, {Join(root, "src/move-cancel")}, Join(root, "dst")},
           hooks);
   check(r.cancelled && r.completed == 0 && completedEvents == 0 &&
             exists(Join(root, "src/move-cancel")) &&
-            text(Join(root, "dst/move-cancel")) == "new data",
+            text(Join(root, "dst/move-cancel")) == "old data" &&
+            text(Join(root, "dst/move-cancel (2)")) == "new data",
         "cancel before move cleanup retains source without a success event");
   hooks.proceed = [] { return true; };
   hooks.fileDone = {};
+  hooks.copyConflict = {};
   const std::string changing = Join(root, "src/changing");
   write(changing, std::string(262144, 'a'));
   struct stat original;
@@ -506,8 +503,8 @@ int SelfTest() {
   };
   r = Run({Action::Copy, {Join(root, "src/disappearing")}, Join(root, "dst")},
           hooks);
-  check(!r.errors.empty() && !exists(Join(root, "dst/disappearing")),
-        "deleted conflict target is detected before commit");
+  check(!r.errors.empty() && text(Join(root, "dst/disappearing")) == "old data",
+        "conflicting file is refused before transfer progress or writes");
   hooks.progress = {};
   mkfifo(Join(root, "src/pipe").c_str(), 0600);
   r = Run({Action::Copy, {Join(root, "src/pipe")}, Join(root, "dst")}, hooks);

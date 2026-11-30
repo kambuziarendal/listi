@@ -21,6 +21,8 @@ struct PaneEntry {
   int64_t size = 0, modified = 0;
   int32_t permissions = -1; // A virtual listing may omit its mode.
   bool modifiedKnown = false;
+  // Older providers supply nonzero times without an explicit presence flag.
+  bool HasModified() const { return modifiedKnown || modified != 0; }
   std::string modifiedFraction, providerIdentity;
   float fraction = 0;
   std::shared_ptr<BBitmap> icon;
@@ -44,6 +46,7 @@ struct SelectionSummary {
 class PaneModel {
 public:
   void Clear();
+  bool searchRowsStale = false; // Keep selection for display, not as a file-operation input.
   std::string archiveVersion; // Set only on complete directory scan, never per member.
   std::string remoteFolderPath, remoteFolderId;
   void BindRemoteView(Listi::Job &, const std::string &destination) const;
@@ -63,7 +66,8 @@ public:
   }
   std::vector<std::string> Selected() const;
   // Non-filesystem disk rows must never become file-operation sources.
-  std::vector<std::string> SelectedFiles() const;
+  std::vector<std::string> SelectedFiles() const { return SelectedFiles(visible); }
+  std::vector<std::string> SelectedFiles(const std::vector<PaneEntry *> &ordered) const;
   std::map<std::string, Listi::NodeIdentity> SelectedLocalIdentities(size_t limit = SIZE_MAX) const;
   std::map<std::string, Listi::FileEntry> SelectedRemoteEntries() const;
   const PaneEntry *OnlySelected() const;

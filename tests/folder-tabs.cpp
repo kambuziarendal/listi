@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: MIT
 #include "Common.h"
+#include "ArchiveJobs.h"
+#include "VirtualFile.h"
 #include "FolderTabs.h"
 #include "MainWindow.h"
 #include "StoredFields.h"
 #include <atomic>
 #include <cstring>
 #include "WorkingSets.h"
+#include "WindowOverview.h"
 #include "PanelTools.h"
 #include "Pane.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
 #include "TerminalPanel.h"
+#include <Alert.h>
 #include <Application.h>
 #include <Button.h>
+#include <ListView.h>
 #include <MenuBar.h>
 #include <NodeMonitor.h>
 #include <TextView.h>
@@ -87,6 +92,63 @@ bool Enter(TerminalPanel &terminal, const char *command) {
   return terminal.HandleKey(&text) && terminal.HandleKey(&enter);
 }
 
+void CheckWorkingSetRetry(BApplication &app, WorkingWindow &owner, const BMessage &set) {
+  BMessage store('wks1'), other;
+  other.AddString("name", "Another set");
+  auto snapshot = StoredItem(set, "window", 0);
+  other.AddMessage("window", &snapshot);
+  store.AddMessage("set", &set);
+  store.AddMessage("set", &other);
+  std::vector<int32> attempted, accepted;
+  auto *dialog = CreateWorkingSetDialog(owner, false, [&](BrowserRequest request) {
+    const int32 index = request.workingSet->GetInt32("setIndex", -1);
+    attempted.push_back(index);
+    if (attempted.size() == 2)
+      return false;
+    accepted.push_back(index);
+    return true;
+  }, store);
+  dialog->Show();
+  dialog->Lock();
+  auto *list = dynamic_cast<BListView *>(dialog->FindView("working set choices"));
+  auto *preview = dynamic_cast<BTextView *>(dialog->FindView("working set preview"));
+  auto *button = dynamic_cast<BButton *>(dialog->FindView("working set accept"));
+  Check(list && preview && button, "open the working set chooser");
+  BMessage submit(*button->Message());
+  dialog->MessageReceived(&submit);
+  Check(accepted == std::vector<int32>{1} &&
+        std::string(button->Label()) == "Open remaining windows" &&
+        strstr(preview->Text(), "1 of 3 windows already queued. Remaining: 2."),
+        "rejected second request leaves the chooser ready for remaining windows");
+  bool acknowledged = false;
+  for (int i = 0; i < app.CountWindows(); ++i) {
+    auto *alert = dynamic_cast<BAlert *>(app.WindowAt(i));
+    if (!alert || !alert->Lock())
+      continue;
+    if (strstr(alert->TextView()->Text(), "first 1 of 3"))
+      acknowledged = alert->ButtonAt(0)->Invoke() == B_OK;
+    alert->Unlock();
+    if (acknowledged)
+      break;
+  }
+  Check(acknowledged, "partial submission notice states exactly what was queued");
+  BMessage selection(*list->SelectionMessage());
+  list->Select(1);
+  dialog->MessageReceived(&selection);
+  Check(std::string(button->Label()) == "Open windows" &&
+        strstr(preview->Text(), "Opens 1 new window."),
+        "selecting another set does not inherit retry progress");
+  list->Select(0);
+  dialog->MessageReceived(&selection);
+  Check(std::string(button->Label()) == "Open remaining windows", "return to the partial set");
+  dialog->MessageReceived(&submit);
+  dialog->MessageReceived(&submit); // A second click may already be in the looper queue.
+  Check(attempted == std::vector<int32>{1, 2, 2, 3} &&
+        accepted == std::vector<int32>{1, 2, 3},
+        "retry and a queued double click submit each accepted window exactly once");
+  dialog->Unlock();
+}
+
 void CheckManyTabs(BWindow &window, const fs::path &left, const fs::path &right) {
   auto &panel = Panel(window);
   auto &bar = panel.FolderBar();
@@ -137,6 +199,14 @@ int main() {
   fs::create_directories(a); fs::create_directory(b); fs::create_directory(c);
   std::ofstream(a/"one") << "tab payload";
   std::ofstream(b/"two") << "another file";
+  const auto folderName = "Blå mappe";
+  fs::create_directory(root / folderName);
+  std::ofstream(root / folderName / "fixture") << "tab fixture";
+  auto job = PrepareArchiveJob(false, {(root / folderName).string()});
+  SetArchiveDestination(job, root.string(), "sample.zip");
+  Check(Run(job, {}).errors.empty(), "create archive tab fixture");
+  const auto zipRoot = OpenArchive((root / "sample.zip").string());
+  const auto zipFolder = ChildLocation(zipRoot, folderName);
   Preferences prefs;
   std::optional<BrowserRequest> pending;
   bool accepting = false;
@@ -244,6 +314,7 @@ int main() {
     Check(refused && matching == 2, "middle append refuses incomplete working set");
   }
   const auto set = CaptureWorkingSet("Test", selected);
+  CheckWorkingSetRetry(app, dynamic_cast<WorkingWindow &>(*window), set);
   int queued = 0;
   QueueWorkingSet(set, [&](BrowserRequest request) {
     const auto panel = StoredItem(*request.workingSet, "panel", 0);
@@ -282,9 +353,9 @@ int main() {
   // Hold a real file operation at its conflict prompt, not a timing-sensitive
   // large copy. The shell also waits until we send input after detaching.
   Command(*window, kCopy);
-  auto *replace = dynamic_cast<BButton *>(window->FindView("Replace"));
-  Check(replace, "original window exposes copy conflict controls");
-  WaitFor(*window, [&] { return !replace->IsHidden(); },
+  auto *keepBoth = dynamic_cast<BButton *>(window->FindView("Keep both"));
+  Check(keepBoth, "original window exposes Keep both on a copy conflict");
+  WaitFor(*window, [&] { return !keepBoth->IsHidden(); },
           "copy waits for a conflict decision before detaching");
   Command(*window, Listi::kRightCLI);
   auto *rightCLI = dynamic_cast<TerminalPanel *>(window->FindView(TerminalName(1)));
@@ -358,15 +429,15 @@ int main() {
           "detached workspace switch preserves the tab and selection");
   }
   Command(*detached, kInlineCancel);
-  Check(!replace->IsHidden() && terminal->Active() && terminal->SessionId() == session &&
+  Check(!keepBoth->IsHidden() && terminal->Active() && terminal->SessionId() == session &&
         ReadText(c/"two") == "existing destination" && !fs::exists(root/"cli-answer"),
         "cancelling in the detached window leaves the original queue and moved CLI waiting");
   Check(Enter(*childCLI, "answer"), "continue the waiting command in the detached lister");
   detached->Unlock();
-  Check(replace->Invoke() == B_OK, "continue the file operation in the original window");
+  Check(keepBoth->Invoke() == B_OK, "continue the file operation in the original window");
   WaitFor(*window, [&] {
-    return ReadText(c/"two") == "another file" &&
-           ReadText(root/"cli-answer") == "live:answer" && replace->IsHidden();
+    return ReadText(c/"two") == "existing destination" && ReadText(c/"two (2)") == "another file" &&
+           ReadText(root/"cli-answer") == "live:answer" && keepBoth->IsHidden();
   }, "copy and transferred CLI complete with the chosen destination and input");
   BMessage closeCLI(Listi::kCloseTerminal);
   detached->Lock();
@@ -443,6 +514,24 @@ int main() {
   pending.reset();
   closeCLI.SetInt64("terminal placement", movingCLI->Placement());
   window->MessageReceived(&closeCLI);
+  bar.Rename("");
+  files.Navigate(zipRoot.c_str());
+  Ready(*window);
+  const auto zipTab = bar.ActiveId();
+  const auto tabPrefix = "Tab " + std::to_string(bar.Index() + 1) + ": ";
+  Check(bar.DescribeTab(zipTab) == tabPrefix + "sample.zip", "archive root tab shows its filename");
+  files.Navigate(zipFolder.c_str());
+  Ready(*window);
+  const auto zipLabel = tabPrefix + folderName;
+  Check(bar.DescribeTab(zipTab) == zipLabel, "active tab shows decoded archive folder");
+  bar.OpenDirectory(c.c_str());
+  Ready(*window);
+  Check(bar.DescribeTab(zipTab) == zipLabel, "parked tab shows decoded archive folder");
+  Command(*window, kTabChoose, 0, zipTab);
+  Ready(*window);
+  bar.Rename("My archive");
+  Check(bar.DescribeTab(zipTab) == tabPrefix + "My archive", "custom archive tab label wins");
+  Check(files.Path() == zipFolder, "display labels do not change archive navigation");
   Check(window->QuitRequested(), "original may close independently");
   window->Quit();
   detached->Lock();

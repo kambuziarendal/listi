@@ -37,7 +37,7 @@ class TerminalView;
 
 class TerminalPanel : public BGroupView {
 public:
-  explicit TerminalPanel(BMessenger owner, int lister);
+  explicit TerminalPanel(BMessenger owner, int lister, size_t inputLimit = 1024 * 1024);
   const std::string &StartFolder() const { return startFolder; }
   int64 Placement() const { return placement; }
   int64 SessionId() const { return sessionId; }

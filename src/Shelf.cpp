@@ -55,6 +55,16 @@ ShelfEntry Capture(const std::string &path) {
   return {source, Identity(st), S_ISDIR(st.st_mode),
           CaptureShelfProof(source, st)};
 }
+bool SameObject(const ShelfEntry &a, const ShelfEntry &b) {
+  if (a.proof && b.proof) {
+    const auto &x = *a.proof, &y = *b.proof;
+    return x.device == y.device && x.volumeRoot == y.volumeRoot &&
+           x.entry == y.entry && x.kind == y.kind;
+  }
+  return !a.proof && !b.proof && !a.restored && !b.restored &&
+         a.path == b.path && a.identity.device == b.identity.device &&
+         a.identity.inode == b.identity.inode;
+}
 } // namespace
 
 ShelfState ShelfEntry::State() const {
@@ -93,22 +103,27 @@ size_t Shelf::Add(const std::vector<std::string> &paths,
     additions.push_back(std::move(entry));
   }
   std::lock_guard<std::mutex> lock(mutex);
-  std::set<std::string> existing;
+  std::map<std::string, const ShelfEntry *> existing;
   for (const auto &entry : current.entries)
-    existing.insert(entry.path);
-  additions.erase(std::remove_if(additions.begin(), additions.end(),
-                                 [&](const auto &entry) {
-                                   return !existing.insert(entry.path).second;
-                                 }),
-                  additions.end());
-  if (current.entries.size() + additions.size() > kMaximumEntries)
+    existing.emplace(entry.path, &entry);
+  std::vector<ShelfEntry> unique;
+  for (const auto &entry : additions) {
+    const auto [found, inserted] = existing.emplace(entry.path, &entry);
+    if (inserted) {
+      unique.push_back(entry);
+    } else if (found->second->unresolved || !SameObject(*found->second, entry)) {
+      throw std::runtime_error("The Shelf already has a different or unresolved reference at " +
+          entry.path + ". Nothing added. Open the Shelf and choose Relink or remove the old reference.");
+    }
+  }
+  if (current.entries.size() + unique.size() > kMaximumEntries)
     throw std::runtime_error("The Shelf can hold up to 1024 entries.");
-  if (!additions.empty()) {
-    current.entries.insert(current.entries.end(), additions.begin(),
-                           additions.end());
+  if (!unique.empty()) {
+    current.entries.insert(current.entries.end(), unique.begin(),
+                           unique.end());
     ++current.revision;
   }
-  return additions.size();
+  return unique.size();
 }
 
 std::set<std::string> ShelfSnapshot::RetainSelection(
@@ -120,16 +135,7 @@ std::set<std::string> ShelfSnapshot::RetainSelection(
     if (!paths.count(old.path))
       continue;
     const auto matches = [&](const ShelfEntry &item) {
-      if (old.proof && item.proof) {
-        const auto &a = *old.proof, &b = *item.proof;
-        return a.device == b.device && a.volumeRoot == b.volumeRoot &&
-               a.entry == b.entry && a.kind == b.kind;
-      }
-      // An ordinary session reference on a non-BFS filesystem cannot
-      // be relocated. Its captured path and node must both still agree.
-      return !old.proof && !item.proof && !old.restored && !item.restored &&
-             old.path == item.path && old.identity.device == item.identity.device &&
-             old.identity.inode == item.identity.inode;
+      return SameObject(old, item);
     };
     auto found = std::find_if(entries.begin(), entries.end(), matches);
     if (found != entries.end() &&
@@ -171,12 +177,12 @@ void Shelf::Load(std::vector<ShelfEntry> entries, size_t revision) {
   ++current.revision;
 }
 
-void Shelf::RefreshSavedReferences() {
+bool Shelf::RefreshSavedReferences() {
   auto next = Snapshot();
   ResolveShelfReferences(next.entries);
   std::lock_guard<std::mutex> lock(mutex);
   if (current.revision != next.revision)
-    return;
+    return false;
   for (size_t i = 0; i < next.entries.size(); ++i) {
     auto &old = current.entries[i];
     auto &updated = next.entries[i];
@@ -187,9 +193,10 @@ void Shelf::RefreshSavedReferences() {
          !(old.proof->parent == updated.proof->parent))) {
       current.entries = std::move(next.entries);
       ++current.revision;
-      return;
+      break;
     }
   }
+  return true;
 }
 
 void Shelf::Relink(const std::string &oldPath, const std::string &newPath,

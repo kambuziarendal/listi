@@ -4,13 +4,14 @@ This guide describes the current source tree (0.38.0-49). If you installed the p
 
 **Start with a task**
 
+- [Compare the four workspaces](#choose-a-workspace) · [Stack or tile windows](#independent-file-windows)
 - [Open two folders or save a working set](#window-names-and-layouts) · [Move a tab to another window](#folder-tabs)
 - [Copy or move a selection and check the result](#panels-and-jobs) · [Compare two folders](#folder-comparison)
 - [Find files across folders](#filtering-and-search) · [Collect originals on the Shelf](#navigation-selection-and-native-tools)
 - [Preview or edit a file](#inspect-and-edit-a-file) · [Work inside an archive](#archives) · [Connect to a server](#network-locations)
 - [Save and restore a folder version](#manual-folder-history) · [Set up automatic history](#automatic-folder-history-optional)
 
-For a shorter introduction with screenshots, see the [feature tour](FEATURES.md).
+For a shorter introduction, see the [feature tour](FEATURES.md). The [screenshot notes](screenshots/CREDITS.md) identify the builds shown; some controls differ between versions.
 
 ## Window names and layouts
 
@@ -27,7 +28,7 @@ a CLI removes its floating window from the list without stopping the shell.
 Names normally last for the life of the window. To reuse a layout, choose
 **Window > Save working set…**, name it and select the file windows to include.
 **Open working set…** previews the number of windows and their active panel locations before opening them. It adds new windows with their saved names, positions,
-layouts and folder tabs. Opening a set does not close other windows, launch
+layouts and folder tabs. If only some windows were queued, retry in the same dialog to open just the remaining ones. Opening a set does not close other windows, launch
 shells, repeat file operations or overwrite the saved set. If a folder is
 unavailable, reconnect its volume and reload, or enter another location.
 
@@ -45,11 +46,35 @@ introduction…**. Existing preferences are not reset on upgrade.
 
 Opening **Einn**, switching to it, or detaching a tab to it gives you a compact single-panel window. Resize it normally. Switching back in the same window restores the previous multi-panel frame. To save versions while Listi is closed, see [automatic folder history](#automatic-folder-history-optional). The helper remains off until you enable it in its settings.
 
+### Choose a workspace
+
+Switch under **View > Workspace**. The examples below use the same project folders so you can compare what changes.
+
+![Einn showing the three files in Field notes](screenshots/workspace-einn.png)
+
+*Einn: use a single list when you only need one folder.*
+
+![Askr with Field notes selected in the folder tree beside its file list](screenshots/askr.png)
+
+*Askr: switch between branches in the tree without losing sight of the project hierarchy.*
+
+![Tvískipt with Field notes on the left and Publication on the right](screenshots/tviskipt.png)
+
+*Tvískipt: keep source and destination in view. Here the Copy button names Publication as the destination.*
+
+![Smiðja with a tree beside each list and an empty Inspector on the right](screenshots/smidja.png)
+
+*Smiðja: navigate two folder trees and select a file to inspect it without leaving the workspace.*
+
 ### Folder tabs
 
 Each file pane has its own folder tabs, separate from the Files, Search and Preview tools in Smiðja. **Window > Folder tabs** opens a new tab in the selected folder (otherwise here), duplicates a tab with its current state, renames or moves it, closes it, or reopens the last tab closed in that pane. A single tab stays hidden unless **Always show folder tabs** is selected or the last closed tab can be reopened from the strip. The last file tab cannot be closed on its own; close the window instead.
 
 Click a tab name to switch to it, or click its **×** to close that tab without switching first. The **…** menu shows tabs that do not fit and lets you reopen the last closed tab.
+
+![Field notes and Publication tabs below the menu in one file window](screenshots/tabs.png)
+
+*Click Field notes to return to the other folder in this pane. These tabs switch folders, not windows.*
 
 While browsing files, use **Command+Option+T** for a new tab, **Command+Option+[** and **Command+Option+]** to cycle, and **Command+Option+W** to close a tab. Command+T and Command+Shift+T still open the terminal. The tab strip is for navigation, not a file-drop target: drop onto the file view of a real folder. Switching tabs does not redirect an already queued copy.
 
@@ -58,6 +83,14 @@ While browsing files, use **Command+Option+T** for a new tab, **Command+Option+[
 ### Independent file windows
 
 Choose **Files → New window** (Command+Shift+N) to browse the active folder in another native window. The new browser uses the saved workspace layout and starts its own history, selection, filter and operation queue; Command+N still creates a folder. Choose **Open in new window** from Files or a folder’s context menu to start in the selected folder. The windows can show the same location, and Haiku’s usual Stack & Tile controls work on them.
+
+![Field notes and Publication window title tabs sharing one frame](screenshots/stack.png)
+
+*Stack: use Haiku’s title tabs above the menu to bring either independent Listi window to the front.*
+
+![Two Listi windows tiled side by side, each with its own title and menus](screenshots/tile.png)
+
+*Tile: keep both windows visible. Unlike Tvískipt, each side is a separate browser with its own operation queue.*
 
 From Terminal, use `/boot/system/apps/Listi --new-window [directory]`. Without a directory it opens the default location. In Preferences, the separate-window launch option controls whether launching Listi again from Tracker or Deskbar opens a browser; selecting an existing window only activates it.
 
@@ -116,7 +149,7 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 - **Selection summary:** selected file bytes, folder/link counts and unavailable
   sizes are distinguished. Folder contents and link targets are not recursively
   included in that byte total.
-- **Filter this folder** matches visible names in this pane only. Use **Listi → Find files…** to search subfolders. Clear or Escape removes the filter; Enter returns to the list.
+- **Filter this folder** matches literal text without regard to case, including letters such as Å and Æ. It filters only the visible names in this pane. Use **Listi → Find files…** to search subfolders. Clear or Escape removes the filter; Enter returns to the list.
   The filter is a literal name match, not a wildcard expression.
 - **Keyboard selection:** Space toggles the focused entry; icon views also
   support arrows, Shift+arrows for range selection, Home/End and Enter to open.
@@ -140,7 +173,9 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 ### Tools and preferences
 
 - **View > Show function buttons:** toggle the button bank in Tvískipt or
-  Smiðja. Each remembers its own choice. If the buttons do not fit, use
+  Smiðja. Each remembers its own choice. **Full action buttons** can be
+  changed only while **Show function buttons** is checked. Hiding the buttons
+  preserves the selected mode. If the buttons do not fit, use
   **View > Function actions** instead.
 - **Terminal here:** **Active lister** (Command+T) starts a shell in the active
   local folder. Choose **Left CLI** or **Right CLI** to open or focus the shell
@@ -158,6 +193,11 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   CLI in its own window. To do this in one click, add **CLI in its own window**
   under **View > Workspace > Customize workspace…**. **External terminal
   window** launches the separate terminal application configured in Settings.
+
+  ![Shell docked below the Lunar atlas file panels](screenshots/terminal.png)
+
+  *Check the shell’s working directory with `pwd`. Browsing to another folder above does not redirect a running shell.*
+
 - **Open with:** open one file with another application, or change the Haiku default for that file type.
 - **Properties:** inspect metadata and explicitly save supported local typed
   attributes or ordinary permissions; opening the window alone changes nothing.
@@ -172,22 +212,14 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   that folder’s path. The shell stays open after the command finishes.
   Showing the field does not start a shell or run anything.
 - **Operations:** file jobs appear at the bottom of the browser by default. To make progress, errors and conflict prompts easier to see, choose the separate window in Settings. You can stack, tile or minimize it. When a job needs your decision, the window comes forward. The same job controls are available in either location: pause/resume,
-  cancel and choose Replace/Skip/Abort when conflicts occur. Replace and Skip
-  apply to just one collision unless you explicitly tick the repeat option. For a local copy
-  between regular files, **Keep both** preserves the original and gives the
-  incoming file the proposed numbered name. If another program claims that name
-  first, the copy fails without replacing it. The same protection applies to a regular
-  file copied to an initially unused name. Allow room on the destination for
-  both the staging file and the final copy. During publication the new name
-  can be visible before the copy finishes. If interrupted, consult the job
-  report and recovery inventory before using a partial copy.
-- When replacing a local file or editing an archive, Listi first moves the
-  previous entry into a private recovery folder. It then claims the destination
-  name exclusively. If another program takes that name, Listi leaves its file
-  alone. After an interruption, check the recovery path before using the
-  destination: it may be absent or incomplete. For a symbolic link, choose an
-  unused name instead of replacing an existing entry.
-- **Replace all** applies to pre-existing targets, not to a result already delivered by another source in the same job. For a local copy or move, choose **Keep both** when offered, or skip the entry. An existing folder with a different on-disk spelling is not merged automatically on retry; use a separate name if both folders should survive.
+  cancel, skip a conflict or choose **Keep both** when offered. For a local copy
+  or move onto an existing regular file, Keep both gives the incoming file a
+  separate numbered name. Listi does not move the existing file aside to replace
+  it. For a new file, allow space for both the staging file and the final copy.
+  During publication the **new** name may be visible before all bytes arrive.
+  If interrupted, consult the job report before using the new file.
+- Existing folders can merge. A folder with a different on-disk spelling is
+  not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.
 - A regular copy to FAT can ask **Copy without attributes**: the file bytes can
   be copied, but the FAT volume cannot store the Haiku attributes on the source.
@@ -243,21 +275,28 @@ choices.
 - Favourite formats appear directly; others are grouped under **More formats**.
   Under **Change format…**, use **Format preferences…** to set a favourite, a default or **Ask for a format every time**. Choose a compression level per
   format where supported. Changing format updates the proposed extension.
+  Open dialogs can save different preferences independently. If two dialogs choose
+  different values for the same preference, the later dialog reports the conflict
+  instead of overwriting the first choice.
 - Choose an output folder and name. Extraction proposes a new “... extracted”
   folder rather than merging silently into an existing destination.
 - AES-256 protection for supported ZIP/7z creation, with optional filename
   encryption for 7z.
 - **Forget archive passwords:** explicitly clear the in-memory password cache
   and pending creation tokens; this does not delete decrypted working copies.
-- **Resume archive edits**, **Save now**, **Open working folder** and **Start
+- **Resume archive edits**, **Save archive as**, **Open working folder** and **Start
   from current archive:** manage retained external-editor sessions. Decrypted
   working copies may remain on disk; read the recovery notes below.
+
+![Create archive dialog with ZIP selected and an output path in Issue 01](screenshots/create-archive.png)
+
+*Read the output path before creating the ZIP: the folder shown here is where the new archive will appear.*
 
 ## Inspect and edit a file
 
 Choose the view that fits the task:
 
-- **View > Quick view** (Command+Shift+P) shows the current selection next to the active panel in any workspace. In a two-panel layout, it temporarily replaces the other panel on screen. Move through the active list to inspect another file. Toggle Quick view off to return to the previous layout; the other panel has not navigated away. Space still selects files.
+- **View > Quick view** (Command+Shift+P) shows the current selection next to the active panel in any workspace. In a two-panel layout, it temporarily replaces the other panel on screen. Move through the active list to inspect another file. If another program saves the selected file, click **↻** (Reload preview from file) to read it again without changing your selection. Toggle Quick view off to return to the previous layout; the other panel has not navigated away. Space still selects files.
 - From a file’s context menu, **Preview in other panel** (or **Preview beside file list** in a single-panel workspace) opens Quick view without toggling it off. Click **×** or press **Esc** to return to the file list. **Preview in window** opens a separate viewer.
 - **View** (Command+Shift+V) opens a separate viewer for one file. Escape or Command+W closes it. **View > Inspector panel** keeps an inspector in a two-panel layout instead.
 - **View > Detach Inspector** moves the live Inspector into a resizable window. Put it beside the browser or on another screen. It follows selections in its own browser, not in other Listi windows. Closing the Inspector window or choosing **Dock Inspector** returns it to that browser. An open text draft stays with the Inspector.
@@ -284,7 +323,15 @@ responsive. Use **Search > Find and replace…** (Command+F) for literal text,
 changes the display only. Undo and redo are available in the Edit menu.
 An asterisk in the window title marks unsaved changes. **Save** (Command+S)
 preserves the original UTF-8 marker, LF or CRLF convention and BFS attributes.
+If the file has multiple hard links, Save asks before changing the contents
+under all those names. Cancel leaves the draft open and the file untouched.
+Listi checks the link count again just before writing. This is not a lock
+against another process creating a link during the write.
 Closing with edits offers **Discard**, **Cancel** or **Save**.
+
+![Editor showing palette.py beside the file list](screenshots/source-editor.png)
+
+*Use Detach to give the draft its own window. Done takes you back to the preview.*
 
 If the source was replaced or its bytes changed, Listi refuses the save and
 keeps the edit open. Copy your edited text somewhere safe before reopening
@@ -305,6 +352,10 @@ When converting an image on drop, choosing JPEG puts transparent pixels on a whi
 - **PDF:** use **Previous** and **Next** to inspect individual pages.
 - **Audio or video:** **Play preview** plays a sample of up to 15 seconds using installed Haiku codecs. Choose **Stop preview** to stop early. For a local file, **MediaPlayer** opens the full Haiku player instead. Selection alone does not play or launch anything.
 
+![The selected Earth photograph displayed next to its file list](screenshots/photo-quick-view.png)
+
+*Browse the list to change the preview without opening each photograph in a separate application.*
+
 ![The first page of a Lunar atlas guide displayed in the right-hand Quick view](screenshots/pdf-preview.png)
 
 *Read a PDF page beside the folder it belongs to.*
@@ -314,6 +365,10 @@ When converting an image on drop, choosing JPEG puts transparent pixels on a whi
 The highlighted panel is the source. Direct Copy or Move uses the other panel
 as the destination; clipboard Paste uses the active panel. Accepted jobs retain
 their selected paths and target even if you navigate or switch workspace.
+
+![Copy and Move buttons point from the active list to Issue 01](screenshots/two-panels.png)
+
+*Read the destination on the button before copying. Here it is Issue 01, not the folder containing the selection.*
 
 In a writable local folder, use ordinary **Paste** (Command+V in the file
 panel or **Paste here** in its context menu). File references keep their
@@ -361,20 +416,11 @@ On download, an observed tightening of source folder permissions stops further
 publication. Earlier deliveries stay where they were written; an existing
 destination folder keeps its own permissions.
 
-FTP and FTPS servers choose which entries to list, even with MLSD. Folder
-downloads and comparisons can verify individual visible files, not that the
-server showed every file. A missing name does not by itself mean the name is
-free. For an interactive upload, choose **Ask on conflict** to check each name. For one file you may
-instead explicitly authorize **Overwrite**. When Ask finds a conflict, replace the
-file, skip it or enter another name. The file is uploaded under a temporary
-name and its bytes are checked before publication. If the existing file has
-already been moved to a backup and publication fails, inspect the recovery
-path in Job Details: Listi does not use a second, unconditional FTP rename
-to restore over a possible new arrival. Ask is not an atomic “never overwrite” mode:
-another client may create the destination after the last check, and the
-server may replace it on rename. Do not use this mode when losing a competing
-file would be unacceptable. Unattended uploads, direct rename and same-server
-move are not supported on FTP or FTPS.
+FTP and FTPS are read-only in Listi. Browse, preview, compare or copy files
+from the server. Use SFTP or SMB to upload or change files: FTP cannot
+publish a file without risking replacement of another client's file.
+Folder downloads and comparisons verify visible files only. Even with MLSD,
+the server may hide entries.
 
 Haiku's native
 same-volume move to an unused local name likewise checks the name before a
@@ -389,12 +435,8 @@ See the [virtual USB result](VERIFICATION.md#0361-3-package-results) and the
 [physical USB incident record](VERIFICATION.md#physical-usb-disconnect-during-copy).
 
 Cancelling an upload does not start another
-download to verify or remove temporary files. If the old destination has
-already been renamed, its contents may be at the reported backup path rather
-than the original name. Keep the local source and check the destination and
-reported recovery paths before restoring, deleting, or retrying. A failed
-SMB upload also leaves any uncertain files for manual recovery: Listi cannot
-set an overall time limit on the SMB rollback calls.
+download to verify or remove temporary files. Keep the local source and inspect the destination and any reported recovery
+paths before deleting staged files or retrying.
 
 If Listi stops unexpectedly during a local copy or move, compare the source
 and destination before retrying. A hidden `.listi-copy-*` sibling in the
@@ -411,7 +453,8 @@ Reinstalling an older application package does not undo file operations.
 ## Navigation, selection and native tools
 
 **Select > By pattern** previews the number of visible
-names matching a case-sensitive shell pattern, for example `*.pdf`. It
+names matching a case-sensitive shell pattern, for example `*.pdf`. A question
+mark matches one character: `?.pdf` matches `å.pdf`. The command
 includes matching files, folders, links and visible dotfiles, never the
 parent row. Choose **Select** to replace the panel selection, or **Cancel**
 to keep it. Zero matches leave the selection alone. Changing the panel or
@@ -432,6 +475,10 @@ references. **Actions > Clear Shelf** removes every reference. Neither action de
 moves the original files. Closing and reopening the Shelf keeps its contents;
 quitting Listi clears the working Shelf.
 
+![Shelf showing Observation log.txt and Print checklist.md with their original folders and Ready status](screenshots/shelf.png)
+
+*Check Original folder before acting: the log is in Field notes, while the checklist is in Publication. Adding them to the Shelf did not move either file.*
+
 Use **Collections > Save current Shelf...** to keep a named snapshot of the
 references. **Collections > Load** restores a snapshot to the working Shelf;
 it does not start file jobs. Changes to the working Shelf are not written into
@@ -446,7 +493,9 @@ original. A move that also changed the name, an unavailable volume, or an
 unverifiable reference can require manual attention. Select one unavailable
 row and choose **Relink...** to point it at a file or folder you recognize,
 then save again to keep that change. On filesystems without a supported
-identity proof, reloaded paths require explicit relinking.
+identity proof, reloaded paths require explicit relinking. If **Add to Shelf** finds a
+different file at an existing reference’s path, it leaves the whole selection untouched.
+Relink the old reference, or remove it before adding the new file.
 
 In the Shelf window’s **Actions** menu, **Copy all...** and **Move all...** act on the whole Shelf, not just
 highlighted rows. Choose a destination folder and follow progress in
@@ -474,7 +523,19 @@ file in the receiving folder and won't replace the original or an existing
 output file. The new file grants no broader permissions than the source image
 and the process creation mask allow.
 
-**Bulk rename:** Select two or more entries in one local
+### Rename one file or folder
+
+Select one local file or folder and choose **Files > Rename**. Enter a new
+name in the same folder. If that name is already taken, Listi refuses the
+rename without offering to replace the other entry. This uses ordinary Haiku
+behaviour: Haiku checks whether the name is free, then performs the rename in
+a separate step. If another program creates that exact name between the two
+steps, the rename can overwrite its entry. This narrow race is possible even
+though you never chose Replace.
+
+### Bulk rename
+
+Select two or more entries in one local
 folder and choose **Files > Bulk rename...**. Enter a prefix, suffix, case-sensitive replacement or sequence number, then
 choose **Update preview** to compare current and proposed names.
 Rules preserve extensions. For a swap, select each row, type its complete new
@@ -482,9 +543,7 @@ name and click **Set name**. The preview permits a name another selected row
 will release, but rejects duplicate outputs and occupied, unrelated names.
 In beta the preview does not change any files. Applying or undoing a batch is
 unavailable because another program can replace even an exclusively created
-placeholder before the final rename. For a single local rename, Listi asks
-before replacing an existing entry and checks its identity again after the
-answer. That check does not lock the name.
+placeholder before the final rename.
 See the [roadmap](ROADMAP.md#operations-withheld-in-beta).
 
 **Files > Properties** pins one local entry and exposes timestamps, numeric
@@ -517,7 +576,8 @@ save-back workflow described below.
 *Open once leaves Haiku’s type default alone; changing the default is a separate button.*
 
 **Copy as** in the file context menu copies human-readable text, one item per
-line, without shell quoting. Names retain their extensions. Relative paths
+line, without shell quoting. In Details and Flat View the lines follow the visible
+sort order, including when you filter the list or select only some rows. Names retain their extensions. Relative paths
 start at the displayed folder (the root in Flat View); this option is disabled
 in search results. A newline in a filename remains a newline in the text.
 
@@ -568,6 +628,10 @@ identical filenames; `.` means the starting folder itself. Filter by a literal
 name or relative-folder fragment without rescanning. Filtered-out files are
 deselected. Choose **Refresh** to rescan the same folder with the filter intact.
 
+![Flat View showing six files from Publication and Field notes in one list](screenshots/flat-view.png)
+
+*Read Subfolder to identify the original location: Cover.svg belongs to Publication, while Crater sketches.svg belongs to Field notes.*
+
 Select files and click **Add to Shelf** to collect references to those exact
 originals. If an original is unavailable or has been replaced since the scan,
 the selection is not added. Double-click or press Enter to open a result. You can also
@@ -588,8 +652,14 @@ size and date criteria. Saved searches store criteria, not copies of results.
 Advanced BFS queries can subscribe to live changes. Search results refer to
 original files: deleting a result's file deletes the original. Right-click a result and choose **Show original in panel** to reveal that specific entry.
 
+![Search results include the original folder of each observation file](screenshots/recursive-search.png)
+
+*Use the folder shown with each hit to tell similarly named files apart before opening the original.*
+
 Search is currently limited to one persistent local volume, 5,000 displayed
-hits and 250,000 examined entries, with explicit incomplete/error outcomes.
+hits and 250,000 entries examined in the search scope. A BFS query also has a
+separate limit on volume-wide work: if that limit is reached, the folder may
+have matches the query did not reach.
 Content, archive-internal, remote and multi-volume search are not supported.
 Date filters apply to current files, not historical snapshots.
 
@@ -601,8 +671,9 @@ list in the originating pane; **Back** returns to the previous location.
 Each row refers to its original file and shows its original folder in Details.
 Use normal multiple selection, Copy, preview or Add to Shelf. For a live BFS
 predicate, additions and removals update the list without transferring a
-selection to a replacement file. An unavailable scope is shown as an error;
-Reload retries the same criteria.
+selection to a replacement file. If an update is incomplete, the last complete
+list and its selection stay visible, marked stale. The panel cannot use those
+rows for file operations until a complete refresh. Reload retries the same criteria.
 
 A search is not a physical folder. To paste or drop files, navigate to an
 actual destination folder. Opening a saved search reruns the criteria; no
@@ -611,9 +682,15 @@ files are copied into the saved search.
 ## Folder comparison
 
 **Listi > Compare folders...** compares relative names and types recursively.
+The left and right paths, result labels and details refer to the physical panels,
+not to which panel is active when you open the comparison.
 Size mode does not verify equal content; SHA-256 mode reads content on both
 sides. Comparison is read-only: it does not repair or synchronise anything.
 Permissions, ownership and BFS attributes are not compared.
+
+![Folder comparison shows two different SHA-256 digests for Observations.md](screenshots/folder-compare.png)
+
+*Select a difference to inspect both digests. Equal file sizes alone would miss this change.*
 
 Keep both folders idle for meaningful results. Comparison is not a snapshot;
 remote checks depend on the server's metadata, and hashing can download entire
@@ -630,33 +707,17 @@ capabilities. A successful listing does not establish member-data integrity.
   xz, bzip2, LZMA, lzip or Unix compress (.tar.Z), CPIO and XAR. Zstandard/LZ4 wrappers are gated by the
   installed engine rather than universally promised. Reading support is broader
   than writing support.
-- Unix ar archives support flat regular files. Edits preserve GNU or BSD
-  naming. Debian packages and static libraries are not rebuilt as generic ar;
-  thin archives with external references are not opened.
-- With p7zip installed, Listi can create single-volume ARJ archives with
-  portable ASCII names. Install the optional HaikuPorts `arj` package for
-  compression. Level zero (or no compressor installed) uses Store. Listi
-  can edit archives with its portable header layout. Compatible DOS/Windows ARJ archives can also be read, including
-  compressed members; other header variants are not assumed editable.
-- LHA/LZH can be created and edited when the optional HaikuDepot `lha` tool
-  and libarchive are installed. Level zero stores files; other levels use LH7.
-- Single-volume Microsoft Cabinets support Store at level zero and MSZIP
-  compression at levels 1 to 9 when system zlib is available.
-  Nonempty folders are represented by their member paths. CAB cannot store an
-  empty folder; an edit that would leave one is refused without replacing the
-  archive. Signed, spanned and unsupported Cabinet variants are not editable.
-- Listi can create ISO 9660 data discs. It verifies the member names, contents
-  and permissions and records the image digest in a filesystem attribute.
-  Only images with that matching attribute can be edited. Other images
-  remain browseable where supported; they are not rebuilt as plain data discs.
-- Writable archive folders support Copy/Paste, new folders, rename, entry removal
-  and supported moves. Removing an archive member is not local Trash. Editing
-  rebuilds the container and needs scratch space for extracted content and the
-  new archive; layout, comments and format-specific metadata may change.
-  A read-only archive cannot be edited. Replacing a writable archive keeps
-  its owner, group and permissions. If Listi cannot preserve them, it leaves
-  the original in place. Renaming CPIO members preserves their numeric
-  owner and group, including those of members that were not selected.
+- Local edits are saved as a **new sibling archive**. Add or remove entries,
+  rename a member or create a folder, then enter an unused archive name and
+  choose **Save archive as**. The original archive is not updated. Open the new
+  archive for further changes. Move operations that require removing files
+  from a source after updating an archive are unavailable; use Copy instead.
+- Unix ar archives support flat regular files; Debian packages and static libraries
+  are not rebuilt as generic ar. Portable ARJ creation requires p7zip, with the
+  optional HaikuPorts arj package for compression. LHA/LZH writing requires the
+  optional lha tool and libarchive. Single-volume Microsoft Cabinets support
+  Store and MSZIP. Empty folders cannot be represented. Listi can create ISO
+  9660 data discs; rebuilding requires a matching Listi image digest.
 - Without p7zip, the fallback 7z reader can report older dates as the Unix epoch.
   Listi treats a timestamp reported in second zero as unknown rather than setting
   a potentially incorrect date on the extracted file. Install p7zip for exact dates.
@@ -665,28 +726,9 @@ capabilities. A successful listing does not establish member-data integrity.
 - Selected local multipart 7z and RAR naming families are supported for reading.
   All parts must remain together and unchanged. This does not imply split ZIP,
   split creation or repair support.
-- Supported local archive-to-archive and archive/local moves within the same volume verify destination
-  contents before source cleanup. They are not an atomic two-location
-  transaction and have no automatic crash-resume journal.
-- Archive/local moves refuse unsupported metadata and file types rather than
-  silently discarding them, including BFS attributes, source symlinks, special
-  files and some hard-link cases. Use Copy to retain originals. Moves from TAR and CPIO check numeric ownership, mode and
-  modification time before removing selected members. A move can leave a
-  verified content copy and retain the source when the destination cannot
-  represent its metadata. TAR rewrites also retain access, metadata-change
-  and creation timestamps when present in the original header, and verify
-  them before publication at nanosecond precision. PAX fractions longer than
-  nine decimal places lose the extra digits during a rebuild. A move out of TAR refuses these extra timestamps
-  when their preservation at the destination is not supported.
-  Editing a TAR with recognized extended ACLs,
-  xattrs, sparse records or file flags is refused; a rebuild is not a
-  bit-for-bit preservation of arbitrary vendor-specific PAX headers.
-  When moving local files into other formats, Listi checks the permissions
-  read back and the modification time at the precision the format supports.
-  Job Details records a loss of time precision: generally whole seconds,
-  two-second file times for ARJ and CAB, and no time on implicit CAB folders.
-  Conflicting TAR directory metadata stops a merge rather than changing the
-  existing destination folder.
+- Rebuilding needs scratch space for extracted contents and the new archive.
+  Format-specific limitations still apply. For example, recognized extended
+  ACLs, sparse records and unrepresentable file flags prevent a TAR rebuild.
 - With the p7zip RAR5 reader installed, Listi writes single-volume RAR5 using
   Store (no compression). Ordinary existing RAR5 files, including supported
   compressed members, can be edited if their metadata can be retained.
@@ -694,16 +736,17 @@ capabilities. A successful listing does not establish member-data integrity.
   recovery records and unsupported metadata are not writable.
 - Remote, split and nested archives cannot be edited in place.
 
-A failed or cancelled merge may leave destination copies, and cleanup may stop
-after some verified entries have moved. Inspect both locations before retrying.
+If a write to the new archive fails after its name is claimed, the new file may
+be incomplete. Consult Job Details before opening or retrying it. The original
+archive stays at its original path.
 
 ### Editing an archive member
 
-Select a regular member in a supported writable local archive and choose **Edit**.
-Listi opens a private working copy in the configured external editor. While the
-edit window remains open, stable editor saves can be written back through a
-verified archive rebuild. **Save now** retries a paused save; external archive
-changes stop automatic saving rather than being silently overwritten.
+Choose **Edit** on a supported regular member to open a private working copy.
+Save in the external editor, then enter an unused sibling filename in Listi
+and click **Save archive as**. Saving in the external editor never triggers
+a write into the original archive. If the original changes, Listi refuses
+to rebase the working copy silently.
 
 Working copies and recovery records remain under
 `~/config/settings/Listi_archive_edits/edit-*/`. **Decrypted contents are not
@@ -740,8 +783,7 @@ last lookup and the server operation. Panel transfers retain the destination
 identity from the displayed listing through queuing. Recursive Delete rechecks
 the enclosing directories after listing and before removal. The server removes
 by path, not by identity: a receipt confirms the request, not that a concurrent
-replacement was impossible. On FTP and FTPS, the same limitation applies to
-the final rename of an interactive upload.
+replacement was impossible. FTP and FTPS do not allow remote changes in Listi.
 
 An SFTP transfer reuses its authenticated connection for the job, not the
 metadata returned by earlier requests. It checks the named entry without
@@ -762,12 +804,9 @@ may not be detected. If both folders are available locally, open both
 in local panes and copy there instead. If a file changes during the
 comparison, wait until the save finishes and retry.
 
-When replacing a local file with an SFTP download, Listi checks the current
-remote contents against the staged download. For an upload that would
-replace a file, Listi reads the destination before asking and checks those
-contents again before publication. If the bytes changed while you were
-deciding, the transfer stops for that file. These checks do not lock the
-server between the last read and the rename.
+Downloads cannot replace an existing local file. Uploads cannot replace an existing remote file:
+none of the supported providers can atomically replace only the specific file
+you selected. Upload under a different name instead.
 
 For SFTP, open **Connect** and enter the address and username. Under **Advanced**,
 **SSH private key** defaults to the first readable `id_ed25519`, `id_ecdsa` or
@@ -805,6 +844,10 @@ saved metadata (attributes, mode and modification time) are relative to the prec
 limited to 2,048 entries per version. Changes are not annotated when truncated.
 **Refresh** reloads saved versions. Versions created since 0.38.0-42 follow save order even if the clock moves backward. Each still shows
 its recorded date. Existing versions keep their previous order.
+
+![Folder history at version three with Contact sheet.txt marked Added](screenshots/history-timeline.png)
+
+*Choose the version first. Restore file copies the selected file; Restore folder copies the whole saved version.*
 
 Select a regular file and click **Restore file…**, or **Restore folder…** for
 the entire version. Choose the containing folder and name the new copy.
@@ -857,7 +900,8 @@ reopen it to explicitly connect again.
    configured source to open its saved versions directly, even if Listi was closed.
 4. Open the configured source folder and click **History…** beside the pane
    status. The indicator shows the saved version count, no versions yet, or
-   an unavailable store. No reconnection is needed after restarting Listi or Haiku. Or
+   an unavailable store. After a save, choose **Listi → Refresh** in the source
+   folder to reread the count without leaving the folder. No reconnection is needed after restarting Listi or Haiku. Or
    right-click the folder background and choose **Folder history → Preview in
    other panel** in a two-panel workspace. The opposite folder is kept intact;
    close the preview with **×** to return to it. **Open in window** also

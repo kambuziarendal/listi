@@ -4,9 +4,21 @@ Listi is alpha software that works directly on files. Tests provide evidence for
 specific cases, not proof that every filesystem, server or archive variant is
 safe. Use disposable fixtures and independent backups.
 
+## Closed BFS test candidate
+
+On November 30, 2026, [commit be2c761](https://github.com/kambuziarendal/listi/commit/be2c7617aaddac1ca7f2985508f0bc1ad6eb88b0) passed the full native audit in QEMU on Haiku R1/beta6 x86_64 (hrev59866+79): 98 of 98 suites and 62 of 62 built-in checks, with no skipped cases. This qualifies the following private package for closed testing on BFS:
+
+| Package | SHA-256 |
+| --- | --- |
+| `Listi-0.38.0-49-x86_64.hpkg` | `f034f0080fac58d8b950a21de602a1402657dc789461c2877b37d4f45881e9d7` |
+
+A separate, fresh BFS guest installed that file with its declared dependencies. The installed package, Listi executable and history helper matched the build hashes. The installed app passed all 62 self-tests. Panel copy and move were checked by reopening the destination, checking the source was retained or removed as appropriate, and verifying an unrelated file remained unchanged. The multiwindow test, including archive browsing, passed with the optional libarchive package installed.
+
+This was **not** a physical FAT/USB retest, a public beta or a new download. The [disconnect incident](#physical-usb-disconnect-during-copy) remains unresolved. The revision number alone does not distinguish earlier private builds from this package; use the digest above.
+
 ## Revision 49: source and test package
 
-[Revision 49](https://github.com/kambuziarendal/listi/commit/ada74ccb370fadbfc55fda6c62e0dcb18f561af7) was tested as a Haiku x86_64 package; it is not the [public revision 37 download](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37).
+An earlier [revision 49 build](https://github.com/kambuziarendal/listi/commit/ada74ccb370fadbfc55fda6c62e0dcb18f561af7) was tested as a Haiku x86_64 package; it is not the [public revision 37 download](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37).
 
 - **Local Haiku VM:** All 96 required programs passed across multiple runs of the unchanged candidate. The tab-move check failed on the first run; a later Inspector screenshot check failed while the screen blanker was active. Both passed on rerun. The installed app passed 61 self-tests and the installed multiwindow test.
 - **Optional network fixture:** The FTP metadata test timed out on a passive data connection. It passed on a fresh fixture with a wider forwarded passive-port range and a higher SSH descriptor limit.
@@ -16,6 +28,12 @@ safe. Use disposable fixtures and independent backups.
 None of these checks tested a physical USB disconnect. See the [hardware findings](#physical-usb-disconnect-during-copy).
 
 ## What the evidence covers
+
+On November 30, 2026, the maintainer reported intensive use of Listi on a
+physical PC running Haiku nightly. He reproduced some bugs already reported
+during the audit and encountered no additional bugs in his own use. The exact
+Haiku nightly build and Listi revision were not recorded in this report. This
+is a field observation, not a test result for a specific beta package.
 
 Listi has been used and tested repeatedly on a physical ThinkPad X1 Carbon
 (6th Gen) running Haiku R1/beta6. Reports from hands-on use have led to fixes,
@@ -331,17 +349,18 @@ qualifies bulk metadata, BFS index updates or node-monitor events.
 
 On Haiku R1 beta 6 (hrev59866+79, BFS in QEMU), the two-writer test
 confirmed that rename can replace the entry installed after exclusive create.
-A separate single-rename test retained the selected node and its typed BFS
-attribute. The native queue test exercised confirmation, FTP mode selection
-and submission of an alternative filename through the window controls.
+For single local Rename, try both a file and a populated folder. With an unused
+name, verify success, the original node and BFS attributes at the new name,
+and unchanged contents. With an occupied name, verify refusal, no Replace
+prompt, and unchanged entries at both names. This check does not promise
+protection from another writer creating the target between check and rename.
 
-**FTP publication:** A Haiku client against pyftpdlib on Linux passed nine
-FTP interruption/control cases and five certificate-verified implicit FTPS
-cases. The host independently checked the files left on the server. In a
-separate control the same server accepted RNTO over an existing file. This
-is evidence for one implementation, not a promise about other servers.
-Interrupted publication can leave the original under a reported backup name;
-interrupted staging must not publish a partial file under the requested name.
+**FTP and FTPS:** Use a writable test account. Try to upload to both a free
+name and a name occupied by a file with different bytes. Verify refusal
+before any remote mutation, no stage or new name, and unchanged bytes at
+the occupied name. As a read control, download the existing file and compare
+its contents. An earlier pyftpdlib control accepted RNTO over an existing
+file; the client must not rely on the server to reject that operation.
 
 **Recovery from earlier builds.** An interrupted rename from an older build may have left a hidden
 `.listi-recovery-rename-*` review record in the affected folder. Open **Listi → Review interrupted

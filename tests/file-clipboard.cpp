@@ -101,9 +101,9 @@ int main(int argc, char **argv) {
     paste=PrepareFilePaste(b,&clip); Hooks abort;abort.conflict=[](const auto &){return Decision::Abort;};
     r=Run(paste.jobs[0],abort);FinishFilePaste(paste,Moved(r),&clip);
     Check(r.cancelled && Exists(a+"/one") && ReadFileClipboard(Data(clip))[0].cut,"cancelled conflict retains cut clipboard");
-    paste=PrepareFilePaste(b,&clip);Hooks replace;replace.conflict=[](const auto &){return Decision::Replace;};
+    paste=PrepareFilePaste(b,&clip);Hooks replace;replace.copyConflict=[](const auto &){return Decision::KeepBoth;};
     r=Run(paste.jobs[0],replace);FinishFilePaste(paste,Moved(r),&clip);
-    Check(r.completed==1 && !Exists(a+"/one") && Read(b+"/one")=="original","successful cut replaces only approved target");
+    Check(r.completed==1 && !Exists(a+"/one") && Read(b+"/one")=="original" && Read(b+"/one (2)")=="original","successful cut publishes to a separate name");
     Check(Rejected([&]{ReadFileClipboard(Data(clip));}),"successful move consumes cut entry");
     Write(a+"/one","new source");PutFileClipboard({a+"/one"},true,&clip);
     paste=PrepareFilePaste(c,&clip);
@@ -225,8 +225,11 @@ int main(int argc, char **argv) {
     char target[100]{};auto length=readlink((b+"/link").c_str(),target,99);
     Check(r.completed==1 && length==3 && std::string(target)=="two" && Exists(a+"/two"),"symlink clipboard copies link, not target");
     BNode node((a+"/two").c_str());const char attribute[]="clipboard metadata";node.WriteAttr("Listi:test",B_STRING_TYPE,0,attribute,sizeof(attribute));
-    PutFileClipboard({a+"/two"},false,&clip);paste=PrepareFilePaste(c,&clip);r=Run(paste.jobs[0],replace);BNode copied((c+"/two").c_str());char attr[100]{};
-    Check(r.completed==1 && copied.ReadAttr("Listi:test",B_STRING_TYPE,0,attr,100)==sizeof(attribute) && !strcmp(attr,attribute),"clipboard copy preserves BFS attributes");
+    const std::string destName = Exists(c+"/two") ? c+"/two (2)" : c+"/two";
+    PutFileClipboard({a+"/two"},false,&clip);paste=PrepareFilePaste(c,&clip);r=Run(paste.jobs[0],replace);
+    BNode copied(destName.c_str());char attr[100]{};
+    Check(r.completed==1 && r.completedRoots.size()==1 && r.completedRoots.front().second==destName &&
+          copied.ReadAttr("Listi:test",B_STRING_TYPE,0,attr,100)==sizeof(attribute) && !strcmp(attr,attribute),"clipboard copy preserves BFS attributes");
     BMessage text;text.AddData("text/plain",B_MIME_TYPE,"text",4);Set(clip,text);
     Check(Rejected([&]{PrepareFilePaste(b,&clip);}) && Data(clip).HasData("text/plain",B_MIME_TYPE),"text clipboard is not interpreted as file paths");
     data=saved;items=ReadFileClipboard(data);mode=items[0].key;mode[0]='m';data.ReplaceInt32(mode.c_str(),123);Set(clip,data);
