@@ -4,6 +4,7 @@
 #include "PropertiesWindow.h"
 #include "FileProperties.h"
 #include "ThemeTextView.h"
+#include "Utf8Prefix.h"
 #include <Button.h>
 #include <Alert.h>
 #include <Volume.h>
@@ -41,7 +42,7 @@ struct AttributeRow : BRow {
       if (c == '\n' || c == '\r' || c == '\t')
         c = ' ';
     if (preview.size() > 200)
-      preview = preview.substr(0, 200) + "...";
+      preview = preview.substr(0, Utf8PrefixBytes(preview, 200)) + "...";
     SetField(new BStringField(preview.c_str()), 2);
   }
 };

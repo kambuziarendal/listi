@@ -292,8 +292,8 @@ public:
     p.font.GetFamilyAndStyle(&f, &s);
     char number[32];
     snprintf(number, sizeof(number), "%.6g", p.font.Size());
-    family = new BTextControl("File list font:", f, nullptr);
-    fontSize = new BTextControl("Font size:", number, nullptr);
+    family = new BTextControl("settings font family", "File list font:", f, nullptr);
+    fontSize = new BTextControl("settings font size", "Font size:", number, nullptr);
     folders = new BTextControl("Folder color:", p.folders, nullptr);
     files = new BTextControl("File color:", p.files, nullptr);
     links = new BTextControl("settings link color", "Symbolic link color:",
@@ -408,11 +408,17 @@ public:
         return;
       }
     }
+    BFont selectedFont(prefs.font);
+    if (!*family->Text() || strlen(family->Text()) >= sizeof(font_family) ||
+        selectedFont.SetFamilyAndStyle(family->Text(), nullptr) != B_OK) {
+      ShowInputError(family, "File list font: enter an installed font family.");
+      return;
+    }
     const Preferences before = prefs;
     prefs.folderOpening = Preferences::FolderOpening(folderOpening->IndexOf(folderOpening->FindMarked()));
     prefs.separateWindows = separateWindows->Value();
     prefs.operationsInWindow = operationsPresentation->ItemAt(1)->IsMarked();
-    prefs.font.SetFamilyAndStyle(family->Text(), nullptr);
+    prefs.font = selectedFont;
     prefs.font.SetSize(n);
     prefs.icons = icons->Value();
     prefs.size = size->Value();

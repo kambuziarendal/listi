@@ -44,6 +44,11 @@ void VerifyLocationRegressions() {
   Require(ResolveVirtualRelativePath(archive, "../..") == archive);
   Require(ResolveVirtualRelativePath(archive, "%2e%2e/%2f") ==
           archive + "%252e%252e/%252f");
+  for (const std::string address : {"ftp://fixture/Mixed", "FTP://fixture/Mixed", "FtP://fixture/Mixed"}) {
+    Require(Listi::IsVirtual(address));
+    Require(ParseLocation(address).URL() == "ftp://fixture/Mixed");
+    RequireRejected([&] { ParseLocation(address).RequireNetworkWrite(); });
+  }
   const std::string remote = "sftp://fixture:22/";
   Require(ParseLocation(remote).CanonicalAuthority() ==
           ParseLocation("sftp://FIXTURE/").CanonicalAuthority());

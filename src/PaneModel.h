@@ -66,7 +66,8 @@ public:
   }
   std::vector<std::string> Selected() const;
   // Non-filesystem disk rows must never become file-operation sources.
-  std::vector<std::string> SelectedFiles() const;
+  std::vector<std::string> SelectedFiles() const { return SelectedFiles(visible); }
+  std::vector<std::string> SelectedFiles(const std::vector<PaneEntry *> &ordered) const;
   std::map<std::string, Listi::NodeIdentity> SelectedLocalIdentities(size_t limit = SIZE_MAX) const;
   std::map<std::string, Listi::FileEntry> SelectedRemoteEntries() const;
   const PaneEntry *OnlySelected() const;

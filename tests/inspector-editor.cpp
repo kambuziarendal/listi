@@ -283,6 +283,23 @@ void CheckDiscardPreview(BApplication &app, const std::string &folder) {
   host->Unlock();
   await([&] { return view->File() == path && displays(updated); },
         "explicit Quick view reload displays externally changed bytes at the same path");
+  int reloadCount = 0;
+  for (const auto &sample : {std::make_pair("a\r\nb\nc", false),
+                             std::make_pair("a\rb\rc", false),
+                             std::make_pair("a\r\nb\r\nc", true),
+                             std::make_pair("a\nb\nc", true)}) {
+    // Use a distinct visible marker to wait for this load rather than its predecessor.
+    const std::string marker = std::to_string(++reloadCount) + ": ";
+    std::ofstream(path) << marker << sample.first;
+    host->Lock();
+    Check(reload->Invoke() == B_OK, "reload after changing line endings");
+    host->Unlock();
+    await([&] {
+      auto *action = VisibleButton(view, sample.second ? "Edit" : "Read only");
+      return action && action->IsEnabled() == sample.second && displays(marker + "a\nb\nc");
+    }, "Quick view normalizes the preview and only enables Edit for supported line endings");
+    Check(Read(path) == marker + sample.first, "preview preserves original line endings");
+  }
   host->Lock(); host->Quit();
   unlink(photo.c_str()); unlink(path.c_str());
 }

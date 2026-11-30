@@ -185,11 +185,11 @@ bool WorkspaceSplit::AllowsCommand(uint32 action) const {
     return (Panel(source).Current() == PanelPage::Files ||
             Panel(source).Current() == PanelPage::Flat) &&
            Panel(1 - source).Current() == PanelPage::Files;
-  case kSame: case kCreateLink: case kDuplicate:
+  case kSame: case kCreateLink:
   case kCompareFolders: case kCreateArchive: case kExtractArchive:
     return Panel(0).Current() == PanelPage::Files &&
            Panel(1).Current() == PanelPage::Files;
-  case kClipboardPaste:
+  case kDuplicate: case kClipboardPaste:
   case kClipboardSaveText: case kClipboardSaveImage: case kUndoBulkRename:
   case kEdit: case kEditExternally: case kView: case kPreviewOtherPanel:
   case kExportFileList:

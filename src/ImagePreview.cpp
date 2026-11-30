@@ -241,8 +241,9 @@ public:
       struct stat st;
       const bool writable = !Listi::IsVirtual(source) && length <= off_t(Inspector::kDocumentLimit) &&
           lstat(source.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
-          (st.st_mode & 0222) != 0 && access(source.c_str(), W_OK) == 0;
-      result.AddBool("writable", writable);
+          (st.st_mode & 0222) != 0 && !(st.st_mode & (S_ISUID | S_ISGID)) && access(source.c_str(), W_OK) == 0;
+      if (kind == Inspector::Kind::Unknown)
+        result.AddBool("writable", writable); // "Try as text" still validates on open.
       switch (kind) {
       case Inspector::Kind::Text:
       case Inspector::Kind::Code:
@@ -250,13 +251,19 @@ public:
       case Inspector::Kind::Html: {
         bool truncated;
         const bool standalone = m->GetBool("standalone", false);
-        const auto text = Inspector::ReadText(input, truncated, standalone ? 1024 * 1024 : 256 * 1024);
+        Inspector::LineEndings endings;
+        const auto text = Inspector::ReadText(input, truncated,
+            standalone ? 1024 * 1024 : Inspector::TextLimit, &endings);
+        const char *reason = Inspector::ReadOnlyReason(endings);
+        result.AddBool("writable", writable && !truncated && !reason);
         BString caption = kind == Inspector::Kind::Markdown ? "Markdown source"
                           : kind == Inspector::Kind::Html ? "HTML source"
                           : kind == Inspector::Kind::Code ? "Code"
                           : "Text";
         if (truncated)
           caption << (standalone ? " (first 1 MiB)" : " (first 256 KiB)");
+        else if (reason)
+          caption << ": " << reason;
         result.AddString("caption", caption);
         result.AddString("text", text.c_str());
         break;

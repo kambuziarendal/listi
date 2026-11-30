@@ -398,6 +398,35 @@ void CheckPasteLimit(BApplication &app, const fs::path &folder, ClipboardFixture
   Check(clipboard.SetText("accepted") && Key(target, "v", B_KEY_DOWN, B_COMMAND_KEY) &&
         Key(target, "\n") && Until([&] { return Read(folder / "paste-result") == "accepted"; }),
         "no rejected bytes reach the shell and the next smaller paste arrives intact");
+  Check(Enter(target, "printf '\\033[2J\\033[HA界B'; "
+                      "while [ ! -f rewrite ]; do sleep .05; done; "
+                      "printf '\\033[HAXYZ'; read -r hold") &&
+        Until([&] {
+          return WithWindow(target, [&](BWindow &) {
+            return clipboard.CopyCells(*panel->FindView("terminal screen"), 0, 3) == "A界B";
+          });
+        }), "terminal displays the wide glyph in its original four cells");
+  Check(WithWindow(target, [&](BWindow &) {
+          auto *screen = panel->FindView("terminal screen");
+          const float width = std::ceil(screen->StringWidth("M"));
+          auto drag = [&](float from, float to) {
+            screen->MouseDown(BPoint(5 + from * width, 6));
+            screen->MouseUp(BPoint(5 + to * width, 6));
+            return clipboard.CopySelection(*screen);
+          };
+          return drag(2.2f, 2.8f) == "界" && drag(2.2f, 3.8f) == "界B" &&
+                 drag(3.8f, 2.2f) == "界B" && drag(2.8f, 0.2f) == "A界" &&
+                 drag(0.2f, 2.8f) == "A界" && drag(0.2f, 3.8f) == "A界B";
+        }), "selection includes the full glyph once from either direction");
+  std::ofstream(folder / "rewrite") << "go";
+  Check(Until([&] {
+          return WithWindow(target, [&](BWindow &) {
+            auto *screen = panel->FindView("terminal screen");
+            if (!clipboard.SetText("untouched") || clipboard.CopySelection(*screen) != "untouched")
+              return false;
+            return clipboard.CopyCells(*screen, 0, 3) == "AXYZ";
+          });
+        }), "overwriting selected cells clears the old selection; only a fresh drag copies AXYZ");
   Check(target.SendMessage(B_QUIT_REQUESTED) == B_OK && Until([&] { return !target.IsValid(); }),
         "close paste test window");
 }

@@ -192,19 +192,11 @@ Document::Document(const std::string &selected) : path(selected) {
   original = Bytes(pinned.fd);
   ValidateText(original);
   bom = original.compare(0, kUtf8BomSize, kUtf8Bom) == 0;
-  bool lf = false;
-  text.reserve(original.size());
-  for (size_t i = bom ? kUtf8BomSize : 0; i < original.size(); ++i) {
-    if (original[i] == '\r') {
-      if (++i == original.size() || original[i] != '\n')
-        throw std::runtime_error("Classic CR line endings are preview-only.");
-      crlf = true;
-    } else if (original[i] == '\n')
-      lf = true;
-    text.push_back(original[i]);
-  }
-  if (crlf && lf)
-    throw std::runtime_error("Mixed line endings are preview-only.");
+  text = original.substr(bom ? kUtf8BomSize : 0);
+  const auto endings = NormalizeNewlines(text);
+  if (const char *reason = ReadOnlyReason(endings))
+    throw std::runtime_error(reason);
+  crlf = endings == LineEndings::CRLF;
   Guard();
 }
 

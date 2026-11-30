@@ -767,6 +767,13 @@ int main(int argc, char **argv) {
   send(kPreviewOtherPanel);
   assert(right->Page(Page::Preview) == inspect &&
          right->Current() == Page::Preview);
+  send(kCreateLink);
+  assert(!window->FindView("question"));
+  send(kDuplicate);
+  const auto *duplicateQuestion = dynamic_cast<BTextView *>(window->FindView("question"));
+  assert(duplicateQuestion && std::string(duplicateQuestion->Text()) ==
+         "Duplicate: " + file + "\nIn: " + temp);
+  send(kInlineCancel);
   auto textVisible = [&] {
     auto *scroll = inspect->FindView("preview scroll");
     return scroll && !scroll->IsHidden();

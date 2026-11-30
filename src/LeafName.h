@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <StorageDefs.h>
-#include <algorithm>
+#include "Utf8Prefix.h"
 #include <stdexcept>
 #include <string>
 
@@ -12,10 +12,6 @@ inline std::string SuffixedLeafName(const std::string &stem,
                                     size_t limit = B_FILE_NAME_LENGTH - 1) {
   if (suffix.size() > limit)
     throw std::length_error("The filename suffix is too long.");
-  size_t keep = std::min(stem.size(), limit - suffix.size());
-  while (keep < stem.size() && keep > 0 &&
-         (static_cast<unsigned char>(stem[keep]) & 0xc0) == 0x80)
-    --keep;
-  return stem.substr(0, keep) + suffix;
+  return stem.substr(0, Utf8PrefixBytes(stem, limit - suffix.size())) + suffix;
 }
 }

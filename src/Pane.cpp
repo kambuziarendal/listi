@@ -782,7 +782,8 @@ void Pane::Reload() {
   if (mode == MillerMode) columns->ReloadArchiveColumns();
 }
 std::vector<std::string> Pane::Selected() const {
-  return entries.SelectedFiles();
+  // Native Details headers can sort independently of the model, including by attribute.
+  return mode == 0 ? entries.SelectedFiles(list->DisplayedRows()) : entries.SelectedFiles();
 }
 
 const PaneEntry *Pane::SelectedDisk() const {

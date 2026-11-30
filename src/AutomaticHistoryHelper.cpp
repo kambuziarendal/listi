@@ -204,10 +204,10 @@ private:
     const bool enabled = state.GetBool("enabled", false);
     const bool working = state.GetBool("working", false);
     approved = HistoryPairs(state);
-    if (loadPaths) {
-      for (size_t i = 0; i < approved.size(); ++i) {
-        sources[i]->SetText(approved[i].GetString("path", 0, ""));
-        stores[i]->SetText(approved[i].GetString("path", 1, ""));
+    if (loadPaths || enabled) {
+      for (size_t i = 0; i < sources.size(); ++i) {
+        sources[i]->SetText(i < approved.size() ? approved[i].GetString("path", 0, "") : "");
+        stores[i]->SetText(i < approved.size() ? approved[i].GetString("path", 1, "") : "");
       }
     }
     for (size_t i = 0; i < kHistoryPairLimit; ++i) {

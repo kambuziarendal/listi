@@ -37,7 +37,11 @@ private:
 Kind Identify(const std::string &, Input &);
 constexpr size_t TextLimit = 256 * 1024;
 void ValidateText(std::string_view);
-std::string ReadText(Input &, bool &truncated, size_t limit = TextLimit);
+enum class LineEndings { LF, CRLF, ClassicCR, Mixed };
+LineEndings NormalizeNewlines(std::string &text);
+const char *ReadOnlyReason(LineEndings);
+std::string ReadText(Input &, bool &truncated, size_t limit = TextLimit,
+                     LineEndings *endings = nullptr);
 struct PdfEndOfDocument : std::runtime_error {
   explicit PdfEndOfDocument(int last) : std::runtime_error("End of PDF"), lastPage(last) {}
   int lastPage;

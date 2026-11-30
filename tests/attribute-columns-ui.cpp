@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "FileProperties.h"
+#include "BulkRename.h"
+#include "FileClipboard.h"
+#include <Clipboard.h>
 #include "FileDetails.h"
 #include "Pane.h"
 #include "FileListExportWindow.h"
@@ -226,7 +229,7 @@ int main() {
   try {
     Fixture f;
     Windows windows;
-    std::ofstream(f.first) << "first";
+    std::ofstream(f.first) << "first is larger";
     std::ofstream(f.second) << "second";
     std::ofstream(f.third) << "third";
     Check(chmod(f.first.c_str(), 0644) == 0, "set known starting permissions");
@@ -235,6 +238,9 @@ int main() {
     first.Save(nullptr, kNumber, B_INT32_TYPE, "-14");
     second.Save(nullptr, kLabel, B_STRING_TYPE, "");
 
+    const std::string longPrefix(199, 'a');
+    first.Save(nullptr, "test:two-byte", B_STRING_TYPE, longPrefix + "Øtail");
+    first.Save(nullptr, "test:four-byte", B_STRING_TYPE, longPrefix + "🌍tail");
     const std::vector<std::pair<std::string, time_t>> dates = {
         {f.first, -2208988800LL}, {f.second, 0}, {f.third, 946684800}};
     for (const auto &[path, date] : dates) {
@@ -290,6 +296,14 @@ int main() {
       auto attributes = dynamic_cast<BColumnListView *>(
           properties->FindView("property attributes"));
       Check(attributes != nullptr, "Properties exposes its attribute list");
+      BNode storedAttributes(f.first.c_str());
+      for (const auto &sample : {std::make_pair("test:two-byte", "Øtail"),
+                                 std::make_pair("test:four-byte", "🌍tail")}) {
+        SelectAttribute(*attributes, sample.first);
+        Check(Cell(*attributes->CurrentSelection(), 2) == longPrefix + "..." &&
+                  Listi::AttributeCell(storedAttributes, sample.first) == longPrefix + sample.second,
+              "Properties truncates before a multibyte glyph without changing its stored value");
+      }
       SelectAttribute(*attributes, kLabel);
       auto permissions = dynamic_cast<BTextControl *>(
           properties->FindView("property permissions"));
@@ -519,6 +533,50 @@ int main() {
         Check(std::getline(saved, line) && line.find("\"" + name + "\",") == 0,
               "saved CSV follows panel order");
       Check(!std::getline(saved, line), "no extra CSV rows");
+    }
+    BClipboard pathsClipboard("Listi-column-order-test");
+    for (bool ascending : {true, false}) {
+      const auto expected = ascending ? std::vector<std::string>{f.second, f.first}
+                                      : std::vector<std::string>{f.first, f.second};
+      for (bool header : {true, false}) {
+        {
+          WindowLock lock(browser);
+          auto &list = List(*left, "files");
+          left->Sort({0, true});
+          if (header)
+            list.SetSortColumn(list.ColumnAt(1), false, ascending);
+          else
+            left->Sort({1, ascending});
+        }
+        Check(Await([&] {
+          WindowLock lock(browser);
+          std::vector<std::string> visible;
+          for (const auto *row : left->DisplayedRows())
+            if (row->path == f.first || row->path == f.second)
+              visible.push_back(row->path);
+          return visible == expected;
+        }), "native header and menu size sort order settles");
+        WindowLock lock(browser);
+        auto &list = List(*left, "files");
+        list.DeselectAll();
+        for (int32 i = 0; i < list.CountRows(); ++i) {
+          auto *row = list.RowAt(i);
+          if (Cell(*row, 0) == "first" || Cell(*row, 0) == "second")
+            list.AddToSelection(row);
+        }
+        list.SelectionChanged();
+        const auto selected = left->Selected();
+        Listi::BulkRenameOptions options;
+        options.number = true;
+        auto job = Listi::FreezeBulkRename(f.root, selected, left->SelectedLocalIdentities());
+        const auto preview = Listi::PreviewBulkRename(job, options);
+        Check(preview.rows.size() == 2 && preview.rows[0].after == Listi::Leaf(expected[0]) + " 1" &&
+              preview.rows[1].after == Listi::Leaf(expected[1]) + " 2",
+              "Bulk Rename numbering matches the visible size order");
+        Listi::PutPathsAsText(selected, &pathsClipboard);
+        Check(Listi::ReadClipboardText(&pathsClipboard) == expected[0] + "\n" + expected[1],
+              "Copy Paths matches the visible size order");
+      }
     }
     for (bool ascending : {true, false}) {
       {

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "Common.h"
+#include "ArchiveJobs.h"
+#include "VirtualFile.h"
 #include "FolderTabs.h"
 #include "MainWindow.h"
 #include "StoredFields.h"
@@ -197,6 +199,14 @@ int main() {
   fs::create_directories(a); fs::create_directory(b); fs::create_directory(c);
   std::ofstream(a/"one") << "tab payload";
   std::ofstream(b/"two") << "another file";
+  const auto folderName = "Blå mappe";
+  fs::create_directory(root / folderName);
+  std::ofstream(root / folderName / "fixture") << "tab fixture";
+  auto job = PrepareArchiveJob(false, {(root / folderName).string()});
+  SetArchiveDestination(job, root.string(), "sample.zip");
+  Check(Run(job, {}).errors.empty(), "create archive tab fixture");
+  const auto zipRoot = OpenArchive((root / "sample.zip").string());
+  const auto zipFolder = ChildLocation(zipRoot, folderName);
   Preferences prefs;
   std::optional<BrowserRequest> pending;
   bool accepting = false;
@@ -504,6 +514,24 @@ int main() {
   pending.reset();
   closeCLI.SetInt64("terminal placement", movingCLI->Placement());
   window->MessageReceived(&closeCLI);
+  bar.Rename("");
+  files.Navigate(zipRoot.c_str());
+  Ready(*window);
+  const auto zipTab = bar.ActiveId();
+  const auto tabPrefix = "Tab " + std::to_string(bar.Index() + 1) + ": ";
+  Check(bar.DescribeTab(zipTab) == tabPrefix + "sample.zip", "archive root tab shows its filename");
+  files.Navigate(zipFolder.c_str());
+  Ready(*window);
+  const auto zipLabel = tabPrefix + folderName;
+  Check(bar.DescribeTab(zipTab) == zipLabel, "active tab shows decoded archive folder");
+  bar.OpenDirectory(c.c_str());
+  Ready(*window);
+  Check(bar.DescribeTab(zipTab) == zipLabel, "parked tab shows decoded archive folder");
+  Command(*window, kTabChoose, 0, zipTab);
+  Ready(*window);
+  bar.Rename("My archive");
+  Check(bar.DescribeTab(zipTab) == tabPrefix + "My archive", "custom archive tab label wins");
+  Check(files.Path() == zipFolder, "display labels do not change archive navigation");
   Check(window->QuitRequested(), "original may close independently");
   window->Quit();
   detached->Lock();

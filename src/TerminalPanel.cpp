@@ -323,6 +323,8 @@ public:
   void MouseUp(BPoint point) override {
     MouseMoved(point, B_INSIDE_VIEW, nullptr);
     selection.tracking = false;
+    if (selection.active)
+      selection.text = SelectedText();
   }
 
   void Draw(BRect update) override {
@@ -395,6 +397,7 @@ private:
     int start = 0;
     int end = 0;
     BPoint origin;
+    std::string text;
     bool tracking = false;
     bool active = false;
   } selection;
@@ -480,6 +483,8 @@ private:
     FlushInput();
     if (changed) {
       vterm_screen_flush_damage(screen);
+      if (selection.tracking || (selection.active && SelectedText() != selection.text))
+        selection = {};
       Invalidate();
     }
   }
@@ -508,6 +513,10 @@ private:
         std::clamp(int((point.y - kPadding) / rowHeight), 0, rows - 1);
     const int col =
         std::clamp(int((point.x - kPadding) / columnWidth), 0, columns - 1);
+    // A wide glyph is drawn and stored at its leading cell.
+    VTermScreenCell cell{};
+    if (screen && col > 0 && Cell(row, col, cell) && cell.chars[0] == UINT32_MAX)
+      return row * columns + col - 1;
     return row * columns + col;
   }
 
@@ -518,9 +527,7 @@ private:
     return vterm_state_get_lineinfo(vterm_obtain_state(state), row)->continuation;
   }
 
-  void Copy() {
-    if (!screen || !selection.active)
-      return;
+  std::string SelectedText() const {
     std::string text;
     const int first = std::min(selection.start, selection.end);
     const int last = std::max(selection.start, selection.end);
@@ -554,8 +561,13 @@ private:
         text += '\n';
       }
     }
-    if (!be_clipboard->Lock())
+    return text;
+  }
+
+  void Copy() {
+    if (!screen || !selection.active || !be_clipboard->Lock())
       return;
+    const std::string text = selection.tracking ? SelectedText() : selection.text;
     be_clipboard->Clear();
     if (auto *message = be_clipboard->Data()) {
       message->AddData("text/plain", B_MIME_TYPE, text.data(), text.size());

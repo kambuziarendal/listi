@@ -159,10 +159,10 @@ std::vector<std::string> PaneModel::Selected() const {
       result.push_back(entry->path);
   return result;
 }
-std::vector<std::string> PaneModel::SelectedFiles() const {
+std::vector<std::string> PaneModel::SelectedFiles(const std::vector<PaneEntry *> &ordered) const {
   if (searchRowsStale) return {};
   std::vector<std::string> result;
-  for (const auto *row : visible) {
+  for (const auto *row : ordered) {
     if (row->parent || !IsSelected(row->path))
       continue;
     if (row->unmountedDisk)
