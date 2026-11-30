@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "DirectoryScanner.h"
 #include "UnavailableVolume.h"
+#include "MountedVolumeScope.h"
+#include "RemovableCopy.h"
 #include "ReadWorker.h"
 #include "Common.h"
 #include "FileOperation.h"
@@ -21,6 +23,30 @@
 #include <map>
 #include <sys/stat.h>
 namespace {
+// Capture the mount while healthy. Failure handling must not look up the
+// device or its root after a filesystem call has returned a hard I/O error.
+struct ScanMount {
+  dev_t device = -1;
+  std::string root;
+
+  explicit ScanMount(dev_t id = -1, const char *knownPath = nullptr) {
+    fs_info info{};
+    if (id >= 0 && !fs_stat_dev(id, &info) && Listi::IsWatchableVolume(info)) {
+      device = id;
+      root = Listi::CaptureMountRoot(id);
+      if (root.empty() && knownPath)
+        root = knownPath;
+    }
+  }
+
+  bool BlockOnError(int error) const {
+    if (device < 0 || !Listi::IsRemovableIOError(error))
+      return false;
+    Listi::InterruptedVolumes().Block(root, device);
+    return true;
+  }
+};
+
 void ReadLocalIcon(const entry_ref &ref, int32 pixels, BMessage &row) {
   BBitmap bitmap(BRect(0, 0, pixels - 1, pixels - 1), B_RGBA32);
   if (bitmap.InitCheck() == B_OK &&
@@ -88,9 +114,12 @@ public:
         if (Listi::IsVirtual(path)) {
           ReadVirtualIcon(m->GetString("name", ""), m->GetBool("directory", false), pixels, reply);
         } else {
+          const ScanMount mount(m->GetInt64("device", -1));
           struct stat st, resolved;
           entry_ref ref;
-          if (lstat(path, &st) == 0 && st.st_dev == m->GetInt64("device", -1) &&
+          if (lstat(path, &st) != 0) {
+            mount.BlockOnError(errno);
+          } else if (st.st_dev == m->GetInt64("device", -1) &&
               st.st_ino == m->GetInt64("node", -1) && stat(path, &resolved) == 0 &&
               (S_ISDIR(resolved.st_mode) || S_ISREG(resolved.st_mode)) &&
               get_ref_for_path(path, &ref) == B_OK)
@@ -168,10 +197,10 @@ public:
       if (++count == batchLimit)
         send();
     };
-    std::string inspectionWarning;
+    std::string inspectionWarning, scanError;
     auto row = [&](const char *full, const char *label, bool parent = false,
                    int directory = -1, const struct stat *opened = nullptr,
-                   const Listi::DiskListing *disk = nullptr) {
+                   const Listi::DiskListing *disk = nullptr, const ScanMount *mount = nullptr) {
       if (deliveryFailed || generation->load() != serial ||
           Listi::InterruptedVolumes().Contains(full))
         return;
@@ -179,6 +208,10 @@ public:
       if (directory < 0 ? lstat(full, &st)
                         : fstatat(directory, label, &st, AT_SYMLINK_NOFOLLOW)) {
         const int error = errno;
+        if (mount && mount->BlockOnError(error))
+          return;
+        if (parent && Listi::IsRemovableIOError(error))
+          scanError = std::string("Cannot inspect parent directory: ") + strerror(error);
         if (directory >= 0 && error != ENOENT && inspectionWarning.empty())
           inspectionWarning = std::string("Incomplete listing. Could not inspect ") +
                               label + ": " + strerror(error);
@@ -197,11 +230,19 @@ public:
       bool link = S_ISLNK(st.st_mode);
       bool dir = S_ISDIR(st.st_mode);
       struct stat resolved;
-      const bool resolvedLink = link && !Listi::InterruptedVolumes().ContainsResolved(full) &&
-          (directory < 0 ? stat(full, &resolved)
-                         : fstatat(directory, label, &resolved, 0)) == 0;
-      if (resolvedLink)
-        dir = S_ISDIR(resolved.st_mode);
+      bool resolvedLink = false;
+      if (link && !Listi::InterruptedVolumes().ContainsResolved(full)) {
+        resolvedLink = (directory < 0 ? stat(full, &resolved)
+                                      : fstatat(directory, label, &resolved, 0)) == 0;
+        if (!resolvedLink && Listi::IsRemovableIOError(errno)) {
+          // The target can be on another volume. Do not quarantine the
+          // directory containing the link or probe the failed target again.
+          scanError = std::string("Cannot resolve link while listing: ") + label;
+          return;
+        }
+        if (resolvedLink)
+          dir = S_ISDIR(resolved.st_mode);
+      }
       const mode_t targetMode = resolvedLink ? resolved.st_mode : st.st_mode;
       if (item.AddInt32("kind", link ? 2 : dir ? 1 : 0) != B_OK ||
           item.AddBool("directory", dir) != B_OK ||
@@ -263,7 +304,6 @@ public:
       }
       append(item);
     };
-    std::string scanError;
     BMessage done(kScanDone);
     done.AddInt64("serial", serial);
     if (Listi::IsVirtual(path.String())) {
@@ -398,8 +438,9 @@ public:
             root.GetEntry(&e) == B_OK && e.GetPath(&p) == B_OK &&
             volume.GetName(name) == B_OK) {
           const auto disk = mounted.find(volume.Device());
+          const ScanMount scope(volume.Device(), p.Path());
           row(p.Path(), name, false, -1, nullptr,
-              disk != mounted.end() ? &disk->second : nullptr);
+              disk != mounted.end() ? &disk->second : nullptr, &scope);
         }
       }
     } else {
@@ -418,6 +459,7 @@ public:
         else {
           struct stat opened;
           const bool identified = fstat(dirfd(dir), &opened) == 0;
+          const ScanMount mount(identified ? opened.st_dev : -1, path.String());
           if (identified) {
             done.AddInt64("folderDevice", opened.st_dev);
             done.AddInt64("folderNode", opened.st_ino);
@@ -438,7 +480,9 @@ public:
             parent = parent.substr(0, parent.find_last_of('/'));
             if (parent.empty())
               parent = "/";
-            row(parent.c_str(), "..", true);
+            // At a mount root ".." belongs to a different filesystem.
+            row(parent.c_str(), "..", true, -1, nullptr, nullptr,
+                !mount.root.empty() && mount.root != path.String() ? &mount : nullptr);
           }
           // A copy can latch the device before its completion reaches the
           // pane. Dropping individual rows is not enough: readdir itself
@@ -448,19 +492,27 @@ public:
             return (identified && volumes.ContainsDevice(opened.st_dev)) ||
                    volumes.Contains(path.String());
           };
-          while (!deliveryFailed && generation->load() == serial && !blocked()) {
+          while (!deliveryFailed && scanError.empty() && generation->load() == serial && !blocked()) {
             errno = 0;
             auto e = readdir(dir);
             if (!e) {
-              if (errno)
-                scanError = strerror(errno);
+              const int error = errno;
+              if (error && !mount.BlockOnError(error))
+                scanError = strerror(error);
               break;
             }
             if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") ||
                 Listi::IsListiPrivateEntry(Listi::Join(path.String(), e->d_name)))
               continue;
-            row(Listi::Join(path.String(), e->d_name).c_str(), e->d_name,
-                false, dirfd(dir), identified ? &opened : nullptr);
+            // Haiku readdir resolves covered mountpoints. Attribute a lookup
+            // failure to that entry's device, not to the containing folder.
+            const auto full = Listi::Join(path.String(), e->d_name);
+            if (Listi::InterruptedVolumes().ContainsDevice(e->d_dev))
+              continue;
+            const ScanMount other(identified && e->d_dev != opened.st_dev ? e->d_dev : -1,
+                                  full.c_str());
+            row(full.c_str(), e->d_name, false, dirfd(dir), identified ? &opened : nullptr,
+                nullptr, identified && e->d_dev == opened.st_dev ? &mount : &other);
           }
           closedir(dir);
           if (generation->load() != serial)
@@ -469,10 +521,13 @@ public:
           if (blocked()) {
             count = 0;
             scanError = Listi::kUnavailableVolumeText;
-          } else if (identified && (stat(path.String(), &named) != 0 ||
-              named.st_dev != opened.st_dev || named.st_ino != opened.st_ino) &&
-              scanError.empty())
-            scanError = "Folder changed while reading. Reload to try again.";
+          } else if (identified && scanError.empty()) {
+            if (stat(path.String(), &named) != 0) {
+              scanError = mount.BlockOnError(errno) ? Listi::kUnavailableVolumeText
+                  : "Folder changed while reading. Reload to try again.";
+            } else if (named.st_dev != opened.st_dev || named.st_ino != opened.st_ino)
+              scanError = "Folder changed while reading. Reload to try again.";
+          }
         }
       }
     }

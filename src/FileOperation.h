@@ -151,6 +151,8 @@ struct Result {
   bool bulkRenameRecoveryNeeded = false;
   // Do not reread this folder automatically after a removable transfer lost it.
   std::string interruptedCopyFolder;
+  // The compact notice names one stage; the job report records every path.
+  std::string firstUnconfirmedStage;
   // For EditArchive, identifies the verified output under its published name.
   std::string publishedArchiveVersion;
   int partialDeletions = 0;

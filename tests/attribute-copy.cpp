@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "FileOperation.h"
+#include "EmptyAttribute.h"
 #include <Node.h>
 #include <TypeConstants.h>
 #include <fs_attr.h>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <fcntl.h>
 #include <iostream>
@@ -71,6 +73,26 @@ int main() {
             info.type == B_RAW_TYPE && info.size == 0,
         "truncation leaves a present zero-byte typed BFS attribute");
 
+  // The ext-to-BFS copy path seeds only newly owned, pinned outputs.
+  const int ownedFD = open(tagged.c_str(), O_RDWR);
+  const char existingBytes[] = "not ours";
+  check(ownedFD >= 0 && taggedNode.WriteAttr("Listi:occupied", B_STRING_TYPE, 0,
+            existingBytes, sizeof(existingBytes)) == sizeof(existingBytes),
+        "create distinct destination metadata");
+  char savedBytes[sizeof(existingBytes)] = {};
+  check(Listi::RestoreNewEmptyAttribute(ownedFD, "Listi:occupied", B_RAW_TYPE) == B_FILE_EXISTS &&
+            taggedNode.GetAttrInfo("Listi:occupied", &info) == B_OK && info.type == B_STRING_TYPE &&
+            info.size == sizeof(existingBytes) && taggedNode.ReadAttr("Listi:occupied", info.type, 0,
+                savedBytes, sizeof(savedBytes)) == sizeof(savedBytes) &&
+            !memcmp(existingBytes, savedBytes, sizeof(existingBytes)),
+        "occupied attribute is never seeded, truncated or retyped");
+  check(Listi::RestoreNewEmptyAttribute(ownedFD, "Listi:owned-empty", B_RAW_TYPE) == B_OK &&
+            taggedNode.GetAttrInfo("Listi:owned-empty", &info) == B_OK &&
+            info.type == B_RAW_TYPE && info.size == 0,
+        "new BFS attribute reads back with exact empty length and type");
+  check(taggedNode.RemoveAttr("Listi:occupied") == B_OK &&
+            taggedNode.RemoveAttr("Listi:owned-empty") == B_OK && close(ownedFD) == 0,
+        "remove only owned fixture metadata");
   Listi::Job overwrite{Listi::Action::Copy, {tagged}, dest};
   Listi::Hooks separate;
   separate.copyConflict=[](const Listi::CopyConflict&){return Listi::Decision::KeepBoth;};

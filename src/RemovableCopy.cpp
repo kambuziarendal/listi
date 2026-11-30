@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "RemovableCopy.h"
 #include "StagingSpace.h"
+#include "VirtualFile.h"
 #ifdef __HAIKU__
 #include <Errors.h>
 #endif
@@ -39,6 +40,12 @@ struct Transfer {
   size_t bytes = 0;
   int error = 0, closeError = 0;
   bool modeUnsupported = false;
+  bool readFailed = false;
+  TransferEndpoint FailedEndpoint() const {
+    if (readFailed && IsRemovableIOError(error))
+      return IsRemovableIOError(closeError) ? TransferEndpoint::Both : TransferEndpoint::Source;
+    return TransferEndpoint::Destination;
+  }
 
   bool Next() {
     std::unique_lock<std::mutex> lock(mutex);
@@ -64,8 +71,10 @@ int Stream(const Descriptors &fd, const struct stat &before, Transfer &state,
         return ECANCELED;
       count = read(fd.source, buffer.data(), buffer.size());
     } while (count < 0 && errno == EINTR);
-    if (count < 0)
+    if (count < 0) {
+      state.readFailed = true;
       return errno;
+    }
     if (!count) {
       const struct timespec times[] = {before.st_atim, before.st_mtim};
       if (state.stop)
@@ -73,12 +82,14 @@ int Stream(const Descriptors &fd, const struct stat &before, Transfer &state,
       if (permissions != StagingPermissions::KeepCreationMode &&
           fchmod(fd.staging, before.st_mode & 07777)) {
 #ifdef __HAIKU__
-        if (permissions != StagingPermissions::PreserveIfSupported || errno != B_UNSUPPORTED)
+        if (errno != B_UNSUPPORTED)
           return errno;
+        state.modeUnsupported = true;
+        if (permissions != StagingPermissions::PreserveIfSupported)
+          return B_UNSUPPORTED;
 #else
         return errno;
 #endif
-        state.modeUnsupported = true;
       }
       if (state.stop)
         return ECANCELED;
@@ -114,7 +125,7 @@ int Stream(const Descriptors &fd, const struct stat &before, Transfer &state,
 }
 void AwaitIO(std::thread &io, const std::shared_ptr<Transfer> &state,
              const std::function<void(size_t)> &checkpoint,
-             const char *pendingMessage) {
+             const char *pendingMessage, const char *mediaFailure) {
   try {
     for (;;) {
       std::unique_lock<std::mutex> lock(state->mutex);
@@ -123,7 +134,11 @@ void AwaitIO(std::thread &io, const std::shared_ptr<Transfer> &state,
       const auto bytes = state->bytes;
       const bool finished = state->finished;
       state->bytes = 0;
+      const bool deviceFailed = finished &&
+          (IsRemovableIOError(state->error) || IsRemovableIOError(state->closeError));
       lock.unlock();
+      if (deviceFailed)
+        break; // No new endpoint probe after a returned media error.
       checkpoint(bytes);
       if (finished)
         break;
@@ -147,7 +162,15 @@ void AwaitIO(std::thread &io, const std::shared_ptr<Transfer> &state,
       throw RemovableCopyInterrupted(pendingMessage);
     }
     io.join();
-    throw;
+    // A cancel request does not make a returned device error disappear.
+    // Keep other checkpoint exceptions, especially a known changed endpoint.
+    try {
+      throw;
+    } catch (const Cancelled &) {
+      if (IsRemovableIOError(state->error) || IsRemovableIOError(state->closeError))
+        throw RemovableCopyInterrupted(mediaFailure, state->FailedEndpoint());
+      throw;
+    }
   }
   io.join();
 }
@@ -171,33 +194,37 @@ bool WriteRemovableStagingFile(int source, int staging, const struct stat &befor
   Descriptors owned{source, staging};
   auto state = std::make_shared<Transfer>();
   std::thread io([source, staging, before, state, privateStaging, permissions, flushBeforeTimes] {
-    int error;
+    int error, closeError;
     {
       Descriptors fd{source, staging};
       error = Stream(fd, before, *state, privateStaging, permissions, flushBeforeTimes);
-      if (close(fd.staging) && !error)
-        error = errno;
+      closeError = close(fd.staging) ? errno : 0;
       fd.staging = -1;
     }
     std::lock_guard<std::mutex> lock(state->mutex);
     state->error = error;
+    state->closeError = closeError;
     state->finished = true;
     state->changed.notify_one();
   });
   owned.source = owned.staging = -1;
+  constexpr char mediaFailure[] = "Removable disk I/O failed; no final file was published for this "
+                                  "entry. Check for a temporary copy after reconnecting.";
   AwaitIO(io, state, checkpoint,
           "Transfer stopped; disk I/O is still pending. No final file was "
           "published for this entry. Check the disk for a temporary copy "
-          "after reconnecting.");
+          "after reconnecting.", mediaFailure);
   // The driver can fail the descriptor before its devfs node disappears.
   // Suspend the suspected endpoint even if the last devfs checkpoint passed.
-  if (IsRemovableIOError(state->error))
-    throw RemovableCopyInterrupted(
-        "Removable disk I/O failed; no final file was published for this "
-        "entry. Check for a temporary copy after reconnecting.");
-  if (state->error)
+  if (IsRemovableIOError(state->error) || IsRemovableIOError(state->closeError))
+    throw RemovableCopyInterrupted(mediaFailure, state->FailedEndpoint());
+  if (state->modeUnsupported && permissions == StagingPermissions::Preserve)
+    throw std::runtime_error("The destination driver cannot preserve the source permissions. "
+                             "The transfer did not complete.");
+  const int error = state->error ? state->error : state->closeError;
+  if (error)
     throw std::runtime_error(std::string("Transfer involving removable disk: ") +
-                             strerror(state->error));
+                             strerror(error));
   return !state->modeUnsupported;
 }
 int FlushRemovableDirectory(int descriptor, const std::function<void()> &checkpoint,
@@ -217,7 +244,8 @@ int FlushRemovableDirectory(int descriptor, const std::function<void()> &checkpo
   owned.staging = -1;
   AwaitIO(io, state, poll,
           "Directory flush interrupted; disk I/O is still pending. "
-          "Durability after restart is unknown. Check both locations after reconnecting.");
+          "Durability after restart is unknown. Check both locations after reconnecting.",
+          "Removable directory flush failed. Durability after restart is unknown.");
   closeError = state->closeError;
   return state->error;
 }

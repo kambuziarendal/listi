@@ -7,13 +7,17 @@
 #include <sys/stat.h>
 
 namespace Listi {
+enum class TransferEndpoint { Unknown, Source, Destination, Both };
 class RemovableCopyInterrupted : public std::runtime_error {
 public:
   using std::runtime_error::runtime_error;
   RemovableCopyInterrupted(const std::string &message,
                            const std::string &folder)
       : std::runtime_error(message), folder(folder) {}
+  RemovableCopyInterrupted(const std::string &message, TransferEndpoint endpoint)
+      : std::runtime_error(message), endpoint(endpoint) {}
   std::string folder;
+  TransferEndpoint endpoint = TransferEndpoint::Unknown;
 };
 
 bool IsRemovableIOError(int error);

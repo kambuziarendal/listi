@@ -125,7 +125,8 @@ class ProgressView : public BView {
     Listi::SetViewVisible(errorRow, !unreadErrors.empty());
     if (unreadErrors.empty())
       return;
-    BString label("Error: ");
+    BString label(unreadErrors.front().operation > 0 && unreadErrors.front().operation < lastStarted
+                      ? "Earlier error: " : "Error: ");
     label << unreadErrors.front().text.c_str();
     if (unreadErrors.size() > 1)
       label << " (+" << int64(unreadErrors.size() - 1) << ")";
@@ -439,6 +440,7 @@ public:
         if (operation <= lastStarted)
           break;
         lastStarted = activeOperation = operation;
+        ShowNextError();
         singleRename = m->GetBool("singleRename", false);
         results->Started(operation);
         hasCompletion = false;
@@ -1164,6 +1166,8 @@ void OperationQueue::Loop() {
     summary << Verb(job.action) << ": " << result.completed << " completed, "
             << result.skipped << " skipped, " << int32(details.ErrorCount())
             << " errors";
+    if (!result.firstUnconfirmedStage.empty())
+      summary << ". Temporary file cleanup unconfirmed; see Details.";
     if (result.partialCopies == 1)
       summary << ". 1 folder partially copied.";
     else if (result.partialCopies > 1)
@@ -1226,13 +1230,17 @@ void OperationQueue::Loop() {
       if (details.ErrorCount() == 1 && !details.Incomplete() && failedFiles == 1)
         done.AddString("onlyFailedFile", failedSource.c_str());
       std::string issue = std::string(Verb(job.action)) + " #" + std::to_string(operation);
-      issue += (result.completed || result.partialCopies || result.partialDeletions)
-                   ? " partially completed" : " not confirmed";
-      if (!failedSource.empty())
-        issue += ": " + Listi::LocationLeaf(failedSource);
-      if (!job.destination.empty() && transfer)
-        issue += " → " + job.destination;
-      issue += ". Check Details before retrying.";
+      if (!result.firstUnconfirmedStage.empty()) {
+        issue += ": temporary file may remain: " + result.firstUnconfirmedStage + ". See Details.";
+      } else {
+        issue += (result.completed || result.partialCopies || result.partialDeletions)
+                     ? " partially completed" : " not confirmed";
+        if (!failedSource.empty())
+          issue += ": " + Listi::LocationLeaf(failedSource);
+        if (!job.destination.empty() && transfer)
+          issue += " → " + job.destination;
+        issue += ". Check Details before retrying.";
+      }
       done.AddString("issue", issue.c_str());
     }
     const auto sample = details.Page(0, 4);
