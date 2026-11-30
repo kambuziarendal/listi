@@ -1279,6 +1279,8 @@ public:
       Listi::ForgetArchivePasswords();
       break;
     case kCreateChecksumManifest:
+    case kCreateSfvManifest:
+    case kVerifySfvManifest:
     case kVerifyChecksumManifest:
     case kSplitFile:
     case kCombineParts:

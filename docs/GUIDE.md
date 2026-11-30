@@ -607,6 +607,22 @@ SHA-256 manifest**. Each entry is reported as a match, changed, missing or
 unreadable. Only a complete check with every entry matching reports success.
 Verification does not write to the files or the manifest.
 
+### SFV (CRC-32) manifests
+
+For exchange with SFV tools, select local files, choose **Files → Create SFV
+manifest…**, and save to a new filename in their folder or a common parent.
+Each record contains a relative filename and its eight-digit CRC-32/IEEE.
+Use **Files → Verify SFV manifest** on a received manifest to see which files
+match, changed, are missing or could not be read. Verification never writes.
+CRC-32 detects accidental damage; it is not a cryptographic digest.
+
+Spaces inside filenames are preserved. Listi accepts semicolon comments,
+blank lines, CRLF or LF, and relative subfolders written with either slash
+style. Paths cannot traverse links or leave the manifest folder. SFV has
+no standard filename escapes: Listi refuses to export literal backslashes,
+colons, controls, names starting with a semicolon, or paths with leading or
+trailing spaces. Use SHA-256 manifests for these names instead.
+
 ### Split and combine files
 
 Select one local regular file and choose **Files → Split file…**. Enter the

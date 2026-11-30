@@ -125,6 +125,8 @@ void MainWindowMenu::AddFilesMenu() {
   files->AddItem(archives);
   AddCommand(files, "Create SHA-256 manifest…", kCreateChecksumManifest);
   AddCommand(files, "Verify SHA-256 manifest", kVerifyChecksumManifest);
+  AddCommand(files, "Create SFV manifest…", kCreateSfvManifest);
+  AddCommand(files, "Verify SFV manifest", kVerifySfvManifest);
   AddCommand(files, "Split file…", kSplitFile);
   AddCommand(files, "Combine file parts…", kCombineParts);
   AddCommand(files, "Export file list…", kExportFileList);

@@ -807,7 +807,7 @@ int main(int argc, char **argv) {
     assert(mkdtemp(root));
     const std::string folder = root, manifest = folder + "/checksums.sha256";
     const std::map<std::string, std::string> files = {
-        {"empty selected", ""}, {"changed selected", "original"}, {"missing selected", "present"},
+        {"empty selected", ""}, {"changed selected", "123456789"}, {"missing selected", "present"},
         {"unreadable selected", "read fault"}, {"unselected", "untouched"}};
     for (const auto &file : files)
       assert(std::ofstream(folder + "/" + file.first) << file.second);
@@ -831,22 +831,34 @@ int main(int argc, char **argv) {
       });
       return dialog;
     };
-    BWindow *create = invoke(kCreateChecksumManifest, "Create SHA-256 manifest");
-    assert(create->Lock());
-    auto *save = dynamic_cast<BButton *>(create->FindView("manifest run"));
-    auto *destination = dynamic_cast<BTextControl *>(create->FindView("manifest path"));
-    auto *summary = dynamic_cast<BStringView *>(create->FindView("manifest status"));
-    assert(save && destination && summary && destination->Text() == manifest);
-    assert(static_cast<BInvoker *>(save)->Invoke() == B_OK);
-    create->Unlock();
-    waitFor([&] {
+    auto createManifest = [&](uint32 action, const char *title, const std::string &targetPath) {
+      BWindow *create = invoke(action, title);
       assert(create->Lock());
-      const bool done = !strcmp(summary->Text(), "Saved manifest for 4 files.");
+      auto *save = dynamic_cast<BButton *>(create->FindView("manifest run"));
+      auto *destination = dynamic_cast<BTextControl *>(create->FindView("manifest path"));
+      auto *summary = dynamic_cast<BStringView *>(create->FindView("manifest status"));
+      assert(save && destination && summary && destination->Text() == targetPath);
+      assert(static_cast<BInvoker *>(save)->Invoke() == B_OK);
       create->Unlock();
-      return done;
-    });
-    assert(create->Lock());
-    create->Quit();
+      waitFor([&] {
+        assert(create->Lock());
+        const bool done = !strcmp(summary->Text(), "Saved manifest for 4 files.");
+        create->Unlock();
+        return done;
+      });
+      assert(create->Lock());
+      create->Quit();
+    };
+    createManifest(kCreateChecksumManifest, "Create SHA-256 manifest", manifest);
+    pane->Reload();
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("* selected", false) == 4; });
+    assert(pane->MatchPattern("* selected", true) == 4);
+    const std::string sfvPath = folder + "/checksums.sfv";
+    createManifest(kCreateSfvManifest, "Create SFV manifest", sfvPath);
+    const std::string sfvBytes = read(sfvPath);
+    assert(sfvBytes.find("changed selected CBF43926\n") != std::string::npos &&
+           sfvBytes.find("empty selected 00000000\n") != std::string::npos &&
+           sfvBytes.find("unselected") == std::string::npos);
     const std::string saved = read(manifest);
     assert(saved.find("unselected") == std::string::npos);
     for (const auto &file : files)
@@ -876,19 +888,31 @@ int main(int argc, char **argv) {
     waitFor([&] { return statusIs("Not verified: 1 of 4 entries match."); });
     unreadableManifestInput.store(0);
     assert(verify->Lock());
-    auto table = dynamic_cast<BColumnListView *>(verify->FindView("manifest rows"));
-    assert(table && table->CountRows() == 4);
-    std::map<std::string, std::string> observed;
-    for (int i = 0; i < table->CountRows(); ++i) {
-      auto *row = table->RowAt(i);
-      observed[static_cast<BStringField *>(row->GetField(0))->String()] =
-          static_cast<BStringField *>(row->GetField(1))->String();
-    }
-    const std::map<std::string, std::string> expected = {
-        {"empty selected", "Match"}, {"changed selected", "Changed"},
-        {"missing selected", "Missing"}, {"unreadable selected", "Unreadable"}};
-    assert(observed == expected);
-    verify->Quit();
+    const auto checkResultsAndClose = [&] {
+      auto table = dynamic_cast<BColumnListView *>(verify->FindView("manifest rows"));
+      assert(table && table->CountRows() == 4);
+      std::map<std::string, std::string> observed;
+      for (int i = 0; i < table->CountRows(); ++i) {
+        auto *row = table->RowAt(i);
+        observed[static_cast<BStringField *>(row->GetField(0))->String()] =
+            static_cast<BStringField *>(row->GetField(1))->String();
+      }
+      const std::map<std::string, std::string> expected = {
+          {"empty selected", "Match"}, {"changed selected", "Changed"},
+          {"missing selected", "Missing"}, {"unreadable selected", "Unreadable"}};
+      assert(observed == expected);
+      verify->Quit();
+    };
+    checkResultsAndClose();
+    assert(pane->MatchPattern("checksums.sfv", true) == 1);
+    unreadableManifestInput.store(bad.st_ino);
+    verify = invoke(kVerifySfvManifest, "Verify SFV manifest");
+    waitFor([&] { return statusIs("Not verified: 1 of 4 entries match."); });
+    unreadableManifestInput.store(0);
+    assert(verify->Lock());
+    checkResultsAndClose();
+    assert(read(sfvPath) == sfvBytes);
+    puts("Files menu creates and verifies SFV CRC-32 for selected files: match, changed, missing, unreadable");
     assert(read(manifest) == saved && read(folder + "/empty selected").empty() &&
            read(folder + "/changed selected") == "modified" &&
            read(folder + "/unreadable selected") == "read fault" &&
@@ -904,7 +928,7 @@ int main(int argc, char **argv) {
     assert(splitFile->Lock());
     auto *size = dynamic_cast<BTextControl *>(splitFile->FindView("part size"));
     auto *splitButton = dynamic_cast<BButton *>(splitFile->FindView("manifest run"));
-    destination = dynamic_cast<BTextControl *>(splitFile->FindView("manifest path"));
+    auto *destination = dynamic_cast<BTextControl *>(splitFile->FindView("manifest path"));
     assert(size && splitButton && destination && destination->Text() == set);
     size->SetText("4");
     assert(static_cast<BInvoker *>(splitButton)->Invoke() == B_OK);
@@ -942,7 +966,7 @@ int main(int argc, char **argv) {
     puts("Files menu splits a binary file into three parts and combines its manifest into one new verified file");
     pane->Navigate(temp);
     waitFor([&] { return !pane->IsScanning(); });
-    assert(std::filesystem::remove_all(folder) == 13);
+    assert(std::filesystem::remove_all(folder) == 14);
     puts("Files menu creates a selection-only SHA-256 manifest and checks match, changed, missing and read failure without writes");
   }
   assert(pane->MatchPattern("visible.txt", true) == 1);

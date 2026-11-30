@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ChecksumManifest.h"
+#include "Crc32.h"
 #include "ManifestFiles.h"
 #include "ExclusiveFileOutput.h"
 #include "Sha256.h"
@@ -9,7 +10,7 @@
 #include <cerrno>
 #include <charconv>
 #include <cstdlib>
-#include <cstring>
+#include <cstdio>
 #include <fcntl.h>
 #include <limits.h>
 #include <set>
@@ -21,7 +22,9 @@ namespace Listi {
 using namespace ManifestFiles;
 namespace {
 constexpr size_t MaxEntries = 10000, MaxManifestBytes = 16 * 1024 * 1024;
-constexpr std::string_view Header = "# Listi SHA-256 v1: ";
+std::string_view CountHeader(ChecksumFormat format) {
+  return format == ChecksumFormat::Sfv ? "; Listi SFV v1: " : "# Listi SHA-256 v1: ";
+}
 
 struct FileRead {
   struct stat revision;
@@ -30,7 +33,7 @@ struct FileRead {
 // For a checksum, stream only the size initially observed. A growing or
 // truncated input must not loop forever or produce a successful comparison.
 FileRead Read(int root, const std::string &prefix, const std::string &name, NodeIdentity expected,
-              const TransferControl &control, bool manifest = false) {
+              const TransferControl &control, ChecksumFormat format, bool manifest = false) {
   Available(prefix + name);
   Descriptor input(OpenFile(root, name));
   FileRead result{};
@@ -40,6 +43,7 @@ FileRead Read(int root, const std::string &prefix, const std::string &name, Node
   Require(size >= 0, "Invalid file size.");
   Require(!manifest || uint64_t(size) <= MaxManifestBytes, "Manifest exceeds 16 MiB.");
   Sha256 hash;
+  uint32_t crc = 0;
   std::array<char, 64 * 1024> block;
   for (off_t remaining = size; remaining > 0;) {
     control.Check();
@@ -48,16 +52,23 @@ FileRead Read(int root, const std::string &prefix, const std::string &name, Node
     if (count < 0) SystemError("Read " + name);
     Require(count > 0, "File was truncated while reading.");
     if (manifest) result.value.append(block.data(), count);
+    else if (format == ChecksumFormat::Sfv) crc = UpdateCrc32(crc, block.data(), count);
     else hash.Update(block.data(), count);
     remaining -= count;
     control.Tick(count);
   }
   CheckNamed(root, prefix, name, result.revision);
-  if (!manifest) result.value = hash.Finish();
+  if (!manifest) {
+    if (format == ChecksumFormat::Sfv) {
+      char digest[9];
+      std::snprintf(digest, sizeof(digest), "%08X", unsigned(crc));
+      result.value = digest;
+    } else result.value = hash.Finish();
+  }
   return result;
 }
 
-std::string EncodeLine(const std::string &digest, const std::string &name) {
+std::string EncodeSha256Line(const std::string &digest, const std::string &name) {
   const bool escaped = name.find_first_of("\\\r\n") != std::string::npos;
   std::string line = (escaped ? "\\" : "") + digest + "  ./";
   for (char c : name) {
@@ -71,7 +82,7 @@ std::string EncodeLine(const std::string &digest, const std::string &name) {
   return line + "\n";
 }
 struct Record { std::string name, digest; };
-Record DecodeLine(std::string_view line) {
+Record DecodeSha256Line(std::string_view line) {
   const bool escaped = !line.empty() && line.front() == '\\';
   if (escaped) line.remove_prefix(1);
   Require(line.size() > 66 && line[64] == ' ' && (line[65] == '*' || line[65] == ' '),
@@ -96,24 +107,53 @@ Record DecodeLine(std::string_view line) {
   ValidateRelative(record.name);
   return record;
 }
-std::vector<Record> Parse(const std::string &data) {
-  Require(!data.empty() && data.back() == '\n', "Empty or incomplete SHA-256 manifest.");
+// SFV has no escapes: backslash in an imported record is a directory
+// separator, never a literal filename byte. Don't emit lossy local names.
+void ValidateSfvName(const std::string &name) {
+  ValidateRelative(name);
+  Require(name.front() != ';' && name.front() != ' ' && name.back() != ' ' &&
+          name.find_first_of("\\:") == std::string::npos &&
+          std::none_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127; }),
+          "Filename cannot be represented unambiguously in an SFV manifest.");
+}
+Record DecodeSfvLine(std::string_view line) {
+  const auto last = line.find_last_not_of(" \t");
+  Require(last != std::string_view::npos && last >= 9, "Invalid SFV record.");
+  const auto separator = last - 8;
+  Require(line[separator] == ' ' || line[separator] == '\t', "SFV record needs an eight-digit CRC.");
+  Record record{std::string(line.substr(0, separator)), std::string(line.substr(separator + 1, 8))};
+  for (char &c : record.digest) {
+    if (c >= 'a' && c <= 'f') c -= 'a' - 'A';
+    Require((c >= 'A' && c <= 'F') || (c >= '0' && c <= '9'), "Invalid CRC-32 digest.");
+  }
+  std::replace(record.name.begin(), record.name.end(), '\\', '/');
+  if (record.name.compare(0, 2, "./") == 0) record.name.erase(0, 2);
+  ValidateSfvName(record.name);
+  return record;
+}
+std::vector<Record> Parse(const std::string &data, ChecksumFormat format) {
+  const bool sfv = format == ChecksumFormat::Sfv;
+  Require(!data.empty() && (sfv || data.back() == '\n'), "Empty or incomplete checksum manifest.");
+  const auto header = CountHeader(format);
   std::vector<Record> records;
   std::set<std::string> distinct;
   size_t expected = 0;
   for (size_t start = 0; start < data.size();) {
-    const auto end = data.find('\n', start);
+    auto end = data.find('\n', start);
+    if (end == std::string::npos) end = data.size();
     std::string_view line(data.data() + start, end - start);
     if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-    if (start == 0 && line.substr(0, Header.size()) == Header) {
+    if (sfv && start == 0 && line.substr(0, 3) == "\xef\xbb\xbf") line.remove_prefix(3);
+    if (start == 0 && line.substr(0, header.size()) == header) {
       const char *last = line.data() + line.size();
-      auto count = std::from_chars(line.data() + Header.size(), last, expected);
+      auto count = std::from_chars(line.data() + header.size(), last, expected);
       Require(count.ec == std::errc() && count.ptr == last && expected && expected <= MaxEntries,
               "Invalid manifest entry count.");
-    } else {
+    } else if (!sfv || (!line.empty() && line.front() != ';' &&
+                         line.find_first_not_of(" \t") != std::string_view::npos)) {
       Require(records.size() < MaxEntries, "Manifest exceeds 10000 entries.");
-      auto record = DecodeLine(line);
-      Require(distinct.insert(record.name).second, "Duplicate name in SHA-256 manifest.");
+      auto record = sfv ? DecodeSfvLine(line) : DecodeSha256Line(line);
+      Require(distinct.insert(record.name).second, "Duplicate name in checksum manifest.");
       records.push_back(std::move(record));
     }
     start = end + 1;
@@ -127,10 +167,10 @@ std::vector<Record> Parse(const std::string &data) {
 
 void CreateChecksumManifest(const std::string &path, const std::vector<std::string> &selected,
                            const std::map<std::string, NodeIdentity> &expected,
-                           const TransferControl &control, NodeIdentity expectedFolder) {
+                           const TransferControl &control, NodeIdentity expectedFolder, ChecksumFormat format) {
   Require(!selected.empty() && selected.size() <= MaxEntries, "Choose 1 to 10000 local files.");
   Destination dest(path, expectedFolder);
-  std::string output = std::string(Header) + std::to_string(selected.size()) + "\n";
+  std::string output = std::string(CountHeader(format)) + std::to_string(selected.size()) + "\n";
   std::vector<std::pair<std::string, struct stat>> revisions;
   std::set<std::string> distinct;
   for (const auto &source : selected) {
@@ -142,14 +182,16 @@ void CreateChecksumManifest(const std::string &path, const std::vector<std::stri
     Require(absolute.compare(0, dest.prefix.size(), dest.prefix) == 0,
             "Save the manifest in a folder containing all selected files.");
     const auto name = absolute.substr(dest.prefix.size());
-    ValidateRelative(name);
+    if (format == ChecksumFormat::Sfv) ValidateSfvName(name);
+    else ValidateRelative(name);
     Require(distinct.insert(name).second, "Duplicate selected filename.");
     auto identity = expected.find(source);
     Require(expected.empty() || identity != expected.end(), "Selection identity is incomplete.");
     const auto file = Read(dest.directory.Descriptor(), dest.prefix, name,
-        expected.empty() ? NodeIdentity{} : identity->second, control);
+        expected.empty() ? NodeIdentity{} : identity->second, control, format);
     revisions.emplace_back(name, file.revision);
-    output += EncodeLine(file.value, name);
+    output += format == ChecksumFormat::Sfv ? name + " " + file.value + "\n"
+                                            : EncodeSha256Line(file.value, name);
     Require(output.size() <= MaxManifestBytes, "Manifest would exceed 16 MiB.");
   }
   auto checkSelection = [&] {
@@ -171,11 +213,11 @@ void CreateChecksumManifest(const std::string &path, const std::vector<std::stri
 }
 std::vector<ChecksumRow> VerifyChecksumManifest(const std::string &path,
                                                const TransferControl &control,
-                                               NodeIdentity expectedManifest) {
+                                               NodeIdentity expectedManifest, ChecksumFormat format) {
   control.Check();
   Destination dest(path);
-  auto manifest = Read(dest.directory.Descriptor(), dest.prefix, dest.leaf, expectedManifest, control, true);
-  const auto records = Parse(manifest.value);
+  auto manifest = Read(dest.directory.Descriptor(), dest.prefix, dest.leaf, expectedManifest, control, format, true);
+  const auto records = Parse(manifest.value, format);
   std::vector<ChecksumRow> rows;
   std::vector<struct stat> revisions;
   for (const auto &record : records) {
@@ -183,7 +225,7 @@ std::vector<ChecksumRow> VerifyChecksumManifest(const std::string &path,
     ChecksumRow row{record.name, ChecksumStatus::Unreadable, {}};
     struct stat revision {};
     try {
-      const auto file = Read(dest.directory.Descriptor(), dest.prefix, record.name, {}, control);
+      const auto file = Read(dest.directory.Descriptor(), dest.prefix, record.name, {}, control, format);
       row.status = file.value == record.digest ? ChecksumStatus::Match : ChecksumStatus::Changed;
       revision = file.revision;
     } catch (const std::system_error &error) {

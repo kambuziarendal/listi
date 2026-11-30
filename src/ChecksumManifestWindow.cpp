@@ -56,10 +56,23 @@ std::string DisplayName(const std::string &name) {
   return out;
 }
 
+bool CreatingManifest(uint32 action) {
+  return action == kCreateChecksumManifest || action == kCreateSfvManifest;
+}
+bool VerifyingManifest(uint32 action) {
+  return action == kVerifyChecksumManifest || action == kVerifySfvManifest;
+}
+ChecksumFormat FormatFor(uint32 action) {
+  return action == kCreateSfvManifest || action == kVerifySfvManifest
+      ? ChecksumFormat::Sfv : ChecksumFormat::Sha256;
+}
+
 const char *TitleFor(uint32 action) {
   switch (action) {
   case kCreateChecksumManifest: return "Create SHA-256 manifest";
   case kVerifyChecksumManifest: return "Verify SHA-256 manifest";
+  case kCreateSfvManifest: return "Create SFV manifest";
+  case kVerifySfvManifest: return "Verify SFV manifest";
   case kSplitFile: return "Split file";
   case kCombineParts: return "Combine file parts";
   default: throw std::runtime_error("Unknown file action.");
@@ -119,11 +132,13 @@ class ManifestWindow : public BWindow {
           TransferControl control;
           control.proceed = [this] { return !stopped.load(); };
           switch (action) {
+          case kCreateSfvManifest:
           case kCreateChecksumManifest:
-            CreateChecksumManifest(manifest, sources, identities, control, expectedFolder);
+            CreateChecksumManifest(manifest, sources, identities, control, expectedFolder, FormatFor(action));
             break;
+          case kVerifySfvManifest:
           case kVerifyChecksumManifest:
-            rows = VerifyChecksumManifest(manifest, control, identities.at(manifest));
+            rows = VerifyChecksumManifest(manifest, control, identities.at(manifest), FormatFor(action));
             break;
           case kSplitFile:
             partCount = SplitFile(sources.front(), manifest, bytesPerPart,
@@ -162,7 +177,7 @@ class ManifestWindow : public BWindow {
       summary->SetText(("Saved " + std::to_string(partCount) + " parts and manifest.listi-parts.").c_str());
     } else if (action == kCombineParts) {
       summary->SetText("Saved new file. Combined SHA-256 matches the original.");
-    } else if (action == kCreateChecksumManifest) {
+    } else if (CreatingManifest(action)) {
       summary->SetText(("Saved manifest for " + std::to_string(sources.size()) + " files.").c_str());
     } else {
       size_t matches = 0;
@@ -185,16 +200,16 @@ class ManifestWindow : public BWindow {
 public:
   ManifestWindow(uint32 command, std::vector<std::string> files,
                  std::map<std::string, NodeIdentity> selected)
-      : BWindow(BRect(100, 100, 850, command == kVerifyChecksumManifest ? 510 : 315),
+      : BWindow(BRect(100, 100, 850, VerifyingManifest(command) ? 510 : 315),
                 TitleFor(command), B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
-        action(command), hasDestination(command != kVerifyChecksumManifest),
+        action(command), hasDestination(!VerifyingManifest(command)),
         sources(std::move(files)), identities(std::move(selected)) {
     const auto &first = sources.front();
     const std::string folder = first.substr(0, first.rfind('/') + 1);
     std::string initial = DisplayName(first);
     const char *label = "Manifest:", *button = "Check again";
-    if (action == kCreateChecksumManifest) {
-      initial = folder + "checksums.sha256";
+    if (CreatingManifest(action)) {
+      initial = folder + (action == kCreateSfvManifest ? "checksums.sfv" : "checksums.sha256");
       button = "Save manifest";
     } else if (action == kSplitFile) {
       initial = first + ".parts";
@@ -307,8 +322,8 @@ public:
 bool ChecksumManifestBusy() { return active.load() != 0; }
 void ShowChecksumManifest(const Pane &pane, uint32 action) {
   auto files = pane.Selected();
-  if (files.empty() || (action != kCreateChecksumManifest && files.size() != 1)) {
-    if (action == kCreateChecksumManifest) throw std::runtime_error("Select local regular files to hash.");
+  if (files.empty() || (!CreatingManifest(action) && files.size() != 1)) {
+    if (CreatingManifest(action)) throw std::runtime_error("Select local regular files to hash.");
     if (action == kSplitFile) throw std::runtime_error("Select one local regular file to split.");
     if (action == kCombineParts) throw std::runtime_error("Select the set's parts manifest.");
     throw std::runtime_error("Select one local checksum manifest.");
