@@ -52,6 +52,15 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Undo journal:** Record moves and renames. Offer reversal only when the original operation can still be safely undone without overwriting another entry.
 - **Dry-run mode:** Explore a global switch that shows what each action would do in a readable log without changing files.
 - **Optional sounds:** Use Haiku system sounds for events such as a long copy finishing or a job failing, rather than playing a sound for each file.
+- **Find similar files:** Build an editable BFS query from a selected file. Preview criteria such as matching artist or type, or a size or date range, before running the search.
+- **File provenance:** Optionally record a copy or download source and job identifier in searchable BFS attributes. Omit credentials and private URL parameters.
+- **Copy receipts:** Offer a portable checksum manifest for the files actually delivered by a job, verifiable later on another machine.
+- **Background integrity checks:** Explore using the Deskbar helper to compare file contents with saved SHA-256 values when modification times appear unchanged. Report a mismatch for inspection, not as proof of corruption.
+- **Removable disk status:** Distinguish “copy finished” from “safe to unplug.” Show the latter only after the system confirms a successful unmount, never just because Listi's job has ended.
+- **Per-disk time estimates:** Use observed transfer speeds for each destination disk to estimate duration before a copy. Distinguish a rough estimate from a disk with no history.
+- **RAW and JPEG pairs:** Let photographers treat a matching pair as one entry for copy, move or deletion, or split it. Show both filenames before acting and report partial completion.
+- **Shortcut hints:** After a mouse action, briefly show its keyboard shortcut without moving focus.
+- **Ghost rows in folder comparison:** Show entries missing from the destination as subdued rows in its panel while browsing. Distinguish them from real files and do not treat them as action targets.
 
 ## Other directions
 
