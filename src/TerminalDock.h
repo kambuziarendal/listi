@@ -29,6 +29,8 @@ public:
   std::optional<TerminalRestartPrompt> Open(const BMessage &request, int lister,
                                             const char *directory, int64 tabId,
                                             const std::string &tabLabel);
+  const std::string &StartFolder(int lister) const { return sessions[lister].startFolder; }
+  void RestoreStartFolder(int lister, const char *folder);
   bool ApplyPlacement(const BMessage &request);
   TerminalPanel *Docked(int lister) const;
   bool HasSessions() const { return sessions[0].visible || sessions[1].visible ||
@@ -56,6 +58,7 @@ private:
     bool visible = false;
     int64 tabId = -1;
     std::string lastTabLabel;
+    std::string startFolder;
     bool closedTab = false;
     std::string DisplayLabel() const {
       return closedTab ? lastTabLabel + " (closed)" : lastTabLabel;

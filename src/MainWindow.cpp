@@ -817,8 +817,11 @@ public:
       SetWorkingSetName(savedWindow.GetString("workingSetName", ""));
       SetAlias(savedWindow.GetString("alias", ""));
       try {
-        for (int side = 0; side < 2; ++side)
-          split->Panel(side).FolderBar().RestoreTabs(Listi::StoredItem(savedWindow, "panel", side));
+        for (int side = 0; side < 2; ++side) {
+          const auto panel = Listi::StoredItem(savedWindow, "panel", side);
+          split->Panel(side).FolderBar().RestoreTabs(panel);
+          terminalDock->RestoreStartFolder(side, panel.GetString("cliStartFolder", ""));
+        }
       } catch (const std::exception &error) {
         const std::string notice = "Window " + std::to_string(savedWindow.GetInt32("setIndex", 1)) +
             " of working set '" + savedWindow.GetString("workingSetName", "") +
@@ -1045,6 +1048,9 @@ public:
         Listi::CheckStoredField(snapshot.AddRect("frame", Frame()));
         for (int side = 0; side < 2; ++side) {
           auto panel = split->Panel(side).FolderBar().ArchiveTabs();
+          const auto &folder = terminalDock->StartFolder(side);
+          if (!folder.empty())
+            Listi::CheckStoredField(panel.AddString("cliStartFolder", folder.c_str()));
           Listi::CheckStoredField(snapshot.AddMessage("panel", &panel));
         }
         m->SendReply(&snapshot);
