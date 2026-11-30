@@ -193,6 +193,7 @@ bool WorkspaceSplit::AllowsCommand(uint32 action) const {
   case kClipboardSaveText: case kClipboardSaveImage: case kUndoBulkRename:
   case kEdit: case kEditExternally: case kView: case kHexView: case kPreviewOtherPanel:
   case kExportFileList: case kCreateChecksumManifest: case kVerifyChecksumManifest:
+  case kSplitFile: case kCombineParts:
   case kFileTypeIcon: case kFilePanelFavorite:
   case kOpenWith: case kProperties:
   case kDelete: case kRestore: case kPermanentDelete: case kRename:

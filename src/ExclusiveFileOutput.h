@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <sys/types.h>
 
 namespace Listi {
+struct OutputAlreadyExists : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
 void WriteOutputBytes(int fd, const char *data, size_t size);
 
 // Reserve a new leaf in the pinned folder. Before success, flush both the

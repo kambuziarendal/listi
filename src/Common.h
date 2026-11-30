@@ -53,6 +53,7 @@ enum : uint32 {
   kClipboardCopy = 'ccpy',
   kExportFileList = 'exfl',
   kCreateChecksumManifest = 'shcr', kVerifyChecksumManifest = 'shvf',
+  kSplitFile = 'flsp', kCombineParts = 'fljp',
   kCopyPaths = 'cpat',
   kAboutListi = 'abli',
   kCopyNames = 'cpnm',

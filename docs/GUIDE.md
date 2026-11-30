@@ -607,6 +607,30 @@ SHA-256 manifest**. Each entry is reported as a match, changed, missing or
 unreadable. Only a complete check with every entry matching reports success.
 Verification does not write to the files or the manifest.
 
+### Split and combine files
+
+Select one local regular file and choose **Files → Split file…**. Enter the
+maximum number of bytes per part and a **new** set folder. Listi streams the
+file into numbered parts and saves `manifest.listi-parts` last. It records
+the order, sizes and SHA-256 digests of the parts and the size and digest
+of the original. Keep the manifest and parts together; moving the entire set
+is fine. An empty source produces a manifest with no parts. A set can contain
+up to 10,000 parts.
+
+To reconstruct the bytes, select **manifest.listi-parts**, choose **Files →
+Combine file parts…**, then choose a **new** output filename. Existing names
+are never replaced. Listi checks every part and the whole file before reporting
+success. This restores file contents only, not permissions or BFS attributes.
+
+Cancelling a split may leave a folder of parts without a manifest; start again
+in a new folder. Before combining, Listi creates a sibling marker named
+`<output>.listi-incomplete` (a shorter hash-based name for very long names).
+The marker names the output. Do not use that output while the marker exists.
+Listi removes the marker only after the verified output is flushed, or after
+a failed or cancelled combine leaves no output. If the app or system stops
+abruptly, the marker can remain alongside an incomplete file. Retry under a
+new name; neither the old output nor its marker is replaced.
+
 ### BFS columns and searchable attributes
 
 In Properties select an attribute and click **Show in Details**. The originating

@@ -1280,8 +1280,10 @@ public:
       break;
     case kCreateChecksumManifest:
     case kVerifyChecksumManifest:
+    case kSplitFile:
+    case kCombineParts:
       try {
-        Listi::ShowChecksumManifest(pane, m->what == kCreateChecksumManifest);
+        Listi::ShowChecksumManifest(pane, m->what);
       } catch (const std::exception &error) {
         queue.ErrorInfo(error.what());
       }

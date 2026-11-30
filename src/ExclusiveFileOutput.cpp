@@ -43,7 +43,7 @@ void SaveExclusiveFile(int folder, const std::string &name, mode_t mode,
                         mode);
   if (fd < 0) {
     if (errno == EEXIST)
-      throw std::runtime_error(name + ": already exists. No file was replaced.");
+      throw OutputAlreadyExists(name + ": already exists. No file was replaced.");
     Fail("Create " + name);
   }
   struct stat identity;

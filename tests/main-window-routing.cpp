@@ -894,9 +894,55 @@ int main(int argc, char **argv) {
            read(folder + "/unreadable selected") == "read fault" &&
            read(folder + "/unselected") == "untouched" &&
            access((folder + "/missing selected").c_str(), F_OK) != 0);
+    const std::string source = folder + "/piece source", set = source + ".parts";
+    const std::string bytes("ab\0cdEFGH", 9), joined = folder + "/piece result";
+    assert(std::ofstream(source, std::ios::binary).write(bytes.data(), bytes.size()));
+    pane->Reload();
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("piece source", false) == 1; });
+    assert(pane->MatchPattern("piece source", true) == 1);
+    auto *splitFile = invoke(kSplitFile, "Split file");
+    assert(splitFile->Lock());
+    auto *size = dynamic_cast<BTextControl *>(splitFile->FindView("part size"));
+    auto *splitButton = dynamic_cast<BButton *>(splitFile->FindView("manifest run"));
+    destination = dynamic_cast<BTextControl *>(splitFile->FindView("manifest path"));
+    assert(size && splitButton && destination && destination->Text() == set);
+    size->SetText("4");
+    assert(static_cast<BInvoker *>(splitButton)->Invoke() == B_OK);
+    splitFile->Unlock();
+    auto waitStatus = [&](BWindow *dialog, const char *value) {
+      waitFor([&] {
+        assert(dialog->Lock());
+        auto *label = dynamic_cast<BStringView *>(dialog->FindView("manifest status"));
+        const bool done = label && !strcmp(label->Text(), value);
+        dialog->Unlock();
+        return done;
+      });
+    };
+    waitStatus(splitFile, "Saved 3 parts and manifest.listi-parts.");
+    assert(splitFile->Lock());
+    splitFile->Quit();
+    assert(read(set + "/part-00001") == bytes.substr(0, 4));
+    assert(read(set + "/part-00002") == bytes.substr(4, 4));
+    assert(read(set + "/part-00003") == bytes.substr(8));
+    pane->Navigate(set.c_str());
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("manifest.listi-parts", false) == 1; });
+    assert(pane->MatchPattern("manifest.listi-parts", true) == 1);
+    auto *combine = invoke(kCombineParts, "Combine file parts");
+    assert(combine->Lock());
+    auto *joinButton = dynamic_cast<BButton *>(combine->FindView("manifest run"));
+    destination = dynamic_cast<BTextControl *>(combine->FindView("manifest path"));
+    assert(joinButton && destination);
+    destination->SetText(joined.c_str());
+    assert(static_cast<BInvoker *>(joinButton)->Invoke() == B_OK);
+    combine->Unlock();
+    waitStatus(combine, "Saved new file. Combined SHA-256 matches the original.");
+    assert(combine->Lock());
+    combine->Quit();
+    assert(read(joined) == bytes && read(source) == bytes);
+    puts("Files menu splits a binary file into three parts and combines its manifest into one new verified file");
     pane->Navigate(temp);
     waitFor([&] { return !pane->IsScanning(); });
-    assert(std::filesystem::remove_all(folder) == 6);
+    assert(std::filesystem::remove_all(folder) == 13);
     puts("Files menu creates a selection-only SHA-256 manifest and checks match, changed, missing and read failure without writes");
   }
   assert(pane->MatchPattern("visible.txt", true) == 1);

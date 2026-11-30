@@ -3,6 +3,8 @@
 #include "AdaptiveColumnList.h"
 #include "ChecksumManifest.h"
 #include "ColumnRows.h"
+#include "Common.h"
+#include "FileParts.h"
 #include "Pane.h"
 #include "VirtualFile.h"
 #include <Button.h>
@@ -15,6 +17,7 @@
 #include <TextControl.h>
 #include <Window.h>
 #include <atomic>
+#include <charconv>
 #include <memory>
 #include <thread>
 
@@ -53,8 +56,21 @@ std::string DisplayName(const std::string &name) {
   return out;
 }
 
+const char *TitleFor(uint32 action) {
+  switch (action) {
+  case kCreateChecksumManifest: return "Create SHA-256 manifest";
+  case kVerifyChecksumManifest: return "Verify SHA-256 manifest";
+  case kSplitFile: return "Split file";
+  case kCombineParts: return "Combine file parts";
+  default: throw std::runtime_error("Unknown file action.");
+  }
+}
+
 class ManifestWindow : public BWindow {
-  const bool create;
+  const uint32 action;
+  const bool hasDestination;
+  size_t partCount = 0;
+  BTextControl *partSize = nullptr;
   const std::vector<std::string> sources;
   const std::map<std::string, NodeIdentity> identities;
   BTextControl *path;
@@ -70,6 +86,7 @@ class ManifestWindow : public BWindow {
 
   void Controls(bool enabled) {
     run->SetEnabled(enabled);
+    if (partSize) partSize->SetEnabled(enabled);
     cancel->SetEnabled(!enabled);
     if (browse) {
       browse->SetEnabled(enabled);
@@ -79,22 +96,44 @@ class ManifestWindow : public BWindow {
   void Start(const std::string &manifest, NodeIdentity expectedFolder = {}) {
     if (worker.joinable()) return;
     if (manifest.empty() || manifest.front() != '/') {
-      summary->SetText("Enter the full local path for the manifest.");
+      summary->SetText("Enter the full local path.");
       return;
+    }
+    uint64_t bytesPerPart = 0;
+    if (partSize) {
+      const std::string field = partSize->Text();
+      const char *end = field.data() + field.size();
+      const auto parsed = std::from_chars(field.data(), end, bytesPerPart);
+      if (parsed.ec != std::errc() || parsed.ptr != end || !bytesPerPart) {
+        summary->SetText("Enter a positive whole number of bytes per part.");
+        return;
+      }
     }
     if (table) ClearColumnRows(*table);
     rows.clear();
     error.clear();
     stopped = false;
     try {
-      worker = std::thread([this, manifest, expectedFolder, target = BMessenger(this)] {
+      worker = std::thread([this, manifest, expectedFolder, bytesPerPart, target = BMessenger(this)] {
         try {
           TransferControl control;
           control.proceed = [this] { return !stopped.load(); };
-          if (create)
+          switch (action) {
+          case kCreateChecksumManifest:
             CreateChecksumManifest(manifest, sources, identities, control, expectedFolder);
-          else
+            break;
+          case kVerifyChecksumManifest:
             rows = VerifyChecksumManifest(manifest, control, identities.at(manifest));
+            break;
+          case kSplitFile:
+            partCount = SplitFile(sources.front(), manifest, bytesPerPart,
+                                  identities.at(sources.front()), control, expectedFolder);
+            break;
+          case kCombineParts:
+            CombineFileParts(sources.front(), manifest, identities.at(sources.front()),
+                             control, expectedFolder);
+            break;
+          }
         } catch (const Cancelled &) {
           error = "Cancelled.";
         } catch (const std::exception &failure) {
@@ -104,7 +143,9 @@ class ManifestWindow : public BWindow {
       });
       ++active;
       Controls(false);
-      summary->SetText(create ? "Hashing selected files…" : "Checking manifest entries…");
+      if (action == kSplitFile) summary->SetText("Writing and hashing parts…");
+      else if (action == kCombineParts) summary->SetText("Combining and verifying parts…");
+      else summary->SetText(hasDestination ? "Hashing selected files…" : "Checking manifest entries…");
     } catch (const std::exception &failure) {
       summary->SetText(failure.what());
     }
@@ -115,9 +156,13 @@ class ManifestWindow : public BWindow {
     --active;
     Controls(true);
     if (!error.empty()) {
-      const std::string prefix = create ? "Creation did not complete: " : "Verification incomplete: ";
+      const std::string prefix = hasDestination ? "Creation did not complete: " : "Verification incomplete: ";
       summary->SetText((prefix + error).c_str());
-    } else if (create) {
+    } else if (action == kSplitFile) {
+      summary->SetText(("Saved " + std::to_string(partCount) + " parts and manifest.listi-parts.").c_str());
+    } else if (action == kCombineParts) {
+      summary->SetText("Saved new file. Combined SHA-256 matches the original.");
+    } else if (action == kCreateChecksumManifest) {
       summary->SetText(("Saved manifest for " + std::to_string(sources.size()) + " files.").c_str());
     } else {
       size_t matches = 0;
@@ -138,27 +183,48 @@ class ManifestWindow : public BWindow {
     if (closing) PostMessage(B_QUIT_REQUESTED);
   }
 public:
-  ManifestWindow(bool creating, std::vector<std::string> files,
+  ManifestWindow(uint32 command, std::vector<std::string> files,
                  std::map<std::string, NodeIdentity> selected)
-      : BWindow(BRect(100, 100, 850, creating ? 285 : 510),
-                creating ? "Create SHA-256 manifest" : "Verify SHA-256 manifest",
-                B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
-        create(creating), sources(std::move(files)), identities(std::move(selected)) {
+      : BWindow(BRect(100, 100, 850, command == kVerifyChecksumManifest ? 510 : 315),
+                TitleFor(command), B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
+        action(command), hasDestination(command != kVerifyChecksumManifest),
+        sources(std::move(files)), identities(std::move(selected)) {
     const auto &first = sources.front();
-    const std::string initial = create
-        ? first.substr(0, first.rfind('/') + 1) + "checksums.sha256" : DisplayName(first);
-    path = new BTextControl("manifest path", "Manifest:", initial.c_str(), nullptr);
+    const std::string folder = first.substr(0, first.rfind('/') + 1);
+    std::string initial = DisplayName(first);
+    const char *label = "Manifest:", *button = "Check again";
+    if (action == kCreateChecksumManifest) {
+      initial = folder + "checksums.sha256";
+      button = "Save manifest";
+    } else if (action == kSplitFile) {
+      initial = first + ".parts";
+      label = "New set folder:";
+      button = "Split";
+    } else if (action == kCombineParts) {
+      initial = folder + "combined";
+      label = "New output file:";
+      button = "Combine";
+    }
+    path = new BTextControl("manifest path", label, initial.c_str(), nullptr);
     summary = new BStringView("manifest status", "");
-    run = new BButton("manifest run", create ? "Save manifest" : "Check again", new BMessage(kRun));
+    run = new BButton("manifest run", button, new BMessage(kRun));
     cancel = new BButton("manifest cancel", "Cancel", new BMessage(kStop));
     auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, 8);
     layout.SetInsets(B_USE_WINDOW_INSETS);
-    if (create) {
+    if (hasDestination) {
       path->SetModificationMessage(new BMessage(kEdited));
       browse = new BButton("manifest browse", "Browse…", new BMessage(kBrowse));
       layout.AddGroup(B_HORIZONTAL, 6).Add(path).Add(browse).End();
-      summary->SetText((std::to_string(sources.size()) +
-          " selected. Choose a new file in their folder or a common parent.").c_str());
+      if (action == kSplitFile) {
+        partSize = new BTextControl("part size", "Part size (bytes):", "1048576", nullptr);
+        layout.Add(partSize);
+        summary->SetText("Choose a new folder for the numbered parts and their manifest.");
+      } else if (action == kCombineParts) {
+        summary->SetText("Choose a new filename for the verified contents.");
+      } else {
+        summary->SetText((std::to_string(sources.size()) +
+            " selected. Choose a new file in their folder or a common parent.").c_str());
+      }
     } else {
       path->SetEnabled(false);
       layout.Add(path);
@@ -192,8 +258,8 @@ public:
   void MessageReceived(BMessage *msg) override {
     switch (msg->what) {
     case kEdited:
-      if (create && !worker.joinable())
-        summary->SetText("Choose a new filename; existing files are not replaced.");
+      if (hasDestination && !worker.joinable())
+        summary->SetText("Choose a new name; existing files and folders are not replaced.");
       return;
     case kStop:
       if (worker.joinable()) {
@@ -202,9 +268,9 @@ public:
       }
       return;
     case kDone: Finish(); return;
-    case kRun: Start(create ? std::string(path->Text()) : sources.front()); return;
+    case kRun: Start(hasDestination ? std::string(path->Text()) : sources.front()); return;
     case kBrowse: {
-      if (!create || worker.joinable()) return;
+      if (!hasDestination || worker.joinable()) return;
       BMessenger target(this);
       picker = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false,
                                              nullptr, nullptr, true);
@@ -217,7 +283,7 @@ public:
       return;
     }
     case B_SAVE_REQUESTED: {
-      if (!create || worker.joinable()) return;
+      if (!hasDestination || worker.joinable()) return;
       entry_ref directory;
       const char *leaf;
       if (msg->FindRef("directory", &directory) != B_OK ||
@@ -239,15 +305,18 @@ public:
 };
 }
 bool ChecksumManifestBusy() { return active.load() != 0; }
-void ShowChecksumManifest(const Pane &pane, bool create) {
+void ShowChecksumManifest(const Pane &pane, uint32 action) {
   auto files = pane.Selected();
-  if (files.empty() || (!create && files.size() != 1))
-    throw std::runtime_error(create ? "Select local regular files to hash." :
-                                      "Select one local checksum manifest.");
+  if (files.empty() || (action != kCreateChecksumManifest && files.size() != 1)) {
+    if (action == kCreateChecksumManifest) throw std::runtime_error("Select local regular files to hash.");
+    if (action == kSplitFile) throw std::runtime_error("Select one local regular file to split.");
+    if (action == kCombineParts) throw std::runtime_error("Select the set's parts manifest.");
+    throw std::runtime_error("Select one local checksum manifest.");
+  }
   auto expected = pane.SelectedLocalIdentities();
   for (const auto &file : files)
     if (file.empty() || file.front() != '/' || IsVirtual(file) || !expected.count(file))
       throw std::runtime_error("Select local files with known identities. Refresh and try again.");
-  (new ManifestWindow(create, std::move(files), std::move(expected)))->Show();
+  (new ManifestWindow(action, std::move(files), std::move(expected)))->Show();
 }
 }
