@@ -16,7 +16,7 @@ The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain 
 - BFS queries count entries in the selected folder separately from work on the entire volume. If a volume-wide scan hits its own limit, Listi warns that matches in the selected folder may be missing.
 
 - Local Copy and Move offer Keep both rather than replacing an occupied file. Network uploads refuse an existing target. Archive changes, including external-editor saves, can be written to a new sibling archive; the original stays at its original name. Moves requiring an archive rewrite are refused.
-- Local Rename no longer offers Replace. On Haiku, even rename to a seemingly free name cannot exclude a competing writer, so Listi leaves both names untouched. To make a regular file with a different name, use Duplicate; the original remains in place. Bulk rename remains preview-only.
+- Rename one local file or folder using ordinary Haiku behaviour. An occupied name is refused without a Replace prompt. If another program creates the name between Haiku’s check and the rename, its entry can be overwritten. Bulk rename remains preview-only.
 - FTP and FTPS are read-only. Browsing and downloads remain available; use a writable protocol such as SFTP for uploads.
 
 ## 0.38.0-49 (source and private test package)

@@ -634,10 +634,26 @@ int main(){
  Job renameJob{Action::Rename, {renameSource}, root + "/in"};
  FreezeLocalJob(renameJob, renameJob.destination);
  renameJob.destination = renameTarget;
+ window->Lock();
+ const auto questionsBeforeRename = window->conflicts.size();
+ window->Unlock();
  const auto renameId = window->queue->Enqueue(renameJob);
- check(wait([&] { return finished(renameId, 0, false, false, false); }) &&
+ check(wait([&] {
+           return finished(renameId, 0, false, false, false) &&
+                  window->conflicts.size() == questionsBeforeRename;
+         }) &&
            bytes(renameTarget) == "old target" && bytes(renameSource) == "chosen",
        "the native queue refuses an occupied local rename without asking to replace");
+
+ renameJob.destination = root + "/in/ui-renamed";
+ const auto renameRetry = window->queue->Enqueue(renameJob);
+ check(wait([&] {
+           return finished(renameRetry, 0, true, false, false) &&
+                  window->conflicts.size() == questionsBeforeRename;
+         }) &&
+           access(renameSource.c_str(), F_OK) != 0 &&
+           bytes(renameJob.destination) == "chosen" && bytes(renameTarget) == "old target",
+       "the native queue completes a local rename under a free name");
 
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");

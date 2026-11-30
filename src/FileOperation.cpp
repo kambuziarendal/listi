@@ -940,7 +940,8 @@ struct Runner {
       Fail(path);
   }
   void CommitUnusedName(const std::string &source, const std::string &dst,
-                        const struct stat &selected, const PinnedDirectory &parent) {
+                        const struct stat &selected, const PinnedDirectory &parent,
+                        bool renameInPlace = false) {
     Guard();
     parent.Verify();
     if (Exists(dst))
@@ -950,12 +951,20 @@ struct Runner {
     if (directory.GetStat(&opened) != B_OK || fstat(parent.Descriptor(), &pinned) ||
         opened.st_dev != pinned.st_dev || opened.st_ino != pinned.st_ino)
       throw std::runtime_error(dst + ": destination folder changed; left untouched");
-    BEntry entry(source.c_str(), false);
+    BEntry entry;
+    if (renameInPlace)
+      entry.SetTo(&directory, Leaf(source).c_str(), false);
+    else
+      entry.SetTo(source.c_str(), false);
     if (entry.GetStat(&opened) != B_OK || opened.st_dev != selected.st_dev ||
         opened.st_ino != selected.st_ino)
       throw std::runtime_error(source + ": entry changed; left untouched");
     // Haiku's native no-replace option is not atomic against concurrent writers.
-    const status_t status = entry.MoveTo(&directory, Leaf(dst).c_str(), false);
+    const auto leaf = Leaf(dst);
+    const status_t status = renameInPlace ? entry.Rename(leaf.c_str(), false)
+                                          : entry.MoveTo(&directory, leaf.c_str(), false);
+    if (renameInPlace && status == B_FILE_EXISTS)
+      throw std::runtime_error(dst + ": already exists; not replaced");
     if (status != B_OK)
       throw std::runtime_error(dst + ": " + strerror(status));
   }
@@ -1576,10 +1585,16 @@ struct Runner {
       Outcome(source, target);
     }
     GuardTransferSelection(job);
-    // Even a free name can be taken between BEntry::MoveTo(false)'s existence
-    // check and its overwriting rename. Never offer replacement or mutate.
-    if (job.action == Action::Rename)
-      throw std::runtime_error(kLocalRenameUnavailable);
+    if (job.action == Action::Rename) {
+      const auto leaf = Leaf(job.destination);
+      ValidateEntryLeaf(leaf);
+      const auto &folder = job.destinationFolder;
+      if (job.sources.size() != 1 || job.expectedSources.size() != 1 ||
+          job.expectedDestination.device < 0 || folder.empty() || folder.front() != '/' ||
+          job.sources.front() != Join(folder, Leaf(job.sources.front())) ||
+          job.destination != Join(folder, leaf))
+        throw std::runtime_error("Rename requires one selected entry and a new name in the same folder.");
+    }
     if (named) {
       if (job.sources.size() != 1 || job.expectedSources.size() != 1 ||
           job.expectedDestination.device < 0 ||
@@ -1671,6 +1686,17 @@ struct Runner {
             throw std::runtime_error(
                 source +
                 ": mounted volumes cannot be deleted, moved or renamed");
+        }
+        if (job.action == Action::Rename) {
+          auto parent = PinParent(job.destinationFolder, job.expectedDestination);
+          CommitUnusedName(source, job.destination, sourceStat, parent, true);
+          FlushPublishedName(source, job.destination, parent);
+          Outcome(source, job.destination).status = "completed";
+          result.completedRoots.emplace_back(source, job.destination);
+          ++result.completed;
+          if (h.fileDone)
+            h.fileDone(source, job.destination);
+          continue;
         }
         if (job.action == Action::Trash || job.action == Action::Restore) {
           std::string warning;

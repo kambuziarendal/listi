@@ -1053,6 +1053,38 @@ int main(int argc, char **argv) {
          displayedFolder.st_ino != alternateFolder.st_ino);
   auto *jobHistory = dynamic_cast<BTextView *>(window->FindView("history"));
   assert(jobHistory);
+  // Exercise the same selection, inline prompt and queue as the Rename action.
+  for (const bool directory : {false, true}) {
+    const std::string oldLeaf = directory ? "ui-folder" : "ui-file";
+    const std::string newLeaf = oldLeaf + "-renamed";
+    const auto original = std::filesystem::path(sourcePath) / oldLeaf;
+    const auto renamed = original.parent_path() / newLeaf;
+    if (directory)
+      assert(std::filesystem::create_directory(original));
+    assert(std::ofstream(directory ? original / "child" : original) << "rename payload");
+    pane->Reload();
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern(oldLeaf.c_str(), true) == 1; });
+    send(kRename);
+    auto *accept = promptButton("Rename");
+    assert(accept && !promptButton("Replace"));
+    auto *question = window->FindView("question")->Parent();
+    BTextControl *name = nullptr;
+    for (int32 i = 0; i < question->CountChildren() && !name; ++i)
+      name = dynamic_cast<BTextControl *>(question->ChildAt(i));
+    assert(name && oldLeaf == name->Text());
+    name->SetText(newLeaf.c_str());
+    assert(accept->Invoke() == B_OK);
+    waitFor([&] { return std::filesystem::exists(renamed); });
+    assert(!std::filesystem::exists(original));
+    std::string payload;
+    std::ifstream contents(directory ? renamed / "child" : renamed);
+    assert(std::getline(contents, payload) && payload == "rename payload");
+    contents.close();
+    if (directory)
+      assert(std::filesystem::remove(renamed / "child"));
+    assert(std::filesystem::remove(renamed));
+  }
+  fprintf(stderr, "PASS local file and folder rename through inline prompt and queue\n");
   struct GuardCase { uint32 command, acceptance; const char *button, *name; };
   for (const auto &test : {GuardCase{kNewFile, kNameAccepted, "Create file", "New file"},
                            GuardCase{kMkdir, kNameAccepted, "Create folder", "New folder"},

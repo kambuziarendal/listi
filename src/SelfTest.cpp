@@ -3,6 +3,7 @@
 #include "ArchiveJobs.h"
 #include "ArchiveVolumes.h"
 #include "FileOperation.h"
+#include "JobSnapshot.h"
 #include "NameFilter.h"
 #include "PaneModel.h"
 #include "Trash.h"
@@ -401,12 +402,13 @@ int SelfTest() {
           hasNext ? "cancel between moves counts first and leaves next in place"
                   : "cancel after last atomic move does not undo completion");
   }
-  r = Run(
-      {Action::Rename, {Join(root, "dst/large")}, Join(root, "dst/renamed")},
-      hooks);
-  check(!r.completed && !r.errors.empty() && exists(Join(root, "dst/large")) &&
-            !exists(Join(root, "dst/renamed")),
-        "unsupported local rename leaves the source at its original name");
+  Job rename{Action::Rename, {Join(root, "dst/large")}, Join(root, "dst")};
+  FreezeLocalJob(rename, rename.destination);
+  rename.destination = Join(root, "dst/renamed");
+  r = Run(rename, hooks);
+  check(r.completed == 1 && r.errors.empty() && !exists(rename.sources.front()) &&
+            exists(rename.destination),
+        "local rename publishes the new name and removes the old name");
   r = Run({Action::MakeDirectory, {}, Join(root, "dst/new folder")}, hooks);
   check(r.errors.empty() && exists(Join(root, "dst/new folder")),
         "create folder completes");

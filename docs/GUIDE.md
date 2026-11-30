@@ -465,7 +465,19 @@ file in the receiving folder and won't replace the original or an existing
 output file. The new file grants no broader permissions than the source image
 and the process creation mask allow.
 
-**Bulk rename:** Select two or more entries in one local
+### Rename one file or folder
+
+Select one local file or folder and choose **Files > Rename**. Enter a new
+name in the same folder. If that name is already taken, Listi refuses the
+rename without offering to replace the other entry. This uses ordinary Haiku
+behaviour: Haiku checks whether the name is free, then performs the rename in
+a separate step. If another program creates that exact name between the two
+steps, the rename can overwrite its entry. This narrow race is possible even
+though you never chose Replace.
+
+### Bulk rename
+
+Select two or more entries in one local
 folder and choose **Files > Bulk rename...**. Enter a prefix, suffix, case-sensitive replacement or sequence number, then
 choose **Update preview** to compare current and proposed names.
 Rules preserve extensions. For a swap, select each row, type its complete new
@@ -473,9 +485,7 @@ name and click **Set name**. The preview permits a name another selected row
 will release, but rejects duplicate outputs and occupied, unrelated names.
 In beta the preview does not change any files. Applying or undoing a batch is
 unavailable because another program can replace even an exclusively created
-placeholder before the final rename. A single local rename is also unavailable: Haiku cannot atomically
-rename only if the new name is free. To make a separate copy of a regular file under a new
-name, choose **Duplicate** instead. The original stays in place.
+placeholder before the final rename.
 See the [roadmap](ROADMAP.md#operations-withheld-in-beta).
 
 **Files > Properties** pins one local entry and exposes timestamps, numeric

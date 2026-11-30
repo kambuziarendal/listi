@@ -331,9 +331,11 @@ qualifies bulk metadata, BFS index updates or node-monitor events.
 
 On Haiku R1 beta 6 (hrev59866+79, BFS in QEMU), the two-writer test
 confirmed that rename can replace the entry installed after exclusive create.
-For single local Rename, try both an occupied name and an unused one. Verify
-that no replacement prompt is offered, no job reports a successful rename,
-and the original names, node identities and file bytes are unchanged.
+For single local Rename, try both a file and a populated folder. With an unused
+name, verify success, the original node and BFS attributes at the new name,
+and unchanged contents. With an occupied name, verify refusal, no Replace
+prompt, and unchanged entries at both names. This check does not promise
+protection from another writer creating the target between check and rename.
 
 **FTP and FTPS:** Use a writable test account. Try to upload to both a free
 name and a name occupied by a file with different bytes. Verify refusal

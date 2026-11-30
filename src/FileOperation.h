@@ -12,10 +12,6 @@
 #include <vector>
 
 namespace Listi {
-inline constexpr char kLocalRenameUnavailable[] =
-    "Local Rename is unavailable: Haiku cannot guarantee that a competing file will not be replaced. "
-    "For a regular file, use Duplicate to make a separate copy under a new name.";
-
 enum class Action {
   Copy,
   Move,

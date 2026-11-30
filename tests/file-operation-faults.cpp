@@ -741,30 +741,69 @@ void TestOccupiedReplacement(const fs::path &root) {
 void TestRenameConflict(const fs::path &root) {
   const auto folder = root / "rename-conflict";
   fs::create_directory(folder);
-  const auto source = folder / "source", target = folder / "target";
-  std::ofstream(source) << "selected";
-  std::ofstream(target) << "original";
-  Job job{Action::Rename, {source.string()}, folder.string()};
-  FreezeLocalJob(job, folder.string());
-  job.destination = target.string();
-
   int prompts = 0;
   Hooks hooks;
   hooks.conflict = [&](const auto &) {
     ++prompts;
     return Decision::Replace;
   };
-  const auto refused = Run(job, hooks);
-  Check(!prompts && !refused.completed && !refused.cancelled && refused.errors.size() == 1 &&
-            refused.errors.front() == kLocalRenameUnavailable &&
-            Read(target) == "original" && Read(source) == "selected",
-        "queued local rename cannot offer or authorize replacement of an occupied name");
+  for (const bool directory : {false, true}) {
+    const auto source = folder / (directory ? "source-dir" : "source-file");
+    const auto target = folder / (directory ? "target-dir" : "target-file");
+    const auto free = folder / (directory ? "free-dir" : "free-file");
+    if (directory) {
+      fs::create_directory(source);
+      fs::create_directory(target);
+    }
+    const auto payload = [&](const auto &path) {
+      return directory ? path / "payload" : path;
+    };
+    std::ofstream(payload(source)) << "selected";
+    std::ofstream(payload(target)) << "original";
+    const char *attribute = "listi:rename-fault";
+    const BString originalAttribute(directory ? "folder metadata" : "file metadata");
+    if (BNode(source.c_str()).WriteAttrString(attribute, &originalAttribute) != B_OK)
+      throw std::runtime_error("Cannot write rename fixture attribute");
+    struct stat selected{}, occupied{}, after{};
+    if (lstat(source.c_str(), &selected) || lstat(target.c_str(), &occupied))
+      throw std::runtime_error("Cannot identify rename fixtures");
+    Job job{Action::Rename, {source.string()}, folder.string()};
+    FreezeLocalJob(job, folder.string());
 
-  job.destination = (folder / "free").string();
-  const auto free = Run(job, hooks);
-  Check(!prompts && !free.completed && free.errors == refused.errors &&
-            Read(source) == "selected" && !fs::exists(job.destination),
-        "a free name does not enable a check-then-rename that could clobber a late arrival");
+    job.destination = target.string();
+    const auto refused = Run(job, hooks);
+    Check(!prompts && !refused.completed && !refused.cancelled &&
+              refused.errors.size() == 1 &&
+              refused.errors.front().find("already exists; not replaced") != std::string::npos &&
+              Read(payload(target)) == "original" && Read(payload(source)) == "selected" &&
+              !lstat(target.c_str(), &after) && after.st_ino == occupied.st_ino,
+          directory ? "rename refuses an occupied folder without merging or replacing"
+                    : "rename refuses an occupied file without asking to replace");
+
+    job.destination = free.string();
+    const auto renamed = Run(job, hooks);
+    Check(!prompts && renamed.completed == 1 && !renamed.cancelled &&
+              renamed.errors.empty() && renamed.outcomes.size() == 1 &&
+              renamed.outcomes.front().status == "completed" &&
+              renamed.completedRoots == std::vector{std::make_pair(source.string(), free.string())} &&
+              !fs::exists(source) && Read(payload(free)) == "selected" &&
+              !lstat(free.c_str(), &after) && after.st_ino == selected.st_ino &&
+              Read(payload(target)) == "original",
+          directory ? "retry renames the original folder and keeps its contents"
+                    : "retry renames the original file without copying it");
+    BString renamedAttribute;
+    Check(BNode(free.c_str()).ReadAttrString(attribute, &renamedAttribute) == B_OK &&
+              renamedAttribute == originalAttribute,
+          directory ? "renamed folder keeps its BFS attribute"
+                    : "renamed file keeps its BFS attribute");
+
+    std::ofstream(source) << "new entry";
+    job.destination = (folder / "stale").string();
+    const auto stale = Run(job, hooks);
+    Check(!prompts && !stale.completed && !stale.errors.empty() &&
+              Read(source) == "new entry" && !fs::exists(job.destination),
+          "rename refuses a replacement for the selected entry");
+  }
 }
 void TestNameFlush(const fs::path &root, const fs::path &out) {
   for (const auto action : {Action::MakeFile, Action::MakeDirectory, Action::Link,
