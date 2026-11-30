@@ -43,6 +43,7 @@
 #include <StringItem.h>
 #include <atomic>
 #include <cassert>
+#include <cerrno>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -54,6 +55,21 @@
 #include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
+
+// Fail reads only on the disposable checksum fixture; direct permission bits
+// are not a reliable way to force I/O failure when running as Haiku's user.
+static std::atomic<dev_t> manifestInputDevice{-1};
+static std::atomic<ino_t> unreadableManifestInput{0};
+extern "C" ssize_t __real_read(int, void *, size_t);
+extern "C" ssize_t __wrap_read(int fd, void *bytes, size_t count) {
+  const ino_t inode = unreadableManifestInput.load();
+  struct stat st;
+  if (inode && !fstat(fd, &st) && st.st_dev == manifestInputDevice.load() && st.st_ino == inode) {
+    errno = EIO;
+    return -1;
+  }
+  return __real_read(fd, bytes, count);
+}
 
 // Inject a different fixture identity at a UI message boundary, never by
 // replacing a live directory. Both fixture directories stay in place.
@@ -785,6 +801,103 @@ int main(int argc, char **argv) {
     waitFor([&] { return !pane->IsScanning(); });
     assert(std::filesystem::remove_all(hexRoot) == 3);
     puts("Files > View as hex reads both pages without changing text or extensionless files");
+  }
+  {
+    char root[] = "/boot/home/Listi-checksum-routing-XXXXXX";
+    assert(mkdtemp(root));
+    const std::string folder = root, manifest = folder + "/checksums.sha256";
+    const std::map<std::string, std::string> files = {
+        {"empty selected", ""}, {"changed selected", "original"}, {"missing selected", "present"},
+        {"unreadable selected", "read fault"}, {"unselected", "untouched"}};
+    for (const auto &file : files)
+      assert(std::ofstream(folder + "/" + file.first) << file.second);
+    auto read = [](const std::string &path) {
+      std::ifstream stream(path, std::ios::binary);
+      assert(stream);
+      return std::string(std::istreambuf_iterator<char>(stream), {});
+    };
+    pane->Navigate(root);
+    waitFor([&] { return !pane->IsScanning(); });
+    assert(pane->MatchPattern("* selected", true) == 4);
+    auto invoke = [&](uint32 action, const char *title) {
+      assert(static_cast<BInvoker *>(item(action))->Invoke() == B_OK);
+      BWindow *dialog = nullptr;
+      waitFor([&] {
+        for (int32 i = 0; i < app.CountWindows(); ++i) {
+          auto *candidate = app.WindowAt(i);
+          if (candidate && !strcmp(candidate->Title(), title)) dialog = candidate;
+        }
+        return dialog != nullptr;
+      });
+      return dialog;
+    };
+    BWindow *create = invoke(kCreateChecksumManifest, "Create SHA-256 manifest");
+    assert(create->Lock());
+    auto *save = dynamic_cast<BButton *>(create->FindView("manifest run"));
+    auto *destination = dynamic_cast<BTextControl *>(create->FindView("manifest path"));
+    auto *summary = dynamic_cast<BStringView *>(create->FindView("manifest status"));
+    assert(save && destination && summary && destination->Text() == manifest);
+    assert(static_cast<BInvoker *>(save)->Invoke() == B_OK);
+    create->Unlock();
+    waitFor([&] {
+      assert(create->Lock());
+      const bool done = !strcmp(summary->Text(), "Saved manifest for 4 files.");
+      create->Unlock();
+      return done;
+    });
+    assert(create->Lock());
+    create->Quit();
+    const std::string saved = read(manifest);
+    assert(saved.find("unselected") == std::string::npos);
+    for (const auto &file : files)
+      if (file.first != "unselected") assert(saved.find(file.first) != std::string::npos);
+    pane->Reload();
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("checksums.sha256", false) == 1; });
+    assert(pane->MatchPattern("checksums.sha256", true) == 1);
+    auto *verify = invoke(kVerifyChecksumManifest, "Verify SHA-256 manifest");
+    auto statusIs = [&](const char *expected) {
+      assert(verify->Lock());
+      auto label = dynamic_cast<BStringView *>(verify->FindView("manifest status"));
+      const bool equal = label && !strcmp(label->Text(), expected);
+      verify->Unlock();
+      return equal;
+    };
+    waitFor([&] { return statusIs("Verified: all 4 entries match."); });
+    assert(std::ofstream(folder + "/changed selected") << "modified");
+    assert(!unlink((folder + "/missing selected").c_str()));
+    struct stat bad;
+    assert(!stat((folder + "/unreadable selected").c_str(), &bad));
+    manifestInputDevice.store(bad.st_dev);
+    unreadableManifestInput.store(bad.st_ino);
+    assert(verify->Lock());
+    auto again = dynamic_cast<BButton *>(verify->FindView("manifest run"));
+    assert(again && static_cast<BInvoker *>(again)->Invoke() == B_OK);
+    verify->Unlock();
+    waitFor([&] { return statusIs("Not verified: 1 of 4 entries match."); });
+    unreadableManifestInput.store(0);
+    assert(verify->Lock());
+    auto table = dynamic_cast<BColumnListView *>(verify->FindView("manifest rows"));
+    assert(table && table->CountRows() == 4);
+    std::map<std::string, std::string> observed;
+    for (int i = 0; i < table->CountRows(); ++i) {
+      auto *row = table->RowAt(i);
+      observed[static_cast<BStringField *>(row->GetField(0))->String()] =
+          static_cast<BStringField *>(row->GetField(1))->String();
+    }
+    const std::map<std::string, std::string> expected = {
+        {"empty selected", "Match"}, {"changed selected", "Changed"},
+        {"missing selected", "Missing"}, {"unreadable selected", "Unreadable"}};
+    assert(observed == expected);
+    verify->Quit();
+    assert(read(manifest) == saved && read(folder + "/empty selected").empty() &&
+           read(folder + "/changed selected") == "modified" &&
+           read(folder + "/unreadable selected") == "read fault" &&
+           read(folder + "/unselected") == "untouched" &&
+           access((folder + "/missing selected").c_str(), F_OK) != 0);
+    pane->Navigate(temp);
+    waitFor([&] { return !pane->IsScanning(); });
+    assert(std::filesystem::remove_all(folder) == 6);
+    puts("Files menu creates a selection-only SHA-256 manifest and checks match, changed, missing and read failure without writes");
   }
   assert(pane->MatchPattern("visible.txt", true) == 1);
   // Haiku can resolve /tmp through an alias when loading the folder.

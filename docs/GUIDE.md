@@ -595,6 +595,18 @@ values and folder sizes are empty. To prevent formula evaluation, exported text
 starting with a tab or line break, or whose first non-whitespace character is
 `=`, `+`, `-` or `@`, receives a leading apostrophe. This changes only the CSV.
 
+### SHA-256 manifests
+
+In a Files panel, select the local regular files to include and choose
+**Files → Create SHA-256 manifest…**. Save the new manifest in the same
+folder or a common parent of the files. Paths in it are relative to the
+manifest, so you can move the set together. Existing files are not replaced.
+
+To check the files later, select just the manifest and choose **Files → Verify
+SHA-256 manifest**. Each entry is reported as a match, changed, missing or
+unreadable. Only a complete check with every entry matching reports success.
+Verification does not write to the files or the manifest.
+
 ### BFS columns and searchable attributes
 
 In Properties select an attribute and click **Show in Details**. The originating

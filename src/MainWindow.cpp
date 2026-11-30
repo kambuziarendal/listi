@@ -22,6 +22,7 @@
 #include "HistorySettings.h"
 #include "HistoryPaneHint.h"
 #include "FileListExportWindow.h"
+#include "ChecksumManifestWindow.h"
 #include "RecoveryReviewWindow.h"
 #include "FlatView.h"
 #include "MainWindowMenu.h"
@@ -122,6 +123,8 @@ BMessenger ConfirmClosingCLIs(BMessenger recipient, uint32 command, bool wholeAp
 bool CheckSharedQuitBlockers() {
   if (Listi::FolderHistoryBusy())
     ShowQuitBlocker("A folder history operation is running. Let it finish or cancel it, then try again.");
+  else if (Listi::ChecksumManifestBusy())
+    ShowQuitBlocker("A checksum operation is running. Finish or cancel it before quitting.");
   else if (FolderCompareBusy())
     ShowQuitBlocker("A folder comparison is running. Let it finish or cancel it, then try again.");
   else if (!InspectorEditorsAllowQuit())
@@ -1274,6 +1277,14 @@ public:
     }
     case 'apfg':
       Listi::ForgetArchivePasswords();
+      break;
+    case kCreateChecksumManifest:
+    case kVerifyChecksumManifest:
+      try {
+        Listi::ShowChecksumManifest(pane, m->what == kCreateChecksumManifest);
+      } catch (const std::exception &error) {
+        queue.ErrorInfo(error.what());
+      }
       break;
     case kExportFileList:
       if (pane.IsSearchList() && !pane.LocationValid())

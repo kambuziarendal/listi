@@ -123,6 +123,8 @@ void MainWindowMenu::AddFilesMenu() {
   archives->AddSeparatorItem();
   AddCommand(archives, "Forget archive passwords", 'apfg');
   files->AddItem(archives);
+  AddCommand(files, "Create SHA-256 manifest…", kCreateChecksumManifest);
+  AddCommand(files, "Verify SHA-256 manifest", kVerifyChecksumManifest);
   AddCommand(files, "Export file list…", kExportFileList);
   AddCommand(files, "File type and icon…", kFileTypeIcon);
   AddCommand(files, "Properties...", kProperties, 'I', B_SHIFT_KEY);
