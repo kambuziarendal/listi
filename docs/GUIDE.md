@@ -710,7 +710,15 @@ then click **Preview**. Each row compares its original path and current typed
 value with the proposal. A missing attribute is distinct from an empty string
 (`""`); incompatible types are not converted. Moved, replaced or unreadable
 results cannot supply a current value. This is a snapshot, not a write or
-permission check. **Cancel** or close the window to leave all files untouched.
+permission check. **Cancel** or close before applying to leave all files untouched.
+
+Click **Apply to eligible results** to save the previewed value on the
+eligible originals. Editing the name, type or value requires a new preview.
+Each write rechecks file identity and the exact old attribute (including
+absence) and uses the same recovery record and readback as Properties.
+Rows show individual outcomes. A failure does not undo successful rows and
+is not counted as a verified save. Inspect any reported recovery record
+before retrying an uncertain write; preview again before applying again.
 
 Advanced BFS queries can subscribe to live changes. Search results refer to
 original files: deleting a result's file deletes the original. Right-click a result and choose **Show original in panel** to reveal that specific entry.

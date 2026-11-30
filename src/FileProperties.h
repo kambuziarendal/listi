@@ -38,7 +38,7 @@ public:
   PropertySnapshot Read();
   // Bind the read to the identity originally delivered by the search.
   std::optional<FileAttribute> Inspect(const std::string &name, int64 device,
-                                       int64 inode);
+                                       int64 inode, bool *writableKind = nullptr);
   void Save(const FileAttribute *expected, const std::string &name,
             type_code type, const std::string &text);
   void Remove(const FileAttribute &expected);

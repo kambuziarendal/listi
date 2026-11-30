@@ -4,5 +4,6 @@
 #include <vector>
 
 namespace Listi {
+bool SearchAttributeWriteBusy();
 void OpenAttributePreview(std::vector<SearchHit> hits);
 }

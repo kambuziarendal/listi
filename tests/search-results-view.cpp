@@ -155,9 +155,148 @@ static void PreviewSelectedAttributes(BApplication &app) {
   puts("Search action previews only selected, identity-checked BFS attributes; Cancel preserves all files");
 }
 
+static void ApplySelectedAttributes(BApplication &app) {
+  char root[] = "/boot/home/Listi-apply-attributes-XXXXXX";
+  assert(mkdtemp(root));
+  auto path = [&](const std::string &leaf) { return std::string(root) + "/" + leaf; };
+  const char *attr = "test:batch";
+  const std::vector<std::string> names{"hit-existing","hit-missing","hit-changed","hit-replaced",
+                                        "hit-appeared","hit-conflict","hit-unselected"};
+  for (const auto &leaf : names) assert(std::ofstream(path(leaf)) << leaf);
+  auto writeNumber = [&](const std::string &leaf, int32 n) {
+    assert(BNode(path(leaf).c_str()).WriteAttr(attr, B_INT32_TYPE, 0, &n, sizeof(n)) == sizeof(n));
+  };
+  writeNumber("hit-existing", 12);
+  writeNumber("hit-changed", 45);
+  writeNumber("hit-replaced", 67);
+  writeNumber("hit-unselected", 89);
+  assert(BNode(path("hit-conflict").c_str()).WriteAttr(attr, B_STRING_TYPE, 0, "old", 4) == 4);
+  BMessenger find = OpenFileSearch(BMessenger(), 0, root, Listi::SavedSearches().Message());
+  assert(find.LockTarget());
+  BLooper *looper = nullptr;
+  find.Target(&looper);
+  auto *window = dynamic_cast<BWindow *>(looper);
+  assert(window);
+  auto *list = dynamic_cast<Listi::SearchResultsView *>(window->FindView("search results"));
+  auto *expression = dynamic_cast<BTextControl *>(window->FindView("search expression"));
+  auto *start = dynamic_cast<BButton *>(window->FindView("start search"));
+  auto *open = dynamic_cast<BButton *>(window->FindView("preview search attributes"));
+  auto *searchStatus = dynamic_cast<BStringView *>(window->FindView("search status"));
+  auto *search = window->FindView("file search");
+  assert(list && expression && start && open && searchStatus && search);
+  auto invoke = [](BInvoker *control) { assert(control->Invoke() == B_OK); };
+  auto waitFor = [](BWindow *locked, auto ready) {
+    for (int i = 0; i < 500 && !ready(); ++i) {
+      locked->Unlock();
+      snooze(10000);
+      assert(locked->Lock());
+    }
+    assert(ready());
+  };
+  expression->SetText("hit-");
+  invoke(start);
+  waitFor(window, [&] { return list->CountRows() == int(names.size()) &&
+                                strstr(searchStatus->Text(), "Complete snapshot"); });
+  for (int i = 0; i < list->CountRows(); ++i) {
+    auto *row = list->RowAt(i);
+    if (std::string(static_cast<BStringField *>(row->GetField(0))->String()) != "hit-unselected")
+      list->AddToSelection(row);
+  }
+  BMessage picked(Listi::kSearchResultPicked);
+  search->MessageReceived(&picked);
+  assert(open->IsEnabled());
+  assert(list->SelectedHits().size() == 6);
+  invoke(open);
+  window->Unlock();
+
+  BWindow *dialog = nullptr;
+  for (int i = 0; i < 300 && !dialog; ++i) {
+    for (int j = 0; j < app.CountWindows(); ++j) {
+      auto *w = app.WindowAt(j);
+      if (w && !strcmp(w->Title(), "Preview search attributes")) dialog = w;
+    }
+    if (!dialog) snooze(10000);
+  }
+  assert(dialog && dialog->Lock());
+  auto *field = dynamic_cast<BTextControl *>(dialog->FindView("preview attribute name"));
+  auto *value = dynamic_cast<BTextControl *>(dialog->FindView("preview attribute value"));
+  auto *type = dynamic_cast<BMenuField *>(dialog->FindView("preview attribute type"));
+  auto *preview = dynamic_cast<BButton *>(dialog->FindView("read attribute preview"));
+  auto *apply = dynamic_cast<BButton *>(dialog->FindView("apply attribute preview"));
+  auto *rows = dynamic_cast<BColumnListView *>(dialog->FindView("attribute preview rows"));
+  auto *status = dynamic_cast<BStringView *>(dialog->FindView("preview attribute status"));
+  assert(field && value && type && preview && apply && rows && status);
+  assert(!apply->IsEnabled());
+  field->SetText(attr);
+  invoke(type->Menu()->FindItem("Int32"));
+  value->SetText("23");
+  invoke(preview);
+  waitFor(dialog, [&] { return rows->CountRows() == 6 && apply->IsEnabled(); });
+  // Even a pending Apply message must not accept edits before kChanged arrives.
+  value->SetText("24");
+  dialog->MessageReceived(apply->Message());
+  assert(!apply->IsEnabled());
+  invoke(preview);
+  waitFor(dialog, [&] { return rows->CountRows() == 6 && apply->IsEnabled(); });
+
+  writeNumber("hit-changed", 46);
+  writeNumber("hit-appeared", 85);
+  assert(rename(path("hit-replaced").c_str(), path("held").c_str()) == 0);
+  assert(std::ofstream(path("hit-replaced")) << "replacement");
+  writeNumber("hit-replaced", 67); // Identical type and old bytes, wrong node.
+  invoke(apply);
+  waitFor(dialog, [&] { return strstr(status->Text(), "Applied and verified: 2 of 6") != nullptr; });
+  assert(!apply->IsEnabled());
+  std::map<std::string,std::string> states;
+  for (int i = 0; i < rows->CountRows(); ++i) {
+    auto *row = rows->RowAt(i);
+    states[static_cast<BStringField *>(row->GetField(0))->String()] =
+        static_cast<BStringField *>(row->GetField(3))->String();
+  }
+  assert(states.size() == 6 && !states.count(path("hit-unselected")));
+  for (const char *leaf : {"hit-existing", "hit-missing"})
+    assert(states.at(path(leaf)) == "Applied and verified");
+  assert(states.at(path("hit-changed")).find("changed") != std::string::npos);
+  assert(states.at(path("hit-appeared")).find("exists") != std::string::npos);
+  assert(states.at(path("hit-replaced")).find("replaced") != std::string::npos);
+  assert(states.at(path("hit-conflict")).find("Type conflict") != std::string::npos);
+  dialog->Quit();
+  assert(window->Lock());
+  window->Quit();
+
+  const std::map<std::string,int32> values{{"hit-existing",24},{"hit-missing",24},
+      {"hit-changed",46},{"hit-replaced",67},{"held",67},{"hit-appeared",85},{"hit-unselected",89}};
+  for (const auto &entry : values) {
+    BNode node(path(entry.first).c_str());
+    attr_info info;
+    int32 stored = 0;
+    assert(node.GetAttrInfo(attr, &info) == B_OK && info.type == B_INT32_TYPE &&
+           info.size == sizeof(stored) && node.ReadAttr(attr, info.type, 0, &stored, sizeof(stored)) ==
+           sizeof(stored) && stored == entry.second);
+  }
+  BNode conflict(path("hit-conflict").c_str());
+  attr_info info;
+  char text[4];
+  assert(conflict.GetAttrInfo(attr, &info) == B_OK && info.type == B_STRING_TYPE &&
+         info.size == sizeof(text) && conflict.ReadAttr(attr, info.type, 0, text, sizeof(text)) ==
+         sizeof(text) && !memcmp(text, "old", sizeof(text)));
+  for (auto leaf : names) {
+    std::string content;
+    std::getline(std::ifstream(path(leaf)), content, '\0');
+    assert(content == (leaf == "hit-replaced" ? "replacement" : leaf));
+    assert(unlink(path(leaf).c_str()) == 0);
+  }
+  std::string heldContent;
+  std::getline(std::ifstream(path("held")), heldContent, '\0');
+  assert(heldContent == "hit-replaced");
+  assert(unlink(path("held").c_str()) == 0 && rmdir(root) == 0);
+  puts("Find files applies only the frozen typed selection; partial failures, unchanged file bytes and independent BFS readback verified");
+}
+
 int main() {
   BApplication app("application/x-vnd.Listi-SearchResultsTest");
   PreviewSelectedAttributes(app);
+  ApplySelectedAttributes(app);
   auto window = new BWindow(BRect(40, 40, 600, 400), "Search results",
                             B_TITLED_WINDOW, 0);
   auto results = new Listi::SearchResultsView(BMessenger(), 0);

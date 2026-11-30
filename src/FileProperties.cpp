@@ -465,10 +465,15 @@ void ValidateAttributeName(const std::string &name) {
 }
 
 std::optional<FileAttribute> PropertySession::Inspect(const std::string &name,
-                                                      int64 device, int64 inode) {
+                                                      int64 device, int64 inode, bool *writableKind) {
   Guard();
   if (identity.device != device || int64(identity.node) != inode)
     throw std::runtime_error("Search result was replaced.");
+  if (writableKind) {
+    struct stat st;
+    Require(node.GetStat(&st), "Inspect node kind");
+    *writableKind = S_ISREG(st.st_mode) || S_ISDIR(st.st_mode);
+  }
   BVolume volume(identity.device);
   Require(volume.InitCheck(), "Inspect attribute volume");
   if (!volume.KnowsAttr())
