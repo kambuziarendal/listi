@@ -191,7 +191,7 @@ bool WorkspaceSplit::AllowsCommand(uint32 action) const {
            Panel(1).Current() == PanelPage::Files;
   case kDuplicate: case kClipboardPaste:
   case kClipboardSaveText: case kClipboardSaveImage: case kUndoBulkRename:
-  case kEdit: case kEditExternally: case kView: case kPreviewOtherPanel:
+  case kEdit: case kEditExternally: case kView: case kHexView: case kPreviewOtherPanel:
   case kExportFileList:
   case kFileTypeIcon: case kFilePanelFavorite:
   case kOpenWith: case kProperties:

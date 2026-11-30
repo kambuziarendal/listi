@@ -108,6 +108,7 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     add(options.singlePane ? "Preview beside file list" : "Preview in other panel",
         kPreviewOtherPanel, single);
     add("Preview in window", kView, single);
+    add("View as hex", kHexView, single && local);
     add("Edit", kEdit, single && (local || options.archiveRemove));
     const std::string typeLabel =
         options.fileType.empty()

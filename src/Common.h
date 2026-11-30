@@ -80,6 +80,7 @@ enum : uint32 {
   kBulkRenameAccepted = 'brac',
   kUndoBulkRename = 'ubrn',
   kView = 'view',
+  kHexView = 'hxvw',
   kEdit = 'edit',
   kAll = 'sall',
   kSelectType = 'styp',

@@ -34,6 +34,7 @@
 #include <MenuField.h>
 #include <MenuItem.h>
 #include <NodeMonitor.h>
+#include <StringView.h>
 #include <TextControl.h>
 #include <TextView.h>
 #include <Window.h>
@@ -48,6 +49,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -716,6 +718,73 @@ int main(int argc, char **argv) {
       waitFor([&] { return !pane->HasHistoryHint() && !pane->IsScanning(); });
     }
     assert(std::filesystem::remove_all(storePath) > 0);
+  }
+  // Invoke the Files menu after selecting each fixture in the actual pane.
+  {
+    char hexRoot[] = "/boot/home/Listi-hex-routing-XXXXXX";
+    assert(mkdtemp(hexRoot));
+    std::string bytes(255, 'a');
+    bytes += std::string("\x7e\0\xff!", 4);
+    for (const char *name : {"sample.txt", "sample"}) {
+      std::ofstream output(std::string(hexRoot) + "/" + name, std::ios::binary);
+      assert(output.write(bytes.data(), bytes.size()));
+    }
+    pane->Navigate(hexRoot);
+    waitFor([&] { return !pane->IsScanning(); });
+    for (const char *name : {"sample.txt", "sample"}) {
+      assert(pane->MatchPattern(name, true) == 1);
+      auto *hexAction = menu->FindItem("View as hex");
+      assert(hexAction && hexAction->Message()->what == kHexView && hexAction->IsEnabled());
+      assert(static_cast<BInvoker *>(hexAction)->Invoke() == B_OK);
+      BWindow *viewer = nullptr;
+      const std::string title = std::string("Hex view: ") + name;
+      waitFor([&] {
+        for (int32 i = 0; i < app.CountWindows(); ++i) {
+          auto *candidate = app.WindowAt(i);
+          if (candidate && candidate->Title() == title)
+            viewer = candidate;
+        }
+        return viewer != nullptr;
+      });
+      assert(viewer->Lock());
+      auto *hex = dynamic_cast<BTextView *>(viewer->FindView("hex bytes"));
+      auto *next = dynamic_cast<BButton *>(viewer->FindView("hex next"));
+      auto *previous = dynamic_cast<BButton *>(viewer->FindView("hex previous"));
+      auto *position = dynamic_cast<BStringView *>(viewer->FindView("hex position"));
+      assert(hex && !hex->IsEditable() && next && previous && position);
+      const std::string first = hex->Text();
+      assert(first.find("00000000000000F0") != std::string::npos &&
+             first.find("|aaaaaaaaaaaaaaa~|") != std::string::npos);
+      assert(!previous->IsEnabled() && next->IsEnabled() && next->Invoke() == B_OK);
+      viewer->Unlock();
+      waitFor([&] {
+        assert(viewer->Lock());
+        bool done = !next->IsEnabled();
+        viewer->Unlock();
+        return done;
+      });
+      assert(viewer->Lock());
+      const std::string last = hex->Text();
+      assert(last.find("0000000000000100  00 FF 21 ") == 0 &&
+             last.find("|..!|") != std::string::npos);
+      assert(std::string(position->Text()) == "Bytes 256 to 258 of 259");
+      assert(previous->IsEnabled() && previous->Invoke() == B_OK);
+      viewer->Unlock();
+      waitFor([&] {
+        assert(viewer->Lock());
+        bool done = first == hex->Text();
+        viewer->Unlock();
+        return done;
+      });
+      assert(viewer->Lock());
+      viewer->Quit();
+      std::ifstream original(std::string(hexRoot) + "/" + name, std::ios::binary);
+      assert(std::string(std::istreambuf_iterator<char>(original), {}) == bytes);
+    }
+    pane->Navigate(temp);
+    waitFor([&] { return !pane->IsScanning(); });
+    assert(std::filesystem::remove_all(hexRoot) == 3);
+    puts("Files > View as hex reads both pages without changing text or extensionless files");
   }
   assert(pane->MatchPattern("visible.txt", true) == 1);
   // Haiku can resolve /tmp through an alias when loading the folder.

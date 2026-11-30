@@ -200,6 +200,7 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 
   *Check the shell’s working directory with `pwd`. Browsing to another folder above does not redirect a running shell.*
 
+- **View as hex:** select one local regular file and choose **Files > View as hex** or use its context menu. Each read-only page shows up to 256 bytes with hexadecimal offsets and printable ASCII. Use **Previous page** and **Next page** to browse. This also works for text files and names without extensions; it does not change how files normally open.
 - **Open with:** open one file with another application, or change the Haiku default for that file type.
 - **Properties:** inspect metadata and explicitly save supported local typed
   attributes or ordinary permissions; opening the window alone changes nothing.

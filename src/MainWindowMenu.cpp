@@ -90,6 +90,7 @@ void MainWindowMenu::AddFilesMenu() {
   files->AddItem(clipboard);
   files->AddSeparatorItem();
   AddCommand(files, "View", kView, 'V', B_SHIFT_KEY);
+  AddCommand(files, "View as hex", kHexView);
   AddCommand(files, "Edit", kEdit, 'E');
   AddCommand(files, "Edit in external editor", kEditExternally);
   AddCommand(files, "Copy to window…", kCopyToWindow);

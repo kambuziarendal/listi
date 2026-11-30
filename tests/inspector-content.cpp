@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "HexPage.h"
 #include "ImagePreview.h"
 #include "InspectorContent.h"
 #include "VirtualFile.h"
@@ -328,6 +329,12 @@ int main(int argc, char **) {
   char directory[] = "/tmp/Listi-inspector-test-XXXXXX";
   assert(mkdtemp(directory));
   std::string path = std::string(directory) + "/fixture";
+  Write(path, "");
+  {
+    Inspector::Input empty(path);
+    const auto page = Inspector::ReadHexPage(empty, 0);
+    assert(page.bytes == 0 && page.length == 0 && page.text.empty());
+  }
   TestText(path);
   TestPdf(path);
   TestPdfNavigation(path);
