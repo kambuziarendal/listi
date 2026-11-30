@@ -50,7 +50,7 @@ void ResolveEntry(const std::string &prefix, const std::string &entry, PathListR
 }
 
 PathListResult ReadPathList(const SearchHit &list, const std::string &folder,
-                            const std::function<bool()> &cancelled) {
+                            PathListFormat format, const std::function<bool()> &cancelled) {
   PathListResult result;
   char root[PATH_MAX];
   struct stat dir;
@@ -71,6 +71,7 @@ PathListResult ReadPathList(const SearchHit &list, const std::string &folder,
   }
   const auto original = st;
   const std::string prefix = std::string(root) == "/" ? "/" : std::string(root) + "/";
+  const char delimiter = format == PathListFormat::Lines ? '\n' : '\0';
   char buffer[8192];
   std::string entry;
   size_t count = 0;
@@ -80,11 +81,17 @@ PathListResult ReadPathList(const SearchHit &list, const std::string &folder,
     if (n < 0 && errno == EINTR) continue;
     if (n <= 0) {
       if (n < 0) result.incomplete = strerror(errno);
-      else if (!entry.empty()) result.incomplete = "Last entry has no NUL terminator.";
+      else if (!entry.empty())
+        result.incomplete = format == PathListFormat::Lines
+            ? "Last line has no LF terminator; not imported." : "Last entry has no NUL terminator.";
       break;
     }
     for (ssize_t i = 0; i < n; ++i) {
-      if (buffer[i]) {
+      if (buffer[i] != delimiter) {
+        if (!buffer[i]) {
+          result.incomplete = "NUL byte in a line-separated path; record not imported.";
+          return result;
+        }
         if (entry.size() >= PATH_MAX) {
           result.incomplete = "Entry exceeds the path length limit.";
           return result;

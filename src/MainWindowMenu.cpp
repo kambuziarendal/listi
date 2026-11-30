@@ -204,6 +204,7 @@ void MainWindowMenu::AddListiMenu() {
   AddCommand(view, "Refresh", kRefresh, 'L');
   AddCommand(view, "Filter names", kFilter, 'F');
   AddCommand(view, "Find files...", kSearch, 'F', B_SHIFT_KEY);
+  AddCommand(view, "Import selected line-separated path list…", Listi::kImportLineList);
   AddCommand(view, "Import selected NUL path list…", Listi::kImportPathList);
   AddCommand(view, "Compare folders...", kCompareFolders);
   auto terminalMenu = new BMenu("Terminal here");

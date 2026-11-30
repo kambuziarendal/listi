@@ -13,6 +13,7 @@ class Pane;
 
 namespace Listi {
 struct SearchHit;
+enum class PathListFormat;
 class Shelf;
 class FolderTabs;
 enum class PanelPage : int32 { Files, Search, Preview, Flat, History, Imported };
@@ -35,7 +36,7 @@ public:
   void EnableTools(bool enabled);
   void FocusCurrent();
   void OpenFlat(const std::shared_ptr<Shelf> &shelf);
-  void OpenPathList(SearchHit list, std::string folder);
+  void OpenPathList(SearchHit list, std::string folder, PathListFormat format);
   bool OpenHistory(const char *source);
   bool OpenSearch(const BMessage &store);
   BMessenger SearchMessenger() const;

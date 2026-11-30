@@ -23,12 +23,13 @@ class PathListPanel : public BGroupView {
   BButton *show, *copy, *close;
   SearchHit list;
   std::string folder;
+  PathListFormat format;
   PathListResult result;
   std::atomic<bool> cancelled{false};
   std::thread worker;
 public:
-  PathListPanel(BMessenger owner, int32 pane, SearchHit file, std::string root)
-      : BGroupView("imported path list", B_VERTICAL), list(std::move(file)), folder(std::move(root)) {
+  PathListPanel(BMessenger owner, int32 pane, SearchHit file, std::string root, PathListFormat encoding)
+      : BGroupView("imported path list", B_VERTICAL), list(std::move(file)), folder(std::move(root)), format(encoding) {
     rows = new SearchResultsView(owner, pane, true);
     status = new WrappedLabel("import status", "Reading path list…");
     problems = new BTextView("import problems");
@@ -54,7 +55,7 @@ public:
     close->SetTarget(Window());
     try {
       worker = std::thread([this, target = BMessenger(this)] {
-        try { result = ReadPathList(list, folder, [this] { return cancelled.load(); }); }
+        try { result = ReadPathList(list, folder, format, [this] { return cancelled.load(); }); }
         catch (const std::exception &e) { result.incomplete = e.what(); }
         BMessage done('ipdn');
         target.SendMessage(&done, static_cast<BHandler *>(nullptr), 1000000);
@@ -74,6 +75,8 @@ public:
       std::string summary = result.incomplete.empty() ? "List read: " : "Incomplete list: " + result.incomplete + " ";
       summary += std::to_string(result.hits.size()) + " available, " +
                  std::to_string(result.problems.size()) + " unresolved. Producer status unknown.";
+      summary += format == PathListFormat::Lines ? " Format: LF." : " Format: NUL.";
+      summary += "\nWorking folder: " + DisplayPathBytes(folder);
       status->SetMessage(summary.c_str());
       if (!result.problems.empty()) {
         std::string details;
@@ -106,7 +109,7 @@ public:
   }
 };
 }
-BView *CreatePathListPanel(BMessenger owner, int32 pane, SearchHit list, std::string folder) {
-  return new PathListPanel(owner, pane, std::move(list), std::move(folder));
+BView *CreatePathListPanel(BMessenger owner, int32 pane, SearchHit list, std::string folder, PathListFormat format) {
+  return new PathListPanel(owner, pane, std::move(list), std::move(folder), format);
 }
 }

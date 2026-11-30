@@ -550,6 +550,7 @@ class MainWindow : public Listi::WorkingWindow {
         PostMainWindowNotice(e.what());
       }
       break;
+    case Listi::kImportLineList:
     case Listi::kImportPathList: try {
       if (pathListFolder && pathListFolder->IsShowing()) {
         pathListFolder->Window()->Activate();
@@ -567,7 +568,10 @@ class MainWindow : public Listi::WorkingWindow {
         PostMainWindowNotice("Refresh and select a local path-list file.");
         break;
       }
+      const bool lines = m->what == Listi::kImportLineList;
       BMessage accepted(Listi::kImportFromFolder);
+      if (accepted.AddBool("lines", lines) != B_OK)
+        throw std::runtime_error("Could not prepare path-list format.");
       accepted.AddString("list", path.c_str());
       accepted.AddInt64("device", ids.at(path).device);
       accepted.AddInt64("node", ids.at(path).inode);
@@ -578,7 +582,8 @@ class MainWindow : public Listi::WorkingWindow {
       pathListFolder = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target,
           initial == B_OK ? &start : nullptr, B_DIRECTORY_NODE, false, &accepted,
           nullptr, true);
-      pathListFolder->Window()->SetTitle("Choose working folder for path list");
+      pathListFolder->Window()->SetTitle(lines ? "Choose working folder for LF path list"
+                                               : "Choose working folder for NUL path list");
       pathListFolder->SetButtonLabel(B_DEFAULT_BUTTON, "Import from this folder");
       pathListFolder->Show();
       break;
@@ -597,7 +602,8 @@ class MainWindow : public Listi::WorkingWindow {
         }
         split->Panel(source).OpenPathList(
             {m->GetString("list", ""), m->GetInt64("device", -1), m->GetInt64("node", -1)},
-            folder.Path());
+            folder.Path(), m->GetBool("lines", false) ? Listi::PathListFormat::Lines
+                                                     : Listi::PathListFormat::Nul);
         split->RefreshPanels();
         split->Focus();
       }
