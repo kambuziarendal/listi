@@ -1,0 +1,15 @@
+SUMMARY Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.
+RESULT R68F12 Move PASS
+SUMMARY Copy: 1 completed, 0 skipped, 0 errors. Metadata or filesystem limitations: see Details. Safely eject removable disks.
+RESULT R68F12 Copy PASS
+FINAL unmounted R68F12
+SUMMARY Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.
+RESULT R68F32 Move PASS
+SUMMARY Copy: 1 completed, 0 skipped, 0 errors. Metadata or filesystem limitations: see Details. Safely eject removable disks.
+RESULT R68F32 Copy PASS
+FINAL unmounted R68F32
+SUMMARY Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.
+RESULT R68F16 Move PASS
+SUMMARY Copy: 1 completed, 0 skipped, 0 errors. Metadata or filesystem limitations: see Details. Safely eject removable disks.
+RESULT R68F16 Copy PASS
+FINAL unmounted R68F16
