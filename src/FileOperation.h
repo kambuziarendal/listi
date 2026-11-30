@@ -32,10 +32,12 @@ enum class Action {
   MakeFile
 };
 enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth };
+struct CopyRulePreview;
 struct CopyConflict {
   std::string source, destination, proposed;
   int64_t sourceSize, destinationSize, sourceModified, destinationModified;
   bool separateOnly = false; // Never replace a prior output or merge an alias.
+  std::function<void(const std::function<bool()> &, CopyRulePreview &)> preview;
 };
 struct NodeIdentity {
   int32_t device = -1;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
+#include "CopyRulePreview.h"
 #include "UnavailableVolume.h"
 #include "JobResultsView.h"
 #include "ArchivePasswords.h"
@@ -26,7 +27,7 @@
 #include <sys/stat.h>
 namespace {
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp',
-                 kDismissError = 'jder';
+                 kDismissError = 'jder', kPreviewIdentical = 'jpvi';
 
 void RequireAvailableEndpoints(const Listi::Job &job, bool resolveLinks = false) {
   const auto requireAvailable = [resolveLinks](const std::string &path) {
@@ -145,7 +146,7 @@ class ProgressView : public BView {
   }
   BGroupView *choices;
   BCheckBox *repeat;
-  BButton *replaceChoice, *skipChoice, *keepChoice, *abortChoice;
+  BButton *previewChoice, *replaceChoice, *skipChoice, *keepChoice, *abortChoice;
   void AddChoice(BButton *&button, const char *label, Listi::Decision decision) {
     auto message = new BMessage(kAnswer);
     message->AddInt32("decision", int(decision));
@@ -205,6 +206,8 @@ public:
     file->Hide();
     bar->Hide();
     choices = new BGroupView(B_HORIZONTAL, 4);
+    previewChoice = new BButton("preview identical conflicts", "Preview identical files…", new BMessage(kPreviewIdentical));
+    choices->AddChild(previewChoice);
     AddChoice(keepChoice, "Keep both", Listi::Decision::KeepBoth);
     AddChoice(skipChoice, "Skip", Listi::Decision::Skip);
     AddChoice(replaceChoice, "Replace", Listi::Decision::Replace);
@@ -378,6 +381,9 @@ public:
       summary->SetText("Cancelling. Finishing the current safe step...");
       break;
     }
+    case kPreviewIdentical:
+      owner->PreviewCopyRule(m->GetInt64("request", -1));
+      break;
     case kAnswer: {
       auto decision = static_cast<Listi::Decision>(m->GetInt32("decision", 4));
       if (!repeat->IsHidden() && repeat->Value() == B_CONTROL_ON) {
@@ -415,7 +421,8 @@ public:
       Listi::SetViewVisible(skipChoice, !fat);
       replaceChoice->SetLabel(fat ? "Copy without attributes" : "Replace");
       abortChoice->SetLabel(fat ? "Cancel copy" : "Abort");
-      for (auto *button : {replaceChoice, skipChoice, keepChoice, abortChoice}) {
+      Listi::SetViewVisible(previewChoice, m->GetBool("copyRulePreview", false));
+      for (auto *button : {previewChoice, replaceChoice, skipChoice, keepChoice, abortChoice}) {
         BMessage *answer = new BMessage(*button->Message());
         answer->SetInt64("request", conflictRequest);
         button->SetMessage(answer);
@@ -937,6 +944,17 @@ bool OperationQueue::Proceed() {
   changed.wait(l, [this] { return !paused || cancel || stopping; });
   return !cancel && !stopping;
 }
+void OperationQueue::PreviewCopyRule(int64 request) {
+  auto state = std::make_shared<Listi::CopyRulePreview>();
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!awaitingAnswer || !canPreview || request != conflictSerial || answer >= 0 ||
+        cancel || stopping || (rulePreview && !rulePreview->closed)) return;
+    rulePreview = state;
+  }
+  changed.notify_all();
+  Listi::ShowCopyRulePreview(std::move(state));
+}
 Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyConflict *copy, const std::string *fatDestination,
                                     bool skipOnly) {
   int64 request, operation;
@@ -951,6 +969,7 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
     separateOnly = skipOnly || (copy && copy->separateOnly);
     askingFat = fatDestination != nullptr;
     awaitingAnswer = true;
+    canPreview = copy && copy->preview;
   }
   BMessage m(kConflict);
   m.AddInt64("operation", operation);
@@ -968,6 +987,7 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
     m.AddString("detail", "This transfer cannot safely replace the existing file.");
   }
   if (copy) {
+    if (copy->preview) m.AddBool("copyRulePreview", true);
     m.AddString("detail", ("Incoming: " + DescribeFile(copy->source, copy->sourceSize,
                                                        copy->sourceModified)).c_str());
     m.AddString("detail", ("Existing: " + DescribeFile(path, copy->destinationSize,
@@ -976,7 +996,29 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
   }
   Publish(m);
   std::unique_lock<std::mutex> l(mutex);
-  changed.wait(l, [this] { return answer >= 0 || cancel || stopping; });
+  std::shared_ptr<Listi::CopyRulePreview> served;
+  for (;;) {
+    changed.wait(l, [&] { return answer >= 0 || cancel || stopping || served != rulePreview; });
+    if (answer >= 0 || cancel || stopping) break;
+    served = rulePreview;
+    l.unlock();
+    try {
+      auto proceed = [&] {
+        if (served->closed) return false;
+        std::lock_guard<std::mutex> lock(mutex);
+        return answer < 0 && !cancel && !stopping;
+      };
+      copy->preview(proceed, *served);
+    } catch (const std::exception &error) {
+      served->rows.clear(); // No optimistic matches from an incomplete check.
+      served->error = std::string("Incomplete preview: ") + error.what();
+    }
+    served->ready = true;
+    l.lock();
+  }
+  if (rulePreview) rulePreview->expired = true;
+  rulePreview.reset();
+  canPreview = false;
   awaitingAnswer = false;
   return cancel || stopping ? Listi::Decision::Abort
                             : static_cast<Listi::Decision>(answer);

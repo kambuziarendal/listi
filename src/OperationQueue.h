@@ -48,6 +48,9 @@ public:
 
 private:
   friend class ProgressView;
+  void PreviewCopyRule(int64 request);
+  std::shared_ptr<Listi::CopyRulePreview> rulePreview;
+  bool canPreview = false;
   void NotifyErrorDismissed(int64 operation, const char *path);
   struct QueuedJob {
     int64 operation = 0;

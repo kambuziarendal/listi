@@ -221,6 +221,13 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   it. For a new file, allow space for both the staging file and the final copy.
   During publication the **new** name may be visible before all bytes arrive.
   If interrupted, consult the job report before using the new file.
+- At a local Copy file conflict, choose **Preview identical files…** to
+  inspect the pending source and destination pairs, including files in folders
+  that can merge. Only **Verified identical** matches the proposed skip rule:
+  both files were read and their SHA-256 hashes matched. **Different** and
+  **Unknown** are not matches. This snapshot checks file contents, not BFS
+  attributes. It does not apply the rule. Close or cancel the preview to
+  return to the same question; Skip, Keep both and Abort still work normally.
 - Existing folders can merge. A folder with a different on-disk spelling is
   not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.

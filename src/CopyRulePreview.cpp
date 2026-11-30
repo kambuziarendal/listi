@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: MIT
+#include "CopyRulePreview.h"
+#include "ManifestFiles.h"
+#include "Sha256.h"
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <dirent.h>
+#include <set>
+
+namespace Listi {
+namespace {
+using namespace ManifestFiles;
+bool SameNode(const struct stat &a, const struct stat &b) {
+  return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+struct ScanLimit : std::runtime_error { using std::runtime_error::runtime_error; };
+struct Pair {
+  std::string source, destination;
+  CopyPairRevision revision;
+};
+void Current(const std::string &path, const struct stat &expected) {
+  Available(path);
+  struct stat now;
+  Require(!lstat(path.c_str(), &now) && SameRevision(now, expected),
+          "File or folder changed since observation.");
+}
+std::string Digest(const std::string &path, const struct stat &expected,
+                   const std::function<bool()> &proceed) {
+  Available(path);
+  Descriptor fd(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+  if (fd.fd < 0) SystemError("Read " + path);
+  struct stat before, after;
+  Require(!fstat(fd.fd, &before) && SameRevision(before, expected) &&
+          S_ISREG(before.st_mode) && before.st_size >= 0, "File changed before reading.");
+  Sha256 hash;
+  std::array<char, 65536> buffer;
+  for (off_t left = before.st_size; left > 0;) {
+    if (!proceed()) throw Cancelled();
+    auto n = read(fd.fd, buffer.data(), std::min<off_t>(left, buffer.size()));
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) SystemError("Read " + path);
+    Require(n > 0, "File truncated during reading.");
+    hash.Update(buffer.data(), n);
+    left -= n;
+  }
+  Require(!fstat(fd.fd, &after) && SameRevision(after, before), "File changed while reading.");
+  Current(path, expected);
+  return hash.Finish();
+}
+}
+
+void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const CopyConflict &at,
+    const CopyPairRevision &atRevision, const std::map<std::string, CopyPairRevision> &roots,
+    const std::function<EntryOutcome(const std::string &)> &pending,
+    const std::function<bool(const std::string &, const std::string &, const struct stat &)> &merge,
+    const std::function<bool()> &proceed, CopyRulePreview &preview) {
+  using namespace ManifestFiles;
+  const std::string destination = Canonical(job.destination);
+  const auto folderIdentity = Destination::Identity(destination, job.expectedDestination);
+  PinnedDirectory anchor(job.destination, folderIdentity.st_dev, folderIdentity.st_ino, true);
+  std::vector<Pair> files, folders;
+  struct Comparison {
+    size_t row;
+    std::string matchedDigest;
+  };
+  std::vector<Comparison> compared;
+  std::set<std::pair<dev_t, ino_t>> selected;
+  for (const auto &entry : roots) selected.emplace(entry.second.source.st_dev, entry.second.source.st_ino);
+  for (const auto &sibling : job.siblingPasteSources)
+    selected.emplace(sibling.second.device, sibling.second.inode);
+  size_t visited = 0;
+  auto scan = [&](auto &&self, const std::string &from, std::string to, unsigned depth) -> void {
+    if (!proceed()) throw Cancelled();
+    if (++visited > 20000 || depth > 64)
+      throw ScanLimit("Scan limit reached at " + from + ". Preview incomplete.");
+    const auto outcome = pending(from);
+    if (outcome.status != "unprocessed") return;
+    if (!outcome.destination.empty()) to = outcome.destination;
+    if (from == at.source) to = at.destination;
+    const auto unknown = [&](const std::string &why) {
+      preview.rows.push_back({from, to, "Unknown: " + why});
+    };
+    try {
+      Available(from);
+      Available(to);
+      CopyPairRevision pair{};
+      const auto root = roots.find(from);
+      if (lstat(from.c_str(), &pair.source)) { unknown("source unavailable"); return; }
+      if (lstat(to.c_str(), &pair.destination)) {
+        if (errno != ENOENT || from == at.source || (root != roots.end() && root->second.destination.st_mode))
+          unknown("destination unavailable");
+        return;
+      }
+      if (root != roots.end()) {
+        const auto frozen = job.expectedSources.find(from);
+        const auto &old = root->second;
+        if ((frozen != job.expectedSources.end() &&
+             (pair.source.st_dev != frozen->second.device || int64_t(pair.source.st_ino) != frozen->second.inode)) ||
+            !SameNode(pair.source, old.source) || !SameNode(pair.destination, old.destination) ||
+            (S_ISREG(pair.source.st_mode) && !SameRevision(pair.source, old.source)) ||
+            (S_ISREG(pair.destination.st_mode) && !SameRevision(pair.destination, old.destination))) {
+          unknown("selection or destination changed since the copy started"); return;
+        }
+      }
+      if (from == at.source && (!SameRevision(atRevision.source, pair.source) ||
+                                !SameRevision(atRevision.destination, pair.destination))) {
+        unknown("current conflict changed"); return;
+      }
+      if (selected.count({pair.destination.st_dev, pair.destination.st_ino}) ||
+          SameNode(pair.source, pair.destination)) {
+        unknown("destination is a source"); return;
+      }
+      if (S_ISREG(pair.source.st_mode) && S_ISREG(pair.destination.st_mode)) {
+        files.push_back({from, to, pair});
+        return;
+      }
+      if (!S_ISDIR(pair.source.st_mode) || !S_ISDIR(pair.destination.st_mode)) {
+        unknown("not a regular-file pair"); return;
+      }
+      if (!merge(from, to, pair.destination) || (pair.destination.st_mode & 0077 & ~pair.source.st_mode)) {
+        unknown("folder merge is not confirmed"); return;
+      }
+      folders.push_back({from, to, pair});
+      const int fd = open(from.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      if (fd < 0) { unknown("folder cannot be opened"); return; }
+      DIR *raw = fdopendir(fd);
+      if (!raw) { close(fd); unknown("folder cannot be listed"); return; }
+      std::unique_ptr<DIR, decltype(&closedir)> dir(raw, closedir);
+      Current(from, pair.source);
+      for (;;) {
+        errno = 0;
+        auto entry = readdir(raw);
+        if (!entry) { if (errno) unknown("folder listing incomplete"); break; }
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
+          self(self, Join(from, entry->d_name), Join(to, entry->d_name), depth + 1);
+      }
+    } catch (const Cancelled &) {
+      throw;
+    } catch (const ScanLimit &) {
+      throw;
+    } catch (const std::exception &error) {
+      unknown(error.what());
+    }
+  };
+  const auto start = std::find(job.sources.begin(), job.sources.end(), activeRoot);
+  Require(start != job.sources.end(), "Current selection no longer available.");
+  for (auto it = start; it != job.sources.end(); ++it)
+    scan(scan, *it, Join(destination, Leaf(*it)), 0);
+  for (const auto &pair : files) {
+    if (!proceed()) throw Cancelled();
+    CopyRuleRow row{pair.source, pair.destination, {}};
+    Comparison checked{preview.rows.size(), {}};
+    try {
+      const auto source = Digest(pair.source, pair.revision.source, proceed);
+      const auto target = Digest(pair.destination, pair.revision.destination, proceed);
+      if (source == target) checked.matchedDigest = source;
+      row.result = source == target ? "Verified identical" : "Different";
+    } catch (const Cancelled &) { throw; }
+      catch (const std::exception &error) { row.result = std::string("Unknown: ") + error.what(); }
+    compared.push_back(std::move(checked));
+    preview.rows.push_back(std::move(row));
+  }
+  // Recheck potential matches against the recorded digest. A same-size edit
+  // within one filesystem timestamp tick can leave the revision tuple unchanged.
+  for (size_t i = 0; i < files.size(); ++i) {
+    if (compared[i].matchedDigest.empty()) continue;
+    const auto &pair = files[i];
+    try {
+      if (Digest(pair.source, pair.revision.source, proceed) != compared[i].matchedDigest ||
+          Digest(pair.destination, pair.revision.destination, proceed) != compared[i].matchedDigest)
+        preview.rows[compared[i].row].result = "Unknown: file contents changed during comparison";
+    } catch (const Cancelled &) { throw; }
+      catch (const std::exception &error) {
+        preview.rows[compared[i].row].result = std::string("Unknown: ") + error.what();
+      }
+  }
+  // Recheck early files and directory membership after later hashes finish.
+  try {
+    anchor.Verify();
+  } catch (const std::exception &error) {
+    for (auto &row : preview.rows) row.result = "Unknown: destination folder changed";
+    preview.error = std::string("Incomplete preview: ") + error.what();
+    return;
+  }
+  for (const auto &folder : folders) {
+    if (!proceed()) throw Cancelled();
+    try {
+      Current(folder.source, folder.revision.source);
+      Current(folder.destination, folder.revision.destination);
+    } catch (const std::exception &error) {
+      const std::string prefix = folder.source + "/";
+      for (auto &row : preview.rows)
+        if (row.source.compare(0, prefix.size(), prefix) == 0)
+          row.result = "Unknown: containing folder changed";
+      preview.rows.push_back({folder.source, folder.destination,
+                              std::string("Unknown: ") + error.what()});
+    }
+  }
+  for (size_t i = 0; i < files.size(); ++i) {
+    if (!proceed()) throw Cancelled();
+    try {
+      Current(files[i].source, files[i].revision.source);
+      Current(files[i].destination, files[i].revision.destination);
+    } catch (const std::exception &error) {
+      preview.rows[compared[i].row].result = std::string("Unknown: ") + error.what();
+    }
+  }
+}
+}

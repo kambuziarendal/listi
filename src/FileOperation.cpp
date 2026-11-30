@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FileOperation.h"
+#include "CopyRulePreview.h"
 #include "TransferCommand.h"
 #include "UnavailableVolume.h"
 #include "JobReportStore.h"
@@ -278,6 +279,7 @@ struct Runner {
   using NodeKey = std::pair<dev_t, ino_t>;
   std::map<NodeKey, std::string> publishedFiles;
   std::set<NodeKey> selectedTransferRoots;
+  std::map<std::string, CopyPairRevision> previewRoots;
   void GuardTransferSelection(const Job &job) {
     if (job.action != Action::Copy && job.action != Action::Move)
       return;
@@ -301,6 +303,11 @@ struct Runner {
     for (const auto &path : job.sources) {
       const auto frozen = job.expectedSources.find(path);
       protect(path, frozen == job.expectedSources.end() ? nullptr : &frozen->second);
+      if (job.action == Action::Copy && h.copyConflict && !job.copyForArchiveMove && !h.privateStaging) {
+        auto &pair = previewRoots[path];
+        lstat(path.c_str(), &pair.source);
+        lstat(Join(job.destination, Leaf(path)).c_str(), &pair.destination);
+      }
     }
     for (const auto &[path, frozen] : job.siblingPasteSources)
       protect(path, &frozen);
@@ -615,6 +622,34 @@ struct Runner {
         return errno == ENOENT ? proposed : "";
     }
   }
+  Decision AskCopy(const std::string &src, const std::string &dst, const std::string &proposed,
+                   const struct stat &source, const struct stat &existing) {
+    CopyConflict question{src, dst, proposed, source.st_size, existing.st_size,
+                          source.st_mtime, existing.st_mtime, true, {}};
+    if (guardedJob->action == Action::Copy && !previewRoots.empty()) {
+      question.preview = [&](const std::function<bool()> &proceed, CopyRulePreview &preview) {
+        auto pending = [&](const std::string &path) -> EntryOutcome {
+          if (pendingOutcome && pendingOutcome->source == path) return *pendingOutcome;
+          if (h.report) {
+            auto row = h.report->FindOutcome(path);
+            if (h.report->Incomplete()) throw std::runtime_error("Job history is incomplete.");
+            return row;
+          }
+          const auto it = outcomeIndex.find(path);
+          return it == outcomeIndex.end() ? EntryOutcome{path, "", "unprocessed", ""} : result.outcomes[it->second];
+        };
+        auto merge = [&](const std::string &from, const std::string &to, const struct stat &node) {
+          const auto it = directoryClaims.find(Key(node));
+          if (it != directoryClaims.end() && it->second != from) return false;
+          auto parent = PinParent(ParentLocation(to), {});
+          return parent.HasExactLeaf(Leaf(to));
+        };
+        InspectCopyConflicts(*guardedJob, guardedSource, question, {source, existing},
+                             previewRoots, pending, merge, proceed, preview);
+      };
+    }
+    return h.copyConflict(question);
+  }
   bool ChooseSeparate(const std::string &src, std::string &dst, const struct stat &source,
                       const struct stat &existing, const std::string &reason) {
     if (skipAll) {
@@ -624,8 +659,7 @@ struct Runner {
     const auto proposed = SeparateName(dst, S_ISDIR(source.st_mode));
     if (h.copyConflict && !h.privateStaging && !guardedJob->copyForArchiveMove &&
         !proposed.empty()) {
-      const auto decision = h.copyConflict({src, dst, proposed, source.st_size, existing.st_size,
-                                            source.st_mtime, existing.st_mtime, true});
+      const auto decision = AskCopy(src, dst, proposed, source, existing);
       if (decision == Decision::Abort)
         throw Cancelled();
       if (decision == Decision::Skip || decision == Decision::SkipAll) {
@@ -657,8 +691,7 @@ struct Runner {
       if (proposed.empty())
         d = h.conflict ? h.conflict(dst) : Decision::Abort;
       else
-        d = h.copyConflict({src, dst, proposed, incoming.st_size, existing.st_size,
-                            incoming.st_mtime, existing.st_mtime, true});
+        d = AskCopy(src, dst, proposed, incoming, existing);
       if (d == Decision::KeepBoth) {
         if (proposed.empty())
           throw std::runtime_error(dst + ": no suitable new name");

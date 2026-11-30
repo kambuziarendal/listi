@@ -8,6 +8,8 @@
 #include "VirtualFile.h"
 #include <Application.h>
 #include <Button.h>
+#include <ColumnTypes.h>
+#include <ColumnListView.h>
 #include <CheckBox.h>
 #include <Window.h>
 #include <StringView.h>
@@ -655,6 +657,73 @@ int main(){
            bytes(renameJob.destination) == "chosen" && bytes(renameTarget) == "old target",
        "the native queue completes a local rename under a free name");
 
+ // A real local multi-file copy is held at its first file conflict.
+ const auto previewIn = root + "/preview-in", previewOut = root + "/preview-out";
+ for (const auto &path : {previewIn, previewOut}) {
+   mkdir(path.c_str(), 0700);
+   mkdir((path + "/nested").c_str(), 0700);
+   std::ofstream(path + "/first") << "same before replacement";
+   std::ofstream(path + "/nested/equal") << "same content";
+   std::ofstream(path + "/different") << (path == previewIn ? "abc" : "abd");
+   std::ofstream(path + "/unselected") << "unrelated";
+ }
+ std::ofstream(previewIn + "/new") << "queued, not copied yet";
+ Job ruleJob{Action::Copy, {previewIn + "/first", previewIn + "/nested",
+                            previewIn + "/different", previewIn + "/new"}, previewOut};
+ FreezeLocalJob(ruleJob, previewOut);
+ const auto ruleId = window->queue->Enqueue(ruleJob);
+ if (!waitForQuestion(ruleId, "copyRulePreview")) return 2;
+ rename((previewOut + "/first").c_str(), (previewOut + "/old").c_str());
+ std::ofstream(previewOut + "/first") << "same before replacement";
+ window->Lock();
+ auto *showRule = dynamic_cast<BButton *>(window->FindView("preview identical conflicts"));
+ if (!showRule || showRule->IsHidden() || showRule->Invoke() != B_OK) return 2;
+ window->Unlock();
+ BWindow *ruleWindow = nullptr;
+ std::map<std::string, std::string> observed;
+ const bool displayed = wait([&] {
+   for (int i = 0; i < app.CountWindows(); ++i) {
+     auto *candidate = app.WindowAt(i);
+     if (candidate && !strcmp(candidate->Title(), "Skip verified identical files"))
+       ruleWindow = candidate;
+   }
+   if (!ruleWindow || !ruleWindow->Lock()) return false;
+   auto *table = dynamic_cast<BColumnListView *>(ruleWindow->FindView("copy conflict preview rows"));
+   observed.clear();
+   for (int i = 0; table && i < table->CountRows(); ++i) {
+     auto *row = table->RowAt(i);
+     auto field = [&](int column) { return std::string(static_cast<BStringField *>(row->GetField(column))->String()); };
+     const auto from = field(0), to = field(1);
+     auto relative = from.substr(previewIn.size());
+     if (to.size() >= relative.size() && to.compare(to.size()-relative.size(), relative.size(), relative)==0)
+       observed.emplace(relative, field(2));
+   }
+   ruleWindow->Unlock();
+   return observed.size() == 3;
+ });
+ check(displayed && observed["/first"].find("Unknown:") == 0 &&
+           observed["/nested/equal"] == "Verified identical" && observed["/different"] == "Different",
+       "copy conflict preview checks only pending pairs, including nested content; a replaced identical file is unknown");
+ if (!ruleWindow || !ruleWindow->Lock()) return 2;
+ auto *closeRule = dynamic_cast<BButton *>(ruleWindow->FindView("cancel conflict preview"));
+ if (!closeRule || closeRule->Invoke() != B_OK) return 2;
+ BMessenger openPreview(ruleWindow);
+ ruleWindow->Unlock();
+ check(wait([&] {return !openPreview.IsValid();}) && window->queue->Busy() &&
+           bytes(previewOut + "/different") == "abd" && bytes(previewIn + "/different") == "abc" &&
+           access((previewOut + "/new").c_str(), F_OK) != 0,
+       "closing the preview neither answers the conflict nor copies the remaining file");
+ window->Lock();
+ auto *skipRule = dynamic_cast<BButton *>(window->FindView("Skip"));
+ auto *repeatRule = dynamic_cast<BCheckBox *>(window->FindView("repeat-conflict"));
+ if (!skipRule || skipRule->IsHidden() || !repeatRule || repeatRule->Value() != B_CONTROL_OFF) return 2;
+ repeatRule->SetValue(B_CONTROL_ON);
+ skipRule->Invoke();
+ window->Unlock();
+ check(wait([&] {return window->queue->Report(ruleId) != nullptr;}) &&
+           bytes(previewOut + "/different") == "abd" && bytes(previewOut + "/nested/equal") == "same content" &&
+           bytes(previewOut + "/new") == "queued, not copied yet",
+       "ordinary queue Skip still works after read-only rule preview");
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");
  window->Lock();
