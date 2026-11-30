@@ -37,6 +37,6 @@ make
 make test
 ```
 
-Use `make package` to build an HPKG in `dist/`. The [verification guide](docs/VERIFICATION.md) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. Hands-on testing includes Haiku R1/beta6 on a ThinkPad X1 Carbon (6th Gen); automated Haiku VM results are recorded separately.
+Use `make package` to build an HPKG in `dist/`. The [verification guide](docs/VERIFICATION.md) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. Hands-on testing includes intensive use on a physical PC running Haiku nightly and earlier testing on a ThinkPad X1 Carbon (6th Gen) running R1/beta6. The [field reports](docs/VERIFICATION.md#what-the-evidence-covers) are separate from automated VM results.
 
 [Report a bug](https://github.com/kambuziarendal/listi/issues) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md) · [MIT licence](https://github.com/kambuziarendal/listi/blob/haiku-native/LICENSE) · [Third-party licences and RAR restrictions](docs/LICENSING.md)

@@ -17,6 +17,12 @@ None of these checks tested a physical USB disconnect. See the [hardware finding
 
 ## What the evidence covers
 
+On November 30, 2026, the maintainer reported intensive use of Listi on a
+physical PC running Haiku nightly. He reproduced some bugs already reported
+during the audit and encountered no additional bugs in his own use. The exact
+Haiku nightly build and Listi revision were not recorded in this report. This
+is a field observation, not a test result for a specific beta package.
+
 Listi has been used and tested repeatedly on a physical ThinkPad X1 Carbon
 (6th Gen) running Haiku R1/beta6. Reports from hands-on use have led to fixes,
 including the [revision 22 examples](#hands-on-testing-on-physical-hardware).
