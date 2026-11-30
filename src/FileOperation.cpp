@@ -673,6 +673,13 @@ struct Runner {
   bool OrdinaryAttributes(const std::string &src, const std::string &dst,
                           int in, int out, dev_t sourceVolume, dev_t targetVolume) {
     const auto &source = backingDevices.at(sourceVolume);
+    // Recent stock FAT has no attribute hooks; older FAT modules synthesize
+    // attributes. Only an explicit unsupported reply on this inode proves absence.
+    if (PlainCopy() && source.fat && !source.attributes &&
+        AttributeDirectoryUnsupported(in, src)) {
+      CopyNotice(src, "This FAT driver does not expose source attributes.");
+      return true;
+    }
     if (PlainCopy() && (source.readOnlyExfat || source.userland) && !source.attributes &&
         AttributeDirectoryUnsupported(in, src)) {
       CopyNotice(src, "Haiku does not expose attributes on this source; copied with the permissions reported by the driver.");
@@ -1553,7 +1560,7 @@ struct Runner {
         // FAT only synthesizes attributes from the stage's temporary name.
         const auto &stageVolume = backingDevices.at(pinned.st_dev);
         const bool probeStage = (PlainCopy() && stageVolume.userland) ||
-            (recoverableMove && (stageVolume.userland || stageVolume.ntfs));
+            (recoverableMove && (stageVolume.userland || stageVolume.ntfs || stageVolume.fat));
         const bool stageHasNoAttributes = probeStage && !stageVolume.attributes &&
             AttributeDirectoryUnsupported(stagedInput.n, tmp);
         if (!stageHasNoAttributes && !FatCopy(pinned.st_dev) &&
