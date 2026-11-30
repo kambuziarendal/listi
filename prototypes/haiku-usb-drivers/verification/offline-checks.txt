@@ -1,0 +1,9 @@
+fat12 PASS read-only backend check; bytes and guard exact
+fat16 PASS read-only backend check; bytes and guard exact
+fat32 PASS read-only backend check; bytes and guard exact
+ntfs-w8 PASS read-only backend check; bytes and guard exact
+ext2 PASS read-only backend check; bytes and guard exact; both zero attributes and nonempty directory value intact
+ext3 PASS read-only backend check; bytes and guard exact; both zero attributes and nonempty directory value intact
+ext4 PASS read-only backend check; bytes and guard exact; both zero attributes and nonempty directory value intact
+exfat PASS read-only backend check
+NTFS check is limited. BFS and exFAT bytes independently checked in guest; no full offline BFS check claimed.

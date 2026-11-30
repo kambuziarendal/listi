@@ -1,0 +1,2159 @@
+diff --git a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/denode.h b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/denode.h
+index 45de20f61ff0c8bf0d9e5a2cf88d356c279bf414..cc85b4342f1119b5f08dd02d6009ac21e9cf1539 100644
+--- a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/denode.h
++++ b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/denode.h
+@@ -280,12 +280,13 @@ int msdosfs_lookup_ino(struct vnode *vdp, struct vnode **vpp,
+  * Internal service routine prototypes.
+  */
+ struct componentname;
++int deget_new(struct msdosfsmount *, u_long, u_long, ino_t, struct denode **);
+ int deget(struct msdosfsmount *, u_long, u_long, int, struct denode **);
+ int uniqdosname(struct denode *, struct componentname *, u_char *);
+ 
+ int readep(struct msdosfsmount *pmp, u_long dirclu, u_long dirofs,  struct buf **bpp, struct direntry **epp);
+ int readde(struct denode *dep, struct buf **bpp, struct direntry **epp);
+-int deextend(struct denode *dep, u_long length, struct ucred *cred);
++int deextend(struct denode *dep, u_long length, struct ucred *cred, bool explicitResize);
+ int fillinusemap(struct msdosfsmount *pmp);
+ // Haiku port:  not implemented
+ //void reinsert(struct denode *dep);
+diff --git a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/fat.h b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/fat.h
+index a88bfb94e91dafb550464933e3aaa3365a84b615..14fb08bc42c1f24c10cbe0f728fd0c60ad3ece47 100644
+--- a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/fat.h
++++ b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/fat.h
+@@ -94,13 +94,14 @@
+  * Flags to extendfile:
+  */
+ #define	DE_CLEAR	1	/* Zero out the blocks allocated */
++#define	DE_EXPLICIT_RESIZE	2	/* Eligible for the shared wide preflight slot */
+ 
+ int pcbmap(struct denode *dep, u_long findcn, daddr_t *bnp, u_long *cnp, int* sp);
+ void clusterfree(struct msdosfsmount *pmp, u_long cn);
+ int clusteralloc(struct msdosfsmount *pmp, u_long start, u_long count, u_long fillwith, u_long *retcluster, u_long *got);
+ int fatentry(int function, struct msdosfsmount *pmp, u_long cluster, u_long *oldcontents, u_long newcontents);
+ int freeclusterchain(struct msdosfsmount *pmp, u_long startchain);
+-int extendfile(struct denode *dep, u_long count, struct buf **bpp, u_long *ncp, int flags);
++int extendfile(struct denode *dep, u_long count, struct buf **bpp, u_long *ncp, int flags, bool *fatEdited);
+ void fc_purge(struct denode *dep, u_int frcn);
+ int markvoldirty_upgrade(struct msdosfsmount *pmp, bool dirty, bool rw_upgrade);
+ 
+diff --git a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_denode.c b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_denode.c
+index 1bdde36e70ef688f9917094d0f26457bb0bb9316..95543c2e59e037d308c053d5295a65186945edce 100644
+--- a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_denode.c
++++ b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_denode.c
+@@ -56,6 +56,7 @@
+ #include <sys/systm.h>
+ #include <sys/buf.h>
+ #include <sys/clock.h>
++#include <sys/conf.h>
+ // #include <sys/kernel.h>
+ 	// Haiku port:  not needed
+ #include <sys/malloc.h>
+@@ -73,6 +74,8 @@
+ #include <fs/msdosfs/fat.h>
+ #include <fs/msdosfs/msdosfsmount.h>
+ 
++#include "dosfs.h"
++
+ // static MALLOC_DEFINE(M_MSDOSFSNODE, "msdosfs_node", "MSDOSFS vnode private part");
+ 	// Haiku port:  not needed
+ 
+@@ -100,9 +103,9 @@ de_vncmpf(struct vnode *vp, void *arg)
+  * lkflags   - locking flags (LK_NOWAIT)
+  * depp	     - returns the address of the gotten denode.
+  */
+-int
+-deget(struct msdosfsmount *pmp, u_long dirclust, u_long diroffset,
+-    int lkflags, struct denode **depp)
++static int
++deget_internal(struct msdosfsmount *pmp, u_long dirclust, u_long diroffset,
++    int lkflags, struct denode **depp, const ino_t *requestedID)
+ {
+ 	int error;
+ 	uint64_t inode;
+@@ -141,8 +144,22 @@ deget(struct msdosfsmount *pmp, u_long dirclust, u_long diroffset,
+ 	 */
+ 	inode = DETOI(pmp, dirclust, diroffset);
+ 
+-	error = vfs_hash_get(mntp, inode, lkflags, curthread, &nvp,
+-	    de_vncmpf, &inode);
++	if (requestedID != NULL) {
++		/* Cache APIs must use the identity of the VFS vnode being constructed,
++		 * not an inode reassigned to this slot since the lookup. */
++		ino_t resolved = (ino_t)inode;
++		status_t status = assign_inode(mntp, &resolved);
++		if (status != B_OK)
++			return (B_TO_POSIX_ERROR(status));
++		if (resolved != *requestedID || node_exists(mntp, resolved))
++			return (EBUSY);
++		inode = resolved;
++		nvp = NULL;
++		error = 0;
++	} else {
++		error = vfs_hash_get(mntp, inode, lkflags, curthread, &nvp,
++		    de_vncmpf, &inode);
++	}
+ #ifdef MSDOSFS_DEBUG
+ 	printf("vfs_hash_get(inode %lu) error %d\n", inode, error);
+ #endif
+@@ -170,6 +187,8 @@ badoff:
+ 		return (EBADF);
+ 	}
+ 	ldep = malloc(sizeof(struct denode), M_MSDOSFSNODE, M_WAITOK | M_ZERO);
++	if (ldep == NULL)
++		return (ENOMEM);
+ 
+ 	/*
+ 	 * Directory entry was not in cache, have to create a vnode and
+@@ -255,16 +274,7 @@ badoff:
+ 	} else {
+ 		error = readep(pmp, dirclust, diroffset, &bp, &direntptr);
+ 		if (error) {
+-			/*
+-			 * The denode does not contain anything useful, so
+-			 * it would be wrong to leave it on its hash chain.
+-			 * Arrange for vput() to just forget about it.
+-			 */
+-			ldep->de_Name[0] = SLOT_DELETED;
+-			vgone(nvp);
+-			vput(nvp);
+-			*depp = NULL;
+-			return (error);
++			goto discard_new_node;
+ 		}
+ 		(void)DE_INTERNALIZE(ldep, direntptr);
+ 		brelse(bp);
+@@ -302,10 +312,8 @@ badoff:
+ 			if (error == E2BIG) {
+ 				ldep->de_FileSize = de_cn2off(pmp, size);
+ 				error = 0;
+-			} else {
+-#ifdef MSDOSFS_DEBUG
+-				printf("deget(): pcbmap returned %d\n", error);
+-#endif
++			} else if (error != 0) {
++				goto discard_new_node;
+ 			}
+ 		}
+ 	} else
+@@ -314,6 +322,31 @@ badoff:
+ 	ldep->de_modrev = init_va_filerev();
+ 	*depp = ldep;
+ 	return (0);
++
++discard_new_node:
++	/* This allocation has never been handed to the VFS. */
++	rw_lock_write_unlock(&nvp->v_vnlock->haikuRW);
++	mutex_destroy(&nvp->v_size_lock);
++	rw_lock_destroy(&nvp->v_vnlock->haikuRW);
++	free(ldep, M_MSDOSFSNODE);
++	free(nvp, M_MSDOSFSNODE);
++	*depp = NULL;
++	return (error);
++}
++
++int
++deget(struct msdosfsmount *pmp, u_long dirclust, u_long diroffset,
++    int lkflags, struct denode **depp)
++{
++	return (deget_internal(pmp, dirclust, diroffset, lkflags, depp, NULL));
++}
++
++/* Only return a new, privately owned node for the requested VFS identity. */
++int
++deget_new(struct msdosfsmount *pmp, u_long dirclust, u_long diroffset,
++    ino_t requestedID, struct denode **depp)
++{
++	return (deget_internal(pmp, dirclust, diroffset, LK_EXCLUSIVE, depp, &requestedID));
+ }
+ 
+ int
+@@ -340,8 +373,10 @@ deupdat(struct denode *dep, int waitfor)
+ 	if (dep->de_refcnt <= 0)
+ 		return (0);
+ 	error = readde(dep, &bp, &dirp);
+-	if (error)
++	if (error) {
++		dep->de_flag |= DE_MODIFIED;
+ 		return (error);
++	}
+ 	DE_EXTERNALIZE(&dir, dep);
+ 	if (bcmp(dirp, &dir, sizeof(dir)) == 0) {
+ 		if (waitfor == 0 || (bp->b_flags & B_DELWRI) == 0) {
+@@ -355,9 +390,11 @@ deupdat(struct denode *dep, int waitfor)
+ 	if (waitfor)
+ 		error = bwrite(bp);
+ 	else if (vm_page_count_severe() || buf_dirty_count_severe())
+-		bawrite(bp);
++		error = bawrite(bp);
+ 	else
+-		bdwrite(bp);
++		error = bdwrite(bp);
++	if (error != 0)
++		dep->de_flag |= DE_MODIFIED;
+ 	return (error);
+ }
+ 
+@@ -398,7 +435,7 @@ detrunc(struct denode *dep, u_long length, int flags, struct ucred *cred)
+ 	}
+ 
+ 	if (dep->de_FileSize < length)
+-		return (deextend(dep, length, cred));
++		return (deextend(dep, length, cred, false));
+ 
+ 	/*
+ 	 * If the desired length is 0 then remember the starting cluster of
+@@ -447,10 +484,9 @@ detrunc(struct denode *dep, u_long length, int flags, struct ucred *cred)
+ 			return (error);
+ 		}
+ 		memset(bp->b_data + boff, 0, pmp->pm_bpcluster - boff);
+-		if ((flags & IO_SYNC) != 0)
+-			bwrite(bp);
+-		else
+-			bdwrite(bp);
++		error = (flags & IO_SYNC) != 0 ? bwrite(bp) : bdwrite(bp);
++		if (error != 0)
++			return (error);
+ 	}
+ 
+ 	/*
+@@ -495,8 +531,11 @@ detrunc(struct denode *dep, u_long length, int flags, struct ucred *cred)
+ 	 * Now free the clusters removed from the file because of the
+ 	 * truncation.
+ 	 */
+-	if (chaintofree != 0 && !MSDOSFSEOF(pmp, chaintofree))
+-		freeclusterchain(pmp, chaintofree);
++	if (chaintofree != 0 && !MSDOSFSEOF(pmp, chaintofree)) {
++		error = freeclusterchain(pmp, chaintofree);
++		if (allerror == 0)
++			allerror = error;
++	}
+ 
+ 	return (allerror);
+ }
+@@ -505,7 +544,7 @@ detrunc(struct denode *dep, u_long length, int flags, struct ucred *cred)
+  * Extend the file described by dep to length specified by length.
+  */
+ int
+-deextend(struct denode *dep, u_long length, struct ucred *cred)
++deextend(struct denode *dep, u_long length, struct ucred *cred, bool explicitResize)
+ {
+ 	struct msdosfsmount *pmp = dep->de_pmp;
+ 	struct vnode *vp = DETOV(dep);
+@@ -534,9 +573,17 @@ deextend(struct denode *dep, u_long length, struct ucred *cred)
+ 	 */
+ 	count = de_clcount(pmp, length) - de_clcount(pmp, dep->de_FileSize);
+ 	if (count > 0) {
++		if ((pmp->pm_flags & MSDOSFS_ALLOC_UNCERTAIN) != 0)
++			return (EIO);
+ 		if (count > pmp->pm_freeclustercount)
+ 			return (ENOSPC);
+-		error = extendfile(dep, count, NULL, NULL, DE_CLEAR);
++		bool fatEdited = false;
++		int flags = DE_CLEAR;
++		if (explicitResize)
++			flags |= DE_EXPLICIT_RESIZE;
++		error = extendfile(dep, count, NULL, NULL, flags, &fatEdited);
++		if (error != 0 && !fatEdited)
++			return (error);
+ 		if (error != 0)
+ 			goto rewind;
+ 	}
+@@ -563,11 +610,13 @@ deextend(struct denode *dep, u_long length, struct ucred *cred)
+ 	vfs_bio_bzero_buf(bp, dep->de_FileSize - eof_clusteroff,
+ 	    pmp->pm_bpcluster - dep->de_FileSize + eof_clusteroff);
+ 	if (!DOINGASYNC(vp))
+-		(void)bwrite(bp);
++		error = bwrite(bp);
+ 	else if (vm_page_count_severe() || buf_dirty_count_severe())
+-		bawrite(bp);
++		error = bawrite(bp);
+ 	else
+-		bdwrite(bp);
++		error = bdwrite(bp);
++	if (error != 0)
++		goto rewind;
+ 
+ 	vnode_pager_setsize(vp, length);
+ 	dep->de_FileSize = length;
+@@ -576,7 +625,14 @@ deextend(struct denode *dep, u_long length, struct ucred *cred)
+ 
+ rewind:
+ 	/* truncate the added clusters away again */
+-	(void)detrunc(dep, dep->de_FileSize, 0, cred);
++	if (detrunc(dep, dep->de_FileSize, 0, cred) != 0
++	    && (pmp->pm_flags & MSDOSFS_ALLOC_UNCERTAIN) == 0) {
++		/* Do not trust the free-space map after an unconfirmed rewind. */
++		pmp->pm_flags |= MSDOSFS_ALLOC_UNCERTAIN;
++		printf("FAT: file extension rollback failed on %s. New cluster "
++		    "allocation is disabled on this mount; inspect the volume.\n",
++		    pmp->pm_dev->si_device);
++	}
+ 	return (error);
+ }
+ 
+diff --git a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_fat.c b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_fat.c
+index bfaff417f677da3ae6a7b2836746ebab90d190b9..72707cc9c951163b9094944fbdf7ed228b86b5b4 100644
+--- a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_fat.c
++++ b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_fat.c
+@@ -53,6 +53,7 @@
+ #include <sys/systm.h>
+ #include <sys/buf.h>
+ #include <sys/mount.h>
++#include <sys/malloc.h>
+ #include <sys/vmmeter.h>
+ #include <sys/vnode.h>
+ 
+@@ -66,23 +67,21 @@
+ 
+ static int	chainalloc(struct msdosfsmount *pmp, u_long start,
+ 		    u_long count, u_long fillwith, u_long *retcluster,
+-		    u_long *got);
++		    u_long *got, u_long previous, bool *fatEdited);
+ static int	chainlength(struct msdosfsmount *pmp, u_long start,
+ 		    u_long count);
+ static void	fatblock(struct msdosfsmount *pmp, u_long ofs, u_long *bnp,
+ 		    u_long *sizep, u_long *bop);
+-static int	fatchain(struct msdosfsmount *pmp, u_long start, u_long count,
+-		    u_long fillwith);
++
+ static void	fc_lookup(struct denode *dep, u_long findcn, u_long *frcnp,
+ 		    u_long *fsrcnp);
+-static void	updatefats(struct msdosfsmount *pmp, struct buf *bp,
+-		    u_long fatbn);
++
+ static __inline void
+ 		usemap_alloc(struct msdosfsmount *pmp, u_long cn);
+ static int	usemap_free(struct msdosfsmount *pmp, u_long cn);
+ static int	clusteralloc1(struct msdosfsmount *pmp, u_long start,
+ 		    u_long count, u_long fillwith, u_long *retcluster,
+-		    u_long *got);
++		    u_long *got, u_long previous, bool *fatEdited);
+ 
+ static void
+ fatblock(struct msdosfsmount *pmp, u_long ofs, u_long *bnp, u_long *sizep,
+@@ -301,66 +300,113 @@ fc_purge(struct denode *dep, u_int frcn)
+ }
+ 
+ /*
+- * Update the FAT.
+- * If mirroring the FAT, update all copies, with the first copy as last.
+- * Else update only the current FAT (ignoring the others).
+- *
+- * pmp	 - msdosfsmount structure for filesystem to update
+- * bp	 - addr of modified FAT block
+- * fatbn - block number relative to begin of filesystem of the modified FAT block.
++ * Pin every copy of this FAT block before exposing the primary for editing.
++ * A failed read must not leave a partially edited primary in the block cache.
+  */
+-static void
+-updatefats(struct msdosfsmount *pmp, struct buf *bp, u_long fatbn)
++struct fat_update {
++	struct buf *blocks[FAT_MAX_TABLES];
++	int count;
++};
++
++static int
++read_fat_update(struct msdosfsmount *pmp, u_long bn, u_long size,
++    struct fat_update *update)
+ {
+-	struct buf *bpn;
+-	int cleanfat, i;
++	int copies = (pmp->pm_flags & MSDOSFS_FATMIRROR) ? pmp->pm_FATs : 1;
++	int i, error;
++
++	update->count = 0;
++	if (copies < 1 || copies > FAT_MAX_TABLES || size == 0 || size > INT_MAX)
++		return (EIO);
++	for (i = 0; i < copies; i++) {
++		error = bread(pmp->pm_devvp, bn, size, NOCRED, &update->blocks[i]);
++		if (error == 0) {
++			struct buf *bp = update->blocks[i];
++			if (bp == NULL || bp->b_data == NULL || bp->b_bcount != (long)size
++			    || bp->b_bufsize < (long)size || bp->b_resid != 0) {
++				brelse(bp);
++				error = EIO;
++			}
++		}
++		if (error != 0) {
++			while (update->count > 0)
++				brelse(update->blocks[--update->count]);
++			return (error);
++		}
++		update->count++;
++		bn += pmp->pm_FATsecs;
++	}
++	return (0);
++}
+ 
+-#ifdef MSDOSFS_DEBUG
+-	printf("updatefats(pmp %p, bp %p, fatbn %lu)\n", pmp, bp, fatbn);
+-#endif
++/* Consume all pinned buffers, even when a synchronous write fails. */
++static int
++updatefats(struct msdosfsmount *pmp, struct fat_update *update, u_long fatbn)
++{
++	struct buf *primary = update->blocks[0];
++	int i, error = 0;
++	int sync = pmp->pm_mountp->mnt_flag & MNT_SYNCHRONOUS;
+ 
+-	if (pmp->pm_flags & MSDOSFS_FATMIRROR) {
+-		/*
+-		 * Now copy the block(s) of the modified FAT to the other copies of
+-		 * the FAT and write them out.  This is faster than reading in the
+-		 * other FATs and then writing them back out.  This could tie up
+-		 * the FAT for quite a while. Preventing others from accessing it.
+-		 * To prevent us from going after the FAT quite so much we use
+-		 * delayed writes, unless they specified "synchronous" when the
+-		 * filesystem was mounted.  If synch is asked for then use
+-		 * bwrite()'s and really slow things down.
+-		 */
+-		if (fatbn != pmp->pm_fatblk || FAT12(pmp))
+-			cleanfat = 0;
+-		else if (FAT16(pmp))
+-			cleanfat = 16;
+-		else
+-			cleanfat = 32;
+-		for (i = 1; i < pmp->pm_FATs; i++) {
+-			fatbn += pmp->pm_FATsecs;
+-			/* getblk() never fails */
+-			bpn = getblk(pmp->pm_devvp, fatbn, bp->b_bcount,
+-			    0, 0, 0);
+-			memcpy(bpn->b_data, bp->b_data, bp->b_bcount);
+-			/* Force the clean bit on in the other copies. */
+-			if (cleanfat == 16)
+-				((uint8_t *)bpn->b_data)[3] |= 0x80;
+-			else if (cleanfat == 32)
+-				((uint8_t *)bpn->b_data)[7] |= 0x08;
+-			if (pmp->pm_mountp->mnt_flag & MNT_SYNCHRONOUS)
+-				bwrite(bpn);
++	for (i = 1; i < update->count; i++) {
++		struct buf *mirror = update->blocks[i];
++		if (error != 0) {
++			brelse(mirror);
++			continue;
++		}
++		memcpy(mirror->b_data, primary->b_data, primary->b_bcount);
++		if (fatbn == pmp->pm_fatblk && !FAT12(pmp)) {
++			if (FAT16(pmp))
++				((uint8_t *)mirror->b_data)[3] |= 0x80;
+ 			else
+-				bdwrite(bpn);
++				((uint8_t *)mirror->b_data)[7] |= 0x08;
+ 		}
++		if (sync)
++			error = bwrite(mirror);
++		else
++			error = bdwrite(mirror);
+ 	}
+-
+-	/*
+-	 * Write out the first (or current) FAT last.
+-	 */
+-	if (pmp->pm_mountp->mnt_flag & MNT_SYNCHRONOUS)
+-		bwrite(bp);
++	if (error != 0)
++		brelse(primary);
++	else if (sync)
++		error = bwrite(primary);
+ 	else
+-		bdwrite(bp);
++		error = bdwrite(primary);
++	update->count = 0;
++	return (error);
++}
++
++static void
++set_entry(struct msdosfsmount *pmp, struct buf *bp, u_long bo, u_long cn,
++    u_long newcontents)
++{
++	u_long readcn;
++
++	switch (pmp->pm_fatmask) {
++	case FAT12_MASK:
++		readcn = getushort(bp->b_data + bo);
++		if (cn & 1) {
++			readcn &= 0x000f;
++			readcn |= newcontents << 4;
++		} else {
++			readcn &= 0xf000;
++			readcn |= newcontents & 0xfff;
++		}
++		putushort(bp->b_data + bo, readcn);
++		break;
++	case FAT16_MASK:
++		putushort(bp->b_data + bo, newcontents);
++		break;
++	case FAT32_MASK:
++		/*
++		 * According to spec we have to retain the
++		 * high order bits of the FAT entry.
++		 */
++		readcn = getulong(bp->b_data + bo);
++		readcn &= ~FAT32_MASK;
++		readcn |= newcontents & FAT32_MASK;
++		putulong(bp->b_data + bo, readcn);
++		break;
++	}
+ }
+ 
+ /*
+@@ -472,6 +518,7 @@ fatentry(int function, struct msdosfsmount *pmp, u_long cn, u_long *oldcontents,
+ 	u_long readcn;
+ 	u_long bn, bo, bsize, byteoffset;
+ 	struct buf *bp;
++	struct fat_update update;
+ 
+ #ifdef	MSDOSFS_DEBUG
+ 	printf("fatentry(func %d, pmp %p, clust %lu, oldcon %p, newcon %lx)\n",
+@@ -509,7 +556,12 @@ fatentry(int function, struct msdosfsmount *pmp, u_long cn, u_long *oldcontents,
+ 
+ 	byteoffset = FATOFS(pmp, cn);
+ 	fatblock(pmp, byteoffset, &bn, &bsize, &bo);
+-	error = bread(pmp->pm_devvp, bn, bsize, NOCRED, &bp);
++	if (function & FAT_SET) {
++		error = read_fat_update(pmp, bn, bsize, &update);
++		if (!error)
++			bp = update.blocks[0];
++	} else
++		error = bread(pmp->pm_devvp, bn, bsize, NOCRED, &bp);
+ 	if (error) {
+ 		return (error);
+ 	}
+@@ -528,33 +580,10 @@ fatentry(int function, struct msdosfsmount *pmp, u_long cn, u_long *oldcontents,
+ 		*oldcontents = readcn;
+ 	}
+ 	if (function & FAT_SET) {
+-		switch (pmp->pm_fatmask) {
+-		case FAT12_MASK:
+-			readcn = getushort(bp->b_data + bo);
+-			if (cn & 1) {
+-				readcn &= 0x000f;
+-				readcn |= newcontents << 4;
+-			} else {
+-				readcn &= 0xf000;
+-				readcn |= newcontents & 0xfff;
+-			}
+-			putushort(bp->b_data + bo, readcn);
+-			break;
+-		case FAT16_MASK:
+-			putushort(bp->b_data + bo, newcontents);
+-			break;
+-		case FAT32_MASK:
+-			/*
+-			 * According to spec we have to retain the
+-			 * high order bits of the FAT entry.
+-			 */
+-			readcn = getulong(bp->b_data + bo);
+-			readcn &= ~FAT32_MASK;
+-			readcn |= newcontents & FAT32_MASK;
+-			putulong(bp->b_data + bo, readcn);
+-			break;
+-		}
+-		updatefats(pmp, bp, bn);
++		set_entry(pmp, bp, bo, cn, newcontents);
++		error = updatefats(pmp, &update, bn);
++		if (error)
++			return (error);
+ 		bp = NULL;
+ 		pmp->pm_fmod = 1;
+ 	}
+@@ -572,66 +601,80 @@ fatentry(int function, struct msdosfsmount *pmp, u_long cn, u_long *oldcontents,
+  * fillwith - what to write into FAT entry of last cluster
+  */
+ static int
+-fatchain(struct msdosfsmount *pmp, u_long start, u_long count, u_long fillwith)
++fatchain(struct msdosfsmount *pmp, u_long start, u_long count, u_long fillwith,
++    u_long previous, bool *fatEdited)
+ {
++	struct fat_update updates[3];
++	u_long blocks[3], sizes[3], offsets[3];
++	u_long first_byte = FATOFS(pmp, start);
++	u_long boundary = count, tail_index = 0, tail_offset;
++	unsigned ranges = 1;
+ 	int error;
+-	u_long bn, bo, bsize, byteoffset, readcn, newc;
+-	struct buf *bp;
+-
+-#ifdef MSDOSFS_DEBUG
+-	printf("fatchain(pmp %p, start %lu, count %lu, fillwith %lx)\n",
+-	    pmp, start, count, fillwith);
+-#endif
+-	/*
+-	 * Be sure the clusters are in the filesystem.
+-	 */
+-	if (start < CLUST_FIRST || start + count - 1 > pmp->pm_maxcluster)
+-		return (EINVAL);
+ 
+-	while (count > 0) {
+-		byteoffset = FATOFS(pmp, start);
+-		fatblock(pmp, byteoffset, &bn, &bsize, &bo);
+-		error = bread(pmp->pm_devvp, bn, bsize, NOCRED, &bp);
+-		if (error) {
+-			return (error);
++	fatblock(pmp, first_byte, &blocks[0], &sizes[0], &offsets[0]);
++	if (!FAT12(pmp)) {
++		u_long entries_left = (sizes[0] - offsets[0]) / pmp->pm_fatmult;
++		if (count > entries_left) {
++			boundary = entries_left;
++			fatblock(pmp, FATOFS(pmp, start + boundary), &blocks[1],
++			    &sizes[1], &offsets[1]);
++			ranges++;
+ 		}
+-		while (count > 0) {
+-			start++;
+-			newc = --count > 0 ? start : fillwith;
+-			switch (pmp->pm_fatmask) {
+-			case FAT12_MASK:
+-				readcn = getushort(bp->b_data + bo);
+-				if (start & 1) {
+-					readcn &= 0xf000;
+-					readcn |= newc & 0xfff;
+-				} else {
+-					readcn &= 0x000f;
+-					readcn |= newc << 4;
+-				}
+-				putushort(bp->b_data + bo, readcn);
+-				bo++;
+-				if (!(start & 1))
+-					bo++;
+-				break;
+-			case FAT16_MASK:
+-				putushort(bp->b_data + bo, newc);
+-				bo += 2;
+-				break;
+-			case FAT32_MASK:
+-				readcn = getulong(bp->b_data + bo);
+-				readcn &= ~pmp->pm_fatmask;
+-				readcn |= newc & pmp->pm_fatmask;
+-				putulong(bp->b_data + bo, readcn);
+-				bo += 4;
+-				break;
++	}
++	if (previous != 0) {
++		u_long bn, size;
++		fatblock(pmp, FATOFS(pmp, previous), &bn, &size, &tail_offset);
++		while (tail_index < ranges && blocks[tail_index] != bn)
++			tail_index++;
++		if (tail_index == ranges) {
++			blocks[ranges] = bn;
++			sizes[ranges++] = size;
++		}
++	}
++
++	/* Acquire the complete bounded run and its previous link before editing. */
++	for (unsigned i = 0; i < ranges; i++) {
++		error = read_fat_update(pmp, blocks[i], sizes[i], &updates[i]);
++		if (error != 0) {
++			while (i > 0) {
++				struct fat_update *held = &updates[--i];
++				while (held->count > 0)
++					brelse(held->blocks[--held->count]);
+ 			}
+-			if (bo >= bsize)
+-				break;
++			return (error);
+ 		}
+-		updatefats(pmp, bp, bn);
+ 	}
+-	pmp->pm_fmod = 1;
+-	return (0);
++	/* A failure before this point leaves this run untouched. */
++	if (fatEdited != NULL)
++		*fatEdited = true;
++	for (u_long i = 0; i < count; i++) {
++		u_long cn = start + i;
++		unsigned block = i < boundary ? 0 : 1;
++		u_long base = block == 0 ? first_byte : FATOFS(pmp, start + boundary);
++		u_long offset = offsets[block] + FATOFS(pmp, cn) - base;
++		set_entry(pmp, updates[block].blocks[0], offset, cn,
++		    i + 1 == count ? fillwith : cn + 1);
++	}
++	if (previous != 0)
++		set_entry(pmp, updates[tail_index].blocks[0], tail_offset, previous, start);
++
++	/* Persist the new end before any earlier block that links to it. */
++	if (boundary < count) {
++		error = updatefats(pmp, &updates[1], blocks[1]);
++		if (error != 0)
++			goto release;
++	}
++	error = updatefats(pmp, &updates[0], blocks[0]);
++	if (error == 0 && previous != 0 && updates[tail_index].count != 0)
++		error = updatefats(pmp, &updates[tail_index], blocks[tail_index]);
++release:
++	for (unsigned i = 0; i < ranges; i++) {
++		while (updates[i].count > 0)
++			brelse(updates[i].blocks[--updates[i].count]);
++	}
++	if (!error)
++		pmp->pm_fmod = 1;
++	return (error);
+ }
+ 
+ /*
+@@ -700,7 +743,7 @@ chainlength(struct msdosfsmount *pmp, u_long start, u_long count)
+  */
+ static int
+ chainalloc(struct msdosfsmount *pmp, u_long start, u_long count,
+-    u_long fillwith, u_long *retcluster, u_long *got)
++    u_long fillwith, u_long *retcluster, u_long *got, u_long previous, bool *fatEdited)
+ {
+ 	int error;
+ 	u_long cl, n;
+@@ -709,13 +752,31 @@ chainalloc(struct msdosfsmount *pmp, u_long start, u_long count,
+ 	KASSERT((pmp->pm_flags & MSDOSFSMNT_RONLY) == 0,
+ 	    ("chainalloc on ro msdosfs mount"));
+ 
++	/*
++	 * Bound the number of FAT buffers held during a contiguous allocation.
++	 */
++	u_long size, offset;
++	u_long byte = FATOFS(pmp, start);
++	fatblock(pmp, byte, NULL, &size, &offset);
++	u_long end = ((uint64_t)byte - offset + size) * pmp->pm_fatdiv
++	    / pmp->pm_fatmult;
++	if (end <= start)
++		return (EIO);
++	/* FAT12 uses overlapping read buffers; retain its single-buffer path. */
++	if (!FAT12(pmp) && count > end - start) {
++		u_long next_size, next_offset;
++		fatblock(pmp, FATOFS(pmp, end), NULL, &next_size, &next_offset);
++		end += (next_size - next_offset) / pmp->pm_fatmult;
++	}
++	count = ulmin(count, end - start);
++
+ 	for (cl = start, n = count; n-- > 0;)
+ 		usemap_alloc(pmp, cl++);
+ 	pmp->pm_nxtfree = start + count;
+ 	if (pmp->pm_nxtfree > pmp->pm_maxcluster)
+ 		pmp->pm_nxtfree = CLUST_FIRST;
+ 	pmp->pm_flags |= MSDOSFS_FSIMOD;
+-	error = fatchain(pmp, start, count, fillwith);
++	error = fatchain(pmp, start, count, fillwith, previous, fatEdited);
+ 	if (error != 0) {
+ 		for (cl = start, n = count; n-- > 0;)
+ 			(void)usemap_free(pmp, cl++);
+@@ -743,21 +804,28 @@ chainalloc(struct msdosfsmount *pmp, u_long start, u_long count,
+  * retcluster - put the first allocated cluster's number here.
+  * got	      - how many clusters were actually allocated.
+  */
+-int
+-clusteralloc(struct msdosfsmount *pmp, u_long start, u_long count,
+-    u_long fillwith, u_long *retcluster, u_long *got)
++static int
++allocate_and_link(struct msdosfsmount *pmp, u_long start, u_long count,
++    u_long fillwith, u_long *retcluster, u_long *got, u_long previous, bool *fatEdited)
+ {
+ 	int error;
+ 
+ 	MSDOSFS_LOCK_MP(pmp);
+-	error = clusteralloc1(pmp, start, count, fillwith, retcluster, got);
++	error = clusteralloc1(pmp, start, count, fillwith, retcluster, got, previous, fatEdited);
+ 	MSDOSFS_UNLOCK_MP(pmp);
+ 	return (error);
+ }
+ 
+-static int
+-clusteralloc1(struct msdosfsmount *pmp, u_long start, u_long count,
++int
++clusteralloc(struct msdosfsmount *pmp, u_long start, u_long count,
+     u_long fillwith, u_long *retcluster, u_long *got)
++{
++	return (allocate_and_link(pmp, start, count, fillwith, retcluster, got, 0, NULL));
++}
++
++static int
++find_run(struct msdosfsmount *pmp, u_long start, u_long count,
++    u_long *run, u_long *length)
+ {
+ 	u_long idx;
+ 	u_long len, newst, foundl, cn, l;
+@@ -765,13 +833,18 @@ clusteralloc1(struct msdosfsmount *pmp, u_long start, u_long count,
+ 	u_int map;
+ 
+ 	MSDOSFS_ASSERT_MP_LOCKED(pmp);
++	if ((pmp->pm_flags & MSDOSFS_ALLOC_UNCERTAIN) != 0)
++		return (EIO);
+ 
+ #ifdef MSDOSFS_DEBUG
+ 	printf("clusteralloc(): find %lu clusters\n", count);
+ #endif
+ 	if (start) {
+-		if ((len = chainlength(pmp, start, count)) >= count)
+-			return (chainalloc(pmp, start, count, fillwith, retcluster, got));
++		if ((len = chainlength(pmp, start, count)) >= count) {
++			*run = start;
++			*length = count;
++			return (0);
++		}
+ 	} else
+ 		len = 0;
+ 
+@@ -784,8 +857,11 @@ clusteralloc1(struct msdosfsmount *pmp, u_long start, u_long count,
+ 		map |= (1U << (cn % N_INUSEBITS)) - 1;
+ 		if (map != FULL_RUN) {
+ 			cn = idx * N_INUSEBITS + ffs(map ^ FULL_RUN) - 1;
+-			if ((l = chainlength(pmp, cn, count)) >= count)
+-				return (chainalloc(pmp, cn, count, fillwith, retcluster, got));
++			if ((l = chainlength(pmp, cn, count)) >= count) {
++				*run = cn;
++				*length = count;
++				return (0);
++			}
+ 			if (l > foundl) {
+ 				foundcn = cn;
+ 				foundl = l;
+@@ -801,8 +877,11 @@ clusteralloc1(struct msdosfsmount *pmp, u_long start, u_long count,
+ 		map |= (1U << (cn % N_INUSEBITS)) - 1;
+ 		if (map != FULL_RUN) {
+ 			cn = idx * N_INUSEBITS + ffs(map ^ FULL_RUN) - 1;
+-			if ((l = chainlength(pmp, cn, count)) >= count)
+-				return (chainalloc(pmp, cn, count, fillwith, retcluster, got));
++			if ((l = chainlength(pmp, cn, count)) >= count) {
++				*run = cn;
++				*length = count;
++				return (0);
++			}
+ 			if (l > foundl) {
+ 				foundcn = cn;
+ 				foundl = l;
+@@ -816,10 +895,20 @@ clusteralloc1(struct msdosfsmount *pmp, u_long start, u_long count,
+ 	if (!foundl)
+ 		return (ENOSPC);
+ 
+-	if (len)
+-		return (chainalloc(pmp, start, len, fillwith, retcluster, got));
+-	else
+-		return (chainalloc(pmp, foundcn, foundl, fillwith, retcluster, got));
++	*run = len ? start : foundcn;
++	*length = len ? len : foundl;
++	return (0);
++}
++
++static int
++clusteralloc1(struct msdosfsmount *pmp, u_long start, u_long count,
++    u_long fillwith, u_long *retcluster, u_long *got, u_long previous, bool *fatEdited)
++{
++	u_long run, length;
++	int error = find_run(pmp, start, count, &run, &length);
++	if (error != 0)
++		return (error);
++	return (chainalloc(pmp, run, length, fillwith, retcluster, got, previous, fatEdited));
+ }
+ 
+ /*
+@@ -833,7 +922,8 @@ clusteralloc1(struct msdosfsmount *pmp, u_long start, u_long count,
+ int
+ freeclusterchain(struct msdosfsmount *pmp, u_long cluster)
+ {
+-	int error;
++	int error = 0;
++	struct fat_update update;
+ 	struct buf *bp = NULL;
+ 	u_long bn, bo, bsize, byteoffset;
+ 	u_long readcn, lbn = -1;
+@@ -843,18 +933,22 @@ freeclusterchain(struct msdosfsmount *pmp, u_long cluster)
+ 		byteoffset = FATOFS(pmp, cluster);
+ 		fatblock(pmp, byteoffset, &bn, &bsize, &bo);
+ 		if (lbn != bn) {
+-			if (bp)
+-				updatefats(pmp, bp, lbn);
+-			error = bread(pmp->pm_devvp, bn, bsize, NOCRED, &bp);
++			if (bp) {
++				error = updatefats(pmp, &update, lbn);
++				if (error)
++					break;
++			}
++			error = read_fat_update(pmp, bn, bsize, &update);
+ 			if (error) {
+ 				MSDOSFS_UNLOCK_MP(pmp);
+ 				return (error);
+ 			}
++			bp = update.blocks[0];
+ 			lbn = bn;
+ 		}
+ 		error = usemap_free(pmp, cluster);
+ 		if (error != 0) {
+-			updatefats(pmp, bp, lbn);
++			(void)updatefats(pmp, &update, lbn);
+ 			MSDOSFS_UNLOCK_MP(pmp);
+ 			return (error);
+ 		}
+@@ -886,10 +980,10 @@ freeclusterchain(struct msdosfsmount *pmp, u_long cluster)
+ 		if ((cluster | ~pmp->pm_fatmask) >= CLUST_RSRVD)
+ 			cluster |= pmp->pm_fatmask;
+ 	}
+-	if (bp)
+-		updatefats(pmp, bp, bn);
++	if (!error && bp)
++		error = updatefats(pmp, &update, lbn);
+ 	MSDOSFS_UNLOCK_MP(pmp);
+-	return (0);
++	return (error);
+ }
+ 
+ /*
+@@ -969,6 +1063,214 @@ fillinusemap(struct msdosfsmount *pmp)
+ 	return (0);
+ }
+ 
++/* A regular-file extension owns these reservations until every FAT32 sector
++ * needed to publish the complete chain, including all mirrors, is pinned.
++ * A preflight failure can therefore release them without any further I/O.
++ * Keep the ordinary per-plan limit. An explicit resize can reserve one
++ * shared slot for up to 3 MiB more accounted memory, if memory pressure
++ * permits it. Do not wait for the slot while holding filesystem locks.
++ */
++#define EXTENSION_BUDGET (1024 * 1024)
++#define WIDE_EXTENSION_BUDGET (4 * 1024 * 1024)
++
++static int32 sWideExtensionInUse;
++
++struct extension_block {
++	struct extension_block *next;
++	u_long bn;
++	struct fat_update update;
++};
++
++struct extension_run {
++	struct extension_run *next;
++	struct buf *primary;
++	u_long first, length, offset;
++};
++
++struct extension_plan {
++	struct extension_run *first, *last;
++	struct extension_block *blocks;
++	size_t charge;
++	bool allowWide;
++	bool holdsWideSlot;
++};
++
++static bool
++wide_extension_memory_available(void)
++{
++#ifdef _KERNEL_MODE
++	return low_resource_state(B_KERNEL_RESOURCE_PAGES
++	    | B_KERNEL_RESOURCE_MEMORY | B_KERNEL_RESOURCE_ADDRESS_SPACE)
++	    < B_LOW_RESOURCE_WARNING;
++#else
++	return true;
++#endif
++}
++
++static bool
++can_charge_extension_plan(struct extension_plan *plan, size_t charge)
++{
++	size_t total = plan->charge + charge;
++	if (total <= EXTENSION_BUDGET)
++		return true;
++	if (!plan->allowWide || total > WIDE_EXTENSION_BUDGET
++	    || !wide_extension_memory_available())
++		return false;
++	if (plan->holdsWideSlot)
++		return true;
++	plan->holdsWideSlot = atomic_test_and_set(&sWideExtensionInUse, 1, 0) == 0;
++	return plan->holdsWideSlot;
++}
++
++static void
++release_plan(struct extension_plan *plan)
++{
++	while (plan->blocks != NULL) {
++		struct extension_block *block = plan->blocks;
++		plan->blocks = block->next;
++		while (block->update.count != 0)
++			brelse(block->update.blocks[--block->update.count]);
++		free(block, 0);
++	}
++	while (plan->first != NULL) {
++		struct extension_run *run = plan->first;
++		plan->first = run->next;
++		free(run, 0);
++	}
++	if (plan->holdsWideSlot)
++		atomic_set(&sWideExtensionInUse, 0);
++}
++
++static int
++pin_extension_block(struct msdosfsmount *pmp, struct extension_plan *plan,
++    u_long bn, u_long size, struct buf **primary)
++{
++	for (struct extension_block *b = plan->blocks; b != NULL; b = b->next) {
++		if (b->bn == bn) {
++			*primary = b->update.blocks[0];
++			return (0);
++		}
++	}
++	unsigned copies = (pmp->pm_flags & MSDOSFS_FATMIRROR) ? pmp->pm_FATs : 1;
++	size_t charge = sizeof(struct extension_block) + copies * (sizeof(struct buf) + size);
++	if (!can_charge_extension_plan(plan, charge))
++		return (ENOMEM);
++	struct extension_block *block = malloc(sizeof(*block), 0, 0);
++	if (block == NULL)
++		return (ENOMEM);
++	int error = read_fat_update(pmp, bn, size, &block->update);
++	if (error != 0) {
++		free(block, 0);
++		return (error);
++	}
++	plan->charge += charge;
++	block->bn = bn;
++	block->next = plan->blocks;
++	plan->blocks = block;
++	*primary = block->update.blocks[0];
++	return (0);
++}
++
++/* Split a free extent only where the underlying FAT sector changes. Keep its
++ * sector and offset so the eventual edit phase cannot need another read. */
++static int
++reserve_extent(struct msdosfsmount *pmp, struct extension_plan *plan,
++    u_long first, u_long length)
++{
++	while (length != 0) {
++		u_long bn, size, offset;
++		fatblock(pmp, FATOFS(pmp, first), &bn, &size, &offset);
++		u_long count = ulmin(length, (size - offset) / sizeof(uint32_t));
++		if (count == 0)
++			return (EIO);
++		struct buf *primary;
++		int error = pin_extension_block(pmp, plan, bn, size, &primary);
++		if (error != 0)
++			return (error);
++		if (!can_charge_extension_plan(plan, sizeof(struct extension_run)))
++			return (ENOMEM);
++		struct extension_run *run = malloc(sizeof(*run), 0, 0);
++		if (run == NULL)
++			return (ENOMEM);
++		plan->charge += sizeof(*run);
++		run->first = first;
++		run->length = count;
++		run->primary = primary;
++		run->offset = offset;
++		run->next = NULL;
++		if (plan->last != NULL)
++			plan->last->next = run;
++		else
++			plan->first = run;
++		plan->last = run;
++		for (u_long i = 0; i < count; i++)
++			usemap_alloc(pmp, first + i);
++		first += count;
++		length -= count;
++	}
++	return (0);
++}
++
++static int
++stage_extension(struct msdosfsmount *pmp, struct extension_plan *plan,
++    u_long previous, u_long remaining)
++{
++	MSDOSFS_LOCK_MP(pmp);
++	u_long start = previous ? previous + 1 : 0;
++	u_long original_hint = pmp->pm_nxtfree;
++	struct buf *tail = NULL;
++	u_long tail_offset = 0;
++	int error = 0;
++	if (previous != 0) {
++		u_long bn, size;
++		fatblock(pmp, FATOFS(pmp, previous), &bn, &size, &tail_offset);
++		error = pin_extension_block(pmp, plan, bn, size, &tail);
++	}
++	while (remaining != 0 && error == 0) {
++		u_long length;
++		error = find_run(pmp, start, remaining, &start, &length);
++		if (error != 0)
++			break;
++		error = reserve_extent(pmp, plan, start, length);
++		if (error != 0)
++			break;
++		remaining -= length;
++		start += length;
++		pmp->pm_nxtfree = start > pmp->pm_maxcluster ? CLUST_FIRST : start;
++	}
++	if (error == 0 && plan->holdsWideSlot && !wide_extension_memory_available())
++		error = ENOMEM;
++	if (error != 0) {
++		for (struct extension_run *r = plan->first; r != NULL; r = r->next)
++			for (u_long i = 0; i < r->length; i++)
++				(void)usemap_free(pmp, r->first + i);
++		pmp->pm_nxtfree = original_hint;
++	} else {
++		for (struct extension_run *r = plan->first; r != NULL; r = r->next) {
++			u_long next = r->next ? r->next->first : CLUST_EOFE;
++			for (u_long i = 0; i < r->length; i++) {
++				set_entry(pmp, r->primary, r->offset + i * sizeof(uint32_t),
++				    r->first + i, i + 1 == r->length ? next : r->first + i + 1);
++			}
++		}
++		if (tail != NULL)
++			set_entry(pmp, tail, tail_offset, previous, plan->first->first);
++		for (struct extension_block *b = plan->blocks; b != NULL; b = b->next) {
++			error = updatefats(pmp, &b->update, b->bn);
++			if (error != 0)
++				break;
++		}
++		if (error != 0) {
++			/* The device may have accepted part of the metadata write. */
++			pmp->pm_flags |= MSDOSFS_ALLOC_UNCERTAIN;
++			printf("FAT: uncertain allocation metadata write; inspect the volume.\n");
++		} else
++			pmp->pm_fmod = 1;
++	}
++	MSDOSFS_UNLOCK_MP(pmp);
++	return (error);
++}
++
+ /*
+  * Allocate a new cluster and chain it onto the end of the file.
+  *
+@@ -986,7 +1288,7 @@ fillinusemap(struct msdosfsmount *pmp)
+  */
+ int
+ extendfile(struct denode *dep, u_long count, struct buf **bpp, u_long *ncp,
+-    int flags)
++    int flags, bool *fatEdited)
+ {
+ 	int error;
+ 	u_long frcn;
+@@ -1022,6 +1324,18 @@ extendfile(struct denode *dep, u_long count, struct buf **bpp, u_long *ncp,
+ 	    dep->de_fc[FC_LASTFC].fc_frcn;
+ 	dep->de_fc[FC_NEXTTOLASTFC].fc_fsrcn =
+ 	    dep->de_fc[FC_LASTFC].fc_fsrcn;
++	struct extension_plan plan = { 0 };
++	plan.allowWide = (flags & DE_EXPLICIT_RESIZE) != 0;
++	struct extension_run *run = NULL;
++	if (count != 0 && FAT32(pmp) && fatEdited != NULL
++	    && !(dep->de_Attributes & ATTR_DIRECTORY)) {
++		error = stage_extension(pmp, &plan,
++		    dep->de_StartCluster ? dep->de_fc[FC_LASTFC].fc_fsrcn : 0, count);
++		if (error != 0)
++			goto out;
++		*fatEdited = true;
++		run = plan.first;
++	}
+ 	while (count > 0) {
+ 		/*
+ 		 * Allocate a new cluster chain and cat onto the end of the
+@@ -1032,13 +1346,20 @@ extendfile(struct denode *dep, u_long count, struct buf **bpp, u_long *ncp,
+ 		 * dir is the only file with a startcluster of 0 that has
+ 		 * blocks allocated (sort of).
+ 		 */
+-		if (dep->de_StartCluster == 0)
+-			cn = 0;
+-		else
+-			cn = dep->de_fc[FC_LASTFC].fc_fsrcn + 1;
+-		error = clusteralloc(pmp, cn, count, CLUST_EOFE, &cn, &got);
+-		if (error)
+-			return (error);
++		if (run != NULL) {
++			cn = run->first;
++			got = run->length;
++			run = run->next;
++		} else {
++			if (dep->de_StartCluster == 0)
++				cn = 0;
++			else
++				cn = dep->de_fc[FC_LASTFC].fc_fsrcn + 1;
++			error = allocate_and_link(pmp, cn, count, CLUST_EOFE, &cn, &got,
++			    dep->de_StartCluster ? dep->de_fc[FC_LASTFC].fc_fsrcn : 0, fatEdited);
++			if (error)
++				return (error);
++		}
+ 
+ 		count -= got;
+ 
+@@ -1055,13 +1376,6 @@ extendfile(struct denode *dep, u_long count, struct buf **bpp, u_long *ncp,
+ 			dep->de_StartCluster = cn;
+ 			frcn = 0;
+ 		} else {
+-			error = fatentry(FAT_SET, pmp,
+-					 dep->de_fc[FC_LASTFC].fc_fsrcn,
+-					 0, cn);
+-			if (error) {
+-				clusterfree(pmp, cn);
+-				return (error);
+-			}
+ 			frcn = dep->de_fc[FC_LASTFC].fc_frcn + 1;
+ 		}
+ 
+@@ -1077,24 +1391,21 @@ extendfile(struct denode *dep, u_long count, struct buf **bpp, u_long *ncp,
+ 				 * Get the buf header for the new block of the file.
+ 				 */
+ 				if (dep->de_Attributes & ATTR_DIRECTORY)
+-					bp = getblk(pmp->pm_devvp,
+-					    cntobn(pmp, cn++),
+-					    pmp->pm_bpcluster, 0, 0, 0);
+-				else {
+-					bp = getblk(DETOV(dep),
+-					    frcn++,
+-					    pmp->pm_bpcluster, 0, 0, 0);
+-					/*
+-					 * Do the bmap now, as in msdosfs_write
+-					 */
+-					if (pcbmap(dep,
+-					    bp->b_lblkno,
+-					    &blkno, 0, 0))
+-						bp->b_blkno = -1;
+-					if (bp->b_blkno == -1)
+-						panic("extendfile: pcbmap");
+-					else
+-						bp->b_blkno = blkno;
++					error = bread(pmp->pm_devvp, cntobn(pmp, cn++),
++					    pmp->pm_bpcluster, NOCRED, &bp);
++				else
++					error = bread(DETOV(dep), frcn++, pmp->pm_bpcluster,
++					    NOCRED, &bp);
++				if (error)
++					goto out;
++				if (!(dep->de_Attributes & ATTR_DIRECTORY)) {
++					error = pcbmap(dep, bp->b_lblkno, &blkno, 0, 0);
++					if (error || blkno == -1) {
++						brelse(bp);
++						error = error ? error : EIO;
++						goto out;
++					}
++					bp->b_blkno = blkno;
+ 				}
+ 				clrbuf(bp);
+ 				if (bpp) {
+@@ -1110,7 +1421,10 @@ extendfile(struct denode *dep, u_long count, struct buf **bpp, u_long *ncp,
+ 		}
+ 	}
+ 
+-	return (0);
++	error = 0;
++out:
++	release_plan(&plan);
++	return (error);
+ }
+ 
+ /*-
+diff --git a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_lookup.c b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_lookup.c
+index 960d0625a05c1068c38aeb3f0733db9b9fea5c09..5a1fcf4cd81a288b0753435e5d2cc22721a53110 100644
+--- a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_lookup.c
++++ b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfs_lookup.c
+@@ -664,7 +664,7 @@ createde(struct denode *dep, struct denode *ddep, struct denode **depp,
+ 		diroffset = ddep->de_fndoffset + sizeof(struct direntry)
+ 		    - ddep->de_FileSize;
+ 		dirclust = de_clcount(pmp, diroffset);
+-		error = extendfile(ddep, dirclust, 0, 0, DE_CLEAR);
++		error = extendfile(ddep, dirclust, 0, 0, DE_CLEAR, NULL);
+ 		if (error) {
+ 			(void)detrunc(ddep, ddep->de_FileSize, 0, NOCRED);
+ 			return error;
+diff --git a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfsmount.h b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfsmount.h
+index 7998fe8ebd50fb3b7f13410d750a211b6bbdddc5..9459737e3a0b2e5d4c13e08d818735627fde78af 100644
+--- a/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfsmount.h
++++ b/src/add-ons/kernel/file_systems/fat/bsd/fs/msdosfs/msdosfsmount.h
+@@ -285,6 +285,7 @@ struct msdosfs_args {
+ #define	MSDOSFSMNT_RONLY	0x80000000	/* mounted read-only	*/
+ #define	MSDOSFSMNT_WAITONFAT	0x40000000	/* mounted synchronous	*/
+ #define	MSDOSFS_FATMIRROR	0x20000000	/* FAT is mirrored */
++#define	MSDOSFS_ALLOC_UNCERTAIN	0x00400000	/* failed extension rollback */
+ #define	MSDOSFS_FSIMOD		0x01000000
+ #define	MSDOSFS_ERR_RO		0x00800000	/* remouning ro due to error */
+ 
+diff --git a/src/add-ons/kernel/file_systems/fat/bsd/kern/vfs_bio.c b/src/add-ons/kernel/file_systems/fat/bsd/kern/vfs_bio.c
+index 4f1663a0cbc634fc7209974e75a8ef1d99f3bc1d..3d98f7a4349f83e2fd14dc397ce6410119e04611 100644
+--- a/src/add-ons/kernel/file_systems/fat/bsd/kern/vfs_bio.c
++++ b/src/add-ons/kernel/file_systems/fat/bsd/kern/vfs_bio.c
+@@ -134,7 +134,7 @@ _bwrite(struct buf* buf)
+ 
+ 		bytesWritten = (size_t)buf->b_bufsize;
+ 		status = file_cache_write(bsdNode->v_cache, NULL, fileOffset, buf->b_data, &bytesWritten);
+-		if (bytesWritten != (size_t)buf->b_bufsize)
++		if (status == B_OK && bytesWritten != (size_t)buf->b_bufsize)
+ 			return EIO;
+ 	} else if (buf->b_owned == false) {
+ 		// put the single block cache block that was modified
+@@ -159,15 +159,13 @@ _bwrite(struct buf* buf)
+ /*! The block_cache block(s) corresponding to bp are put or, if a regular file is being
+ 	written, the file cache is updated. Nothing is flushed to disk at this time.
+ */
+-void
++int
+ bdwrite(struct buf* bp)
+ {
+-	if (_bwrite(bp) != B_OK)
+-		return;
+-
++	status_t status = _bwrite(bp);
++	// On a regular-file cache write failure the wrapper is still ours.
+ 	put_buf(bp);
+-
+-	return;
++	return B_TO_POSIX_ERROR(status);
+ }
+ 
+ 
+@@ -176,31 +174,11 @@ bdwrite(struct buf* bp)
+ 	working with the file cache (i.e. when writing to a regular file). The driver
+ 	only uses bawrite if it detects low system resources.
+ */
+-void
++int
+ bawrite(struct buf* bp)
+ {
+-	_bwrite(bp);
+-
+-	if (bp->b_vreg != NULL) {
+-		if (bp->b_vreg->v_resizing == false)
+-			file_cache_sync(bp->b_vreg->v_cache);
+-	} else {
+-		struct mount* bsdVolume = bp->b_vp->v_rdev->si_mountpt;
+-		struct msdosfsmount* fatVolume = (struct msdosfsmount*)bsdVolume->mnt_data;
+-		void* blockCache = bsdVolume->mnt_cache;
+-		off_t cachedBlock = BLOCK_TO_SECTOR(fatVolume, bp->b_blkno);
+-
+-		if (bp->b_owned == false) {
+-			block_cache_sync_etc(blockCache, cachedBlock, 1);
+-		} else {
+-			block_cache_sync_etc(blockCache, cachedBlock,
+-				howmany(bp->b_bufsize, fatVolume->pm_BytesPerSec));
+-		}
+-	}
+-
+-	put_buf(bp);
+-
+-	return;
++	// The Haiku implementation flushes now, just as bwrite does.
++	return bwrite(bp);
+ }
+ 
+ 
+@@ -342,10 +320,11 @@ getblkx(struct vnode* vp, daddr_t blkno, daddr_t dblkno, int size, int slpflag,
+ 
+ 	if (foundExisting == false) {
+ 		newBuf = malloc(sizeof(struct buf), 0, 0);
++		if (newBuf == NULL)
++			return ENOMEM;
+ 		newBuf->b_data = NULL;
+ 		newBuf->b_bufsize = 0;
+-		for (i = 0; i < 128; ++i)
+-			newBuf->b_bcpointers[i] = NULL;
++		newBuf->b_bcpointers = NULL;
+ 	}
+ 
+ 	// set up / reset the buf
+@@ -424,6 +403,12 @@ getblkx(struct vnode* vp, daddr_t blkno, daddr_t dblkno, int size, int slpflag,
+ 			return B_TO_POSIX_ERROR(status);
+ 		}
+ 
++		newBuf->b_bcpointers = calloc(cBlockCount, sizeof(void*));
++		if (newBuf->b_bcpointers == NULL) {
++			put_buf(newBuf);
++			return ENOMEM;
++		}
++
+ #ifdef _KERNEL_MODE
+ 		// for high block counts, try to get all blocks in one disk read
+ 		if (cBlockCount > 4) {
+@@ -439,6 +424,8 @@ getblkx(struct vnode* vp, daddr_t blkno, daddr_t dblkno, int size, int slpflag,
+ 				newBuf->b_bcpointers[i] = block_cache_get_writable(blockCache, cachedBlock + i,
+ 					-1);
+ 			if (newBuf->b_bcpointers[i] == NULL) {
++				while (i > 0)
++					block_cache_put(blockCache, cachedBlock + --i);
+ 				put_buf(newBuf);
+ 				return EIO;
+ 			}
+@@ -566,6 +553,9 @@ put_buf(struct buf* buf)
+ 	struct vnode* deviceNode = buf->b_vp;
+ 	struct msdosfsmount* fatVolume = (struct msdosfsmount*)deviceNode->v_rdev->si_mountpt->mnt_data;
+ 
++	free(buf->b_bcpointers, 0);
++	buf->b_bcpointers = NULL;
++
+ 	rw_lock_write_lock(&deviceNode->v_bufobj.bo_lock.haikuRW);
+ 	if (buf->b_owned != 0) {
+ 		if ((u_long)buf->b_bufsize == fatVolume->pm_bpcluster
+diff --git a/src/add-ons/kernel/file_systems/fat/bsd/kern/vfs_subr.c b/src/add-ons/kernel/file_systems/fat/bsd/kern/vfs_subr.c
+index 0d5458e48659594848f43ad7c74a52fd0f75834c..fbc84e8676f42671174292d412e1873d4a79e2ca 100644
+--- a/src/add-ons/kernel/file_systems/fat/bsd/kern/vfs_subr.c
++++ b/src/add-ons/kernel/file_systems/fat/bsd/kern/vfs_subr.c
+@@ -109,6 +109,7 @@ getnewvnode(const char* tag, struct mount* mp, struct vop_vector* vops, struct v
+ 	newBsdNode->v_vflag = 0;
+ 	newBsdNode->v_vnlock = &newBsdNode->v_lock;
+ 	rw_lock_init(&newBsdNode->v_vnlock->haikuRW, "fat vnode");
++	mutex_init(&newBsdNode->v_size_lock, "fat size");
+ 	newBsdNode->v_bufobj.bo_flag = 0;
+ 	newBsdNode->v_parent = 0;
+ 	newBsdNode->v_mime = NULL;
+diff --git a/src/add-ons/kernel/file_systems/fat/bsd/sys/buf.h b/src/add-ons/kernel/file_systems/fat/bsd/sys/buf.h
+index 37d00655239c48aefdcbbbc7a25ef34e5367f092..577a26d92cd0e42586de51e4ba2cbdda8655da78 100644
+--- a/src/add-ons/kernel/file_systems/fat/bsd/sys/buf.h
++++ b/src/add-ons/kernel/file_systems/fat/bsd/sys/buf.h
+@@ -85,9 +85,9 @@ struct buf {
+ 		// false if b_data is a pointer to a block cache block
+ 	struct vnode* b_vreg;
+ 		// the node that was passed to bread, if it was of type VREG; otherwise, NULL
+-	void* b_bcpointers[128];
++	void** b_bcpointers;
+ 		// If b_data is assembled from multiple block cache blocks, this holds pointers to
+-		// each source block. The FAT specification allows up to 128 sectors per cluster.
++		// each source block until it is written or released. Otherwise it is NULL.
+ 	SLIST_ENTRY(buf) link;
+ 		// for the list members of struct bufobj
+ };
+@@ -118,8 +118,8 @@ struct vn_clusterw {
+ int bwrite(struct buf* bp);
+ int buf_dirty_count_severe(void);
+ int bread(struct vnode* vp, daddr_t blkno, int size, struct ucred* cred, struct buf** bpp);
+-void bdwrite(struct buf* bp);
+-void bawrite(struct buf* bp);
++int bdwrite(struct buf* bp);
++int bawrite(struct buf* bp);
+ void brelse(struct buf* bp);
+ struct buf* getblk(struct vnode* vp, daddr_t blkno, int size, int slpflag, int slptimeo, int flags);
+ 
+diff --git a/src/add-ons/kernel/file_systems/fat/bsd/sys/vnode.h b/src/add-ons/kernel/file_systems/fat/bsd/sys/vnode.h
+index a8f1342d968d1e34506424cff8acab58112a0b4a..ab2f29d26289d3c4b87e6b7f9f6ce68165f0ff1f 100644
+--- a/src/add-ons/kernel/file_systems/fat/bsd/sys/vnode.h
++++ b/src/add-ons/kernel/file_systems/fat/bsd/sys/vnode.h
+@@ -111,6 +111,7 @@ struct vnode {
+ 	const char* v_mime; /* v mime type for VREG nodes, otherwise NULL */
+ 	void* v_cache; /* v file cache for VREG nodes, otherwise NULL */
+ 	void* v_file_map; /* v file map for VREG nodes, otherwise NULL */
++	mutex v_size_lock; /* serialize logical size changes across cache callbacks */
+ 	bool v_resizing; /* v disable IO (see comment in dosfs_wstat) */
+ 	bool v_sync; /* v use synchronous IO */
+ };
+@@ -249,10 +250,13 @@ vput(struct vnode* vp)
+ 	// The driver might call vput to balance a getnewvnode() call. The getnewvnode stand-in
+ 	// written for the Haiku port, which leaves the node in VSTATE_UNINITIALIZED, doesn't get a
+ 	// ref to the node though.
+-	if (vp->v_state != VSTATE_UNINITIALIZED)
+-		put_vnode(vp->v_mount->mnt_fsvolume, VTODE(vp)->de_inode);
++	fs_volume* volume = vp->v_mount->mnt_fsvolume;
++	ino_t id = VTODE(vp)->de_inode;
++	bool referenced = vp->v_state != VSTATE_UNINITIALIZED;
+ 
+ 	rw_lock_write_unlock(&vp->v_vnlock->haikuRW);
++	if (referenced)
++		put_vnode(volume, id);
+ }
+ 
+ 
+diff --git a/src/add-ons/kernel/file_systems/fat/dosfs.h b/src/add-ons/kernel/file_systems/fat/dosfs.h
+index 81c04d6a72854298936c6a46fd3c19779124cee6..3a2e45a4c8e92fb1a2ea0b06306ef0a978004ba2 100644
+--- a/src/add-ons/kernel/file_systems/fat/dosfs.h
++++ b/src/add-ons/kernel/file_systems/fat/dosfs.h
+@@ -40,6 +40,8 @@
+ 	(((cluster) >= 2) && ((uint32)(cluster) <= fatVolume->pm_maxcluster))
+ #define IS_DATA_CLUSTER(cluster) vIS_DATA_CLUSTER(fatVolume, cluster)
+ 
++#define FAT_MAX_TABLES 8
++
+ #define MOUNTED_READ_ONLY(fatVolume) \
+ 	((fatVolume->pm_flags & MSDOSFSMNT_RONLY) != 0 \
+ 		|| (fatVolume->pm_mountp->mnt_flag & MNT_RDONLY) != 0)
+diff --git a/src/add-ons/kernel/file_systems/fat/kernel_interface.cpp b/src/add-ons/kernel/file_systems/fat/kernel_interface.cpp
+index 6e68a8a7b7a7459118983563cc54d91e8075d637..e1ed95631d92ea34b49ed46e50e4c2114094840f 100644
+--- a/src/add-ons/kernel/file_systems/fat/kernel_interface.cpp
++++ b/src/add-ons/kernel/file_systems/fat/kernel_interface.cpp
+@@ -702,6 +702,36 @@ dosfs_read_vnode(fs_volume* volume, ino_t id, fs_vnode* vnode, int* _type, uint3
+ }
+ 
+ 
++static status_t
++initialize_file_cache(vnode* node)
++{
++	denode* entry = reinterpret_cast<denode*>(node->v_data);
++	dev_t volume = node->v_mount->mnt_fsvolume->id;
++	node->v_file_map = file_map_create(volume, entry->de_inode, entry->de_FileSize);
++	if (node->v_file_map == NULL)
++		return B_NO_MEMORY;
++	node->v_cache = file_cache_create(volume, entry->de_inode, entry->de_FileSize);
++	if (node->v_cache == NULL) {
++		file_map_delete(node->v_file_map);
++		node->v_file_map = NULL;
++		return B_NO_MEMORY;
++	}
++	return B_OK;
++}
++
++
++static void
++discard_private_node(vnode* node)
++{
++	file_cache_delete(node->v_cache);
++	file_map_delete(node->v_file_map);
++	mutex_destroy(&node->v_size_lock);
++	rw_lock_destroy(&node->v_vnlock->haikuRW);
++	free(node->v_data);
++	free(node);
++}
++
++
+ /*! Can be used internally by the FS to generate a private node.
+ 
+  */
+@@ -722,7 +752,7 @@ _dosfs_read_vnode(mount* bsdVolume, const ino_t id, vnode** newNode, bool create
+ 	}
+ 
+ 	denode* fatNode;
+-	status = B_FROM_POSIX_ERROR(deget(fatVolume, dirClust, dirOffset, LK_EXCLUSIVE, &fatNode));
++	status = B_FROM_POSIX_ERROR(deget_new(fatVolume, dirClust, dirOffset, id, &fatNode));
+ 	if (status != B_OK)
+ 		return status;
+ 
+@@ -731,13 +761,6 @@ _dosfs_read_vnode(mount* bsdVolume, const ino_t id, vnode** newNode, bool create
+ 		status = set_mime_type(bsdNode, false);
+ 		if (status != B_OK)
+ 			REPORT_ERROR(status);
+-
+-		if (createFileCache) {
+-			bsdNode->v_cache
+-				= file_cache_create(fatVolume->pm_dev->si_id, fatNode->de_inode, fatNode->de_FileSize);
+-			bsdNode->v_file_map
+-				= file_map_create(fatVolume->pm_dev->si_id, fatNode->de_inode, fatNode->de_FileSize);
+-		}
+ 	}
+ 
+ 	// identify the parent directory
+@@ -745,7 +768,12 @@ _dosfs_read_vnode(mount* bsdVolume, const ino_t id, vnode** newNode, bool create
+ 		bsdNode->v_parent = id;
+ 	} else if (bsdNode->v_type == VREG) {
+ 		bsdNode->v_parent = fatVolume->pm_bpcluster * dirClust;
+-		assign_inode(bsdVolume, &bsdNode->v_parent);
++		status = assign_inode(bsdVolume, &bsdNode->v_parent);
++		if (status != B_OK) {
++			rw_lock_write_unlock(&bsdNode->v_vnlock->haikuRW);
++			discard_private_node(bsdNode);
++			return status;
++		}
+ 	}
+ 	// For a directory other than the root directory, there is no easy way to
+ 	// ID the parent. That Will be done in later (in dosfs_walk / dosfs_mkdir).
+@@ -753,9 +781,14 @@ _dosfs_read_vnode(mount* bsdVolume, const ino_t id, vnode** newNode, bool create
+ 	bsdNode->v_state = VSTATE_CONSTRUCTED;
+ 
+ 	status = vcache_set_constructed(bsdVolume, fatNode->de_inode);
++	if (status == B_OK && createFileCache && bsdNode->v_type == VREG) {
++		status = initialize_file_cache(bsdNode);
++		if (status != B_OK)
++			vcache_set_constructed(bsdVolume, fatNode->de_inode, false);
++	}
+ 	if (status != B_OK) {
+-		free(fatNode);
+-		free(bsdNode);
++		rw_lock_write_unlock(&bsdNode->v_vnlock->haikuRW);
++		discard_private_node(bsdNode);
+ 		return status;
+ 	}
+ 
+@@ -798,7 +831,7 @@ dosfs_walk(fs_volume* volume, fs_vnode* dir, const char* name, ino_t* _id)
+ 		// we don't add a 'missing' entry to the entry cache because it would persist after a file
+ 		// with this name is created, if the created entry is not in the same case as the entry
+ 		// cache entry
+-		RETURN_ERROR(B_ENTRY_NOT_FOUND);
++		RETURN_ERROR(status);
+ 	}
+ 	// msdosfs_lookup_ino will return 0 for cluster number if looking up .. in a directory
+ 	// whose parent is the root directory, even on FAT32 volumes (which reflects the
+@@ -841,25 +874,28 @@ dosfs_release_vnode(fs_volume* volume, fs_vnode* vnode, bool reenter)
+ 			// needed only in this block
+ 
+ 		status = B_FROM_POSIX_ERROR(deupdat(fatNode, 0));
+-		if (status != B_OK)
+-			RETURN_ERROR(status);
+-
+-		if ((bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0)
+-			_dosfs_fsync(bsdNode);
++		if (status == B_OK && (bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0)
++			status = _dosfs_fsync(bsdNode);
+ 	}
+ 
++	// The VFS releases its vnode even when put_vnode returns an error.
++	// Retire our private resources and registration on every path.
++	status_t releaseStatus;
+ 	if (bsdNode->v_type == VREG) {
+-		status = file_cache_sync(bsdNode->v_cache);
++		releaseStatus = file_cache_sync(bsdNode->v_cache);
+ 		file_cache_delete(bsdNode->v_cache);
+ 		file_map_delete(bsdNode->v_file_map);
+ 	} else {
+-		status = discard_clusters(bsdNode, 0);
++		releaseStatus = discard_clusters(bsdNode, 0);
+ 	}
++	if (status == B_OK)
++		status = releaseStatus;
+ 
+ 	vcache_set_constructed(bsdVolume, fatNode->de_inode, false);
+ 
+ 	free(fatNode);
+ 
++	mutex_destroy(&bsdNode->v_size_lock);
+ 	rw_lock_destroy(&bsdNode->v_vnlock->haikuRW);
+ 
+ 	free(bsdNode);
+@@ -916,6 +952,7 @@ dosfs_remove_vnode(fs_volume* volume, fs_vnode* vnode, bool reenter)
+ 	free(fatNode);
+ 
+ 	locker.Detach();
++	mutex_destroy(&bsdNode->v_size_lock);
+ 	rw_lock_destroy(&bsdNode->v_vnlock->haikuRW);
+ 
+ 	free(bsdNode);
+@@ -1799,6 +1836,9 @@ dosfs_wstat(fs_volume* volume, fs_vnode* vnode, const struct stat* stat, uint32
+ 
+ 	FUNCTION_START("inode %" B_PRIu64 ", @ %p\n", fatNode->de_inode, bsdNode);
+ 
++	MutexLocker sizeLocker;
++	if ((statMask & B_STAT_SIZE) != 0)
++		sizeLocker.SetTo(bsdNode->v_size_lock, false);
+ 	WriteLocker locker(bsdNode->v_vnlock->haikuRW);
+ 
+ 	bool hasWriteAccess = _dosfs_access(bsdVolume, bsdNode, W_OK) == B_OK;
+@@ -1835,7 +1875,7 @@ dosfs_wstat(fs_volume* volume, fs_vnode* vnode, const struct stat* stat, uint32
+ 
+ 		bool shrinking = previousSize > stat->st_size;
+ 
+-		// If growing the file, detrunc will call deextend, which tries to zero out the new
++		// If growing the file, deextend tries to zero out the new
+ 		// clusters. We use the v_resizing flag to disable writes during detrunc to prevent that,
+ 		// because using file_cache_write while the node is locked can cause a deadlock.
+ 		// The new clusters will be cleared after return from detrunc instead.
+@@ -1845,7 +1885,10 @@ dosfs_wstat(fs_volume* volume, fs_vnode* vnode, const struct stat* stat, uint32
+ 		// of the last cluster.
+ 		bsdNode->v_resizing = true;
+ 		rw_lock_write_lock(&fatVolume->pm_fatlock.haikuRW);
+-		status = B_FROM_POSIX_ERROR(detrunc(fatNode, stat->st_size, 0, NOCRED));
++		if (stat->st_size > previousSize)
++			status = B_FROM_POSIX_ERROR(deextend(fatNode, stat->st_size, NOCRED, true));
++		else
++			status = B_FROM_POSIX_ERROR(detrunc(fatNode, stat->st_size, 0, NOCRED));
+ 		rw_lock_write_unlock(&fatVolume->pm_fatlock.haikuRW);
+ 		bsdNode->v_resizing = false;
+ 		if (status != B_OK)
+@@ -1856,7 +1899,9 @@ dosfs_wstat(fs_volume* volume, fs_vnode* vnode, const struct stat* stat, uint32
+ 
+ 		locker.Unlock();
+ 			// avoid deadlock with dosfs_io
+-		file_cache_set_size(bsdNode->v_cache, fatNode->de_FileSize);
++		status = file_cache_set_size(bsdNode->v_cache, fatNode->de_FileSize);
++		if (status != B_OK)
++			RETURN_ERROR(status);
+ 		if (shrinking == false && (statMask & B_STAT_SIZE_INSECURE) == 0) {
+ 			status = fill_gap_with_zeros(bsdNode, previousSize, fatNode->de_FileSize);
+ 			if (status != B_OK)
+@@ -1864,8 +1909,11 @@ dosfs_wstat(fs_volume* volume, fs_vnode* vnode, const struct stat* stat, uint32
+ 		}
+ 		locker.Lock();
+ 
+-		if ((bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0)
+-			_dosfs_fsync(bsdNode);
++		if ((bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0) {
++			status = _dosfs_fsync(bsdNode);
++			if (status != B_OK)
++				RETURN_ERROR(status);
++		}
+ 
+ 		fatNode->de_Attributes |= ATTR_ARCHIVE;
+ 		fatNode->de_flag |= DE_MODIFIED;
+@@ -2002,8 +2050,11 @@ dosfs_create(fs_volume* volume, fs_vnode* dir, const char* name, int openMode, i
+ 		status = assign_inode_and_get(bsdVolume, cluster, offset, &existingBsdNode);
+ 		if (status != B_OK)
+ 			RETURN_ERROR(status);
+-		WriteLocker existingLocker(existingBsdNode->v_vnlock->haikuRW);
+ 		NodePutter existingPutter(existingBsdNode);
++		MutexLocker sizeLocker;
++		if ((openMode & O_TRUNC) != 0)
++			sizeLocker.SetTo(existingBsdNode->v_size_lock, false);
++		WriteLocker existingLocker(existingBsdNode->v_vnlock->haikuRW);
+ 		denode* existingFatNode = reinterpret_cast<denode*>(existingBsdNode->v_data);
+ 
+ 		if ((openMode & O_EXCL) != 0)
+@@ -2022,16 +2073,18 @@ dosfs_create(fs_volume* volume, fs_vnode* dir, const char* name, int openMode, i
+ 
+ 			existingLocker.Unlock();
+ 				// avoid deadlock that can happen when reducing cache size
+-			file_cache_set_size(existingBsdNode->v_cache, 0);
+-
+-			if ((bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0)
+-				_dosfs_fsync(existingBsdNode);
++			status = file_cache_set_size(existingBsdNode->v_cache, 0);
++			if (status == B_OK && (bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0)
++				status = _dosfs_fsync(existingBsdNode);
++			if (status != B_OK)
++				RETURN_ERROR(status);
+ 		} else {
+ 			status = _dosfs_access(bsdVolume, existingBsdNode, open_mode_to_access(openMode));
+ 			if (status != B_OK)
+ 				RETURN_ERROR(status);
+ 		}
+ 
++		existingPutter.SetTo(NULL); // transfer the acquired reference to the returned FD
+ 		*_newVnodeID = existingFatNode->de_inode;
+ 
+ 		cookie->fMode = openMode;
+@@ -2120,22 +2173,32 @@ dosfs_create(fs_volume* volume, fs_vnode* dir, const char* name, int openMode, i
+ 	cookie->fMtimeAtOpen = fatNode->de_MTime;
+ 	cookie->fMdateAtOpen = fatNode->de_MDate;
+ 	cookie->fLastNotification = 0;
+-	*_cookie = cookie;
+-
+-	status = publish_vnode(volume, inode, bsdNode, &gFATVnodeOps, nodeType, 0);
+-
+-	// This is usually done in _dosfs_read_vnode. However, the node wasn't published yet,
+-	// so it would not have worked there.
+-	bsdNode->v_cache
+-		= file_cache_create(fatVolume->pm_dev->si_id, fatNode->de_inode, fatNode->de_FileSize);
+-	bsdNode->v_file_map
+-		= file_map_create(fatVolume->pm_dev->si_id, fatNode->de_inode, fatNode->de_FileSize);
++	// Cache APIs look up an existing VFS vnode. Reserve it privately first;
++	// no other caller should see the node before both resources exist.
++	status = new_vnode(volume, inode, bsdNode, &gFATVnodeOps);
++	if (status == B_OK) {
++		status = initialize_file_cache(bsdNode);
++		if (status == B_OK)
++			status = publish_vnode(volume, inode, bsdNode, &gFATVnodeOps, nodeType, 0);
++		else
++			remove_vnode(volume, inode); // unpublished: no FS removal hook is called
++	}
++	if (status != B_OK) {
++		vcache_set_constructed(bsdVolume, inode, false);
++		discard_private_node(bsdNode);
++		RETURN_ERROR(status);
++	}
+ 
+ 	ASSERT(static_cast<ino_t>(fatNode->de_inode) == inode);
+-	*_newVnodeID = fatNode->de_inode;
+-
+-	if ((bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0)
+-		_dosfs_fsync(bsdNode);
++	if ((bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0) {
++		status = _dosfs_fsync(bsdNode);
++		if (status != B_OK) {
++			put_vnode(volume, inode);
++			RETURN_ERROR(status);
++		}
++	}
++	*_newVnodeID = inode;
++	*_cookie = cookie;
+ 
+ 	entry_cache_add(volume->id, fatDir->de_inode, name, fatNode->de_inode);
+ 	notify_entry_created(volume->id, fatDir->de_inode, name, fatNode->de_inode);
+@@ -2166,6 +2229,9 @@ dosfs_open(fs_volume* volume, fs_vnode* vnode, int openMode, void** _cookie)
+ 		return B_BAD_VALUE;
+ 	}
+ 
++	MutexLocker sizeLocker;
++	if ((openMode & O_TRUNC) != 0)
++		sizeLocker.SetTo(bsdNode->v_size_lock, false);
+ 	ReadLocker readLocker;
+ 	WriteLocker writeLocker;
+ 	if ((openMode & O_TRUNC) != 0)
+@@ -2325,6 +2391,8 @@ dosfs_write(fs_volume* volume, fs_vnode* vnode, void* cookie, off_t pos, const v
+ 	struct vnode* bsdNode = reinterpret_cast<struct vnode*>(vnode->private_node);
+ 	denode* fatNode = reinterpret_cast<denode*>(bsdNode->v_data);
+ 
++	size_t requested = *length;
++	*length = 0;
+ 	if (pos < 0)
+ 		return B_BAD_VALUE;
+ 
+@@ -2333,10 +2401,11 @@ dosfs_write(fs_volume* volume, fs_vnode* vnode, void* cookie, off_t pos, const v
+ 	if ((fatCookie->fMode & O_RWMASK) == O_RDONLY)
+ 		RETURN_ERROR(B_NOT_ALLOWED);
+ 
++	MutexLocker sizeLocker(bsdNode->v_size_lock);
+ 	WriteLocker locker(bsdNode->v_vnlock->haikuRW);
+ 
+ 	FUNCTION_START("%" B_PRIuSIZE " bytes at %" B_PRIdOFF " from buffer at %p (vnode id %" B_PRIu64
+-		")\n", *length, pos, buffer, fatNode->de_inode);
++		")\n", requested, pos, buffer, fatNode->de_inode);
+ 
+ 	size_t origSize = fatNode->de_FileSize;
+ 
+@@ -2351,22 +2420,24 @@ dosfs_write(fs_volume* volume, fs_vnode* vnode, void* cookie, off_t pos, const v
+ 			RETURN_ERROR(B_BAD_VALUE);
+ 	}
+ 
++	if (requested == 0)
++		return B_OK;
++
+ 	// if they've exceeded their filesize limit, tell them about it
+ 	if (pos >= MSDOSFS_FILESIZE_MAX)
+ 		RETURN_ERROR(B_FILE_TOO_LARGE);
+ 
+-	if ((pos + *length) >= MSDOSFS_FILESIZE_MAX)
+-		*length = static_cast<size_t>(MSDOSFS_FILESIZE_MAX - pos);
++	requested = min_c(requested, static_cast<size_t>(MSDOSFS_FILESIZE_MAX - pos));
+ 
+ 	// if we write beyond the end of the file, extend it
+ 	status_t status = B_OK;
+-	if (pos + (*length) > fatNode->de_FileSize) {
++	if (pos + requested > fatNode->de_FileSize) {
+ 		PRINT("dosfs_write:  extending %" B_PRIu64 " to %" B_PRIdOFF " > file size %lu\n",
+-			fatNode->de_inode, pos + *length, fatNode->de_FileSize);
++			fatNode->de_inode, pos + requested, fatNode->de_FileSize);
+ 
+ 		bsdNode->v_resizing = true;
+ 		rw_lock_write_lock(&fatVolume->pm_fatlock.haikuRW);
+-		status = B_FROM_POSIX_ERROR(deextend(fatNode, static_cast<size_t>(pos) + *length, NOCRED));
++		status = B_FROM_POSIX_ERROR(deextend(fatNode, static_cast<size_t>(pos) + requested, NOCRED, false));
+ 		rw_lock_write_unlock(&fatVolume->pm_fatlock.haikuRW);
+ 		bsdNode->v_resizing = false;
+ 		// if there is not enough free space to extend as requested, we return here
+@@ -2375,50 +2446,50 @@ dosfs_write(fs_volume* volume, fs_vnode* vnode, void* cookie, off_t pos, const v
+ 
+ 		PRINT("setting file size to %lu (%lu clusters)\n", fatNode->de_FileSize,
+ 			de_clcount(fatVolume, fatNode->de_FileSize));
+-		ASSERT(fatNode->de_FileSize == static_cast<unsigned long>(pos) + *length);
++		ASSERT(fatNode->de_FileSize == static_cast<unsigned long>(pos) + requested);
+ 	}
+ 
+ 	locker.Unlock();
+ 	status = file_cache_set_size(bsdNode->v_cache, fatNode->de_FileSize);
++	if (status == B_OK && static_cast<u_long>(pos) > origSize)
++		status = fill_gap_with_zeros(bsdNode, origSize, pos);
+ 	if (status == B_OK) {
+-		status = file_cache_write(bsdNode->v_cache, fatCookie, pos, buffer, length);
++		size_t written = requested;
++		status = file_cache_write(bsdNode->v_cache, fatCookie, pos, buffer, &written);
++		if (status == B_OK) {
++			if (written == 0)
++				status = B_IO_ERROR;
++			*length = written;
++		}
++	}
++	if (status == B_OK && (bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0) {
++		status = _dosfs_fsync(bsdNode);
+ 		if (status != B_OK) {
+-			REPORT_ERROR(status);
+-			status = B_OK;
++			*length = 0; // write accepted, durability not confirmed
++			RETURN_ERROR(status);
+ 		}
+-		if (*length == 0)
+-			status = B_IO_ERROR;
+ 	}
+ 	if (status != B_OK) {
+-		// complete write failure
+-		if (origSize < fatNode->de_FileSize) {
+-			// return file to its previous size
+-			int truncFlag = ((bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0) ? IO_SYNC : 0;
++		// No other writer or resizer can own this extension. Restore the old
++		// logical boundary if possible; writes inside the old range may remain.
++		if (fatNode->de_FileSize > origSize) {
+ 			locker.Lock();
++			bsdNode->v_resizing = true;
+ 			rw_lock_write_lock(&fatVolume->pm_fatlock.haikuRW);
+-			status_t undoStatus = B_FROM_POSIX_ERROR(detrunc(fatNode, origSize, truncFlag, NOCRED));
+-			if (undoStatus != 0)
+-				REPORT_ERROR(undoStatus);
++			status_t undo = B_FROM_POSIX_ERROR(detrunc(fatNode, origSize,
++				(bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0 ? IO_SYNC : 0, NOCRED));
+ 			rw_lock_write_unlock(&fatVolume->pm_fatlock.haikuRW);
++			bsdNode->v_resizing = false;
+ 			locker.Unlock();
+-			file_cache_set_size(bsdNode->v_cache, origSize);
++			if (undo == B_OK)
++				undo = file_cache_set_size(bsdNode->v_cache, origSize);
++			if (undo != B_OK)
++				REPORT_ERROR(undo);
+ 		}
++		*length = 0;
+ 		RETURN_ERROR(status);
+ 	}
+ 
+-	// do the zeroing that is disabled in deextend
+-	if (static_cast<u_long>(pos) > origSize) {
+-		status = fill_gap_with_zeros(bsdNode, origSize, pos);
+-		if (status != B_OK)
+-			REPORT_ERROR(status);
+-	}
+-
+-	if ((bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0) {
+-		status = _dosfs_fsync(bsdNode);
+-		if (status != B_OK)
+-			REPORT_ERROR(status);
+-	}
+-
+ 	if (fatNode->de_FileSize > 0 && fatNode->de_FileSize > fatCookie->fLastSize
+ 		&& system_time() > fatCookie->fLastNotification + INODE_NOTIFICATION_INTERVAL) {
+ 		notify_stat_changed(volume->id, bsdNode->v_parent, fatNode->de_inode,
+@@ -2573,27 +2644,29 @@ dosfs_mkdir(fs_volume* volume, fs_vnode* parent, const char* name, int perms)
+ 	}
+ 
+ 	// set up the actual node
++	// createde has already linked this cluster. Do not free it on a later
++	// vnode or sync error: the on-disk directory still owns it.
+ 	ino_t inode = DETOI(fatVolume, newCluster, 0);
+-	assign_inode(bsdVolume, &inode);
++	status = assign_inode(bsdVolume, &inode);
++	if (status != B_OK)
++		RETURN_ERROR(status);
+ 	vnode* bsdNode;
+ 	status = _dosfs_read_vnode(bsdVolume, inode, &bsdNode);
+-	if (status != B_OK) {
+-		clusterfree(fatVolume, newCluster);
++	if (status != B_OK)
+ 		RETURN_ERROR(status);
+-	}
+-	// parent is not accessible in _dosfs_read_vnode when the node is a directory.
+ 	bsdNode->v_parent = fatParent->de_inode;
+ 
+ 	status = publish_vnode(volume, inode, bsdNode, &gFATVnodeOps, S_IFDIR, 0);
+ 	if (status != B_OK) {
+-		clusterfree(fatVolume, newCluster);
++		vcache_set_constructed(bsdVolume, inode, false);
++		discard_private_node(bsdNode);
+ 		RETURN_ERROR(status);
+ 	}
+-
+-	put_vnode(volume, inode);
+-
+ 	if ((bsdVolume->mnt_flag & MNT_SYNCHRONOUS) != 0)
+-		_dosfs_fsync(bsdNode);
++		status = _dosfs_fsync(bsdNode);
++	put_vnode(volume, inode);
++	if (status != B_OK)
++		RETURN_ERROR(status);
+ 
+ 	entry_cache_add(volume->id, fatParent->de_inode, name, inode);
+ 
+@@ -2806,7 +2879,7 @@ dosfs_readdir(fs_volume* volume, fs_vnode* vnode, void* cookie, struct dirent* b
+ 		// direntry
+ 	bool done = false;
+ 	status_t status = B_OK;
+-	while (bufferSize > 0 && *_num < entriesRequested && done == false) {
++	while (bufferSize > 0 && *_num < entriesRequested && !done && status == B_OK) {
+ 		int32 logicalCluster = de_cluster(fatVolume, (*entryIndex * sizeof(direntry)) - bias);
+ 			// file-relative cluster number containing the next entry to read
+ 		int32 clusterOffset = ((*entryIndex * sizeof(direntry)) - bias) & fatVolume->pm_crbomask;
+@@ -2836,8 +2909,10 @@ dosfs_readdir(fs_volume* volume, fs_vnode* vnode, void* cookie, struct dirent* b
+ 		if (status != B_OK)
+ 			break;
+ 
+-		bytesLeft = min_c(bytesLeft, readSize - entriesBuf->b_resid);
+-		if (bytesLeft == 0) {
++		bytesLeft = min_c(bytesLeft, readSize - clusterOffset);
++		if (entriesBuf->b_data == NULL || entriesBuf->b_resid != 0
++			|| entriesBuf->b_bufsize < readSize || bytesLeft <= 0
++			|| bytesLeft % sizeof(direntry) != 0) {
+ 			brelse(entriesBuf);
+ 			status = B_IO_ERROR;
+ 			break;
+@@ -2860,6 +2935,7 @@ dosfs_readdir(fs_volume* volume, fs_vnode* vnode, void* cookie, struct dirent* b
+ 			// skip deleted entries
+ 			if (fatEntry->deName[0] == SLOT_DELETED) {
+ 				chkSum = -1;
++				winChain = 0;
+ 				mbnambuf_init(&longName);
+ 				continue;
+ 			}
+@@ -2878,6 +2954,7 @@ dosfs_readdir(fs_volume* volume, fs_vnode* vnode, void* cookie, struct dirent* b
+ 			// skip volume labels
+ 			if (fatEntry->deAttributes & ATTR_VOLUME) {
+ 				chkSum = -1;
++				winChain = 0;
+ 				mbnambuf_init(&longName);
+ 				continue;
+ 			}
+@@ -2901,8 +2978,10 @@ dosfs_readdir(fs_volume* volume, fs_vnode* vnode, void* cookie, struct dirent* b
+ 				ino = DETOI(fatVolume, volumeCluster, dirOffset);
+ 			}
+ 			status = assign_inode(bsdVolume, &ino);
+-			if (status != B_OK)
++			if (status != B_OK) {
++				*entryIndex -= winChain;
+ 				break;
++			}
+ 			dirBuf->d_ino = ino;
+ 
+ 
+@@ -2922,14 +3001,11 @@ dosfs_readdir(fs_volume* volume, fs_vnode* vnode, void* cookie, struct dirent* b
+ 			chkSum = -1;
+ 
+ 			if (bufferSize < dirBuf->d_reclen) {
+-				if (*_num == 0) {
+-					RETURN_ERROR(B_BUFFER_OVERFLOW);
+-				} else {
+-					done = true;
+-					// rewind to the start of the chain of winentries that precedes this direntry
+-					*entryIndex -= winChain;
+-					break;
+-				}
++				*entryIndex -= winChain;
++				if (*_num == 0)
++					status = B_BUFFER_OVERFLOW;
++				done = true;
++				break;
+ 			}
+ 			winChain = 0;
+ 
+@@ -3428,7 +3504,10 @@ dev_bsd_node_uninit(vnode* devNode)
+ 		free(listEntry);
+ 	}
+ 
++	rw_lock_write_unlock(&devNode->v_bufobj.bo_lock.haikuRW);
+ 	rw_lock_destroy(&devNode->v_bufobj.bo_lock.haikuRW);
++	rw_lock_destroy(&devNode->v_vnlock->haikuRW);
++	mutex_destroy(&devNode->v_size_lock);
+ 
+ 	free(devNode);
+ 
+@@ -3809,7 +3888,7 @@ fat_volume_uninit(msdosfsmount* volume)
+ 		return B_OK;
+ 
+ 	status_t status = B_OK;
+-	if (((volume)->pm_flags & MSDOSFSMNT_RONLY) == 0) {
++	if ((volume->pm_flags & (MSDOSFSMNT_RONLY | MSDOSFS_ALLOC_UNCERTAIN)) == 0) {
+ 		rw_lock_write_lock(&volume->pm_fatlock.haikuRW);
+ 		status = B_FROM_POSIX_ERROR(markvoldirty((volume), 0));
+ 		rw_lock_write_unlock(&volume->pm_fatlock.haikuRW);
+diff --git a/src/add-ons/kernel/file_systems/fat/support.cpp b/src/add-ons/kernel/file_systems/fat/support.cpp
+index 07bd46afcfb00b38a39a7cee03786addfd293300..222ba9c10a4eba4eda8264d0e982239adf115017 100644
+--- a/src/add-ons/kernel/file_systems/fat/support.cpp
++++ b/src/add-ons/kernel/file_systems/fat/support.cpp
+@@ -435,7 +435,7 @@ parse_bpb(msdosfsmount* volume, const bootsector* bootsector, bool dos33)
+ 		INFORM("invalid bytes per cluster (%" B_PRIu16 ")\n",
+ 			volume->pm_BytesPerSec * volume->pm_bpb.bpbSecPerClust);
+ 		status = B_BAD_VALUE;
+-	} else if (volume->pm_FATs == 0 || volume->pm_FATs > 8) {
++	} else if (volume->pm_FATs == 0 || volume->pm_FATs > FAT_MAX_TABLES) {
+ 		INFORM("unreasonable fat count (%" B_PRIu8 ")\n", volume->pm_FATs);
+ 		status = B_BAD_VALUE;
+ 	} else if (volume->pm_Media != 0xf0 && volume->pm_Media < 0xf8) {
+@@ -869,40 +869,9 @@ NodePutter::Put()
+ status_t
+ assign_inode(mount* volume, ino_t* inode)
+ {
+-	ino_t location = *inode;
+-	status_t result = B_OK;
+-
+ 	if (*inode == root_inode(reinterpret_cast<msdosfsmount*>(volume->mnt_data)))
+ 		return B_OK;
+-
+-	// populate finalInode with the ID of the node with this direntry location, if
+-	// such a mapping exists in the vcache
+-	ino_t finalInode = 0;
+-	result = vcache_loc_to_vnid(volume, location, &finalInode);
+-	if (result == ENOENT) {
+-		// Search again, this time using the location as an ID.
+-		// If an entry is found, then we know that this location is being used
+-		// as an ID by some (other) node.
+-		if (find_vnid_in_vcache(volume, location) == B_OK) {
+-			// The location cannot be used as an ID because it is already in use.
+-			// Assign an artificial ID.
+-			finalInode = generate_unique_vnid(volume);
+-			if ((result = add_to_vcache(volume, finalInode, location)) < 0)
+-				RETURN_ERROR(result);
+-		} else {
+-			// otherwise we are free to use it
+-			finalInode = location;
+-			if ((result = add_to_vcache(volume, finalInode, location)) < 0)
+-				RETURN_ERROR(result);
+-		}
+-	} else if (result != B_OK) {
+-		RETURN_ERROR(result);
+-	}
+-
+-	PRINT("assign_inode in:  %" B_PRIdINO ", out:  %" B_PRIdINO "\n", *inode, finalInode);
+-	*inode = finalInode;
+-
+-	return B_OK;
++	return vcache_resolve_location(volume, *inode, inode);
+ }
+ 
+ 
+@@ -913,11 +882,11 @@ assign_inode_and_get(mount* bsdVolume, daddr_t cluster, u_long offset, vnode** b
+ 	ino_t ino = DETOI(fatVolume, cluster, offset);
+ 	status_t status = assign_inode(bsdVolume, &ino);
+ 	if (status != B_OK)
+-		RETURN_ERROR(B_ENTRY_NOT_FOUND);
++		RETURN_ERROR(status);
+ 	fs_volume* fsVolume = bsdVolume->mnt_fsvolume;
+ 	status = get_vnode(fsVolume, ino, reinterpret_cast<void**>(bsdNode));
+ 	if (status != B_OK)
+-		RETURN_ERROR(B_ENTRY_NOT_FOUND);
++		RETURN_ERROR(status);
+ 	return B_OK;
+ }
+ 
+@@ -938,6 +907,9 @@ get_location(mount* bsdVolume, ino_t vnid, u_long* dirclust, u_long* diroffset)
+ 	if (status != B_OK)
+ 		return status;
+ 
++	// An unlinked node retains its VFS identity but has no disk directory slot.
++	if (IS_ARTIFICIAL_VNID(location))
++		return B_ENTRY_NOT_FOUND;
+ 	if (dirclust != NULL && diroffset != NULL) {
+ 		// do the reverse of DETOI
+ 		if (static_cast<unsigned long>(location) < fatVolume->pm_RootDirEnts) {
+@@ -1067,6 +1039,8 @@ fill_gap_with_zeros(vnode* bsdNode, off_t pos, off_t newSize)
+ 		if (status < B_OK)
+ 			return status;
+ 
++		if (size == 0)
++			return B_IO_ERROR;
+ 		pos += size;
+ 	}
+ 
+@@ -1103,8 +1077,8 @@ sync_clusters(vnode* bsdNode)
+ 				SECTORS_PER_CLUSTER(fatVolume));
+ 			fatStatus = B_FROM_POSIX_ERROR(fatentry(FAT_GET, fatVolume, cluster, &cluster, 0));
+ 		}
+-		if (fatStatus != B_OK)
+-			REPORT_ERROR(fatStatus);
++		if (status == B_OK)
++			status = fatStatus;
+ 	}
+ 
+ 	RETURN_ERROR(status);
+diff --git a/src/add-ons/kernel/file_systems/fat/vcache.cpp b/src/add-ons/kernel/file_systems/fat/vcache.cpp
+index d3107017fb3a6985718ad85ed518cba2354ae423..3899678ee5938de8cab573ecadd77541d7995054 100644
+--- a/src/add-ons/kernel/file_systems/fat/vcache.cpp
++++ b/src/add-ons/kernel/file_systems/fat/vcache.cpp
+@@ -337,6 +337,34 @@ _find_loc_in_vcache_(mount* vol, ino_t loc)
+ }
+ 
+ 
++// Resolve and reserve in one critical section: a directory scan and lookup
++// may encounter the same on-disk slot without holding the same directory lock.
++status_t
++vcache_resolve_location(mount* vol, ino_t location, ino_t* id)
++{
++	LOCK_CACHE_W;
++	status_t status = B_OK;
++	vcache_entry* entry = _find_loc_in_vcache_(vol, location);
++	if (entry != NULL) {
++		*id = entry->vnid;
++	} else {
++		ino_t chosen = location;
++		if (_find_vnid_in_vcache_(vol, location) != NULL) {
++#ifdef FS_SHELL
++			chosen = vol->vcache.cur_vnid++;
++#else
++			chosen = atomic_add64(&vol->vcache.cur_vnid, 1);
++#endif
++		}
++		status = _add_to_vcache_(vol, chosen, location);
++		if (status == B_OK)
++			*id = chosen;
++	}
++	UNLOCK_CACHE_W;
++	return status;
++}
++
++
+ status_t
+ add_to_vcache(mount* vol, ino_t vnid, ino_t loc)
+ {
+diff --git a/src/add-ons/kernel/file_systems/fat/vcache.h b/src/add-ons/kernel/file_systems/fat/vcache.h
+index 367fec796d2cf89bc35b52aa80af64bd0c1f79cd..ce3d54fcf9890c15742a2e7d47c7743f87379fb3 100644
+--- a/src/add-ons/kernel/file_systems/fat/vcache.h
++++ b/src/add-ons/kernel/file_systems/fat/vcache.h
+@@ -19,6 +19,7 @@ void dump_vcache(const mount* vol);
+ status_t init_vcache(mount* vol);
+ status_t uninit_vcache(mount* vol);
+ 
++status_t vcache_resolve_location(mount* vol, ino_t location, ino_t* id);
+ ino_t generate_unique_vnid(mount *vol);
+ 
+ status_t add_to_vcache(mount* vol, ino_t vnid, ino_t loc);

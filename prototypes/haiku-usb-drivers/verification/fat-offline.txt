@@ -1,0 +1,9 @@
+fsck.fat 4.2 (2021-01-31)
+fat12.img: 78 files, 1987/2847 clusters
+FAT12 mtools: full payload and all 34 named files; two original witnesses and both FAT copies match.
+fsck.fat 4.2 (2021-01-31)
+fat16.img: 78 files, 553/32695 clusters
+FAT16 mtools: full payload and all 34 named files; two original witnesses and both FAT copies match.
+fsck.fat 4.2 (2021-01-31)
+fat32.img: 78 files, 1988/193550 clusters
+FAT32 mtools: full payload and all 34 named files; two original witnesses and both FAT copies match.

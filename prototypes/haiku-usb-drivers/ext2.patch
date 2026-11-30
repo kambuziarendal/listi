@@ -1,0 +1,574 @@
+diff --git a/src/add-ons/kernel/file_systems/ext2/Attribute.cpp b/src/add-ons/kernel/file_systems/ext2/Attribute.cpp
+index 614487a182813f6b3b40a5d6c73063a04640b048..f77169d240c2407eb9456facdd2d32a38d1d4af6 100644
+--- a/src/add-ons/kernel/file_systems/ext2/Attribute.cpp
++++ b/src/add-ons/kernel/file_systems/ext2/Attribute.cpp
+@@ -197,23 +197,33 @@ Attribute::Read(attr_cookie* cookie, off_t pos, uint8* buffer, size_t* _length)
+ 	if (pos < 0LL)
+ 		return ERANGE;
+ 
+-	size_t length = *_length;
+-	const uint8* start = (uint8 *)fBlock.Block();
+-	if (fBlockEntry != NULL) {
+-		pos += fBlockEntry->ValueOffset();
+-		if (((uint32)pos + length) > fVolume->BlockSize()
+-			|| length > fBlockEntry->ValueSize())
+-			return ERANGE;
+-	} else {
+-		start += fVolume->InodeBlockIndex(fInode->ID()) * fVolume->InodeSize();
+-		const uint8* end = start + fVolume->InodeSize();
+-		start += EXT2_INODE_NORMAL_SIZE + fInode->Node().ExtraInodeSize()
++	const ext2_xattr_entry* entry = fBodyEntry != NULL ? fBodyEntry : fBlockEntry;
++	size_t valueSize = entry->ValueSize();
++	if ((uint64)pos >= valueSize) {
++		*_length = 0;
++		return B_OK;
++	}
++
++	const uint8* start = fBlock.Block();
++	size_t capacity = fVolume->BlockSize();
++	if (fBodyEntry != NULL) {
++		size_t offset = EXT2_INODE_NORMAL_SIZE + fInode->Node().ExtraInodeSize()
+ 			+ sizeof(uint32);
+-		pos += fBodyEntry->ValueOffset();
+-		if ((off_t)(pos + length) > (end - start) || length > fBodyEntry->ValueSize())
+-			return ERANGE;
++		if (offset > fVolume->InodeSize())
++			return B_BAD_DATA;
++		start += fVolume->InodeBlockIndex(fInode->ID()) * fVolume->InodeSize()
++			+ offset;
++		capacity = fVolume->InodeSize() - offset;
+ 	}
+-	memcpy(buffer, start + (uint32)pos, length);
++
++	size_t valueOffset = entry->ValueOffset();
++	if (valueOffset > capacity || valueSize > capacity - valueOffset)
++		return B_BAD_DATA;
++
++	size_t length = min_c(*_length, valueSize - (size_t)pos);
++	status_t status = user_memcpy(buffer, start + valueOffset + pos, length);
++	if (status != B_OK)
++		return status;
+ 
+ 	*_length = length;
+ 	return B_OK;
+@@ -247,37 +257,51 @@ Attribute::_Find(const char* name, int32 index)
+ 
+ 	fName = name;
+ 
+-	// try to find it in the small data region
+-	if (fInode->HasExtraAttributes() 
+-		&& recursive_lock_lock(&fInode->SmallDataLock()) == B_OK) {
++	if (fVolume->InodeSize() >= EXT2_INODE_NORMAL_SIZE + sizeof(uint32)
++		&& fInode->Node().ExtraInodeSize() != 0) {
++		status_t status = recursive_lock_lock(&fInode->SmallDataLock());
++		if (status != B_OK)
++			return status;
+ 		off_t blockNum;
+-		fVolume->GetInodeBlock(fInode->ID(), blockNum);
+-		
+-		if (blockNum != 0) {
+-			fBlock.SetTo(blockNum);
+-			const uint8* start = fBlock.Block() 
+-				+ fVolume->InodeBlockIndex(fInode->ID()) * fVolume->InodeSize();
+-			const uint8* end = start + fVolume->InodeSize();
+-			int32 count = 0;
+-			if (_FindAttributeBody(start + EXT2_INODE_NORMAL_SIZE 
+-				+ fInode->Node().ExtraInodeSize(), end, name, index, &count, 
+-				&fBodyEntry) == B_OK)
+-				return B_OK;
+-			index -= count;
++		status = fVolume->GetInodeBlock(fInode->ID(), blockNum);
++		if (status == B_OK) {
++			const uint8* block = fBlock.SetTo(blockNum);
++			if (block == NULL) {
++				status = B_IO_ERROR;
++			} else {
++				const uint8* inode = block + fVolume->InodeBlockIndex(fInode->ID())
++					* fVolume->InodeSize();
++				size_t offset = EXT2_INODE_NORMAL_SIZE + fInode->Node().ExtraInodeSize();
++				size_t size = fVolume->InodeSize();
++				if (offset > size || offset % sizeof(uint32) != 0)
++					status = B_BAD_DATA;
++				else if (size - offset < sizeof(uint32))
++					status = B_ENTRY_NOT_FOUND;
++				else {
++					int32 count = 0;
++					status = _FindAttributeBody(inode + offset, inode + size,
++						name, index, &count, &fBodyEntry);
++					if (status == B_OK)
++						return B_OK; // Put() releases the lock and block.
++					index -= count;
++				}
++			}
+ 		}
+-
+ 		recursive_lock_unlock(&fInode->SmallDataLock());
+ 		fBlock.Unset();
++		if (status != B_ENTRY_NOT_FOUND)
++			return status;
+ 	}
+ 
+-	// then, search in the attribute directory
+ 	if (fInode->Node().ExtendedAttributesBlock() != 0) {
+-		fBlock.SetTo(fInode->Node().ExtendedAttributesBlock());
+-		if (_FindAttributeBlock(fBlock.Block(), 
+-			fBlock.Block() + fVolume->BlockSize(), name, index, NULL, 
+-			&fBlockEntry) == B_OK)
+-			return B_OK;
+-		fBlock.Unset();
++		const uint8* block = fBlock.SetTo(fInode->Node().ExtendedAttributesBlock());
++		if (block == NULL)
++			return B_IO_ERROR;
++		status_t status = _FindAttributeBlock(block, block + fVolume->BlockSize(),
++			name, index, NULL, &fBlockEntry);
++		if (status != B_OK)
++			fBlock.Unset();
++		return status;
+ 	}
+ 
+ 	return B_ENTRY_NOT_FOUND;
+@@ -289,6 +313,8 @@ Attribute::_FindAttributeBody(const uint8* start, const uint8* end,
+ 	const char* name, int32 index, int32 *count, ext2_xattr_entry** _entry)
+ {
+ 	TRACE("_FindAttributeBody %p %p %s\n", start, end, name);
++	if (*((uint32*)start) == 0)
++		return B_ENTRY_NOT_FOUND;
+ 	if (*((uint32*)start) != EXT2_XATTR_MAGIC)
+ 		return B_BAD_DATA;
+ 	return _FindAttribute(start + sizeof(uint32), end, name, index, count,
+@@ -315,17 +341,36 @@ Attribute::_FindAttribute(const uint8* start, const uint8* end, const char* name
+ 	int32 index, int32 *count, ext2_xattr_entry** _entry)
+ {
+ 	TRACE("_FindAttribute %p %p %s\n", start, end, name);
+-	char buffer[EXT2_XATTR_NAME_LENGTH];
++	char buffer[B_ATTR_NAME_LENGTH];
+ 	
+ 	int32 i = 0;
+-	while (start < end) {
+-		ext2_xattr_entry* entry = (ext2_xattr_entry*)start;
+-		if (!entry->IsValid())
++	for (;;) {
++		if (end - start < (ptrdiff_t)sizeof(uint32))
++			return B_BAD_DATA;
++		if (*(const uint32*)start == 0)
+ 			break;
+-		
+-		size_t length = EXT2_XATTR_NAME_LENGTH;
+-		if ((name != NULL && _PrefixedName(entry, buffer, &length) == B_OK
+-				&& strncmp(name, buffer, length) == 0) || index == i) {
++		ext2_xattr_entry* entry = (ext2_xattr_entry*)start;
++		if ((size_t)(end - start) < entry->MinimumSize()
++			|| entry->Length() > (size_t)(end - start))
++			return B_BAD_DATA;
++
++		// An ACL represented only as an opaque BFS attribute would not enforce
++		// its permissions. Never report it (or an external value) as end-of-list.
++		if (entry->NameIndex() == 2 || entry->NameIndex() == 3
++			|| entry->value_block != 0)
++			return B_UNSUPPORTED;
++		if (entry->NameLength() == 0)
++			return B_UNSUPPORTED;
++
++		bool match = index == i;
++		if (name != NULL) {
++			size_t length = sizeof(buffer);
++			status_t status = _PrefixedName(entry, buffer, &length);
++			if (status != B_OK)
++				return status;
++			match = strcmp(name, buffer) == 0;
++		}
++		if (match) {
+ 			*_entry = entry;
+ 			return B_OK;
+ 		}
+diff --git a/src/add-ons/kernel/file_systems/ext2/BlockAllocator.cpp b/src/add-ons/kernel/file_systems/ext2/BlockAllocator.cpp
+index a00174c6469b5eb93436d25db9c9869c7f5c3b9e..6fa34cda99e62db50009a05ec88a5b8a4fbae87f 100644
+--- a/src/add-ons/kernel/file_systems/ext2/BlockAllocator.cpp
++++ b/src/add-ons/kernel/file_systems/ext2/BlockAllocator.cpp
+@@ -127,7 +127,7 @@ AllocationBlockGroup::Initialize(Volume* volume, uint32 blockGroup,
+ 	fVolume = volume;
+ 	fBlockGroup = blockGroup;
+ 	fNumBits = numBits;
+-	fStart = blockGroup * numBits + fVolume->FirstDataBlock();
++	fStart = blockGroup * fVolume->BlocksPerGroup() + fVolume->FirstDataBlock();
+ 
+ 	status_t status = fVolume->GetBlockGroup(blockGroup, &fGroupDescriptor);
+ 	if (status != B_OK)
+@@ -230,7 +230,9 @@ AllocationBlockGroup::Allocate(Transaction& transaction, fsblock_t _start,
+ 		return B_BAD_VALUE;
+ 
+ 	_LockInTransaction(transaction);
+-	_InitGroup(transaction);
++	status_t status = _InitGroup(transaction);
++	if (status != B_OK)
++		return status;
+ 
+ 	BitmapBlock block(fVolume, fNumBits);
+ 
+diff --git a/src/add-ons/kernel/file_systems/ext2/Inode.cpp b/src/add-ons/kernel/file_systems/ext2/Inode.cpp
+index 493ce16766eb3857feb507f8f7df5cd775b822be..3a433515ce63b51de92ca84a857285bb8678f764 100644
+--- a/src/add-ons/kernel/file_systems/ext2/Inode.cpp
++++ b/src/add-ons/kernel/file_systems/ext2/Inode.cpp
+@@ -77,6 +77,7 @@ Inode::Inode(Volume* volume)
+ 	fCache(NULL),
+ 	fMap(NULL),
+ 	fUnlinked(false),
++	fHasExtraAttributes(false),
+ 	fInitStatus(B_NO_INIT)
+ {
+ 	rw_lock_init(&fLock, "ext2 inode");
+@@ -369,13 +370,9 @@ Inode::Resize(Transaction& transaction, off_t size)
+ 		"\n", oldSize, size);
+ 
+ 	status_t status;
+-	if (size > oldSize) {
++	if (size > oldSize)
+ 		status = _EnlargeDataStream(transaction, size);
+-		if (status != B_OK) {
+-			// Restore original size
+-			_ShrinkDataStream(transaction, oldSize);
+-		}
+-	} else
++	else
+ 		status = _ShrinkDataStream(transaction, size);
+ 
+ 	TRACE("Inode::Resize(): Updating file map and cache\n");
+@@ -595,6 +592,12 @@ Inode::Create(Transaction& transaction, Inode* parent, const char* name,
+ 	ext2_inode& node = inode->Node();
+ 	TRACE("Inode::Create(): Initializing inode data\n");
+ 	memset(&node, 0, sizeof(ext2_inode));
++	// Advertise the same extra fields that a subsequent open will read.
++	// Initialize this before any time setter examines the inode layout.
++	if (inode->fNodeSize == sizeof(ext2_inode)) {
++		node.SetExtraInodeSize(sizeof(ext2_inode) - EXT2_INODE_NORMAL_SIZE);
++		inode->fHasExtraAttributes = true;
++	}
+ 	node.SetMode(mode);
+ 	node.SetUserID(geteuid());
+ 	node.SetGroupID(parent != NULL ? parent->Node().GroupID() : getegid());
+@@ -615,9 +618,6 @@ Inode::Create(Transaction& transaction, Inode* parent, const char* name,
+ 		ASSERT(stream.Check());
+ 	}
+ 
+-	if (sizeof(ext2_inode) < volume->InodeSize())
+-		node.SetExtraInodeSize(sizeof(ext2_inode) - EXT2_INODE_NORMAL_SIZE);
+-
+ 	TRACE("Inode::Create(): Updating ID\n");
+ 	inode->fID = id;
+ 
+@@ -820,21 +820,24 @@ Inode::_EnlargeDataStream(Transaction& transaction, off_t size)
+ 		return B_OK;
+ 	}
+ 
+-	off_t end = size == 0 ? 0 : (size - 1) / fVolume->BlockSize() + 1;
++	off_t allocatedBlocks = size == 0 ? 0 : (size - 1) / fVolume->BlockSize() + 1;
++	status_t status;
+ 	if (Flags() & EXT2_INODE_EXTENTS) {
+-		ExtentStream stream(fVolume, this, &fNode.extent_stream, Size());
+-		stream.Enlarge(transaction, end);
+-		ASSERT(stream.Check());
++		ExtentStream stream(fVolume, this, &fNode.extent_stream, oldSize);
++		status = stream.Enlarge(transaction, allocatedBlocks);
++		ASSERT(status != B_OK || stream.Check());
+ 	} else {
+ 		DataStream stream(fVolume, &fNode.stream, oldSize);
+-		stream.Enlarge(transaction, end);
++		status = stream.Enlarge(transaction, allocatedBlocks);
+ 	}
+-	TRACE("Inode::_EnlargeDataStream(): Setting size to %" B_PRIdOFF "\n",
+-		size);
+-	fNode.SetSize(size);
+-	TRACE("Inode::_EnlargeDataStream(): Setting allocated block count to %"
+-		B_PRIdOFF "\n", end);
+-	return _SetNumBlocks(end * (fVolume->BlockSize() / 512));
++	if (status != B_OK)
++		return status;
++
++	uint64 changedSectors = (uint64)allocatedBlocks * (blockSize / 512);
++	status = _SetNumBlocks(NumBlocks() + changedSectors);
++	if (status == B_OK)
++		fNode.SetSize(size);
++	return status;
+ }
+ 
+ 
+@@ -849,7 +852,7 @@ Inode::_ShrinkDataStream(Transaction& transaction, off_t size)
+ 	uint32 blockSize = fVolume->BlockSize();
+ 	off_t oldSize = Size();
+ 	off_t lastByte = oldSize == 0 ? 0 : oldSize - 1;
+-	off_t minSize = (lastByte / blockSize + 1) * blockSize;
++	off_t minSize = (lastByte / blockSize) * blockSize;
+ 		// Minimum size that doesn't require freeing blocks
+ 
+ 	if (size > minSize) {
+@@ -861,20 +864,27 @@ Inode::_ShrinkDataStream(Transaction& transaction, off_t size)
+ 		return B_OK;
+ 	}
+ 
+-	off_t end = size == 0 ? 0 : (size - 1) / fVolume->BlockSize() + 1;
++	off_t freedBlocks = size == 0 ? 0 : (size - 1) / fVolume->BlockSize() + 1;
++	status_t status;
+ 	if (Flags() & EXT2_INODE_EXTENTS) {
+-		ExtentStream stream(fVolume, this, &fNode.extent_stream, Size());
+-		stream.Shrink(transaction, end);
+-		ASSERT(stream.Check());
++		ExtentStream stream(fVolume, this, &fNode.extent_stream, oldSize);
++		status = stream.Shrink(transaction, freedBlocks);
++		ASSERT(status != B_OK || stream.Check());
+ 	} else {
+ 		DataStream stream(fVolume, &fNode.stream, oldSize);
+-		stream.Shrink(transaction, end);
++		status = stream.Shrink(transaction, freedBlocks);
+ 	}
++	if (status != B_OK)
++		return status;
++
++	uint64 changedSectors = (uint64)freedBlocks * (blockSize / 512);
++	if (changedSectors > NumBlocks())
++		return B_BAD_DATA;
+ 
+-	fNode.SetSize(size);
+-	TRACE("Inode::_ShrinkDataStream(): Setting allocated block count to %"
+-		B_PRIdOFF "\n", end);
+-	return _SetNumBlocks(end * (fVolume->BlockSize() / 512));
++	status = _SetNumBlocks(NumBlocks() - changedSectors);
++	if (status == B_OK)
++		fNode.SetSize(size);
++	return status;
+ }
+ 
+ 
+@@ -895,7 +905,10 @@ status_t
+ Inode::_SetNumBlocks(uint64 numBlocks)
+ {
+ 	if (numBlocks <= 0xffffffff) {
+-		fNode.SetNumBlocks(numBlocks);
++		if (fVolume->HugeFiles())
++			fNode.SetNumBlocks64(numBlocks);
++		else
++			fNode.SetNumBlocks(numBlocks);
+ 		fNode.ClearFlag(EXT2_INODE_HUGE_FILE);
+ 		return B_OK;
+ 	}
+diff --git a/src/add-ons/kernel/file_systems/ext2/Transaction.cpp b/src/add-ons/kernel/file_systems/ext2/Transaction.cpp
+index e69a6aec9c1a867bc3f8b143452e3e3ab95f8280..a0a3810426d3bbeecd686555a70737261bfef0c7 100644
+--- a/src/add-ons/kernel/file_systems/ext2/Transaction.cpp
++++ b/src/add-ons/kernel/file_systems/ext2/Transaction.cpp
+@@ -15,6 +15,7 @@
+ #include <fs_cache.h>
+ 
+ #include "Journal.h"
++#include "Volume.h"
+ 
+ 
+ //#define TRACE_EXT2
+@@ -38,7 +39,8 @@ TransactionListener::~TransactionListener()
+ Transaction::Transaction()
+ 	:
+ 	fJournal(NULL),
+-	fParent(NULL)
++	fParent(NULL),
++	fVolumeMetadataChanged(false)
+ {
+ }
+ 
+@@ -46,7 +48,8 @@ Transaction::Transaction()
+ Transaction::Transaction(Journal* journal)
+ 	:
+ 	fJournal(NULL),
+-	fParent(NULL)
++	fParent(NULL),
++	fVolumeMetadataChanged(false)
+ {
+ 	Start(journal);
+ }
+@@ -64,6 +67,7 @@ Transaction::Start(Journal* journal)
+ 	if (IsStarted())
+ 		return B_OK;
+ 
++	fVolumeMetadataChanged = false;
+ 	fJournal = journal;
+ 	if (fJournal == NULL)
+ 		return B_ERROR;
+@@ -195,6 +199,9 @@ Transaction::NotifyListeners(bool success)
+ 	}
+ 	TRACE("Transaction::NotifyListeners(): Finished counting\n");
+ 
++	if (!success && fVolumeMetadataChanged)
++		GetVolume()->TransactionDone(false);
++
+ 	while (TransactionListener* listener = fListeners.RemoveHead()) {
+ 		listener->TransactionDone(success);
+ 		listener->RemovedFromTransaction();
+@@ -206,6 +213,8 @@ void
+ Transaction::MoveListenersTo(Transaction* transaction)
+ {
+ 	TRACE("Transaction::MoveListenersTo()\n");
++	if (fVolumeMetadataChanged)
++		transaction->MarkVolumeMetadataChanged();
+ 	while (TransactionListener* listener = fListeners.RemoveHead())
+ 		transaction->fListeners.Add(listener);
+ }
+diff --git a/src/add-ons/kernel/file_systems/ext2/Transaction.h b/src/add-ons/kernel/file_systems/ext2/Transaction.h
+index 155d7fbb00570f701e73619e4a49891411b9e0e3..d0ace57faa51bae01768925d2ee10b1a186f5b03 100644
+--- a/src/add-ons/kernel/file_systems/ext2/Transaction.h
++++ b/src/add-ons/kernel/file_systems/ext2/Transaction.h
+@@ -55,6 +55,8 @@ public:
+ 			void					RemoveListener(
+ 										TransactionListener* listener);
+ 
++			void					MarkVolumeMetadataChanged()
++										{ fVolumeMetadataChanged = true; }
+ 			void					NotifyListeners(bool success);
+ 			void					MoveListenersTo(Transaction* transaction);
+ 			
+@@ -68,6 +70,7 @@ private:
+ 			Journal*				fJournal;
+ 			TransactionListeners	fListeners;
+ 			Transaction*			fParent;
++			bool					fVolumeMetadataChanged;
+ };
+ 
+ #endif	// TRANSACTION_H
+diff --git a/src/add-ons/kernel/file_systems/ext2/Volume.cpp b/src/add-ons/kernel/file_systems/ext2/Volume.cpp
+index 1f0e7195eddb3ea1fa0fd1cda84423ac0a6ebdde..3b2ff80e87710da29e9f9d616628b64f922b570b 100644
+--- a/src/add-ons/kernel/file_systems/ext2/Volume.cpp
++++ b/src/add-ons/kernel/file_systems/ext2/Volume.cpp
+@@ -530,6 +530,7 @@ Volume::WriteBlockGroup(Transaction& transaction, int32 index)
+ 	if (index < 0 || (uint32)index > fNumGroups)
+ 		return B_BAD_VALUE;
+ 
++	transaction.MarkVolumeMetadataChanged();
+ 	TRACE("Volume::WriteBlockGroup()\n");
+ 
+ 	int32 blockIndex = index / fGroupsPerBlock;
+@@ -687,6 +688,7 @@ Volume::LoadSuperBlock()
+ status_t
+ Volume::WriteSuperBlock(Transaction& transaction)
+ {
++	transaction.MarkVolumeMetadataChanged();
+ 	TRACE("Volume::WriteSuperBlock()\n");
+ 	fSuperBlock.SetFreeBlocks(fFreeBlocks, Has64bitFeature());
+ 	fSuperBlock.SetFreeInodes(fFreeInodes);
+@@ -790,10 +792,27 @@ Volume::Identify(int fd, ext2_super_block* superBlock)
+ void
+ Volume::TransactionDone(bool success)
+ {
+-	if (!success) {
+-		status_t status = LoadSuperBlock();
+-		if (status != B_OK)
+-			panic("Failed to reload ext2 superblock.\n");
++	if (success)
++		return;
++
++	// The block cache has already aborted the transaction. Refresh the
++	// driver's separate copies before a later update can write stale counts.
++	MutexLocker locker(fLock);
++	status_t status = LoadSuperBlock();
++	uint32 count = (fNumGroups + fGroupsPerBlock - 1) / fGroupsPerBlock;
++	for (uint32 i = 0; status == B_OK && i < count; i++) {
++		if (fGroupBlocks[i] == NULL)
++			continue;
++		CachedBlock cached(this);
++		const uint8* block = cached.SetTo(_GroupDescriptorBlock(i));
++		if (block == NULL)
++			status = B_IO_ERROR;
++		else
++			memcpy(fGroupBlocks[i], block, fBlockSize);
++	}
++	if (status != B_OK) {
++		FATAL("Could not reload ext2 allocation metadata; disabling writes.\n");
++		fFlags |= VOLUME_READ_ONLY;
+ 	}
+ }
+ 
+diff --git a/src/add-ons/kernel/file_systems/ext2/kernel_interface.cpp b/src/add-ons/kernel/file_systems/ext2/kernel_interface.cpp
+index cbce8e979f7af03b31ccb9e6c47c9b70a67f1949..cfbc518145ca9fbd282011baa0fbb33176ea6865 100644
+--- a/src/add-ons/kernel/file_systems/ext2/kernel_interface.cpp
++++ b/src/add-ons/kernel/file_systems/ext2/kernel_interface.cpp
+@@ -158,7 +158,7 @@ ext2_read_fs_info(fs_volume* _volume, struct fs_info* info)
+ 	else if (volume->HasJournalFeature())
+ 		strlcpy(info->fsh_name, "ext3", sizeof(info->fsh_name));
+ 	else
+-		strlcpy(info->fsh_name, "ext2", sizeof(info->fsh_name));
++		strlcpy(info->fsh_name, "ext_priv5", sizeof(info->fsh_name));
+ 
+ 	return B_OK;
+ }
+@@ -1512,8 +1512,7 @@ ext2_open_attr_dir(fs_volume *_volume, fs_vnode *_node, void **_cookie)
+ 	if (!(volume->SuperBlock().CompatibleFeatures() & EXT2_FEATURE_EXT_ATTR))
+ 		return ENOSYS;
+ 
+-	// on directories too ?
+-	if (!inode->IsFile())
++	if (!inode->IsFile() && !inode->IsDirectory())
+ 		return EINVAL;
+ 
+ 	int32 *index = new(std::nothrow) int32;
+@@ -1551,7 +1550,10 @@ ext2_read_attr_dir(fs_volume* _volume, fs_vnode* _node,
+ 	Attribute attribute(inode);
+ 	TRACE("%s()\n", __FUNCTION__);
+ 
+-	size_t length = bufferSize;
++	const size_t headerSize = offsetof(struct dirent, d_name);
++	if (bufferSize <= headerSize)
++		return ENOBUFS;
++	size_t length = min_c(bufferSize - headerSize, B_ATTR_NAME_LENGTH);
+ 	status_t status = attribute.Find(index);
+ 	if (status == B_ENTRY_NOT_FOUND) {
+ 		*_num = 0;
+@@ -1561,13 +1563,13 @@ ext2_read_attr_dir(fs_volume* _volume, fs_vnode* _node,
+ 
+ 	status = attribute.GetName(dirent->d_name, &length);
+ 	if (status != B_OK)
+-		return B_OK;
++		return status;
+ 
+ 	Volume* volume = (Volume*)_volume->private_volume;
+ 
+ 	dirent->d_dev = volume->ID();
+ 	dirent->d_ino = inode->ID();
+-	dirent->d_reclen = offsetof(struct dirent, d_name) + length + 1;
++	dirent->d_reclen = headerSize + length;
+ 
+ 	*_num = 1;
+ 	*(int32*)_cookie = index + 1;
+@@ -1628,7 +1630,10 @@ ext2_read_attr(fs_volume* _volume, fs_vnode* _node, void* _cookie,
+ 	attr_cookie* cookie = (attr_cookie*)_cookie;
+ 	Inode* inode = (Inode*)_node->private_node;
+ 
+-	Attribute attribute(inode, cookie);
++	Attribute attribute(inode);
++	status_t status = attribute.Find(cookie->name);
++	if (status != B_OK)
++		return status;
+ 
+ 	return attribute.Read(cookie, pos, (uint8*)buffer, _length);
+ }
+@@ -1641,7 +1646,10 @@ ext2_read_attr_stat(fs_volume* _volume, fs_vnode* _node,
+ 	attr_cookie* cookie = (attr_cookie*)_cookie;
+ 	Inode* inode = (Inode*)_node->private_node;
+ 
+-	Attribute attribute(inode, cookie);
++	Attribute attribute(inode);
++	status_t status = attribute.Find(cookie->name);
++	if (status != B_OK)
++		return status;
+ 
+ 	return attribute.Stat(*stat);
+ }
+@@ -1731,12 +1739,12 @@ fs_vnode_ops gExt2VnodeOps = {
+ 
+ static file_system_module_info sExt2FileSystem = {
+ 	{
+-		"file_systems/ext2" B_CURRENT_FS_API_VERSION,
++		"file_systems/ext_priv5" B_CURRENT_FS_API_VERSION,
+ 		0,
+ 		NULL,
+ 	},
+ 
+-	"ext4",								// short_name
++	"ext_priv5",								// short_name
+ 	"Linux Extended File System 2/3/4",	// pretty_name
+ 	B_DISK_SYSTEM_SUPPORTS_WRITING
+ 		| B_DISK_SYSTEM_SUPPORTS_CONTENT_NAME,	// DDM flags

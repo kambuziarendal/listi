@@ -1,0 +1,422 @@
+diff --git a/src/add-ons/kernel/file_systems/ntfs/kernel_interface.cpp b/src/add-ons/kernel/file_systems/ntfs/kernel_interface.cpp
+index f4a942d3f95908a67327ad30de6b9e258d1de222..4bbd2e098167220a182bc6774d7f68fac12c6553 100644
+--- a/src/add-ons/kernel/file_systems/ntfs/kernel_interface.cpp
++++ b/src/add-ons/kernel/file_systems/ntfs/kernel_interface.cpp
+@@ -25,6 +25,7 @@
+ extern "C" {
+ #include "libntfs/bootsect.h"
+ #include "libntfs/dir.h"
++#include "libntfs/device.h"
+ #include "utils/utils.h"
+ }
+ 
+@@ -46,6 +47,12 @@ extern "C" int mkntfs_main(const char* devpath, const char* label);
+ 
+ typedef CObjectDeleter<ntfs_inode, int, ntfs_inode_close> NtfsInodeCloser;
+ typedef CObjectDeleter<ntfs_attr, void, ntfs_attr_close> NtfsAttrCloser;
++extern "C" int
++ntfs_haiku_current_group(gid_t gid)
++{
++	return check_access_permissions(R_OK, S_IRGRP, gid, (uid_t)-1) == B_OK;
++}
++
+ static status_t fs_access(fs_volume* _volume, fs_vnode* _node, int accessMode);
+ 
+ 
+@@ -214,7 +221,19 @@ fs_mount(fs_volume* _volume, const char* device, uint32 flags,
+ 	if (status != B_OK)
+ 		mountpoint = strdup("");
+ 
+-	// TODO: uid/gid mapping and real permissions
++	// $Secure allocates a descriptor before the directory entry is created.
++	if (volume->ntfs->major_ver < 3 || volume->ntfs->secure_ni == NULL) {
++		free(mountpoint);
++		ntfs_umount(volume->ntfs, true);
++		return B_UNSUPPORTED;
++	}
++	volume->lowntfs.access.vol = volume->ntfs;
++	volume->lowntfs.access.pseccache = &volume->lowntfs.permissions_cache;
++	if (ntfs_build_mapping(&volume->lowntfs.access, "", TRUE) != 0) {
++		free(mountpoint);
++		ntfs_umount(volume->ntfs, true);
++		return B_NO_INIT;
++	}
+ 
+ 	// construct lowntfs_context
+ 	volume->lowntfs.haiku_fs_volume = _volume;
+@@ -223,7 +242,7 @@ fs_mount(fs_volume* _volume, const char* device, uint32 flags,
+ 	volume->lowntfs.vol = volume->ntfs;
+ 	volume->ntfs->abs_mnt_point = volume->lowntfs.abs_mnt_point = mountpoint;
+ 	volume->lowntfs.dmask = 0;
+-	volume->lowntfs.fmask = S_IXUSR | S_IXGRP | S_IXOTH;
++	volume->lowntfs.fmask = 0;
+ 	volume->lowntfs.dmtime = 0;
+ 	volume->lowntfs.special_files = NTFS_FILES_INTERIX;
+ 	volume->lowntfs.posix_nlink = 0;
+@@ -233,8 +252,20 @@ fs_mount(fs_volume* _volume, const char* device, uint32 flags,
+ 
+ 	*_rootID = root->inode = FILE_root;
+ 	root->parent_inode = (u64)-1;
+-	root->mode = S_IFDIR | ACCESSPERMS;
+-	root->uid = root->gid = 0;
++	struct stat rootStat = {};
++	ntfs_inode* rootInode = ntfs_inode_open(volume->ntfs, FILE_root);
++	if (rootInode == NULL) {
++		ntfs_umount(volume->ntfs, true);
++		return B_IO_ERROR;
++	}
++	int rootResult = ntfs_fuse_getstat(&volume->lowntfs, NULL, rootInode, &rootStat);
++	if (ntfs_inode_close(rootInode) != 0 || rootResult != 0) {
++		ntfs_umount(volume->ntfs, true);
++		return B_IO_ERROR;
++	}
++	root->mode = rootStat.st_mode;
++	root->uid = rootStat.st_uid;
++	root->gid = rootStat.st_gid;
+ 	root->size = 0;
+ 
+ 	status = publish_vnode(_volume, root->inode, root, &gNtfsVnodeOps, S_IFDIR, 0);
+@@ -257,15 +288,16 @@ fs_unmount(fs_volume* _volume)
+ 	CALLED();
+ 	volume* volume = (struct volume*)_volume->private_volume;
+ 
+-	if (ntfs_umount(volume->ntfs, false) < 0)
+-		return errno;
++	status_t status = ntfs_umount(volume->ntfs, false) < 0 ? B_IO_ERROR : B_OK;
++	// VFS flushes the root again on its last put. libntfs is gone.
++	volume->ntfs = NULL;
+ 
+ 	put_vnode(_volume, FILE_root);
+ 
+ 	delete volume;
+ 	_volume->private_volume = NULL;
+ 
+-	return B_OK;
++	return status;
+ }
+ 
+ 
+@@ -605,7 +637,14 @@ static status_t
+ fs_ioctl(fs_volume* _volume, fs_vnode* _node, void* _cookie, uint32 cmd,
+ 	void* buffer, size_t bufferLength)
+ {
+-	// TODO?
++	// LNP1: read-only probe for real access-descriptor support. No
++	// data crosses this interface and no descriptor is modified.
++	if (cmd == 0x4c4e5031 && buffer == NULL && bufferLength == 0) {
++		volume* vol = (volume*)_volume->private_volume;
++		if (vol != NULL && vol->lowntfs.access.mapping[MAPUSERS] != NULL
++			&& (vol->fs_info_flags & B_FS_IS_READONLY) == 0)
++			return B_OK;
++	}
+ 	return B_DEV_INVALID_IOCTL;
+ }
+ 
+@@ -649,7 +688,7 @@ fs_write_stat(fs_volume* _volume, fs_vnode* _node, const struct stat* stat, uint
+ 	const uid_t euid = geteuid();
+ 
+ 	const bool isOwnerOrRoot = (euid == 0 || euid == (uid_t)node->uid);
+-	const bool hasWriteAccess = fs_access(_volume, _node, W_OK);
++	const bool hasWriteAccess = fs_access(_volume, _node, W_OK) == B_OK;
+ 
+ 	if ((mask & B_STAT_SIZE) != 0 && node->size != stat->st_size) {
+ 		if ((node->mode & S_IFDIR) != 0)
+@@ -695,8 +734,13 @@ fs_write_stat(fs_volume* _volume, fs_vnode* _node, const struct stat* stat, uint
+ 		if (!isOwnerOrRoot)
+ 			return B_NOT_ALLOWED;
+ 
+-		// We don't support this (yet.)
+-		if (node->mode != stat->st_mode)
++		if (ntfs_haiku_chmod(&volume->lowntfs, ni, stat->st_mode) < 0)
++			return errno ? errno : B_IO_ERROR;
++		struct stat verified = {};
++		if (ntfs_fuse_getstat(&volume->lowntfs, NULL, ni, &verified) != 0)
++			return B_IO_ERROR;
++		node->mode = verified.st_mode;
++		if (((node->mode ^ stat->st_mode) & 07777) != 0)
+ 			return B_UNSUPPORTED;
+ 	}
+ 
+@@ -953,7 +997,48 @@ fs_fsync(fs_volume* _volume, fs_vnode* _node, bool dataOnly)
+ 	CALLED();
+ 	vnode* node = (vnode*)_node->private_node;
+ 
+-	return file_cache_sync(node->file_cache);
++	// Directories have no file cache. Regular-file writeback can call
++	// fs_write_pages, which itself takes the volume lock.
++	if (node->file_cache != NULL) {
++		status_t result = file_cache_sync(node->file_cache);
++		if (result != B_OK)
++			return result;
++	}
++
++	volume* vol = (volume*)_volume->private_volume;
++	// VFS can also request writeback while releasing a vnode from a
++	// directory operation that already holds this non-recursive lock.
++	// A try-lock also rejects normal overlap with unrelated metadata I/O.
++	// Wait for a short metadata operation, but never wait indefinitely:
++	// VFS may call back here from the thread holding the volume lock.
++	status_t locked = mutex_lock_with_timeout(&vol->lock, B_RELATIVE_TIMEOUT, 250000);
++	if (locked != B_OK)
++		return locked == B_TIMED_OUT ? B_BUSY : locked;
++	MutexLocker lock(vol->lock, true);
++	if (vol->ntfs == NULL)
++		return B_NO_INIT;
++	if ((vol->fs_info_flags & B_FS_IS_READONLY) != 0)
++		return B_OK;
++
++	ntfs_volume* nt = vol->ntfs;
++	ntfs_inode* inode = ntfs_inode_open(nt, node->inode);
++	if (inode == NULL)
++		return B_IO_ERROR;
++	// Ordinary inode close syncs dirty records before caching them.
++	if (ntfs_inode_close(inode) != 0)
++		return B_IO_ERROR;
++	ntfs_inode* metadata[] = { nt->secure_ni, nt->lcnbmp_ni, nt->vol_ni,
++		nt->mft_ni, nt->mftmirr_ni };
++	for (size_t i = 0; i < sizeof(metadata) / sizeof(metadata[0]); i++) {
++		ntfs_inode* entry = metadata[i];
++		if (entry != NULL && (NInoDirty(entry) || NInoAttrListDirty(entry))
++			&& ntfs_inode_sync(entry) != 0)
++			return B_IO_ERROR;
++	}
++	// devfs fsync is a no-op. Require the backing device itself to
++	// acknowledge cache synchronization, even if libntfs looks clean.
++	int result = nt->dev->d_ops->control(nt->dev, B_FLUSH_DRIVE_CACHE, NULL);
++	return result == 0 ? B_OK : B_IO_ERROR;
+ }
+ 
+ 
+@@ -1126,6 +1211,7 @@ fs_create_dir(fs_volume* _volume, fs_vnode* _directory, const char* name, int mo
+ 	if (status != B_OK)
+ 		return status;
+ 
++	put_vnode(_volume, inode);
+ 	return B_OK;
+ }
+ 
+diff --git a/src/add-ons/kernel/file_systems/ntfs/libntfs/security.c b/src/add-ons/kernel/file_systems/ntfs/libntfs/security.c
+index f46a9ef7fe0f9d9d4d57f768ac39d8b9fb9e3c6d..1d23b34e464b0f0554122499adefcd4d126a081f 100644
+--- a/src/add-ons/kernel/file_systems/ntfs/libntfs/security.c
++++ b/src/add-ons/kernel/file_systems/ntfs/libntfs/security.c
+@@ -1237,9 +1237,11 @@ static BOOL groupmember(struct SECURITY_CONTEXT *scx, uid_t uid, gid_t gid)
+ 
+ #elif defined(__HAIKU__)
+ 
++extern int ntfs_haiku_current_group(gid_t gid);
++
+ static BOOL groupmember(struct SECURITY_CONTEXT *scx, uid_t uid, gid_t gid)
+ {
+-	return TRUE;
++	return uid == scx->uid && ntfs_haiku_current_group(gid);
+ }
+ 
+ #else /* defined(__sun) && defined (__SVR4) */
+@@ -2426,6 +2428,34 @@ static int ntfs_get_perm(struct SECURITY_CONTEXT *scx,
+  *	the caller is expected to issue a new call
+  */
+ 
++/* Compare in memory: a failed chmod on a foreign ACL must not even
++ * allocate a new entry in $Secure. */
++int ntfs_is_posix_descriptor(struct SECURITY_CONTEXT *scx, ntfs_inode *ni,
++		const struct stat *current)
++{
++	BIGSID userbuf, groupbuf;
++	const SID *owner = ntfs_find_usid(scx->mapping[MAPUSERS], current->st_uid,
++		(SID*)&userbuf);
++	const SID *group = ntfs_find_gsid(scx->mapping[MAPGROUPS], current->st_gid,
++		(SID*)&groupbuf);
++	if (!owner || !group)
++		return 0;
++	char *actual = getsecurityattr(scx->vol, ni);
++	if (!actual)
++		return 0;
++	BOOL isdir = (ni->mrec->flags & MFT_RECORD_IS_DIRECTORY) != 0;
++	char *canonical = ntfs_build_descr(current->st_mode & 07777, isdir, owner, group);
++	BOOL matches = FALSE;
++	if (canonical) {
++		int size = ntfs_attr_size(canonical);
++		matches = size > 0 && ntfs_attr_size(actual) == size
++			&& !memcmp(actual, canonical, size);
++		free(canonical);
++	}
++	free(actual);
++	return matches;
++}
++
+ int ntfs_get_ntfs_acl(struct SECURITY_CONTEXT *scx, ntfs_inode *ni,
+ 			char *value, size_t size)
+ {
+@@ -2844,7 +2874,8 @@ le32 ntfs_alloc_securid(struct SECURITY_CONTEXT *scx,
+ 		if (!usid || !gsid) {
+ 			ntfs_log_error("File created by an unmapped user/group %d/%d\n",
+ 					(int)uid, (int)gid);
+-			usid = gsid = adminsid;
++			errno = EOPNOTSUPP;
++			return const_cpu_to_le32(0);
+ 		}
+ 		newattr = ntfs_build_descr(mode, isdir, usid, gsid);
+ 		if (newattr) {
+@@ -4349,7 +4380,11 @@ int ntfs_build_mapping(struct SECURITY_CONTEXT *scx, const char *usermap_path,
+ 	scx->mapping[MAPGROUPS] = (struct MAPPING*)NULL;
+ 
+ 	if (!usermap_path) usermap_path = MAPPINGFILE;
+-	if (usermap_path[0] == '/') {
++	/* Empty path requests only the built-in SID mapping. Never let an
++	   untrusted removable volume choose the host's UID/GID mapping. */
++	if (!*usermap_path)
++		firstitem = (struct MAPLIST*)NULL;
++	else if (usermap_path[0] == '/') {
+ 		fd = open(usermap_path,O_RDONLY);
+ 		if (fd > 0) {
+ 			firstitem = ntfs_read_mapping(basicread, (void*)&fd);
+diff --git a/src/add-ons/kernel/file_systems/ntfs/libntfs/security.h b/src/add-ons/kernel/file_systems/ntfs/libntfs/security.h
+index c76ce9f229d269e55c32c34a25efc328e27c2d26..ff6352f2f8345dc3cab76cc713a265f3e10eb1ed 100644
+--- a/src/add-ons/kernel/file_systems/ntfs/libntfs/security.h
++++ b/src/add-ons/kernel/file_systems/ntfs/libntfs/security.h
+@@ -274,6 +274,8 @@ int ntfs_remove_posix_acl(struct SECURITY_CONTEXT *scx, ntfs_inode *ni,
+ 			const char *name);
+ #endif
+ 
++int ntfs_is_posix_descriptor(struct SECURITY_CONTEXT *scx, ntfs_inode *ni,
++		const struct stat *current);
+ int ntfs_get_ntfs_acl(struct SECURITY_CONTEXT *scx, ntfs_inode *ni,
+ 			char *value, size_t size);
+ int ntfs_set_ntfs_acl(struct SECURITY_CONTEXT *scx, ntfs_inode *ni,
+diff --git a/src/add-ons/kernel/file_systems/ntfs/lowntfs.c b/src/add-ons/kernel/file_systems/ntfs/lowntfs.c
+index c8ac28d230190b6ef3e4605f413b29254db62a28..539ee18ed034bcfffb72fb9c519db5c749e591aa 100644
+--- a/src/add-ons/kernel/file_systems/ntfs/lowntfs.c
++++ b/src/add-ons/kernel/file_systems/ntfs/lowntfs.c
+@@ -77,20 +77,32 @@ ntfs_fuse_update_times(ntfs_inode *ni, ntfs_time_update_flags mask)
+ static BOOL ntfs_fuse_fill_security_context(struct lowntfs_context *ctx,
+ 			struct SECURITY_CONTEXT *scx)
+ {
+-	const struct fuse_ctx *fusecontext;
+-
+-	scx->vol = ctx->vol;
+-	scx->mapping[MAPUSERS] = NULL;
+-	scx->mapping[MAPGROUPS] = NULL;
+-	scx->pseccache = NULL;
+-	scx->uid = 0;
+-	scx->gid = 0;
+-	scx->tid = 0;
+-	scx->umask = 0;
++	*scx = ctx->access;
++	scx->uid = geteuid();
++	scx->gid = getegid();
+ 	return (scx->mapping[MAPUSERS] != (struct MAPPING*)NULL);
+ }
+ 
+ 
++int
++ntfs_haiku_chmod(struct lowntfs_context *ctx, ntfs_inode *ni, mode_t mode)
++{
++	struct SECURITY_CONTEXT caller;
++	struct stat current = {0};
++	ntfs_fuse_fill_security_context(ctx, &caller);
++	if (ntfs_get_owner_mode(&caller, ni, &current) < 0)
++		return -1;
++	/* Only rewrite descriptors produced by this POSIX mapping. A
++	   foreign DACL can contain rights not expressible by chmod. */
++	if (!ntfs_is_posix_descriptor(&caller, ni, &current)) {
++		errno = EOPNOTSUPP;
++		return -1;
++	}
++	if ((mode & 07777) == (current.st_mode & 07777))
++		return 0;
++	return ntfs_set_mode(&caller, ni, mode & 07777);
++}
++
+ u64
+ ntfs_fuse_inode_lookup(struct lowntfs_context *ctx, u64 parent, const char *name)
+ {
+@@ -126,6 +138,11 @@ ntfs_fuse_getstat(struct lowntfs_context *ctx, struct SECURITY_CONTEXT *scx,
+ 	ntfs_attr *na;
+ 	BOOL withusermapping;
+ 
++	struct SECURITY_CONTEXT caller;
++	if (!scx) {
++		ntfs_fuse_fill_security_context(ctx, &caller);
++		scx = &caller;
++	}
+ 	memset(stbuf, 0, sizeof(struct stat));
+ 	withusermapping = scx && (scx->mapping[MAPUSERS] != (struct MAPPING*)NULL);
+ 	stbuf->st_nlink = le16_to_cpu(ni->mrec->link_count);
+@@ -305,7 +322,10 @@ ntfs_fuse_getstat(struct lowntfs_context *ctx, struct SECURITY_CONTEXT *scx,
+ ok:
+ #endif /* DISABLE_PLUGINS */
+ 	if (withusermapping) {
+-		ntfs_get_owner_mode(scx,ni,stbuf);
++		if (ntfs_get_owner_mode(scx,ni,stbuf) < 0) {
++			res = -errno;
++			goto exit;
++		}
+ 	} else {
+ #ifndef __HAIKU__
+ 		stbuf->st_uid = ctx->uid;
+@@ -654,7 +674,10 @@ ntfs_fuse_create(struct lowntfs_context *ctx, ino_t parent, const char *name,
+ 				dir_ni, &gid, &dsetgid)) {
+ #else
+ 		ntfs_fuse_fill_security_context(ctx, &security);
+-		ntfs_allowed_create(&security, dir_ni, &gid, &dsetgid);
++		if (!ntfs_allowed_create(&security, dir_ni, &gid, &dsetgid)) {
++			res = -errno;
++			goto exit;
++		}
+ #endif
+ 		if (S_ISDIR(type))
+ 			perm = (typemode & ~ctx->dmask & 0777)
+@@ -687,6 +710,13 @@ ntfs_fuse_create(struct lowntfs_context *ctx, ino_t parent, const char *name,
+ 					security.uid, gid,
+ 					perm & ~security.umask, S_ISDIR(type));
+ #endif
++		/* Never expose a temporary world-accessible inode while trying to
++		   set its requested security descriptor. */
++		if (!securid) {
++			errno = EOPNOTSUPP;
++			res = -errno;
++			goto exit;
++		}
+ 		/* Create object specified in @type. */
+ 		if (dir_ni->flags & FILE_ATTR_REPARSE_POINT) {
+ #ifndef DISABLE_PLUGINS
+diff --git a/src/add-ons/kernel/file_systems/ntfs/lowntfs.h b/src/add-ons/kernel/file_systems/ntfs/lowntfs.h
+index 46f109e9e97027a8b0e7ca47cc8243456d964bdd..2b15cd981f384ebd1a41b97d7ccd8c4ad7d1250b 100644
+--- a/src/add-ons/kernel/file_systems/ntfs/lowntfs.h
++++ b/src/add-ons/kernel/file_systems/ntfs/lowntfs.h
+@@ -15,6 +15,8 @@ struct lowntfs_context {
+ 	void* current_close_state_vnode;
+ 
+ 	ntfs_volume* vol;
++	struct SECURITY_CONTEXT access;
++	struct PERMISSIONS_CACHE* permissions_cache;
+ 	char* abs_mnt_point;
+ 	unsigned int dmask, fmask;
+ 	s64 dmtime;
+@@ -37,6 +39,8 @@ enum {
+ 
+ u64 ntfs_fuse_inode_lookup(struct lowntfs_context *ctx, u64 parent, const char* name);
+ 
++int ntfs_haiku_chmod(struct lowntfs_context* ctx, ntfs_inode* ni, mode_t mode);
++
+ int ntfs_fuse_getstat(struct lowntfs_context *ctx, struct SECURITY_CONTEXT *scx,
+ 	ntfs_inode *ni, struct stat *stbuf);
+ 
+diff --git a/src/add-ons/kernel/file_systems/ntfs/ntfs.h b/src/add-ons/kernel/file_systems/ntfs/ntfs.h
+index 70ed6a540349158fe3c821c55e0cb27177d146a0..9a5f9083e67f531968ce6c63b352ea9775a9cd24 100644
+--- a/src/add-ons/kernel/file_systems/ntfs/ntfs.h
++++ b/src/add-ons/kernel/file_systems/ntfs/ntfs.h
+@@ -29,10 +29,13 @@ struct volume {
+ 	volume()
+ 	{
+ 		mutex_init(&lock, "NTFS volume lock");
++		memset(&lowntfs, 0, sizeof(lowntfs));
+ 		lowntfs.abs_mnt_point = NULL;
+ 	}
+ 	~volume()
+ 	{
++		if (lowntfs.access.pseccache != NULL)
++			ntfs_destroy_security_context(&lowntfs.access);
+ 		mutex_destroy(&lock);
+ 		free(lowntfs.abs_mnt_point);
+ 	}
