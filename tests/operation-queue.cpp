@@ -681,7 +681,8 @@ int main(){
  window->Unlock();
  BWindow *ruleWindow = nullptr;
  std::map<std::string, std::string> observed;
- const bool displayed = wait([&] {
+ auto previewDisplays = [&](size_t expectedRows) { return wait([&] {
+   ruleWindow = nullptr;
    for (int i = 0; i < app.CountWindows(); ++i) {
      auto *candidate = app.WindowAt(i);
      if (candidate && !strcmp(candidate->Title(), "Skip verified identical files"))
@@ -699,9 +700,9 @@ int main(){
        observed.emplace(relative, field(2));
    }
    ruleWindow->Unlock();
-   return observed.size() == 3;
- });
- check(displayed && observed["/first"].find("Unknown:") == 0 &&
+   return observed.size() == expectedRows;
+ }); };
+ check(previewDisplays(3) && observed["/first"].find("Unknown:") == 0 &&
            observed["/nested/equal"] == "Verified identical" && observed["/different"] == "Different",
        "copy conflict preview checks only pending pairs, including nested content; a replaced identical file is unknown");
  if (!ruleWindow || !ruleWindow->Lock()) return 2;
@@ -724,6 +725,67 @@ int main(){
            bytes(previewOut + "/different") == "abd" && bytes(previewOut + "/nested/equal") == "same content" &&
            bytes(previewOut + "/new") == "queued, not copied yet",
        "ordinary queue Skip still works after read-only rule preview");
+ // Start a fresh job; prior manual Skip All must not carry over. Replace the
+ // active verified destination while its preview is open, preserving its bytes.
+ for (const auto &path : {previewIn, previewOut})
+   std::ofstream(path + "/equal") << "equal standalone pair";
+ Job applyJob{Action::Copy, {previewIn + "/first", previewIn + "/nested", previewIn + "/equal",
+                             previewIn + "/different"}, previewOut};
+ FreezeLocalJob(applyJob, applyJob.destination);
+ const auto applyId = window->queue->Enqueue(applyJob);
+ if (!waitForQuestion(applyId, "copyRulePreview")) return 2;
+ window->Lock();
+ const auto activeQuestion = window->conflicts.back().GetInt64("request", -1);
+ const bool injected = window->queue->Answer(Decision::ApplyPreview, activeQuestion);
+ showRule->Invoke();
+ window->Unlock();
+ check(!injected && previewDisplays(4) && observed["/first"] == "Verified identical" &&
+           observed["/nested/equal"] == "Verified identical" && observed["/equal"] == "Verified identical" &&
+           observed["/different"] == "Different",
+       "only the displayed verified matches are eligible, not an ordinary conflict answer");
+ if (rename((previewOut + "/first").c_str(), (previewOut + "/previous-first").c_str())) return 2;
+ std::ofstream(previewOut + "/first") << bytes(previewIn + "/first");
+ if (!ruleWindow || !ruleWindow->Lock()) return 2;
+ auto *apply = dynamic_cast<BButton *>(ruleWindow->FindView("apply conflict preview"));
+ if (!apply || !apply->IsEnabled() || apply->Invoke() != B_OK) return 2;
+ ruleWindow->Unlock();
+ char resolvedOut[B_PATH_NAME_LENGTH];
+ if (!realpath(previewOut.c_str(), resolvedOut)) return 2;
+ auto atConflict = [&](const char *leaf) {
+   return wait([&] {
+     const auto &event = window->conflicts.back();
+     return event.GetInt64("operation", 0) == applyId && event.GetInt64("request", 0) > activeQuestion &&
+            event.GetString("path", "") == std::string(resolvedOut) + "/" + leaf;
+   });
+ };
+ if (!atConflict("first")) return 2;
+ window->Lock();
+ skipRule->Invoke();
+ window->Unlock();
+ if (!atConflict("different")) return 2;
+ window->Lock();
+ auto *keepRule = dynamic_cast<BButton *>(window->FindView("Keep both"));
+ if (!keepRule || keepRule->IsHidden() || keepRule->Invoke() != B_OK) return 2;
+ window->Unlock();
+ if (!wait([&] {return window->queue->Report(applyId) != nullptr;})) return 2;
+ const auto rulePage = window->queue->Report(applyId)->details->Page(0, 50);
+ std::set<std::string> appliedTo;
+ bool manuallySkipped = false;
+ for (const auto &row : rulePage.outcomes) {
+   if (row.status == "skipped" && row.detail == "Skipped by verified-identical rule (SHA-256).")
+     appliedTo.insert(row.source);
+   if (row.source == previewIn + "/first" && row.status == "skipped" && row.detail.empty())
+     manuallySkipped = true;
+ }
+ check(!rulePage.incomplete && manuallySkipped &&
+           appliedTo == std::set<std::string>{previewIn + "/nested/equal", previewIn + "/equal"} &&
+           bytes(previewOut + "/first") == "same before replacement" &&
+           bytes(previewOut + "/previous-first") == bytes(previewIn + "/first") &&
+           bytes(previewOut + "/equal") == bytes(previewIn + "/equal") &&
+           bytes(previewOut + "/nested/equal") == bytes(previewIn + "/nested/equal") &&
+           bytes(previewOut + "/different") == "abd" && bytes(previewOut + "/different (2)") == "abc" &&
+           bytes(previewIn + "/different") == "abc",
+       "Apply rechecks identity, skips only verified files including nested, and retains ordinary Keep both");
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");
  window->Lock();

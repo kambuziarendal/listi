@@ -49,6 +49,8 @@ public:
 private:
   friend class ProgressView;
   void PreviewCopyRule(int64 request);
+  bool ApplyCopyRule(int64 request, int64 preview);
+  int64 previewSerial = 0;
   std::shared_ptr<Listi::CopyRulePreview> rulePreview;
   bool canPreview = false;
   void NotifyErrorDismissed(int64 operation, const char *path);

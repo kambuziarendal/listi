@@ -14,6 +14,18 @@ using namespace ManifestFiles;
 bool SameNode(const struct stat &a, const struct stat &b) {
   return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
+// Reserve only a small share of process descriptors, even across queue windows.
+std::atomic<unsigned> pinnedPairs{0};
+struct PinBudget {
+  PinBudget() {
+    static const unsigned limit = std::clamp<long>(sysconf(_SC_OPEN_MAX) / 16, 1, 128);
+    if (pinnedPairs.fetch_add(1) >= limit) {
+      --pinnedPairs;
+      throw std::runtime_error("Live file identity limit reached; use ordinary conflict handling.");
+    }
+  }
+  ~PinBudget() { --pinnedPairs; }
+};
 struct ScanLimit : std::runtime_error { using std::runtime_error::runtime_error; };
 struct Pair {
   std::string source, destination;
@@ -50,11 +62,72 @@ std::string Digest(const std::string &path, const struct stat &expected,
 }
 }
 
+// Keep both nodes alive: a stat tuple alone cannot detect an inode recycled
+// for a byte-identical replacement on a filesystem with coarse timestamps.
+struct CopyRulePins {
+  PinBudget budget;
+  ManifestFiles::Descriptor source, destination;
+  static int Open(const std::string &path, const struct stat &revision) {
+    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) ManifestFiles::SystemError("Pin " + path);
+    struct stat node;
+    if (fstat(fd, &node) || !ManifestFiles::SameRevision(node, revision)) {
+      close(fd);
+      throw std::runtime_error("File changed before its identity could be retained.");
+    }
+    return fd;
+  }
+  explicit CopyRulePins(const Pair &pair)
+      : source(Open(pair.source, pair.revision.source)),
+        destination(Open(pair.destination, pair.revision.destination)) {}
+};
+
+void CopyRulePreview::Offer(CopyRuleMatches offer) {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!closed) matches = std::move(offer);
+}
+bool CopyRulePreview::Accept() {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (closed || accepted || matches.empty()) return false;
+  accepted = true;
+  return true;
+}
+CopyRuleMatches CopyRulePreview::TakeMatches() {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!accepted) return {};
+  return std::move(matches);
+}
+void CopyRulePreview::Close() {
+  std::lock_guard<std::mutex> lock(mutex);
+  closed = true;
+  if (!accepted) matches.clear();
+}
+void CopyRulePreview::Expire() {
+  std::lock_guard<std::mutex> lock(mutex);
+  expired = true;
+  matches.clear();
+}
+
+bool StillMatchesCopyRule(const std::string &source, const CopyRuleMatch &match,
+                          const std::function<bool()> &proceed) {
+  try {
+    if (!match.pins) return false;
+    if (!proceed()) throw Cancelled();
+    if (Digest(source, match.revision.source, proceed) != match.digest ||
+        Digest(match.destination, match.revision.destination, proceed) != match.digest)
+      return false;
+    Current(source, match.revision.source);
+    Current(match.destination, match.revision.destination);
+    return true;
+  } catch (const Cancelled &) { throw; }
+    catch (const std::exception &) { return false; }
+}
+
 void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const CopyConflict &at,
     const CopyPairRevision &atRevision, const std::map<std::string, CopyPairRevision> &roots,
     const std::function<EntryOutcome(const std::string &)> &pending,
     const std::function<bool(const std::string &, const std::string &, const struct stat &)> &merge,
-    const std::function<bool()> &proceed, CopyRulePreview &preview) {
+    const std::function<bool()> &proceed, CopyRulePreview &preview, CopyRuleMatches *matches) {
   using namespace ManifestFiles;
   const std::string destination = Canonical(job.destination);
   const auto folderIdentity = Destination::Identity(destination, job.expectedDestination);
@@ -76,7 +149,11 @@ void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const C
       throw ScanLimit("Scan limit reached at " + from + ". Preview incomplete.");
     const auto outcome = pending(from);
     if (outcome.status != "unprocessed") return;
-    if (!outcome.destination.empty()) to = outcome.destination;
+    // Unvisited root rows are seeded with the requested folder spelling, but
+    // Execute resolves that folder before deriving its actual destination.
+    if (!outcome.destination.empty() &&
+        (depth != 0 || outcome.destination != Join(job.destination, Leaf(from))))
+      to = outcome.destination;
     if (from == at.source) to = at.destination;
     const auto unknown = [&](const std::string &why) {
       preview.rows.push_back({from, to, "Unknown: " + why});
@@ -204,6 +281,18 @@ void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const C
       Current(files[i].destination, files[i].revision.destination);
     } catch (const std::exception &error) {
       preview.rows[compared[i].row].result = std::string("Unknown: ") + error.what();
+    }
+    if (preview.rows[compared[i].row].result == "Verified identical") {
+      try {
+        if (matches) {
+          auto pins = std::make_shared<CopyRulePins>(files[i]);
+          matches->emplace(files[i].source, CopyRuleMatch{files[i].destination,
+                           compared[i].matchedDigest, files[i].revision, std::move(pins)});
+        }
+        ++preview.matchCount;
+      } catch (const std::exception &error) {
+        preview.rows[compared[i].row].result = std::string("Unknown: ") + error.what();
+      }
     }
   }
 }

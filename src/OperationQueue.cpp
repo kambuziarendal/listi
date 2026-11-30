@@ -27,7 +27,7 @@
 #include <sys/stat.h>
 namespace {
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp',
-                 kDismissError = 'jder', kPreviewIdentical = 'jpvi';
+                 kDismissError = 'jder', kPreviewIdentical = 'jpvi', kApplyCopyRule = 'japr';
 
 void RequireAvailableEndpoints(const Listi::Job &job, bool resolveLinks = false) {
   const auto requireAvailable = [resolveLinks](const std::string &path) {
@@ -383,6 +383,10 @@ public:
     }
     case kPreviewIdentical:
       owner->PreviewCopyRule(m->GetInt64("request", -1));
+      break;
+    case kApplyCopyRule:
+      if (owner->ApplyCopyRule(m->GetInt64("request", -1), m->GetInt64("preview", -1)))
+        ShowChoices(false);
       break;
     case kAnswer: {
       auto decision = static_cast<Listi::Decision>(m->GetInt32("decision", 4));
@@ -946,14 +950,30 @@ bool OperationQueue::Proceed() {
 }
 void OperationQueue::PreviewCopyRule(int64 request) {
   auto state = std::make_shared<Listi::CopyRulePreview>();
+  BMessage apply(kApplyCopyRule);
   {
     std::lock_guard<std::mutex> lock(mutex);
     if (!awaitingAnswer || !canPreview || request != conflictSerial || answer >= 0 ||
         cancel || stopping || (rulePreview && !rulePreview->closed)) return;
+    apply.AddInt64("request", request);
+    apply.AddInt64("preview", ++previewSerial);
     rulePreview = state;
   }
   changed.notify_all();
-  Listi::ShowCopyRulePreview(std::move(state));
+  Listi::ShowCopyRulePreview(std::move(state), BMessenger(view), apply);
+}
+bool OperationQueue::ApplyCopyRule(int64 request, int64 preview) {
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!awaitingAnswer || !canPreview || request != conflictSerial || preview != previewSerial ||
+        answer >= 0 || cancel || stopping || !rulePreview || !rulePreview->ready ||
+        rulePreview->closed || rulePreview->expired || !rulePreview->error.empty() ||
+        !rulePreview->matchCount || !rulePreview->Accept())
+      return false;
+    answer = int(Listi::Decision::ApplyPreview);
+  }
+  changed.notify_all();
+  return true;
 }
 Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyConflict *copy, const std::string *fatDestination,
                                     bool skipOnly) {
@@ -1016,7 +1036,11 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
     served->ready = true;
     l.lock();
   }
-  if (rulePreview) rulePreview->expired = true;
+  if (rulePreview) {
+    if (answer == int(Listi::Decision::ApplyPreview) && !cancel && !stopping)
+      copy->applyPreview(*rulePreview);
+    rulePreview->Expire();
+  }
   rulePreview.reset();
   canPreview = false;
   awaitingAnswer = false;

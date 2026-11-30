@@ -2,24 +2,47 @@
 #pragma once
 #include "FileOperation.h"
 #include <atomic>
+#include <mutex>
+
+class BMessenger;
+class BMessage;
 
 namespace Listi {
 struct CopyRuleRow {
   std::string source, destination, result;
 };
+struct CopyPairRevision {
+  struct stat source{}, destination{};
+};
+struct CopyRulePins;
+struct CopyRuleMatch {
+  std::string destination, digest;
+  CopyPairRevision revision;
+  std::shared_ptr<const CopyRulePins> pins;
+};
+using CopyRuleMatches = std::map<std::string, CopyRuleMatch>;
 struct CopyRulePreview {
   std::atomic<bool> closed{false}, ready{false}, expired{false};
   std::vector<CopyRuleRow> rows;
   std::string error;
+  size_t matchCount = 0;
+  void Offer(CopyRuleMatches);
+  bool Accept();
+  CopyRuleMatches TakeMatches();
+  void Close();
+  void Expire();
+private:
+  std::mutex mutex;
+  CopyRuleMatches matches;
+  bool accepted = false;
 };
-struct CopyPairRevision {
-  struct stat source{}, destination{};
-};
+bool StillMatchesCopyRule(const std::string &source, const CopyRuleMatch &,
+                          const std::function<bool()> &proceed);
 // Executed on the blocked copy worker. Never invoke a decision or mutate the job.
 void InspectCopyConflicts(const Job &, const std::string &activeRoot, const CopyConflict &,
     const CopyPairRevision &, const std::map<std::string, CopyPairRevision> &roots,
     const std::function<EntryOutcome(const std::string &)> &pending,
     const std::function<bool(const std::string &, const std::string &, const struct stat &)> &merge,
-    const std::function<bool()> &proceed, CopyRulePreview &);
-void ShowCopyRulePreview(std::shared_ptr<CopyRulePreview>);
+    const std::function<bool()> &proceed, CopyRulePreview &, CopyRuleMatches *matches = nullptr);
+void ShowCopyRulePreview(std::shared_ptr<CopyRulePreview>, const BMessenger &, const BMessage &);
 }

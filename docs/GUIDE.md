@@ -226,8 +226,14 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   that can merge. Only **Verified identical** matches the proposed skip rule:
   both files were read and their SHA-256 hashes matched. **Different** and
   **Unknown** are not matches. This snapshot checks file contents, not BFS
-  attributes. It does not apply the rule. Close or cancel the preview to
-  return to the same question; Skip, Keep both and Abort still work normally.
+  attributes. Close the preview without applying to leave the question unanswered.
+  Choose **Skip verified matches** to use only the matches shown, for this copy
+  job only. Listi rechecks each pair's identity and contents when it reaches
+  that conflict. Replaced files, changed or unreadable pairs and other
+  nonmatches still use ordinary conflict handling. If the preview cannot keep
+  both files open within its descriptor budget, it marks that pair **Unknown**. **Details** identifies
+  each file actually skipped by the rule. Manual Skip, Keep both and Abort
+  remain available at ordinary conflicts.
 - Existing folders can merge. A folder with a different on-disk spelling is
   not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.

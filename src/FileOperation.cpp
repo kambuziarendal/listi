@@ -280,6 +280,7 @@ struct Runner {
   std::map<NodeKey, std::string> publishedFiles;
   std::set<NodeKey> selectedTransferRoots;
   std::map<std::string, CopyPairRevision> previewRoots;
+  CopyRuleMatches approvedMatches;
   void GuardTransferSelection(const Job &job) {
     if (job.action != Action::Copy && job.action != Action::Move)
       return;
@@ -625,7 +626,8 @@ struct Runner {
   Decision AskCopy(const std::string &src, const std::string &dst, const std::string &proposed,
                    const struct stat &source, const struct stat &existing) {
     CopyConflict question{src, dst, proposed, source.st_size, existing.st_size,
-                          source.st_mtime, existing.st_mtime, true, {}};
+                          source.st_mtime, existing.st_mtime, true, {}, {}};
+    bool applied = false;
     if (guardedJob->action == Action::Copy && !previewRoots.empty()) {
       question.preview = [&](const std::function<bool()> &proceed, CopyRulePreview &preview) {
         auto pending = [&](const std::string &path) -> EntryOutcome {
@@ -644,11 +646,33 @@ struct Runner {
           auto parent = PinParent(ParentLocation(to), {});
           return parent.HasExactLeaf(Leaf(to));
         };
+        CopyRuleMatches offered;
         InspectCopyConflicts(*guardedJob, guardedSource, question, {source, existing},
-                             previewRoots, pending, merge, proceed, preview);
+                             previewRoots, pending, merge, proceed, preview, &offered);
+        preview.Offer(std::move(offered));
+      };
+      question.applyPreview = [&](CopyRulePreview &preview) {
+        approvedMatches = preview.TakeMatches();
+        applied = !approvedMatches.empty();
       };
     }
-    return h.copyConflict(question);
+    for (;;) {
+      const auto it = approvedMatches.find(src);
+      if (it != approvedMatches.end()) {
+        const auto match = std::move(it->second);
+        approvedMatches.erase(it);
+        if (dst == match.destination && StillMatchesCopyRule(src, match, [&] { Check(); return true; })) {
+          Outcome(src, dst).detail = "Skipped by verified-identical rule (SHA-256).";
+          return Decision::Skip;
+        }
+      }
+      const auto decision = h.copyConflict(question);
+      if (decision != Decision::ApplyPreview) return decision;
+      // An affirmative preview is a snapshot for this runner, not Skip All.
+      // A nonmatching active pair must still ask its ordinary conflict question.
+      if (!applied) return Decision::Abort;
+      applied = false;
+    }
   }
   bool ChooseSeparate(const std::string &src, std::string &dst, const struct stat &source,
                       const struct stat &existing, const std::string &reason) {
