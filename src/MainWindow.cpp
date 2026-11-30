@@ -4,6 +4,7 @@
 #include "../build/ListiBuildIdentity.h"
 #include "FileClipboard.h"
 #include <Alert.h>
+#include <FilePanel.h>
 #include <Invoker.h>
 #include <sys/utsname.h>
 #include "MainWindow.h"
@@ -43,6 +44,7 @@
 #include <FindDirectory.h>
 #include <Path.h>
 #include "SearchWindow.h"
+#include "PathListPanel.h"
 #include "ShelfController.h"
 #include "ShelfWindow.h"
 #include "ImagePreview.h"
@@ -172,6 +174,7 @@ class MainWindow : public Listi::WorkingWindow {
   Listi::ClipboardFlow clipboard{*actionArea, queue};
   Listi::FileDropFlow fileDrop{*actionArea, queue, BMessenger(this), service};
   Listi::FileOperationFlow fileOperations{*actionArea, queue, clipboard, BMessenger(this)};
+  std::unique_ptr<BFilePanel> pathListFolder;
   std::unique_ptr<Listi::TerminalDock> terminalDock;
   BMessenger cliQuitAlert;
   bool closeCLIOnQuit = false;
@@ -545,6 +548,58 @@ class MainWindow : public Listi::WorkingWindow {
         }
       } catch (const std::exception &e) {
         PostMainWindowNotice(e.what());
+      }
+      break;
+    case Listi::kImportPathList: try {
+      if (pathListFolder && pathListFolder->IsShowing()) {
+        pathListFolder->Window()->Activate();
+        break;
+      }
+      auto &panel = split->Panel(source);
+      auto path = panes[source]->SelectedPath();
+      if (panel.Current() != PanelPage::Files || path.empty() ||
+          !panes[source]->SelectedFolder().empty()) {
+        PostMainWindowNotice("Select one local path-list file first.");
+        break;
+      }
+      auto ids = panes[source]->SelectedLocalIdentities(1);
+      if (!ids.count(path)) {
+        PostMainWindowNotice("Refresh and select a local path-list file.");
+        break;
+      }
+      BMessage accepted(Listi::kImportFromFolder);
+      accepted.AddString("list", path.c_str());
+      accepted.AddInt64("device", ids.at(path).device);
+      accepted.AddInt64("node", ids.at(path).inode);
+      accepted.AddInt32("pane", source);
+      BMessenger target(this);
+      entry_ref start;
+      const auto initial = get_ref_for_path(panes[source]->SearchRoot(), &start);
+      pathListFolder = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target,
+          initial == B_OK ? &start : nullptr, B_DIRECTORY_NODE, false, &accepted,
+          nullptr, true);
+      pathListFolder->Window()->SetTitle("Choose working folder for path list");
+      pathListFolder->SetButtonLabel(B_DEFAULT_BUTTON, "Import from this folder");
+      pathListFolder->Show();
+      break;
+    } catch (const std::exception &e) {
+      PostMainWindowNotice(e.what());
+      break;
+    }
+    case Listi::kImportFromFolder:
+      if (source == m->GetInt32("pane", -1) && split->Panel(source).Current() == PanelPage::Files) {
+        entry_ref ref;
+        if (m->FindRef("refs", &ref) != B_OK) break;
+        BPath folder(&ref);
+        if (folder.InitCheck() != B_OK) {
+          PostMainWindowNotice("Selected working folder is unavailable.");
+          break;
+        }
+        split->Panel(source).OpenPathList(
+            {m->GetString("list", ""), m->GetInt64("device", -1), m->GetInt64("node", -1)},
+            folder.Path());
+        split->RefreshPanels();
+        split->Focus();
       }
       break;
     case kSearchEdit:
@@ -1012,6 +1067,7 @@ public:
       for (int i = 0; i < (prefs.SinglePane() ? 1 : 2); ++i) {
         text += i == 0 ? "\nPanel 1: " : "\nPanel 2: ";
         switch (split->Panel(i).Current()) {
+        case PanelPage::Imported: text += "Imported path list"; break;
         case PanelPage::Flat: text += "Flat View"; break;
         case PanelPage::Search: text += "Search"; break;
         case PanelPage::History: text += "Folder history"; break;

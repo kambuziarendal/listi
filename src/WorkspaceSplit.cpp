@@ -286,7 +286,7 @@ void WorkspaceSplit::HandlePageCommand(const BMessage &message) {
   const int pane = message.GetInt32("pane", -1);
   if (pane < 0 || pane > 1 || !paneVisible[pane] ||
       (!prefs.IsSmidja() && Panel(pane).Current() != PanelPage::Flat &&
-       Panel(pane).Current() != PanelPage::History))
+       Panel(pane).Current() != PanelPage::History && Panel(pane).Current() != PanelPage::Imported))
     return;
   if (message.what == kClosePanelPage) {
     ClosePanelTool(pane);
@@ -344,6 +344,7 @@ void WorkspaceSplit::TogglePanelPreview() {
 
 bool WorkspaceSplit::DismissPanelTool() {
   switch (Panel(source).Current()) {
+  case PanelPage::Imported:
   case PanelPage::History:
   case PanelPage::Flat:
   case PanelPage::Preview:

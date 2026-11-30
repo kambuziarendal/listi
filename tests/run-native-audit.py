@@ -27,7 +27,7 @@ sevenzip-backend archive-passwords archive-jobs ar-writer arj-writer rar-store
 cab-writer lha-writer preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows folder-tabs application-services settings-window
 workspace-layout workspace-editor miller-columns navigation-history selection-model type-to-select
 pane-filter pane-search-list file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller file-search
-live-search search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
+live-search path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
 inspector-content inspector-document inspector-editor inspector-photo
 terminal-session terminal-dock bulk-rename bulk-rename-window shelf shelf-collections
 shelf-collections-window named-entry file-properties attribute-columns

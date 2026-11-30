@@ -736,6 +736,8 @@ local volume. It does not follow symbolic links or enter Trash. **Stop scan**
 keeps the rows received so far. A stopped scan, unreadable branch or scan limit
 (5,000 results or 250,000 entries examined) is reported as incomplete.
 
+Select a local regular file containing NUL-terminated paths, then choose **Listi → Import selected NUL path list…**. Pick the working folder explicitly: relative paths use that folder; absolute paths keep their location. The panel lists available entries in input order and names missing or unavailable entries separately. Newlines in names display as `\n`; names are never interpreted as commands. **Copy references** follows visible row order; **Show original** rechecks file identity. A missing final NUL, empty record or read limit makes the import incomplete. Even a complete list says nothing about the producing command's exit status. **Close list** returns to the files.
+
 In **Smiðja**, **Listi > Find files** (Command+Shift+F) opens **Search** in the active panel. Enter a name fragment and press Enter. Click **Files** to return to the same file list, then **Search** to resume without restarting. **Quick view** opens **Preview** in the opposite panel. Close a tool with **×**; closing the last tool removes the tab row. Outside Smiðja, Find files still opens its own window.
 
 **Listi > Find files** combines a name fragment or BFS formula with extension,

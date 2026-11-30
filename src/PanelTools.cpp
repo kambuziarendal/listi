@@ -8,6 +8,7 @@
 #include "ImagePreview.h"
 #include "Pane.h"
 #include "SearchWindow.h"
+#include "PathListPanel.h"
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <Window.h>
@@ -77,7 +78,7 @@ bool PanelTools::CloseEditor() {
 
 void PanelTools::EnableTools(bool enabled) {
   toolsEnabled = enabled;
-  if (!enabled && current != PanelPage::Flat && current != PanelPage::History)
+  if (!enabled && current != PanelPage::Flat && current != PanelPage::History && current != PanelPage::Imported)
     ShowPage(PanelPage::Files);
   else
     UpdateTabs();
@@ -94,6 +95,9 @@ void PanelTools::FocusCurrent() {
     Page(current)->MessageReceived(&focus);
     break;
   }
+  case PanelPage::Imported:
+    Page(current)->FindView("search results")->MakeFocus();
+    break;
   case PanelPage::History:
   case PanelPage::Preview:
     Page(current)->MakeFocus();
@@ -105,6 +109,12 @@ void PanelTools::OpenFlat(const std::shared_ptr<Shelf> &shelf) {
   if (current == PanelPage::Files)
     Open(PanelPage::Flat,
          CreateFlatView(BMessenger(Window()), shelf, files.Path(), pane));
+}
+
+void PanelTools::OpenPathList(SearchHit list, std::string folder) {
+  if (current == PanelPage::Files)
+    Open(PanelPage::Imported,
+         CreatePathListPanel(BMessenger(Window()), pane, std::move(list), std::move(folder)));
 }
 
 bool PanelTools::OpenHistory(const char *source) {
@@ -167,7 +177,7 @@ void PanelTools::RemovePage(PanelPage page) {
 
 void PanelTools::ShowPage(PanelPage page) {
   if (current != page) {
-    if (current == PanelPage::Flat || current == PanelPage::History)
+    if (current == PanelPage::Flat || current == PanelPage::History || current == PanelPage::Imported)
       RemovePage(current);
     else
       Page(current)->Hide();
