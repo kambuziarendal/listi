@@ -215,6 +215,15 @@ int main(){
  BMessage oldPause(*pause->Message()), oldCancel(*cancelJob->Message()),
      oldCancelAll(*cancelAll->Message());
  const std::string conflictText = summary->Text();
+ BMessage delayedFile(kJobUpdate);
+ delayedFile.AddInt64("operation", active);
+ delayedFile.AddInt64("bytes", 17);
+ delayedFile.AddString("path", "/older/progress/file");
+ window->queue->PresentEvent(delayedFile);
+ auto *questionPath = dynamic_cast<BStringView *>(window->FindView("current-file"));
+ check(questionPath && std::string(questionPath->Text()) == oldConflict.GetString("path", "") &&
+           conflictText == summary->Text(),
+       "late progress within this same job preserves the displayed conflict path and question");
  check(oldConflict.GetInt64("operation", 0) == active &&
            oldPause.GetInt64("operation", 0) == active &&
            oldCancel.GetInt64("operation", 0) == active &&
@@ -811,7 +820,7 @@ int main(){
  auto *newerRule = dynamic_cast<BButton *>(window->FindView("preview newer destinations"));
  if (!newerRule || newerRule->IsHidden() || newerRule->Invoke() != B_OK) return 2;
  window->Unlock();
- check(previewDisplays(5, "Skip when destination is newer") &&
+ check(previewDisplays(5, "Conflicts with newer destinations") &&
            observed["/older-source"] == "Destination newer" && observed["/replaced"] == "Destination newer" &&
            observed["/older-destination"] == "Source newer" && observed["/equal-time"] == "Same modification time" &&
            observed["/unavailable"].find("Unknown:") == 0,
@@ -876,7 +885,7 @@ int main(){
    auto *pick = bar->SubmenuAt(0)->ItemAt(smaller ? 1 : 0);
    if (!pick || static_cast<BInvoker *>(pick)->Invoke() != B_OK) return 2;
    window->Unlock();
-   check(previewDisplays(5, smaller ? "Skip when destination is smaller" : "Skip when destination is larger") &&
+   check(previewDisplays(5, smaller ? "Conflicts with smaller destinations" : "Conflicts with larger destinations") &&
              observed["/size-match"] == direction && observed["/size-stale"] == direction &&
              observed["/size-other"] == (smaller ? "Destination larger" : "Destination smaller") &&
              observed["/size-equal"] == "Same size" && observed["/size-empty"] == "Same size",
@@ -905,6 +914,64 @@ int main(){
              bytes(previewOut + "/size-equal") == "B" && bytes(previewIn + "/size-equal") == "A",
          "size rule credits only the still-current match and leaves files unchanged");
  }
+ // Keep both is a separate preview decision. Occupy the old suggestion,
+ // replace a later target, and remove another while the snapshot is open.
+ Job keepJob{Action::Copy, {}, previewOut};
+ for (const char *name : {"keep.txt", "replaced.txt", "vanished.txt", "later.txt"}) {
+   const auto from = previewIn + "/" + name, to = previewOut + "/" + name;
+   std::ofstream(from) << "incoming";
+   std::ofstream(to) << "existing";
+   if (!stamp(from, 1700000100) || !stamp(to, 1700000200)) return 2;
+   keepJob.sources.push_back(from);
+ }
+ const std::string treeName = "/keep-type-change", childName = treeName + "/child";
+ for (const auto &parent : {previewIn, previewOut}) {
+   if (mkdir((parent + treeName).c_str(), 0700)) return 2;
+   std::ofstream(parent + childName) << "regular file before preview";
+   if (!stamp(parent + childName, parent == previewIn ? 1700000100 : 1700000200)) return 2;
+ }
+ keepJob.sources.push_back(previewIn + treeName);
+ FreezeLocalJob(keepJob, keepJob.destination);
+ const auto keepId = window->queue->Enqueue(keepJob);
+ if (!atConflict(keepId, 0, "keep.txt")) return 2;
+ window->Lock();
+ newerRule->Invoke();
+ window->Unlock();
+ if (!previewDisplays(5, "Conflicts with newer destinations") || observed[childName] != "Destination newer") return 2;
+ std::ofstream(previewOut + "/keep (2).txt") << "occupied during preview";
+ const auto changedTarget = previewOut + "/replaced.txt";
+ if (rename(changedTarget.c_str(), (changedTarget + ".original").c_str()) ||
+     unlink((previewOut + "/vanished.txt").c_str())) return 2;
+ for (const auto &parent : {previewIn, previewOut}) {
+   if (unlink((parent + childName).c_str()) || mkdir((parent + childName).c_str(), 0700)) return 2;
+ }
+ std::ofstream(previewIn + childName + "/unexpected") << "not part of the preview";
+ std::ofstream(changedTarget) << "existing";
+ if (!stamp(changedTarget, 1700000200) || !ruleWindow->Lock()) return 2;
+ auto *keepMatches = dynamic_cast<BButton *>(ruleWindow->FindView("keep both conflict preview"));
+ if (!keepMatches || !keepMatches->IsEnabled() || keepMatches->Invoke() != B_OK) return 2;
+ ruleWindow->Unlock();
+ for (const char *name : {"replaced.txt", "vanished.txt", "keep-type-change/child"}) {
+   if (!atConflict(keepId, 0, name)) return 2;
+   window->Lock();
+   skipRule->Invoke();
+   window->Unlock();
+ }
+ if (!wait([&] { return window->queue->Report(keepId) != nullptr; })) return 2;
+ const auto keepPage = window->queue->Report(keepId)->details->Page(0, 10);
+ std::set<std::string> keptDestinations;
+ for (const auto &row : keepPage.outcomes)
+   if (row.status == "copied" && row.detail.find("Kept both by rule: Destination newer.") != std::string::npos)
+     keptDestinations.insert(row.destination);
+ const auto keptFirst = std::string(resolvedOut) + "/keep (3).txt", keptLater = std::string(resolvedOut) + "/later (2).txt";
+ check(!keepPage.incomplete && keepPage.outcomes.size() == 6 &&
+           access((previewOut + childName + "/unexpected").c_str(), F_OK) != 0 &&
+           keptDestinations == std::set<std::string>{keptFirst, keptLater} &&
+           bytes(keptFirst) == "incoming" && bytes(keptLater) == "incoming" &&
+           bytes(previewOut + "/keep.txt") == "existing" && bytes(previewOut + "/later.txt") == "existing" &&
+           bytes(previewOut + "/keep (2).txt") == "occupied during preview" &&
+           bytes(changedTarget) == "existing" && access((previewOut + "/vanished.txt").c_str(), F_OK) != 0,
+       "Keep both publishes only approved current pairs at free names and reports actual destinations");
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");
  window->Lock();

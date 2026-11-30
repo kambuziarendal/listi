@@ -96,6 +96,13 @@ bool Exists(const std::string &p, struct stat *st = nullptr) {
   Fail(p);
   return false;
 }
+// A rule approval is consumed before staging. If it becomes stale, retry
+// the original conflict without that approval after discarding the private stage.
+struct StaleKeepBoth : std::runtime_error {
+  StaleKeepBoth() : std::runtime_error("Keep-both preview is no longer current.") {}
+};
+using KeptMatch = std::optional<CopyRuleMatch>;
+
 struct Runner {
   const Hooks &h;
   bool skipAll = false, replaceStagedMembers = false;
@@ -623,8 +630,8 @@ struct Runner {
         return errno == ENOENT ? proposed : "";
     }
   }
-  Decision AskCopy(const std::string &src, const std::string &dst, const std::string &proposed,
-                   const struct stat &source, const struct stat &existing) {
+  Decision AskCopy(const std::string &src, const std::string &dst, std::string &proposed,
+                   const struct stat &source, const struct stat &existing, KeptMatch *kept) {
     CopyConflict question{src, dst, proposed, source.st_size, existing.st_size,
                           source.st_mtime, existing.st_mtime, true, {}, {}};
     bool applied = false;
@@ -659,11 +666,22 @@ struct Runner {
     for (;;) {
       const auto it = approvedMatches.find(src);
       if (it != approvedMatches.end()) {
-        const auto match = std::move(it->second);
+        auto match = std::move(it->second);
         approvedMatches.erase(it);
         if (dst == match.destination && StillMatchesCopyRule(src, match, [&] { Check(); return true; })) {
-          Outcome(src, dst).detail = LabelsFor(match.rule).detail;
-          return Decision::Skip;
+          if (!match.keepBoth) {
+            Outcome(src, dst).detail = LabelsFor(match.rule).detail;
+            return Decision::Skip;
+          }
+          if (kept) {
+            // The ordinary suggestion may have been occupied while the preview was open.
+            auto available = SeparateName(dst, false);
+            if (!available.empty()) {
+              proposed = std::move(available);
+              kept->emplace(std::move(match));
+              return Decision::KeepBoth;
+            }
+          }
         }
       }
       const auto decision = h.copyConflict(question);
@@ -675,15 +693,15 @@ struct Runner {
     }
   }
   bool ChooseSeparate(const std::string &src, std::string &dst, const struct stat &source,
-                      const struct stat &existing, const std::string &reason) {
+                      const struct stat &existing, const std::string &reason, KeptMatch *kept = nullptr) {
     if (skipAll) {
       ++result.skipped;
       return false;
     }
-    const auto proposed = SeparateName(dst, S_ISDIR(source.st_mode));
+    auto proposed = SeparateName(dst, S_ISDIR(source.st_mode));
     if (h.copyConflict && !h.privateStaging && !guardedJob->copyForArchiveMove &&
         !proposed.empty()) {
-      const auto decision = AskCopy(src, dst, proposed, source, existing);
+      const auto decision = AskCopy(src, dst, proposed, source, existing, kept);
       if (decision == Decision::Abort)
         throw Cancelled();
       if (decision == Decision::Skip || decision == Decision::SkipAll) {
@@ -701,7 +719,7 @@ struct Runner {
     throw std::runtime_error(reason + "; not replaced or merged. Choose a separate name.");
   }
   bool Allow(std::string &dst, const std::string &src, const struct stat &incoming,
-             const struct stat &existing, bool &keepBoth) {
+             const struct stat &existing, bool &keepBoth, KeptMatch &kept) {
     if (guardedJob && guardedJob->action == Action::Duplicate)
       throw std::runtime_error(
           dst + ": already exists; duplicate does not overwrite");
@@ -711,11 +729,11 @@ struct Runner {
     else if (h.copyConflict && !h.privateStaging && !guardedJob->copyForArchiveMove &&
         S_ISREG(incoming.st_mode) &&
         S_ISREG(existing.st_mode)) {
-      const auto proposed = SeparateName(dst, false);
+      auto proposed = SeparateName(dst, false);
       if (proposed.empty())
         d = h.conflict ? h.conflict(dst) : Decision::Abort;
       else
-        d = AskCopy(src, dst, proposed, incoming, existing);
+        d = AskCopy(src, dst, proposed, incoming, existing, &kept);
       if (d == Decision::KeepBoth) {
         if (proposed.empty())
           throw std::runtime_error(dst + ": no suitable new name");
@@ -1028,7 +1046,7 @@ struct Runner {
   struct stat PublishNewFile(const std::string &src, const std::string &dst,
                              const std::string &tmp, PinnedDirectory &parentDirectory,
                              FD &input, BNode &metadata, const struct stat &staged,
-                             bool &published, bool ntfsTarget) {
+                             bool &published, bool ntfsTarget, const KeptMatch &kept) {
     const int parent = parentDirectory.Descriptor();
     const auto leaf = Leaf(tmp);
     // BFS does not support hard links, and BEntry::MoveTo(false) checks
@@ -1042,11 +1060,19 @@ struct Runner {
       Fail(dst);
     parentDirectory.Verify();
     GuardSourceDirectories();
+    if (kept) {
+      const auto proceed = [&] { Check(); return true; };
+      if (!CopyRuleStageMatches(input.n, *kept, proceed) || !StillMatchesCopyRule(src, *kept, proceed))
+        throw StaleKeepBoth();
+      parentDirectory.Verify();
+    }
     FD final(openat(parent, Leaf(dst).c_str(), O_RDWR | O_CREAT | O_EXCL |
                     O_NOFOLLOW | O_CLOEXEC, 0600));
     if (final.n < 0) {
-      if (errno == EEXIST)
+      if (errno == EEXIST) {
+        if (kept) throw StaleKeepBoth();
         throw std::runtime_error(dst + ": new destination already exists; no file was replaced");
+      }
       Fail(dst);
     }
     published = true;
@@ -1131,7 +1157,20 @@ struct Runner {
       return true;
     };
     try {
-      const bool complete = CopyEntry(src, dst, depth, folder);
+      bool complete, retryConflict = false;
+      for (;;) {
+        KeptMatch kept;
+        try {
+          complete = CopyEntry(src, dst, depth, folder, kept, retryConflict);
+          break;
+        } catch (const StaleKeepBoth &) {
+          // No destination was published. Never reinterpret vanished files
+          // as consent to create a new file at the original conflicting name.
+          dst = kept->destination;
+          Outcome(src, dst);
+          retryConflict = true;
+        }
+      }
       if (!complete && !recordPartial())
         Outcome(src).status = "skipped";
       return complete;
@@ -1148,7 +1187,7 @@ struct Runner {
     }
   }
   bool CopyEntry(const std::string &src, std::string &dst, unsigned depth,
-                 bool &folder) {
+                 bool &folder, KeptMatch &kept, bool retryConflict) {
     Check();
     if (depth > 64)
       throw std::runtime_error("Folder tree exceeds the safe copy depth");
@@ -1174,6 +1213,21 @@ struct Runner {
       h.checkOverwrite(dst, before);
     if (existed && selectedTransferRoots.count(Key(before)))
       throw std::runtime_error(dst + ": destination is a selected source; left untouched");
+    bool keepBoth = false;
+    const auto offer = approvedMatches.find(src);
+    const bool pendingKeep = offer != approvedMatches.end() && offer->second.keepBoth &&
+                             offer->second.destination == dst;
+    if ((retryConflict || pendingKeep) &&
+        (!existed || !S_ISREG(st.st_mode) || !S_ISREG(before.st_mode))) {
+      // A vanished target isn't an ordinary new-file copy, and two
+      // replacements that are now directories aren't an approved merge.
+      if (pendingKeep) approvedMatches.erase(offer);
+      if (!existed) before.st_size = -1;
+      if (!ChooseSeparate(src, dst, st, before, "Previewed file pair changed"))
+        return false;
+      keepBoth = true;
+      existed = false;
+    }
     if (S_ISDIR(st.st_mode)) {
       if (existed && !S_ISDIR(before.st_mode))
         throw std::runtime_error(
@@ -1295,7 +1349,6 @@ struct Runner {
       Fail(parentPath);
     PinnedDirectory parentDirectory(parentPath, parentIdentity.st_dev,
                                     parentIdentity.st_ino);
-    bool keepBoth = false;
     if (existed) {
       const auto prior = publishedFiles.find(Key(before));
       std::string reason;
@@ -1304,7 +1357,7 @@ struct Runner {
       else if (!parentDirectory.HasExactLeaf(Leaf(dst)))
         reason = dst + ": replacement name does not match a confirmed directory entry";
       if (!reason.empty()) {
-        if (!ChooseSeparate(src, dst, st, before, reason))
+        if (!ChooseSeparate(src, dst, st, before, reason, &kept))
           return false;
         keepBoth = true;
         existed = false;
@@ -1315,7 +1368,7 @@ struct Runner {
             throw std::runtime_error(dst + ": NTFS directory durability is unavailable; "
                                          "existing files were left untouched. Copy to an unused name.");
         }
-        if (!Allow(dst, src, st, before, keepBoth))
+        if (!Allow(dst, src, st, before, keepBoth, kept))
           return false;
         if (keepBoth)
           existed = false;
@@ -1388,12 +1441,16 @@ struct Runner {
           Fail(tmp);
       } else {
         FD in(open(src.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK));
-        if (in.n < 0)
+        if (in.n < 0) {
+          if (kept) throw StaleKeepBoth();
           Fail(src);
+        }
         struct stat opened;
         if (fstat(in.n, &opened) || !S_ISREG(opened.st_mode) ||
-            !SameEntry(opened, st))
+            !SameEntry(opened, st)) {
+          if (kept) throw StaleKeepBoth();
           throw std::runtime_error(src + ": source changed before copying");
+        }
         auto copyAttributes = [&] {
           return OrdinaryAttributes(src, tmp, in.n, out.n, st.st_dev,
                                     stagingIdentity.st_dev);
@@ -1452,8 +1509,10 @@ struct Runner {
         } else {
           CopyBytes(in.n, out.n, src, dst, true);
           struct stat after;
-          if (fstat(in.n, &after) || !SameEntry(after, st))
+          if (fstat(in.n, &after) || !SameEntry(after, st)) {
+            if (kept) throw StaleKeepBoth();
             throw std::runtime_error(src + ": source changed while copying");
+          }
           SetMoveOwner(out.n, st, tmp);
           const bool useSourceMode = copyAttributes();
           GuardSourceDirectories();
@@ -1465,8 +1524,10 @@ struct Runner {
       }
       Check();
       struct stat current;
-      if (lstat(src.c_str(), &current) || !SameEntry(current, st))
+      if (lstat(src.c_str(), &current) || !SameEntry(current, st)) {
+        if (kept) throw StaleKeepBoth();
         throw std::runtime_error(src + ": source changed before commit");
+      }
       struct stat staged;
       if (fstatat(parent, leaf.c_str(), &staged, AT_SYMLINK_NOFOLLOW) ||
           staged.st_dev != stagingIdentity.st_dev ||
@@ -1492,7 +1553,7 @@ struct Runner {
         throw std::runtime_error(tmp + ": staging identity changed before publication");
       if (publishNewFile) {
         staged = PublishNewFile(src, dst, tmp, parentDirectory, stagedInput,
-                                stagedMetadata, staged, published, ntfsTarget);
+                                stagedMetadata, staged, published, ntfsTarget, kept);
       } else {
         CommitUnusedName(tmp, dst, staged, parentDirectory);
       }
@@ -1533,6 +1594,11 @@ struct Runner {
         throw std::runtime_error(dst + ": published, but recovery bookkeeping failed: " + error.what());
       }
       Done(src, dst, staged);
+      if (kept) {
+        auto &detail = Outcome(src, dst).detail;
+        if (!detail.empty()) detail += " ";
+        detail += std::string("Kept both by rule: ") + LabelsFor(kept->rule).matched + ".";
+      }
     } catch (const RemovableCopyInterrupted &) {
       recovery.NoteFailure(false);
       // The mount may still answer cached lookups or hang on cleanup. Never

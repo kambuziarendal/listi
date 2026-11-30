@@ -29,6 +29,7 @@ struct CopyRuleMatch {
   std::string destination, sourceDigest, destinationDigest;
   CopyPairRevision revision;
   std::shared_ptr<const CopyRulePins> pins;
+  bool keepBoth = false;
 };
 using CopyRuleMatches = std::map<std::string, CopyRuleMatch>;
 struct CopyRulePreview {
@@ -39,7 +40,7 @@ struct CopyRulePreview {
   std::string error;
   size_t matchCount = 0;
   void Offer(CopyRuleMatches);
-  bool Accept();
+  bool Accept(bool keepBoth = false);
   CopyRuleMatches TakeMatches();
   void Close();
   void Expire();
@@ -50,6 +51,7 @@ private:
 };
 bool StillMatchesCopyRule(const std::string &source, const CopyRuleMatch &,
                           const std::function<bool()> &proceed);
+bool CopyRuleStageMatches(int fd, const CopyRuleMatch &, const std::function<bool()> &proceed);
 // Executed on the blocked copy worker. Never invoke a decision or mutate the job.
 void InspectCopyConflicts(const Job &, const std::string &activeRoot, const CopyConflict &,
     const CopyPairRevision &, const std::map<std::string, CopyPairRevision> &roots,

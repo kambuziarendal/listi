@@ -250,6 +250,13 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   to skip only the displayed matches in this copy. Equal, unknown, changed
   or replaced pairs still require an ordinary decision. **Details** records
   which files the size rule actually skipped.
+- In either the time or size preview, choose **Keep both for matches** to
+  copy each still-matching source under a free numbered name (for example,
+  `Photo (2).jpg`). The existing destination is not replaced. If a suggestion
+  is already taken, Listi checks for another free name. A changed pair goes
+  back to ordinary conflict handling. Closing the preview makes no decision,
+  and the choice never carries to another job. **Details** shows the actual
+  destination of each completed rule copy.
 - Existing folders can merge. A folder with a different on-disk spelling is
   not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.

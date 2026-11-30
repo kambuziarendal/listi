@@ -11,12 +11,12 @@
 
 namespace Listi {
 namespace {
-constexpr uint32 kRefresh = 'cprf', kApply = 'cpap';
+constexpr uint32 kRefresh = 'cprf', kApply = 'cpap', kKeep = 'cpkb';
 class PreviewWindow : public BWindow {
   std::shared_ptr<CopyRulePreview> state;
   AdaptiveColumnList *rows;
   BStringView *status;
-  BButton *close, *apply;
+  BButton *close, *apply, *keep;
   BMessenger owner;
   BMessage applyRequest;
   bool submitted = false;
@@ -38,18 +38,25 @@ public:
     status = new BStringView("copy conflict preview status", "Checking remaining local conflicts…");
     close = new BButton("cancel conflict preview", "Cancel preview", new BMessage(B_QUIT_REQUESTED));
     apply = new BButton("apply conflict preview", LabelsFor(state->rule).apply, new BMessage(kApply));
+    keep = new BButton("keep both conflict preview", "Keep both for matches", new BMessage(kKeep));
+    keep->SetEnabled(false);
+    if (state->rule == CopyRule::Identical) keep->Hide();
     apply->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6).SetInsets(B_USE_WINDOW_INSETS)
-        .Add(rows).Add(status).AddGroup(B_HORIZONTAL).AddGlue().Add(close).Add(apply).End();
+        .Add(rows).Add(status).AddGroup(B_HORIZONTAL).AddGlue().Add(close).Add(keep).Add(apply).End();
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     BMessage tick(kRefresh);
     timer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, 100000);
   }
   ~PreviewWindow() override { state->Close(); }
   void MessageReceived(BMessage *m) override {
-    if (m->what == kApply) {
+    if (m->what == kApply || m->what == kKeep) {
       if (submitted || !displayed || state->expired || !apply->IsEnabled()) return;
+      const bool keepBoth = m->what == kKeep;
+      if (keepBoth && !keep->IsEnabled()) return;
+      keep->SetEnabled(false);
       apply->SetEnabled(false);
+      applyRequest.SetBool("keepBoth", keepBoth);
       if (owner.SendMessage(&applyRequest) == B_OK) {
         submitted = true;
         status->SetText("Request sent. Each match will be rechecked at its conflict.");
@@ -62,6 +69,7 @@ public:
     if (state->expired) {
       if (submitted) { PostMessage(B_QUIT_REQUESTED); return; }
       apply->SetEnabled(false);
+      keep->SetEnabled(false);
       ClearColumnRows(*rows);
       status->SetText("This conflict is no longer pending.");
       close->SetLabel("Close");
@@ -69,6 +77,7 @@ public:
     } else if (state->ready && !displayed) {
       displayed = true;
       apply->SetEnabled(state->error.empty() && state->matchCount > 0);
+      keep->SetEnabled(apply->IsEnabled() && state->rule != CopyRule::Identical);
       for (const auto &pair : state->rows) {
         auto *row = new BRow;
         row->SetField(new BStringField(pair.source.c_str()), 0);

@@ -12,11 +12,11 @@ namespace Listi {
 const CopyRuleLabels &LabelsFor(CopyRule rule) {
   static constexpr CopyRuleLabels identical{"Skip verified identical files", "Skip verified matches",
       "Verified identical", "verified identical", "Skipped by verified-identical rule (SHA-256)."};
-  static constexpr CopyRuleLabels newer{"Skip when destination is newer", "Skip newer destinations",
+  static constexpr CopyRuleLabels newer{"Conflicts with newer destinations", "Skip newer destinations",
       "Destination newer", "newer destinations", "Skipped by newer-destination rule."};
-  static constexpr CopyRuleLabels larger{"Skip when destination is larger", "Skip larger destinations",
+  static constexpr CopyRuleLabels larger{"Conflicts with larger destinations", "Skip larger destinations",
       "Destination larger", "larger destinations", "Skipped by larger-destination rule."};
-  static constexpr CopyRuleLabels smaller{"Skip when destination is smaller", "Skip smaller destinations",
+  static constexpr CopyRuleLabels smaller{"Conflicts with smaller destinations", "Skip smaller destinations",
       "Destination smaller", "smaller destinations", "Skipped by smaller-destination rule."};
   switch (rule) {
     case CopyRule::Identical: return identical;
@@ -85,6 +85,20 @@ void Current(const std::string &path, const struct stat &expected) {
   Require(!lstat(path.c_str(), &now) && SameRevision(now, expected),
           "File or folder changed since observation.");
 }
+std::string ReadDigest(int fd, off_t size, const std::string &path, const std::function<bool()> &proceed) {
+  Sha256 hash;
+  std::array<char, 65536> buffer;
+  for (off_t left = size; left > 0;) {
+    if (!proceed()) throw Cancelled();
+    auto n = read(fd, buffer.data(), std::min<off_t>(left, buffer.size()));
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) SystemError("Read " + path);
+    Require(n > 0, "File truncated during reading.");
+    hash.Update(buffer.data(), n);
+    left -= n;
+  }
+  return hash.Finish();
+}
 std::string Digest(const std::string &path, const struct stat &expected,
                    const std::function<bool()> &proceed) {
   Available(path);
@@ -93,20 +107,10 @@ std::string Digest(const std::string &path, const struct stat &expected,
   struct stat before, after;
   Require(!fstat(fd.fd, &before) && SameRevision(before, expected) &&
           S_ISREG(before.st_mode) && before.st_size >= 0, "File changed before reading.");
-  Sha256 hash;
-  std::array<char, 65536> buffer;
-  for (off_t left = before.st_size; left > 0;) {
-    if (!proceed()) throw Cancelled();
-    auto n = read(fd.fd, buffer.data(), std::min<off_t>(left, buffer.size()));
-    if (n < 0 && errno == EINTR) continue;
-    if (n < 0) SystemError("Read " + path);
-    Require(n > 0, "File truncated during reading.");
-    hash.Update(buffer.data(), n);
-    left -= n;
-  }
+  auto digest = ReadDigest(fd.fd, before.st_size, path, proceed);
   Require(!fstat(fd.fd, &after) && SameRevision(after, before), "File changed while reading.");
   Current(path, expected);
-  return hash.Finish();
+  return digest;
 }
 }
 
@@ -134,9 +138,11 @@ void CopyRulePreview::Offer(CopyRuleMatches offer) {
   std::lock_guard<std::mutex> lock(mutex);
   if (!closed) matches = std::move(offer);
 }
-bool CopyRulePreview::Accept() {
+bool CopyRulePreview::Accept(bool keepBoth) {
   std::lock_guard<std::mutex> lock(mutex);
-  if (closed || accepted || matches.empty()) return false;
+  if (closed || accepted || matches.empty() || (keepBoth && rule == CopyRule::Identical)) return false;
+  if (keepBoth)
+    for (auto &item : matches) item.second.keepBoth = true;
   accepted = true;
   return true;
 }
@@ -154,6 +160,13 @@ void CopyRulePreview::Expire() {
   std::lock_guard<std::mutex> lock(mutex);
   expired = true;
   matches.clear();
+}
+
+// stagedInput is the private, pinned read descriptor subsequently used to publish.
+bool CopyRuleStageMatches(int fd, const CopyRuleMatch &match, const std::function<bool()> &proceed) {
+  const auto digest = ReadDigest(fd, match.revision.source.st_size, "staged copy", proceed);
+  if (lseek(fd, 0, SEEK_SET) != 0) ManifestFiles::SystemError("Rewind staged copy");
+  return digest == match.sourceDigest;
 }
 
 bool StillMatchesCopyRule(const std::string &source, const CopyRuleMatch &match,

@@ -414,7 +414,7 @@ public:
           ? Listi::CopyRule::DestinationNewer : Listi::CopyRule::Identical);
       break;
     case kApplyCopyRule:
-      if (owner->ApplyCopyRule(m->GetInt64("request", -1), m->GetInt64("preview", -1)))
+      if (owner->ApplyCopyRule(m->GetInt64("request", -1), m->GetInt64("preview", -1), m->GetBool("keepBoth", false)))
         ShowChoices(false);
       break;
     case kAnswer: {
@@ -470,7 +470,9 @@ public:
                            : m->GetBool("skipOnly", false) ? "Destination exists. Skip it or abort the job."
                            : separate ? "Destination exists. Choose a separate name or skip."
                            : "Destination exists. Choose how to continue:");
-      file->SetText(m->GetString("path", ""));
+      const char *conflictPath = m->GetString("path", "");
+      file->SetText(conflictPath);
+      file->SetToolTip(conflictPath);
       ShowChoices(true);
       // A worker is blocked on this choice. Unlike progress, bring it to the front.
       owner->Show();
@@ -513,7 +515,9 @@ public:
         title->SetText(label);
         title->SetToolTip(label);
       }
-      if (const char *path = m->GetString("path", nullptr)) {
+      // Progress uses a different messenger from questions. An earlier file's
+      // delayed update must not change the path the user is deciding about.
+      if (const char *path = m->GetString("path", nullptr); path && !choicesVisible) {
         file->SetText(path);
         file->SetToolTip(path);
       }
@@ -532,7 +536,7 @@ public:
         s << bytes << " bytes processed";
         if (hasByteEstimate)
           bar->SetToolTip(s);
-        else
+        else if (!choicesVisible)
           file->SetToolTip(BString(file->Text()) << "\n" << s);
       }
       break;
@@ -997,13 +1001,13 @@ void OperationQueue::PreviewCopyRule(int64 request, Listi::CopyRule rule) {
   changed.notify_all();
   Listi::ShowCopyRulePreview(std::move(state), BMessenger(view), apply);
 }
-bool OperationQueue::ApplyCopyRule(int64 request, int64 preview) {
+bool OperationQueue::ApplyCopyRule(int64 request, int64 preview, bool keepBoth) {
   {
     std::lock_guard<std::mutex> lock(mutex);
     if (!awaitingAnswer || !canPreview || request != conflictSerial || preview != previewSerial ||
         answer >= 0 || cancel || stopping || !rulePreview || !rulePreview->ready ||
         rulePreview->closed || rulePreview->expired || !rulePreview->error.empty() ||
-        !rulePreview->matchCount || !rulePreview->Accept())
+        !rulePreview->matchCount || !rulePreview->Accept(keepBoth))
       return false;
     answer = int(Listi::Decision::ApplyPreview);
   }
@@ -1045,8 +1049,9 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
     if (copy->preview) m.AddBool("copyRulePreview", true);
     m.AddString("detail", ("Incoming: " + DescribeFile(copy->source, copy->sourceSize,
                                                        copy->sourceModified)).c_str());
-    m.AddString("detail", ("Existing: " + DescribeFile(path, copy->destinationSize,
-                                                       copy->destinationModified)).c_str());
+    const auto target = copy->destinationSize < 0 ? path + " (no longer present)"
+        : DescribeFile(path, copy->destinationSize, copy->destinationModified);
+    m.AddString("detail", ("Existing: " + target).c_str());
     m.AddString("detail", ("Keep both as: " + copy->proposed).c_str());
   }
   Publish(m);
