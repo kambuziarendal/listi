@@ -41,6 +41,18 @@ These are proposed increments, not beta requirements. Start each increment by ch
 6. **Names and metadata.** Extend the existing bulk-rename preview with editable names as text, per-file diffs, templates and EXIF/date placeholders; add a counter for new folders using exclusive creation. Applying batch renames stays gated by the filesystem guarantees above, including cycles and rollback. Start metadata writing with the planned typed BFS batch preview; evaluate EXIF, audio tags and PDF metadata one format at a time, initially on new copies. Verify with independent readers; mirroring to BFS is explicit, not an implicit second write.
 7. **Matching, portable tags and sync.** Extend duplicate review with selectable column or metadata matching, distinguishing “same value” from verified equal content. Prototype an optional local hash-indexed tag catalog across volumes; test changed content, identical copies, offline volumes and a rebuild before treating it as durable. Start synchronization with the local one-way comparison plan above. Add ZIP and remote adapters independently, with preview, source revalidation and no inferred deletions. Test interrupted publication and retries; a read-only protocol remains read-only.
 
+## Possible future features
+
+These suggestions have not been researched or scheduled. None adds a requirement for beta.
+
+- **Natural-language BFS queries:** Turn “images from last year over 5 MB” into an editable query. Show the date range, which timestamp it uses, and a read-only preview of matches.
+- **File archaeology:** Pair disk usage with a heatmap of modification dates or, where reliable, last-opened dates. An unknown access date is not evidence that a file is unused.
+- **File comments:** Store a searchable comment as a BFS attribute. Check Tracker compatibility and whether comments survive copying to other filesystems.
+- **Folder peek:** Hold a key over a folder to preview its contents. Releasing it returns to the same selection, scroll position and keyboard focus.
+- **Undo journal:** Record moves and renames. Offer reversal only when the original operation can still be safely undone without overwriting another entry.
+- **Dry-run mode:** Explore a global switch that shows what each action would do in a readable log without changing files.
+- **Optional sounds:** Use Haiku system sounds for events such as a long copy finishing or a job failing, rather than playing a sound for each file.
+
 ## Other directions
 
 - **Navigate and organise:** link two roots by relative path without creating missing folders; find a previously visited folder by typing part of its path; explore explicit checklists, on-demand folder-size scans and broader bulk-rename patterns.
