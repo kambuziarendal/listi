@@ -47,6 +47,7 @@ public:
   bool Close(int64 placement);
   bool CloseSessions();
   void Show(int lister);
+  void SetPositionAvailable(bool available);
   void SetSide(TerminalSide side);
   bool Move(int64 placement);
 
@@ -75,6 +76,7 @@ private:
   BGroupView *band;
   Session sessions[2];
   TerminalSide side = TerminalSide::Below;
+  bool positionAvailable = true;
   int64 generation = 0;
 };
 

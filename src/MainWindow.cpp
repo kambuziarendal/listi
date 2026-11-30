@@ -290,6 +290,7 @@ class MainWindow : public Listi::WorkingWindow {
       split->Panel(side).ShowFolderTabs(prefs.alwaysFolderTabs);
     toolbar.Arrange();
     split->ApplyWorkspace();
+    terminalDock->SetPositionAvailable(!prefs.IsEinn());
     queue.SetCompact(prefs.SinglePane());
     queue.SetSeparateWindow(prefs.operationsInWindow && !operationsWindowSuspended);
     if (switchSize) {

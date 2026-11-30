@@ -718,15 +718,23 @@ void TerminalPanel::SetDockSide(TerminalSide side) {
   position->SetToolTip("Move the shared CLI dock.");
 }
 
+void TerminalPanel::SetPositionVisible(bool visible) {
+  if (positionVisible == visible)
+    return;
+  positionVisible = visible;
+  if (visible)
+    position->Show();
+  else
+    position->Hide();
+}
+
 void TerminalPanel::SetPlacement(bool detached, int64 generation) {
   placement = generation;
   if (floating != detached) {
     floating = detached;
     header->SetOrientation(IsSideDock(dockSide) && !floating ? B_VERTICAL : B_HORIZONTAL);
     if (floating)
-      position->Hide();
-    else
-      position->Show();
+      SetPositionVisible(false);
   }
   auto reposition = new BMessage(kToggleTerminalSide);
   reposition->AddInt64("terminal placement", placement);
