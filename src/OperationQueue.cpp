@@ -27,7 +27,7 @@
 #include <sys/stat.h>
 namespace {
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp',
-                 kDismissError = 'jder', kPreviewIdentical = 'jpvi', kApplyCopyRule = 'japr';
+                 kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn', kApplyCopyRule = 'japr';
 
 void RequireAvailableEndpoints(const Listi::Job &job, bool resolveLinks = false) {
   const auto requireAvailable = [resolveLinks](const std::string &path) {
@@ -146,7 +146,7 @@ class ProgressView : public BView {
   }
   BGroupView *choices;
   BCheckBox *repeat;
-  BButton *previewChoice, *replaceChoice, *skipChoice, *keepChoice, *abortChoice;
+  BButton *previewChoice, *previewNewer, *replaceChoice, *skipChoice, *keepChoice, *abortChoice;
   void AddChoice(BButton *&button, const char *label, Listi::Decision decision) {
     auto message = new BMessage(kAnswer);
     message->AddInt32("decision", int(decision));
@@ -165,9 +165,11 @@ class ProgressView : public BView {
     if (show == choicesVisible)
       return;
     choicesVisible = show;
-    if (!show)
-      for (auto line : comparison)
-        Listi::SetViewVisible(line, false);
+    if (!show) {
+      for (auto line : comparison) Listi::SetViewVisible(line, false);
+      Listi::SetViewVisible(previewChoice, false);
+      Listi::SetViewVisible(previewNewer, false);
+    }
     if (show)
       choices->Show();
     else
@@ -207,7 +209,7 @@ public:
     bar->Hide();
     choices = new BGroupView(B_HORIZONTAL, 4);
     previewChoice = new BButton("preview identical conflicts", "Preview identical files…", new BMessage(kPreviewIdentical));
-    choices->AddChild(previewChoice);
+    previewNewer = new BButton("preview newer destinations", "Preview newer destinations…", new BMessage(kPreviewNewer));
     AddChoice(keepChoice, "Keep both", Listi::Decision::KeepBoth);
     AddChoice(skipChoice, "Skip", Listi::Decision::Skip);
     AddChoice(replaceChoice, "Replace", Listi::Decision::Replace);
@@ -218,6 +220,8 @@ public:
     cancelButton->SetToolTip("Stops this job. Completed work is kept.");
     cancelAllButton->SetToolTip(
         "Stops the current and waiting jobs. Completed work is kept.");
+    previewChoice->Hide();
+    previewNewer->Hide();
     results = new JobResultsView(owner);
     details = new BGroupView(B_VERTICAL, 5);
     for (auto &line : comparison) {
@@ -228,6 +232,7 @@ public:
     }
     BLayoutBuilder::Group<>(details, B_VERTICAL, 5)
         .Add(comparison[0]).Add(comparison[1]).Add(comparison[2])
+        .AddGroup(B_HORIZONTAL, 4).Add(previewChoice).Add(previewNewer).AddGlue().End()
         .Add(choices)
         .Add(results)
         .AddGroup(B_HORIZONTAL)
@@ -262,6 +267,8 @@ public:
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
   }
   void AttachedToWindow() override {
+    previewChoice->SetTarget(this);
+    previewNewer->SetTarget(this);
     pause->SetTarget(this);
     dismissError->SetTarget(this);
     detailsButton->SetTarget(this);
@@ -382,7 +389,9 @@ public:
       break;
     }
     case kPreviewIdentical:
-      owner->PreviewCopyRule(m->GetInt64("request", -1));
+    case kPreviewNewer:
+      owner->PreviewCopyRule(m->GetInt64("request", -1), m->what == kPreviewNewer
+          ? Listi::CopyRule::DestinationNewer : Listi::CopyRule::Identical);
       break;
     case kApplyCopyRule:
       if (owner->ApplyCopyRule(m->GetInt64("request", -1), m->GetInt64("preview", -1)))
@@ -426,7 +435,8 @@ public:
       replaceChoice->SetLabel(fat ? "Copy without attributes" : "Replace");
       abortChoice->SetLabel(fat ? "Cancel copy" : "Abort");
       Listi::SetViewVisible(previewChoice, m->GetBool("copyRulePreview", false));
-      for (auto *button : {previewChoice, replaceChoice, skipChoice, keepChoice, abortChoice}) {
+      Listi::SetViewVisible(previewNewer, m->GetBool("copyRulePreview", false));
+      for (auto *button : {previewChoice, previewNewer, replaceChoice, skipChoice, keepChoice, abortChoice}) {
         BMessage *answer = new BMessage(*button->Message());
         answer->SetInt64("request", conflictRequest);
         button->SetMessage(answer);
@@ -948,8 +958,8 @@ bool OperationQueue::Proceed() {
   changed.wait(l, [this] { return !paused || cancel || stopping; });
   return !cancel && !stopping;
 }
-void OperationQueue::PreviewCopyRule(int64 request) {
-  auto state = std::make_shared<Listi::CopyRulePreview>();
+void OperationQueue::PreviewCopyRule(int64 request, Listi::CopyRule rule) {
+  auto state = std::make_shared<Listi::CopyRulePreview>(rule);
   BMessage apply(kApplyCopyRule);
   {
     std::lock_guard<std::mutex> lock(mutex);

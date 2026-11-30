@@ -662,7 +662,8 @@ struct Runner {
         const auto match = std::move(it->second);
         approvedMatches.erase(it);
         if (dst == match.destination && StillMatchesCopyRule(src, match, [&] { Check(); return true; })) {
-          Outcome(src, dst).detail = "Skipped by verified-identical rule (SHA-256).";
+          Outcome(src, dst).detail = match.rule == CopyRule::DestinationNewer
+              ? "Skipped by newer-destination rule." : "Skipped by verified-identical rule (SHA-256).";
           return Decision::Skip;
         }
       }

@@ -24,6 +24,7 @@
 #include <Path.h>
 #include <atomic>
 #include <dirent.h>
+#include <fcntl.h>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -681,11 +682,11 @@ int main(){
  window->Unlock();
  BWindow *ruleWindow = nullptr;
  std::map<std::string, std::string> observed;
- auto previewDisplays = [&](size_t expectedRows) { return wait([&] {
+ auto previewDisplays = [&](size_t expectedRows, const char *title = "Skip verified identical files") { return wait([&] {
    ruleWindow = nullptr;
    for (int i = 0; i < app.CountWindows(); ++i) {
      auto *candidate = app.WindowAt(i);
-     if (candidate && !strcmp(candidate->Title(), "Skip verified identical files"))
+     if (candidate && !strcmp(candidate->Title(), title))
        ruleWindow = candidate;
    }
    if (!ruleWindow || !ruleWindow->Lock()) return false;
@@ -751,18 +752,18 @@ int main(){
  ruleWindow->Unlock();
  char resolvedOut[B_PATH_NAME_LENGTH];
  if (!realpath(previewOut.c_str(), resolvedOut)) return 2;
- auto atConflict = [&](const char *leaf) {
+ auto atConflict = [&](int64 job, int64 after, const char *leaf) {
    return wait([&] {
      const auto &event = window->conflicts.back();
-     return event.GetInt64("operation", 0) == applyId && event.GetInt64("request", 0) > activeQuestion &&
+     return event.GetInt64("operation", 0) == job && event.GetInt64("request", 0) > after &&
             event.GetString("path", "") == std::string(resolvedOut) + "/" + leaf;
    });
  };
- if (!atConflict("first")) return 2;
+ if (!atConflict(applyId, activeQuestion, "first")) return 2;
  window->Lock();
  skipRule->Invoke();
  window->Unlock();
- if (!atConflict("different")) return 2;
+ if (!atConflict(applyId, activeQuestion, "different")) return 2;
  window->Lock();
  auto *keepRule = dynamic_cast<BButton *>(window->FindView("Keep both"));
  if (!keepRule || keepRule->IsHidden() || keepRule->Invoke() != B_OK) return 2;
@@ -786,6 +787,67 @@ int main(){
            bytes(previewOut + "/different") == "abd" && bytes(previewOut + "/different (2)") == "abc" &&
            bytes(previewIn + "/different") == "abc",
        "Apply rechecks identity, skips only verified files including nested, and retains ordinary Keep both");
+ // Exercise the distinct newer-destination action with different bytes, not a hash-equality rule.
+ auto stamp = [](const std::string &path, time_t seconds) {
+   const timespec times[2] = {{seconds, 0}, {seconds, 0}};
+   return utimensat(AT_FDCWD, path.c_str(), times, 0) == 0;
+ };
+ Job newerJob{Action::Copy, {}, previewOut};
+ for (std::string name : {"older-source", "replaced", "older-destination", "equal-time", "unavailable"}) {
+   const auto from = previewIn + "/" + name, to = previewOut + "/" + name;
+   std::ofstream(from) << "IN";
+   std::ofstream(to) << "OUT";
+   if (!stamp(from, 1700000100) || !stamp(to, name == "older-destination" ? 1700000000 :
+                                              name == "equal-time" ? 1700000100 : 1700000200)) return 2;
+   newerJob.sources.push_back(from);
+ }
+ FreezeLocalJob(newerJob, newerJob.destination);
+ const auto newerId = window->queue->Enqueue(newerJob);
+ if (!waitForQuestion(newerId, "copyRulePreview")) return 2;
+ const auto absent = previewOut + "/unavailable";
+ if (rename(absent.c_str(), (absent + ".aside").c_str())) return 2;
+ window->Lock();
+ auto *newerRule = dynamic_cast<BButton *>(window->FindView("preview newer destinations"));
+ if (!newerRule || newerRule->IsHidden() || newerRule->Invoke() != B_OK) return 2;
+ window->Unlock();
+ check(previewDisplays(5, "Skip when destination is newer") &&
+           observed["/older-source"] == "Destination newer" && observed["/replaced"] == "Destination newer" &&
+           observed["/older-destination"] == "Source newer" && observed["/equal-time"] == "Same modification time" &&
+           observed["/unavailable"].find("Unknown:") == 0,
+       "newer rule compares destination against source and excludes missing observations");
+ const auto replaced = previewOut + "/replaced";
+ if (rename(replaced.c_str(), (replaced + ".aside").c_str()) ||
+     rename((absent + ".aside").c_str(), absent.c_str())) return 2;
+ std::ofstream(replaced) << "OUT";
+ if (!stamp(replaced, 1700000200) || !ruleWindow || !ruleWindow->Lock()) return 2;
+ apply = dynamic_cast<BButton *>(ruleWindow->FindView("apply conflict preview"));
+ if (!apply || !apply->IsEnabled() || apply->Invoke() != B_OK) return 2;
+ ruleWindow->Unlock();
+ for (const char *name : {"replaced", "older-destination", "equal-time", "unavailable"}) {
+   if (!atConflict(newerId, 0, name)) return 2;
+   window->Lock();
+   skipRule->Invoke();
+   window->Unlock();
+ }
+ if (!wait([&] {return window->queue->Report(newerId) != nullptr;})) return 2;
+ const auto newerPage = window->queue->Report(newerId)->details->Page(0, 50);
+ std::set<std::string> skippedNewer;
+ bool newerBytesIntact = true;
+ for (const auto &row : newerPage.outcomes) {
+   if (row.status == "skipped" && row.detail == "Skipped by newer-destination rule.")
+     skippedNewer.insert(row.source);
+   newerBytesIntact &= bytes(row.source) == "IN" && bytes(row.destination) == "OUT";
+ }
+ check(!newerPage.incomplete && newerPage.outcomes.size() == 5 && newerBytesIntact &&
+           skippedNewer == std::set<std::string>{previewIn + "/older-source"},
+       "only a displayed and still-current newer destination is skipped by the rule");
+ const auto repeatJob = window->queue->Enqueue(newerJob);
+ check(atConflict(repeatJob, 0, "older-source"), "newer-destination consent does not survive the copy job");
+ window->Lock();
+ auto *abortNewer = dynamic_cast<BButton *>(window->FindView("Abort"));
+ if (!abortNewer || abortNewer->Invoke() != B_OK) return 2;
+ window->Unlock();
+ if (!wait([&] {return window->queue->Report(repeatJob) != nullptr;})) return 2;
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");
  window->Lock();

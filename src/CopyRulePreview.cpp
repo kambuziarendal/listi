@@ -26,6 +26,16 @@ struct PinBudget {
   }
   ~PinBudget() { --pinnedPairs; }
 };
+// A local stat supplies an explicit timestamp, including the Unix epoch.
+int CompareModified(const timespec &destination, const timespec &source) {
+  auto known = [](const timespec &stamp) {
+    return stamp.tv_nsec >= 0 && stamp.tv_nsec < 1000000000;
+  };
+  Require(known(destination) && known(source), "Modification time unavailable.");
+  if (destination.tv_sec != source.tv_sec) return destination.tv_sec > source.tv_sec ? 1 : -1;
+  if (destination.tv_nsec == source.tv_nsec) return 0;
+  return destination.tv_nsec > source.tv_nsec ? 1 : -1;
+}
 struct ScanLimit : std::runtime_error { using std::runtime_error::runtime_error; };
 struct Pair {
   std::string source, destination;
@@ -113,8 +123,11 @@ bool StillMatchesCopyRule(const std::string &source, const CopyRuleMatch &match,
   try {
     if (!match.pins) return false;
     if (!proceed()) throw Cancelled();
-    if (Digest(source, match.revision.source, proceed) != match.digest ||
-        Digest(match.destination, match.revision.destination, proceed) != match.digest)
+    if (match.rule == CopyRule::DestinationNewer &&
+        CompareModified(match.revision.destination.st_mtim, match.revision.source.st_mtim) <= 0)
+      return false;
+    if (Digest(source, match.revision.source, proceed) != match.sourceDigest ||
+        Digest(match.destination, match.revision.destination, proceed) != match.destinationDigest)
       return false;
     Current(source, match.revision.source);
     Current(match.destination, match.revision.destination);
@@ -135,7 +148,7 @@ void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const C
   std::vector<Pair> files, folders;
   struct Comparison {
     size_t row;
-    std::string matchedDigest;
+    std::string sourceDigest, destinationDigest;
   };
   std::vector<Comparison> compared;
   std::set<std::pair<dev_t, ino_t>> selected;
@@ -224,15 +237,28 @@ void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const C
   Require(start != job.sources.end(), "Current selection no longer available.");
   for (auto it = start; it != job.sources.end(); ++it)
     scan(scan, *it, Join(destination, Leaf(*it)), 0);
+  const bool newer = preview.rule == CopyRule::DestinationNewer;
+  const char *matchedLabel = newer ? "Destination newer" : "Verified identical";
   for (const auto &pair : files) {
     if (!proceed()) throw Cancelled();
     CopyRuleRow row{pair.source, pair.destination, {}};
-    Comparison checked{preview.rows.size(), {}};
+    Comparison checked{preview.rows.size(), {}, {}};
     try {
-      const auto source = Digest(pair.source, pair.revision.source, proceed);
-      const auto target = Digest(pair.destination, pair.revision.destination, proceed);
-      if (source == target) checked.matchedDigest = source;
-      row.result = source == target ? "Verified identical" : "Different";
+      int order = 0;
+      if (newer) order = CompareModified(pair.revision.destination.st_mtim, pair.revision.source.st_mtim);
+      if (newer && order <= 0) {
+        row.result = order == 0 ? "Same modification time" : "Source newer";
+      } else {
+        auto source = Digest(pair.source, pair.revision.source, proceed);
+        auto destination = Digest(pair.destination, pair.revision.destination, proceed);
+        if (newer || source == destination) {
+          row.result = matchedLabel;
+          checked.sourceDigest = std::move(source);
+          checked.destinationDigest = std::move(destination);
+        } else {
+          row.result = "Different";
+        }
+      }
     } catch (const Cancelled &) { throw; }
       catch (const std::exception &error) { row.result = std::string("Unknown: ") + error.what(); }
     compared.push_back(std::move(checked));
@@ -241,11 +267,11 @@ void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const C
   // Recheck potential matches against the recorded digest. A same-size edit
   // within one filesystem timestamp tick can leave the revision tuple unchanged.
   for (size_t i = 0; i < files.size(); ++i) {
-    if (compared[i].matchedDigest.empty()) continue;
+    if (compared[i].sourceDigest.empty()) continue;
     const auto &pair = files[i];
     try {
-      if (Digest(pair.source, pair.revision.source, proceed) != compared[i].matchedDigest ||
-          Digest(pair.destination, pair.revision.destination, proceed) != compared[i].matchedDigest)
+      if (Digest(pair.source, pair.revision.source, proceed) != compared[i].sourceDigest ||
+          Digest(pair.destination, pair.revision.destination, proceed) != compared[i].destinationDigest)
         preview.rows[compared[i].row].result = "Unknown: file contents changed during comparison";
     } catch (const Cancelled &) { throw; }
       catch (const std::exception &error) {
@@ -282,12 +308,12 @@ void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const C
     } catch (const std::exception &error) {
       preview.rows[compared[i].row].result = std::string("Unknown: ") + error.what();
     }
-    if (preview.rows[compared[i].row].result == "Verified identical") {
+    if (preview.rows[compared[i].row].result == matchedLabel) {
       try {
         if (matches) {
           auto pins = std::make_shared<CopyRulePins>(files[i]);
-          matches->emplace(files[i].source, CopyRuleMatch{files[i].destination,
-                           compared[i].matchedDigest, files[i].revision, std::move(pins)});
+          matches->emplace(files[i].source, CopyRuleMatch{preview.rule, files[i].destination,
+                           compared[i].sourceDigest, compared[i].destinationDigest, files[i].revision, std::move(pins)});
         }
         ++preview.matchCount;
       } catch (const std::exception &error) {

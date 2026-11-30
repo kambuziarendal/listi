@@ -8,6 +8,7 @@ class BMessenger;
 class BMessage;
 
 namespace Listi {
+enum class CopyRule { Identical, DestinationNewer };
 struct CopyRuleRow {
   std::string source, destination, result;
 };
@@ -16,12 +17,15 @@ struct CopyPairRevision {
 };
 struct CopyRulePins;
 struct CopyRuleMatch {
-  std::string destination, digest;
+  CopyRule rule;
+  std::string destination, sourceDigest, destinationDigest;
   CopyPairRevision revision;
   std::shared_ptr<const CopyRulePins> pins;
 };
 using CopyRuleMatches = std::map<std::string, CopyRuleMatch>;
 struct CopyRulePreview {
+  explicit CopyRulePreview(CopyRule value = CopyRule::Identical) : rule(value) {}
+  const CopyRule rule;
   std::atomic<bool> closed{false}, ready{false}, expired{false};
   std::vector<CopyRuleRow> rows;
   std::string error;

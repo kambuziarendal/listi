@@ -7,6 +7,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+namespace Listi { enum class CopyRule; }
 class BView;
 class BGroupView;
 class BMessageRunner;
@@ -48,7 +49,7 @@ public:
 
 private:
   friend class ProgressView;
-  void PreviewCopyRule(int64 request);
+  void PreviewCopyRule(int64 request, Listi::CopyRule);
   bool ApplyCopyRule(int64 request, int64 preview);
   int64 previewSerial = 0;
   std::shared_ptr<Listi::CopyRulePreview> rulePreview;

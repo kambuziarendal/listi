@@ -24,7 +24,8 @@ class PreviewWindow : public BWindow {
   std::unique_ptr<BMessageRunner> timer;
 public:
   PreviewWindow(std::shared_ptr<CopyRulePreview> preview, const BMessenger &target, const BMessage &request)
-      : BWindow(BRect(95, 90, 985, 510), "Skip verified identical files",
+      : BWindow(BRect(95, 90, 985, 510), preview->rule == CopyRule::DestinationNewer
+                  ? "Skip when destination is newer" : "Skip verified identical files",
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS), state(std::move(preview)),
         owner(target), applyRequest(request) {
     rows = new AdaptiveColumnList("copy conflict preview rows", B_WILL_DRAW | B_NAVIGABLE, B_FANCY_BORDER);
@@ -33,7 +34,8 @@ public:
       rows->AddColumn(new BStringColumn(title, 260, 80, 2000, B_TRUNCATE_MIDDLE), rows->CountColumns());
     status = new BStringView("copy conflict preview status", "Checking remaining local conflicts…");
     close = new BButton("cancel conflict preview", "Cancel preview", new BMessage(B_QUIT_REQUESTED));
-    apply = new BButton("apply conflict preview", "Skip verified matches", new BMessage(kApply));
+    apply = new BButton("apply conflict preview", state->rule == CopyRule::DestinationNewer
+        ? "Skip newer destinations" : "Skip verified matches", new BMessage(kApply));
     apply->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6).SetInsets(B_USE_WINDOW_INSETS)
         .Add(rows).Add(status).AddGroup(B_HORIZONTAL).AddGlue().Add(close).Add(apply).End();
@@ -73,7 +75,9 @@ public:
         rows->AddRow(row);
       }
       status->SetText(state->error.empty()
-          ? ("Snapshot: " + std::to_string(state->matchCount) + " verified identical. No decision applied.").c_str()
+          ? ("Snapshot: " + std::to_string(state->matchCount)
+              + (state->rule == CopyRule::DestinationNewer ? " newer destinations" : " verified identical")
+              + ". No decision applied.").c_str()
           : state->error.c_str());
       close->SetLabel("Close");
     }

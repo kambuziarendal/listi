@@ -234,6 +234,14 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   both files open within its descriptor budget, it marks that pair **Unknown**. **Details** identifies
   each file actually skipped by the rule. Manual Skip, Keep both and Abort
   remain available at ordinary conflicts.
+- To keep files by modification time instead, choose **Preview newer destinations…**.
+  **Destination newer** means the existing file was modified strictly later
+  than the incoming source, even if their contents differ. **Source newer**,
+  **Same modification time** and **Unknown** are not matches. Choose **Skip
+  newer destinations** to skip only the matches shown for this job. Listi
+  rechecks both files against the preview, including their identities, times
+  and contents. A changed or replaced file returns to the normal conflict
+  question; **Details** identifies the files the rule actually skipped.
 - Existing folders can merge. A folder with a different on-disk spelling is
   not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.
