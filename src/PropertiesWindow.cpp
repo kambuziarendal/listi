@@ -246,9 +246,7 @@ public:
     name->TextView()->SetMaxBytes(254);
     types = new BPopUpMenu("attribute types");
     types->SetRadioMode(true);
-    for (type_code type :
-         {B_STRING_TYPE, B_BOOL_TYPE, B_INT32_TYPE, B_UINT32_TYPE, B_INT64_TYPE,
-          B_UINT64_TYPE, B_FLOAT_TYPE, B_DOUBLE_TYPE}) {
+    for (type_code type : EditableAttributeTypes) {
       auto message = new BMessage('prty');
       message->AddInt32("type", type);
       types->AddItem(new BMenuItem(AttributeTypeName(type).c_str(), message));

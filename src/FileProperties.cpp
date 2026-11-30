@@ -457,13 +457,37 @@ PropertySnapshot PropertySession::Read() {
   Guard();
   return result;
 }
-void PropertySession::Change(const FileAttribute *expected,
-                             const std::string &name, type_code type,
-                             const std::vector<uint8> *bytes, bool remove) {
+void ValidateAttributeName(const std::string &name) {
   if (name.empty() || name.size() >= B_ATTR_NAME_LENGTH || !ValidText(name) ||
       name.find_first_of("\n\r\t") != std::string::npos || Reserved(name))
     throw std::runtime_error(
         "Choose an ordinary attribute name. Native system attributes are read-only here.");
+}
+
+std::optional<FileAttribute> PropertySession::Inspect(const std::string &name,
+                                                      int64 device, int64 inode) {
+  Guard();
+  if (identity.device != device || int64(identity.node) != inode)
+    throw std::runtime_error("Search result was replaced.");
+  BVolume volume(identity.device);
+  Require(volume.InitCheck(), "Inspect attribute volume");
+  if (!volume.KnowsAttr())
+    throw std::runtime_error("Volume does not support attributes.");
+  attr_info info;
+  const auto status = node.GetAttrInfo(name.c_str(), &info);
+  std::optional<FileAttribute> value;
+  if (status != B_ENTRY_NOT_FOUND) {
+    Require(status, "Read attribute information");
+    value = Attribute(name);
+  }
+  Guard();
+  return value;
+}
+
+void PropertySession::Change(const FileAttribute *expected,
+                             const std::string &name, type_code type,
+                             const std::vector<uint8> *bytes, bool remove) {
+  ValidateAttributeName(name);
   NodeLock lock(node);
   Guard();
   struct stat st;

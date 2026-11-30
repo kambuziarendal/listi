@@ -17,6 +17,7 @@ public:
   void Order(int32 next);
   void Reconcile(const std::vector<SearchHit> &hits);
   const SearchHit *SelectedHit();
+  std::vector<SearchHit> SelectedHits();
   void ShowOriginal(const SearchHit &hit);
   void UpdateColors();
 

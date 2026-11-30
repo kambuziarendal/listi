@@ -86,7 +86,7 @@ SearchResultsView::SearchResultsView(BMessenger target, int32 which)
                                  B_TRUNCATE_MIDDLE);
   AddColumn(columns[0], 0);
   AddColumn(columns[1], 1);
-  SetSelectionMode(B_SINGLE_SELECTION_LIST);
+  SetSelectionMode(B_MULTIPLE_SELECTION_LIST);
   SetInvocationMessage(new BMessage(kShowSearchResult));
   ScrollView()->AddFilter(new ContextClick(this));
 }
@@ -138,14 +138,16 @@ void SearchResultsView::Order(int32 next) {
     if (!ordered.AddItem(row))
       return;
   order = next;
-  auto selected = CurrentSelection();
+  std::vector<BRow *> selected;
+  for (auto row = CurrentSelection(); row; row = CurrentSelection(row))
+    selected.push_back(row);
   auto focus = FocusRow();
   RemoveRows(&current);
   AddRows(&ordered, -1);
   if (focus)
     SetFocusRow(focus, false);
-  if (selected)
-    AddToSelection(selected);
+  for (auto row : selected)
+    AddToSelection(row);
 }
 
 void SearchResultsView::SelectionChanged() {
@@ -160,8 +162,15 @@ void SearchResultsView::SetReceiver(BHandler *target) {
 }
 
 const SearchHit *SearchResultsView::SelectedHit() {
-  const auto row = static_cast<const HitRow *>(CurrentSelection());
-  return row ? &row->hit : nullptr;
+  auto row = static_cast<HitRow *>(CurrentSelection());
+  return row && !CurrentSelection(row) ? &row->hit : nullptr;
+}
+
+std::vector<SearchHit> SearchResultsView::SelectedHits() {
+  std::vector<SearchHit> selected;
+  for (auto row = CurrentSelection(); row; row = CurrentSelection(row))
+    selected.push_back(static_cast<HitRow *>(row)->hit);
+  return selected;
 }
 
 void SearchResultsView::Reconcile(const std::vector<SearchHit> &hits) {

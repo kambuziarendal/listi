@@ -652,6 +652,14 @@ In **Smiðja**, **Listi > Find files** (Command+Shift+F) opens **Search** in the
 
 **Listi > Find files** combines a name fragment or BFS formula with extension,
 size and date criteria. Saved searches store criteria, not copies of results.
+In Search, select the result rows you want and click **Preview attributes…**.
+Enter an attribute name, choose a supported Properties type and proposed value,
+then click **Preview**. Each row compares its original path and current typed
+value with the proposal. A missing attribute is distinct from an empty string
+(`""`); incompatible types are not converted. Moved, replaced or unreadable
+results cannot supply a current value. This is a snapshot, not a write or
+permission check. **Cancel** or close the window to leave all files untouched.
+
 Advanced BFS queries can subscribe to live changes. Search results refer to
 original files: deleting a result's file deletes the original. Right-click a result and choose **Show original in panel** to reveal that specific entry.
 

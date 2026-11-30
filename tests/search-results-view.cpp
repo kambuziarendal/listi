@@ -6,6 +6,16 @@
 #include "SearchWorker.h"
 #include <Application.h>
 #include <Button.h>
+#include <ColumnTypes.h>
+#include <Node.h>
+#include <MenuField.h>
+#include <MenuItem.h>
+#include <cstring>
+#include <fstream>
+#include <fs_attr.h>
+#include <map>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <StringView.h>
 #include <TextControl.h>
 #include <Window.h>
@@ -13,8 +23,141 @@
 #include <cstdio>
 #include <string>
 
+static void PreviewSelectedAttributes(BApplication &app) {
+  char root[] = "/boot/home/Listi-attribute-preview-XXXXXX";
+  assert(mkdtemp(root));
+  const char *attr = "test:preview";
+  std::vector<Listi::SearchHit> hits;
+  for (const char *leaf : {"empty", "missing", "conflict", "replaced", "unselected"}) {
+    const std::string path = std::string(root) + "/" + leaf;
+    assert(std::ofstream(path) << leaf);
+    struct stat st;
+    assert(lstat(path.c_str(), &st) == 0);
+    hits.push_back({path, int64(st.st_dev), int64(st.st_ino)});
+  }
+  const int32 number = 17;
+  assert(BNode(hits[0].path.c_str()).WriteAttr(attr, B_STRING_TYPE, 0, "", 1) == 1);
+  assert(BNode(hits[2].path.c_str()).WriteAttr(attr, B_INT32_TYPE, 0, &number, 4) == 4);
+  assert(BNode(hits[4].path.c_str()).WriteAttr(attr, B_STRING_TYPE, 0, "keep", 5) == 5);
+  const auto original = hits[3].path + ".original";
+  assert(rename(hits[3].path.c_str(), original.c_str()) == 0);
+  assert(std::ofstream(hits[3].path) << "replacement");
+
+  auto host = new BWindow(BRect(40, 40, 800, 560), "Find files fixture", B_TITLED_WINDOW, 0);
+  auto search = CreatePanelSearch(BMessenger(), 0, root, Listi::SavedSearches().Message());
+  host->AddChild(search);
+  host->Show();
+  assert(host->Lock());
+  auto list = dynamic_cast<Listi::SearchResultsView *>(search->FindView("search results"));
+  auto open = dynamic_cast<BButton *>(search->FindView("preview search attributes"));
+  assert(list && open);
+  for (const auto &hit : hits) list->Add(hit);
+  for (int i = 0; i < 4; ++i) list->AddToSelection(list->RowAt(i));
+  list->Order(2);
+  assert(list->SelectedHits().size() == 4 && !list->SelectedHit());
+  BMessage changed(Listi::kSearchResultPicked);
+  search->MessageReceived(&changed);
+  assert(open->IsEnabled() && static_cast<BInvoker *>(open)->Invoke() == B_OK);
+  host->Unlock();
+
+  BWindow *dialog = nullptr;
+  for (int i = 0; i < 200 && !dialog; ++i) {
+    for (int j = 0; j < app.CountWindows(); ++j) {
+      auto window = app.WindowAt(j);
+      if (window && !strcmp(window->Title(), "Preview search attributes")) dialog = window;
+    }
+    if (!dialog) snooze(10000);
+  }
+  assert(dialog && dialog->Lock());
+  auto field = dynamic_cast<BTextControl *>(dialog->FindView("preview attribute name"));
+  auto proposed = dynamic_cast<BTextControl *>(dialog->FindView("preview attribute value"));
+  auto preview = dynamic_cast<BButton *>(dialog->FindView("read attribute preview"));
+  auto rows = dynamic_cast<BColumnListView *>(dialog->FindView("attribute preview rows"));
+  auto cancel = dynamic_cast<BButton *>(dialog->FindView("cancel attribute preview"));
+  assert(field && proposed && preview && rows && cancel);
+  field->SetText(attr);
+  proposed->SetText("new");
+  assert(static_cast<BInvoker *>(preview)->Invoke() == B_OK);
+  for (int i = 0; i < 300 && rows->CountRows() != 4; ++i) {
+    dialog->Unlock();
+    snooze(10000);
+    assert(dialog->Lock());
+  }
+  assert(rows->CountRows() == 4);
+  std::map<std::string, std::pair<std::string, std::string>> seen;
+  for (int i = 0; i < rows->CountRows(); ++i) {
+    auto cell = [&](int col) { return std::string(static_cast<BStringField *>(rows->RowAt(i)->GetField(col))->String()); };
+    assert(cell(2) == "String: \"new\"");
+    seen[cell(0)] = {cell(1), cell(3)};
+  }
+  assert(seen.size() == 4 && !seen.count(hits[4].path));
+  assert(seen.at(hits[0].path).first == "String: \"\"");
+  assert(seen.at(hits[1].path).first == "(missing)");
+  assert(seen.at(hits[2].path) == std::make_pair(std::string("Int32: 17"), std::string("Type conflict; no conversion")));
+  assert(seen.at(hits[3].path).first == "(unavailable)");
+  assert(seen.at(hits[3].path).second.find("replaced") != std::string::npos);
+  auto picker = dynamic_cast<BMenuField *>(dialog->FindView("preview attribute type"));
+  assert(picker && picker->Menu());
+  auto integer = picker->Menu()->FindItem("Int32");
+  assert(integer && static_cast<BInvoker *>(integer)->Invoke() == B_OK);
+  proposed->SetText("23");
+  assert(static_cast<BInvoker *>(preview)->Invoke() == B_OK);
+  bool sawInteger = false;
+  for (int i = 0; i < 300 && !sawInteger; ++i) {
+    dialog->Unlock();
+    snooze(10000);
+    assert(dialog->Lock());
+    if (rows->CountRows() == 4) {
+      for (int j = 0; j < rows->CountRows(); ++j) {
+        auto row = rows->RowAt(j);
+        if (std::string(static_cast<BStringField *>(row->GetField(0))->String()) == hits[2].path)
+          sawInteger = std::string(static_cast<BStringField *>(row->GetField(2))->String()) == "Int32: 23" &&
+                       std::string(static_cast<BStringField *>(row->GetField(3))->String()) == "Same type";
+      }
+    }
+  }
+  assert(sawInteger);
+  BMessenger closeCheck(dialog);
+  assert(static_cast<BInvoker *>(cancel)->Invoke() == B_OK);
+  dialog->Unlock();
+  for (int i = 0; i < 200 && closeCheck.IsValid(); ++i) snooze(10000);
+  assert(!closeCheck.IsValid());
+  assert(host->Lock());
+  host->Quit();
+
+  for (size_t i = 0; i < hits.size(); ++i) {
+    const auto &hit = hits[i];
+    BNode node(hit.path.c_str());
+    attr_info info;
+    if (i == 1 || i == 3) {
+      assert(node.GetAttrInfo(attr, &info) == B_ENTRY_NOT_FOUND);
+    } else {
+      assert(node.GetAttrInfo(attr, &info) == B_OK);
+      if (i == 2) {
+        int32 n = 0;
+        assert(info.type == B_INT32_TYPE && info.size == 4 &&
+               node.ReadAttr(attr, info.type, 0, &n, 4) == 4 && n == number);
+      } else {
+        char bytes[5];
+        const char *expected = i == 0 ? "" : "keep";
+        assert(info.type == B_STRING_TYPE && info.size == off_t(strlen(expected) + 1));
+        assert(node.ReadAttr(attr, info.type, 0, bytes, info.size) == info.size);
+        assert(memcmp(bytes, expected, info.size) == 0);
+      }
+    }
+    std::ifstream file(hit.path);
+    std::string content;
+    std::getline(file, content);
+    assert(content == (i == 3 ? "replacement" : hit.path.substr(hit.path.rfind('/') + 1)));
+    assert(unlink(hit.path.c_str()) == 0);
+  }
+  assert(unlink(original.c_str()) == 0 && rmdir(root) == 0);
+  puts("Search action previews only selected, identity-checked BFS attributes; Cancel preserves all files");
+}
+
 int main() {
   BApplication app("application/x-vnd.Listi-SearchResultsTest");
+  PreviewSelectedAttributes(app);
   auto window = new BWindow(BRect(40, 40, 600, 400), "Search results",
                             B_TITLED_WINDOW, 0);
   auto results = new Listi::SearchResultsView(BMessenger(), 0);

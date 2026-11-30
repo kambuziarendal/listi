@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ScanRows.h"
+#include "AttributePreviewWindow.h"
 #include "ReadWorker.h"
 #include "PaneNavigationState.h"
 #include "SearchWindow.h"
@@ -31,7 +32,7 @@ constexpr uint32 kStart = 'ssrt', kStop = 'sstp', kHit = 'shit',
                  kFinished = 'sfin', kSave = 'sqsv', kForget = 'sqfg',
                  kLoad = 'sqld', kName = 'sqnm', kMode = 'smod',
                  kClearFilters = 'sclr', kDeliveryCheck = 'sdck',
-                 kSection = 'ssec', kOrder = 'sord';
+                 kSection = 'ssec', kOrder = 'sord', kPreviewAttributes = 'spat';
 class SearchView : public BGroupView {
   bool embedded;
   BPopUpMenu *sectionMenu = nullptr, *orderMenu;
@@ -57,7 +58,7 @@ class SearchView : public BGroupView {
   std::vector<SearchHit> pending;
   BCheckBox *predicate, *trash, *live;
   BStringView *status, *selected, *scope, *hint;
-  BButton *start, *stop, *show, *openList;
+  BButton *start, *stop, *show, *openList, *preview;
   SearchResultsView *results;
   Listi::ReadWorker *worker = nullptr;
   std::shared_ptr<std::atomic<int64>> generation;
@@ -262,6 +263,8 @@ public:
     show = new BButton("show original",
                        compact ? "Show original" : "Show original in panel",
                        new BMessage(kShowSearchResult));
+    preview = new BButton("preview search attributes", "Preview attributes…",
+                          new BMessage(kPreviewAttributes));
     results = new SearchResultsView(target, which);
     orderMenu = new BPopUpMenu("result order");
     const char *orders[] = {"As found", "Name ↑", "Name ↓", "Folder ↑", "Folder ↓"};
@@ -285,6 +288,7 @@ public:
     Store(store);
     Busy(false);
     show->SetEnabled(false);
+    preview->SetEnabled(false);
     results->UpdateColors();
   }
 
@@ -313,7 +317,10 @@ public:
         .Add(show)
         .End()
         .Add(results)
-        .Add(selected);
+        .AddGroup(B_HORIZONTAL, 4)
+        .Add(selected)
+        .Add(preview)
+        .End();
     BLayoutBuilder::Group<>(sections[1], B_VERTICAL, 3)
         .Add(extension)
         .Add(minimum)
@@ -366,7 +373,7 @@ public:
     // Controls and asynchronous updates belong to this search, not the host
     // window (which may contain a second independent search).
     for (BControl *control : std::initializer_list<BControl *>{
-             root, expression, name, predicate, start, stop, show, openList, save, forget,
+             root, expression, name, predicate, start, stop, show, openList, preview, save, forget,
              clearFilters})
       control->SetTarget(this);
     savedMenu->SetTargetForItems(this);
@@ -427,6 +434,7 @@ public:
       results->Clear();
       results->InvalidateLayout();
       show->SetEnabled(false);
+      preview->SetEnabled(false);
       selected->SetText("");
       selected->SetToolTip("");
       scope->SetText(pane == 0 ? "Show original uses the left panel."
@@ -541,6 +549,7 @@ public:
         results->Clear();
         results->InvalidateLayout();
         show->SetEnabled(false);
+        preview->SetEnabled(false);
         selected->SetText("");
         selected->SetToolTip("");
       }
@@ -658,9 +667,17 @@ public:
     }
     case kSearchResultPicked: {
       const auto *hit = results->SelectedHit();
-      selected->SetText(hit ? hit->path.c_str() : "");
+      const bool any = results->CurrentSelection() != nullptr;
+      selected->SetText(hit ? hit->path.c_str() : any ? "Multiple results selected" : "");
       selected->SetToolTip(hit ? hit->path.c_str() : "");
+      preview->SetEnabled(any);
       show->SetEnabled(hit != nullptr);
+      break;
+    }
+    case kPreviewAttributes: {
+      auto hits = results->SelectedHits();
+      if (!hits.empty())
+        OpenAttributePreview(std::move(hits));
       break;
     }
     case kOpenSearchList: {
