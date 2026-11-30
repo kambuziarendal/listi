@@ -61,6 +61,14 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **RAW and JPEG pairs:** Let photographers treat a matching pair as one entry for copy, move or deletion, or split it. Show both filenames before acting and report partial completion.
 - **Shortcut hints:** After a mouse action, briefly show its keyboard shortcut without moving focus.
 - **Ghost rows in folder comparison:** Show entries missing from the destination as subdued rows in its panel while browsing. Distinguish them from real files and do not treat them as action targets.
+- **Pre-copy compatibility check:** List known problems before writing anything: files at or above 4 GiB on FAT32, names the destination rejects, and names that collide under its case rules. Use the actual volume or share rules where known; a clean preview cannot reserve a name.
+- **Protected files and folders:** Store an optional protection flag in a BFS attribute. Ask for extra confirmation before Listi moves or deletes a marked entry. The flag is a Listi safeguard, not a filesystem permission.
+- **Deferred jobs:** Queue a copy for when a chosen backup disk reconnects. Recognise the intended volume rather than its label alone, recheck the source and destination, and notify the user of the outcome.
+- **Column presets by file type:** Suggest music columns (artist, album, track) or mail columns (sender, subject, date) based on folder contents. Keep an explicit user layout in preference to the preset.
+- **README in the folder header:** Show a short, collapsible excerpt from README.md or README.txt above the file list so project notes are visible on entry.
+- **Batch conversion with the Translation Kit:** Extend “Convert here” with a choice of output formats supported by installed translators for the selected inputs. Preview the results before converting multiple files.
+- **Commander keyboard layout:** Offer F5 for copy, F6 for move, F7 for a new folder and F8 for delete. Keep it off by default, leave function keys with the focused terminal, and use the same checks as the menu actions.
+- **Selection summary:** Show the selected file count, total size, and oldest and newest modification dates in the status bar. Distinguish unknown sizes from zero.
 
 ## Other directions
 
