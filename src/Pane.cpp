@@ -882,6 +882,8 @@ void Pane::SendSelection(bool gesture) {
       << " entries (filtered)";
   else
     s << " entries";
+  if (summary.selected)
+    s << " · " << summary.ModifiedDateRange().c_str();
   if (!scanning && locationValid) {
     const bool noMatches = !summary.visible && !einn && filter->Text()[0] &&
                            entries.HiddenCount() != 0;

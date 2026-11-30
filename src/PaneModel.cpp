@@ -3,6 +3,7 @@
 #include "NameFilter.h"
 #include "VirtualFile.h"
 #include <algorithm>
+#include <ctime>
 #include "NamePattern.h"
 #include <limits>
 #include <stdexcept>
@@ -232,6 +233,31 @@ const PaneEntry *PaneModel::OnlySelected() const {
   return match;
 }
 
+// Render local calendar dates, not epoch zero for a missing timestamp.
+std::string SelectionSummary::ModifiedDateRange() const {
+  if (!selected)
+    return {};
+  if (!dated)
+    return "modified date unknown";
+  auto date = [](int64_t seconds) -> std::string {
+    const time_t value = static_cast<time_t>(seconds);
+    struct tm local {};
+    char text[32];
+    if (static_cast<int64_t>(value) != seconds || !localtime_r(&value, &local) ||
+        !strftime(text, sizeof(text), "%Y-%m-%d", &local))
+      return "unknown";
+    return text;
+  };
+  const auto first = date(oldestModified);
+  const auto last = date(newestModified);
+  std::string range = "modified " + first;
+  if (first != last)
+    range += " – " + last;
+  if (dated != selected)
+    range += " + unknown dates";
+  return range;
+}
+
 SelectionSummary PaneModel::Summary() const {
   SelectionSummary result;
   // Cached listing metadata only: no filesystem/network calls during selection.
@@ -242,6 +268,13 @@ SelectionSummary PaneModel::Summary() const {
     if (!IsSelected(entry->path))
       continue;
     ++result.selected;
+    if (entry->HasModified()) {
+      if (!result.dated || entry->modified < result.oldestModified)
+        result.oldestModified = entry->modified;
+      if (!result.dated || entry->modified > result.newestModified)
+        result.newestModified = entry->modified;
+      ++result.dated;
+    }
     if (entry->kind == 2) {
       ++result.links;
       continue;

@@ -41,6 +41,10 @@ These are proposed increments, not beta requirements. Start each increment by ch
 6. **Names and metadata.** Extend the existing bulk-rename preview with editable names as text, per-file diffs, templates and EXIF/date placeholders; add a counter for new folders using exclusive creation. Applying batch renames stays gated by the filesystem guarantees above, including cycles and rollback. Start metadata writing with the planned typed BFS batch preview; evaluate EXIF, audio tags and PDF metadata one format at a time, initially on new copies. Verify with independent readers; mirroring to BFS is explicit, not an implicit second write.
 7. **Matching, portable tags and sync.** Extend duplicate review with selectable column or metadata matching, distinguishing “same value” from verified equal content. Prototype an optional local hash-indexed tag catalog across volumes; test changed content, identical copies, offline volumes and a rebuild before treating it as durable. Start synchronization with the local one-way comparison plan above. Add ZIP and remote adapters independently, with preview, source revalidation and no inferred deletions. Test interrupted publication and retries; a read-only protocol remains read-only.
 
+## Prepared for a later version
+
+- **Selection summary:** The status bar shows the selected count, known file bytes and the range of modification dates. Unknown sizes and dates stay explicit. See the [guide](GUIDE.md).
+
 ## Possible future features
 
 These suggestions have not been researched or scheduled. None adds a requirement for beta.
@@ -68,7 +72,6 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **README in the folder header:** Show a short, collapsible excerpt from README.md or README.txt above the file list so project notes are visible on entry.
 - **Batch conversion with the Translation Kit:** Extend “Convert here” with a choice of output formats supported by installed translators for the selected inputs. Preview the results before converting multiple files.
 - **Commander keyboard layout:** Offer F5 for copy, F6 for move, F7 for a new folder and F8 for delete. Keep it off by default, leave function keys with the focused terminal, and use the same checks as the menu actions.
-- **Selection summary:** Show the selected file count, total size, and oldest and newest modification dates in the status bar. Distinguish unknown sizes from zero.
 
 ## Other directions
 
