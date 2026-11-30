@@ -107,7 +107,7 @@ struct Runner {
     std::string path, mount, folder;
     NodeIdentity node;
     bool removable = false, ntfs = false, fat = false, attributes = false;
-    bool writableExt = false;
+    bool writableExt = false, readOnlyExfat = false;
   };
   std::map<dev_t, BackingDevice> backingDevices;
   std::string interruptedFolder;
@@ -122,6 +122,8 @@ struct Runner {
       backing.ntfs = strcasecmp(info.fsh_name, "ntfs") == 0;
       backing.fat = strcasecmp(info.fsh_name, "fat") == 0;
       backing.attributes = (info.flags & B_FS_HAS_ATTR) != 0;
+      backing.readOnlyExfat = (info.flags & B_FS_IS_READONLY) &&
+          strcasecmp(info.fsh_name, "exfat") == 0;
       backing.writableExt = !(info.flags & B_FS_IS_READONLY) &&
           (!strcasecmp(info.fsh_name, "ext2") ||
            !strcasecmp(info.fsh_name, "ext3") ||
@@ -443,9 +445,7 @@ struct Runner {
     if (h.progress)
       h.progress(p, n);
   }
-  bool NtfsAttributesUnavailable(int fd, dev_t volume, const std::string &path) {
-    if (!NtfsCopy(volume) || backingDevices.at(volume).attributes)
-      return false;
+  bool AttributeDirectoryUnsupported(int fd, const std::string &path) {
     // BNode collapses open_attr_dir failures into B_FILE_ERROR. Probe the
     // opened inode to distinguish missing support from a genuine failure.
     DIR *directory = fs_fopen_attr_dir(fd);
@@ -457,6 +457,10 @@ struct Runner {
     if (fs_close_attr_dir(directory))
       Fail(path);
     return false;
+  }
+  bool NtfsAttributesUnavailable(int fd, dev_t volume, const std::string &path) {
+    return NtfsCopy(volume) && !backingDevices.at(volume).attributes &&
+        AttributeDirectoryUnsupported(fd, path);
   }
   void CopyNotice(const std::string &src, const char *notice) {
     auto &detail = Outcome(src).detail;
@@ -571,6 +575,12 @@ struct Runner {
   }
   bool OrdinaryAttributes(const std::string &src, const std::string &dst,
                           int in, int out, dev_t sourceVolume, dev_t targetVolume) {
+    const auto &source = backingDevices.at(sourceVolume);
+    if (PlainCopy() && source.readOnlyExfat && !source.attributes &&
+        AttributeDirectoryUnsupported(in, src)) {
+      CopyNotice(src, "Haiku does not expose attributes on this exFAT source; copied with the permissions reported by the driver.");
+      return true;
+    }
     if (NtfsAttributesUnavailable(in, sourceVolume, src)) {
       CopyNotice(src, "Haiku does not expose source attributes or Windows permissions on this NTFS driver; used destination creation permissions.");
       return false;
