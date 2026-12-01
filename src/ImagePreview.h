@@ -79,3 +79,5 @@ struct TransferControl;
 }
 BBitmap *LoadPreviewBitmap(const std::string &, const Listi::TransferControl &,
                            int maxSize = 0);
+std::unique_ptr<BBitmap> LoadLocalVideoThumbnail(const std::string &,
+                                                const Listi::TransferControl &, int maxSize);

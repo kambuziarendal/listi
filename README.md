@@ -2,7 +2,7 @@
 
 Listi is a native file manager for Haiku, inspired by Directory Opus. Open a source folder on the left and a destination on the right. You can compare what is already there, copy just the files you need, and keep browsing while the job runs.
 
-**[Download Listi 0.38.0-49 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.0-49/Listi-0.38.0-49-x86_64.hpkg)** · [Illustrated tour](docs/FEATURES.md) · [Workflow guide](docs/GUIDE.md)
+**[Download Listi 0.38.0-50 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.0-50/Listi-0.38.0-50-x86_64.hpkg)** · [Illustrated tour](docs/FEATURES.md) · [Workflow guide](docs/GUIDE.md)
 
 ![Listi on Haiku with the Lunar atlas folder on the left and Issue 01 on the right. The Copy and Move buttons name Issue 01 as their destination.](docs/screenshots/two-panels.png)
 
@@ -23,7 +23,7 @@ If you only need one folder, choose **Einn**. For a longer session, **Smiðja** 
 
 ## Install
 
-Open the [HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.0-49/Listi-0.38.0-49-x86_64.hpkg) in HaikuDepot. This public alpha was tested on BFS on Haiku R1/beta6 x86_64. For archive browsing on a stock installation, you may need `pkgman install libarchive`. The [release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49) identify the download; the [test results](docs/VERIFICATION.md#0380-49-public-alpha) describe what was checked.
+Open the [HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.0-50/Listi-0.38.0-50-x86_64.hpkg) in HaikuDepot. For archive browsing on a stock installation, you may need `pkgman install libarchive`. The [release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-50) identify the download; the [test results](docs/VERIFICATION.md#0380-50-public-alpha) describe what was checked.
 
 **Test on copies of your files.** Disconnecting a FAT USB drive during a write can crash Haiku and leave data incomplete. Wait for the transfer to finish and unmount the volume before removal. This is not a beta or a fix for [the USB issue](docs/VERIFICATION.md#physical-usb-disconnect-during-copy).
 

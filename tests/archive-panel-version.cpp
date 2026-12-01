@@ -436,7 +436,7 @@ int main() {
     auto rejectCommands = [&] {
       const auto openWindows = app.CountWindows();
       notice.clear();
-      Check(source->HandleOpenCommand(kEditExternally, "", {}, {}) &&
+      Check(source->HandleOpenCommand(kEditExternally, "", {}) &&
                 notice.find("Reload") != std::string::npos && app.CountWindows() == openWindows,
             "stale external edit rejected without opening an editor");
       const auto clipboardCount = be_clipboard->SystemCount();

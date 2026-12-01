@@ -34,6 +34,7 @@ private:
   off_t position = 0, length = 0;
 };
 
+bool IsVideoExtension(std::string_view);
 Kind Identify(const std::string &, Input &);
 constexpr size_t TextLimit = 256 * 1024;
 void ValidateText(std::string_view);
@@ -48,6 +49,7 @@ struct PdfEndOfDocument : std::runtime_error {
 };
 std::unique_ptr<BBitmap> RenderPdf(Input &, int page, const Listi::TransferControl &,
                                    int *fallbackPage = nullptr);
+std::unique_ptr<BBitmap> ReadVideoStill(Input &, const Listi::TransferControl &);
 using PresentFrame = std::function<void(std::unique_ptr<BBitmap>)>;
 std::string InspectMedia(Input &, Kind, bool play, const Listi::TransferControl &,
                          const PresentFrame &);

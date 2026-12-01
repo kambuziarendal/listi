@@ -5,6 +5,7 @@
 #include "ImageConvert.h"
 #include "JobSnapshot.h"
 #include "MessageStore.h"
+#include "PackageOpen.h"
 #include "StoredFields.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
@@ -144,7 +145,24 @@ public:
         throw std::runtime_error(Listi::kUnavailableVolumeText);
       BMessenger pane;
       m->FindMessenger("pane", &pane);
-      if (mode == "open") {
+      const bool package = (mode == "open" || mode == "system") &&
+          Listi::IsPackageDocument(path.String());
+      if (package && Listi::IsVirtual(path.String())) {
+        Listi::OpenArchivedPackage(path.String(), m->GetString("archiveVersion", ""),
+            [](const std::string &file) {
+              entry_ref ref;
+              BMessage refs(B_REFS_RECEIVED);
+              status_t status = get_ref_for_path(file.c_str(), &ref);
+              if (status == B_OK)
+                status = refs.AddRef("refs", &ref);
+              if (status == B_OK)
+                status = be_roster->Launch("application/x-vnd.Haiku-HaikuDepot", &refs);
+              if (status != B_OK && status != B_ALREADY_RUNNING)
+                throw std::runtime_error(std::string("Could not open HaikuDepot: ") + strerror(status));
+            });
+        return;
+      }
+      if (mode == "open" && !package) {
         auto archive = Listi::OpenArchive(path.String());
         if (!archive.empty() && pane.IsValid()) {
           BMessage navigate(kNavigate);
@@ -154,9 +172,25 @@ public:
           return;
         }
       }
-      if (Listi::IsVirtual(path.String()))
-        throw std::runtime_error(
-            "Copy this entry locally before editing or opening it with an application. Remote edits are not uploaded automatically.");
+      if (Listi::IsVirtual(path.String())) {
+        const auto location = Listi::ParseLocation(path.String());
+        if (!location.Archive())
+          throw std::runtime_error(
+              "Copy this entry locally before editing or opening it with an application. "
+              "Remote edits are not uploaded automatically.");
+        BString text;
+        text << "\"" << Listi::LocationLeaf(path.String()).c_str() << "\" is inside "
+             << "\"" << Listi::LocationLeaf(location.archive).c_str()
+             << "\". Copy the file to a local folder, then open the copy.";
+        BMessenger origin;
+        if (m->FindMessenger("origin", &origin) != B_OK)
+          throw std::runtime_error(text.String());
+        BMessage guidance(kOpenGuidance);
+        guidance.AddInt64("openRequest", m->GetInt64("openRequest", 0));
+        guidance.AddString("text", text);
+        origin.SendMessage(&guidance);
+        return;
+      }
       status_t s = B_OK;
       if (mode == "terminal" || mode == "command") {
         BString application =

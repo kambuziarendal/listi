@@ -6,6 +6,14 @@ safe. Use disposable fixtures and independent backups.
 
 <a id="closed-bfs-test-candidate"></a>
 
+## 0.38.0-50 public alpha
+
+The [revision 50 prerelease](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-50) was built from commit `775a92632bb9cc6e1bb735ae18ea7c8e6a110c54`. Its x86_64 HPKG has SHA-256 `9c726d34ee06b6de60fb404d988cfe2437eccc982267fe0d8e2f372d047d89ee`.
+
+On emulated Haiku hrev59866+79, all 103 required native suites passed without skips. The installed package passed 62 self-checks. When a selected Cut/Paste destination was replaced, the originating window showed the refusal, neither destination received files, and a fresh attempt succeeded. Installed checks also covered panel copy, FAT conflict handling, archive guidance, opening an archived HPKG and image/video thumbnail pixels.
+
+These results do not qualify a physical USB disconnect, all codecs, a clean-machine dependency install or every filesystem. Use copies, finish writes and unmount before removal. On physical FAT media, if double-click treats a text document as executable, use **Open with**. Later private test builds are not part of this release.
+
 ## 0.38.0-49 public alpha
 
 On November 30, 2026, [commit be2c761](https://github.com/kambuziarendal/listi/commit/be2c7617aaddac1ca7f2985508f0bc1ad6eb88b0) passed the full native audit in QEMU on Haiku R1/beta6 x86_64 (hrev59866+79): 98 of 98 suites and 62 of 62 built-in checks, with no skipped cases. The exact HPKG from that closed BFS test was published on December 1 as the [0.38.0-49 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49):

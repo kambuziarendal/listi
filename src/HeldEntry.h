@@ -20,11 +20,18 @@ namespace Listi {
 // attempt to restore by renaming over a newly occupied public name.
 class HeldEntry {
 public:
+  enum class Access { Private, PublicReadOnlyFatFile };
   HeldEntry(int parent, const std::string &folder, const std::string &name,
-            const std::string &recoveryFolder = {})
+            const std::string &recoveryFolder = {}, Access access = Access::Private)
       : parent(parent), parentPath(folder), leaf(name), path(recoveryFolder) {
+    const bool publicFile = access == Access::PublicReadOnlyFatFile;
     if (path.empty()) {
-      path = folder + (folder.back() == '/' ? "" : "/") + ".listi-held-XXXXXX";
+      // Native FAT rejects leading dots and supplies mount-wide permissions.
+      // A publicly readable file may be held under its existing source parent
+      // in an owner-writable directory. Other users must never be able to
+      // replace the captured name. All other callers still require mode 0700.
+      const char *pattern = publicFile ? "Listi-held-XXXXXX" : ".listi-held-XXXXXX";
+      path = folder + (folder.back() == '/' ? "" : "/") + pattern;
       if (!mkdtemp(path.data()))
         Error("Cannot reserve a private recovery directory");
     } else if (mkdir(path.c_str(), 0700))
@@ -34,7 +41,7 @@ public:
     struct stat named;
     if (fd < 0 || fstat(fd, &directory) || lstat(path.c_str(), &named) ||
         !SameNode(named, directory) || directory.st_uid != geteuid() ||
-        (directory.st_mode & 0077)) {
+        (directory.st_mode & (publicFile ? 0022 : 0077))) {
       if (fd >= 0)
         close(fd);
       throw std::runtime_error("Cannot confirm a private recovery directory; check " + path);

@@ -10,6 +10,7 @@
 class BView;
 class BGroupView;
 class BMessageRunner;
+constexpr uint32 kOpenGuidanceDismissed = 'ogad';
 class OperationQueue {
 public:
   explicit OperationQueue(BMessenger main);
@@ -23,6 +24,8 @@ public:
   void Toggle();
   void Collapse();
   void ErrorInfo(const char *, int64 operation = 0, const char *path = "");
+  void OpenGuidance(const char *, int64 request);
+  void DismissOpenGuidance(int64 request);
   bool ErrorDismissed(int64 operation, const char *path = "") const;
   BView *View();
   void Start();
@@ -62,8 +65,10 @@ private:
   bool Proceed();
   Listi::Decision Ask(const std::string &, const Listi::CopyConflict * = nullptr,
                       const std::string *fatDestination = nullptr,
-                      bool skipOnly = false);
-  BGroupView *dock;
+                      bool skipOnly = false, const std::string *moveAttribute = nullptr);
+  void RefreshAttention(bool separate);
+  BGroupView *dock, *attentionRow;
+  class WrappedLabel *attentionText;
   class ProgressView *view;
   class OperationWindow *popup = nullptr;
   bool compact = false;
