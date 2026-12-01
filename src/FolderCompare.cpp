@@ -176,6 +176,33 @@ Tree::const_iterator ExistingParent(const Tree &tree, std::string name) {
       return parent;
   }
 }
+void CheckUnlistedFtpName(CompareEntry &entry, const Tree::value_type &parent,
+                          const std::string &leaf, bool onlyRight, bool &supported,
+                          const TransferControl &control) {
+  // Do not probe through an ancestor missing from the listing.
+  if ((parent.first.empty() ? leaf : parent.first + "/" + leaf) != entry.relative)
+    return;
+  try {
+    FileEntry remote;
+    const auto path = ChildLocation(parent.second.entry.path, leaf);
+    switch (LookupFtpName(ParseLocation(path), remote, control)) {
+    case FtpLookup::Missing:
+      entry.state = onlyRight ? CompareState::OnlyRight : CompareState::OnlyLeft;
+      entry.detail = "FTP confirmed that this exact name is missing.";
+      break;
+    case FtpLookup::Found:
+      entry.detail = "The FTP name exists but was not listed. Contents were not compared.";
+      break;
+    case FtpLookup::Unsupported:
+      supported = false;
+      break;
+    }
+  } catch (const Cancelled &) {
+    throw;
+  } catch (const std::runtime_error &error) {
+    entry.detail = std::string("FTP absence not verified: ") + error.what();
+  }
+}
 bool ContainsNestedRoot(const Tree &tree, const struct stat &root) {
   // Match filesystem identities, not spelling. A parent path can be reached
   // through an alias even though the selected root is not itself a symlink.
@@ -321,6 +348,10 @@ const char *ComparePlanLabel(ComparePlan plan) {
     return "Copy candidate";
   case ComparePlan::MissingFolder:
     return "Missing folder";
+  case ComparePlan::MissingLocalFile:
+    return "Missing local file";
+  case ComparePlan::LocalNotListed:
+    return "Keep local: not listed on FTP";
   case ComparePlan::KeepLeft:
     return "Keep on left";
   case ComparePlan::KeepRight:
@@ -370,6 +401,10 @@ CompareResult CompareFolders(const CompareRequest &r,
   try {
     if (ParseLocation(r.left).Local() && ParseLocation(r.right).Local())
       result.planScope = ComparePlanScope::Local;
+    const auto source = ParseLocation(r.rightToLeft ? r.right : r.left);
+    const auto destination = ParseLocation(r.rightToLeft ? r.left : r.right);
+    if (source.scheme == "ftp" && destination.Local())
+      result.planScope = ComparePlanScope::FtpToLocal;
     Need(r.entryLimit > 0 && !r.left.empty() && !r.right.empty(),
          "Choose two folders to compare.");
     auto leftGuard = ArchiveGuard(r.left), rightGuard = ArchiveGuard(r.right);
@@ -379,8 +414,6 @@ CompareResult CompareFolders(const CompareRequest &r,
         (ContainsNestedRoot(left, right.at("").native) ||
          ContainsNestedRoot(right, left.at("").native)))
       result.planScope = ComparePlanScope::Overlapping;
-    const auto source = ParseLocation(r.rightToLeft ? r.right : r.left);
-    const auto destination = ParseLocation(r.rightToLeft ? r.left : r.right);
     const auto &version = r.rightToLeft ? rightGuard : leftGuard;
     if (source.Archive() && destination.Local() && source.archive.size() > 4 &&
         !strcasecmp(source.archive.c_str() + source.archive.size() - 4, ".zip")) {
@@ -408,6 +441,7 @@ CompareResult CompareFolders(const CompareRequest &r,
     for (auto &p : right)
       if (!p.first.empty())
         names.insert(p.first);
+    bool ftpExactLookup = true;
     for (auto &name : names) {
       control.Check();
       CompareEntry e;
@@ -431,15 +465,21 @@ CompareResult CompareFolders(const CompareRequest &r,
           e.detail = "Not shown by the FTP server; absence is not verified.";
         } else
           e.state = onlyRight ? CompareState::OnlyRight : CompareState::OnlyLeft;
-        if (result.HasCopyPlan()) {
+        const bool ftpPlan = result.planScope == ComparePlanScope::FtpToLocal;
+        if (ftpPlan || result.HasCopyPlan()) {
           const auto &present = onlyRight ? b->second : a->second;
-          if (onlyRight != r.rightToLeft)
-            e.plan = onlyRight ? ComparePlan::KeepRight : ComparePlan::KeepLeft;
-          else if (!S_ISDIR(parent->second.native.st_mode)) {
+          if (onlyRight != r.rightToLeft) {
+            if (ftpPlan && e.state == CompareState::Unverified && ftpExactLookup)
+              CheckUnlistedFtpName(e, *parent, present.entry.name, onlyRight, ftpExactLookup, control);
+            e.plan = e.state == CompareState::Unverified ? ComparePlan::LocalNotListed :
+                     (onlyRight ? ComparePlan::KeepRight : ComparePlan::KeepLeft);
+          } else if (!S_ISDIR(parent->second.native.st_mode)) {
             e.plan = ComparePlan::Conflict;
             e.detail = std::string(r.rightToLeft ? "The left-side" : "The right-side") +
                        " parent is not a folder: " + parent->first;
-          } else if (present.local ? S_ISREG(present.native.st_mode) :
+          } else if (ftpPlan && !present.entry.directory && !present.entry.link)
+            e.plan = ComparePlan::MissingLocalFile;
+          else if (present.local ? S_ISREG(present.native.st_mode) :
                      (!present.entry.directory && !present.entry.link && present.entry.sizeKnown)) {
             e.plan = ComparePlan::CopyFile;
             const auto slash = name.rfind('/');
@@ -505,7 +545,7 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.detail = error.what();
           }
         }
-        if (result.HasCopyPlan())
+        if (result.HasCopyPlan() || result.planScope == ComparePlanScope::FtpToLocal)
           e.plan = PlanForPair(e.state);
       }
       if (e.state == CompareState::Verified)
@@ -549,6 +589,8 @@ CompareResult CompareFolders(const CompareRequest &r,
     result.verified = result.sizeOnly = result.different = 0;
     result.unverified = result.entries.size();
     for (auto &entry : result.entries) {
+      if (result.planScope == ComparePlanScope::FtpToLocal)
+        entry.plan = ComparePlan::Review;
       entry.leftBytes = entry.rightBytes = -1;
       entry.leftHash.clear();
       entry.rightHash.clear();

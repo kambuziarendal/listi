@@ -238,6 +238,9 @@ ArchiveVolumes FindArchiveVolumes(const std::string &) {
 std::string ArchiveVolumes::Fingerprint() const {
   throw std::runtime_error("Unexpected archive fingerprint");
 }
+FtpLookup LookupFtpName(const Location &, FileEntry &, const TransferControl &) {
+  throw std::runtime_error("Unexpected FTP name lookup");
+}
 bool RecheckFtpListingEntry(const Location &, FileEntry &, const TransferControl &) {
   throw std::runtime_error("Unexpected FTP comparison");
 }

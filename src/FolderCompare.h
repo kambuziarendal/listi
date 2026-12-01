@@ -25,13 +25,15 @@ enum class ComparePlan {
   None,
   CopyFile,
   MissingFolder,
+  MissingLocalFile,
+  LocalNotListed,
   KeepRight,
   KeepLeft,
   Conflict,
   UncheckedContent,
   Review
 };
-enum class ComparePlanScope { NotLocal, Local, ZipToLocal, Overlapping };
+enum class ComparePlanScope { NotLocal, Local, ZipToLocal, FtpToLocal, Overlapping };
 struct ComparedFolder {
   std::string path, canonical;
   dev_t device = -1;

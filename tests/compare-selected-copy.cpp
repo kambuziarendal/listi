@@ -392,6 +392,74 @@ int main() {
   assert(dialog->Lock());
   dialog->Quit();
   puts("PASS open ZIP > View > Compare folders: hash classification, cancel, partial selected copy, archive replacement and byte readback.");
+  if (const char *server = getenv("LISTI_TEST_FTP_COMPARE")) {
+    const std::string ftp = std::string(server) + "/source";
+    Listi::Connection guest;
+    guest.username = "anonymous";
+    guest.password = "fixture-only";
+    Listi::SetConnection(ftp, guest);
+    const auto local = root / "ftp-target";
+    fs::create_directory(local);
+    std::ofstream(local / "same") << "ftp";
+    std::ofstream(local / "different") << "FTP";
+    std::ofstream(local / "keep") << "local only";
+    std::ofstream(local / "unlisted") << "not compared";
+    const auto before = Read(local);
+    assert(window->Lock());
+    source.Navigate(ftp.c_str());
+    destination.Navigate(local.c_str());
+    window->Unlock();
+    dialog = openComparison(ftp, local.string());
+    auto summary = [&] { return std::string(static_cast<BTextView *>(dialog->FindView("compare summary"))->Text()); };
+    for (bool checksum : {false, true}) {
+      Wait(dialog, "start FTP comparison", [&] {
+        auto *show = static_cast<BCheckBox *>(dialog->FindView("compare show matches"));
+        show->SetValue(B_CONTROL_ON);
+        return button(checksum ? "compare by hash" : "compare by size")->Invoke() == B_OK;
+      });
+      Wait(dialog, "FTP one-way plan", [&] {
+        if (FolderCompareBusy() || summary().find("Read-only plan") == std::string::npos ||
+            summary().find(checksum ? "SHA-256 comparison." : "Quick size comparison.") != 0) return false;
+        printf("FTP plan: %s; different: %s\n", summary().c_str(), rowResult("different").c_str());
+        assert(summary().find("Only entries shown by the FTP server") != std::string::npos);
+        assert(rowResult("sub") == "Missing folder" && rowResult("sub/missing") == "Missing local file");
+        assert(rowResult("keep") == "Keep on right");
+        assert(rowResult("unlisted") == "Keep local: not listed on FTP");
+        assert(rowResult("different") == (checksum ? "Conflict: review" : "Contents unchecked"));
+        assert(summary().find(checksum ? "1 SHA-256 matches" : "2 size-only matches") != std::string::npos);
+        select("sub/missing");
+        assert(!copyButton()->IsEnabled() && !confirm()->IsEnabled());
+        return true;
+      });
+    }
+    for (const std::string folder : {"denied", "late"}) {
+      Wait(dialog, "set FTP path for listing error", [&] {
+        auto path = static_cast<BTextControl *>(dialog->FindView("compare left"));
+        path->SetText((std::string(server) + "/" + folder).c_str());
+        return true;
+      });
+      Wait(dialog, "old plan cleared before retry", [&] {
+        return !table()->CountRows() && summary().find("Folders changed") != std::string::npos &&
+               button("compare by size")->Invoke() == B_OK;
+      });
+      Wait(dialog, "failed FTP listing is not an empty folder", [&] {
+        if (FolderCompareBusy() || summary().find("Incomplete:") == std::string::npos ||
+            summary().find("450") == std::string::npos) return false;
+        assert(!copyButton()->IsEnabled());
+        if (folder == "denied") assert(!table()->CountRows());
+        else {
+          assert(summary().find("provisional") != std::string::npos);
+          assert(rowResult("not-empty") == "Not planned: review");
+          assert(rowResult("keep") == "Not planned: review");
+        }
+        return true;
+      });
+    }
+    assert(dialog->Lock());
+    dialog->Quit();
+    assert(Read(local) == before);
+    puts("PASS FTP panel > View > Compare folders: read-only plan, nested missing file, local-only observation, size vs SHA-256, denied nonempty listing and unchanged local bytes.");
+  }
   // An incomplete plan and a replaced parent are never write authority.
   fs::create_directory(left / "nested");
   fs::create_directory(right / "nested");

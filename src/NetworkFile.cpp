@@ -454,9 +454,10 @@ FileEntry ParseList(const std::string &line, const Location &l, bool mlsd) {
   e.path = ChildLocation(l.URL(), e.name);
   return e;
 }
+} // namespace
+
 // MLSD is a listing, not an exact lookup. MLST asks the server to
 // resolve the requested spelling, including on case-insensitive volumes.
-enum class FtpLookup { Found, Missing, Unsupported };
 FtpLookup LookupFtpName(const Location &l, FileEntry &entry, const TransferControl &control) {
   auto root = l;
   root.path = "/";
@@ -505,7 +506,6 @@ FtpLookup LookupFtpName(const Location &l, FileEntry &entry, const TransferContr
   }
   throw std::runtime_error("FTP server did not confirm the state of this name: " + l.URL());
 }
-} // namespace
 bool RecheckFtpListingEntry(const Location &location, FileEntry &current,
                             const TransferControl &control) {
   const auto result = LookupFtpName(location, current, control);
