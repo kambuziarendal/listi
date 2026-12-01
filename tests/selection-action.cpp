@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "ApplicationServices.h"
 #include "Common.h"
 #include "MainWindow.h"
 #include "OpenWith.h"
