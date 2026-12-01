@@ -2,11 +2,11 @@
 
 Listi is a native file manager for Haiku, inspired by Directory Opus. Open a source folder on the left and a destination on the right. You can compare what is already there, copy just the files you need, and keep browsing while the job runs.
 
+**[Download Listi 0.38.0-49 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.0-49/Listi-0.38.0-49-x86_64.hpkg)** · [Illustrated tour](docs/FEATURES.md) · [Workflow guide](docs/GUIDE.md)
+
 ![Listi on Haiku with the Lunar atlas folder on the left and Issue 01 on the right. The Copy and Move buttons name Issue 01 as their destination.](docs/screenshots/two-panels.png)
 
 *Preparing an issue of the Lunar atlas: the folders stay in view, and the copy button names the destination. [Screenshot from revision 23.](docs/screenshots/CREDITS.md)*
-
-[Install the public alpha](#install) · [Take the illustrated tour](docs/FEATURES.md) · [Read the workflow guide](docs/GUIDE.md)
 
 ## Basic workflow
 
@@ -23,9 +23,9 @@ If you only need one folder, choose **Einn**. For a longer session, **Smiðja** 
 
 ## Install
 
-Download **[Listi 0.38.0-37 for Haiku x86_64](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37)** and open the HPKG in HaikuDepot. This is the public alpha. The newer revision 49 package has been qualified for **closed testing on BFS**, not released as a public beta. See the [exact build and test results](docs/VERIFICATION.md#closed-bfs-test-candidate) or the [changelog](CHANGELOG.md) for changes since the public alpha.
+Open the [HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.0-49/Listi-0.38.0-49-x86_64.hpkg) in HaikuDepot. This public alpha was tested on BFS on Haiku R1/beta6 x86_64. For archive browsing on a stock installation, you may need `pkgman install libarchive`. The [release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49) identify the download; the [test results](docs/VERIFICATION.md#0380-49-public-alpha) describe what was checked.
 
-**Test on copies of your files.** Unplugging a FAT USB drive during a write can crash Haiku and leave data incomplete. Wait for the copy to finish and unmount the volume before disconnecting it. Do not run the physical disconnect test described in the guide bundled with revision 37. [USB findings and recovery limits](docs/VERIFICATION.md#physical-usb-disconnect-during-copy).
+**Test on copies of your files.** Disconnecting a FAT USB drive during a write can crash Haiku and leave data incomplete. Wait for the transfer to finish and unmount the volume before removal. This is not a beta or a fix for [the USB issue](docs/VERIFICATION.md#physical-usb-disconnect-during-copy).
 
 ## Build from source
 

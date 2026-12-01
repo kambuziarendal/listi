@@ -4,7 +4,7 @@ Pick a task below to see how it works on Haiku. If you're new to Listi, start wi
 
 [Download the public alpha](../README.md#install) · [Detailed workflow guide](GUIDE.md) · [Release history](../CHANGELOG.md)
 
-The examples describe the current source tree. The original tour images show revision 23; the workflow guide also includes revision 49 captures. See the [screenshot notes](screenshots/CREDITS.md) for provenance and the [BFS candidate record](VERIFICATION.md#closed-bfs-test-candidate) for the exact tested package.
+This tour describes the **[0.38.0-49 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49)**. Try it with two folders of copied files on BFS. The original tour screenshots show revision 23; the [workflow guide](GUIDE.md) also has revision 49 screenshots. [Screenshot notes](screenshots/CREDITS.md) · [What was tested](VERIFICATION.md#0380-49-public-alpha)
 
 [Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Restore versions](#go-back-to-an-earlier-version) · [Preview and edit](#look-inside-a-file) · [Organise](#organise-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
 
@@ -47,7 +47,7 @@ Type the start of a name to focus an entry; Space toggles selection. Filtered-ou
 ## Copy, move and recover
 
 1. In **Tvískipt**, open the destination on one side and select files on the other. **Copy to other panel** (Command+Shift+C) uses the target shown at the button. For another window, **Files > Copy to window…** lets you choose its writable local folder. Accepted jobs do not follow later navigation.
-2. On a name conflict, choose for **this file** unless you explicitly apply the choice to the rest. **Keep both** proposes a numbered name for a regular local copy. Dragging onto a highlighted local subfolder offers Copy or Move; clipboard Paste targets the active folder.
+2. On a name conflict, choose for **this file** unless you explicitly apply the choice to the rest. **Keep both** proposes a numbered name when a local copy or move would replace an existing regular file. Dragging onto a highlighted local subfolder offers Copy or Move; clipboard Paste targets the active folder.
 3. Read the one-line receipt. **Listi > Operations > Details** shows paths, results and which job failed. Pause/resume, cancel a running or waiting job, or cancel the queue. Cancellation does not undo completed files.
 
 ![Lunar atlas in Details on the left; Issue 01 in Icons on the right, with Copy and Move buttons naming Issue 01](screenshots/two-panels.png)
@@ -75,7 +75,7 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 **Quick view** (Command+Shift+P) uses the space of the opposite pane without navigating it. **View > Inspector panel** keeps a preview beside the panes, while **Files > View** opens a separate viewer.
 
 - **Images:** fit, zoom to actual pixels or pan. Read recognised JPEG EXIF data locally; showing GPS coordinates is a separate choice. Drop an image on a local panel and choose **Convert here** for a new file. JPEG turns transparency white; choose PNG to retain it.
-- **PDF, audio and video:** turn PDF pages or play a short media sample with installed Haiku codecs. Selecting the file does not start playback. Open a local file in MediaPlayer for full playback.
+- **PDF, audio and video:** turn PDF pages or play a short media sample with installed Haiku codecs. In this alpha, the Thumbnails grid shows an icon for a video, not a frame from it. Use Quick view to preview the clip. Selecting the file does not start playback. Open a local file in MediaPlayer for full playback.
 - **Text and code:** Markdown and HTML are shown as source. Choose **Edit** for supported writable local UTF-8 files up to 256 KiB. Find and replace, jump to a line, wrap text, undo or detach the draft. Save checks for external changes; Discard leaves the original alone. **Edit in external editor** is a separate command.
 
 ![Listi editing palette.py beside the project files, with syntax colours, Detach and Done controls](screenshots/source-editor.png)
@@ -98,13 +98,13 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 ## Work inside archives and on servers
 
-**Archives.** Open a supported archive like a folder. **Files > Archives** creates an archive from a selection or extracts to a new folder. Change format and compression for one job, or save preferences separately. Supported ZIP and 7z creation can use AES-256; 7z can also encrypt names.
+**Archives.** Open a supported archive like a folder. If ZIP browsing is unavailable on a fresh Haiku installation, install `libarchive`. **Files > Archives** creates an archive from a selection or extracts to a new folder. Change format and compression for one job, or save preferences separately. Supported ZIP and 7z creation can use AES-256; 7z can also encrypt names.
 
 ![Create archive dialog showing Observations.md.zip in the Issue 01 destination with ZIP selected](screenshots/create-archive.png)
 
 *For an ordinary ZIP, confirm the destination and filename. Format options stay one click away.*
 
-Supported local formats can be rebuilt under a new name with selected additions, renames or removals. Edit a regular member in an external editor, then save a separate archive. Retained working copies can be resumed later. Decrypted working copies can remain on disk. Reading a format does not imply it is writable: examples include selected multipart archives (read only) and single-volume RAR5 (Store writer). [ZIP, 7z, TAR, RAR, ISO and other formats](GUIDE.md#archives) · [Archive editing](GUIDE.md#editing-an-archive-member)
+Supported local formats can be rebuilt under a new name with selected additions, renames or removals. Choose **Edit** on a supported regular member to work on a private copy and save a separate archive. To open a member as an ordinary file with its associated application instead, copy it to a local folder and open the copy. Retained working copies can be resumed later. Decrypted working copies can remain on disk. Reading a format does not imply it is writable: examples include selected multipart archives (read only) and single-volume RAR5 (Store writer). [ZIP, 7z, TAR, RAR, ISO and other formats](GUIDE.md#archives) · [Archive editing](GUIDE.md#editing-an-archive-member)
 
 **Servers.** **Listi > Connect to server…** opens SMB, SFTP, FTP or FTPS in a pane. Browse, preview or transfer against a local folder using the usual queue. Supply passwords separately from the URL; Advanced includes the SMB domain and SSH keys/known hosts. A second login cannot silently change the account used by an existing route. Plain FTP is unencrypted. FTP and FTPS are read-only: browse, compare and download. Use SFTP or SMB to upload or change files. Network copies do not carry BFS attributes; available timestamps, operations and recovery depend on the server. [Connections and transfer limits](GUIDE.md#network-locations)
 

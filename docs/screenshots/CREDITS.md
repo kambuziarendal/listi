@@ -6,4 +6,4 @@ The four workspace examples (Einn, Askr, Tvískipt and Smiðja), folder tabs, Sh
 
 The photograph in [Quick view](photo-quick-view.png) is **The Blue Marble**, taken by the **NASA / Apollo 17 crew** on December 7, 1972 (AS17-148-22727). [NASA image record](https://images.nasa.gov/details/as17-148-22727) · [NASA image and media guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/). The image is public-domain NASA imagery; its use here does not imply NASA endorsement.
 
-The [feature tour](../FEATURES.md) and [workflow guide](../GUIDE.md) show the windows in context. For build identity and test scope, see the [alpha release](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-23).
+The [feature tour](../FEATURES.md) and [workflow guide](../GUIDE.md) show the windows in context. For build identity and test scope, see the [revision 23 release](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-23) and the [revision 49 release](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49).

@@ -2,9 +2,9 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
 
-## Unreleased
+## [0.38.0-49 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49)
 
-The [closed BFS test candidate](docs/VERIFICATION.md#closed-bfs-test-candidate) is a private build of revision 49. The public download remains revision 37.
+The download is the exact HPKG from the [November 30 BFS qualification](docs/VERIFICATION.md#0380-49-public-alpha). It includes the changes below and those in the earlier revision 49 test builds. Physical FAT/USB disconnects remain unqualified.
 
 - Folder comparison keeps the physical left and right folders in the same order, including paths and result details, whichever panel has focus.
 - Refresh rereads the saved history count for the current folder without navigating away.
@@ -25,7 +25,7 @@ The [closed BFS test candidate](docs/VERIFICATION.md#closed-bfs-test-candidate) 
 - Rename one local file or folder using ordinary Haiku behaviour. An occupied name is refused without a Replace prompt. If another program creates the name between Haiku’s check and the rename, its entry can be overwritten. Bulk rename remains preview-only.
 - FTP and FTPS are read-only. Browsing and downloads remain available; use a writable protocol such as SFTP for uploads.
 
-## 0.38.0-49 (source and private test package)
+## Earlier revision 49 test builds
 
 - Moving a CPIO member between archives checks its numeric owner and group before removing the source. The 7z fallback reader reports ambiguous epoch timestamps instead of applying a date it cannot verify.
 - SFTP copy checks for overlapping source and destination trees in both directions. When it cannot establish that a transfer is safe, it stops before prompting for a conflict or writing. FTP listings flag entries whose type cannot be verified.
