@@ -414,10 +414,14 @@ CompareResult CompareFolders(const CompareRequest &r,
       result.planScope = ComparePlanScope::GitHubToLocal;
       result.rightToLeft = rightLocation.GitHub();
     }
+    GitHubSnapshot gitSnapshot;
+    if (gitHubPlan && r.collectGhosts) control.gitSnapshot = &gitSnapshot;
     const auto epoch = gitHubEpoch.load();
     if (leftLocation.GitHub() || rightLocation.GitHub()) {
-      control.proceed = [&requestControl, epoch] {
-        return epoch == gitHubEpoch.load() && (!requestControl.proceed || requestControl.proceed());
+      const auto purge = GitHubObservations::privatePurge.load();
+      control.proceed = [&requestControl, epoch, purge] {
+        return epoch == gitHubEpoch.load() && purge == GitHubObservations::privatePurge.load() &&
+               (!requestControl.proceed || requestControl.proceed());
       };
     }
     if (leftLocation.Local() && rightLocation.Local())
@@ -445,7 +449,7 @@ CompareResult CompareFolders(const CompareRequest &r,
         result.planScope = ComparePlanScope::ZipToLocal;
       }
     }
-    if (result.HasCopyPlan()) {
+    if (result.HasPlan()) {
       auto freeze = [](const Item &root) {
         if (!root.local) return ComparedFolder{root.entry.path, root.entry.path};
         char canonical[PATH_MAX];
@@ -625,7 +629,8 @@ CompareResult CompareFolders(const CompareRequest &r,
       result.error = "Some entries could not be verified. See the result rows.";
     result.complete = result.error.empty();
     const bool zipGhosts = result.planScope == ComparePlanScope::ZipToLocal;
-    if (result.complete && r.collectGhosts && (result.planScope == ComparePlanScope::Local || zipGhosts)) {
+    const bool gitGhosts = gitHubPlan && GitHubObservations::Current(gitSnapshot);
+    if (result.complete && r.collectGhosts && (result.planScope == ComparePlanScope::Local || zipGhosts || gitGhosts)) {
       auto ghosts = std::make_shared<CompareGhosts>();
       const auto &target = result.rightToLeft ? left : right;
       const auto &sourceTree = result.rightToLeft ? right : left;
@@ -633,7 +638,8 @@ CompareResult CompareFolders(const CompareRequest &r,
       for (const auto &entry : result.entries) {
         control.Check();
         if (entry.state != onlySource) continue;
-        if (zipGhosts && entry.plan != ComparePlan::CopyFile && entry.plan != ComparePlan::MissingFolder)
+        if ((zipGhosts || gitGhosts) && entry.plan != ComparePlan::CopyFile &&
+            entry.plan != ComparePlan::MissingFolder && entry.plan != ComparePlan::MissingLocalFile)
           continue; // Do not turn ambiguous, special or unconfirmed members into destination labels.
         const auto slash = entry.relative.rfind('/');
         const auto relativeParent = slash == std::string::npos ? "" : entry.relative.substr(0, slash);
@@ -650,6 +656,7 @@ CompareResult CompareFolders(const CompareRequest &r,
         names.push_back(file.name + (file.directory && !file.link ? "/" : ""));
       }
       if (!ghosts->folders.empty()) {
+        if (gitGhosts) ghosts->github = gitSnapshot;
         if (zipGhosts) {
           auto zip = FindArchiveVolumes(source.archive);
           Need(zip.kind == ArchiveVolumes::Single && zip.files.size() == 1 &&

@@ -58,6 +58,7 @@ struct SftpSessions {
   // invalidate the evidence used to distinguish their source and destination.
   std::map<std::string, SftpPeer> boundPeers;
 };
+struct GitHubSnapshot;
 struct TransferControl {
   std::function<bool()> proceed;
   std::function<void(uint64_t)> progress;
@@ -71,6 +72,7 @@ struct TransferControl {
   std::string *listingWarning = nullptr;
   bool requireExactName = false; // SFTP mutation guards also need exact spelling.
   int64_t connectionAttempt = 0; // Provisional credentials for one browsing scan only.
+  GitHubSnapshot *gitSnapshot = nullptr; // First validated HEAD observed by a panel comparison.
   const FileEntry *gitBlob = nullptr; // Read the immutable blob identified before staging.
   void RequireArchiveVersion(const std::string &actual) const {
     if (archiveVersion && *archiveVersion != actual)

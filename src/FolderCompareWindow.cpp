@@ -3,6 +3,7 @@
 #include "ColumnRows.h"
 #include "FolderCompare.h"
 #include "GitHubEpoch.h"
+#include "MainWindow.h"
 #include "FileOperation.h"
 #include "PathList.h"
 #include "ThemeTextView.h"
@@ -89,7 +90,8 @@ class CompareWindow : public BWindow {
   BStringColumn *planColumn;
   std::unique_ptr<BFilePanel> picker;
   std::unique_ptr<BMessageRunner> timer, accountWatch;
-  uint64_t watchedLogout = 0;
+  uint64_t watchedLogout = 0, watchedPurge = 0;
+  bool lostGitHubAccess = false;
   bool gitHubPlan = false;
   CompareThreadFactory startThread;
   Listi::GhostPublisher leftPane, rightPane;
@@ -134,6 +136,7 @@ class CompareWindow : public BWindow {
     copy->SetLabel(fromRight->Value() ? "Copy selected right to left" : "Copy selected left to right");
     if (gitHub && !accountWatch) {
       watchedLogout = Listi::gitHubLastLogout.load();
+      watchedPurge = Listi::GitHubObservations::privatePurge.load();
       BMessage tick(kTick);
       accountWatch = std::make_unique<BMessageRunner>(BMessenger(this), &tick, 250000);
     } else if (!gitHub)
@@ -469,7 +472,9 @@ public:
   void MessageReceived(BMessage *m) override {
     // The dialog is independent of the panels. Drop private paths and rows
     // on logout even when the comparison has already finished or is idle.
-    if (!closing && accountWatch && watchedLogout != Listi::gitHubLastLogout.load()) {
+    if (!closing && accountWatch && (watchedLogout != Listi::gitHubLastLogout.load() ||
+        watchedPurge != Listi::GitHubObservations::privatePurge.load())) {
+      lostGitHubAccess = watchedPurge != Listi::GitHubObservations::privatePurge.load();
       closing = true;
       Hide();
       if (busy) work->cancel = true;
@@ -530,21 +535,26 @@ public:
         busy = false;
         --activeComparisons;
         timer.reset();
-        if (closing) {
-          PostMessage(B_QUIT_REQUESTED);
-          return;
-        }
-        if (!copying) PublishGhosts(&result);
-        Render();
+        std::string report;
         if (copying) {
           size_t copied = 0, other = 0;
           for (const auto &entry : result.entries) {
             if (entry.copyOutcome.rfind("Copied:", 0) == 0) ++copied;
             else if (!entry.copyOutcome.empty()) ++other;
           }
-          const auto report = std::to_string(copied) + " copied, " + std::to_string(other) +
-              " not confirmed copied in this plan. Select a row for its outcome.";
-          summary->SetText(report.c_str());
+          report = std::to_string(copied) + " copied, " + std::to_string(other) +
+              " not confirmed copied in this plan.";
+        }
+        if (closing) {
+          if (copying && lostGitHubAccess)
+            PostMainWindowNotice(("GitHub access changed. " + report).c_str());
+          PostMessage(B_QUIT_REQUESTED);
+          return;
+        }
+        if (!copying) PublishGhosts(&result);
+        Render();
+        if (copying) {
+          summary->SetText((report + " Select a row for its outcome.").c_str());
           copying = false;
         }
         Controls();

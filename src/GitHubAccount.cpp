@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "GitHubAccount.h"
-#include "GitHubEpoch.h"
+#include "GitHubSnapshot.h"
 #include "WindowOverview.h"
 #include <Application.h>
 #include <Button.h>
@@ -37,10 +37,12 @@ void ChangeSession(std::string credential, std::string login) {
   const bool logout = credential.empty();
   {
     std::lock_guard<std::mutex> guard(sessionLock);
+    const bool purgePrevious = logout || !bearer.empty();
     bearer = std::move(credential);
     account = std::move(login);
-    if (logout) gitHubLastLogout.store(gitHubEpoch.load() + 1);
+    if (purgePrevious) gitHubLastLogout.store(gitHubEpoch.load() + 1);
     ++gitHubEpoch;
+    GitHubObservations::Reset();
   }
   BMessage changed(kGitHubChanged);
   for (const auto &window : WorkingSetChoices())

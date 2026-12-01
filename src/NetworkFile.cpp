@@ -3,7 +3,7 @@
 #include "CurlLibrary.h"
 #include "GitHubFile.h"
 #include "GitHubAccount.h"
-#include "GitHubEpoch.h"
+#include "GitHubSnapshot.h"
 #include "SftpFile.h"
 #include "VirtualFile.h"
 #include <algorithm>
@@ -585,6 +585,8 @@ void GetGitHubObject(const Location &repository, const std::string &object, bool
     request.Perform();
   } catch (const std::runtime_error &error) {
     const long code = status();
+    if (code == 401 || code == 403 || code == 404 || code == 429)
+      GitHubObservations::Failed(repository.repository, access.epoch, !access.token.empty() && code != 429, code == 401);
     if (code == 403 || code == 429)
       throw std::runtime_error("GitHub denied access or limited API requests (HTTP " +
                                std::to_string(code) + "). Try again later.");

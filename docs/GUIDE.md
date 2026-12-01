@@ -995,6 +995,18 @@ ordinary GitHub files missing locally to prepare downloads. Links
 and submodules are not followed. The scan walks the selected default-branch
 tree and rechecks its revision and the local inventory before confirming the
 results. A failed or truncated listing is not an empty folder.
+
+After either comparison, the local panel marks ordinary files and folders
+that are absent there as **Missing here (GitHub snapshot):**. Open an
+existing local subfolder to see its own missing children. These labels cannot
+be selected, opened, dragged or copied. They describe the last checked Git
+tree, not a live listing: browsing the local destination makes no GitHub
+requests. Compare again for fresh results. If a later GitHub request reveals
+a changed tree or an incomplete listing, the old labels disappear. Logging
+out or changing accounts discards the previous session's labels. If GitHub
+denies previously available signed-in access, Listi also clears cached
+GitHub panel and tab details.
+
 Quick mode, comparison and selection never write. After a complete SHA-256
 comparison, select missing files and choose **Copy selected** in the indicated
 direction. Review the source, local destination, files and any required folders.

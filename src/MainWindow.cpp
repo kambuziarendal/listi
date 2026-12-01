@@ -161,6 +161,8 @@ std::atomic<int> browserCount{0};
 class MainWindow : public Listi::WorkingWindow {
   BMessenger overview, guide;
   uint64_t observedGitHubEpoch = Listi::gitHubEpoch.load();
+  uint64_t observedGitHubChanges = Listi::GitHubObservations::changes.load();
+  uint64_t observedGitHubPurge = Listi::GitHubObservations::privatePurge.load();
   std::vector<BMessage> historyPairs;
   bool readingConfig = false, refreshConfig = false, automaticEnabled = false;
   std::string titleLocation;
@@ -1083,11 +1085,18 @@ public:
     }
     // The existing periodic queue wake also covers a dropped notification.
     const auto epoch = Listi::gitHubEpoch.load();
-    if (epoch != observedGitHubEpoch) {
-      const bool loggedOut = Listi::gitHubLastLogout.load() > observedGitHubEpoch;
+    const auto changes = Listi::GitHubObservations::changes.load();
+    if (changes != observedGitHubChanges || epoch != observedGitHubEpoch) {
+      observedGitHubChanges = changes;
+      for (auto *pane : panes) pane->ClearStaleComparison();
+    }
+    const auto purge = Listi::GitHubObservations::privatePurge.load();
+    if (epoch != observedGitHubEpoch || purge != observedGitHubPurge) {
+      const bool clear = Listi::gitHubLastLogout.load() > observedGitHubEpoch || purge != observedGitHubPurge;
+      observedGitHubPurge = purge;
       observedGitHubEpoch = epoch;
       for (int side = 0; side < 2; ++side) {
-        if (loggedOut) {
+        if (clear) {
           split->Panel(side).FolderBar().ForgetGitHub();
           panes[side]->ForgetGitHub();
         } else if (Listi::GitHubPath(panes[side]->Path()))

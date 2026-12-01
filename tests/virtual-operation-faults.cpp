@@ -176,6 +176,12 @@ void ReadArchive(const Location &, const DataSink &, const TransferControl &) {
 bool StatNetwork(const Location &l, FileEntry &entry, const TransferControl &c,
                  const FileEntry *) {
   ++statRequests;
+  if (l.GitHub() && c.gitSnapshot) {
+    // Stand in for the production tree reader's first validated HEAD observation.
+    const auto observed = GitHubObservations::SawHead(l.repository, gitHubEpoch.load(),
+        GitHubObservations::privatePurge.load(), "fixture-root-tree");
+    if (!c.gitSnapshot->revision) *c.gitSnapshot = observed;
+  }
   if (l.URL() == specialSftpName) {
     ++specialLookups;
     throw UnsupportedSftpEntry("Unsupported SFTP fixture entry");
@@ -2320,11 +2326,23 @@ int main() {
     files[github] = {"", 1, 0, true, "tree-revision"};
     files[github + "/missing"] = {"remote"};
     files[github + "/same-size"] = {"YYY"};
-    const auto quickGit = CompareFolders({github, right, false});
+    files[github + "/shared"] = {"", 1, 0, true, "shared-tree"};
+    files[github + "/shared/from-git"] = {"nested"};
+    CompareRequest shownGit{github, right};
+    shownGit.collectGhosts = true;
+    const auto quickGit = CompareFolders(shownGit);
+    check(hasGhost(quickGit, destination, "missing") &&
+              hasGhost(quickGit, destination + "/shared", "from-git") &&
+              !hasGhost(quickGit, destination, "extra") && quickGit.ghosts->github &&
+              quickGit.ghosts->Current(), "GitHub quick snapshot labels only missing immediate children");
     check(quickGit.complete && !quickGit.CanCopy() && plan(quickGit, "missing") == ComparePlan::MissingLocalFile,
           "quick GitHub comparison cannot prepare downloads");
     for (bool fromRight : {false, true}) {
-      const auto result = CompareFolders({fromRight ? right : github, fromRight ? github : right, true});
+      CompareRequest displayedGit{fromRight ? right : github, fromRight ? github : right, true};
+      displayedGit.collectGhosts = true;
+      const auto result = CompareFolders(displayedGit);
+      check(hasGhost(result, destination, "missing") && result.ghosts->Current(),
+            "SHA-256 GitHub plan also publishes inert snapshot labels in either direction");
       check(result.complete && result.planScope == ComparePlanScope::GitHubToLocal &&
                 result.rightToLeft == fromRight && result.CanCopy() && result.verified == 1 &&
                 result.gitHubTreeIdentity == "tree-revision" && plan(result, "missing") == ComparePlan::CopyFile &&
@@ -2332,15 +2350,35 @@ int main() {
                 !fs::exists(right + "/missing"),
             "either GitHub panel prepares verified downloads without writing during comparison");
     }
+    const auto oldPurge = GitHubObservations::privatePurge.load();
+    const auto epoch = gitHubEpoch.load();
+    GitHubObservations::Failed("other/repo", epoch, true);
+    const bool isolated = quickGit.ghosts && quickGit.ghosts->Current() &&
+                          GitHubObservations::privatePurge.load() == oldPurge;
+    GitHubObservations::Failed("EXAMPLE/REPO", epoch); // A transient error invalidates only this HEAD.
+    const auto beforeLoss = GitHubObservations::changes.load();
+    GitHubObservations::Failed("EXAMPLE/REPO", epoch, true);
+    check(isolated && !quickGit.ghosts->Current() && GitHubObservations::privatePurge.load() != oldPurge &&
+              GitHubObservations::changes.load() != beforeLoss,
+          "first denial for a different repo is isolated; loss of known access invalidates old labels");
+    const auto newPurge = GitHubObservations::privatePurge.load();
+    const auto late = GitHubObservations::SawHead("example/repo", epoch, oldPurge, "old-head");
+    const auto restored = GitHubObservations::SawHead("example/repo", epoch, newPurge, "restored-head");
+    const auto changedHead = GitHubObservations::SawHead("example/repo", epoch, newPurge, "new-head");
+    GitHubObservations::Failed("example/repo", epoch - 1, true);
+    check(!late.revision && !GitHubObservations::Current(restored) && GitHubObservations::Current(changedHead),
+          "late old-access responses cannot restore labels, and a newly seen HEAD retires the old tree");
+    shownGit.checksum = true;
     unreadableSource = github + "/missing";
-    const auto failedGit = CompareFolders({github, right, true});
-    check(!failedGit.complete && !failedGit.CanCopy() && failedGit.unverified == 1 &&
+    const auto failedGit = CompareFolders(shownGit);
+    check(!failedGit.complete && !failedGit.ghosts && !failedGit.CanCopy() && failedGit.unverified == 1 &&
               std::none_of(failedGit.entries.begin(), failedGit.entries.end(), [](const auto &e) { return bool(e.copyFile); }),
           "unreadable missing GitHub blob invalidates the entire download plan");
     unreadableSource.clear();
     changedAfterList = github;
-    const auto changedGit = CompareFolders({github, right});
-    check(!changedGit.complete && !changedGit.different && changedGit.unverified == changedGit.entries.size() &&
+    shownGit.checksum = false;
+    const auto changedGit = CompareFolders(shownGit);
+    check(!changedGit.complete && !changedGit.ghosts && !changedGit.different && changedGit.unverified == changedGit.entries.size() &&
               !changedGit.entries.empty() &&
               std::all_of(changedGit.entries.begin(), changedGit.entries.end(), [](const auto &e) {
                 return e.plan == ComparePlan::Review && e.state == CompareState::Unverified;

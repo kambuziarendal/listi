@@ -133,7 +133,7 @@ class Scanner : public Listi::ReadWorker {
     const int64 serial = request.GetInt64("serial", -1);
     const std::string path = request.GetString("path", "");
     const auto [version, plan] = ghosts->Read();
-    if (!plan || version != request.GetInt64("version", -1) || generation->load() != serial) return;
+    if (!plan || !plan->Current() || version != request.GetInt64("version", -1) || generation->load() != serial) return;
     const auto found = plan->folders.find(path);
     if (found == plan->folders.end()) return;
     if (plan->zip) {
@@ -149,6 +149,7 @@ class Scanner : public Listi::ReadWorker {
     BMessage reply(kComparisonGhostRows);
     reply.AddInt64("serial", serial);
     reply.AddInt64("version", version);
+    if (plan->github) reply.AddBool("githubSnapshot", true);
     try {
       Listi::PinnedDirectory dir(path, folder.device, folder.node);
       int displayed = 0;
@@ -166,7 +167,7 @@ class Scanner : public Listi::ReadWorker {
         ++displayed;
       }
       dir.Verify();
-      if (!plan->zip || CheckGhostZip()) Send(reply, serial);
+      if (plan->Current() && (!plan->zip || CheckGhostZip())) Send(reply, serial);
     } catch (const std::runtime_error &) {
       // A replaced/inaccessible folder receives no placeholders.
     }

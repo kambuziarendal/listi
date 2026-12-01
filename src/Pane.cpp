@@ -476,10 +476,14 @@ Listi::GhostPublisher Pane::BeginComparison() {
       pane.SendMessage(kGhostPlanChanged);
   };
 }
+void Pane::ClearStaleComparison() {
+  auto plan = ghostFeed->Read().second;
+  if (plan && !plan->Current() && ghostFeed->Revoke(plan)) missing->Clear();
+}
 void Pane::RequestMissingRows() {
   missing->Clear();
   const auto [version, plan] = ghostFeed->Read();
-  if (!plan || !scanner || scanning || directoryRefreshPending || navigationFailed || !locationValid)
+  if (!plan || !plan->Current() || !scanner || scanning || directoryRefreshPending || navigationFailed || !locationValid)
     return;
   const auto folder = plan->folders.find(path.String());
   if (folder == plan->folders.end() || folderIdentity.first != folder->second.device ||
@@ -991,6 +995,7 @@ void Pane::MessageReceived(BMessage *m) {
     RequestMissingRows();
     break;
   case kComparisonGhostRows:
+    ClearStaleComparison();
     if (m->GetInt64("serial", -1) == serial && m->GetInt64("version", -1) == ghostFeed->Read().first &&
         !scanning && !directoryRefreshPending && locationValid && !navigationFailed)
       missing->Present(*m, einn ? "" : filter->Text());

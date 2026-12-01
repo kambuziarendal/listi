@@ -30,6 +30,7 @@ public:
     const char *name;
     for (int32 i = 0; message.FindString("missing", i, &name) == B_OK; ++i)
       names.emplace_back(name);
+    gitSnapshot = message.GetBool("githubSnapshot", false);
     more = message.GetBool("more", false);
     Filter(filter);
   }
@@ -37,7 +38,7 @@ public:
     RemoveRows();
     for (const auto &name : names)
       if (MatchesNameFilter(name.c_str(), filter))
-        AddLabel("Missing here: " + DisplayPathBytes(name));
+        AddLabel((gitSnapshot ? "Missing here (GitHub snapshot): " : "Missing here: ") + DisplayPathBytes(name));
     if (more) AddLabel("More missing entries in Compare folders…");
     if (CountItems()) {
       const float height = std::min<int32>(3, CountItems()) * (ItemAt(0)->Height() + 1) + 4;
@@ -65,6 +66,6 @@ private:
   }
   AdaptiveScrollView *scroll;
   std::vector<std::string> names;
-  bool more = false;
+  bool more = false, gitSnapshot = false;
 };
 }

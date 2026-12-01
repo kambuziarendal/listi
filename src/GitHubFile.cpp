@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "GitHubFile.h"
-#include "GitHubEpoch.h"
+#include "GitHubSnapshot.h"
 #include <Json.h>
 #include <JsonMessageWriter.h>
 #include <algorithm>
@@ -15,8 +15,8 @@ bool ObjectId(const std::string &id) {
 [[noreturn]] void InvalidTree() {
   throw std::runtime_error("GitHub returned an invalid or incomplete directory listing.");
 }
-std::vector<FileEntry> Tree(const Location &folder, const std::string &id,
-                            const TransferControl &control, std::string *resolved = nullptr) {
+std::vector<FileEntry> ReadTree(const Location &folder, const std::string &id,
+                                const TransferControl &control, std::string &resolved) {
   std::string json;
   GetGitHubObject(folder, "trees/" + id, false, [&](const char *p, size_t n) {
     if (n > 16 * 1024 * 1024 - json.size())
@@ -67,8 +67,31 @@ std::vector<FileEntry> Tree(const Location &folder, const std::string &id,
       InvalidTree();
     files.push_back(std::move(file));
   }
-  if (resolved) *resolved = treeId;
+  resolved = treeId;
   return files;
+}
+std::vector<FileEntry> Tree(const Location &folder, const std::string &id,
+                            const TransferControl &control, std::string *resolved = nullptr) {
+  const auto epoch = gitHubEpoch.load();
+  const auto purge = GitHubObservations::privatePurge.load();
+  try {
+    std::string tree;
+    auto files = ReadTree(folder, id, control, tree);
+    if (epoch != gitHubEpoch.load() || purge != GitHubObservations::privatePurge.load()) throw Cancelled();
+    if (id == "HEAD") {
+      auto seen = GitHubObservations::SawHead(folder.repository, epoch, purge, tree);
+      if (!seen.revision) throw Cancelled();
+      if (control.gitSnapshot && !control.gitSnapshot->revision)
+        *control.gitSnapshot = std::move(seen);
+    }
+    if (resolved) *resolved = std::move(tree);
+    return files;
+  } catch (const Cancelled &) {
+    throw;
+  } catch (const std::exception &) {
+    GitHubObservations::Failed(folder.repository, epoch);
+    throw;
+  }
 }
 }
 std::vector<FileEntry> ListGitHub(const Location &location, const TransferControl &control) {

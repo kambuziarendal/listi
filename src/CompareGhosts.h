@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "ArchiveVolumes.h"
+#include "GitHubSnapshot.h"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -22,6 +23,8 @@ struct MissingInFolder {
 };
 struct CompareGhosts {
   std::map<std::string, MissingInFolder> folders;
+  std::optional<GitHubSnapshot> github;
+  bool Current() const { return !github || GitHubObservations::Current(*github); }
   std::optional<ArchiveVolumes> zip; // Captured local ZIP, never an editable source or a member path.
 };
 using GhostSnapshot = std::shared_ptr<const CompareGhosts>;

@@ -59,6 +59,7 @@ public:
   void Reload();
   Listi::GhostPublisher BeginComparison();
   void ForgetGitHub();
+  void ClearStaleComparison();
   void SetPlaces(const Listi::SavedPlaces &, bool writable);
   void SetSource(bool);
   bool IsSource() const { return active; }
