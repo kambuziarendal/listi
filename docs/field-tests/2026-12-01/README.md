@@ -1,0 +1,97 @@
+# Physical Haiku field report · December 1, 2026
+
+The maintainer ran these tests in Listi on a physical x86_64 PC. The system
+reported Haiku nightly **hrev60507**; an early About screenshot identified
+Listi **0.38.0-9168**. The later round used fixtures supplied for private
+build **0.38.0-9171**. The screenshots below do not show the installed package
+revision or digest. The original observations and the later revision 9172
+retest are recorded separately below. Neither is an emulator result.
+
+## Moving a text file to FAT32 and back
+
+1. On `-9168`, the tester **moved** `TEST.TXT` from Haiku to the FAT32 test
+   volume, then **copied** it back to `/boot/home/TEST.TXT`. The return copy
+   reported one completed, none skipped, no errors. No byte-for-byte comparison
+   was reported.
+2. After editing and saving the returned file, moving it out again failed
+   while preserving `BEOS:TYPE`. The earlier diagnostic said “Read-only file
+   system”; that message alone did not establish that the volume was read-only.
+   In the later round, Move #1 explicitly named the attribute, said the original
+   was retained and suggested using Copy. One failed job produced repeated
+   explanations.
+3. With a different file, `ANDRE.TXT`, Move #5 to the test volume reported
+   **one completed, zero errors**. Listi said the original was in the source
+   Trash. The tester saw the successful job above “Earlier error”.
+4. Moving `ANDRE.TXT` **back** was a different failure: Move #6 reported
+   **zero completed, one error**, because the test volume, now the source, had
+   no supported writable Trash. Listi said “Nothing was deleted.” The status
+   line showed a failed move, but the prominent explanation still named
+   `TEST.TXT` and Move #1; the reason for #6 appeared twice in the activity
+   log. The screenshot does not establish whether #6 created a destination copy.
+
+[Screenshot: the successful outward move and the failed return](move-return.jpg).
+These were mounted-volume operations, not a USB disconnect or power-loss test.
+
+## Opening files and finding the current message
+
+With the browser and Operations stacked, the tester double-clicked
+`tekst æøå` inside a ZIP while the old Move #1 error was still present.
+Operations came forward. “Needs attention” showed the old FAT32 error; the
+instruction to copy the archive entry locally appeared only at the bottom.
+Without a stack, Operations did not take focus. The local text copy opened
+in the text editor and showed the correct contents.
+
+[Screenshot: the old error above the new archive guidance](archive-notice.jpg).
+Earlier in the same hardware session, the tester also reported that opening
+an HPKG **inside an archive** did not launch the package installer, and that
+the single-pane **Einn** layout offered **Move right** despite having no
+right-hand pane. No post-fix physical result for either is claimed here.
+
+## Video thumbnail versus Quick view
+
+In a local folder with **Thumbnails** selected, `Kontroll.png` showed the
+expected green-and-white checkerboard. `Testfilm.mp4` showed a generic
+cassette icon rather than a frame from the clip. Selecting the same file
+displayed its color pattern in **Quick view**. The fixture is 32 × 32 pixels,
+three frames, 0.12 seconds long; the small preview and “0:00” are consistent
+with that file. The screenshot shows a decoded frame, not playback over time.
+
+[Screenshot: PNG thumbnail, MP4 icon and Quick view side by side](video-thumbnail.jpg).
+
+**Build reference:** the HPKG distributed for the later round was
+`Listi-0.38.0-9171-x86_64.hpkg`, SHA-256
+`aa8c3114d8a3649e26ccc5543e1ce65dd5649d6b9afccff3b448c129f5715106`.
+This identifies the supplied package, not a checksum measured on the tester's PC.
+
+## Physical retest with the revision 9172 field package
+
+These are the maintainer's observations on the physical machine after
+receiving `Listi-0.38.0-9172-x86_64.hpkg`. The supplied HPKG's SHA-256 was
+`4c3803f9c46f3da85f8433d1d20ef78a54ac3152107ea92a07cfd325d3b5d884`;
+the screenshots do not independently identify the installed binary.
+
+- **Move to FAT32:** At 03:16:33, job #1 reported creating a file. At
+  03:17:37, Move #2 showed `TESTstyle.txt → /LISTITES.T/TESTstyle.txt`
+  with **0 moved, 1 copied instead, 0 skipped, 0 errors**. Listi said the
+  original stayed in place. No independent comparison of bytes or attributes
+  was reported for this physical run.
+- **Opening a file:** At 03:19:50, Listi reported “Could not open
+  application: File is mistakenly marked as executable”. This was a later
+  open error, not the outcome of Move #2. The message did not identify the
+  file or volume. It does not establish which file permissions were set on
+  the physical machine. The detached Operations window did not come to
+  the front, unlike the tester's earlier stacked case.
+  [Screenshot: detached Operations and the timestamped receipts](9172-detached-operations.jpg).
+- **Archive guidance:** Opening `Tekst ÆØÅ.txt` inside
+  `Listi-filtest-4950.zip` displayed both names and instructed the tester to
+  copy the member to a local folder, then open the copy. This guidance
+  appeared at the top of the **file window**, with **Open operations** and
+  **Dismiss notice**; the tester had seen other notifications in
+  **Operations**. The wording worked, but the tester wanted one consistent
+  place to look for notifications. [Screenshot: archive guidance in the file
+  window](9172-archive-guidance.jpg).
+- **Video and image thumbnails: passed on hardware.** The tester confirmed
+  that both the test video and the image had thumbnails in the folder grid.
+  This is a direct report, not a new screenshot or a playback test. It
+  closes the earlier generic-video-icon observation for the tested file,
+  not for every format or codec.

@@ -31,6 +31,14 @@ None of these checks tested a physical USB disconnect. See the [hardware finding
 
 ## What the evidence covers
 
+The [December 1 physical Haiku field report](field-tests/2026-12-01/README.md)
+records FAT32 transfer receipts, window focus, archive guidance and an initially
+missing video thumbnail. In [the revision 9172 field
+retest](field-tests/2026-12-01/README.md#physical-retest-with-the-revision-9172-field-package),
+the tester confirmed both video and image thumbnails; notification placement
+remained inconsistent. These are hardware observations, not VM qualification
+of a public package.
+
 On November 30, 2026, the maintainer reported intensive use of Listi on a
 physical PC running Haiku nightly. He reproduced some bugs already reported
 during the audit and encountered no additional bugs in his own use. The exact
