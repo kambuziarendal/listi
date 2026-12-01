@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstring>
 #include <set>
+#include <OS.h>
 #include <strings.h>
 #include <stdexcept>
 namespace Listi {
@@ -70,6 +71,70 @@ OpenApplication InspectApplication(const std::string &path) {
         "Application changed while reading it. Choose it again.");
   return app;
 }
+namespace {
+std::string AppStamp(const OpenApplication &app) {
+  BFile executable(app.path.c_str(), B_READ_ONLY);
+  unsigned char magic[4];
+  if (executable.ReadAt(0, magic, sizeof(magic)) != sizeof(magic) ||
+      memcmp(magic, "\x7f" "ELF", sizeof(magic)) != 0)
+    throw std::runtime_error("Choose a native executable, not a script or document.");
+  const auto &s = app.identity;
+  return app.signature + ":" + std::to_string(s.st_dev) + ":" + std::to_string(s.st_ino) +
+         ":" + std::to_string(s.st_size) + ":" + std::to_string(s.st_ctim.tv_sec) +
+         ":" + std::to_string(s.st_ctim.tv_nsec);
+}
+}
+
+BMessage ConfigureSelectionAction(const std::string &label, const std::string &path,
+                                  const BMessage &previous) {
+  if (label.empty() && path.empty()) return BMessage();
+  if (label.find_first_not_of(" ") == label.npos || label.size() > 80 ||
+      std::any_of(label.begin(), label.end(), [](unsigned char c){return c < 32 || c == 127;}))
+    throw std::runtime_error("Use a button name of 1 to 80 bytes without control characters.");
+  if (path.empty() || path.front() != '/')
+    throw std::runtime_error("Enter the full path to a native application.");
+  BMessage result(previous);
+  if (path != previous.GetString("path", "")) {
+    const auto app = InspectApplication(path);
+    Require(result.SetString("path", app.path.c_str()), "Store selection action");
+    Require(result.SetString("stamp", AppStamp(app).c_str()), "Store selection action");
+  }
+  Require(result.SetString("label", label.c_str()), "Store selection action");
+  if (!result.HasInt64("id")) Require(result.SetInt64("id", real_time_clock_usecs()), "Store selection action");
+  return result;
+}
+
+void SendSelection(const BMessage &config, const std::vector<SelectionDocument> &files) {
+  if (!config.HasInt64("id") || files.empty())
+    throw std::runtime_error("Select local regular files in the active file panel.");
+  const auto app = InspectApplication(config.GetString("path", ""));
+  if (AppStamp(app) != config.GetString("stamp", ""))
+    throw std::runtime_error("The configured application changed. Remove and configure it again.");
+  BMessage refs(B_REFS_RECEIVED);
+  std::vector<struct stat> snapshots;
+  for (const auto &file : files) {
+    const auto info = file.Inspect();
+    const auto &path = file.path;
+    entry_ref ref;
+    Require(get_ref_for_path(path.c_str(), &ref), "Find selected file");
+    Require(refs.AddRef("refs", &ref), "Prepare file references");
+    snapshots.push_back(info);
+  }
+  entry_ref target;
+  Require(get_ref_for_path(app.path.c_str(), &target), "Find application");
+  for (size_t i = 0; i < files.size(); ++i) {
+    auto now = files[i].Inspect();
+    if (!Same(now, snapshots[i])) throw std::runtime_error("Selected file changed: " + files[i].path);
+  }
+  if (AppStamp(InspectApplication(app.path)) != AppStamp(app))
+    throw std::runtime_error("Application changed before launch.");
+  app_info running;
+  if (be_roster->GetAppInfo(app.signature.c_str(), &running) == B_OK && running.ref != target)
+    throw std::runtime_error("Another installation of the selected application is running.");
+  const auto status = be_roster->Launch(&target, &refs);
+  if (status != B_ALREADY_RUNNING) Require(status, "Send files to application");
+}
+
 OpenWithSession::OpenWithSession(const std::string &p) : path(p) {
   LocalFile(path, identity);
   Require(file.SetTo(path.c_str(), B_READ_ONLY), "Read selected file");

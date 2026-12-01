@@ -2,6 +2,9 @@
 #include "WorkspaceToolbar.h"
 
 #include "Common.h"
+#include "OpenWith.h"
+#include <Button.h>
+#include <MenuItem.h>
 #include "ExplicitSubmit.h"
 #include "FunctionButtonBank.h"
 #include "MainWindowMenu.h"
@@ -39,6 +42,9 @@ WorkspaceToolbar::WorkspaceToolbar(BWindow &window, MainWindowMenu &menu,
   fTop->AddChild(fTransferTarget);
   fBottom->AddChild(fBank);
   fBottom->AddChild(fCommand);
+  fSelection = new BButton("user selection action", "", nullptr);
+  fBottom->AddChild(fSelection);
+  fSelection->Hide();
 }
 
 const char *WorkspaceToolbar::CommandText() const { return fCommand->Text(); }
@@ -66,7 +72,27 @@ void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char 
   fMenu.SetTransferDirection(available ? direction : nullptr, estimate);
 }
 
+void WorkspaceToolbar::SyncSelectionAction() {
+  auto *files = fMenu.SubmenuAt(0);
+  if (auto *old = files->FindItem(kSendSelection)) {
+    files->RemoveItem(old);
+    delete old;
+  }
+  const auto &action = fPrefs.selectionAction;
+  if (action.HasInt64("id")) {
+    auto command = BMessage(kSendSelection);
+    command.AddMessage("configured", &action);
+    auto label = action.GetString("label", "");
+    fSelection->SetLabel(label);
+    fSelection->SetMessage(new BMessage(command));
+    files->AddItem(new BMenuItem(label, new BMessage(command)));
+  }
+  SetViewVisible(fSelection, action.HasInt64("id"));
+  SetBankVisible(!fBank->IsHidden(fBank));
+}
+
 void WorkspaceToolbar::Arrange() {
+  SyncSelectionAction();
   auto *bankZone = fPrefs.bankTop ? fTop : fBottom;
   if (fBank->Parent() != bankZone) {
     (fPrefs.bankTop ? fBottom : fTop)->GroupLayout()->RemoveView(fBank);
@@ -107,7 +133,8 @@ void WorkspaceToolbar::SetBankVisible(bool visible) {
         fCommand->Parent() == zone && !fCommand->IsHidden(fCommand);
     const bool hasTransfer =
         fTransferTarget->Parent() == zone && !fTransferTarget->IsHidden(fTransferTarget);
-    SetViewVisible(zone, hasBank || hasCommand || hasTransfer);
+    SetViewVisible(zone, hasBank || hasCommand || hasTransfer ||
+                         (zone == fBottom && !fSelection->IsHidden(fSelection)));
   }
 }
 

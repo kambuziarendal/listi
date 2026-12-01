@@ -146,6 +146,7 @@ struct Preferences : WorkspaceLayout {
   bool CanToggleFullActionButtons() const {
     return !SinglePane() && ActionButtonsVisible() && !actionButtons.empty();
   }
+  BMessage selectionAction; // Private launcher configuration, never imported from working sets.
   WorkspaceProfiles profiles;
   WorkspaceLayout CaptureLayout() const { return *this; }
   void ApplyLayout(const WorkspaceLayout &layout) {

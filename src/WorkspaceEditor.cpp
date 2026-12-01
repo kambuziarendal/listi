@@ -5,6 +5,9 @@
 #include "WorkspaceLayout.h"
 
 #include <Button.h>
+#include <FilePanel.h>
+#include <Path.h>
+#include "OpenWith.h"
 #include <CheckBox.h>
 #include <GroupView.h>
 #include <LayoutBuilder.h>
@@ -22,6 +25,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <stdexcept>
 #include <initializer_list>
 #include <string>
 #include <utility>
@@ -103,7 +107,9 @@ class WorkspaceEditor : public BWindow {
   BMenuField *panelArrangement, *bankZone, *commandZone, *previewZone;
   BMenuField *treeZone, *filterZone, *leftSidebar, *rightSidebar;
   BCheckBox *showBank, *showCommand, *adaptive, *fullBank;
-  BTextControl *profileName;
+  BTextControl *profileName, *actionName, *actionPath;
+  BMessage originalAction;
+  std::unique_ptr<BFilePanel> appPicker;
   BStringView *workspaceLabel, *status;
   std::vector<int32> availableActions;
 
@@ -267,6 +273,17 @@ class WorkspaceEditor : public BWindow {
   void Save() {
     ReadModules();
     BMessage apply(kApplyWorkspaceEditor), savedLayout, savedProfiles;
+    try {
+      auto action = Listi::ConfigureSelectionAction(actionName->Text(), actionPath->Text(), originalAction);
+      if (!action.HasSameData(originalAction)) {
+        if (apply.AddMessage("originalAction", &originalAction) != B_OK ||
+            apply.AddMessage("selectionAction", &action) != B_OK)
+          throw std::runtime_error("Could not save the selection action.");
+      }
+    } catch (const std::exception &e) {
+      status->SetText(e.what());
+      return;
+    }
     layout.Archive(savedLayout);
     profiles.Archive(savedProfiles);
     if (apply.AddMessage("layout", &savedLayout) == B_OK &&
@@ -437,6 +454,15 @@ public:
     tabs->AddTab(ActionPage());
     tabs->AddTab(ModulePage());
     tabs->AddTab(ProfilePage());
+    originalAction = prefs.selectionAction;
+    auto userPage = new BGroupView("Selection action", B_VERTICAL);
+    actionName = new BTextControl("action name", "Button name:", originalAction.GetString("label", ""), nullptr);
+    actionPath = new BTextControl("action path", "Application:", originalAction.GetString("path", ""), nullptr);
+    BLayoutBuilder::Group<>(userPage, B_VERTICAL, 8).SetInsets(B_USE_WINDOW_SPACING)
+        .Add(actionName).Add(actionPath)
+        .Add(new BButton("choose application", "Choose application…", new BMessage('uapk')))
+        .Add(new BButton("remove selection action", "Remove action", new BMessage('uarm'))).AddGlue();
+    tabs->AddTab(userPage);
     workspaceLabel = new BStringView("draft workspace",
                                      WorkspaceMenuLabel(layout.workspace));
     status = new BStringView("workspace status", "");
@@ -479,6 +505,30 @@ public:
       return;
     }
     switch (message->what) {
+    case 'uapk': {
+      if (!appPicker) {
+        BMessenger owner(this);
+        entry_ref apps;
+        BMessage chosen('uapp');
+        appPicker = std::make_unique<BFilePanel>(B_OPEN_PANEL, &owner,
+            get_ref_for_path("/boot/system/apps", &apps) == B_OK ? &apps : nullptr,
+            B_FILE_NODE, false, &chosen);
+      }
+      appPicker->Show();
+      break;
+    }
+    case 'uapp': {
+      entry_ref ref;
+      if (message->FindRef("refs", &ref) == B_OK) {
+        BPath path(&ref);
+        if (path.InitCheck() == B_OK) actionPath->SetText(path.Path());
+      }
+      break;
+    }
+    case 'uarm':
+      actionName->SetText("");
+      actionPath->SetText("");
+      break;
     case kShowBankChanged:
       fullBank->SetEnabled(showBank->Value() == B_CONTROL_ON);
       break;

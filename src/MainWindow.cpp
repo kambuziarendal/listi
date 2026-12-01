@@ -18,6 +18,7 @@
 #include <NodeMonitor.h>
 #include "WorkingSets.h"
 #include "CommandPalette.h"
+#include "OpenWith.h"
 #include "StoredFields.h"
 #include <atomic>
 #include <MenuItem.h>
@@ -804,9 +805,19 @@ class MainWindow : public Listi::WorkingWindow {
         OpenWorkspaceEditor(BMessenger(this), prefs, m->GetBool("modules", false));
       break;
     case kApplyWorkspaceEditor: {
-      if (PromptBlocksCommand() || !split->ApplyWorkspaceEdit(*m)) {
+      BMessage previous, action;
+      const bool changed = m->FindMessage("selectionAction", &action) == B_OK;
+      if ((changed && (m->FindMessage("originalAction", &previous) != B_OK ||
+                       !previous.HasSameData(prefs.selectionAction))) ||
+          PromptBlocksCommand() || !split->ApplyWorkspaceEdit(*m)) {
         m->SendReply(kWorkspaceEditRejected);
         break;
+      }
+      if (changed) {
+        prefs.selectionAction = action;
+        BMessage shared(kSharedPreferences);
+        shared.AddMessage("selectionAction", &action);
+        be_app->PostMessage(&shared);
       }
       ApplyWorkspace();
       split->Focus();
@@ -820,6 +831,7 @@ class MainWindow : public Listi::WorkingWindow {
     case kSharedPreferences: {
       const Preferences before = prefs;
       prefs.ApplyShared(*m);
+      if (!before.selectionAction.HasSameData(prefs.selectionAction)) toolbar.SyncSelectionAction();
       BMessage changes = prefs.SharedChanges(&before);
       changes.RemoveName("separateWindows");
       changes.RemoveName("alwaysFolderTabs");
@@ -1199,6 +1211,31 @@ public:
         m->SendReply(&snapshot);
       } catch (const std::exception &) {
         m->SendReply(B_ERROR);
+      }
+      return;
+    }
+    if (m->what == Listi::kSendSelection) {
+      if (PromptBlocksCommand()) return;
+      const auto side = split->Source();
+      auto &pane = *panes[side];
+      try {
+        BMessage requested;
+        if (m->FindMessage("configured", &requested) != B_OK ||
+            !requested.HasSameData(prefs.selectionAction))
+          throw std::runtime_error("This selection action has been changed or removed.");
+        if (split->Panel(side).Current() != PanelPage::Files || pane.IsScanning() || !pane.LocationValid())
+          throw std::runtime_error("Select files in a ready local file panel.");
+        const auto &model = pane.ExportModel();
+        std::vector<Listi::SelectionDocument> files;
+        for (const auto *row : pane.DisplayedRows()) {
+          if (row->parent || !model.IsSelected(row->path)) continue;
+          files.push_back({row->path, row->device, row->node, row->size, row->modified});
+        }
+        if (files.size() != pane.Selected().size())
+          throw std::runtime_error("Refresh the panel and select the files again.");
+        Listi::SendSelection(prefs.selectionAction, files);
+      } catch (const std::exception &error) {
+        pane.ShowStatus(error.what());
       }
       return;
     }
