@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MainWindowMenu.h"
+#include "CommandPalette.h"
 #include "WorkspaceSplit.h"
 #include "Common.h"
 #include "FlatView.h"
@@ -151,6 +152,7 @@ void MainWindowMenu::AddSelectMenu() {
 
 void MainWindowMenu::AddViewMenu() {
   auto viewMenu = new BMenu("View");
+  AddCommand(viewMenu, "Command palette…", Listi::kCommandPalette, 'K', B_SHIFT_KEY);
   auto workspace = new BMenu("Workspace");
   auto einnMessage = new BMessage(kWorkspace);
   einnMessage->AddInt32("workspace", int32(Workspace::einn));

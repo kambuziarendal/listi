@@ -15,6 +15,12 @@ For a shorter introduction, see the [feature tour](FEATURES.md). The [screenshot
 
 ## Window names and layouts
 
+Open **View → Command palette…** (Command+Shift+K) to search enabled menu
+actions, saved places, the active panel’s recent folders and named working
+sets together. Type part of a name or path, use ↑ or ↓ and press Enter.
+Folders open in the active panel. Actions use the normal menu flow; a
+working set opens its usual preview for confirmation. Esc cancels.
+
 The file window title follows the active folder. Use **Window > Name window…**
 for a role such as “Invoices”; the name stays put while you navigate. **Use
 folder name** restores the automatic title. Neither choice changes the source

@@ -13,6 +13,7 @@
 #include <Screen.h>
 #include <NodeMonitor.h>
 #include "WorkingSets.h"
+#include "CommandPalette.h"
 #include "StoredFields.h"
 #include <atomic>
 #include <MenuItem.h>
@@ -911,6 +912,9 @@ public:
   }
   void MenusBeginning() override {
     BWindow::MenusBeginning();
+    RefreshMenuCommands();
+  }
+  void RefreshMenuCommands() {
     const auto &pane = *panes[split->Source()];
     const char *path = pane.Path();
     const auto page = split->Panel(split->Source()).Current();
@@ -1060,8 +1064,28 @@ public:
       }
       return;
     }
+    if (m->what == Listi::kCommandPalette || m->what == Listi::kPaletteAction) {
+      if (PromptBlocksCommand()) return;
+      RefreshMenuCommands();
+      const int side = split->Source();
+      try {
+        if (m->what == Listi::kCommandPalette)
+          Listi::OpenCommandPalette(*this, *menu, savedNavigation.Places(), panes[side]->RecentFolders(), side);
+        else if (!Listi::InvokePaletteAction(*menu, *m))
+          panes[side]->ShowStatus("That action is no longer available.");
+      } catch (const std::exception &error) {
+        queue.ErrorInfo(error.what());
+      }
+      return;
+    }
+    if (m->what == Listi::kPaletteFolder) {
+      const auto side = m->GetInt32("side", -1);
+      if (!PromptBlocksCommand() && side == split->Source() && split->ActivateFiles(side))
+        panes[side]->Navigate(m->GetString("path", ""));
+      return;
+    }
     if (m->what == Listi::kOpenWorkingSet || m->what == Listi::kSaveWorkingSet) {
-      Listi::ShowWorkingSets(*this, m->what == Listi::kSaveWorkingSet, openBrowser);
+      Listi::ShowWorkingSets(*this, m->what == Listi::kSaveWorkingSet, openBrowser, m->GetString("setName", ""));
       return;
     }
     if (HandleFolderTab(*m) || HandleWindowAction(m))

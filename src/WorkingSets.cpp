@@ -132,7 +132,7 @@ class SetDialog : public BWindow {
   }
 
 public:
-  SetDialog(WorkingWindow &owner, bool save, BrowserOpener opener, BMessage store)
+  SetDialog(WorkingWindow &owner, bool save, BrowserOpener opener, BMessage store, int32 initial = 0)
       : BWindow(BRect(0, 0, 530, 320), save ? "Save working set" : "Open working set",
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS), saving(save),
         open(std::move(opener)), saved(std::move(store)) {
@@ -151,7 +151,7 @@ public:
       for (int32 i = 0; i < count; ++i)
         list->AddItem(new BStringItem(StoredItem(saved, "set", i).GetString("name", "")));
       if (list->CountItems())
-        list->Select(0);
+        list->Select(initial);
     }
     auto *scroll = new BScrollView("choices", list, 0, false, true);
     scroll->SetExplicitMinSize(BSize(320, 110));
@@ -230,12 +230,27 @@ BWindow *CreateWorkingSetDialog(WorkingWindow &owner, bool saving, BrowserOpener
   return new SetDialog(owner, saving, std::move(open), std::move(store));
 }
 
-void ShowWorkingSets(WorkingWindow &owner, bool saving, BrowserOpener open) {
+std::vector<std::string> WorkingSetNames() {
+  auto store = ReadSets();
+  std::vector<std::string> names;
+  const auto count = StoredCount(store, "set");
+  for (int32 i = 0; i < count; ++i)
+    names.emplace_back(StoredItem(store, "set", i).GetString("name", ""));
+  return names;
+}
+
+void ShowWorkingSets(WorkingWindow &owner, bool saving, BrowserOpener open, const std::string &selected) {
   try {
     BMessage store = ReadSets();
     if (!saving && !store.HasMessage("set"))
       throw std::runtime_error("No working sets have been saved yet.");
-    CreateWorkingSetDialog(owner, saving, std::move(open), std::move(store))->Show();
+    int32 initial = 0;
+    if (!selected.empty()) {
+      const auto count = StoredCount(store, "set");
+      while (initial < count && selected != StoredItem(store, "set", initial).GetString("name", "")) ++initial;
+      if (initial == count) throw std::runtime_error("That working set is no longer available.");
+    }
+    (new SetDialog(owner, saving, std::move(open), std::move(store), initial))->Show();
   } catch (const std::exception &error) {
     (new BAlert("Working set", error.what(), "Close"))->Go(nullptr);
   }

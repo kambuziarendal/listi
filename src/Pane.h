@@ -84,6 +84,7 @@ public:
     const auto *entry = entries.OnlySelected();
     return entry && !entry->unmountedDisk ? entry->path : "";
   }
+  const std::vector<std::string> &RecentFolders() const { return history.RecentFolders(); }
   const char *Path() const { return path.String(); }
   std::vector<PaneEntry *> DisplayedRows() const;
   const PaneModel &ExportModel() const { return entries; }

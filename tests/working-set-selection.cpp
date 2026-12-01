@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ApplicationServices.h"
+#include "CommandPalette.h"
 #include "MainWindow.h"
 #include "MessageStore.h"
 #include "Pane.h"
@@ -17,6 +18,8 @@
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <TextControl.h>
+#include <TextView.h>
+#include <StringView.h>
 #include <Window.h>
 #include <cassert>
 #include <cstring>
@@ -121,6 +124,140 @@ static std::string FirstLine(const fs::path &file) {
   return line;
 }
 
+static BWindow *WaitWindow(BApplication &app, const char *title) {
+  BWindow *found = nullptr;
+  Wait(title, [&] {
+    for (int i = 0; i < app.CountWindows(); ++i) {
+      auto *candidate = app.WindowAt(i);
+      if (candidate && !strcmp(candidate->Title(), title)) {
+        found = candidate;
+        return true;
+      }
+    }
+    return false;
+  });
+  return found;
+}
+
+static BWindow *PaletteQuery(BApplication &app, BWindow *owner, const char *needle) {
+  assert(owner->Lock());
+  auto *bar = static_cast<BMenuBar *>(owner->FindView("menu"));
+  auto *item = bar->FindItem(kCommandPalette);
+  uint32 modifiers = 0;
+  assert(item && !strcmp(item->Menu()->Name(), "View"));
+  assert(toupper(item->Shortcut(&modifiers)) == 'K' && (modifiers & B_SHIFT_KEY));
+  assert(static_cast<BInvoker *>(item)->Invoke() == B_OK);
+  owner->Unlock();
+  auto *palette = WaitWindow(app, "Command palette");
+  assert(palette->Lock());
+  auto *search = static_cast<BTextControl *>(palette->FindView("palette query"));
+  assert(search->TextView()->IsFocus());
+  for (const char *p = needle; *p; ++p) {
+    BMessage key(B_KEY_DOWN);
+    const char bytes[] = {*p, 0};
+    key.AddString("bytes", bytes);
+    key.AddInt8("byte", *p);
+    assert(palette->PostMessage(&key, search->TextView()) == B_OK);
+  }
+  palette->Unlock();
+  Wait("typed filter applied", [&] {
+    assert(palette->Lock());
+    auto *rows = static_cast<BListView *>(palette->FindView("palette results"));
+    const auto *first = static_cast<BStringItem *>(rows->ItemAt(0));
+    const bool ready = !strcmp(search->Text(), needle) &&
+        (first ? BString(first->Text()).IFindFirst(needle) >= 0 :
+         !strcmp(static_cast<BStringView *>(palette->FindView("palette status"))->Text(), "No matches"));
+    palette->Unlock();
+    return ready;
+  });
+  assert(palette->Lock());
+  return palette;
+}
+
+static void PaletteKey(BWindow *palette, char code) {
+  BMessage key(B_KEY_DOWN);
+  const char bytes[] = {code, 0};
+  key.AddString("bytes", bytes);
+  palette->DispatchMessage(&key, palette->CurrentFocus());
+}
+
+static void FinishPalette(BWindow *palette, char code) {
+  BMessenger target(palette);
+  PaletteKey(palette, code);
+  palette->Unlock();
+  Wait("palette closed", [&] { return !target.IsValid(); });
+}
+
+static void TestPalette(BApplication &app, BWindow *owner, const fs::path &left,
+                        const fs::path &right, const fs::path &destination) {
+  assert(owner->Lock());
+  Files(owner, 1).Activate();
+  owner->Unlock();
+  Wait("right panel active", [&] {
+    assert(owner->Lock());
+    bool ready = Files(owner, 1).IsSource();
+    owner->Unlock();
+    return ready;
+  });
+  auto *palette = PaletteQuery(app, owner, "sELeCt");
+  auto results = [](BWindow *p) { return static_cast<BListView *>(p->FindView("palette results")); };
+  auto *rows = results(palette);
+  bool action = false, folder = false, set = false;
+  for (int i = 0; i < rows->CountItems(); ++i) {
+    std::string label = static_cast<BStringItem *>(rows->ItemAt(i))->Text();
+    action |= label.find("Action:") == 0;
+    folder |= label.find("Folder:") == 0;
+    set |= label.find("Working set:") == 0;
+  }
+  assert(action && folder && set);
+  PaletteKey(palette, B_DOWN_ARROW);
+  assert(rows->CurrentSelection() == 1);
+  PaletteKey(palette, B_UP_ARROW);
+  assert(rows->CurrentSelection() == 0);
+  FinishPalette(palette, B_ESCAPE);
+
+  palette = PaletteQuery(app, owner, "no such entry 83147");
+  assert(results(palette)->CountItems() == 0);
+  PaletteKey(palette, B_ENTER);
+  FinishPalette(palette, B_ESCAPE);
+
+  palette = PaletteQuery(app, owner, "Action: Files / Rename");
+  assert(results(palette)->CountItems() == 1);
+  FinishPalette(palette, B_ENTER);
+  Wait("ordinary rename confirmation", [&] {
+    assert(owner->Lock());
+    auto *cancel = dynamic_cast<BButton *>(owner->FindView("Cancel"));
+    bool prompt = cancel && owner->FindView("question");
+    if (prompt) assert(cancel->Invoke() == B_OK);
+    owner->Unlock();
+    return prompt;
+  });
+  Wait("rename canceled", [&] {
+    assert(owner->Lock());
+    bool done = owner->FindView("question") == nullptr;
+    owner->Unlock();
+    return done;
+  });
+  assert(FirstLine(right / "other") == "other");
+  palette = PaletteQuery(app, owner, "Folder: Selection destination");
+  assert(results(palette)->CountItems() == 1);
+  FinishPalette(palette, B_ENTER);
+  Wait("right navigated, left stayed", [&] {
+    assert(owner->Lock());
+    bool done = fs::path(Files(owner, 1).Path()) == destination &&
+                Files(owner, 1).LocationValid() && fs::path(Files(owner, 0).Path()) == left;
+    owner->Unlock();
+    return done;
+  });
+  palette = PaletteQuery(app, owner, "Working set: Legacy");
+  FinishPalette(palette, B_ENTER);
+  auto *chooser = WaitWindow(app, "Open working set");
+  assert(chooser->Lock());
+  auto *sets = static_cast<BListView *>(chooser->FindView("working set choices"));
+  assert(sets->CurrentSelection() == 1);
+  Accept(chooser);
+}
+
 int main() {
   BApplication app("application/x-vnd.Listi-working-set-selection-test");
   char scratch[] = "/tmp/listi-working-selection-XXXXXX";
@@ -138,7 +275,11 @@ int main() {
   std::optional<BrowserRequest> opened;
   BrowserRequest seed;
   seed.localLayout = true;
-  auto w = CreateMainWindow(prefs, {}, {}, false, {}, false, seed, [&](BrowserRequest request) {
+  const auto destination = root / "palette destination";
+  fs::create_directory(destination);
+  SavedPlaces places;
+  places.Add("Selection destination", destination.string());
+  auto w = CreateMainWindow(prefs, {}, places, false, {}, false, seed, [&](BrowserRequest request) {
     std::lock_guard<std::mutex> guard(lock);
     opened = std::move(request);
     return true;
@@ -229,13 +370,15 @@ int main() {
     restored->Unlock();
     for (int side = 0; side < 2; ++side) {
       const auto expected = side ? (attempt == 0 ? shellRight : right) : (legacy ? left : shellLeft);
-      const auto receipt = "cwd-" + std::to_string(attempt);
+      // Keep test receipts outside watched panes: a scan while checking the
+      // original selection is not part of opening a working set.
+      const auto receipt = root / ("cwd-" + std::to_string(attempt) + "-" + std::to_string(side));
       OpenCLI(restored, side, expected);
       assert(restored->Lock());
-      Enter(*CLI(restored, side), ("pwd > " + receipt).c_str());
+      Enter(*CLI(restored, side), ("pwd > " + receipt.string()).c_str());
       restored->Unlock();
       Wait("new shell verified actual cwd", [&] {
-        return FirstLine(expected / receipt) == expected.string();
+        return FirstLine(receipt) == expected.string();
       });
     }
     assert(restored->Lock());
@@ -251,6 +394,14 @@ int main() {
   assert(FirstLine(shellLeft / "once") == "x" && !fs::exists(left / "once"));
   assert(CloseBrowserCLIs(w));
   puts("Window menus: no shell launched on restore; Left/Right CLI pwd verified saved, missing and legacy folders; original sessions stayed open and command marker was not repeated.");
+  w->Unlock();
+  TestPalette(app, w, left, right, destination);
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    assert(opened && opened->workingSet && !strcmp(opened->workingSet->GetString("workingSetName", ""), "Legacy"));
+  }
+  puts("View menu palette: all three result types, arrows, Esc, no-match Enter, ordinary rename cancellation, right-only folder navigation and named working-set confirmation verified.");
+  assert(w->Lock());
   w->Quit();
   fs::remove_all(root);
 }
