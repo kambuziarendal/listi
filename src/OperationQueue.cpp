@@ -270,7 +270,7 @@ public:
     details->Hide();
     detailsButton = new BButton("Details", new BMessage(kShowJobs));
     errorText = new WrappedLabel("operation error", "");
-    dismissError = new BButton("Dismiss error", new BMessage(kDismissError));
+    dismissError = new BButton("dismiss operation error", "Dismiss error", new BMessage(kDismissError));
     errorRow = new BGroupView(B_HORIZONTAL, 8);
     errorRow->AddChild(errorText);
     errorRow->AddChild(dismissError);
@@ -720,7 +720,7 @@ OperationQueue::OperationQueue(BMessenger m)
   dock->GroupLayout()->AddView(view);
   attentionRow = new BGroupView("operation attention", B_HORIZONTAL, 8);
   attentionText = new WrappedLabel("operation attention text", "");
-  auto *open = new BButton("Open operations", new BMessage(kShowJobs));
+  auto *open = new BButton("open operation details", "Open operations", new BMessage(kShowJobs));
   attentionRow->AddChild(attentionText);
   attentionRow->AddChild(open);
   open->SetTarget(main);

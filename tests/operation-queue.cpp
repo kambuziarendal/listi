@@ -111,8 +111,10 @@ int main(){
  auto *operationsView = window->FindView("operations");
  window->queue->SetSeparateWindow(true);
  auto *popup = operationsView ? operationsView->Window() : nullptr;
- if (!popup || popup == window || !popup->Lock())
+ if (!popup || popup == window || !popup->Lock()) {
+   window->Unlock();
    return 2;
+ }
  check(popup->IsHidden() && !window->FindView("operations"),
        "separate presentation starts hidden and leaves no integrated duplicate");
  check(popup->Look() == B_TITLED_WINDOW_LOOK && popup->Feel() == B_NORMAL_WINDOW_FEEL &&
@@ -137,8 +139,10 @@ int main(){
    successful &= ids[i] > 0 && finished(ids[i], 1000 + i, true, false, false);
  check(successful && std::set<int64>(ids.begin(), ids.end()).size() == ids.size(),
        "enqueue IDs remain unique and independent of tags at completion");
- if (!popup->Lock())
+ if (!popup->Lock()) {
+   window->Unlock();
    return 2;
+ }
  auto *compactTitle = dynamic_cast<BStringView *>(popup->FindView("operation"));
  auto *compactPath = dynamic_cast<BStringView *>(popup->FindView("current-file"));
  auto *compactSummary = dynamic_cast<BStringView *>(popup->FindView("summary"));
@@ -183,7 +187,7 @@ int main(){
  window->Lock();
  window->queue->PresentEvent(fatDone);
  auto *attention = window->FindView("operation attention");
- check(attention && attention->IsHidden() && window->IsActive(),
+ check(attention && attention->IsHidden() && window->IsFront(),
        "routine FAT copy leaves the operations tab behind with no error banner");
  window->Unlock();
  fatCopy.partialCopies = 1;
@@ -202,12 +206,14 @@ int main(){
  window->Lock();
  window->queue->PresentEvent(stackedError);
  popup->Lock();
- auto *ack = dynamic_cast<BButton *>(popup->FindView("Dismiss error"));
- if (!ack) return 2;
- operationsView->MessageReceived(ack->Message());
+ auto *ack = dynamic_cast<BButton *>(popup->FindView("dismiss operation error"));
+ check(ack && ack->Message(), "dismiss control has a bound message");
+ if (ack && ack->Message())
+   operationsView->MessageReceived(ack->Message());
+ check(window->queue->ErrorDismissed(ids.back()), "dismissal acknowledges the stacked error");
  window->queue->PresentEvent(stackedError);
  popup->Sync();
- check(window->IsActive(), "duplicate and dismissed errors do not reselect the operations tab");
+ check(window->IsFront(), "duplicate and dismissed errors do not reselect the operations tab");
  check(stack.RemoveWindow(popup) == B_OK, "fixture unstacks operations");
  popup->Unlock();
  window->queue->SetSeparateWindow(false);
@@ -279,8 +285,10 @@ int main(){
        "active conflict and native controls carry the enqueue ID");
  window->queue->SetSeparateWindow(true);
  popup = operationsView->Window();
- if (!popup || popup == window || !popup->Lock())
+ if (!popup || popup == window || !popup->Lock()) {
+   window->Unlock();
    return 2;
+ }
  popup->DispatchMessage(&closePopup, popup);
  auto *skip = dynamic_cast<BButton *>(popup->FindView("Skip"));
  BLooper *recipient = nullptr;
@@ -329,8 +337,10 @@ int main(){
                               cancelWaiting->Message()->GetInt64("operation", 0) == pending; }),
        "a waiting job can be selected by its accepted ID in the job picker");
  window->Lock();
- if (!cancelWaiting || !clearReports || !nextPage || !historyView)
+ if (!cancelWaiting || !clearReports || !nextPage || !historyView) {
+   window->Unlock();
    return 2;
+ }
  cancelWaiting->Invoke();
  window->Unlock();
  check(wait([&] { return finished(pending, 102, false, true, true); }) &&
@@ -425,8 +435,10 @@ int main(){
  window->Lock();
  window->queue->SetSeparateWindow(true);
  popup = operationsView->Window();
- if (!popup || popup == window || !popup->Lock())
+ if (!popup || popup == window || !popup->Lock()) {
+   window->Unlock();
    return 2;
+ }
  popup->Minimize(true);
  popup->Unlock();
  window->Unlock();
@@ -438,7 +450,7 @@ int main(){
  auto *mirror = dynamic_cast<BTextView *>(window->FindView("operation attention text"));
  check(mirror && !mirror->IsHidden() &&
            std::string(mirror->Text()).find(window->conflicts.back().GetString("path", "")) != std::string::npos &&
-           window->FindView("Open operations") && popup->IsMinimized(),
+           window->FindView("open operation details") && popup->IsMinimized(),
        "unstacked decision shows its path and Operations action in its owner without activation");
  window->queue->SetSeparateWindow(false);
  window->Unlock();
