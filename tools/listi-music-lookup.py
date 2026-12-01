@@ -35,6 +35,8 @@ class Services:
         self.next_call = {}
 
     def request(self, url, form=None):
+        if form is not None and url != LOOKUP:
+            raise Failure("Refusing to send lookup credentials to another endpoint.")
         service = "AcoustID" if form is not None else "MusicBrainz"
         time.sleep(max(0, self.next_call.get(service, 0) - time.monotonic()))
         self.next_call[service] = time.monotonic() + (0.5 if form is not None else 1.05)
@@ -45,6 +47,11 @@ class Services:
             with self.opener.open(req, timeout=15) as response:
                 data = response.read(MAX_RESPONSE + 1)
         except HTTPError as exc:
+            if exc.code in (429, 503):
+                raise Failure(f"{service} is busy. Wait before trying again.") from None
+            if service == "AcoustID" and exc.code in (400, 401, 403):
+                raise Failure(f"AcoustID rejected the lookup (HTTP {exc.code}). "
+                              "Check your application and user keys in settings.") from None
             raise Failure(f"{service} returned HTTP {exc.code}.") from None
         except (TimeoutError, URLError, OSError):
             raise Failure(f"Could not reach {service} securely.") from None
@@ -128,10 +135,20 @@ def recognize(request, read=fingerprint, fetch=None):
     tracks, editions = [], []
     for path in paths:
         duration, value = read(path)
-        reply = fetch(LOOKUP, {"client": client, "duration": duration, "fingerprint": value,
-                               "meta": "recordings releasegroups releases", "format": "json"})
+        form = {"client": client, "duration": duration, "fingerprint": value,
+                "meta": "recordings releasegroups releases", "format": "json"}
+        user = request.get("user")
+        if user is not None and not isinstance(user, str):
+            raise Failure("Enter a valid AcoustID user key in settings.")
+        if user and user.strip():
+            form["user"] = user.strip()
+        reply = fetch(LOOKUP, form)
         if reply.get("status") != "ok":
-            raise Failure("AcoustID rejected the lookup. Check the application key.")
+            reason = str(reply.get("error", {}).get("message", "")).lower()
+            if any(word in reason for word in ("rate", "limit", "wait", "too many")):
+                raise Failure("AcoustID is busy. Wait before trying again.")
+            raise Failure("AcoustID rejected the lookup. Check the application key and "
+                          "set or update your AcoustID user key in settings.")
         matches, releases = {}, {}
         for result in reply["results"]:
             for rec in result.get("recordings", []):
@@ -150,6 +167,7 @@ def recognize(request, read=fingerprint, fetch=None):
         tracks.append({"path": path, "matches": list(matches.values())})
         editions.append(releases)
     reports = []
+    ordered_albums = set()
     for eid in editions[0]:
         if not all(eid in releases for releases in editions):
             continue
@@ -158,11 +176,17 @@ def recognize(request, read=fingerprint, fetch=None):
             raise Failure("MusicBrainz returned an unexpected release.")
         assignment = match_release(release, [r[eid] for r in editions])
         if assignment:
+            media = release.get("media", [])
+            complete = sum(d.get("track-count", len(d.get("tracks", []))) for d in media) == len(paths)
+            if complete and all(idx == ordinal - 1 for idx, ordinal, _ in assignment):
+                ordered_albums.add(eid)
             reports.append({"id": eid, "title": release.get("title", ""),
                             "artist": artist(release.get("artist-credit", [])),
+                            "year": (release.get("date") or "")[:4], "country": release.get("country") or "",
                             "tracks": [{"path": paths[idx], "title": title, "artist": credit,
                                         "track": ordinal}
                                        for idx, ordinal, (_, title, credit) in assignment]})
+    reports.sort(key=lambda report: report["id"] not in ordered_albums)
     return {"status": "ok", "tracks": tracks, "releases": reports}
 
 
