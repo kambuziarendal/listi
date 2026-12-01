@@ -690,13 +690,15 @@ int main(int argc, char **argv) {
   pane->Navigate(temp);
   window->Show();
   assert(window->Lock());
-  auto waitFor = [&](auto condition) {
+  auto waitFor = [&](auto condition, std::function<void()> onTimeout = {}) {
     for (int i = 0; i < 200 && !condition(); ++i) {
       window->Unlock();
       snooze(25000);
       assert(window->Lock());
     }
-    assert(condition());
+    const bool ready = condition();
+    if (!ready && onTimeout) onTimeout();
+    assert(ready);
   };
   waitFor([&] { return !pane->IsScanning(); });
   {
@@ -820,6 +822,14 @@ int main(int argc, char **argv) {
     waitFor([&] { return !pane->IsScanning(); });
     assert(pane->MatchPattern("* selected", true) == 4);
     auto invoke = [&](uint32 action, const char *title) {
+      auto trace = [&](const char *stage) {
+        fprintf(stderr, "Manifest %s: action=0x%08x title=%s folder=%s enabled=%d scanning=%d revision=%lld selected:",
+                stage, unsigned(action), title, pane->Path(), item(action)->IsEnabled(),
+                pane->IsScanning(), (long long)pane->SelectionRevision());
+        for (const auto &path : pane->Selected()) fprintf(stderr, " [%s]", path.c_str());
+        fprintf(stderr, "\n");
+      };
+      trace("invoke");
       assert(static_cast<BInvoker *>(item(action))->Invoke() == B_OK);
       BWindow *dialog = nullptr;
       waitFor([&] {
@@ -828,7 +838,7 @@ int main(int argc, char **argv) {
           if (candidate && !strcmp(candidate->Title(), title)) dialog = candidate;
         }
         return dialog != nullptr;
-      });
+      }, [&] { trace("timeout"); });
       return dialog;
     };
     auto createManifest = [&](uint32 action, const char *title, const std::string &targetPath) {

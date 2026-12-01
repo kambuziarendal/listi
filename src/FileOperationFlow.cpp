@@ -182,9 +182,14 @@ void FileOperationFlow::AskEntryName(const Job &job, const Job *inspectedArchive
     auto target = EncodeJob(*inspectedArchive, 0);
     RequireJobField(accepted.AddMessage("inspectedArchive", &target));
   }
-  if (file)
+  const bool localFolder = job.action == Action::MakeDirectory && !IsVirtual(job.destination);
+  if (file || localFolder)
     RequireJobField(accepted.AddString("newEntryIn", job.destination.c_str()));
-  const auto name = rename ? LocationLeaf(job.sources.front()) : file ? "New file" : "New folder";
+  std::string name = file ? "New file" : "New folder";
+  if (rename)
+    name = LocationLeaf(job.sources.front());
+  else if (localFolder)
+    name = SuggestNewFolderName(job.destination);
   const auto question = rename ? "Rename: " + job.sources.front() : "Create in: " + job.destination;
   AskInline(question.c_str(), rename ? "Rename" : file ? "Create file" : "Create folder",
             accepted, name.c_str());

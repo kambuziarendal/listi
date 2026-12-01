@@ -127,9 +127,10 @@ int main() {
     right.Navigate(rightPath.c_str());
     window->Show();
     auto with = [&](auto action) { return WithWindow(*window, action); };
+    auto expectedLeft = leftPath, expectedRight = rightPath;
     auto ready = [&] {
-      return !left.IsScanning() && left.LocationValid() && leftPath == left.Path() &&
-             !right.IsScanning() && right.LocationValid() && rightPath == right.Path();
+      return !left.IsScanning() && left.LocationValid() && expectedLeft == left.Path() &&
+             !right.IsScanning() && right.LocationValid() && expectedRight == right.Path();
     };
     // A completed job can still have a coalesced directory-monitor refresh
     // pending. Wait for the displayed generations to settle before the next
@@ -313,6 +314,76 @@ int main() {
           with([&] { return !window->FindView("question"); }),
           "disabled single-pane transfer shortcuts cannot enqueue a write");
 
+    const auto empty = fixture.root / "empty";
+    fs::create_directory(empty);
+    auto &active = left.IsHidden() ? right : left;
+    (&active == &left ? expectedLeft : expectedRight) = empty;
+    Check(with([&] {
+      active.Navigate(empty.c_str());
+      return true;
+    }) && Await([&] { return with([&] {
+      return !active.IsScanning() && active.LocationValid() && active.Path() == empty.string();
+    }); }), "open an empty local folder for the counter");
+    auto nameField = [&]() -> BTextControl * {
+      auto *question = window->FindView("question");
+      if (question)
+        for (int32 i = 0; i < question->Parent()->CountChildren(); ++i)
+          if (auto *field = dynamic_cast<BTextControl *>(question->Parent()->ChildAt(i)))
+            return field;
+      return nullptr;
+    };
+    auto offer = [&](bool useKey, const char *expected) {
+      auto *menu = static_cast<BMenuBar *>(window->FindView("menu"));
+      auto *item = menu->FindItem(kMkdir);
+      // The worker can publish the directory before the pane finishes its
+      // monitor refresh. Invoke exactly once, when the actual command is enabled.
+      bool offered = whenReady([&] {
+        if (!item->IsEnabled() || window->FindView("question"))
+          return false;
+        active.FocusList();
+        return useKey ? Key(*window, B_F7_KEY) : static_cast<BInvoker *>(item)->Invoke() == B_OK;
+      }) && Await([&] { return with([&] {
+        auto *field = nameField();
+        return field && !strcmp(field->Text(), expected) &&
+               PromptContains(*window, "Create in: " + empty.string());
+      }); });
+      if (!offered) with([&] {
+        fprintf(stderr, "%s New folder: expected=%s actual=%s folder=%s enabled=%d scanning=%d selected=%zu\n",
+                useKey ? "F7" : "Files >", expected, nameField() ? nameField()->Text() : "(no prompt)",
+                active.Path(), item->IsEnabled(), active.IsScanning(), active.Selected().size());
+        return true;
+      });
+      return offered;
+    };
+    Check(offer(false, "New folder") && fs::is_empty(empty) &&
+          with([&] { return Click(*window, "Create folder"); }) &&
+          Await([&] { return fs::is_directory(empty / "New folder"); }),
+          "Files > New folder offers the base name in an empty folder and creates it only on confirmation");
+    std::ofstream(empty / "New folder 2") << "occupied";
+    fs::create_symlink("absent", empty / "New folder 3");
+    fs::create_directory(empty / "New folder 5"); // A gap, not highest plus one.
+    Check(offer(true, "New folder 4"), "F7 skips a directory, a file and a dangling link");
+    std::ofstream(empty / "New folder 4") << "concurrent";
+    Check(with([&] { return Click(*window, "Create folder"); }) &&
+          Await([&] { return with([&] {
+            auto *hint = dynamic_cast<BStringView *>(window->FindView("name hint"));
+            auto *field = nameField();
+            return hint && strstr(hint->Text(), "already exists") && field &&
+                   !strcmp(field->Text(), "New folder 4");
+          }); }) && !fs::exists(empty / "New folder 6"),
+          "late collision leaves the exact choice editable and reports it without allocating a different name");
+    Check(with([&] {
+      nameField()->SetText("Project 007");
+      return Click(*window, "Create folder");
+    }) && Await([&] { return fs::is_directory(empty / "Project 007"); }) &&
+          fs::is_directory(empty / "New folder") && Read(empty / "New folder 2") == "occupied" &&
+          fs::read_symlink(empty / "New folder 3") == "absent" &&
+          Read(empty / "New folder 4") == "concurrent" && fs::is_empty(empty / "New folder 5") &&
+          !fs::exists(empty / "New folder 6"),
+          "edited name is created verbatim; all original entries and competing bytes survive");
+    Check(offer(false, "New folder 6") && with([&] { return Click(*window, "Create folder"); }) &&
+          Await([&] { return fs::is_directory(empty / "New folder 6"); }),
+          "confirming the next numbered suggestion creates exactly that directory");
     Check(window->Lock(), "close the disposable Commander browser");
     window->Quit();
     return 0;

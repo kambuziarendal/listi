@@ -65,6 +65,13 @@ std::vector<std::string> Components(const std::string &path) {
   return parts;
 }
 }
+std::string SuggestNewFolderName(const std::string &folder) {
+  std::string name = "New folder";
+  for (uint64_t next = 2; Exists(Join(folder, name)); ++next)
+    name = "New folder " + std::to_string(next);
+  return name;
+}
+
 void ValidateEntryLeaf(const std::string &name) {
   if (name.empty() || name == "." || name == ".." ||
       name.find('/') != std::string::npos ||

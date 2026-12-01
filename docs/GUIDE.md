@@ -133,6 +133,8 @@ a network server. Unsupported actions are disabled.
   excluded; it is not MIME detection. Recognised compressed-TAR suffixes remain
   distinct from a plain compressed stream.
 
+For a local **New folder**, Listi suggests “New folder”, then “New folder 2”, “New folder 3”, and so on, choosing the first free name. Edit it or confirm it as shown. If someone takes that name first, Listi does not replace it or silently pick another.
+
 ![The local file menu with Selected files active, This folder available, and actions for the selected image](screenshots/file-context.png)
 
 *Choose the target first: Selected files applies to the image; This folder acts on the containing folder.*

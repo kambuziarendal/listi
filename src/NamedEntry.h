@@ -8,6 +8,7 @@ Job PrepareNamedEntry(Action, const std::vector<std::string> &selection,
                       const std::string &linkDestination = "",
                       const std::map<std::string, NodeIdentity> &expected = {},
                       NodeIdentity expectedDestination = {});
+std::string SuggestNewFolderName(const std::string &folder);
 void ValidateEntryLeaf(const std::string &name);
 // Both the dialog and worker validate. The worker also commits exclusively.
 void ValidateNewEntryName(const std::string &folder, const std::string &name);
