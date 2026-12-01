@@ -77,10 +77,12 @@ the screenshots do not independently identify the installed binary.
   was reported for this physical run.
 - **Opening a file:** At 03:19:50, Listi reported “Could not open
   application: File is mistakenly marked as executable”. This was a later
-  open error, not the outcome of Move #2. The message did not identify the
-  file or volume. It does not establish which file permissions were set on
-  the physical machine. The detached Operations window did not come to
-  the front, unlike the tester's earlier stacked case.
+  open error, not the outcome of Move #2. The tester later confirmed that
+  **double-clicking a text file on the FAT32 volume `/LISTITES.T` failed,
+  but right-clicking the same file and choosing Open with opened it**.
+  The error did not name the file; its exact permissions were not checked
+  on the physical machine. The detached Operations window did not come
+  to the front, unlike the tester's earlier stacked case.
   [Screenshot: detached Operations and the timestamped receipts](9172-detached-operations.jpg).
 - **Archive guidance:** Opening `Tekst ÆØÅ.txt` inside
   `Listi-filtest-4950.zip` displayed both names and instructed the tester to
