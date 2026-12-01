@@ -105,6 +105,9 @@ bool suffix(const std::string &path, const char *part) {
 }
 namespace Listi {
 Result RunVirtual(const Job &, const Hooks &);
+Result RunComparedCopy(const Job &, const Hooks &, const struct stat &) {
+  throw std::runtime_error("Unexpected local comparison publisher");
+}
 Result Run(const Job &job, const Hooks &hooks) {
   if (localPublish == LocalPublish::Unexpected ||
       hooks.privateStaging != expectPrivatePublication ||

@@ -99,7 +99,7 @@ class CompareWindow : public BWindow {
   std::string summaryBeforePreview;
   void EnableCopy() {
     bool eligible = false;
-    if (!busy && result.complete && result.HasCopyPlan()) {
+    if (!busy && result.CanCopy()) {
       for (auto *row = rows->CurrentSelection(); row; row = rows->CurrentSelection(row)) {
         const auto index = static_cast<Row *>(row)->index;
         if (index < result.entries.size() && result.entries[index].copyFile && result.entries[index].copyOutcome.empty()) {
@@ -152,7 +152,7 @@ class CompareWindow : public BWindow {
   }
   void Render() {
     ClearRows();
-    ShowPlanColumn(result.HasCopyPlan() || result.planScope == Listi::ComparePlanScope::FtpToLocal);
+    ShowPlanColumn(result.HasCopyPlan());
     const auto visible =
         Listi::SelectCompareRows(result, matches->Value(), 5000);
     for (const auto index : visible.indices)
@@ -180,13 +180,17 @@ class CompareWindow : public BWindow {
               " rows, prioritizing differences and unverified entries.";
     else
       text += std::to_string(displayed) + " rows shown.";
-    if (result.HasCopyPlan()) {
+    if (result.planScope == Listi::ComparePlanScope::FtpToLocal) {
+      if (result.ftpRowsValidated)
+        text += "\nSelect verified missing files to download to the local folder. Existing targets are never replaced.";
+      else if (!result.checksum)
+        text += "\nUse Compare with SHA-256 to prepare downloads.";
+      else
+        text += "\nNo downloads confirmed.";
+    } else if (result.HasCopyPlan()) {
       text += result.complete
                   ? std::string("\nSelect missing files to copy ") + (result.rightToLeft ? "right to left." : "left to right.") + " Existing targets are never replaced."
                   : "\nCopy preview incomplete. No copy candidates confirmed.";
-    } else if (result.planScope == Listi::ComparePlanScope::FtpToLocal) {
-      text += result.rightToLeft ? "\nRead-only plan: right FTP source to left local folder."
-                                 : "\nRead-only plan: left FTP source to right local folder.";
     } else if (result.planScope == Listi::ComparePlanScope::Overlapping)
       text += "\nNo copy preview: one folder is inside the other.";
     summary->SetText(text.c_str());
@@ -237,7 +241,7 @@ class CompareWindow : public BWindow {
   }
 
   void CopySelection(bool confirmed) {
-    if (busy || !haveResults || !result.complete || !(confirmed ? confirm : copy)->IsEnabled())
+    if (busy || !haveResults || !result.CanCopy() || !(confirmed ? confirm : copy)->IsEnabled())
       return;
     if (comparedLeft != left->Text() || comparedRight != right->Text() ||
         result.rightToLeft != (fromRight->Value() == B_CONTROL_ON)) {
@@ -259,7 +263,7 @@ class CompareWindow : public BWindow {
       }
       if (selected.empty())
         return;
-      if (!folders.empty() || result.rightToLeft || !result.zipVersion.empty()) {
+      if (!folders.empty() || result.rightToLeft || !result.zipVersion.empty() || result.ftpRowsValidated) {
         std::string preview = "Source: " + Listi::DisplayPathBytes(result.Source().canonical) +
             "\nDestination: " + Listi::DisplayPathBytes(result.Destination().canonical);
         if (!folders.empty())
@@ -359,7 +363,7 @@ public:
     summary->SetText(
         "Compare recursively without changing either folder. Quick mode checks "
         "sizes only; SHA-256 also reads file contents. Local-to-local and ZIP-to-local "
-        "comparisons also show a one-way copy preview. From FTP to local, the plan is read-only.");
+        "comparisons also show a one-way copy preview. Use SHA-256 for selected FTP downloads.");
     detail = Text("compare detail", 85);
     auto scroll =
         new Listi::AdaptiveScrollView("compare detail scroll", detail, false);

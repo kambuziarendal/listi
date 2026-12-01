@@ -41,7 +41,7 @@ struct ComparedFolder {
 };
 class PinnedDirectory;
 struct ComparedFile {
-  FileEntry archiveEntry;
+  FileEntry remoteEntry;
   struct stat revision {};
   std::vector<std::shared_ptr<const PinnedDirectory>> sourceParents, destinationParents;
   std::vector<std::string> missingFolders; // Relative to the destination comparison root.
@@ -64,8 +64,11 @@ struct CompareResult {
   std::vector<CompareEntry> entries;
   ComparedFolder leftFolder, rightFolder;
   bool rightToLeft = false;
+  bool ftpRowsValidated = false; // Both visible inventories were read and rechecked.
+  bool CanCopy() const { return HasCopyPlan() && (complete || ftpRowsValidated); }
   bool HasCopyPlan() const {
-    return planScope == ComparePlanScope::Local || planScope == ComparePlanScope::ZipToLocal;
+    return planScope == ComparePlanScope::Local || planScope == ComparePlanScope::ZipToLocal ||
+           planScope == ComparePlanScope::FtpToLocal;
   }
   const ComparedFolder &Source() const { return rightToLeft ? rightFolder : leftFolder; }
   const ComparedFolder &Destination() const { return rightToLeft ? leftFolder : rightFolder; }

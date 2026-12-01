@@ -19,7 +19,7 @@ void CheckRoot(const ComparedFolder &root) {
 
 std::string CopyComparedFile(const CompareResult &plan, size_t index,
                              const TransferControl &control, ComparedCopyBatch *batch) {
-  if (!plan.complete || !plan.HasCopyPlan() || index >= plan.entries.size())
+  if (!plan.CanCopy() || !plan.HasCopyPlan() || index >= plan.entries.size())
     return "Skipped: no complete copy plan.";
   const auto &row = plan.entries[index];
   if (row.plan != ComparePlan::CopyFile || !row.copyFile)
@@ -42,21 +42,23 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     const auto &file = *row.copyFile;
     const auto &src = file.revision;
     const bool zip = plan.planScope == ComparePlanScope::ZipToLocal;
-    const auto path = zip ? file.archiveEntry.path : Join(plan.Source().canonical, row.relative);
+    const bool ftp = plan.planScope == ComparePlanScope::FtpToLocal;
+    const bool remote = zip || ftp;
+    const auto path = remote ? file.remoteEntry.path : Join(plan.Source().canonical, row.relative);
     const auto archive = zip ? ParseLocation(path).archive : std::string();
     const auto dest = ManifestFiles::Parent(Join(plan.Destination().canonical, row.relative));
     auto parents = file.destinationParents;
     const auto check = [&] {
-      if (!zip)
+      if (!remote)
         CheckRoot(plan.Source());
       CheckRoot(plan.Destination());
-      ManifestFiles::Available(zip ? archive : path);
+      if (!ftp) ManifestFiles::Available(zip ? archive : path);
       for (const auto &parent : file.sourceParents)
         parent->Verify("source directory");
       for (const auto &parent : parents)
         parent->Verify();
       struct stat current;
-      if (!zip && (lstat(path.c_str(), &current) || !ManifestFiles::SameRevision(src, current)))
+      if (!remote && (lstat(path.c_str(), &current) || !ManifestFiles::SameRevision(src, current)))
         throw std::runtime_error(path + ": source changed since comparison.");
     };
     if (zip) {
@@ -64,7 +66,7 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
       bound.archiveVersion = &plan.zipVersion;
       FileEntry entry;
       bound.RequireArchiveVersion(FindArchiveVolumes(archive).Fingerprint());
-      if (!StatFile(path, entry, bound) || !entry.SameRevision(file.archiveEntry))
+      if (!StatFile(path, entry, bound) || !entry.SameRevision(file.remoteEntry))
         throw std::runtime_error(path + ": ZIP entry changed since comparison.");
     }
     made.reserve(file.missingFolders.size());
@@ -106,8 +108,8 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     Job job{Action::Copy, {path}, dest};
     if (zip) {
       job.expectedArchiveSets.emplace(archive, plan.zipVersion);
-      job.expectedRemoteSources.emplace(path, file.archiveEntry);
-    } else
+      job.expectedRemoteSources.emplace(path, file.remoteEntry);
+    } else if (!ftp)
       job.expectedSources.emplace(path, NodeIdentity{int32_t(src.st_dev), int64_t(src.st_ino)});
     job.expectedDestination = {int32_t(target.st_dev), int64_t(target.st_ino)};
     job.checkDestinationWindow = check;
@@ -117,7 +119,12 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
       hooks.checkOverwrite = [](const std::string &target, const struct stat &) {
         throw std::runtime_error(target + ": destination now exists; not replaced.");
       };
-    auto copied = zip ? Run(job, hooks) : RunComparedCopy(job, hooks, src);
+    Result copied;
+    if (ftp)
+      copied = RunComparedFtpDownload(job, hooks, file.remoteEntry,
+          plan.rightToLeft ? row.rightHash : row.leftHash, control);
+    else
+      copied = zip ? Run(job, hooks) : RunComparedCopy(job, hooks, src);
     std::string detail;
     if (!copied.outcomes.empty()) {
       const auto &out = copied.outcomes.front();

@@ -938,12 +938,18 @@ to inspect equal-size pairs; in size mode their contents are unchecked.
 An incomplete comparison does not confirm any copy candidates. Nested roots,
 other server folders and non-ZIP archive sources still compare without offering copies.
 For an FTP source and a local destination, choose the direction from the FTP panel.
-The **Copy plan** column is read-only: it identifies files and folders missing
+The **Copy plan** column identifies files and folders missing
 locally, blocked paths and conflicts. A local name not listed on FTP is kept;
 the server may hide entries, so omission does not establish absence. Listi
 marks a name as local-only when the FTP server confirms the exact name is missing. A failed
 listing does not mean an empty folder. Use **Show matching entries** to see
-size-only or SHA-256 matches. This plan cannot copy or delete files.
+size-only or SHA-256 matches. Quick mode never enables FTP downloads. Choose
+**Compare with SHA-256** to read and fingerprint missing regular files reported
+by MLSD with a known size. After both visible listings have been rechecked,
+select the desired candidates, review the paths and confirm. Each download is
+staged and checked against its planned bytes before exclusive local publication.
+Changed or incomplete downloads and occupied names are not accepted as copies.
+The server is never modified.
 An open local .zip archive (including an internal folder) can be the source
 for a local destination. Choose the direction from the ZIP panel, compare,
 select missing regular files and review **Confirm copy**. The archive is

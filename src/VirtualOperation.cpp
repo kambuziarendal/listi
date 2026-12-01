@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "FileOperation.h"
+#include "ComparedCopyJob.h"
 #include "JobReportStore.h"
 #include "DirectoryFinalization.h"
 #include "RemovableCopy.h"
@@ -514,7 +514,7 @@ struct Runner {
                 hooks.progress(p, bytes ? n : 0);
             }, nullptr, version == job.expectedArchiveSets.end() ? nullptr : &version->second, nullptr, &sftpSessions};
   }
-  uint64_t Stage(const std::string &src, const FileEntry &expected, TempFile &temp,
+  static uint64_t Stage(const std::string &src, const FileEntry &expected, TempFile &temp,
              const TransferControl &control, Sha256 *digest = nullptr) {
     uint64_t bytes = 0;
     if (expected.sizeKnown && expected.size < 0)
@@ -1366,6 +1366,31 @@ struct Runner {
   }
 };
 } // namespace
+Result RunComparedFtpDownload(const Job &job, const Hooks &hooks, const FileEntry &expected,
+                              const std::string &digest, const TransferControl &control) {
+  if (job.action != Action::Copy || job.sources.size() != 1 || job.sources.front() != expected.path ||
+      ParseLocation(expected.path).scheme != "ftp" || !ParseLocation(job.destination).Local() ||
+      expected.directory || expected.link || !expected.sizeKnown || digest.size() != 64)
+    throw std::runtime_error("Not a verified FTP download candidate.");
+  FileEntry current;
+  if (!RecheckFtpListingEntry(ParseLocation(expected.path), current, control) ||
+      !expected.SameRevision(current))
+    throw std::runtime_error(expected.path + ": source changed since comparison.");
+  const auto leaf = LocationLeaf(expected.path);
+  TempFile temp(leaf, expected.path, ChildLocation(job.destination, leaf));
+  Sha256 received;
+  Runner::Stage(expected.path, expected, temp, control, &received);
+  if (received.Finish() != digest)
+    throw std::runtime_error(expected.path + ": source bytes changed since comparison.");
+  struct stat revision;
+  if (lstat(temp.path.c_str(), &revision) || revision.st_dev != temp.file.st_dev ||
+      revision.st_ino != temp.file.st_ino || revision.st_size != expected.size ||
+      RemoteDigest(temp.path, control) != digest)
+    throw std::runtime_error("Downloaded staging file could not be verified.");
+  Job publish = job;
+  publish.sources = {temp.path};
+  return RunComparedCopy(publish, hooks, revision);
+}
 Result RunVirtual(const Job &job, const Hooks &hooks) {
   Runner runner{hooks, job};
   try {

@@ -21,7 +21,7 @@ The first two ideas are the priorities for discussion. None of these is a commit
 
 | Task | Available today | Possible next step |
 | --- | --- | --- |
-| Bring one folder up to date from another | Preview listed FTP entries against a local target without writing; compare by size or SHA-256; copy selected missing files in either local direction or from an open ZIP to a local folder after revalidation | Extend adapter coverage without inferring deletion from a missing name. |
+| Bring one folder up to date from another | Download selected missing FTP files to a local target after SHA-256 verification; compare by size or SHA-256; copy selected missing files in either local direction or from an open ZIP to a local folder after revalidation | Extend adapter coverage without inferring deletion from a missing name. |
 | Tag a set of search results | Inspect typed BFS attributes, edit supported values and save live queries | Preview old and new attribute values across selected results before applying a batch edit. |
 | Pick up a project where you left it | Working sets restore windows, layouts, tabs, surviving selections, local sort fields and directions, and optional CLI starting folders | Opening a set does not launch a shell or replay commands or jobs. |
 | Follow up on a failed job | Read the current window's results or review recorded interrupted operations | Retain completed job details across restarts and prepare an explicit retry for failed entries only. |

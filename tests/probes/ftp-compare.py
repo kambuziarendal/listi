@@ -28,6 +28,19 @@ class FilteredListing(AbstractedFS):
 class Handler(FTPHandler):
     abstracted_fs = FilteredListing
     late_reads = 0
+    downloads = {}
+
+    def ftp_RETR(self, path):
+        name = Path(path).name
+        Handler.downloads[name] = Handler.downloads.get(name, 0) + 1
+        if Handler.downloads[name] == 2:
+            if name == "stale":
+                # Same length and unchanged listing facts, different payload.
+                path = str(Path(self.fs.root) / "replacement")
+            elif name == "short":
+                path = str(Path(self.fs.root) / "truncated")
+        return super().ftp_RETR(path)
+
 
     def ftp_MLSD(self, path):
         folder = Path(path).name
@@ -56,8 +69,10 @@ if __name__ == "__main__":
         for folder in ("denied", "late"):
             (root / folder).mkdir()
             (root / folder / "not-empty").write_bytes(b"present")
-        for name in ("same", "different", "unlisted", "sub/missing"):
+        for name in ("same", "different", "unlisted", "sub/missing", "spare", "occupied", "stale", "short"):
             (source / name).write_bytes(b"ftp")
+        (root / "replacement").write_bytes(b"NEW")
+        (root / "truncated").write_bytes(b"f")
         original = inventory(root)
         if args.passive_port:
             Handler.passive_ports = [args.passive_port]

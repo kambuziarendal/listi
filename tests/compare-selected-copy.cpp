@@ -418,20 +418,51 @@ int main() {
         return button(checksum ? "compare by hash" : "compare by size")->Invoke() == B_OK;
       });
       Wait(dialog, "FTP one-way plan", [&] {
-        if (FolderCompareBusy() || summary().find("Read-only plan") == std::string::npos ||
+        if (FolderCompareBusy() || summary().find(checksum ? "Select verified" : "prepare downloads") == std::string::npos ||
             summary().find(checksum ? "SHA-256 comparison." : "Quick size comparison.") != 0) return false;
         printf("FTP plan: %s; different: %s\n", summary().c_str(), rowResult("different").c_str());
         assert(summary().find("Only entries shown by the FTP server") != std::string::npos);
-        assert(rowResult("sub") == "Missing folder" && rowResult("sub/missing") == "Missing local file");
+        assert(rowResult("sub") == "Missing folder" && rowResult("sub/missing") == (checksum ? "Copy candidate" : "Missing local file"));
         assert(rowResult("keep") == "Keep on right");
         assert(rowResult("unlisted") == "Keep local: not listed on FTP");
         assert(rowResult("different") == (checksum ? "Conflict: review" : "Contents unchecked"));
         assert(summary().find(checksum ? "1 SHA-256 matches" : "2 size-only matches") != std::string::npos);
         select("sub/missing");
-        assert(!copyButton()->IsEnabled() && !confirm()->IsEnabled());
+        if (!checksum) assert(!copyButton()->IsEnabled());
+        assert(!confirm()->IsEnabled());
         return true;
       });
     }
+    auto confirmDownload = [&] {
+      Wait(dialog, "review FTP selection", [&] {
+        return copyButton()->IsEnabled() && copyButton()->Invoke() == B_OK;
+      });
+      Wait(dialog, "confirm FTP source and local destination", [&] {
+        if (!confirm()->IsEnabled()) return false;
+        assert(detail().find(ftp) != std::string::npos && detail().find(local.string()) != std::string::npos);
+        return confirm()->Invoke() == B_OK;
+      });
+    };
+    confirmDownload();
+    Wait(dialog, "one selected download", [&] {
+      return !FolderCompareBusy() && rowResult("sub/missing").find("Copied:") == 0;
+    });
+    assert(ReadFile(local / "sub" / "missing") == "ftp" && !fs::exists(local / "spare"));
+    Wait(dialog, "select stale, contested and truncated FTP files", [&] {
+      for (const char *name : {"stale", "occupied", "short"}) select(name);
+      return true;
+    });
+    std::ofstream(local / "occupied") << "new owner";
+    confirmDownload();
+    Wait(dialog, "rejected downloads", [&] {
+      if (FolderCompareBusy() || rowResult("short").find("Skipped:") != 0) return false;
+      assert(rowResult("stale").find("bytes changed") != std::string::npos);
+      assert(rowResult("occupied").find("exists") != std::string::npos);
+      printf("FTP outcomes: %s; %s; %s\n", rowResult("stale").c_str(), rowResult("occupied").c_str(), rowResult("short").c_str());
+      return true;
+    });
+    assert(!fs::exists(local / "short") && !fs::exists(local / "stale") && !fs::exists(local / "spare"));
+    assert(ReadFile(local / "occupied") == "new owner");
     for (const std::string folder : {"denied", "late"}) {
       Wait(dialog, "set FTP path for listing error", [&] {
         auto path = static_cast<BTextControl *>(dialog->FindView("compare left"));
@@ -440,7 +471,7 @@ int main() {
       });
       Wait(dialog, "old plan cleared before retry", [&] {
         return !table()->CountRows() && summary().find("Folders changed") != std::string::npos &&
-               button("compare by size")->Invoke() == B_OK;
+               button("compare by hash")->Invoke() == B_OK;
       });
       Wait(dialog, "failed FTP listing is not an empty folder", [&] {
         if (FolderCompareBusy() || summary().find("Incomplete:") == std::string::npos ||
@@ -457,8 +488,9 @@ int main() {
     }
     assert(dialog->Lock());
     dialog->Quit();
-    assert(Read(local) == before);
-    puts("PASS FTP panel > View > Compare folders: read-only plan, nested missing file, local-only observation, size vs SHA-256, denied nonempty listing and unchanged local bytes.");
+    for (const auto &[name, bytes] : before) assert(ReadFile(local / name) == bytes);
+    assert(ReadFile(local / "sub" / "missing") == "ftp");
+    puts("PASS FTP panel > View > Compare folders: selected-only verified download, stale bytes, occupied target, short transfer and failed listings; original local bytes intact.");
   }
   // An incomplete plan and a replaced parent are never write authority.
   fs::create_directory(left / "nested");

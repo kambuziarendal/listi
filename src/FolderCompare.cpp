@@ -75,7 +75,7 @@ struct HeldComparedFile : ComparedFile {
                    const std::string &immediate, const std::string &existing)
       : source(file.local ? open(file.entry.path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) : -1) {
     if (!file.local)
-      archiveEntry = file.entry;
+      remoteEntry = file.entry;
     else {
       struct stat current;
       Need(source.fd >= 0 && !fstat(source.fd, &current) && Stable(file.native, current),
@@ -466,8 +466,8 @@ CompareResult CompareFolders(const CompareRequest &r,
         } else
           e.state = onlyRight ? CompareState::OnlyRight : CompareState::OnlyLeft;
         const bool ftpPlan = result.planScope == ComparePlanScope::FtpToLocal;
-        if (ftpPlan || result.HasCopyPlan()) {
-          const auto &present = onlyRight ? b->second : a->second;
+        if (result.HasCopyPlan()) {
+          auto &present = onlyRight ? b->second : a->second;
           if (onlyRight != r.rightToLeft) {
             if (ftpPlan && e.state == CompareState::Unverified && ftpExactLookup)
               CheckUnlistedFtpName(e, *parent, present.entry.name, onlyRight, ftpExactLookup, control);
@@ -477,14 +477,19 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.plan = ComparePlan::Conflict;
             e.detail = std::string(r.rightToLeft ? "The left-side" : "The right-side") +
                        " parent is not a folder: " + parent->first;
-          } else if (ftpPlan && !present.entry.directory && !present.entry.link)
+          } else if (ftpPlan && !present.entry.directory && !present.entry.link &&
+                     (!r.checksum || !present.fromMlsd || !present.entry.sizeKnown)) {
             e.plan = ComparePlan::MissingLocalFile;
-          else if (present.local ? S_ISREG(present.native.st_mode) :
+            e.detail = !r.checksum ? "Compare with SHA-256 to prepare this download."
+                                   : "Download requires a typed MLSD file with a known size.";
+          } else if (present.local ? S_ISREG(present.native.st_mode) :
                      (!present.entry.directory && !present.entry.link && present.entry.sizeKnown)) {
             e.plan = ComparePlan::CopyFile;
             const auto slash = name.rfind('/');
             const auto immediate = slash == std::string::npos ? "" : name.substr(0, slash);
             try {
+              if (ftpPlan)
+                (r.rightToLeft ? e.rightHash : e.leftHash) = Digest(present, control);
               e.copyFile = std::make_shared<HeldComparedFile>(
                   present, r.rightToLeft ? right : left, r.rightToLeft ? left : right,
                   immediate, parent->first);
@@ -545,7 +550,7 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.detail = error.what();
           }
         }
-        if (result.HasCopyPlan() || result.planScope == ComparePlanScope::FtpToLocal)
+        if (result.HasCopyPlan())
           e.plan = PlanForPair(e.state);
       }
       if (e.state == CompareState::Verified)
@@ -567,6 +572,7 @@ CompareResult CompareFolders(const CompareRequest &r,
              rightGuard == ArchiveGuard(r.right),
          "An archive changed during comparison. Run it again.");
     finalChecksPassed = true;
+    result.ftpRowsValidated = result.planScope == ComparePlanScope::FtpToLocal && r.checksum;
     const auto limitedListing = [](const Tree &tree) {
       return std::any_of(tree.begin(), tree.end(), [](const auto &row) {
         return VisibleEntriesOnly(row.second.listing);
@@ -600,7 +606,9 @@ CompareResult CompareFolders(const CompareRequest &r,
         entry.detail = "Final comparison checks did not finish successfully.";
     }
   }
-  if (result.HasCopyPlan() && !result.complete)
+  const bool inventoryValid = result.planScope == ComparePlanScope::FtpToLocal
+      ? finalChecksPassed : result.complete;
+  if (result.HasCopyPlan() && !inventoryValid)
     for (auto &entry : result.entries) {
       entry.plan = ComparePlan::Review;
       entry.copyFile.reset();
