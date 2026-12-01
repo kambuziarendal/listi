@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "FileOperation.h"
 #include "FileRevisionKey.h"
+#include "Fat32CopyCheck.h"
 #include "Sha256.h"
 #include "CopyRulePreview.h"
 #include "ComparedCopyJob.h"
@@ -202,6 +203,46 @@ struct Runner {
   }
   bool FatCopy(dev_t volume) const {
     return PlainCopy() && backingDevices.at(volume).fat;
+  }
+  dev_t fat32Destination = -1;
+  bool CheckFat32Selection(const Job &job) {
+    if (!PlainCopy() || comparedFile || job.adapterStage) return true;
+    dev_t volume = job.expectedDestination.device;
+    if (volume < 0) {
+      struct stat target;
+      if (stat(job.destination.c_str(), &target) || !S_ISDIR(target.st_mode)) return true;
+      volume = target.st_dev;
+    }
+    fs_info info;
+    if (fs_stat_dev(volume, &info) || strcasecmp(info.fsh_name, "fat")) return true;
+    CheckDestinationDevice(volume);
+    const auto &backing = backingDevices.at(volume);
+    if (backing.path != info.device_name || !ConfirmFat32(info, backing.node)) return true;
+    struct stat root;
+    if (stat(job.destination.c_str(), &root) || root.st_dev != volume ||
+        (job.expectedDestination.device >= 0 && root.st_ino != job.expectedDestination.inode))
+      throw std::runtime_error("Selected destination changed before the FAT32 size check.");
+    PinnedDirectory destination(job.destination, root.st_dev, root.st_ino, true);
+    fat32Destination = volume;
+    const auto report = [&](const auto &src, const auto &dst, const char *status, const auto &detail) {
+      result.fat32PreflightBlocked = true;
+      auto &row = Outcome(src, dst);
+      row.status = status;
+      row.detail = detail;
+      AddError(detail);
+      if (h.fileFailed) h.fileFailed(src, detail);
+    };
+    CheckFat32CopySelection(job, volume, [&] { Check(); }, report);
+    destination.Verify();
+    CheckDestinationDevice(volume);
+    return !result.fat32PreflightBlocked;
+  }
+  void CheckFat32File(const std::string &source, const std::string &target,
+                      const struct stat &file, dev_t volume) {
+    if (fat32Destination < 0 || volume != fat32Destination || !S_ISREG(file.st_mode) ||
+        file.st_size <= kFat32FileLimit) return;
+    Outcome(source, target).status = "incompatible";
+    throw std::runtime_error(Fat32SizeProblem(source, file.st_size));
   }
   bool NtfsCopy(dev_t volume) const {
     return PlainCopy() && backingDevices.at(volume).ntfs;
@@ -1449,6 +1490,16 @@ struct Runner {
       Outcome(src, dst);
     Guard();
     const int parent = parentDirectory.Descriptor();
+    if (fat32Destination >= 0 && fat32Destination == parentIdentity.st_dev && S_ISREG(st.st_mode)) {
+      // A conflict question or an earlier selected copy may have taken time.
+      struct stat current;
+      if (lstat(src.c_str(), &current)) Fail(src);
+      CheckFat32File(src, dst, current, parentIdentity.st_dev);
+      if (!SameEntry(st, current)) {
+        if (kept) throw StaleKeepBoth();
+        throw std::runtime_error(src + ": source changed before copying");
+      }
+    }
     // Keep staging on the target volume without extending a possibly
     // maximum-length destination leaf.
     if (!StagingSpaceAvailable(parent, 0))
@@ -1517,8 +1568,9 @@ struct Runner {
           Fail(src);
         }
         struct stat opened;
-        if (fstat(in.n, &opened) || !S_ISREG(opened.st_mode) ||
-            !SameEntry(opened, st)) {
+        const bool readStat = fstat(in.n, &opened) == 0;
+        if (readStat) CheckFat32File(src, dst, opened, stagingIdentity.st_dev);
+        if (!readStat || !S_ISREG(opened.st_mode) || !SameEntry(opened, st)) {
           if (kept) throw StaleKeepBoth();
           throw std::runtime_error(src + ": source changed before copying");
         }
@@ -1787,6 +1839,7 @@ struct Runner {
       Outcome(source, target);
     }
     GuardTransferSelection(job);
+    if (!CheckFat32Selection(job)) return;
     if (job.action == Action::Rename) {
       const auto leaf = Leaf(job.destination);
       ValidateEntryLeaf(leaf);

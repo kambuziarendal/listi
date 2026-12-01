@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
+#include "Fat32CopyCheck.h"
 #include "TransferCommand.h"
 #include <Application.h>
 #include <LayoutBuilder.h>
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string_view>
+#include <set>
 
 using namespace Listi;
 namespace fs = std::filesystem;
@@ -21,6 +23,7 @@ sem_id scanPaused, resumeScan;
 std::atomic<bool> pauseScan{false};
 std::atomic<int> reads{0}, uiOpens{0};
 thread_local DIR *watched;
+thread_local bool injectSizes = false;
 
 struct Fixture {
   fs::path root;
@@ -35,6 +38,33 @@ struct Fixture {
 void Require(bool ok, const char *label) {
   if (!ok)
     throw std::runtime_error(label);
+}
+void Fat32Boundaries(const fs::path &base) {
+  const auto root = base / "selected", folder = root / "nested", out = base / "out";
+  fs::create_directories(folder);
+  fs::create_directories(out);
+  std::ofstream(root / "first") << "small";
+  std::ofstream(root / "too-large") << "over";
+  std::ofstream(folder / "boundary") << "at limit plus one";
+  std::ofstream(folder / "fits") << "at limit";
+  fs::create_directory_symlink(root, folder / "loop");
+  Job job{Action::Copy, {(root / "first").string(), (root / "too-large").string(), folder.string()},
+          out.string()};
+  struct stat target;
+  Require(stat(out.c_str(), &target) == 0, "cannot inspect test destination");
+  std::set<std::string> offenders;
+  injectSizes = true;
+  CheckFat32CopySelection(job, target.st_dev, [] {},
+      [&](const auto &path, const auto &, const std::string &status, const std::string &detail) {
+        Require(status == "incompatible" && detail.find("4,294,967,295 bytes") != detail.npos,
+                "unexpected FAT32 check result");
+        offenders.insert(path);
+      });
+  injectSizes = false;
+  Require(offenders == std::set<std::string>{(root / "too-large").string(), (folder / "boundary").string()}
+              && fs::is_empty(out), "wrong FAT32 blockers or nonempty destination");
+  puts("PASS FAT32 metadata fixture: mixed selection, nested inclusive 4 GiB boundary, "
+       "maximum allowed and link loop; nothing written");
 }
 class TransferWindow : public BWindow {
 public:
@@ -130,6 +160,17 @@ void RunCase(TransferWindow *window, const fs::path &base, int count) {
 }
 }
 
+extern "C" int __real_fstatat(int, const char *, struct stat *, int);
+extern "C" int __wrap_fstatat(int parent, const char *path, struct stat *st, int flags) {
+  int result = __real_fstatat(parent, path, st, flags);
+  if (injectSizes && !result && S_ISREG(st->st_mode)) {
+    const auto leaf = fs::path(path).filename();
+    if (leaf == "too-large") st->st_size = kFat32FileLimit + 2;
+    if (leaf == "boundary") st->st_size = kFat32FileLimit + 1;
+    if (leaf == "fits") st->st_size = kFat32FileLimit;
+  }
+  return result;
+}
 extern "C" DIR *__real_opendir(const char *);
 extern "C" dirent *__real_readdir(DIR *);
 extern "C" int __real_closedir(DIR *);
@@ -175,6 +216,7 @@ int main() {
     }
     puts("PASS network preflight rejects component overlap, not a shared prefix");
     Fixture fixture;
+    Fat32Boundaries(fixture.root / "fat32");
     scanPaused = create_sem(0, "preflight paused");
     resumeScan = create_sem(0, "resume preflight");
     auto window = new TransferWindow;

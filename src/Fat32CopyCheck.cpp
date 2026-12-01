@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT
+#include "Fat32CopyCheck.h"
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <memory>
+#include <strings.h>
+#include <unistd.h>
+
+namespace Listi {
+namespace {
+struct Descriptor {
+  int fd;
+  ~Descriptor() { if (fd >= 0) close(fd); }
+};
+uint32_t Le16(const uint8_t *p) {
+  return p[0] | (uint32_t(p[1]) << 8);
+}
+uint32_t Le32(const uint8_t *p) {
+  return Le16(p) | (Le16(p + 2) << 16);
+}
+// Require the FAT32 BPB layout *and* FAT32's data cluster range. Cross-check
+// the data geometry against the live FAT driver's count of allocation blocks.
+bool Fat32Geometry(const uint8_t *boot, const fs_info &volume) {
+  const auto sector = Le16(boot + 11), perCluster = uint32_t(boot[13]);
+  const auto reserved = Le16(boot + 14), tables = uint32_t(boot[16]);
+  const auto sectors = Le32(boot + 32), tableSize = Le32(boot + 36), root = Le32(boot + 44);
+  if (boot[510] != 0x55 || boot[511] != 0xaa ||
+      (boot[0] != 0xe9 && !(boot[0] == 0xeb && boot[2] == 0x90)) ||
+      sector < 512 || sector > 4096 || (sector & (sector - 1)) ||
+      !perCluster || perCluster > 128 || (perCluster & (perCluster - 1)) ||
+      !reserved || !tables || tables > 2 || !tableSize ||
+      Le16(boot + 17) || Le16(boot + 19) || Le16(boot + 22) || Le16(boot + 42))
+    return false;
+  const uint64_t firstData = reserved + uint64_t(tables) * tableSize;
+  if (firstData >= sectors) return false;
+  const auto clusters = (sectors - firstData) / perCluster;
+  return clusters >= 65525 && clusters + 1 < 0x0ffffff0 && root >= 2 && root < clusters + 2 &&
+      uint64_t(tableSize) * sector / 4 >= clusters + 2 &&
+      uint32_t(volume.block_size) == sector * perCluster && volume.total_blocks == off_t(clusters);
+}
+
+using Directory = std::unique_ptr<DIR, decltype(&closedir)>;
+using Identity = std::pair<dev_t, ino_t>;
+struct Scan {
+  dev_t volume;
+  const std::function<void()> &checkpoint;
+  const Fat32Problem &problem;
+  std::vector<Identity> ancestors;
+
+  void Entry(int parent, const std::string &name, const std::string &path,
+             const std::string &target, bool checkTarget, const NodeIdentity *selected = nullptr) {
+    checkpoint();
+    auto incomplete = [&](const std::string &reason) {
+      problem(path, target, "not checked", path + ": FAT32 size check incomplete: " + reason +
+          ". No files copied; check the source and reselect.");
+    };
+    struct stat entry;
+    if (fstatat(parent, name.c_str(), &entry, AT_SYMLINK_NOFOLLOW)) {
+      // A missing selected root remains an ordinary per-entry copy failure.
+      if (parent != AT_FDCWD || errno != ENOENT) incomplete(strerror(errno));
+      return;
+    }
+    if (selected && (entry.st_dev != selected->device || entry.st_ino != selected->inode))
+      return; // The worker will reject the stale selected identity independently.
+    if (S_ISREG(entry.st_mode)) {
+      if (entry.st_size > kFat32FileLimit)
+        problem(path, target, "incompatible", Fat32SizeProblem(path, entry.st_size));
+      return;
+    }
+    if (!S_ISDIR(entry.st_mode)) return; // Never follow links or open special files.
+    struct stat destination;
+    const bool merge = checkTarget && lstat(target.c_str(), &destination) == 0 &&
+        S_ISDIR(destination.st_mode);
+    if (merge && destination.st_dev != volume)
+      return; // A merge here would write onto a different mounted filesystem.
+    const Identity identity{entry.st_dev, entry.st_ino};
+    if (ancestors.size() >= 65 || std::find(ancestors.begin(), ancestors.end(), identity) != ancestors.end()) {
+      incomplete("repeated or too-deep folder");
+      return;
+    }
+    Descriptor fd{openat(parent, name.c_str(), O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC)};
+    if (fd.fd < 0) { incomplete(strerror(errno)); return; }
+    struct stat opened;
+    if (fstat(fd.fd, &opened) || opened.st_dev != entry.st_dev || opened.st_ino != entry.st_ino) {
+      incomplete("source folder changed");
+      return;
+    }
+    Directory dir(fdopendir(fd.fd), closedir);
+    if (!dir) { incomplete(strerror(errno)); return; }
+    fd.fd = -1;
+    ancestors.push_back(identity);
+    for (;;) {
+      errno = 0;
+      const auto *item = readdir(dir.get());
+      if (!item && errno) { incomplete(strerror(errno)); break; }
+      // Stop even if a changing folder keeps supplying new entries. Also
+      // check the final lookup when an opened folder appears empty.
+      struct stat after;
+      if (fstatat(parent, name.c_str(), &after, AT_SYMLINK_NOFOLLOW) ||
+          after.st_dev != entry.st_dev || after.st_ino != entry.st_ino ||
+          after.st_ctim.tv_sec != entry.st_ctim.tv_sec || after.st_ctim.tv_nsec != entry.st_ctim.tv_nsec) {
+        incomplete("source folder changed");
+        break;
+      }
+      if (!item) break;
+      if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
+      Entry(dirfd(dir.get()), item->d_name, Join(path, item->d_name), Join(target, item->d_name), merge);
+    }
+    ancestors.pop_back();
+  }
+};
+} // namespace
+
+bool ConfirmFat32(const fs_info &volume, const NodeIdentity &backing) {
+  if (strcasecmp(volume.fsh_name, "fat") || strncmp(volume.device_name, "/dev/disk/", 10) ||
+      backing.device < 0) return false;
+  Descriptor disk{open(volume.device_name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)};
+  struct stat node;
+  if (disk.fd < 0 || fstat(disk.fd, &node) || node.st_dev != backing.device || node.st_ino != backing.inode)
+    return false;
+  uint8_t boot[512];
+  ssize_t n;
+  do { n = pread(disk.fd, boot, sizeof(boot), 0); } while (n < 0 && errno == EINTR);
+  return n == sizeof(boot) && Fat32Geometry(boot, volume);
+}
+
+std::string Fat32SizeProblem(const std::string &source, off_t size) {
+  return source + " (" + std::to_string(size) + " bytes): FAT32 file maximum 4,294,967,295 bytes "
+      "(4 GiB minus 1 byte). Reselect without this file or choose another destination.";
+}
+void CheckFat32CopySelection(const Job &job, dev_t volume, const std::function<void()> &checkpoint,
+                             const Fat32Problem &problem) {
+  Scan scan{volume, checkpoint, problem, {}};
+  for (const auto &source : job.sources) {
+    const auto leaf = Leaf(source);
+    if (leaf.empty() || leaf == "." || leaf == "..") continue; // Rejected by the local worker.
+    const auto frozen = job.expectedSources.find(source);
+    scan.Entry(AT_FDCWD, source, source, Join(job.destination, leaf), true,
+               frozen == job.expectedSources.end() ? nullptr : &frozen->second);
+  }
+}
+} // namespace Listi

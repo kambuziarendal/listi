@@ -102,6 +102,8 @@ struct Job {
   std::optional<std::string> displayedRemoteDestination;
   // Other half of a mixed Tracker paste. Both jobs are queued in-process.
   std::map<std::string, NodeIdentity> siblingPasteSources;
+  // Internal publisher: the source is a private adapter download, not a local selection.
+  bool adapterStage = false;
 };
 class JobReportStore;
 struct Hooks {
@@ -165,6 +167,7 @@ struct Result {
            partialCopies;
   }
   int partialCopies = 0; // Selected folders changed but not fully copied.
+  bool fat32PreflightBlocked = false; // Whole local selection stopped before staging.
 };
 Result Run(const Job &, const Hooks &);
 std::string Join(const std::string &, const std::string &);

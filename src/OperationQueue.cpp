@@ -1489,6 +1489,10 @@ void OperationQueue::Loop() {
         summary << ". Cancelled; completed entries kept.";
     } else if (renameBatch && result.completed && !undoAvailable)
       summary << ". Undo unavailable: contents could not be verified.";
+    const char *fat32Issue = "FAT32 size check stopped the copy before writing. "
+                             "See Details; reselect files or choose another destination.";
+    if (result.fat32PreflightBlocked)
+      summary << ". " << fat32Issue;
     if (result.copyLimitations)
       summary << ". Metadata or filesystem limitations: see Details. Safely eject removable disks.";
     if (result.recoverableMoves)
@@ -1508,7 +1512,7 @@ void OperationQueue::Loop() {
       done.AddBool("seriousResult", true);
     if (!result.interruptedCopyFolder.empty())
       done.AddString("interruptedCopyFolder", result.interruptedCopyFolder.c_str());
-    if (transfer && !ftpDownload) {
+    if (transfer && !ftpDownload && !result.fat32PreflightBlocked) {
       const auto &entry = result.completedRoots.empty()
                               ? firstTransfer : result.completedRoots.front();
       if (!entry.first.empty() && !entry.second.empty()) {
@@ -1549,7 +1553,7 @@ void OperationQueue::Loop() {
         issue += " → " + job.destination;
       const bool historical = details.IsLocalMove() || ftpDownload || details.IsExtraction() || details.IsArchiveCreation();
       issue += historical ? ". See Details for the recorded outcome." : ". Check Details before retrying.";
-      done.AddString("issue", issue.c_str());
+      done.AddString("issue", result.fat32PreflightBlocked ? fat32Issue : issue.c_str());
     }
     const auto sample = details.Page(0, 4);
     for (const auto &error : sample.errors)

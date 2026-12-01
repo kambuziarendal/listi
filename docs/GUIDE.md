@@ -289,6 +289,15 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 - Existing folders can merge. A folder with a different on-disk spelling is
   not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.
+- Before a local copy to a confirmed FAT32 volume, Listi checks the sizes of the
+  selected regular files, including files inside selected folders. One file of
+  **4 GiB or more** stops the whole selection before anything is copied.
+  **Operations > Details** names the files and their sizes. Reselect without
+  those files, or choose a filesystem that accepts them. The largest FAT32 file
+  is 4,294,967,295 bytes. This is a size check, not a free-space check or a
+  reservation. Sizes can still change; the worker checks again before copying.
+  Listi checks the mounted FAT volume's readable disk geometry, not its label.
+  If FAT32 cannot be confirmed, the ordinary copy and error handling apply.
 - A regular copy to FAT can ask **Copy without attributes**: the file bytes can
   be copied, but the FAT volume cannot store the Haiku attributes on the source.
   Consent applies only to this copy job on that volume; the original retains

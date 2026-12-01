@@ -1007,6 +1007,7 @@ struct Runner {
         publish.expectedArchiveSets.emplace(ParseLocation(src).archive, *control.archiveVersion);
       publish.expectedDestination = directories.at(publish.destination);
       publish.copyForArchiveMove = job.copyForArchiveMove;
+      publish.adapterStage = true;
       if (!downloadFolders.empty()) {
         publish.checkDestinationWindow = [&] { VerifyDownloadAccess(control); };
         VerifyDownloadAccess(control);

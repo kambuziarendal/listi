@@ -43,7 +43,7 @@ WRAPS = {
     "archive-copy-inputs": ["openat", "write", "close"],
     "virtual-operation-faults": ["openat", "write", "close"],
     "archive-jobs": ["_ZNK8BMessage7FindRefEPKciP9entry_ref", "pread", "_Z14find_directory15directory_whichP5BPathbP7BVolume"],
-    "transfer-preflight": ["opendir", "readdir", "closedir"],
+    "transfer-preflight": ["opendir", "readdir", "closedir", "fstatat"],
     "disk-actions": ["_ZN8BMessage8AddInt64EPKcl"],
     "pane-search-list": ["lstat"],
     "stored-collection-faults": ["_ZN8BMessage10AddMessageEPKcPKS_"],
