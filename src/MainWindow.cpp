@@ -47,7 +47,6 @@
 #include "FolderCompare.h"
 #include "PropertiesWindow.h"
 #include "OpenWith.h"
-#include "SelectionLibrary.h"
 #include "SavedNavigationController.h"
 #include "FilePanelFavorite.h"
 #include <FindDirectory.h>

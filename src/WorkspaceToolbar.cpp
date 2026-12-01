@@ -244,6 +244,11 @@ void WorkspaceToolbar::Refresh(bool promptPending) {
 }
 
 bool WorkspaceToolbar::Toggle(bool promptPending) {
+  if (fPrefs.SinglePane() && fPrefs.toolbars.customized) {
+    fPrefs.buttons = !fPrefs.buttons;
+    Refresh(promptPending);
+    return true;
+  }
   if (fPrefs.SinglePane() || (!fPrefs.toolbars.customized && Actions().empty()))
     return false;
   auto &choice =
