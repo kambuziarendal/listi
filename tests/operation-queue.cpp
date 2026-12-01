@@ -171,7 +171,9 @@ int main(){
  popup->Unlock();
  window->Activate();
  window->Unlock();
- check(wait([&] { return window->IsActive(); }), "browser tab is in front before attention");
+ // app_server activation and the stack front change are asynchronous.
+ check(wait([&] { return window->IsActive() && window->IsFront(); }),
+       "browser tab is active and in front before attention");
  Result fatCopy;
  fatCopy.completed = 1;
  fatCopy.copyLimitations = true;
