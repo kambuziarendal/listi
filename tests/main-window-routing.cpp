@@ -1226,8 +1226,12 @@ int main(int argc, char **argv) {
     window->AddFilter(&accepted);
     assert(accept->Invoke() == B_OK);
     waitFor([&] {
-      std::string current = jobHistory->Text();
-      return accepted.seen && current.find("destination changed", previousJobs.size()) != std::string::npos;
+      const std::string current = jobHistory->Text();
+      if (!accepted.seen || current.size() <= previousJobs.size())
+        return false;
+      const auto added = current.size() - previousJobs.size();
+      return current.compare(added, previousJobs.size(), previousJobs) == 0 &&
+             current.find("destination changed") < added;
     });
     assert(window->RemoveFilter(&accepted));
     waitFor([&] { return !pane->IsScanning(); });
