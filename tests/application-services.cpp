@@ -119,15 +119,33 @@ int main() {
   auto *worker = CreateApplicationServices(BMessenger(notices), false);
   worker->Run();
 
-  // Editing a virtual entry must not launch an editor, or fetch the file.
+  // Ordinary native opening must not copy or launch an archive entry.
   BMessage open(kOpenPaths);
-  open.AddString("mode", "edit");
-  open.AddString("path", "archive:///synthetic.zip/entry");
+  open.AddString("path", "archive:///Arkiv%20%C3%A6%C3%B8%C3%A5.zip!/tekst%20%C3%A6%C3%B8%C3%A5");
+  open.AddMessenger("origin", BMessenger(pane));
+  open.AddInt64("openRequest", 42);
   assert(worker->PostMessage(&open) == B_OK);
-  const auto notice = notices->Next();
-  assert(notice.what == kServiceError);
-  assert(std::string(notice.GetString("error", "")).find("Copy this entry locally") !=
-         std::string::npos);
+  const auto guidance = pane->Next();
+  const char *archiveNotice =
+      "\"tekst æøå\" is inside \"Arkiv æøå.zip\". Copy the file to a local folder, then open the copy.";
+  assert(guidance.what == kOpenGuidance && guidance.GetInt64("openRequest", 0) == 42);
+  assert(std::string(guidance.GetString("text", "")) == archiveNotice);
+
+  // A missing origin still returns the actionable notice through the service fallback.
+  open.RemoveName("origin");
+  assert(worker->PostMessage(&open) == B_OK);
+  const auto fallback = notices->Next();
+  assert(fallback.what == kServiceError &&
+         std::string(fallback.GetString("error", "")) == archiveNotice);
+
+  BMessage remote(kOpenPaths);
+  remote.AddString("mode", "edit");
+  remote.AddString("path", "sftp://example.invalid/entry.txt");
+  assert(worker->PostMessage(&remote) == B_OK);
+  const auto network = notices->Next();
+  assert(network.what == kServiceError &&
+         std::string(network.GetString("error", "")).find("Remote edits are not uploaded automatically.") !=
+             std::string::npos);
 
   // Both UI entry points must reach the verified archive-package opener.
   for (const char *mode : {"open", "system"}) {

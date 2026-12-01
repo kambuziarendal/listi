@@ -11,6 +11,7 @@ namespace Listi { enum class CopyRule; }
 class BView;
 class BGroupView;
 class BMessageRunner;
+constexpr uint32 kOpenGuidanceDismissed = 'ogad';
 class OperationQueue {
 public:
   explicit OperationQueue(BMessenger main);
@@ -24,6 +25,8 @@ public:
   void Toggle();
   void Collapse();
   void ErrorInfo(const char *, int64 operation = 0, const char *path = "");
+  void OpenGuidance(const char *, int64 request);
+  void DismissOpenGuidance(int64 request);
   bool ErrorDismissed(int64 operation, const char *path = "") const;
   BView *View();
   void Start();

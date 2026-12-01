@@ -220,8 +220,10 @@ int main(){
  popup->Lock();
  auto *ack = dynamic_cast<BButton *>(popup->FindView("dismiss operation error"));
  check(ack && ack->Message(), "dismiss control has a bound message");
- if (ack && ack->Message())
-   operationsView->MessageReceived(ack->Message());
+ if (ack && ack->Message()) {
+   BMessage acknowledgement(*ack->Message());
+   operationsView->MessageReceived(&acknowledgement);
+ }
  check(window->queue->ErrorDismissed(ids.back()), "dismissal acknowledges the stacked error");
  window->queue->PresentEvent(stackedError);
  popup->Sync();
@@ -493,13 +495,19 @@ int main(){
  window->FindView("operations")->MessageReceived(&error);
  window->queue->PresentEvent(retained);
  check(notice && !notice->Parent()->IsHidden() &&
-           std::string(notice->Text()) == "Error: Unread transfer error (+1)" && dismiss,
-       "later completion keeps unread transfer error visible");
+           std::string(notice->Text()).find(destination) != std::string::npos && dismiss,
+       "the newest held-copy notice appears first");
+ auto acknowledge = [&] {
+   if (dismiss && notice && !notice->Parent()->IsHidden()) {
+     BMessage acknowledgement(*dismiss->Message());
+     window->FindView("operations")->MessageReceived(&acknowledgement);
+   }
+ };
  if (dismiss) {
-   window->FindView("operations")->MessageReceived(dismiss->Message());
-   check(std::string(notice->Text()).find(destination) != std::string::npos,
-         "next unread notice identifies the retained copy");
-   window->FindView("operations")->MessageReceived(dismiss->Message());
+   acknowledge();
+   check(std::string(notice->Text()).find("Error: Unread transfer error") != std::string::npos,
+         "older unread transfer error remains after acknowledging the newest notice");
+   acknowledge();
    check(notice && notice->Parent()->IsHidden(), "acknowledgment hides read error");
  }
  const std::string history = historyView ? historyView->Text() : "";
@@ -629,9 +637,8 @@ int main(){
 
  window->Lock();
  auto *progressView = window->FindView("operations");
- BMessage dismissMessage('jder');
  for (int i = 0; i < 24; ++i)
-   progressView->MessageReceived(&dismissMessage);
+   acknowledge();
  auto reportFileError = [&](const char *path) {
    BMessage error(kFileErrorSelected);
    error.AddInt64("operation", 9001);
@@ -641,9 +648,9 @@ int main(){
  };
  reportFileError("first file");
  reportFileError("second file");
- progressView->MessageReceived(&dismissMessage);
- check(window->queue->ErrorDismissed(9001, "first file") &&
-           !window->queue->ErrorDismissed(9001, "second file") &&
+ acknowledge();
+ check(window->queue->ErrorDismissed(9001, "second file") &&
+           !window->queue->ErrorDismissed(9001, "first file") &&
            !window->queue->ErrorDismissed(9001),
        "acknowledging one file before completion does not acknowledge the rest of the operation");
  BMessage failure(kJobDone);
@@ -652,8 +659,8 @@ int main(){
  progressView->MessageReceived(&failure);
  check(std::string(compactTitle->Text()) == "Needs attention",
        "a multi-file failure remains visible after one early acknowledgement");
- progressView->MessageReceived(&dismissMessage);
- progressView->MessageReceived(&dismissMessage);
+ acknowledge();
+ acknowledge();
  check(std::string(compactTitle->Text()) == "Failure acknowledged",
        "dismissing the final alert clears Needs attention without reporting success");
  window->Unlock();

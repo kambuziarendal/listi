@@ -19,7 +19,7 @@ SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
 REQUIRED = """
 file-operation-faults trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
-operation-queue removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
+operation-queue job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
 archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare compare-selected-copy duplicate-review checksum-manifest-core file-parts-core
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
@@ -75,6 +75,7 @@ WRAPS = {
     "application-services": ['fsync', '_Z14find_directory15directory_whichP5BPathbP7BVolume'],
     "directory-delivery": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', 'fstatat', 'opendir', 'readdir', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl'],
     "operation-queue": ['_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
+    "job-error-activity": ["time"],
     "flat-view": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
     "shelf-collections-window": ["_ZN5Listi22ResolveShelfReferencesERSt6vectorINS_10ShelfEntryESaIS1_EE"],
     "duplicate-review": ["read"],

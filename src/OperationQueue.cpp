@@ -31,6 +31,8 @@
 #include <sys/stat.h>
 namespace {
 constexpr uint32 kRefreshAttention = 'jatt';
+constexpr uint32 kOperationInfo = 'join';
+constexpr uint32 kDismissOperationInfo = 'joix';
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp',
                  kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
                  kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
@@ -119,46 +121,63 @@ class ProgressView : public BView {
   BGroupView *errorRow;
   WrappedLabel *errorText;
   BButton *dismissError;
-  struct UnreadError {
+  struct Notice {
     std::string text;
+    std::string entry;
     int64 operation;
     std::string path;
+    int64 serial;
+    int64 openRequest;
   };
-  std::deque<UnreadError> unreadErrors;
+  std::deque<Notice> unreadNotices;
   std::set<std::pair<int64, std::string>> dismissedErrors;
   bool hasCompletion = false;
   int64 lastFinished = 0;
-  unsigned attentionSerial = 0;
+  int64 attentionSerial = 0;
   friend class OperationQueue;
 
   std::string AttentionText() const {
     if (choicesVisible)
       return std::string(summary->Text()) + " " + file->Text();
-    return unreadErrors.empty() ? "" : errorText->Text();
+    // Native-open guidance already has a dedicated banner in the browser.
+    return unreadNotices.empty() || unreadNotices.front().openRequest
+               ? "" : errorText->Text();
   }
 
-  void ShowNextError() {
-    Listi::SetViewVisible(errorRow, !unreadErrors.empty());
-    if (unreadErrors.empty())
+  void ShowNewestNotice() {
+    Listi::SetViewVisible(errorRow, !unreadNotices.empty());
+    if (unreadNotices.empty())
       return;
-    BString label("Error: ");
-    label << unreadErrors.front().text.c_str();
-    if (unreadErrors.size() > 1)
-      label << " (+" << int64(unreadErrors.size() - 1) << ")";
+    const auto &notice = unreadNotices.front();
+    BString label(notice.entry.c_str());
+    if (unreadNotices.size() > 1)
+      label << " (+" << int64(unreadNotices.size() - 1) << ")";
     errorText->SetMessage(label);
+    auto *dismiss = new BMessage(kDismissError);
+    dismiss->AddInt64("notice", notice.serial);
+    dismissError->SetMessage(dismiss);
+    dismissError->SetLabel(notice.openRequest ? "Dismiss notice" : "Dismiss error");
   }
-  void KeepError(const char *error, int64 operation = 0, const char *path = "") {
-    if (!*error || ErrorDismissed(operation, path) ||
-        std::any_of(unreadErrors.begin(), unreadErrors.end(), [&](const UnreadError &item) {
-          return item.operation == operation && item.path == path && item.text == error;
-        }))
+  void KeepNotice(const char *text, int64 operation = 0, const char *path = "",
+                  bool recordActivity = false, int64 openRequest = 0) {
+    if (!*text)
       return;
+    if (!openRequest && (ErrorDismissed(operation, path) ||
+        std::any_of(unreadNotices.begin(), unreadNotices.end(), [&](const Notice &item) {
+          return !item.openRequest && item.operation == operation &&
+                 item.path == path && item.text == text;
+        })))
+      return;
+    std::string entry = Listi::TimestampedActivity(
+        std::string(openRequest ? "Info: " : "Error: ") + text);
+    if (recordActivity)
+      results->ShowNotice(entry);
     // Full job errors remain available in their report.
-    if (unreadErrors.size() == 24)
-      unreadErrors.pop_back();
-    unreadErrors.push_back({error, operation, path});
-    ++attentionSerial;
-    ShowNextError();
+    if (unreadNotices.size() == 24)
+      unreadNotices.pop_back();
+    unreadNotices.push_front({text, std::move(entry), operation, path,
+                             ++attentionSerial, openRequest});
+    ShowNewestNotice();
   }
   BGroupView *choices;
   BCheckBox *repeat;
@@ -277,6 +296,7 @@ public:
     errorRow->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
         .SetInsets(8, 4, 8, 6)
+        .Add(errorRow)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(title)
         .AddGlue()
@@ -287,7 +307,6 @@ public:
         .End()
         .Add(file)
         .Add(bar)
-        .Add(errorRow)
         .Add(details);
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
   }
@@ -307,7 +326,7 @@ public:
   bool compact = false, visible = true;
   void UpdateVisibility() {
     const bool show = !compact || expanded || choicesVisible || activeOperation ||
-                      owner->Busy() || hasCompletion || !unreadErrors.empty();
+                      owner->Busy() || hasCompletion || !unreadNotices.empty();
     if (visible == show)
       return;
     visible = show;
@@ -336,7 +355,7 @@ public:
   void Toggle() { Expand(!expanded); }
   bool WaitingForDecision() const { return choicesVisible; }
   bool HasActivity() const {
-    return owner->Busy() || lastStarted || expanded || !unreadErrors.empty();
+    return owner->Busy() || lastStarted || expanded || !unreadNotices.empty();
   }
   void Dismiss() {
     if (choicesVisible) {
@@ -363,34 +382,55 @@ public:
       if (const char *error = m->GetString("error", nullptr)) {
         const auto operation = m->GetInt64("operation", 0);
         const auto *path = m->GetString("path", "");
-        if (ErrorDismissed(operation, path))
-          break;
-        if (m->what == kFileErrorSelected && (unreadErrors.empty() || unreadErrors.back().text != error))
-          results->ShowFileError(error);
-        KeepError(error, operation, path);
+        // A row can replay its job error on selection or refresh.
+        // The completion owns the corresponding recent activity entry.
+        KeepNotice(error, operation, path, m->what == kFileErrorSelected &&
+                                             !(operation && *path));
       }
       break;
+    case kOperationInfo:
+      KeepNotice(m->GetString("text", ""), 0, "", true, m->GetInt64("openRequest", 0));
+      break;
+    case kDismissOperationInfo: {
+      const auto request = m->GetInt64("openRequest", 0);
+      const auto found = std::find_if(unreadNotices.begin(), unreadNotices.end(),
+          [request](const Notice &notice) { return request && notice.openRequest == request; });
+      if (found != unreadNotices.end()) {
+        unreadNotices.erase(found);
+        ShowNewestNotice();
+      }
+      break;
+    }
     case kDismissError:
-      if (!unreadErrors.empty()) {
-        const auto operation = unreadErrors.front().operation;
-        const auto path = unreadErrors.front().path;
-        unreadErrors.pop_front();
+      if (!unreadNotices.empty() &&
+          m->GetInt64("notice", -1) == unreadNotices.front().serial) {
+        const auto operation = unreadNotices.front().operation;
+        const auto path = unreadNotices.front().path;
+        const auto request = unreadNotices.front().openRequest;
+        unreadNotices.pop_front();
+        if (request) {
+          BMessage dismissed(kOpenGuidanceDismissed);
+          dismissed.AddInt64("openRequest", request);
+          owner->Publish(dismissed);
+        }
         if (operation) {
           dismissedErrors.emplace(operation, path);
           if (dismissedErrors.size() > 4096)
             dismissedErrors.erase(dismissedErrors.begin());
-          unreadErrors.erase(
-              std::remove_if(unreadErrors.begin(), unreadErrors.end(),
+          unreadNotices.erase(
+              std::remove_if(unreadNotices.begin(), unreadNotices.end(),
                              [&](const auto &error) {
                                return error.operation == operation &&
                                       (path.empty() || error.path == path);
                              }),
-              unreadErrors.end());
+              unreadNotices.end());
           owner->NotifyErrorDismissed(operation, path.c_str());
         }
       }
-      ShowNextError();
-      if (unreadErrors.empty() && !activeOperation &&
+      ShowNewestNotice();
+      if (std::none_of(unreadNotices.begin(), unreadNotices.end(),
+                       [](const Notice &notice) { return !notice.openRequest; }) &&
+          !activeOperation &&
           strcmp(title->Text(), "Needs attention") == 0) {
         title->SetText("Failure acknowledged");
         title->SetToolTip("Failure acknowledged");
@@ -614,20 +654,26 @@ public:
       const char *error;
       if (!dismissed) {
         if (const auto *issue = m->GetString("issue", nullptr)) {
-          BString message(issue);
-          if (const auto *reason = m->GetString("error", nullptr))
-            message << "\n" << reason;
-          KeepError(message, operation);
+          const bool alreadyShown = *onlyFailedFile && std::any_of(
+              unreadNotices.begin(), unreadNotices.end(), [&](const Notice &notice) {
+                return notice.operation == operation && notice.path == onlyFailedFile;
+              });
+          if (!alreadyShown) {
+            BString message(issue);
+            if (const auto *reason = m->GetString("error", nullptr))
+              message << "\n" << reason;
+            KeepNotice(message, operation, onlyFailedFile);
+          }
         } else
           for (int32 i = 0; m->FindString("error", i, &error) == B_OK; ++i)
-            KeepError(error, operation);
+            KeepNotice(error, operation);
       }
       if (!dismissed && m->GetBool("seriousResult", false))
-        KeepError(s, operation);
+        KeepNotice(s, operation);
       if (!dismissed && m->HasString("retainedSource")) {
         BString retained("Complete copy retained at: ");
         retained << m->GetString("retainedDestination", "");
-        KeepError(retained, operation);
+        KeepNotice(retained, operation);
       }
       break;
     }
@@ -820,6 +866,17 @@ void OperationQueue::ErrorInfo(const char *text, int64 operation, const char *pa
   error.AddInt64("operation", operation);
   error.AddString("path", path);
   display.SendMessage(&error);
+}
+void OperationQueue::OpenGuidance(const char *text, int64 request) {
+  BMessage guidance(kOperationInfo);
+  guidance.AddString("text", text);
+  guidance.AddInt64("openRequest", request);
+  PresentEvent(guidance);
+}
+void OperationQueue::DismissOpenGuidance(int64 request) {
+  BMessage dismissed(kDismissOperationInfo);
+  dismissed.AddInt64("openRequest", request);
+  PresentEvent(dismissed);
 }
 bool OperationQueue::ErrorDismissed(int64 operation, const char *path) const {
   if (!popup)
@@ -1025,9 +1082,10 @@ void OperationQueue::PresentEvent(BMessage &event) {
     RefreshAttention(true);
     // Activate the operations tab only if app_server confirms a real stack.
     // A separate, unstacked window need not interrupt the user's current app.
-    if (BWindowStack(popup).CountWindows() > 1)
+    if (event.what != kOperationInfo && BWindowStack(popup).CountWindows() > 1)
       Show();
-  } else if (event.what == kJobDone || (event.what == kJobUpdate && event.GetBool("start", false)))
+  } else if (event.what == kDismissOperationInfo || event.what == kJobDone ||
+             (event.what == kJobUpdate && event.GetBool("start", false)))
     RefreshAttention(true);
 }
 

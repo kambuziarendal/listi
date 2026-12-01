@@ -806,9 +806,12 @@ public:
     actionArea->GroupLayout()->SetInsets(8, 6, 8, 6);
     actionArea->Hide();
     openGuidance->GroupLayout()->SetInsets(8, 4, 8, 4);
+    auto *showOperations = new BButton("open guidance details", "Open operations", new BMessage(kShowJobs));
     BLayoutBuilder::Group<>(openGuidance)
         .Add(openGuidanceText)
+        .Add(showOperations)
         .Add(dismissOpenGuidance);
+    showOperations->SetTarget(this);
     dismissOpenGuidance->SetTarget(this);
     openGuidance->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
@@ -1451,6 +1454,11 @@ public:
       break;
     case kQueueWake:
       for (auto &done : queue.TakeEvents()) {
+        if (done.what == kOpenGuidanceDismissed) {
+          if (done.GetInt64("openRequest", -1) == openRequest)
+            Listi::SetViewVisible(openGuidance, false);
+          continue;
+        }
         if (done.what == kOperationErrorDismissed) {
           for (auto *p : panes)
             p->MessageReceived(&done);
@@ -1490,6 +1498,7 @@ public:
       service.SendMessage(m);
       break;
     case kOpenGuidance:
+      queue.OpenGuidance(m->GetString("text", ""), m->GetInt64("openRequest", 0));
       if (m->GetInt64("openRequest", -1) == openRequest) {
         openGuidanceText->SetMessage(m->GetString("text", ""));
         auto *dismiss = new BMessage(kDismissOpenGuidance);
@@ -1499,8 +1508,10 @@ public:
       }
       break;
     case kDismissOpenGuidance:
-      if (m->GetInt64("openRequest", -1) == openRequest)
+      if (m->GetInt64("openRequest", -1) == openRequest) {
         Listi::SetViewVisible(openGuidance, false);
+        queue.DismissOpenGuidance(openRequest);
+      }
       break;
     case kTerminal:
     case Listi::kLeftCLI:

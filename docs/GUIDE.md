@@ -435,8 +435,10 @@ editable text field still inserts text into that field.
 
 Open **Operations > Details** and choose a job by
 number to review its result, even after another job has started. **Recent
-activity** is the combined log; a specific job shows its source and destination
-paths where available. Large reports have multiple pages, with errors first.
+activity** lists messages newest first with local timestamps. Dismissing the
+newest notice does not dismiss older errors or remove them from the log. A
+specific job shows its source and destination paths where available. Large
+reports have multiple pages, with errors first.
 Listi keeps temporary reports for the newest 24 finished jobs in this window.
 They are not saved across sessions. **Clear finished** releases the reports
 without cancelling jobs or removing recovery records.
@@ -880,6 +882,10 @@ Available formats depend on optional system libraries and engines. Listi can
 browse many formats, but reading, creation and editing are different
 capabilities. A successful listing does not establish member-data integrity.
 
+- To open an ordinary member in its system application, copy it to a local
+  folder first and open the copy. The browser identifies the member and its
+  archive without extracting or editing either one. Opening an archived Haiku
+  package in HaikuDepot is a separate action.
 - Supported local single-volume writers include ZIP, 7z, TAR, TAR with gzip,
   xz, bzip2, LZMA, lzip or Unix compress (.tar.Z), CPIO and XAR. Zstandard/LZ4 wrappers are gated by the
   installed engine rather than universally promised. Reading support is broader
