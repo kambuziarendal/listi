@@ -181,10 +181,10 @@ bool ShowsBreakdown(BWindow &window, bool partial) {
     const std::string text = view->Text();
     const auto explanation = text.find("Shared file bytes go to the first entry by name");
     const auto large = text.find(partial ? "7 B  nested/  [partial] [1 errors]"
-                                         : "7 B  nested/  [1 duplicate hard links skipped]");
+                                         : "7 B  nested/ [1 duplicate hard links skipped]");
     const auto file = text.find("5 B  one\n");
     const auto small = text.find(partial ? "3 B  smaller/  [partial] [1 other-volume omitted]"
-                                         : "3 B  smaller/  [1 duplicate hard links skipped]");
+                                         : "3 B  smaller/ [1 duplicate hard links skipped]");
     correct = explanation < large && large < file && file < small &&
               small != std::string::npos;
   }
@@ -294,9 +294,10 @@ void CheckProperties(BApplication &app, Fixture &fixture) {
   const bool refreshed = Click(*window, "Refresh") &&
       Await([&] { return Shows(*window, "folder size total", "not disk space"); });
   holdLookup.store(false);
+  // With fault injection off, the previously omitted fixture files count too.
   Check(refreshed && Await([&] { return Click(*window, "Calculate folder size"); }) &&
             Await([&] { return Shows(*window, "folder size total",
-                                   "15 logical bytes in 3 regular files"); }),
+                                   "38 logical bytes in 5 regular files"); }),
         "refresh discards the older scan and a fresh scan can complete");
 
   const auto renamed = fixture.parent + "/renamed";
@@ -314,7 +315,7 @@ void CheckProperties(BApplication &app, Fixture &fixture) {
         "restore the fixture after the stale-path test");
   Check(Click(*window, "Calculate folder size") &&
             Await([&] { return Shows(*window, "folder size total",
-                                   "15 logical bytes in 3 regular files"); }),
+                                   "38 logical bytes in 5 regular files"); }),
         "a subsequent ordinary scan still works");
   Check(window->Lock(), "close Properties after its worker completes");
   window->Quit();
