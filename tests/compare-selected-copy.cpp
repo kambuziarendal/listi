@@ -22,12 +22,15 @@
 
 namespace fs = std::filesystem;
 using Inventory = std::map<std::string, std::string>;
+static std::string ReadFile(const fs::path &path) {
+  std::ifstream file(path, std::ios::binary);
+  assert(file);
+  return std::string(std::istreambuf_iterator<char>(file), {});
+}
 static Inventory Read(const fs::path &folder) {
   Inventory result;
-  for (const auto &entry : fs::directory_iterator(folder)) {
-    std::ifstream file(entry.path(), std::ios::binary);
-    result[entry.path().filename().string()] = std::string(std::istreambuf_iterator<char>(file), {});
-  }
+  for (const auto &entry : fs::directory_iterator(folder))
+    result[entry.path().filename().string()] = ReadFile(entry.path());
   return result;
 }
 template<class F> static void Wait(BWindow *window, const char *action, F ready) {
@@ -135,6 +138,109 @@ int main() {
     assert(Read(right) == expected);
     if (!stale) assert(Read(left) == original);
   }
+  // Reopen the result through the original comparison controls, then apply
+  // only one of two eligible files that live below different missing folders.
+  fs::create_directories(left / "common" / "fresh" / "selected");
+  fs::create_directories(left / "common" / "fresh" / "unselected");
+  fs::create_directory(right / "common");
+  std::ofstream(left / "common" / "fresh" / "selected" / "one", std::ios::binary).write("x\0y", 3);
+  std::ofstream(left / "common" / "fresh" / "selected" / "two") << "second sibling";
+  std::ofstream(left / "common" / "fresh" / "unselected" / "other") << "untouched";
+  std::ofstream(right / "common" / "keep") << "right-only";
+  const auto fresh = right / "common" / "fresh";
+  const auto detail = [&] {
+    return std::string(static_cast<BTextView *>(dialog->FindView("compare detail"))->Text());
+  };
+  const auto rowResult = [&](const std::string &relative) {
+    for (int i = 0; i < table()->CountRows(); ++i) {
+      const auto row = table()->RowAt(i);
+      if (relative == static_cast<BStringField *>(row->GetField(0))->String())
+        return std::string(static_cast<BStringField *>(row->GetField(4))->String());
+    }
+    return std::string();
+  };
+  const auto select = [&](const std::string &relative) {
+    for (int i = 0; i < table()->CountRows(); ++i) {
+      const auto row = table()->RowAt(i);
+      if (relative == static_cast<BStringField *>(row->GetField(0))->String()) {
+        table()->AddToSelection(row);
+        table()->SelectionChanged();
+        return;
+      }
+    }
+    assert(false);
+  };
+  const char *one = "common/fresh/selected/one";
+  const char *two = "common/fresh/selected/two";
+  const char *other = "common/fresh/unselected/other";
+  Wait(dialog, "compare nested paths", [&] { return button("compare by size")->Invoke() == B_OK; });
+  Wait(dialog, "both missing-folder files are available", [&] {
+    if (FolderCompareBusy() || rowResult(other).empty()) return false;
+    assert(rowResult(one) == Listi::ComparePlanLabel(Listi::ComparePlan::CopyFile));
+    assert(rowResult(other) == Listi::ComparePlanLabel(Listi::ComparePlan::CopyFile));
+    select(one);
+    return true;
+  });
+  const auto copyButton = [&] { return button("copy selected candidates"); };
+  const auto confirm = [&] { return button("confirm compared copy"); };
+  const auto preview = [&] {
+    Wait(dialog, "display copy confirmation", [&] {
+      return copyButton()->IsEnabled() && copyButton()->Invoke() == B_OK;
+    });
+    Wait(dialog, "preview only the selected file and needed folders", [&] {
+      if (!confirm()->IsEnabled()) return false;
+      assert(detail() == "New folders on the right:\n" + fresh.string() + "\n" +
+          (fresh / "selected").string() + "\n\nSelected files to copy:\n" + one);
+      assert(!fs::exists(fresh));
+      return true;
+    });
+  };
+  preview();
+  Wait(dialog, "cancel confirmation", [&] { return button("compare cancel")->Invoke() == B_OK; });
+  Wait(dialog, "cancelled confirmation produced no writes", [&] {
+    if (confirm()->IsEnabled()) return false;
+    assert(!FolderCompareBusy() && !fs::exists(fresh));
+    return true;
+  });
+  preview();
+  Wait(dialog, "confirm nested copy", [&] { return confirm()->Invoke() == B_OK; });
+  Wait(dialog, "nested copy receipt", [&] {
+    return !FolderCompareBusy() && rowResult(one).find("Copied:") == 0;
+  });
+  const Inventory oneExpected{{"one", std::string("x\0y", 3)}};
+  assert(Read(fresh / "selected") == oneExpected);
+  assert(!fs::exists(fresh / "unselected"));
+  assert(Read(left / "common" / "fresh" / "selected").at("two") == "second sibling");
+  assert(Read(left / "common" / "fresh" / "selected").at("one") == oneExpected.at("one"));
+  assert(Read(left / "common" / "fresh" / "unselected").at("other") == "untouched");
+
+  // The previously created parent is pinned and no longer needs confirmation.
+  Wait(dialog, "select next sibling", [&] { select(two); return true; });
+  Wait(dialog, "copy using the already-created folder", [&] {
+    return copyButton()->IsEnabled() && copyButton()->Invoke() == B_OK;
+  });
+  Wait(dialog, "second copy receipt", [&] {
+    return !FolderCompareBusy() && rowResult(two).find("Copied:") == 0;
+  });
+  assert(Read(fresh / "selected").at("two") == "second sibling");
+  assert(!fs::exists(fresh / "unselected"));
+  assert(ReadFile(right / "common" / "keep") == "right-only");
+
+  // A right-side symlink substituted after preview is never traversed.
+  Wait(dialog, "select the other subtree", [&] { select(other); return true; });
+  Wait(dialog, "preview the other subtree", [&] {
+    return copyButton()->IsEnabled() && copyButton()->Invoke() == B_OK;
+  });
+  fs::create_directory(root / "untouched");
+  Wait(dialog, "substitute a link after preview", [&] {
+    if (!confirm()->IsEnabled()) return false;
+    fs::create_directory_symlink(root / "untouched", fresh / "unselected");
+    return confirm()->Invoke() == B_OK;
+  });
+  Wait(dialog, "show refused link substitution", [&] {
+    return !FolderCompareBusy() && rowResult(other).find("Skipped:") == 0;
+  });
+  assert(fs::is_empty(root / "untouched"));
   assert(dialog->Lock());
   dialog->Quit();
   // An incomplete plan and a replaced parent are never write authority.
@@ -162,7 +268,22 @@ int main() {
   assert(Read(root / "outside") == nestedExpected);
   const auto incomplete = Listi::CompareFolders({left.string(), right.string(), false, 1});
   assert(!incomplete.complete && Listi::CopyComparedFile(incomplete, 0, {}).find("Skipped:") == 0);
-  puts("View menu and selected copy: bytes, inventory, changed source, linked destination parent and incomplete plan verified.");
+  fs::create_directories(left / "partial" / "new" / "sub");
+  fs::create_directory(right / "partial");
+  std::ofstream(left / "partial" / "new" / "sub" / "file") << "partial original";
+  const auto partial = Listi::CompareFolders({left.string(), right.string(), false});
+  const auto item = std::find_if(partial.entries.begin(), partial.entries.end(),
+      [](const auto &row) { return row.relative == "partial/new/sub/file"; });
+  assert(partial.complete && item != partial.entries.end() && item->copyFile);
+  Listi::TransferControl stop;
+  stop.proceed = [&] { return !fs::exists(right / "partial" / "new"); };
+  const auto receipt = Listi::CopyComparedFile(partial, size_t(item - partial.entries.begin()), stop);
+  assert(receipt.find("Skipped: cancelled.") == 0);
+  assert(receipt.find((right / "partial" / "new").string()) != std::string::npos);
+  assert(fs::is_empty(right / "partial" / "new"));
+  assert(Read(left / "partial" / "new" / "sub").at("file") == "partial original");
+
+  puts("View menu and selected copy: bytes, inventory, nested confirmation and cancellation, partial creation receipts, and stale plans verified.");
   assert(window->Lock());
   window->Quit();
   fs::remove_all(root);

@@ -34,11 +34,11 @@ PinnedDirectory::PinnedDirectory(const std::string &path, dev_t device,
 
 PinnedDirectory::~PinnedDirectory() { close(fd); }
 
-void PinnedDirectory::Verify() const {
+void PinnedDirectory::Verify(const char *role) const {
   struct stat now;
   if ((follow ? stat(path.c_str(), &now) : lstat(path.c_str(), &now)) ||
       !S_ISDIR(now.st_mode) || now.st_dev != device || now.st_ino != inode)
-    throw std::runtime_error(path + ": destination directory changed.");
+    throw std::runtime_error(path + ": " + role + " changed.");
 }
 
 bool PinnedDirectory::HasExactLeaf(const std::string &leaf) const {

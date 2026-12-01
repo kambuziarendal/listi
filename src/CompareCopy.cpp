@@ -5,45 +5,94 @@
 
 namespace Listi {
 namespace {
-void CheckFolder(const ComparedFolder &root, const std::string &relativeParent) {
+void CheckRoot(const ComparedFolder &root) {
+  ManifestFiles::Available(root.canonical);
   struct stat st;
   if (lstat(root.path.c_str(), &st) || !S_ISDIR(st.st_mode) ||
       st.st_dev != root.device || st.st_ino != root.node ||
       ManifestFiles::Canonical(root.path) != root.canonical)
     throw std::runtime_error(root.path + ": comparison folder changed.");
-  const auto parent = relativeParent.empty() ? root.canonical : Join(root.canonical, relativeParent);
-  if (ManifestFiles::Canonical(parent) != parent)
-    throw std::runtime_error(parent + ": containing folder is now a link.");
-}
 }
 
-std::string CopyComparedFile(const CompareResult &plan, size_t index, const TransferControl &control) {
+}
+
+std::string CopyComparedFile(const CompareResult &plan, size_t index,
+                             const TransferControl &control, ComparedCopyBatch *batch) {
   if (!plan.complete || plan.planScope != ComparePlanScope::Local || index >= plan.entries.size())
     return "Skipped: no complete local comparison.";
   const auto &row = plan.entries[index];
   if (row.plan != ComparePlan::CopyFile || !row.copyFile)
     return "Skipped: " + (row.detail.empty() ? std::string("not a confirmed file candidate.") : row.detail);
+
+  ComparedCopyBatch single;
+  auto &created = batch ? batch->createdFolders : single.createdFolders;
+  std::vector<std::string> made;
+  const auto report = [&](std::string outcome) {
+    if (!made.empty()) {
+      outcome += "\nFolders created during this attempt (not rolled back):";
+      for (const auto &folder : made)
+        outcome += "\n" + folder;
+    }
+    return outcome;
+  };
   try {
     control.Check();
     ManifestFiles::ValidateRelative(row.relative);
-    const auto slash = row.relative.rfind('/');
-    const auto parent = slash == std::string::npos ? "" : row.relative.substr(0, slash);
-    const auto &src = row.copyFile->revision;
+    const auto &file = *row.copyFile;
+    const auto &src = file.revision;
     const auto path = Join(plan.leftFolder.canonical, row.relative);
-    const auto dest = parent.empty() ? plan.rightFolder.canonical : Join(plan.rightFolder.canonical, parent);
-    Job job{Action::Copy, {path}, dest};
-    job.expectedSources.emplace(path, NodeIdentity{int32_t(src.st_dev), src.st_ino});
-    job.expectedDestination = {int32_t(row.copyFile->parentDevice), row.copyFile->parentNode};
-    job.checkDestinationWindow = [&] {
+    const auto dest = ManifestFiles::Parent(Join(plan.rightFolder.canonical, row.relative));
+    auto parents = file.destinationParents;
+    const auto check = [&] {
+      CheckRoot(plan.leftFolder);
+      CheckRoot(plan.rightFolder);
       ManifestFiles::Available(path);
-      ManifestFiles::Available(dest);
-      CheckFolder(plan.leftFolder, parent);
-      CheckFolder(plan.rightFolder, parent);
+      for (const auto &parent : file.sourceParents)
+        parent->Verify("source directory");
+      for (const auto &parent : parents)
+        parent->Verify();
       struct stat current;
       if (lstat(path.c_str(), &current) || !ManifestFiles::SameRevision(src, current))
         throw std::runtime_error(path + ": source changed since comparison.");
     };
-    job.checkDestinationWindow();
+    made.reserve(file.missingFolders.size());
+    parents.reserve(parents.size() + file.missingFolders.size());
+    for (const auto &relative : file.missingFolders) {
+      control.Check();
+      check();
+      auto folder = Join(plan.rightFolder.canonical, relative);
+      ManifestFiles::Available(folder);
+      const auto found = created.find(relative);
+      if (found != created.end()) {
+        found->second->Verify();
+        parents.push_back(found->second);
+        continue;
+      }
+      auto parent = parents.back();
+      const auto leaf = Leaf(folder);
+      if (mkdirat(parent->Descriptor(), leaf.c_str(), 0755))
+        ManifestFiles::SystemError("Create " + folder);
+      made.push_back(std::move(folder));
+      const auto &createdPath = made.back();
+      struct stat st;
+      if (fstatat(parent->Descriptor(), leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW))
+        ManifestFiles::SystemError("Inspect new folder " + createdPath);
+      auto pin = std::make_shared<PinnedDirectory>(createdPath, st.st_dev, st.st_ino);
+      parent->RequireExactLeaf(leaf);
+      parents.push_back(pin);
+      check();
+      parent->Flush([&] { control.Check(); });
+      created.emplace(relative, std::move(pin));
+    }
+    check();
+    ManifestFiles::Available(dest);
+    struct stat target;
+    if (fstat(parents.back()->Descriptor(), &target))
+      ManifestFiles::SystemError("Inspect " + dest);
+    Job job{Action::Copy, {path}, dest};
+    job.expectedSources.emplace(path, NodeIdentity{int32_t(src.st_dev), int64_t(src.st_ino)});
+    job.expectedDestination = {int32_t(target.st_dev), int64_t(target.st_ino)};
+    job.checkDestinationWindow = check;
     Hooks hooks;
     hooks.proceed = control.proceed;
     auto copied = RunComparedCopy(job, hooks, src);
@@ -51,18 +100,18 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index, const Tran
     if (!copied.outcomes.empty()) {
       const auto &out = copied.outcomes.front();
       detail = out.detail;
-      if (out.status == "copied") return "Copied: " + out.destination +
-          (detail.empty() ? "" : " (" + detail + ")");
+      if (out.status == "copied") return report("Copied: " + out.destination +
+          (detail.empty() ? "" : " (" + detail + ")"));
       if (out.status != "unprocessed" && out.status != "failed" && out.status != "skipped")
-        return "Check destination (" + out.status + "): " + detail;
+        return report("Check destination (" + out.status + "): " + detail);
     }
     if (detail.empty() && !copied.errors.empty()) detail = copied.errors.front();
     if (detail.empty()) detail = copied.cancelled ? "cancelled." : "copy not confirmed.";
-    return "Skipped: " + detail;
+    return report("Skipped: " + detail);
   } catch (const Cancelled &) {
-    return "Skipped: cancelled.";
+    return report("Skipped: cancelled.");
   } catch (const std::exception &error) {
-    return std::string("Skipped: ") + error.what();
+    return report(std::string("Skipped: ") + error.what());
   }
 }
 }

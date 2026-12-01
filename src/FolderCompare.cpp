@@ -29,6 +29,7 @@ struct Item {
   bool hashedSftpRevision = false;
   ListingMethod listing = ListingMethod::Provider;
   std::string link;
+  std::weak_ptr<const PinnedDirectory> copyPin;
 };
 using Tree = std::map<std::string, Item>;
 bool Stable(const struct stat &a, const struct stat &b) {
@@ -39,20 +40,50 @@ bool Stable(const struct stat &a, const struct stat &b) {
          a.st_ctim.tv_sec == b.st_ctim.tv_sec &&
          a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
 }
-// Keep both observed nodes alive until application or rescan. In particular,
-// removing a target folder must not allow its inode number to be recycled.
+// Hold the observed nodes so an unlinked entry cannot recycle its identity.
+struct HeldComparedDirectory : PinnedDirectory {
+  PreviewPinBudget budget;
+  explicit HeldComparedDirectory(const Item &item)
+      : PinnedDirectory(item.entry.path, item.native.st_dev, item.native.st_ino) {}
+};
+std::vector<std::shared_ptr<const PinnedDirectory>> HoldParents(Tree &tree,
+                                                               std::string path) {
+  std::vector<std::shared_ptr<const PinnedDirectory>> parents;
+  for (;;) {
+    auto &item = tree.at(path);
+    auto pin = item.copyPin.lock();
+    if (!pin) {
+      pin = std::make_shared<HeldComparedDirectory>(item);
+      item.copyPin = pin;
+    }
+    parents.push_back(std::move(pin));
+    if (path.empty())
+      break;
+    const auto slash = path.rfind('/');
+    path = slash == std::string::npos ? "" : path.substr(0, slash);
+  }
+  std::reverse(parents.begin(), parents.end());
+  return parents;
+}
+
 struct HeldComparedFile : ComparedFile {
   PreviewPinBudget budget;
-  ManifestFiles::Descriptor source, parent;
-  HeldComparedFile(const Item &file, const Item &folder)
-      : ComparedFile{file.native, folder.native.st_dev, folder.native.st_ino},
-        source(open(file.entry.path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)),
-        parent(open(folder.entry.path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) {
+  ManifestFiles::Descriptor source;
+  HeldComparedFile(const Item &file, Tree &left, Tree &right,
+                   const std::string &immediate, const std::string &existing)
+      : source(open(file.entry.path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)) {
     struct stat current;
     Need(source.fd >= 0 && !fstat(source.fd, &current) && Stable(file.native, current),
          "Cannot retain the compared source identity.");
-    Need(parent.fd >= 0 && !fstat(parent.fd, &current) && Stable(folder.native, current),
-         "Cannot retain the compared destination folder identity.");
+    revision = file.native;
+    sourceParents = HoldParents(left, immediate);
+    destinationParents = HoldParents(right, existing);
+    for (auto name = immediate; name != existing;) {
+      missingFolders.push_back(name);
+      const auto slash = name.rfind('/');
+      name = slash == std::string::npos ? "" : name.substr(0, slash);
+    }
+    std::reverse(missingFolders.begin(), missingFolders.end());
   }
 };
 Item Inspect(FileEntry e) {
@@ -388,15 +419,13 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.plan = ComparePlan::CopyFile;
             const auto slash = name.rfind('/');
             const auto immediate = slash == std::string::npos ? "" : name.substr(0, slash);
-            if (parent->first == immediate) {
-              try {
-                e.copyFile = std::make_shared<HeldComparedFile>(a->second, parent->second);
-              } catch (const std::runtime_error &error) {
-                e.plan = ComparePlan::Review;
-                e.detail = error.what();
-              }
-            } else
-              e.detail = "Destination folder missing. Create it and compare again before copying.";
+            try {
+              e.copyFile = std::make_shared<HeldComparedFile>(a->second, left, right,
+                                                               immediate, parent->first);
+            } catch (const std::runtime_error &error) {
+              e.plan = ComparePlan::Review;
+              e.detail = error.what();
+            }
           } else if (S_ISDIR(a->second.native.st_mode))
             e.plan = ComparePlan::MissingFolder;
           else {

@@ -823,11 +823,20 @@ An incomplete comparison does not confirm any copy candidates. Nested roots,
 archives and server folders still compare but do not get a copy plan. The
 preview compares listed relative names: it does not check whether the target
 can accept a particular name or file. Scanning and selection write nothing. Select the desired candidates and choose
-**Copy selected left to right**. Only regular files whose source revision and destination
-folder still match the comparison can be copied, and only to an unused name.
-If a containing folder is missing, create it explicitly and compare again.
-Listi holds the source and target folder open to detect replaced entries. If the live identity limit is reached, finish the current batch and compare again. Each selected row reports its outcome. Cancel stops the remaining work without
-rolling back earlier copies. No entries are deleted or replaced.
+**Copy selected left to right**. Only regular files whose source revision and
+containing folders still match the comparison can be copied, and only to an
+unused name. When the selection needs new folders on the right, review the
+listed folders and files, then choose **Confirm copy** or **Cancel**. Copying
+creates only the folders needed for the selected files; it does not copy
+unselected siblings or empty folders. A folder that appears independently
+after comparison is not accepted in place of a planned new folder.
+
+Listi holds the source and observed containing folders open to detect replaced
+entries. If the live identity limit is reached, finish the current batch and
+compare again. Each selected row reports its outcome, including any folders
+created before a failure or cancellation. Cancel stops the remaining work
+without rolling back completed copies or created folders. No existing entries
+are deleted or replaced.
 
 ![Folder comparison shows two different SHA-256 digests for Observations.md](screenshots/folder-compare.png)
 

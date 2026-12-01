@@ -2,6 +2,7 @@
 #pragma once
 #include "VirtualFile.h"
 #include <functional>
+#include <map>
 #include <memory>
 #include <thread>
 #include <string>
@@ -35,10 +36,11 @@ struct ComparedFolder {
   dev_t device = -1;
   ino_t node = -1;
 };
+class PinnedDirectory;
 struct ComparedFile {
   struct stat revision {};
-  dev_t parentDevice = -1;
-  ino_t parentNode = -1;
+  std::vector<std::shared_ptr<const PinnedDirectory>> sourceParents, destinationParents;
+  std::vector<std::string> missingFolders; // Relative to the right comparison root.
 };
 struct CompareEntry {
   std::string relative, left, right, leftHash, rightHash, detail;
@@ -69,7 +71,11 @@ CompareRows SelectCompareRows(const CompareResult &, bool showMatches,
                               size_t limit);
 CompareResult CompareFolders(const CompareRequest &,
                              const TransferControl & = {});
-std::string CopyComparedFile(const CompareResult &, size_t index, const TransferControl &);
+struct ComparedCopyBatch {
+  std::map<std::string, std::shared_ptr<const PinnedDirectory>> createdFolders;
+};
+std::string CopyComparedFile(const CompareResult &, size_t index, const TransferControl &,
+                             ComparedCopyBatch *batch = nullptr);
 const char *CompareLabel(CompareState);
 const char *ComparePlanLabel(ComparePlan);
 bool CompareMatch(CompareState);
