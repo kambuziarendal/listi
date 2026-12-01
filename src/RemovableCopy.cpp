@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "RemovableCopy.h"
+#include "Sha256.h"
+#include <optional>
 #include "StagingSpace.h"
 #ifdef __HAIKU__
 #include <Errors.h>
@@ -39,6 +41,7 @@ struct Transfer {
   size_t bytes = 0;
   int error = 0, closeError = 0;
   bool modeUnsupported = false;
+  std::optional<Sha256> digest;
 
   bool Next() {
     std::unique_lock<std::mutex> lock(mutex);
@@ -108,6 +111,7 @@ int Stream(const Descriptors &fd, const struct stat &before, Transfer &state,
         return n < 0 ? errno : EIO;
       offset += n;
     }
+    if (state.digest) state.digest->Update(buffer.data(), count);
     state.Progress(count);
   }
   return ECANCELED;
@@ -165,11 +169,12 @@ bool IsRemovableIOError(int error) {
 bool WriteRemovableStagingFile(int source, int staging, const struct stat &before,
                                const std::function<void(size_t)> &checkpoint,
                                bool privateStaging, StagingPermissions permissions,
-                               bool flushBeforeTimes) {
+                               bool flushBeforeTimes, Sha256 *digest) {
   // Allocate ownership before starting the thread. Even a spawn failure closes
   // both descriptors. A blocked close belongs to the I/O worker too.
   Descriptors owned{source, staging};
   auto state = std::make_shared<Transfer>();
+  if (digest) state->digest.emplace();
   std::thread io([source, staging, before, state, privateStaging, permissions, flushBeforeTimes] {
     int error;
     {
@@ -198,6 +203,7 @@ bool WriteRemovableStagingFile(int source, int staging, const struct stat &befor
   if (state->error)
     throw std::runtime_error(std::string("Transfer involving removable disk: ") +
                              strerror(state->error));
+  if (digest) *digest = *state->digest;
   return !state->modeUnsupported;
 }
 int FlushRemovableDirectory(int descriptor, const std::function<void()> &checkpoint,

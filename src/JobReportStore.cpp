@@ -26,7 +26,7 @@ bool Bind(sqlite3_stmt *stmt, int column, const std::string &value) {
                              SQLITE_TRANSIENT, SQLITE_UTF8) == SQLITE_OK;
 }
 EntryOutcome ReadOutcome(sqlite3_stmt *row) {
-  return {String(row, 0), String(row, 1), String(row, 2), String(row, 3)};
+  return {String(row, 0), String(row, 1), String(row, 2), String(row, 3), {}, String(row, 4), String(row, 5)};
 }
 std::string Detail(const EntryOutcome &entry) {
   std::string detail = entry.detail;
@@ -85,7 +85,8 @@ struct JobReportStore::State {
   ~State() { sqlite3_close_v2(db); }
 };
 
-JobReportStore::JobReportStore() : state(std::make_unique<State>()) {
+JobReportStore::JobReportStore(std::string destination, NodeIdentity folder)
+    : copyDestination(std::move(destination)), copyFolder(folder), state(std::make_unique<State>()) {
   auto &s = *state;
   // Empty filename is SQLite's private temporary database, removed on close.
   // Set the temp store and cache explicitly; the history's page cache is small.
@@ -96,14 +97,14 @@ JobReportStore::JobReportStore() : state(std::make_unique<State>()) {
           "PRAGMA temp_store=FILE; PRAGMA cache_size=-128;"
           "PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF;"
           "CREATE TABLE entries(id INTEGER PRIMARY KEY, lookup TEXT UNIQUE, src TEXT NOT NULL,"
-          " dst TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL);"
+          " dst TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL, digest TEXT NOT NULL, revision TEXT NOT NULL);"
           "CREATE TABLE errors(id INTEGER PRIMARY KEY, message TEXT NOT NULL);",
           nullptr, nullptr, nullptr) != SQLITE_OK ||
       !s.write.Prepare(s.db,
-          "INSERT INTO entries(lookup,src,dst,status,detail) VALUES(?,?,?,?,?) "
+          "INSERT INTO entries(lookup,src,dst,status,detail,digest,revision) VALUES(?,?,?,?,?,?,?) "
           "ON CONFLICT(lookup) DO UPDATE SET dst=excluded.dst,"
-          "status=excluded.status,detail=excluded.detail") ||
-      !s.find.Prepare(s.db, "SELECT src,dst,status,detail FROM entries WHERE lookup=?") ||
+          "status=excluded.status,detail=excluded.detail,digest=excluded.digest,revision=excluded.revision") ||
+      !s.find.Prepare(s.db, "SELECT src,dst,status,detail,digest,revision FROM entries WHERE lookup=?") ||
       !s.error.Prepare(s.db, "INSERT INTO errors(message) VALUES(?)");
 }
 JobReportStore::~JobReportStore() = default;
@@ -135,7 +136,8 @@ void JobReportStore::WriteOutcome(const EntryOutcome &row, bool update) {
                             : sqlite3_bind_null(stmt, 1) == SQLITE_OK;
     const bool ok = key && Bind(stmt, 2, row.source) &&
                     Bind(stmt, 3, row.destination) && Bind(stmt, 4, row.status) &&
-                    Bind(stmt, 5, detail) && sqlite3_step(stmt) == SQLITE_DONE;
+                    Bind(stmt, 5, detail) && Bind(stmt, 6, row.deliveredSha256) &&
+                    Bind(stmt, 7, row.deliveredRevision) && sqlite3_step(stmt) == SQLITE_DONE;
     sqlite3_reset(stmt);
     if (ok) {
       if (sqlite3_last_insert_rowid(s.db) != 0)
@@ -220,7 +222,7 @@ ReportPage JobReportStore::Page(size_t start, size_t limit) const {
     ++i;
   }
   if (end > storedStart)
-    read("SELECT src,dst,status,detail FROM entries WHERE id BETWEEN ? AND ? ORDER BY id",
+    read("SELECT src,dst,status,detail,digest,revision FROM entries WHERE id BETWEEN ? AND ? ORDER BY id",
          std::max(start, storedStart) - storedStart, end - storedStart,
          [&](sqlite3_stmt *row) { page.outcomes.push_back(ReadOutcome(row)); });
   return page;

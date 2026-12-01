@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 
 namespace Listi {
+class Sha256;
 class RemovableCopyInterrupted : public std::runtime_error {
 public:
   using std::runtime_error::runtime_error;
@@ -28,7 +29,7 @@ bool WriteRemovableStagingFile(int source, int staging,
                                const std::function<void(size_t)> &checkpoint,
                                bool privateStaging = false,
                                StagingPermissions permissions = StagingPermissions::Preserve,
-                               bool flushBeforeTimes = false);
+                               bool flushBeforeTimes = false, Sha256 *digest = nullptr);
 // Takes ownership. After cancellation the worker can only flush and close.
 int FlushRemovableDirectory(int descriptor,
                             const std::function<void()> &checkpoint,

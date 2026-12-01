@@ -1278,7 +1278,9 @@ void OperationQueue::Loop() {
     uint64_t bytes = 0;
     bigtime_t last = 0;
     Listi::Hooks hooks;
-    hooks.report = std::make_shared<Listi::JobReportStore>();
+    hooks.captureReceipt = job.action == Listi::Action::Copy && !Listi::IsVirtual(job.destination);
+    hooks.report = std::make_shared<Listi::JobReportStore>(
+        hooks.captureReceipt ? job.destination : "", job.expectedDestination);
     hooks.proceed = [this] { return Proceed(); };
     if ((job.action == Listi::Action::Copy || job.action == Listi::Action::Move) &&
         !Listi::IsVirtual(job.destination) &&

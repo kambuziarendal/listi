@@ -37,7 +37,7 @@ private:
   void PrependActivity(const std::string &line);
   OperationQueue *queue;
   BPopUpMenu *jobs;
-  BButton *previous, *next, *cancelWaiting, *clear;
+  BButton *previous, *next, *cancelWaiting, *clear, *receipt;
   BTextView *text;
   std::map<int64, Row> rows;
   std::string activity;

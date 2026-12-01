@@ -12,6 +12,13 @@ struct ChecksumRow {
   std::string detail;
 };
 
+struct ReceiptResult {
+  size_t saved = 0, omitted = 0;
+  std::vector<ChecksumRow> examples;
+};
+ReceiptResult SaveCopyReceipt(const std::string &manifest, const JobReportStore &report,
+                              const TransferControl &, NodeIdentity expectedFolder = {});
+
 // Read through the pinned root and reject a different revision from the listing.
 std::string VerifiedFileSha256(int root, const std::string &prefix, const std::string &relative,
                                const struct stat &listed, const TransferControl &);

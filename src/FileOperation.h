@@ -124,6 +124,7 @@ struct Hooks {
   std::function<bool(const std::string &, const std::string &)> confirmFatCopy;
   // Outlives private staging, whose temporary file is NOT the only input.
   std::function<void(const std::string &, const struct stat &)> checkOverwrite;
+  bool captureReceipt = false;
 };
 enum class Publication { NotAttempted, Unknown, Published };
 struct UploadVerification {
@@ -138,6 +139,7 @@ struct UploadVerification {
 struct EntryOutcome {
   std::string source, destination, status, detail;
   std::optional<UploadVerification> upload;
+  std::string deliveredSha256, deliveredRevision;
 };
 struct Result {
   int completed = 0, skipped = 0;

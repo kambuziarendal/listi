@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "AdaptiveScrollView.h"
 #include "JobResultsView.h"
+#include "ChecksumManifestWindow.h"
 #include "OperationQueue.h"
 #include "ThemeTextView.h"
 #include "VirtualFile.h"
@@ -16,7 +17,7 @@
 namespace {
 constexpr uint32 kSelectReport = 'jslr', kPreviousPage = 'jprp',
                  kNextPage = 'jnxp', kCancelWaiting = 'jcnw',
-                 kClearFinished = 'jclr';
+                 kClearFinished = 'jclr', kSaveReceipt = 'jrcp';
 constexpr size_t kPageSize = Listi::JobReportStore::kPageSize;
 constexpr size_t kActivityBytes = 65536;
 
@@ -53,6 +54,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
       ("Forget finished reports. This window keeps the newest " +
        std::to_string(OperationQueue::kFinishedReportLimit) +
        " finished jobs until it closes. Files and recovery records are not changed.").c_str());
+  receipt = new BButton("save-copy-receipt", "Save copy receipt…", new BMessage(kSaveReceipt));
   clear->SetEnabled(false);
   text = new ThemeTextView("history", B_DOCUMENT_BACKGROUND_COLOR,
                            B_DOCUMENT_TEXT_COLOR);
@@ -69,6 +71,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
       .Add(next)
       .Add(cancelWaiting)
       .Add(clear)
+      .Add(receipt)
       .End()
       .Add(scroll);
   Display();
@@ -76,7 +79,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
 void JobResultsView::AttachedToWindow() {
   BGroupView::AttachedToWindow();
   jobs->SetTargetForItems(this);
-  for (auto button : {previous, next, cancelWaiting, clear})
+  for (auto button : {previous, next, cancelWaiting, clear, receipt})
     button->SetTarget(this);
 }
 void JobResultsView::Accepted(int64 id, const char *title) {
@@ -165,6 +168,7 @@ void JobResultsView::PrependActivity(const std::string &line) {
     Display();
 }
 void JobResultsView::Display() {
+  receipt->SetEnabled(false);
   previous->SetEnabled(false);
   next->SetEnabled(false);
   cancelWaiting->SetEnabled(false);
@@ -177,6 +181,10 @@ void JobResultsView::Display() {
   const auto &row = rows.at(selected);
   std::string page = row.item->Label();
   if (auto report = queue->Report(selected)) {
+    auto save = new BMessage(kSaveReceipt);
+    save->AddInt64("operation", selected);
+    receipt->SetMessage(save);
+    receipt->SetEnabled(!report->details->copyDestination.empty());
     page += "\n" + report->summary + "\n";
     const auto details = report->details->Page(first, kPageSize);
     const size_t end = std::min(details.total, first + kPageSize);
@@ -240,6 +248,13 @@ void JobResultsView::MessageReceived(BMessage *m) {
     Display();
     break;
   }
+  case kSaveReceipt:
+    if (selected && selected == m->GetInt64("operation", 0)) {
+      auto report = queue->Report(selected);
+      if (report && !report->details->copyDestination.empty())
+        Listi::ShowCopyReceipt(report->details);
+    }
+    break;
   case kClearFinished:
     ClearFinished();
     break;

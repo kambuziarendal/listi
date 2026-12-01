@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ChecksumManifest.h"
+#include "JobReportStore.h"
+#include "FileRevisionKey.h"
 #include "Crc32.h"
 #include "ManifestFiles.h"
 #include "ExclusiveFileOutput.h"
@@ -219,6 +221,71 @@ void CreateChecksumManifest(const std::string &path, const std::vector<std::stri
     checkSelection();
   }, [&] { dest.directory.Verify(); });
 }
+ReceiptResult SaveCopyReceipt(const std::string &path, const JobReportStore &report,
+                              const TransferControl &control, NodeIdentity expectedFolder) {
+  Require(!report.copyDestination.empty(), "Not a copy to a local folder.");
+  Destination dest(path, expectedFolder);
+  Require(Canonical(report.copyDestination) == Canonical(dest.parent),
+          "Save the receipt in the job's destination folder.");
+  CheckIdentity(dest.folder, report.copyFolder);
+  std::string prefix = report.copyDestination;
+  if (prefix.back() != '/') prefix += '/';
+  ReceiptResult result;
+  std::string records;
+  std::map<std::string, struct stat> accepted;
+  auto omit = [&](const std::string &name, const std::string &reason) {
+    ++result.omitted;
+    if (result.examples.size() < 100)
+      result.examples.push_back({name, ChecksumStatus::Unreadable, reason});
+  };
+  for (size_t start = 0;; start += JobReportStore::kPageSize) {
+    control.Check();
+    const auto page = report.Page(start, JobReportStore::kPageSize);
+    Require(!page.incomplete, "Job report incomplete; no receipt saved.");
+    for (const auto &row : page.outcomes) {
+      control.Check();
+      if (row.status != "copied" || row.deliveredSha256.empty()) {
+        omit(row.destination.empty() ? row.source : row.destination,
+             row.status == "copied" ? "Not a confirmed regular-file delivery." : OutcomeLabel(row.status));
+        continue;
+      }
+      std::string name = row.destination;
+      FileRead file;
+      try {
+        Require(name.compare(0, prefix.size(), prefix) == 0, "Outside job destination.");
+        name.erase(0, prefix.size());
+        ValidateRelative(name);
+        file = Read(dest.directory.Descriptor(), dest.prefix, name, {}, control, ChecksumFormat::Sha256);
+        Require(FileRevisionKey(file.revision) == row.deliveredRevision &&
+                file.value == row.deliveredSha256, "Changed since delivery.");
+        Require(!accepted.count(name), "Already represented in this receipt.");
+      } catch (const std::runtime_error &e) {
+        omit(name, e.what());
+        continue;
+      }
+      accepted.emplace(name, file.revision);
+      records += EncodeSha256Line(row.deliveredSha256, name);
+      Require(accepted.size() <= MaxEntries && records.size() + 64 <= MaxManifestBytes,
+              "Receipt exceeds manifest limits; no receipt saved.");
+    }
+    if (page.total - start <= JobReportStore::kPageSize) break;
+  }
+  if (accepted.empty()) return result;
+  const auto header = std::string(CountHeader(ChecksumFormat::Sha256)) + std::to_string(accepted.size()) + "\n";
+  dest.directory.Verify();
+  SaveExclusiveFile(dest.directory.Descriptor(), dest.leaf, 0666, [&](int fd) {
+    WriteOutputBytes(fd, header.data(), header.size());
+    WriteOutputBytes(fd, records.data(), records.size());
+    for (const auto &[name, revision] : accepted) {
+      control.Check();
+      CheckNamed(dest.directory.Descriptor(), dest.prefix, name, revision);
+    }
+    dest.directory.Verify();
+  }, [&] { dest.directory.Verify(); });
+  result.saved = accepted.size();
+  return result;
+}
+
 std::vector<ChecksumRow> VerifyChecksumManifest(const std::string &path,
                                                const TransferControl &control,
                                                NodeIdentity expectedManifest, ChecksumFormat format) {

@@ -23,7 +23,9 @@ class JobReportStore {
 public:
   static constexpr size_t kPageSize = 50;
 
-  JobReportStore();
+  const std::string copyDestination;
+  const NodeIdentity copyFolder;
+  explicit JobReportStore(std::string destination = {}, NodeIdentity folder = {});
   ~JobReportStore();
   JobReportStore(const JobReportStore &) = delete;
   JobReportStore &operator=(const JobReportStore &) = delete;

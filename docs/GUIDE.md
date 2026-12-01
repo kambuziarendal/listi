@@ -718,6 +718,20 @@ values and folder sizes are empty. To prevent formula evaluation, exported text
 starting with a tab or line break, or whose first non-whitespace character is
 `=`, `+`, `-` or `@`, receives a leading apostrophe. This changes only the CSV.
 
+### Save a copy receipt
+
+In **Operations → Details**, select the finished Copy job and choose **Save copy receipt…**.
+Review the output name in the job’s destination folder, then choose **Save receipt**.
+Listi checks the current files against SHA-256 digests captured during delivery. It includes
+only confirmed regular files with matching content and revision. Skipped, changed, missing
+or unverified entries are omitted, with a count and up to 100 examples. If none qualify,
+no file is created. An existing receipt is never replaced.
+
+Keep the receipt with the copied tree. Its paths are relative, so after moving the set
+you can use **Files → Verify SHA-256 manifest** again. This verifies file contents,
+not attributes, folder contents or future disk durability. Receipts are available while
+the corresponding job report is retained, for copies to local folders, not uploads.
+
 ### SHA-256 manifests
 
 In a Files panel, select the local regular files to include and choose

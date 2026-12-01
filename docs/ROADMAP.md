@@ -58,7 +58,7 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Optional sounds:** Use Haiku system sounds for events such as a long copy finishing or a job failing, rather than playing a sound for each file.
 - **Find similar files:** Listi → Find similar files opens an editable draft from one local file’s stored MIME type, byte size and modification day. Artist-specific criteria remain a possible extension.
 - **File provenance:** Optionally record a copy or download source and job identifier in searchable BFS attributes. Omit credentials and private URL parameters.
-- **Copy receipts:** Offer a portable checksum manifest for the files actually delivered by a job, verifiable later on another machine.
+- **Copy receipts:** Operations → Details → Save copy receipt exports a portable SHA-256 manifest for verified regular files delivered to a local folder, including successful entries of a partial job.
 - **Background integrity checks:** Explore using the Deskbar helper to compare file contents with saved SHA-256 values when modification times appear unchanged. Report a mismatch for inspection, not as proof of corruption.
 - **Removable disk status:** Distinguish “copy finished” from “safe to unplug.” Show the latter only after the system confirms a successful unmount, never just because Listi's job has ended.
 - **Per-disk time estimates:** Use observed transfer speeds for each destination disk to estimate duration before a copy. Distinguish a rough estimate from a disk with no history.

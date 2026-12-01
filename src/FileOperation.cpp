@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "FileOperation.h"
+#include "FileRevisionKey.h"
+#include "Sha256.h"
 #include "CopyRulePreview.h"
 #include "ComparedCopyJob.h"
 #include "TransferCommand.h"
@@ -985,7 +987,7 @@ struct Runner {
     }
   }
   void CopyBytes(int input, int output, const std::string &src,
-                 const std::string &dst, bool reportProgress) {
+                 const std::string &dst, bool reportProgress, Sha256 *digest = nullptr) {
     std::vector<char> buffer(131072);
     for (;;) {
       Check();
@@ -1005,6 +1007,7 @@ struct Runner {
           throw FilesystemError(dst, written == 0 ? EIO : errno);
         offset += written;
       }
+      if (digest) digest->Update(buffer.data(), count);
       if (reportProgress)
         Tick(src, count);
     }
@@ -1093,6 +1096,8 @@ struct Runner {
     SetMoveOwner(final.n, staged, dst);
     if (metadata.InitCheck() == B_OK)
       Attributes(tmp, dst, false, final.n, staged.st_dev, &metadata);
+    Sha256 hash;
+    Sha256 *receipt = h.captureReceipt && !h.privateStaging ? &hash : nullptr;
     const auto &backing = backingDevices.at(staged.st_dev);
     if (backing.removable) {
       const auto permissions = ntfsTarget ? StagingPermissions::PreserveIfSupported
@@ -1103,14 +1108,14 @@ struct Runner {
                                   [&](size_t) {
                                     Check();
                                     CheckDestinationDevice(staged.st_dev);
-                                  }, true, permissions, ntfsTarget);
+                                  }, true, permissions, ntfsTarget, receipt);
       } catch (const RemovableCopyInterrupted &) {
         throw RemovableCopyInterrupted(dst + ": publication interrupted; "
             "inspect the incomplete file and recovery stage.",
             backing.mount.empty() ? ParentLocation(dst) : backing.mount);
       }
     } else {
-      CopyBytes(input.n, final.n, tmp, dst, false);
+      CopyBytes(input.n, final.n, tmp, dst, false, receipt);
       GuardSourceDirectories();
       SetCopyMode(final.n, staged.st_mode, staged.st_dev, dst);
       SyncCopiedFile(final.n, staged, dst, ntfsTarget);
@@ -1142,6 +1147,11 @@ struct Runner {
       ++mutations;
       Outcome(src, dst).status = "published-recovery-pending";
       Fail(tmp);
+    }
+    if (receipt) {
+      auto &row = Outcome(src, dst);
+      row.deliveredSha256 = hash.Finish();
+      row.deliveredRevision = FileRevisionKey(finalStat);
     }
     return finalStat;
   }
@@ -1599,6 +1609,7 @@ struct Runner {
           recovery.Retire();
         else {
           recovery.Advance(RecoveryPhase::Published);
+          Outcome(src, dst).deliveredSha256.clear();
           DurabilityNotice(src);
         }
       } catch (const std::exception &error) {

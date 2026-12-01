@@ -2,6 +2,7 @@
 #include "ChecksumManifestWindow.h"
 #include "AdaptiveColumnList.h"
 #include "ChecksumManifest.h"
+#include "JobReportStore.h"
 #include "ColumnRows.h"
 #include "Common.h"
 #include "FileParts.h"
@@ -23,6 +24,7 @@
 
 namespace Listi {
 namespace {
+constexpr uint32 kReceipt = 'msrc';
 constexpr uint32 kRun = 'msgo', kDone = 'msdn', kStop = 'msst', kBrowse = 'msbr', kEdited = 'msed';
 std::atomic<int> active{0};
 
@@ -69,6 +71,7 @@ ChecksumFormat FormatFor(uint32 action) {
 
 const char *TitleFor(uint32 action) {
   switch (action) {
+  case kReceipt: return "Save copy receipt";
   case kCreateChecksumManifest: return "Create SHA-256 manifest";
   case kVerifyChecksumManifest: return "Verify SHA-256 manifest";
   case kCreateSfvManifest: return "Create SFV manifest";
@@ -95,6 +98,8 @@ class ManifestWindow : public BWindow {
   std::atomic<bool> stopped{false};
   std::vector<ChecksumRow> rows;
   std::string error;
+  std::shared_ptr<const JobReportStore> report;
+  ReceiptResult receipt;
   bool closing = false;
 
   void Controls(bool enabled) {
@@ -132,6 +137,9 @@ class ManifestWindow : public BWindow {
           TransferControl control;
           control.proceed = [this] { return !stopped.load(); };
           switch (action) {
+          case kReceipt:
+            receipt = SaveCopyReceipt(manifest, *report, control, expectedFolder);
+            break;
           case kCreateSfvManifest:
           case kCreateChecksumManifest:
             CreateChecksumManifest(manifest, sources, identities, control, expectedFolder, FormatFor(action));
@@ -177,6 +185,19 @@ class ManifestWindow : public BWindow {
       summary->SetText(("Saved " + std::to_string(partCount) + " parts and manifest.listi-parts.").c_str());
     } else if (action == kCombineParts) {
       summary->SetText("Saved new file. Combined SHA-256 matches the original.");
+    } else if (action == kReceipt) {
+      std::string note = receipt.saved ? "Saved receipt for " + std::to_string(receipt.saved) + " files."
+                                       : "No verifiable deliveries; no receipt saved.";
+      note += " Omitted report entries: " + std::to_string(receipt.omitted) + ".";
+      if (receipt.omitted > receipt.examples.size()) note += " Showing the first 100.";
+      summary->SetText(note.c_str());
+      for (const auto &entry : receipt.examples) {
+        auto *row = new BRow;
+        row->SetField(new BStringField(DisplayName(entry.name).c_str()), 0);
+        row->SetField(new BStringField("Omitted"), 1);
+        row->SetField(new BStringField(DisplayName(entry.detail).c_str()), 2);
+        table->AddRow(row);
+      }
     } else if (CreatingManifest(action)) {
       summary->SetText(("Saved manifest for " + std::to_string(sources.size()) + " files.").c_str());
     } else {
@@ -199,16 +220,20 @@ class ManifestWindow : public BWindow {
   }
 public:
   ManifestWindow(uint32 command, std::vector<std::string> files,
-                 std::map<std::string, NodeIdentity> selected)
-      : BWindow(BRect(100, 100, 850, VerifyingManifest(command) ? 510 : 315),
+                 std::map<std::string, NodeIdentity> selected,
+                 std::shared_ptr<const JobReportStore> copyReport = {})
+      : BWindow(BRect(100, 100, 850, (VerifyingManifest(command) || command == kReceipt) ? 510 : 315),
                 TitleFor(command), B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
         action(command), hasDestination(!VerifyingManifest(command)),
-        sources(std::move(files)), identities(std::move(selected)) {
-    const auto &first = sources.front();
+        sources(std::move(files)), identities(std::move(selected)), report(std::move(copyReport)) {
+    const auto &first = report ? report->copyDestination : sources.front();
     const std::string folder = first.substr(0, first.rfind('/') + 1);
     std::string initial = DisplayName(first);
     const char *label = "Manifest:", *button = "Check again";
-    if (CreatingManifest(action)) {
+    if (action == kReceipt) {
+      initial = Join(report->copyDestination, "copy-receipt.sha256");
+      button = "Save receipt";
+    } else if (CreatingManifest(action)) {
       initial = folder + (action == kCreateSfvManifest ? "checksums.sfv" : "checksums.sha256");
       button = "Save manifest";
     } else if (action == kSplitFile) {
@@ -230,7 +255,9 @@ public:
       path->SetModificationMessage(new BMessage(kEdited));
       browse = new BButton("manifest browse", "Browse…", new BMessage(kBrowse));
       layout.AddGroup(B_HORIZONTAL, 6).Add(path).Add(browse).End();
-      if (action == kSplitFile) {
+      if (action == kReceipt) {
+        summary->SetText("Recheck delivered files and save a new manifest in the copy destination.");
+      } else if (action == kSplitFile) {
         partSize = new BTextControl("part size", "Part size (bytes):", "1048576", nullptr);
         layout.Add(partSize);
         summary->SetText("Choose a new folder for the numbered parts and their manifest.");
@@ -243,13 +270,15 @@ public:
     } else {
       path->SetEnabled(false);
       layout.Add(path);
+    }
+    if (VerifyingManifest(action) || action == kReceipt) {
       table = new AdaptiveColumnList("manifest rows", B_WILL_DRAW | B_NAVIGABLE, B_FANCY_BORDER);
       table->SetSortingEnabled(false);
       table->AddColumn(new BStringColumn("File", 300, 100, 2000, B_TRUNCATE_MIDDLE), 0);
       table->AddColumn(new BStringColumn("Result", 100, 70, 300, B_TRUNCATE_END), 1);
       table->AddColumn(new BStringColumn("Details", 290, 100, 2000, B_TRUNCATE_END), 2);
       layout.Add(table);
-      PostMessage(kRun);
+      if (VerifyingManifest(action)) PostMessage(kRun);
     }
     layout.Add(summary).AddGroup(B_HORIZONTAL, 6).AddGlue().Add(cancel).Add(run).End();
     Controls(true);
@@ -318,6 +347,9 @@ public:
     }
   }
 };
+}
+void ShowCopyReceipt(std::shared_ptr<const JobReportStore> report) {
+  (new ManifestWindow(kReceipt, {}, {}, std::move(report)))->Show();
 }
 bool ChecksumManifestBusy() { return active.load() != 0; }
 void ShowChecksumManifest(const Pane &pane, uint32 action) {
