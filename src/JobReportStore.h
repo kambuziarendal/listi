@@ -26,12 +26,19 @@ public:
   const std::string copyDestination;
   const NodeIdentity copyFolder;
   explicit JobReportStore(std::string destination = {}, NodeIdentity folder = {});
+  static bool IsFtpToLocalCopy(const Job &);
+  // Register the selection before the first network operation. Only safe display
+  // identities and allowlisted outcomes may enter this report's SQLite pages.
+  static std::shared_ptr<JobReportStore> ForJob(const Job &, bool captureReceipt);
+  bool IsFtpDownload() const;
+  void FinishFtpEntry(const std::string &source, const std::string &status);
+  std::string FtpSummary(bool cancelled) const;
   ~JobReportStore();
   JobReportStore(const JobReportStore &) = delete;
   JobReportStore &operator=(const JobReportStore &) = delete;
 
   EntryOutcome FindOutcome(const std::string &source);
-  void WriteOutcome(const EntryOutcome &entry, bool update);
+  void WriteOutcome(const EntryOutcome &entry, bool update, const std::string &selectedRoot = {});
   void AddError(const std::string &message);
   // Only a definite failure before publication may acquire a retry witness.
   void RecordRetry(const std::string &source, const std::string &destination,
@@ -48,6 +55,7 @@ public:
   ReportPage Page(size_t start, size_t limit) const;
 
 private:
+  void StoreOutcome(const EntryOutcome &, bool update);
   struct State;
   JobReportStore(std::string, NodeIdentity, std::unique_ptr<State>);
   std::unique_ptr<State> state;

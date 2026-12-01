@@ -2,6 +2,7 @@
 #include "JobReportStore.h"
 #include "FileOperation.h"
 #include "FileRevisionKey.h"
+#include "VirtualFile.h"
 #include <stdexcept>
 
 #include <sqlite3.h>
@@ -53,6 +54,16 @@ std::string Detail(const EntryOutcome &entry) {
   }
   return detail;
 }
+// A decoded local filename may itself contain a URL query, userinfo or
+// another encoded URL. Withhold such names on both sides, not just the source.
+bool SafeReportName(const std::string &name) {
+  return !name.empty() && name.find_first_of("?#@%=;:\\") == std::string::npos &&
+         std::none_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127; });
+}
+struct FtpSelection {
+  std::string label, target;
+  std::string status = "unprocessed";
+};
 constexpr size_t kEmergencyRows = 16;
 } // namespace
 
@@ -61,6 +72,8 @@ std::string OutcomeLabel(const std::string &status) {
     return "Copied; source retained";
   if (status == "published-flush-failed")
     return "Published; directory flush failed";
+  if (status == "published-recovery-pending")
+    return "Published; recovery pending";
   if (status == "partial")
     return "Partially completed";
   if (status == "unprocessed")
@@ -78,7 +91,9 @@ struct JobReportStore::State {
   Statement write, find, error;
   mutable std::mutex lock;
   size_t outcomes = 0, errors = 0, storedErrors = 0;
-  bool incomplete = false;
+  bool incomplete = false, ftpDownload = false;
+  // Raw URL keys are worker-only, never bound to SQL. Discard on handoff.
+  std::map<std::string, FtpSelection> ftpEntries;
   // Keep a small high-priority sample if the temp filesystem fails. The real
   // transfer and its separate recovery journals must remain independent.
   std::map<std::string, EntryOutcome> important;
@@ -113,6 +128,63 @@ JobReportStore::JobReportStore(std::string destination, NodeIdentity folder)
       !s.find.Prepare(s.db, "SELECT src,dst,status,detail,digest,revision FROM entries WHERE lookup=?") ||
       !s.error.Prepare(s.db, "INSERT INTO errors(message) VALUES(?)");
 }
+bool JobReportStore::IsFtpToLocalCopy(const Job &job) {
+  if (job.action != Action::Copy || job.sources.empty() ||
+      job.destination.empty() || job.destination.front() != '/')
+    return false;
+  return std::all_of(job.sources.begin(), job.sources.end(), IsFtpLocation);
+}
+
+std::shared_ptr<JobReportStore> JobReportStore::ForJob(const Job &job, bool captureReceipt) {
+  const bool ftp = IsFtpToLocalCopy(job);
+  auto report = std::make_shared<JobReportStore>(
+      captureReceipt && (!ftp || SafeReportName(job.destination)) ? job.destination : "",
+      job.expectedDestination);
+  if (!ftp) return report;
+  report->state->ftpDownload = true;
+  for (size_t i = 0; i < job.sources.size(); ++i) {
+    const auto &source = job.sources[i];
+    std::string leaf;
+    try {
+      // Literal URL query/fragment tails can themselves contain slashes.
+      // Encoded characters in an FTP parent, however, are not part of the leaf.
+      if (source.find_first_of("?#") == std::string::npos) leaf = LocationLeaf(source);
+    } catch (const std::runtime_error &) {} // Invalid URL: ordinal only.
+    const bool safe = SafeReportName(leaf);
+    FtpSelection item;
+    item.label = "#" + std::to_string(i + 1) + " " + (safe ? leaf : "[name withheld]");
+    if (safe && SafeReportName(job.destination))
+      item.target = ChildLocation(job.destination, leaf);
+    report->StoreOutcome({item.label, item.target, item.status, "No delivery was recorded."}, true);
+    report->state->ftpEntries.emplace(source, std::move(item));
+  }
+  return report;
+}
+
+bool JobReportStore::IsFtpDownload() const { return state->ftpDownload; }
+
+void JobReportStore::FinishFtpEntry(const std::string &source, const std::string &status) {
+  auto item = state->ftpEntries.find(source);
+  if (item != state->ftpEntries.end() && item->second.status == "unprocessed")
+    WriteOutcome({source, "", status, ""}, true);
+}
+
+std::string JobReportStore::FtpSummary(bool cancelled) const {
+  std::map<std::string, size_t> counts;
+  for (const auto &entry : state->ftpEntries) {
+    const auto &status = entry.second.status;
+    ++counts[status.rfind("published-", 0) == 0 ? "not confirmed" : status];
+  }
+  std::string summary = cancelled ? "FTP download cancelled. " : "FTP download. ";
+  summary += std::to_string(counts["copied"]) + " copied, " +
+             std::to_string(counts["skipped"]) + " skipped, " +
+             std::to_string(counts["failed"]) + " failed, " +
+             std::to_string(counts["cancelled"]) + " cancelled, " +
+             std::to_string(counts["unprocessed"]) + " not processed, " +
+             std::to_string(counts["not confirmed"]) + " not confirmed.";
+  return summary + "\nHistorical outcome only. Files have not been checked again.";
+}
+
 JobReportStore::~JobReportStore() = default;
 
 EntryOutcome JobReportStore::FindOutcome(const std::string &source) {
@@ -132,7 +204,58 @@ EntryOutcome JobReportStore::FindOutcome(const std::string &source) {
                                     : found->second;
 }
 
-void JobReportStore::WriteOutcome(const EntryOutcome &row, bool update) {
+void JobReportStore::WriteOutcome(const EntryOutcome &row, bool update, const std::string &selectedRoot) {
+  if (!IsFtpDownload()) {
+    StoreOutcome(row, update);
+    return;
+  }
+  const auto found = state->ftpEntries.find(row.source);
+  if (found == state->ftpEntries.end()) {
+    // Keep actual regular-file deliveries from a selected folder available
+    // for the existing local receipt verifier. Never retain the remote path.
+    const auto root = state->ftpEntries.find(selectedRoot);
+    if (root != state->ftpEntries.end() && !root->second.target.empty() &&
+        row.status == "copied" && !row.deliveredSha256.empty() &&
+        row.destination.rfind(root->second.target + "/", 0) == 0 && SafeReportName(row.destination)) {
+      StoreOutcome({"In " + root->second.label, row.destination, "copied", "",
+                    {}, row.deliveredSha256, row.deliveredRevision}, false);
+    }
+    return;
+  }
+  auto &item = found->second;
+  EntryOutcome safe{item.label, item.target, row.status, ""};
+  if (row.status == "copied" && !row.destination.empty() &&
+      (item.target.empty() || row.destination == item.target)) {
+    if (!row.detail.empty()) safe.detail = "Copied with reported limitations.";
+    if (!item.target.empty()) {
+      safe.deliveredSha256 = row.deliveredSha256;
+      safe.deliveredRevision = row.deliveredRevision;
+    }
+  } else if (row.status == "failed")
+    safe.detail = "Download failed before confirmed delivery.";
+  else if (row.status == "cancelled")
+    safe.detail = "Download interrupted before confirmed delivery.";
+  else if (row.status == "published-flush-failed")
+    safe.detail = "Published, but directory flush failed. Durable delivery was not confirmed.";
+  else if (row.status == "published-recovery-pending")
+    safe.detail = "Published, but recovery remains pending. Inspect the local destination.";
+  else if (row.status == "unprocessed")
+    safe.detail = "No delivery was recorded.";
+  else if (row.status != "skipped") {
+    safe.status = "not confirmed";
+    if (row.status == "partial")
+      safe.detail = "Partially completed; final delivery was not confirmed.";
+    else if (row.status == "folder contents unconfirmed")
+      safe.detail = "Folder completeness was not verified. See any recorded file deliveries.";
+    else
+      safe.detail = "Final delivery could not be confirmed. Inspect the local destination.";
+  }
+  if (safe.destination.empty()) safe.detail += " Local target name withheld.";
+  item.status = safe.status;
+  StoreOutcome(safe, true);
+}
+
+void JobReportStore::StoreOutcome(const EntryOutcome &row, bool update) {
   auto &s = *state;
   const std::string detail = Detail(row);
   if (!s.incomplete) {
@@ -160,7 +283,9 @@ void JobReportStore::WriteOutcome(const EntryOutcome &row, bool update) {
   }
 }
 
-void JobReportStore::AddError(const std::string &message) {
+void JobReportStore::AddError(const std::string &rawMessage) {
+  const std::string message = IsFtpDownload()
+      ? "FTP download error. See the selected entries below." : rawMessage;
   auto &s = *state;
   ++s.errors;
   if (!s.incomplete && Bind(s.error.stmt, 1, message)) {
@@ -181,7 +306,7 @@ void JobReportStore::RecordRetry(const std::string &source, const std::string &d
                                  const struct stat &revision, NodeIdentity parent) {
   auto &s = *state;
   Statement insert;
-  if (s.incomplete || parent.device < 0 || !S_ISREG(revision.st_mode))
+  if (IsFtpDownload() || s.incomplete || parent.device < 0 || !S_ISREG(revision.st_mode))
     return;
   // A repeated/ambiguous claim to the same source is not a retry authority.
   if (!insert.Prepare(s.db, "INSERT INTO retry VALUES(?,?,?,?,?) ON CONFLICT(src) DO UPDATE SET revision=''")
@@ -197,7 +322,7 @@ JobReportStore::RetryWitness JobReportStore::RetryFor(const EntryOutcome &row) c
   auto &s = *state;
   std::lock_guard<std::mutex> guard(s.lock);
   Statement query;
-  if (row.status != "failed" || s.incomplete ||
+  if (IsFtpDownload() || row.status != "failed" || s.incomplete ||
       !query.Prepare(s.db, "SELECT revision,dev,node FROM retry WHERE src=? AND dst=?") ||
       !Bind(query.stmt, 1, row.source) || !Bind(query.stmt, 2, row.destination) ||
       sqlite3_step(query.stmt) != SQLITE_ROW)
@@ -223,15 +348,16 @@ void JobReportStore::SaveSnapshot(const std::string &path, const std::string &ti
   const auto copied = sqlite3_backup_step(backup, -1);
   const auto finished = sqlite3_backup_finish(backup);
   if (copied != SQLITE_DONE || finished != SQLITE_OK ||
-      sqlite3_exec(output.db, "PRAGMA synchronous=FULL; CREATE TABLE report(title,summary,folder,dev,node);",
+      sqlite3_exec(output.db, "PRAGMA synchronous=FULL; CREATE TABLE report(title,summary,folder,dev,node,ftp_download);",
                    nullptr, nullptr, nullptr) != SQLITE_OK)
     throw std::runtime_error("Could not save complete copy details.");
   Statement header;
-  if (!header.Prepare(output.db, "INSERT INTO report VALUES(?,?,?,?,?)")
+  if (!header.Prepare(output.db, "INSERT INTO report VALUES(?,?,?,?,?,?)")
       || !Bind(header.stmt, 1, title) || !Bind(header.stmt, 2, summary)
       || !Bind(header.stmt, 3, copyDestination)
       || sqlite3_bind_int(header.stmt, 4, copyFolder.device) != SQLITE_OK
       || sqlite3_bind_int64(header.stmt, 5, copyFolder.inode) != SQLITE_OK
+      || sqlite3_bind_int(header.stmt, 6, IsFtpDownload()) != SQLITE_OK
       || sqlite3_step(header.stmt) != SQLITE_DONE)
     throw std::runtime_error("Could not finish saved copy report.");
 }
@@ -250,6 +376,10 @@ std::shared_ptr<JobReportStore> JobReportStore::OpenSnapshot(const std::string &
   summary = String(header.stmt, 1);
   NodeIdentity folder{sqlite3_column_int(header.stmt, 3), sqlite3_column_int64(header.stmt, 4)};
   auto s = std::make_unique<State>();
+  Statement kind;
+  // Older local reports have no adapter column and keep their original semantics.
+  s->ftpDownload = kind.Prepare(input.db, "SELECT ftp_download FROM report") &&
+                   sqlite3_step(kind.stmt) == SQLITE_ROW && sqlite3_column_int(kind.stmt, 0) != 0;
   s->db = input.db;
   input.db = nullptr;
   s->outcomes = sqlite3_column_int64(header.stmt, 5);
@@ -258,6 +388,7 @@ std::shared_ptr<JobReportStore> JobReportStore::OpenSnapshot(const std::string &
 }
 
 void JobReportStore::Seal() {
+  state->ftpEntries.clear();
   // No more source updates after handoff. Return SQLite's cache memory.
   if (state->db)
     sqlite3_db_release_memory(state->db);

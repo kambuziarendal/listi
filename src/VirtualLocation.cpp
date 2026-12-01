@@ -42,6 +42,7 @@ std::string_view VirtualScheme(std::string_view url) {
 }
 } // namespace
 bool IsVirtual(const std::string &p) { return !VirtualScheme(p).empty(); }
+bool IsFtpLocation(const std::string &p) { return VirtualScheme(p) == "ftp"; }
 std::string EncodePath(const std::string &s) {
   const char *hex = "0123456789ABCDEF";
   std::string out;

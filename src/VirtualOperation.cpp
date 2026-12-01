@@ -437,6 +437,7 @@ struct Runner {
       claims.replaceable->erase(leaf);
   }
   std::string selectedSource;
+  bool enteredLocalPublisher = false;
   std::set<std::string> protectedSftpSources;
   std::map<std::string, bool> localUploadPlan;
   LocalDownloadPlan localDownloadPlan;
@@ -480,7 +481,7 @@ struct Runner {
   }
   void RecordOutcome(EntryOutcome entry) {
     if (hooks.report)
-      hooks.report->WriteOutcome(entry, false);
+      hooks.report->WriteOutcome(entry, false, selectedSource);
     else
       result.outcomes.push_back(std::move(entry));
   }
@@ -1011,6 +1012,7 @@ struct Runner {
         VerifyDownloadAccess(control);
       }
       Result done;
+      enteredLocalPublisher = true;
       if (gitDownload) {
         struct stat staged;
         if (lstat(temp.path.c_str(), &staged) || staged.st_dev != temp.file.st_dev ||
@@ -1498,6 +1500,8 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
     }
     for (auto &source : job.sources) {
       const size_t publishedBefore = runner.publishedEntries;
+      runner.enteredLocalPublisher = false;
+      bool started = false;
       std::string dst;
       try {
         runner.selectedSource = source;
@@ -1512,6 +1516,7 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
           throw std::runtime_error(
               "A location root cannot be transferred or deleted");
         control.Check();
+        started = true;
         dst = (job.action == Action::Rename)
                        ? job.destination
                        : ChildLocation(job.destination, LocationLeaf(source));
@@ -1552,9 +1557,12 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
                 "Cannot copy an entry onto itself or its descendants");
           runner.Copy(source, dst);
         }
+        if (runner.selectedDirectory && hooks.report)
+          hooks.report->FinishFtpEntry(source, "folder contents unconfirmed");
         if (!runner.firstOmission.empty()) {
           runner.RecordPartialRoot(dst, publishedBefore, runner.firstOmission);
-          if (runner.publishedEntries == publishedBefore && !hooks.privateStaging)
+          if (runner.publishedEntries == publishedBefore && !hooks.privateStaging &&
+              !(runner.selectedDirectory && hooks.report && hooks.report->IsFtpDownload()))
             runner.RecordOutcome({source, dst, "failed",
                                   runner.firstOmission});
           if (hooks.fileFailed)
@@ -1565,6 +1573,7 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
           runner.RecordPartialRoot(dst, publishedBefore, "Some entries were skipped.");
         }
       } catch (const RemovableCopyInterrupted &e) {
+        if (hooks.report) hooks.report->FinishFtpEntry(source, "not confirmed");
         runner.RecordPartialRoot(dst, publishedBefore, e.what());
         runner.result.interruptedCopyFolder = e.folder.empty() ? job.destination : e.folder;
         runner.AddError(source + ": " + e.what());
@@ -1572,9 +1581,12 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
           hooks.fileFailed(source, e.what());
         break;
       } catch (const Cancelled &) {
+        if (hooks.report && started) hooks.report->FinishFtpEntry(source, "cancelled");
         runner.RecordPartialRoot(dst, publishedBefore, "Cancelled after publishing part of the folder.");
         throw;
       } catch (const std::exception &e) {
+        if (hooks.report)
+          hooks.report->FinishFtpEntry(source, runner.enteredLocalPublisher ? "not confirmed" : "failed");
         runner.RecordPartialRoot(dst, publishedBefore, e.what());
         runner.AddError(source + ": " + e.what());
         if (hooks.fileFailed)

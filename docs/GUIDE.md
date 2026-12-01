@@ -464,12 +464,25 @@ newest notice does not dismiss older errors or remove them from the log. A
 specific job shows its source and destination paths where available. Large
 reports have multiple pages, with errors first.
 The current window keeps the newest 24 finished jobs. In addition, Listi saves
-the newest 24 finished local copy reports in your user settings
-(`Listi_copy_reports/`). These include paths and outcomes, not file contents.
+the newest 24 finished local copy reports and, separately, the newest 24
+FTP-to-local download reports in your user settings (`Listi_copy_reports/`).
+These include outcomes, not file contents.
 After restarting, open **Operations > Details**, click **Saved copies** and
 choose a timestamped job in the **Job** menu. This only reads the reports; it
 does not open the recorded source files or start a job. **Clear finished**
 clears the window’s list; it does not remove saved copies or recovery records.
+
+For an ordinary FTP panel download, choose **FTP download** in that menu.
+Each selected item has a number, a filename and its intended local target
+where safe to retain. Read **Copied**, **Skipped**, **Failed**, **Cancelled**,
+**Not processed** and any unconfirmed publication separately. A published file
+whose directory could not be flushed is not a confirmed durable delivery.
+Folder contents can be incomplete even when visible children were copied.
+This is what the job recorded, not a check of today's files. Viewing does not
+contact the server or offer a retry. Reports omit the server, login, remote
+parent folders and raw transport messages; URL-like names may be withheld.
+An explicit **Save copy receipt…** can still verify recorded, safely named
+regular-file deliveries against the local files.
 
 For a partially failed local copy, choose **Preview retry…**. The preview
 checks failed entries on the current report page. If necessary, cancel the

@@ -583,6 +583,68 @@ int main() {
   if (mkdir(downloadFolder.c_str(), 0700)) return 1;
   const auto localTarget = downloadFolder + "/input";
   const Job downloadJob{Action::Copy, {remote}, downloadFolder};
+  {
+    reset();
+    const std::string parent = "ftp://fixture/hidden%3FParentCanary%3Dsecret";
+    const auto delivered = ChildLocation(parent, "résumé.bin");
+    const auto denied = ChildLocation(parent, "denied?LeafCanary=secret");
+    const auto waiting = ChildLocation(parent, "not-started");
+    const auto collision = ChildLocation(parent, "occupied");
+    const auto localFile = ChildLocation(downloadFolder, "résumé.bin");
+    const auto occupied = ChildLocation(downloadFolder, "occupied");
+    const auto snapshot = ChildLocation(dir, "history.sqlite");
+    Job selected{Action::Copy, {delivered, denied, collision, waiting}, downloadFolder};
+    // A legacy path-only selection carries no revision. Only a real
+    // publication result, not a current lookup/stat, may confirm a delivery.
+    for (const auto &path : selected.sources) files[path] = {"FTP payload"};
+    { std::ofstream file(occupied); file << "original"; }
+    Hooks reporting = hooks;
+    reporting.report = JobReportStore::ForJob(selected, true);
+    reporting.conflict = [](const auto &) { return Decision::Abort; };
+    localPublish = LocalPublish::Limited;
+    unreadableSource = denied;
+    const auto result = RunVirtual(selected, reporting);
+    unreadableSource.clear();
+    const auto summary = reporting.report->FtpSummary(result.cancelled);
+    reporting.report->Seal();
+    { std::ofstream create(snapshot, std::ios::binary); }
+    reporting.report->SaveSnapshot(snapshot, "FTP download", summary);
+    reporting.report.reset();
+    files.clear();
+    std::string title, savedSummary;
+    const auto saved = JobReportStore::OpenSnapshot(snapshot, title, savedSummary);
+    const auto page = saved->Page(0, 50);
+    auto read = [](const std::string &path) {
+      std::ifstream file(path, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    check(result.cancelled && saved->IsFtpDownload() && savedSummary == summary &&
+          page.outcomes.size() == 4 && page.outcomes[0].status == "copied" &&
+          page.outcomes[0].source == "#1 résumé.bin" && page.outcomes[0].destination == localFile &&
+          page.outcomes[1].status == "failed" && page.outcomes[1].source == "#2 [name withheld]" &&
+          page.outcomes[2].status == "cancelled" && page.outcomes[3].status == "unprocessed" &&
+          saved->RetryFor(page.outcomes[1]).revision.empty() &&
+          read(localFile) == "FTP payload" && read(occupied) == "original",
+          "retained FTP results distinguish delivered, failed, interrupted and unstarted selected names");
+    const auto bytes = read(snapshot);
+    check(bytes.find("Canary") == std::string::npos && bytes.find("ftp://") == std::string::npos &&
+          bytes.find("Source read denied") == std::string::npos && bytes.find("fixture") == std::string::npos,
+          "saved FTP SQLite pages contain no remote authority, sensitive URL fragments or raw errors");
+    unlink(localFile.c_str()); unlink(occupied.c_str()); unlink(snapshot.c_str());
+    localPublish = LocalPublish::CancelAfterPublish;
+    selected.sources = {delivered};
+    files[delivered] = {"uncertain"};
+    reporting.report = JobReportStore::ForJob(selected, true);
+    const auto interrupted = RunVirtual(selected, reporting);
+    const auto uncertain = reporting.report->Page(0, 50);
+    check(interrupted.cancelled && uncertain.outcomes.size() == 1 &&
+          uncertain.outcomes[0].status == "published-flush-failed" &&
+          reporting.report->FtpSummary(true).find("1 not confirmed") != std::string::npos &&
+          read(localFile) == "uncertain",
+          "publication before cancellation is not turned into a clean failure or confirmed delivery");
+    unlink(localFile.c_str());
+    localPublish = LocalPublish::Unexpected;
+  }
   auto download = [&](LocalPublish publication, Decision decision, bool report,
                       bool privateStaging = false, const char *edit = nullptr, bool hasTime = true) {
     reset();

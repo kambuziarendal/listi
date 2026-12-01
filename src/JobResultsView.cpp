@@ -130,7 +130,8 @@ void JobResultsView::Finished(const BMessage &event) {
                                               : "Review",
            false);
   std::string log = id ? "#" + std::to_string(id) + " " : "";
-  if (const char *source = event.GetString("onlyFailedFile", nullptr))
+  if (const char *source = event.GetString("onlyFailedFile", nullptr);
+      source && !event.GetBool("ftpDownloadReport", false))
     log += Listi::LocationLeaf(source) + ": ";
   log += event.GetString("result", "");
   if (const char *transfer = event.GetString("transferResult", nullptr))
@@ -205,7 +206,7 @@ void JobResultsView::Display() {
     save->AddInt64("operation", selected);
     receipt->SetMessage(save);
     receipt->SetEnabled(!report->details->copyDestination.empty());
-    previewRetry->SetEnabled(!report->details->copyDestination.empty() &&
+    previewRetry->SetEnabled(!report->details->IsFtpDownload() && !report->details->copyDestination.empty() &&
                              report->details->ErrorCount() > 0);
     page += "\n" + report->summary + "\n";
     const auto details = report->details->Page(first, kPageSize);
@@ -290,7 +291,7 @@ void JobResultsView::LoadSaved() {
           OperationQueue::JobReport{summary, std::move(details), *it}));
       clear->SetEnabled(true);
     }
-    ShowNotice((paths.empty() ? "No saved local copy reports." :
+    ShowNotice((paths.empty() ? "No saved copy reports." :
                 "Choose a finished copy from the Job menu.") + warning);
   } catch (const std::exception &error) {
     ShowNotice(std::string("Cannot load saved copies: ") + error.what());

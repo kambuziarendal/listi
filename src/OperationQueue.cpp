@@ -935,6 +935,7 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
     if (j.sources.size() > 1)
       title += " (+" + std::to_string(j.sources.size() - 1) + ")";
   }
+  if (Listi::JobReportStore::IsFtpToLocalCopy(j)) title = "FTP download";
   accepted.AddString("title", title.c_str());
   events.push_back(accepted);
   jobs.push_back({operation, j, retry});
@@ -1018,7 +1019,7 @@ void OperationQueue::PublishCancelled(const QueuedJob &queued) {
   BString summary;
   summary << Verb(queued.job.action) << ": Cancelled before starting.";
   done.AddString("result", summary);
-  auto details = std::make_shared<Listi::JobReportStore>();
+  auto details = Listi::JobReportStore::ForJob(queued.job, false);
   for (const auto &path : queued.job.sources)
     details->WriteOutcome({path, "", "unprocessed", ""}, false);
   if (queued.job.sources.empty() && !queued.job.destination.empty())
@@ -1027,6 +1028,11 @@ void OperationQueue::PublishCancelled(const QueuedJob &queued) {
 }
 void OperationQueue::Finish(
     BMessage &done, std::shared_ptr<Listi::JobReportStore> details) {
+  if (details->IsFtpDownload()) {
+    done.AddBool("ftpDownloadReport", true);
+    done.AddString("saveCopyTitle", Listi::TimestampedActivity("FTP download").c_str());
+    done.ReplaceString("result", details->FtpSummary(done.GetBool("cancelled", false)).c_str());
+  }
   details->Seal();
   std::string reportSummary = done.GetString("result", "");
   const char *source, *destination;
@@ -1270,17 +1276,22 @@ void OperationQueue::Loop() {
     } catch (const std::runtime_error &error) {
       unavailable = error.what();
     }
+    const bool ftpDownload = Listi::JobReportStore::IsFtpToLocalCopy(job);
     BString title;
-    title << Verb(job.action) << ": ";
-    if (job.sources.size() > 1)
-      title << int32(job.sources.size()) << " selected items";
-    else
-      title << Listi::LocationLeaf(job.sources.empty() ? job.destination : job.sources.front()).c_str();
+    if (ftpDownload) {
+      title = "FTP download";
+    } else {
+      title << Verb(job.action) << ": ";
+      if (job.sources.size() > 1)
+        title << int32(job.sources.size()) << " selected items";
+      else
+        title << Listi::LocationLeaf(job.sources.empty() ? job.destination : job.sources.front()).c_str();
+    }
     BMessage start(kJobUpdate);
     start.AddInt64("operation", operation);
     start.AddString("title", title);
-    start.AddString("path", job.sources.empty() ? job.destination.c_str()
-                                                : job.sources[0].c_str());
+    if (!ftpDownload)
+      start.AddString("path", job.sources.empty() ? job.destination.c_str() : job.sources[0].c_str());
     start.AddBool("start", true);
     start.AddBool("singleRename", job.action == Listi::Action::Rename);
     Publish(start);
@@ -1302,8 +1313,7 @@ void OperationQueue::Loop() {
     bigtime_t last = 0;
     Listi::Hooks hooks;
     hooks.captureReceipt = job.action == Listi::Action::Copy && !Listi::IsVirtual(job.destination);
-    hooks.report = std::make_shared<Listi::JobReportStore>(
-        hooks.captureReceipt ? job.destination : "", job.expectedDestination);
+    hooks.report = Listi::JobReportStore::ForJob(job, hooks.captureReceipt);
     hooks.proceed = [this] { return Proceed(); };
     if ((job.action == Listi::Action::Copy || job.action == Listi::Action::Move) &&
         !Listi::IsVirtual(job.destination) &&
@@ -1335,7 +1345,7 @@ void OperationQueue::Loop() {
       last = system_time();
       BMessage m(kJobUpdate);
       m.AddInt64("operation", operation);
-      m.AddString("path", p.c_str());
+      if (!ftpDownload) m.AddString("path", p.c_str());
       m.AddInt64("bytes", bytes);
       display.SendMessage(&m, (BHandler *)nullptr, 500000);
       BMessage file(kFileProgress);
@@ -1380,7 +1390,7 @@ void OperationQueue::Loop() {
       ++failedFiles;
       const auto line = std::string(Verb(job.action)) + " #" + std::to_string(operation) +
                         " on " + Listi::LocationLeaf(path) + ": " + error;
-      file.AddString("error", line.c_str());
+      file.AddString("error", ftpDownload ? "FTP download failed. See Operations > Details." : line.c_str());
       file.AddInt32("state", 3);
       main.SendMessage(&file, (BHandler *)nullptr, 500000);
     };
@@ -1471,7 +1481,7 @@ void OperationQueue::Loop() {
       done.AddBool("seriousResult", true);
     if (!result.interruptedCopyFolder.empty())
       done.AddString("interruptedCopyFolder", result.interruptedCopyFolder.c_str());
-    if (transfer) {
+    if (transfer && !ftpDownload) {
       const auto &entry = result.completedRoots.empty()
                               ? firstTransfer : result.completedRoots.front();
       if (!entry.first.empty() && !entry.second.empty()) {
@@ -1506,11 +1516,11 @@ void OperationQueue::Loop() {
       std::string issue = std::string(Verb(job.action)) + " #" + std::to_string(operation);
       issue += (result.completed || result.partialCopies || result.partialDeletions)
                    ? " partially completed" : " not confirmed";
-      if (!failedSource.empty())
+      if (!ftpDownload && !failedSource.empty())
         issue += ": " + Listi::LocationLeaf(failedSource);
-      if (!job.destination.empty() && transfer)
+      if (!ftpDownload && !job.destination.empty() && transfer)
         issue += " → " + job.destination;
-      issue += ". Check Details before retrying.";
+      issue += ftpDownload ? ". See Details for the recorded outcome." : ". Check Details before retrying.";
       done.AddString("issue", issue.c_str());
     }
     const auto sample = details.Page(0, 4);

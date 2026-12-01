@@ -21,8 +21,9 @@ fs::path Directory() {
 constexpr size_t retained = 24;
 bool ReportName(const std::string &leaf) {
   const auto split = leaf.rfind('-');
-  return leaf.rfind("copy-", 0) == 0 && split > 5 && leaf.size() == split + 7 &&
-         leaf.find_first_not_of("0123456789", 5) == split &&
+  const size_t prefix = leaf.rfind("copy-", 0) == 0 ? 5 : leaf.rfind("ftp-", 0) == 0 ? 4 : 0;
+  return prefix && split > prefix && leaf.size() == split + 7 &&
+         leaf.find_first_not_of("0123456789", prefix) == split &&
          leaf.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", split + 1)
              == std::string::npos;
 }
@@ -54,7 +55,14 @@ std::vector<std::string> SavedCopyReports() {
     if (fs::is_regular_file(fs::symlink_status(file)))
       reports.push_back(file.string());
   }
-  std::sort(reports.rbegin(), reports.rend());
+  // Compare timestamp keys, not adapter prefixes.
+  std::sort(reports.begin(), reports.end(), [](const auto &a, const auto &b) {
+    const auto name = [](const auto &path) {
+      auto leaf = fs::path(path).parent_path().filename().string();
+      return leaf.substr(leaf.find('-') + 1);
+    };
+    return name(a) > name(b);
+  });
   return reports;
 }
 
@@ -65,7 +73,8 @@ std::string SaveCopyReport(JobReportStore &details, const std::string &title, co
     throw std::runtime_error("Cannot create saved copy report directory.");
   if (!fs::is_directory(fs::symlink_status(root)))
     throw std::runtime_error("Invalid copy report directory.");
-  std::string pattern = (root / ("copy-" + std::to_string(real_time_clock_usecs()) + "-XXXXXX")).string();
+  const std::string prefix = details.IsFtpDownload() ? "ftp-" : "copy-";
+  std::string pattern = (root / (prefix + std::to_string(real_time_clock_usecs()) + "-XXXXXX")).string();
   if (!mkdtemp(pattern.data()))
     throw std::runtime_error("Cannot reserve a saved copy report.");
   const fs::path directory(pattern), stage = directory / "pending", final = directory / "report.sqlite";
@@ -85,9 +94,12 @@ std::string SaveCopyReport(JobReportStore &details, const std::string &title, co
   // Concurrent window writers own unique directories. Never remove a pending report.
   try {
     const auto reports = SavedCopyReports();
-    for (size_t i = retained; i < reports.size(); ++i) {
-      if (unlink(reports[i].c_str()) == 0)
-        rmdir(fs::path(reports[i]).parent_path().c_str());
+    size_t count = 0;
+    for (const auto &path : reports) {
+      const auto directory = fs::path(path).parent_path();
+      if (directory.filename().string().rfind(prefix, 0) != 0 || ++count <= retained) continue;
+      if (unlink(path.c_str()) == 0)
+        rmdir(directory.c_str());
       else if (errno != ENOENT)
         warning = "Copy report saved, but older reports could not be pruned.";
     }
