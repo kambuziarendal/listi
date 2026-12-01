@@ -29,6 +29,11 @@ None of these checks tested a physical USB disconnect. See the [hardware finding
 
 ## What the evidence covers
 
+The [December 1 physical Haiku field report](field-tests/2026-12-01/README.md)
+records a FAT32 round trip, two different reasons a move stopped, Operations
+window focus, and a missing video thumbnail. It includes the tester's screenshots;
+it is not a physical retest of the subsequent fixes.
+
 On November 30, 2026, the maintainer reported intensive use of Listi on a
 physical PC running Haiku nightly. He reproduced some bugs already reported
 during the audit and encountered no additional bugs in his own use. The exact
