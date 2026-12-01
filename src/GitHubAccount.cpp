@@ -256,6 +256,12 @@ GitHubAccess CurrentGitHubAccess() {
   return {gitHubEpoch.load(), bearer};
 }
 
+int ClaimGitHubDownload(const std::string &identity, const std::function<int()> &claim) {
+  std::lock_guard<std::mutex> guard(sessionLock);
+  CheckGitHubRow(identity);
+  return claim();
+}
+
 void OpenGitHubAccount() {
   std::lock_guard<std::mutex> guard(windowLock);
   if (accountWindow.IsValid() && accountWindow.SendMessage(kRaise) == B_OK) return;

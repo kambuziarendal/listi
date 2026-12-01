@@ -11,6 +11,9 @@ struct GitHubAccess {
   std::string token;
 };
 GitHubAccess CurrentGitHubAccess();
+// Serialize the final exclusive local name claim with login/logout, not the
+// network check or file transfer. A revoked account cannot start publication.
+int ClaimGitHubDownload(const std::string &identity, const std::function<int()> &claim);
 // Only these fixed endpoints are used in the login flow. The bearer is
 // accepted only for /user. Device requests never carry an access token.
 enum class GitHubLoginEndpoint { DeviceCode, Exchange, User };

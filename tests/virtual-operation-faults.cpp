@@ -7,6 +7,7 @@
 #include "ArchiveVolumes.h"
 #include "FileOperation.h"
 #include "FolderCompare.h"
+#include "ComparedCopyJob.h"
 #include "GitHubFile.h"
 #include "LocalTransferSelection.h"
 #include <filesystem>
@@ -2243,15 +2244,24 @@ int main() {
     files[github] = {"", 1, 0, true, "tree-revision"};
     files[github + "/missing"] = {"remote"};
     files[github + "/same-size"] = {"YYY"};
+    const auto quickGit = CompareFolders({github, right, false});
+    check(quickGit.complete && !quickGit.CanCopy() && plan(quickGit, "missing") == ComparePlan::MissingLocalFile,
+          "quick GitHub comparison cannot prepare downloads");
     for (bool fromRight : {false, true}) {
       const auto result = CompareFolders({fromRight ? right : github, fromRight ? github : right, true});
       check(result.complete && result.planScope == ComparePlanScope::GitHubToLocal &&
-                result.rightToLeft == fromRight && !result.CanCopy() && result.verified == 1 &&
-                plan(result, "missing") == ComparePlan::MissingLocalFile &&
+                result.rightToLeft == fromRight && result.CanCopy() && result.verified == 1 &&
+                result.gitHubTreeIdentity == "tree-revision" && plan(result, "missing") == ComparePlan::CopyFile &&
                 plan(result, "extra") == (fromRight ? ComparePlan::KeepLeft : ComparePlan::KeepRight) &&
                 !fs::exists(right + "/missing"),
-            "either GitHub panel gives a read-only plan with verified pairs and preserved local-only names");
+            "either GitHub panel prepares verified downloads without writing during comparison");
     }
+    unreadableSource = github + "/missing";
+    const auto failedGit = CompareFolders({github, right, true});
+    check(!failedGit.complete && !failedGit.CanCopy() && failedGit.unverified == 1 &&
+              std::none_of(failedGit.entries.begin(), failedGit.entries.end(), [](const auto &e) { return bool(e.copyFile); }),
+          "unreadable missing GitHub blob invalidates the entire download plan");
+    unreadableSource.clear();
     changedAfterList = github;
     const auto changedGit = CompareFolders({github, right});
     check(!changedGit.complete && !changedGit.different && changedGit.unverified == changedGit.entries.size() &&

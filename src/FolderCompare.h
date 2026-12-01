@@ -69,10 +69,11 @@ struct CompareResult {
   bool HasPlan() const { return HasCopyPlan() || planScope == ComparePlanScope::GitHubToLocal; }
   bool HasCopyPlan() const {
     return planScope == ComparePlanScope::Local || planScope == ComparePlanScope::ZipToLocal ||
-           planScope == ComparePlanScope::FtpToLocal;
+           planScope == ComparePlanScope::FtpToLocal || (planScope == ComparePlanScope::GitHubToLocal && checksum);
   }
   const ComparedFolder &Source() const { return rightToLeft ? rightFolder : leftFolder; }
   const ComparedFolder &Destination() const { return rightToLeft ? leftFolder : rightFolder; }
+  std::string gitHubTreeIdentity; // Selected folder tree ID and account generation.
   std::string zipVersion; // Nonempty only for a ZIP-to-local plan.
   bool complete = false, cancelled = false, checksum = false;
   size_t different = 0, verified = 0, sizeOnly = 0, unverified = 0;

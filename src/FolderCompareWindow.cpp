@@ -125,7 +125,7 @@ class CompareWindow : public BWindow {
       // A partially edited address is validated when the comparison starts.
       gitHub = Listi::GitHubPath(left->Text()) || Listi::GitHubPath(right->Text());
     }
-    fromRight->SetLabel(gitHubPlan ? "GitHub is the source (read-only)" : "Copy from right to left");
+    fromRight->SetLabel(gitHubPlan ? "GitHub is the source" : "Copy from right to left");
     copy->SetLabel(fromRight->Value() ? "Copy selected right to left" : "Copy selected left to right");
     if (gitHub && !accountWatch) {
       watchedLogout = Listi::gitHubLastLogout.load();
@@ -213,8 +213,12 @@ class CompareWindow : public BWindow {
       else
         text += "\nNo downloads confirmed.";
     } else if (result.planScope == Listi::ComparePlanScope::GitHubToLocal) {
-      text += std::string("\nRead-only GitHub plan: ") +
-              (result.rightToLeft ? "right to left." : "left to right.") + " Nothing is copied or removed.";
+      if (!result.checksum)
+        text += "\nRead-only GitHub plan. Use Compare with SHA-256 to prepare downloads.";
+      else if (result.complete)
+        text += "\nSelect missing GitHub files to download. Review and confirm the local destination before copying.";
+      else
+        text += "\nIncomplete GitHub plan. No downloads confirmed.";
     } else if (result.HasCopyPlan()) {
       text += result.complete
                   ? std::string("\nSelect missing files to copy ") + (result.rightToLeft ? "right to left." : "left to right.") + " Existing targets are never replaced."
@@ -291,7 +295,8 @@ class CompareWindow : public BWindow {
       }
       if (selected.empty())
         return;
-      if (!folders.empty() || result.rightToLeft || !result.zipVersion.empty() || result.ftpRowsValidated) {
+      if (!folders.empty() || result.rightToLeft || !result.zipVersion.empty() || result.ftpRowsValidated ||
+          result.planScope == Listi::ComparePlanScope::GitHubToLocal) {
         std::string preview = "Source: " + Listi::DisplayPathBytes(result.Source().canonical) +
             "\nDestination: " + Listi::DisplayPathBytes(result.Destination().canonical);
         if (!folders.empty())

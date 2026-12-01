@@ -21,7 +21,7 @@ The first two ideas are the priorities for discussion. None of these is a commit
 
 | Task | Available today | Possible next step |
 | --- | --- | --- |
-| Bring one folder up to date from another | Inspect a read-only one-way plan from a GitHub panel to a local folder; download selected missing FTP files to a local target after SHA-256 verification; compare by size or SHA-256; copy selected missing files in either local direction or from an open ZIP to a local folder after revalidation | Extend adapter coverage without inferring deletion from a missing name. |
+| Bring one folder up to date from another | Download selected missing GitHub or FTP files to a local target after SHA-256 verification; compare by size or SHA-256; copy selected missing files in either local direction or from an open ZIP to a local folder after revalidation | Extend adapter coverage without inferring deletion from a missing name. |
 | Tag a set of search results | Inspect typed BFS attributes, edit supported values and save live queries | Preview old and new attribute values across selected results before applying a batch edit. |
 | Pick up a project where you left it | Working sets restore windows, layouts, tabs, surviving selections, local sort fields and directions, and optional CLI starting folders | Opening a set does not launch a shell or replay commands or jobs. |
 | Follow up on a failed job | Reopen finished local copy reports in Operations > Details > Saved copies; preview and explicitly retry one verified failed regular file to a still-unused local name | Extend retained results to other job types without treating an uncertain outcome as permission to retry. |

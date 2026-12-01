@@ -452,6 +452,8 @@ CompareResult CompareFolders(const CompareRequest &r,
         Need(realpath(root.entry.path.c_str(), canonical), "Cannot locate comparison root.");
         return ComparedFolder{root.entry.path, canonical, root.native.st_dev, root.native.st_ino};
       };
+      if (gitHubPlan)
+        result.gitHubTreeIdentity = (result.rightToLeft ? right : left).at("").entry.providerIdentity;
       result.leftFolder = freeze(left.at(""));
       result.rightFolder = freeze(right.at(""));
     }
@@ -498,10 +500,8 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.plan = ComparePlan::Conflict;
             e.detail = std::string(result.rightToLeft ? "The left-side" : "The right-side") +
                        " parent is not a folder: " + parent->first;
-          } else if (gitHubPlan && !present.entry.directory && !present.entry.link) {
-            e.plan = ComparePlan::MissingLocalFile;
-          } else if (ftpPlan && !present.entry.directory && !present.entry.link &&
-                     (!r.checksum || !present.fromMlsd || !present.entry.sizeKnown)) {
+          } else if ((ftpPlan || gitHubPlan) && !present.entry.directory && !present.entry.link &&
+                     (!r.checksum || (ftpPlan && !present.fromMlsd) || !present.entry.sizeKnown)) {
             e.plan = ComparePlan::MissingLocalFile;
             e.detail = !r.checksum ? "Compare with SHA-256 to prepare this download."
                                    : "Download requires a typed MLSD file with a known size.";
@@ -511,13 +511,14 @@ CompareResult CompareFolders(const CompareRequest &r,
             const auto slash = name.rfind('/');
             const auto immediate = slash == std::string::npos ? "" : name.substr(0, slash);
             try {
-              if (ftpPlan)
+              if (ftpPlan || gitHubPlan)
                 (result.rightToLeft ? e.rightHash : e.leftHash) = Digest(present, control);
               e.copyFile = std::make_shared<HeldComparedFile>(
                   present, result.rightToLeft ? right : left, result.rightToLeft ? left : right,
                   immediate, parent->first);
             } catch (const std::runtime_error &error) {
               e.plan = ComparePlan::Review;
+              if (gitHubPlan) e.state = CompareState::Error;
               e.detail = error.what();
             }
           } else if (present.entry.directory && !present.entry.link)

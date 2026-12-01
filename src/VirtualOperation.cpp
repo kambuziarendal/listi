@@ -1390,15 +1390,19 @@ struct Runner {
   }
 };
 } // namespace
-Result RunComparedFtpDownload(const Job &job, const Hooks &hooks, const FileEntry &expected,
-                              const std::string &digest, const TransferControl &control) {
+Result RunComparedDownload(const Job &job, const Hooks &hooks, const FileEntry &expected,
+                           const std::string &digest, const TransferControl &control,
+                           const DownloadPublisher &publishGitHub) {
+  const auto source = ParseLocation(expected.path);
   if (job.action != Action::Copy || job.sources.size() != 1 || job.sources.front() != expected.path ||
-      ParseLocation(expected.path).scheme != "ftp" || !ParseLocation(job.destination).Local() ||
+      (source.scheme != "ftp" && !source.GitHub()) || (source.GitHub() != bool(publishGitHub)) ||
+      !ParseLocation(job.destination).Local() ||
       expected.directory || expected.link || !expected.sizeKnown || digest.size() != 64)
-    throw std::runtime_error("Not a verified FTP download candidate.");
+    throw std::runtime_error("Not a verified download candidate.");
   FileEntry current;
-  if (!RecheckFtpListingEntry(ParseLocation(expected.path), current, control) ||
-      !expected.SameRevision(current))
+  const bool found = source.GitHub() ? StatFile(expected.path, current, control) :
+                                     RecheckFtpListingEntry(source, current, control);
+  if (!found || !expected.SameRevision(current))
     throw std::runtime_error(expected.path + ": source changed since comparison.");
   const auto leaf = LocationLeaf(expected.path);
   TempFile temp(leaf, expected.path, ChildLocation(job.destination, leaf));
@@ -1411,6 +1415,7 @@ Result RunComparedFtpDownload(const Job &job, const Hooks &hooks, const FileEntr
       revision.st_ino != temp.file.st_ino || revision.st_size != expected.size ||
       RemoteDigest(temp.path, control) != digest)
     throw std::runtime_error("Downloaded staging file could not be verified.");
+  if (publishGitHub) return publishGitHub(temp.path, revision);
   Job publish = job;
   publish.sources = {temp.path};
   return RunComparedCopy(publish, hooks, revision);

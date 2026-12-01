@@ -2,6 +2,10 @@
 #include "FolderCompare.h"
 #include "ComparedCopyJob.h"
 #include "ArchiveVolumes.h"
+#include "ExclusiveFileOutput.h"
+#include "Sha256.h"
+#include "GitHubAccount.h"
+#include "GitHubEpoch.h"
 #include "ManifestFiles.h"
 
 namespace Listi {
@@ -43,7 +47,9 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     const auto &src = file.revision;
     const bool zip = plan.planScope == ComparePlanScope::ZipToLocal;
     const bool ftp = plan.planScope == ComparePlanScope::FtpToLocal;
-    const bool remote = zip || ftp;
+    const bool gitHub = plan.planScope == ComparePlanScope::GitHubToLocal;
+    const bool download = ftp || gitHub;
+    const bool remote = zip || download;
     const auto path = remote ? file.remoteEntry.path : Join(plan.Source().canonical, row.relative);
     const auto archive = zip ? ParseLocation(path).archive : std::string();
     const auto dest = ManifestFiles::Parent(Join(plan.Destination().canonical, row.relative));
@@ -52,7 +58,7 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
       if (!remote)
         CheckRoot(plan.Source());
       CheckRoot(plan.Destination());
-      if (!ftp) ManifestFiles::Available(zip ? archive : path);
+      if (!download) ManifestFiles::Available(zip ? archive : path);
       for (const auto &parent : file.sourceParents)
         parent->Verify("source directory");
       for (const auto &parent : parents)
@@ -61,6 +67,16 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
       if (!remote && (lstat(path.c_str(), &current) || !ManifestFiles::SameRevision(src, current)))
         throw std::runtime_error(path + ": source changed since comparison.");
     };
+    auto checkGitHubTree = [&] {
+      control.Check();
+      CheckGitHubRow(file.remoteEntry.providerIdentity);
+      CheckGitHubRow(plan.gitHubTreeIdentity);
+      FileEntry current;
+      if (!StatFile(plan.Source().path, current, control) || !current.directory || current.link ||
+          current.providerIdentity != plan.gitHubTreeIdentity)
+        throw std::runtime_error("GitHub folder changed since comparison. Compare again.");
+    };
+    if (gitHub) checkGitHubTree();
     if (zip) {
       auto bound = control;
       bound.archiveVersion = &plan.zipVersion;
@@ -86,7 +102,8 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
       }
       auto parent = parents.back();
       const auto leaf = Leaf(folder);
-      if (mkdirat(parent->Descriptor(), leaf.c_str(), 0755))
+      auto make = [&] { return mkdirat(parent->Descriptor(), leaf.c_str(), 0755); };
+      if (gitHub ? ClaimGitHubDownload(file.remoteEntry.providerIdentity, make) : make())
         ManifestFiles::SystemError("Create " + folder);
       made.push_back(std::move(folder));
       const auto &createdPath = made.back();
@@ -109,7 +126,7 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     if (zip) {
       job.expectedArchiveSets.emplace(archive, plan.zipVersion);
       job.expectedRemoteSources.emplace(path, file.remoteEntry);
-    } else if (!ftp)
+    } else if (!download)
       job.expectedSources.emplace(path, NodeIdentity{int32_t(src.st_dev), int64_t(src.st_ino)});
     job.expectedDestination = {int32_t(target.st_dev), int64_t(target.st_ino)};
     job.checkDestinationWindow = check;
@@ -119,10 +136,41 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
       hooks.checkOverwrite = [](const std::string &target, const struct stat &) {
         throw std::runtime_error(target + ": destination now exists; not replaced.");
       };
+    DownloadPublisher publishGitHub;
+    const auto &expectedHash = plan.rightToLeft ? row.rightHash : row.leftHash;
+    if (gitHub) {
+      publishGitHub = [&](const std::string &stage, const struct stat &revision) {
+        checkGitHubTree();
+        check(); // Recheck local ancestors after the network round trip.
+        const auto &identity = file.remoteEntry.providerIdentity;
+        const auto leaf = LocationLeaf(path);
+        SaveExclusiveFile(parents.back()->Descriptor(), leaf, file.remoteEntry.permissions,
+            [&](int fd) {
+              Sha256 written;
+              ReadLocalPrefix(stage, revision, revision.st_size, [&](const char *data, size_t size) {
+                CheckGitHubRow(identity);
+                WriteOutputBytes(fd, data, size);
+                written.Update(data, size);
+              }, control);
+              if (written.Finish() != expectedHash)
+                throw std::runtime_error("Staged download no longer matches the plan.");
+              control.Check();
+              CheckGitHubRow(identity);
+              check();
+            }, check, [&](const std::function<int()> &create) {
+              control.Check();
+              return ClaimGitHubDownload(identity, create);
+            });
+        Result done;
+        done.completed = 1;
+        done.outcomes.push_back({path, Join(dest, leaf), "copied", ""});
+        return done;
+      };
+    }
     Result copied;
-    if (ftp)
-      copied = RunComparedFtpDownload(job, hooks, file.remoteEntry,
-          plan.rightToLeft ? row.rightHash : row.leftHash, control);
+    if (download)
+      copied = RunComparedDownload(job, hooks, file.remoteEntry,
+          expectedHash, control, publishGitHub);
     else
       copied = zip ? Run(job, hooks) : RunComparedCopy(job, hooks, src);
     std::string detail;
@@ -137,6 +185,8 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     if (detail.empty() && !copied.errors.empty()) detail = copied.errors.front();
     if (detail.empty()) detail = copied.cancelled ? "cancelled." : "copy not confirmed.";
     return report("Skipped: " + detail);
+  } catch (const OutputNotConfirmed &error) {
+    return report(std::string("Check destination: ") + error.what());
   } catch (const Cancelled &) {
     return report("Skipped: cancelled.");
   } catch (const std::exception &error) {

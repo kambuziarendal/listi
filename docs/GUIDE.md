@@ -973,12 +973,23 @@ open **View > Compare folders...**. GitHub is the source whichever side it
 is on. **Compare names and sizes** shows missing local files and folders,
 local-only entries to keep and conflicts; use **Show matching entries** to
 see equal-size files marked unchecked. **Compare with SHA-256** reads the
-listed Git blobs and local file contents to verify equal-size pairs. Links
+listed Git blobs and local file contents to verify equal-size pairs, and hashes
+ordinary GitHub files missing locally to prepare downloads. Links
 and submodules are not followed. The scan walks the selected default-branch
 tree and rechecks its revision and the local inventory before confirming the
 results. A failed or truncated listing is not an empty folder.
-This plan never copies or deletes. Public repos need no login; private ones
-use the current GitHub access. Logging out closes GitHub comparisons.
+Quick mode, comparison and selection never write. After a complete SHA-256
+comparison, select missing files and choose **Copy selected** in the indicated
+direction. Review the source, local destination, files and any required folders.
+**Cancel** at this point writes nothing. **Confirm copy** downloads only the
+selected files. Listi checks the downloaded bytes against the plan, rechecks
+access and the selected default-branch tree, and claims each local name
+exclusively. A changed tree, failed transfer, occupied name or replaced
+parent is not an approval to copy. Inspect each row for its outcome, including
+folders already created. Public repos need no login; private ones use the
+current GitHub access. Logging out closes GitHub comparisons and prevents
+further publication. An interrupted write cleans up its own incomplete output
+when the local target still identifies that file. The repository is never modified.
 
 An open local .zip archive (including an internal folder) can be the source
 for a local destination. Choose the direction from the ZIP panel, compare,
