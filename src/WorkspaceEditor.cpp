@@ -583,6 +583,7 @@ public:
     case 'tbsl': case 'tbit': case 'tbne': case 'tbup': case 'tbrm': case 'tbpr':
     case 'tbnx': case 'tbad': case 'tblb': case 'tbdl': case 'tbmv': case 'tbip': case 'tbin':
       try {
+        ReadModules();
         if(message->what!='tbsl' && message->what!='tbit')previousLayout=layout;
         barEditor->Change(message->what,message->GetInt32("index",0));
         status->SetText("Toolbar draft. Save to apply, Cancel to discard.");

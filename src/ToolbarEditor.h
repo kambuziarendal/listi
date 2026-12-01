@@ -23,13 +23,33 @@ class ToolbarEditor : public BGroupView {
   int64 nextId=real_time_clock_usecs();
   ToolbarLayout preview;
 
-  int64 Id() {
-    // Include restored IDs even if the clock moved backwards.
-    for(const auto &b:layout.toolbars.bars) {
-      nextId=std::max(nextId,b.id);
-      for(const auto &i:b.items) nextId=std::max(nextId,i.id);
+  ToolbarLayout DraftBars() const {
+    ToolbarLayout draft = layout.toolbars;
+    if (!draft.customized) {
+      NamedToolbar bank{1, "File actions",
+                        layout.bankTop ? ToolbarDock::Top : ToolbarDock::Bottom, true, {}};
+      int64 id = 2;
+      for (auto command : layout.fullActionButtons ? layout.actionButtons : kCompactWorkspaceActions)
+        bank.items.push_back({id++, command, {}});
+      if (!actions.empty())
+        bank.items.push_back({id, actions.front().GetInt64("id", 0), {}});
+      draft.bars.push_back(std::move(bank));
     }
-    return ++nextId;
+    return draft;
+  }
+
+  int64 Id() {
+    // Imported IDs can be arbitrary, including INT64_MAX. Do not add to them.
+    for (;;) {
+      const int64 candidate = nextId++;
+      bool used = false;
+      for (const auto &bar : preview.bars) {
+        if (bar.id == candidate) used = true;
+        for (const auto &entry : bar.items)
+          if (entry.id == candidate) used = true;
+      }
+      if (!used) return candidate;
+    }
   }
   static BMenuField *Field(const char *name) {
     return new BMenuField(name,name,new BPopUpMenu(name));
@@ -75,15 +95,7 @@ public:
   }
 
   void Reload() {
-    preview=layout.toolbars;
-    if(!preview.customized) {
-      NamedToolbar bar{1,"File actions",layout.bankTop?ToolbarDock::Top:ToolbarDock::Bottom,true,{}};
-      int64 id=2;
-      for(auto c:(layout.fullActionButtons?layout.actionButtons:kCompactWorkspaceActions))
-        bar.items.push_back({id++,c,{}});
-      if(!actions.empty()) bar.items.push_back({id++,actions.front().GetInt64("id",0),{}});
-      preview.bars.push_back(bar);
-    }
+    preview = DraftBars();
     selected=std::clamp(selected,0,std::max(0,int(preview.bars.size())-1));
     Clear(bars);Clear(destination);Clear(items);Clear(commands);
     for(size_t i=0;i<preview.bars.size();++i) {
@@ -113,7 +125,15 @@ public:
     }
     std::string title=name->Text(),label=alias->Text();
     if(title.size()>80||label.size()>80) throw std::runtime_error("Labels may contain at most 80 bytes.");
-    auto edited=preview;
+    auto edited = DraftBars();
+    if (!layout.toolbars.customized && cmd != 'tbne' && cmd != 'tbup' &&
+        (edited.bars[0].items.size() != preview.bars[0].items.size() ||
+         !std::equal(edited.bars[0].items.begin(), edited.bars[0].items.end(),
+                     preview.bars[0].items.begin(),
+                     [](const auto &a, const auto &b){ return a.command == b.command; }))) {
+      Reload();
+      throw std::runtime_error("File actions changed. Select the button again.");
+    }
     edited.customized=true;
     auto &all=edited.bars;
     if(cmd=='tbne'){
