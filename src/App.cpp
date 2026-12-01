@@ -16,6 +16,7 @@
 #include "PropertiesWindow.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
+#include "SearchHistory.h"
 #include <Application.h>
 #include <Alert.h>
 #include <Window.h>
@@ -330,7 +331,7 @@ public:
       BMessenger(services).SendMessage(&saved);
       return;
     }
-    if (m->what == 'isav') {
+    if (m->what == 'isav' || m->what == Listi::kSearchHistoryChanged) {
       SendNotices(m->what, m);
       return;
     }

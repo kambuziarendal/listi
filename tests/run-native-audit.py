@@ -27,7 +27,7 @@ sevenzip-backend archive-passwords archive-jobs ar-writer arj-writer rar-store
 cab-writer lha-writer preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows working-set-selection folder-tabs application-services settings-window
 workspace-layout workspace-editor miller-columns navigation-history selection-model type-to-select commander-keys
 pane-filter pane-search-list file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller file-search
-live-search path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
+live-search search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
 inspector-content inspector-document inspector-editor inspector-photo
 terminal-session terminal-dock bulk-rename bulk-rename-window shelf shelf-collections
 shelf-collections-window named-entry file-properties attribute-columns
@@ -48,6 +48,7 @@ WRAPS = {
     "pane-search-list": ["lstat"],
     "stored-collection-faults": ["_ZN8BMessage10AddMessageEPKcPKS_"],
     "working-set-selection": ["_Z12SettingsPathPKc"],
+    "search-history": ["_Z12SettingsPathPKc"],
     "folder-tabs": ["_ZN8BMessage10AddMessageEPKcPKS_"],
     "job-snapshot": ["_ZN8BMessage9AddStringEPKcS1_"],
     "folder-history": ["write", "fstat", "real_time_clock_usecs", "_ZNK8BMessage11FindMessageEPKciPS_"],

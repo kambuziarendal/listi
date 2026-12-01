@@ -9,7 +9,10 @@
 #include "FileSearch.h"
 #include "SearchWorker.h"
 #include "SearchResultsView.h"
-#include "SavedSearches.h"
+#include "SearchHistory.h"
+#include "StoredFields.h"
+#include <sys/stat.h>
+#include <Application.h>
 #include <GroupView.h>
 #include <MessageRunner.h>
 #include <MenuField.h>
@@ -32,6 +35,7 @@ constexpr uint32 kStart = 'ssrt', kStop = 'sstp', kHit = 'shit',
                  kFinished = 'sfin', kSave = 'sqsv', kForget = 'sqfg',
                  kLoad = 'sqld', kName = 'sqnm', kMode = 'smod',
                  kClearFilters = 'sclr', kDeliveryCheck = 'sdck',
+                 kRemember = 'shon', kErase = 'shcl', kRecall = 'shld',
                  kSection = 'ssec', kOrder = 'sord', kPreviewAttributes = 'spat';
 class SearchView : public BGroupView {
   bool embedded;
@@ -48,6 +52,9 @@ class SearchView : public BGroupView {
   BPopUpMenu *savedMenu;
   BMenuField *savedField;
   BButton *save, *forget;
+  BCheckBox *remember = nullptr;
+  BButton *eraseHistory = nullptr;
+  BMenuField *recent = nullptr;
   SavedSearches saved;
   std::string chosen;
   bool chosenChanged = false;
@@ -336,14 +343,18 @@ public:
         .Add(clearFilters)
         .Add(hint)
         .AddGlue();
-    BLayoutBuilder::Group<>(sections[2], B_VERTICAL, 4)
-        .Add(savedField)
+    BLayoutBuilder::Group<> savedSection(sections[2], B_VERTICAL, 4);
+    savedSection.Add(savedField)
         .Add(name)
         .AddGroup(B_HORIZONTAL, 4)
         .Add(save)
         .Add(forget)
-        .End()
-        .AddGlue();
+        .End();
+    remember = new BCheckBox("remember searches", "Remember recent searches", new BMessage(kRemember));
+    eraseHistory = new BButton("clear search history", "Clear search history", new BMessage(kErase));
+    recent = new BMenuField("recent searches", "Recent:", new BPopUpMenu("Choose a search"));
+    savedSection.Add(remember).Add(recent).Add(eraseHistory);
+    savedSection.AddGlue();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
         .SetInsets(4)
         .AddGroup(B_HORIZONTAL, 4)
@@ -359,12 +370,46 @@ public:
     sections[2]->Hide();
   }
 
+  void RefreshHistory() {
+    auto menu = recent->Menu();
+    while (auto item = menu->RemoveItem(int32(0)))
+      delete item;
+    const auto history = SearchHistory::Read();
+    remember->SetValue(history.enabled);
+    eraseHistory->SetEnabled(!history.entries.empty());
+    recent->SetEnabled(!history.entries.empty());
+    for (const auto &entry : history.entries) {
+      auto item = SavedSearch::FromMessage(entry);
+      const auto &request = item.request;
+      const auto &filters = request.filters;
+      std::string label = request.predicate ? "BFS: " : "";
+      label += request.expression;
+      if (!filters.extension.empty()) label += " ext:" + filters.extension;
+      if (!filters.minimumSize.empty()) label += " min:" + filters.minimumSize;
+      if (!filters.maximumSize.empty()) label += " max:" + filters.maximumSize;
+      if (!filters.fromDate.empty()) label += " from:" + filters.fromDate;
+      if (!filters.throughDate.empty()) label += " through:" + filters.throughDate;
+      if (filters.created) label += " (creation date)";
+      if (request.includeTrash) label += " (include Trash)";
+      if (item.live) label += " (live)";
+      label += " | " + item.request.root;
+      auto pick = new BMessage(kRecall);
+      CheckStoredField(pick->AddMessage("criteria", &entry));
+      menu->AddItem(new BMenuItem(label.c_str(), pick));
+    }
+    menu->SetTargetForItems(this);
+  }
+
   void SelectSection(int32 next) {
     if (!sectionMenu || next < 0 || next > 2 || next == section)
       return;
     sections[section]->Hide();
     section = next;
     sections[section]->Show();
+    if (section == 2) {
+      try { RefreshHistory(); }
+      catch (const std::exception &e) { Status(e.what()); }
+    }
     sectionMenu->ItemAt(section)->SetMarked(true);
   }
 
@@ -374,12 +419,13 @@ public:
     // window (which may contain a second independent search).
     for (BControl *control : std::initializer_list<BControl *>{
              root, expression, name, predicate, start, stop, show, openList, preview, save, forget,
-             clearFilters})
+             clearFilters, remember, eraseHistory})
       control->SetTarget(this);
     savedMenu->SetTargetForItems(this);
     if (sectionMenu)
       sectionMenu->SetTargetForItems(this);
     orderMenu->SetTargetForItems(this);
+    StartWatching(BMessenger(be_app), kSearchHistoryChanged);
     results->SetReceiver(this);
     if (!initialized) {
       for (auto field : {root, expression, extension, minimum, maximum, fromDate,
@@ -390,6 +436,11 @@ public:
       Listi::StartReadWorker(worker);
       initialized = true;
     }
+  }
+
+  void DetachedFromWindow() override {
+    StopWatching(BMessenger(be_app), kSearchHistoryChanged);
+    BGroupView::DetachedFromWindow();
   }
 
   ~SearchView() {
@@ -404,6 +455,35 @@ public:
     case kName:
       StoreControls();
       break;
+    case B_OBSERVER_NOTICE_CHANGE:
+      if (section == 2 && m->GetInt32(B_OBSERVE_WHAT_CHANGE, 0) == kSearchHistoryChanged) {
+        try { RefreshHistory(); }
+        catch (const std::exception &e) { Status(e.what()); }
+      }
+      break;
+    case kRemember:
+    case kErase:
+      {
+        try {
+          if (m->what == kErase)
+            SearchHistory::Clear();
+          else
+            SearchHistory::SetEnabled(m->GetInt32("be:value", remember->Value()) == B_CONTROL_ON);
+          RefreshHistory();
+          Status(m->what == kErase ? "Search history cleared." :
+                 remember->Value() ? "Search history on." : "Search history off.");
+        } catch (const std::exception &e) {
+          try {
+            RefreshHistory();
+          } catch (const std::exception &) {
+            recent->SetEnabled(false);
+            eraseHistory->SetEnabled(false);
+          }
+          Status(e.what());
+        }
+      }
+      break;
+    case kRecall:
     case kLoad: {
       if (saving)
         break;
@@ -412,11 +492,29 @@ public:
         Status("That saved search no longer exists.");
         break;
       }
+      SavedSearch historical;
+      const SavedSearch *item = saved.Find(requested);
+      bool missing = false;
+      if (m->what == kRecall) {
+        try {
+          BMessage entry;
+          if (m->FindMessage("criteria", &entry) != B_OK || !SearchHistory::Read().Contains(entry))
+            throw std::runtime_error("That recent search is no longer in history.");
+          historical = SavedSearch::FromMessage(entry);
+          item = &historical;
+          savedMenu->ItemAt(0)->SetMarked(true);
+          struct stat folder;
+          missing = stat(item->request.root.c_str(), &folder) || !S_ISDIR(folder.st_mode);
+        } catch (const std::exception &e) {
+          Status(e.what());
+          break;
+        }
+      }
       Cancel();
       chosenChanged = false;
       chosen = requested;
       name->SetText(chosen.c_str());
-      if (const auto *item = saved.Find(chosen)) {
+      if (item) {
         root->SetText(item->request.root.c_str());
         expression->SetText(item->request.expression.c_str());
         predicate->SetValue(item->request.predicate);
@@ -444,7 +542,8 @@ public:
       StoreControls();
       SelectSection(0);
       expression->MakeFocus();
-      Status("Criteria loaded. Press Search to obtain current results.");
+      Status(missing ? "Recorded folder is unavailable. Choose an existing folder before searching." :
+             "Criteria loaded. Press Search to obtain current results.");
       break;
     }
     case kSave:
@@ -589,6 +688,12 @@ public:
         Busy(false);
         Status(hasSnapshot ? "Stale: last complete snapshot. Could not start search."
                            : "Could not start search.");
+      } else {
+        try {
+          SearchHistory::Record({"", criteria, live->Value() == B_CONTROL_ON});
+        } catch (const std::exception &e) {
+          Status(std::string("Search started; history not confirmed: ") + e.what());
+        }
       }
       break;
     }

@@ -784,6 +784,8 @@ Select a local regular file and choose its format explicitly: **Listi → Import
 
 In **Smiðja**, **Listi > Find files** (Command+Shift+F) opens **Search** in the active panel. Enter a name fragment and press Enter. Click **Files** to return to the same file list, then **Search** to resume without restarting. **Quick view** opens **Preview** in the opposite panel. Close a tool with **×**; closing the last tool removes the tab row. Outside Smiðja, Find files still opens its own window.
 
+In the Find files window or Smiðja Search panel, open **Saved searches** and turn on **Remember recent searches** to keep the last 12 distinct searches in one shared list. Choose a recent search to restore its folder and criteria, then press **Search** to run it. Recording is off by default. Turning it off keeps existing entries; **Clear search history** removes them without affecting named searches.
+
 **Listi > Find files** combines a name fragment or BFS formula with extension,
 size and date criteria. Saved searches store criteria, not copies of results.
 In Search, select the result rows you want and click **Preview attributes…**.
