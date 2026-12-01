@@ -4,6 +4,11 @@ Listi is a native file manager for Haiku, inspired by Directory Opus. Open a sou
 
 **[Download Listi 0.38.0-50 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.0-50/Listi-0.38.0-50-x86_64.hpkg)** · [Illustrated tour](docs/FEATURES.md) · [Workflow guide](docs/GUIDE.md)
 
+## Which version should I try?
+
+- **Packaged alpha (0.38.0-50):** Start with the download above if you want to try Listi without building it. For this release, all 103 required test suites passed on emulated Haiku, and the installed HPKG passed all 62 self-checks. See [what was tested and what wasn't](docs/VERIFICATION.md#0380-50-public-alpha).
+- **[Development branch](https://github.com/kambuziarendal/listi/tree/roadmap/selection-dates-4880):** [Build from source](#build-from-source) to try changes that aren't in the HPKG, such as the file-age breakdown in folder Properties. New features get targeted tests, including GUI checks on emulated Haiku, but not every commit goes through the full test suite and installed-package checks used for a release. Use copies of your files with either version.
+
 ![Listi on Haiku with the Lunar atlas folder on the left and Issue 01 on the right. The Copy and Move buttons name Issue 01 as their destination.](docs/screenshots/two-panels.png)
 
 *Preparing an issue of the Lunar atlas: the folders stay in view, and the copy button names the destination. [Screenshot from revision 23.](docs/screenshots/CREDITS.md)*
