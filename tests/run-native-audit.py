@@ -400,8 +400,15 @@ def run():
                     (folder / side).mkdir()
                     for leaf in ("01 'blå'.txt", "02 two words.txt", "ignored.bin"):
                         (folder / side / leaf).write_text(side + leaf)
-                for phase in ("create", "restart"):
+                (folder / "left/transfer-only.bin").write_text("toolbar transfer fixture")
+                for phase in ("create", "named", "restart"):
+                    if phase == "named":
+                        private_settings = (folder / "settings").read_bytes()
                     subprocess.run([binary, folder, phase], check=True, timeout=90)
+                    if phase == "named":
+                        assert (folder / "right/transfer-only.bin").read_bytes() == b"toolbar transfer fixture"
+                        assert (folder / "left/transfer-only.bin").read_bytes() == b"toolbar transfer fixture"
+                        (folder / "settings").write_bytes(private_settings)
         elif name == "disk-actions" and not os.environ.get("LISTI_TEST_DISK_DEVICE"):
             run_disk_actions(binary)
         elif name == "tar-edit-ownership":
