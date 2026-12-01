@@ -1188,7 +1188,7 @@ struct Runner {
       // file cannot be written by other users, and the holder is in exactly
       // the same parent. Private files and all deletion routes stay private.
       const bool publicFatMove = guardedJob->action == Action::Move && !recoverableMove &&
-          S_ISREG(now.st_mode) && now.st_uid == geteuid() &&
+          it->first == guardedSource && S_ISREG(now.st_mode) && now.st_uid == geteuid() &&
           (now.st_mode & 0066) == 0044 && backingDevices.at(now.st_dev).fat;
       HeldEntry captured(parent.n, parentPath, leaf, {}, publicFatMove
           ? HeldEntry::Access::PublicReadOnlyFatFile : HeldEntry::Access::Private);
