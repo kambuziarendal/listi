@@ -16,12 +16,14 @@ void Require(status_t status, const char *context) {
   if (status != B_OK)
     throw std::runtime_error(std::string(context) + ": " + strerror(status));
 }
-bool Same(const struct stat &a, const struct stat &b) {
+bool SameFileData(const struct stat &a, const struct stat &b) {
   return a.st_dev == b.st_dev && a.st_ino == b.st_ino &&
          a.st_mode == b.st_mode && a.st_size == b.st_size &&
          a.st_mtim.tv_sec == b.st_mtim.tv_sec &&
-         a.st_mtim.tv_nsec == b.st_mtim.tv_nsec &&
-         a.st_ctim.tv_sec == b.st_ctim.tv_sec &&
+         a.st_mtim.tv_nsec == b.st_mtim.tv_nsec;
+}
+bool Same(const struct stat &a, const struct stat &b) {
+  return SameFileData(a, b) && a.st_ctim.tv_sec == b.st_ctim.tv_sec &&
          a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
 }
 void LocalFile(const std::string &path, struct stat &info) {
@@ -179,6 +181,67 @@ void OpenWithSession::Launch(const OpenApplication &application) {
   status_t status = be_roster->Launch(&appRef, &refs);
   if (status != B_OK && status != B_ALREADY_RUNNING)
     Require(status, "Open file with application");
+}
+bool OpenWithSession::LaunchPreferredText(const entry_ref &requested,
+                                          const struct stat &before) {
+  Validate();
+  // BRoster may have set BEOS:TYPE during its initial open. That changes
+  // ctime on BFS but not the entry, mode, size or modification time. Use
+  // the current association below; Validate still guards the pinned session.
+  if (ref != requested || !SameFileData(identity, before))
+    throw std::runtime_error("The selected file changed. Select it again.");
+  const auto type = ReadType(file, ref);
+  if (strncasecmp(type.mime.c_str(), "text/", 5) != 0)
+    return false;
+
+  // Sniff bytes, not a filename. A .txt suffix or a stale text attribute is
+  // not sufficient evidence to hand arbitrary data to an editor.
+  char bytes[8192];
+  const auto length = std::min<off_t>(sizeof(bytes), identity.st_size);
+  const auto read = file.ReadAt(0, bytes, length);
+  if (read < 0 || read != length)
+    throw std::runtime_error("Could not read the document to check its type.");
+  if (!length && type.inferred)
+    return false;
+  if (length) {
+    BMimeType content;
+    if ((length >= 2 && bytes[0] == '#' && bytes[1] == '!') ||
+        std::any_of(bytes, bytes + length,
+                    [](unsigned char c) {
+                      return c == 127 || (c < 32 && c != '\t' && c != '\n' &&
+                                          c != '\r' && c != '\f');
+                    }) ||
+        BMimeType::GuessMimeType(bytes, length, &content) != B_OK ||
+        !content.IsValid() || strncasecmp(content.Type(), "text/", 5) != 0)
+      return false;
+  }
+
+  // A normal Haiku text/plain installation may assign the editor on "text"
+  // rather than "text/plain". Never substitute another supporting app when
+  // the selected file or MIME type names an unavailable handler.
+  auto preferred = type.preferred;
+  if (preferred.empty()) {
+    BMimeType mime(type.mime.c_str()), parent;
+    char signature[B_MIME_TYPE_LENGTH] = {};
+    if (mime.GetSupertype(&parent) == B_OK &&
+        parent.GetPreferredApp(signature) == B_OK)
+      preferred = signature;
+  }
+  if (preferred.empty())
+    throw std::runtime_error(
+        "No application is assigned to this text document.");
+  entry_ref handler;
+  Require(be_roster->FindApp(preferred.c_str(), &handler),
+          "Find the assigned document application");
+  BPath applicationPath(&handler);
+  Require(applicationPath.InitCheck(),
+          "Resolve the assigned document application");
+  const auto application = InspectApplication(applicationPath.Path());
+  if (!SameMimeName(application.signature, preferred))
+    throw std::runtime_error(
+        "The assigned document application is unavailable.");
+  Launch(application);
+  return true;
 }
 void OpenWithSession::SetTypeDefault(const OpenApplication &application,
                                      const std::string &displayedType) {

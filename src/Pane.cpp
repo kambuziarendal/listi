@@ -914,14 +914,6 @@ void Pane::SendSelection(bool gesture) {
   if (Window() && !gesture) {
     BMessage changed(kPreviewSelection);
     changed.AddInt32("pane", id);
-    if (auto *entry = entries.OnlySelected()) {
-      auto found = transfers.find(entry->path);
-      if (found != transfers.end() && !found->second.error.empty()) {
-        changed.AddString("operationError", found->second.error.c_str());
-        changed.AddInt64("operation", found->second.operation);
-        changed.AddString("path", entry->path.c_str());
-      }
-    }
     Window()->PostMessage(&changed);
   }
 }

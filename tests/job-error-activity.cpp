@@ -3,6 +3,8 @@
 #include "JobResultsView.h"
 #include <Application.h>
 #include <Button.h>
+#include <ListView.h>
+#include <StringItem.h>
 #include <TextView.h>
 #include <Window.h>
 #include <ctime>
@@ -24,8 +26,9 @@ int main() {
   OperationQueue queue{BMessenger(window)};
   window->AddChild(queue.View());
   queue.Show();
-  auto *history = dynamic_cast<BTextView *>(window->FindView("history"));
-  auto *notice = dynamic_cast<BTextView *>(window->FindView("operation error"));
+  auto *history = dynamic_cast<BListView *>(window->FindView("recent events"));
+  auto *notice =
+      dynamic_cast<BTextView *>(window->FindView("operation attention text"));
   if (!history || !notice) {
     window->Quit();
     return 2;
@@ -49,6 +52,8 @@ int main() {
     event.AddInt64("operation", job);
     event.AddString("result", summary);
     event.AddString("issue", "Move not confirmed. Check Details before retrying.");
+    if (errors.size() == 1)
+      event.AddString("onlyFailedFile", path.c_str());
     for (const auto &error : errors)
       event.AddString("error", error.c_str());
     queue.PresentEvent(event);
@@ -56,8 +61,9 @@ int main() {
   const char *one = "Move: 0 completed, 0 skipped, 1 errors";
   const char *three = "Move: 0 completed, 0 skipped, 3 errors";
   const char *guidance = "\"tekst æøå\" is inside \"Arkiv æøå.zip\". Copy the file to a local folder, then open the copy.";
-  const std::string timestamp = Listi::TimestampedActivity("");
-  auto *button = dynamic_cast<BButton *>(notice->NextSibling());
+  const std::string timestamp = Listi::TimestampedActivity("").substr(11);
+  auto *button =
+      dynamic_cast<BButton *>(window->FindView("dismiss action notice"));
   if (!button) {
     window->Quit();
     return 3;
@@ -73,8 +79,7 @@ int main() {
   preview(kFileErrorSelected);
   const bool guidanceOnTop = std::string(notice->Text()).find(std::string("Info: ") + guidance) !=
                              std::string::npos;
-  auto *progress = window->FindView("operations");
-  progress->MessageReceived(&oldDismiss);
+  queue.PresentEvent(oldDismiss);
   const bool staleDismissIgnored = std::string(notice->Text()).find(guidance) != std::string::npos &&
                                    !queue.ErrorDismissed(1, path.c_str());
   BMessage dismissGuidance(*button->Message());
@@ -84,25 +89,25 @@ int main() {
   const std::string otherFile = "/boot/home/other/TEST.TXT: " + reason;
   const std::string otherCause = path + ": destination became read-only";
   finish(2, three, {first, otherFile, otherCause});
-  progress->MessageReceived(&dismissGuidance);
-  const bool newestErrorOnTop = std::string(notice->Text()).find("Error: Move not confirmed.") !=
-                               std::string::npos;
-  queue.DismissOpenGuidance(42);
-  const bool paneDismissLeavesErrors = std::string(notice->Text()).find("Error: Move not confirmed.") !=
-                                      std::string::npos &&
-                                      !queue.ErrorDismissed(1, path.c_str()) &&
-                                      !queue.ErrorDismissed(2);
+  queue.PresentEvent(dismissGuidance);
+  const bool newestErrorOnTop =
+      std::string(notice->Text()).find("Error: #2 ") != std::string::npos &&
+      !queue.ErrorDismissed(1, path.c_str()) && !queue.ErrorDismissed(2);
   BMessage standalone(kFileErrorSelected);
   standalone.AddString("error", "Select a file panel first.");
   queue.PresentEvent(standalone);
 
-  const std::string expected = timestamp + "Error: Select a file panel first.\n" +
-      timestamp + "#2 " + three + "\n" + first + "\n" + otherFile + "\n" + otherCause + "\n" +
-      timestamp + "Info: " + guidance + "\n" +
-      timestamp + "#1 " + one + "\n" + first + "\n";
-  std::cout << "Recent activity:\n" << history->Text();
+  std::vector<std::string> labels;
+  for (int32 i = 0; i < history->CountItems(); ++i)
+    labels.emplace_back(static_cast<BStringItem *>(history->ItemAt(i))->Text());
+  const std::vector<std::string> expected = {
+      timestamp + "Error: Select a file panel first.",
+      timestamp + "Error: #2 " + three, timestamp + "Info: " + guidance,
+      timestamp + "Error: #1 TEST.TXT: " + one};
+  for (const auto &line : labels)
+    std::cout << line << "\n";
   const bool passed = rowVisible && guidanceOnTop && staleDismissIgnored &&
-                      newestErrorOnTop && paneDismissLeavesErrors && history->Text() == expected;
+                      newestErrorOnTop && labels == expected;
   std::cout << (passed ? "PASS" : "FAIL")
             << " same-second arrival order, guarded dismissal, separate files/jobs/causes and one receipt per failure\n";
   window->Quit();

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "ApplicationServices.h"
 #include "PackageOpen.h"
+#include "OpenWith.h"
+#include <NodeInfo.h>
 #include <fstream>
 #include "Common.h"
 #include "SavedSearches.h"
@@ -158,6 +160,60 @@ int main() {
     assert(std::string(rejected.GetString("error", "")) ==
            "Reload the archive and select the package again.");
   }
+
+  // Binary content named .txt must not be sent to a text handler, even with FAT-style mode bits.
+  const std::string marked = Listi::Join(settings, "New file æøå.txt");
+  std::ofstream(marked, std::ios::binary).write("not text\0\x01", 10);
+  assert(chmod(marked.c_str(), 0755) == 0);
+  for (const char *mode : {"open", "system"}) {
+    BMessage request(kOpenPaths);
+    request.AddString("mode", mode);
+    request.AddString("path", marked.c_str());
+    assert(worker->PostMessage(&request) == B_OK);
+    const auto result = notices->Next();
+    const std::string message = result.GetString("error", "");
+    assert(result.what == kServiceError &&
+           message.find(marked) != std::string::npos);
+    assert(message.find("system application") != std::string::npos &&
+           message.find("Open with...") != std::string::npos &&
+           message.find("Edit in external editor") != std::string::npos);
+  }
+  struct stat after;
+  assert(stat(marked.c_str(), &after) == 0 && (after.st_mode & 0777) == 0755);
+  assert(unlink(marked.c_str()) == 0);
+
+  // A missing per-file preference must not silently open a different
+  // application. Revalidation also rejects a changed file after native open.
+  const std::string document = Listi::Join(settings, "document.txt");
+  std::ofstream(document) << "A confirmed text document.";
+  BNode documentNode(document.c_str());
+  BNodeInfo documentInfo(&documentNode);
+  assert(documentInfo.SetType("text/plain") == B_OK);
+  assert(documentInfo.SetPreferredApp("application/x-vnd.Listi-Missing5033") ==
+         B_OK);
+  entry_ref original;
+  struct stat originalStat;
+  assert(get_ref_for_path(document.c_str(), &original) == B_OK);
+  assert(lstat(document.c_str(), &originalStat) == 0);
+  // Native MIME sniffing can update attributes on first open without changing data.
+  assert(documentInfo.SetType("text/plain") == B_OK);
+  try {
+    Listi::OpenWithSession(document).LaunchPreferredText(original,
+                                                         originalStat);
+    assert(false);
+  } catch (const std::exception &e) {
+    assert(std::string(e.what()).find("assigned document application") !=
+           std::string::npos);
+  }
+  std::ofstream(document, std::ios::app) << "Changed.";
+  try {
+    Listi::OpenWithSession(document).LaunchPreferredText(original,
+                                                         originalStat);
+    assert(false);
+  } catch (const std::exception &e) {
+    assert(std::string(e.what()).find("changed") != std::string::npos);
+  }
+  assert(unlink(document.c_str()) == 0);
 
   // Even a rejected image probe answers the requesting pane with its token.
   BMessage probe(kImageDropProbe);

@@ -189,14 +189,10 @@ def run(root, cleanup, entries_only=False):
         menu(browser, "Paste into active folder")
 
         def refusal():
-            for i in range(int(hey("count", "Window") or 0)):
-                try:
-                    label = hey("get", "Text", "of", "View", "operation error", "of", "Window", i)
-                    if "destination folder was replaced" in label and str(shown) in label:
-                        return True
-                except subprocess.CalledProcessError:
-                    pass
-            return False
+            target = ("of", "View", "operation attention text", "of", "Window", browser)
+            length = int(hey("count", "Text", *target) or 0)
+            label = hey("get", "Text", "[0", "to", str(length) + "]", *target) if length else ""
+            return "destination folder was replaced" in label and str(shown) in label
 
         wait_for(refusal, "installed " + route + " Paste reports replaced destination")
         assert source.read_bytes() == b"installed Paste fixture"
