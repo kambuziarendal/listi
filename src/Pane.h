@@ -111,8 +111,8 @@ public:
   void RequestVisibleIcon(PaneEntry &);
   PaneSort Sorting();
   void Sort(PaneSort);
-  int64 MusicColumnsRevision() const;
-  bool ShowsMusicColumns() const { return musicColumns; }
+  int64 ColumnPresetRevision(uint32 preset) const;
+  uint32 ActiveColumnPreset() const { return activePreset; }
   int32 CurrentView() const { return mode; }
   int32 PaneOverride() const {
     return prefs.HasPaneMode(id) ? prefs.PaneMode(id) : -1;
@@ -137,7 +137,7 @@ private:
   void SelectByPattern(const BMessage &, InlineAction &, OperationQueue &);
   std::vector<std::string> attributeColumns;
   bool attributeDetails = false;
-  bool musicFolder = false, musicColumns = false;
+  uint32 suggestedPreset = 0, activePreset = 0; // View command IDs, zero for none.
   void ConfigureDetails(BMessage *scan = nullptr);
   IconCache icons;
   Listi::ReadWorker *iconReader = nullptr;

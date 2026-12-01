@@ -21,6 +21,7 @@ struct PropertySnapshot {
   std::vector<FileAttribute> attributes;
   bool limited = false, writableKind = false, supportsFileComment = false;
 };
+std::string LocalFileDate(int64 seconds);
 // Worker-side bounded preview for an optional Details column.
 std::string AttributeCell(BNode &, const char *name, type_code *type = nullptr,
                           type_code expectedType = 0);

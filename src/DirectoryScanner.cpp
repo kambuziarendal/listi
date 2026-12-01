@@ -305,8 +305,8 @@ public:
       if (++count == batchLimit)
         send();
     };
-    bool checkMusic = false;
-    int64 regularFiles = 0, audioFiles = 0;
+    bool checkColumnPresets = false;
+    int64 regularFiles = 0, audioFiles = 0, mailFiles = 0;
     std::string inspectionWarning;
     auto row = [&](const char *full, const char *label, bool parent = false,
                    int directory = -1, const struct stat *opened = nullptr,
@@ -361,7 +361,7 @@ public:
       const bool cells = !parent && (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) &&
                          m->HasString("attribute");
       const bool localIcon = icons && (S_ISREG(targetMode) || S_ISDIR(targetMode));
-      const bool checkType = checkMusic && !parent && S_ISREG(st.st_mode);
+      const bool checkType = checkColumnPresets && !parent && S_ISREG(st.st_mode);
       if (checkType)
         ++regularFiles;
       if (cells || localIcon || checkType) {
@@ -378,9 +378,13 @@ public:
                       observed.node == st.st_ino;
           if (checkType && same) {
             char type[B_MIME_TYPE_LENGTH];
-            if (BNodeInfo(&node).GetType(type) == B_OK && !strncasecmp(type, "audio/", 6) &&
-                BMimeType::IsValid(type))
-              ++audioFiles;
+            if (BNodeInfo(&node).GetType(type) == B_OK) {
+              if (!strncasecmp(type, "audio/", 6) && BMimeType::IsValid(type))
+                ++audioFiles;
+              else if (!strcasecmp(type, "text/x-email") || !strcasecmp(type, "text/x-partial-email") ||
+                       !strcasecmp(type, "message/rfc822"))
+                ++mailFiles;
+            }
           }
           const char *key;
           for (int32 i = 0;
@@ -571,7 +575,7 @@ public:
           const bool identified = fstat(dirfd(dir), &opened) == 0;
           if (identified) {
             fs_info info;
-            checkMusic = m->GetBool("checkMusic", false) && !fs_stat_dev(opened.st_dev, &info) &&
+            checkColumnPresets = m->GetBool("checkColumnPresets", false) && !fs_stat_dev(opened.st_dev, &info) &&
                          (info.flags & B_FS_HAS_ATTR) && !(info.flags & B_FS_IS_SHARED);
             done.AddInt64("folderDevice", opened.st_dev);
             done.AddInt64("folderNode", opened.st_ino);
@@ -659,8 +663,10 @@ public:
       if (!inspectionWarning.empty() &&
           done.AddString("inspectionWarning", inspectionWarning.c_str()) != B_OK)
         scanError = "Incomplete directory listing. Reload to try again.";
-      if (checkMusic && inspectionWarning.empty() && audioFiles > regularFiles / 2)
-        done.AddBool("musicFolder", true);
+      if (checkColumnPresets && inspectionWarning.empty()) {
+        if (audioFiles > regularFiles / 2) done.AddUInt32("columnPreset", kMusicColumns);
+        else if (mailFiles > regularFiles / 2) done.AddUInt32("columnPreset", kMailColumns);
+      }
       if (scanError.empty())
         done.AddInt64("rowTotal", total);
       else

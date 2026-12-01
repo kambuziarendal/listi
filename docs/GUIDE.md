@@ -964,22 +964,30 @@ unavailable values sort before numbers, which sort before text. Numbers sort
 by value; numeric-looking strings remain text. Long values are previews, not
 editors.
 
-**View → Music columns (Artist, Album, Track)** is available in a local
-Details panel when more than half of the directly listed regular files have
-a stored Haiku MIME type beginning with `audio/`. A tie, an empty folder,
-or audio-looking filenames alone do not qualify. Folders and symbolic links
-do not count. The suggestion uses the complete listing, not just the filtered
-rows; it does not identify file contents or extract tags from audio streams.
+Two **View** commands offer columns suited to the current local Details
+panel. Neither applies automatically:
 
-Select the command to add Artist (`Audio:Artist`, string), Album
-(`Audio:Album`, string) and Track (`Audio:Track`, signed 32-bit integer).
-Missing values and values with the wrong type are blank in the suggested
-columns. Existing custom columns keep their position, width and sort order;
-the preset does not add a second copy of an attribute you already chose. If
-the missing columns would exceed the four attribute slots, the command is
-unavailable. Select it again to remove just the preset. Leaving the folder or
-making a new manual attribute-column choice also removes the preset. The other
-panel, remembered views, file contents and attributes are not changed.
+- **Music columns (Artist, Album, Track)** is available when more than half
+  the directly listed regular files have a stored MIME type starting with
+  `audio/`. It adds Artist (`Audio:Artist`, string), Album (`Audio:Album`,
+  string) and Track (`Audio:Track`, signed 32-bit integer).
+- **Mail columns (Sender, Subject, Date)** uses the same majority rule for
+  `text/x-email`, `text/x-partial-email` and `message/rfc822` combined.
+  Sender and Subject are the stored strings `MAIL:from` and `MAIL:subject`.
+  Date is the message timestamp `MAIL:when` (type `TIME`, signed 32- or
+  64-bit seconds). It displays in local time and sorts by the original
+  timestamp. Listi does not parse message headers or use file modification
+  time as a substitute. An RFC822 file without attributes has blank cells.
+
+Both suggestions use the full directory listing, not just the filtered rows.
+An empty folder, a tie, or filenames alone do not qualify. Folders and links
+do not count. Missing values and values with the wrong type are blank in
+the suggested columns. Existing custom columns keep their position, width and
+sort order; the preset does not add a second copy of an attribute you already
+chose. If the missing columns would exceed the four attribute slots, the
+command is unavailable. Select it again to remove just the preset. Leaving
+the folder or making a new manual attribute-column choice also removes the
+preset. The other panel, remembered views, files and attributes are unchanged.
 
 **Make searchable…** names the volume before creating an index there. This is a
 volume-wide action, not a change to the current folder. Listi supports the BFS

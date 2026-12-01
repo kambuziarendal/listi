@@ -145,13 +145,6 @@ bool Text(FileAttribute &a) {
     return false;
   }
 }
-std::string Date(time_t value) {
-  char out[64];
-  struct tm time {};
-  localtime_r(&value, &time);
-  strftime(out, sizeof(out), "%Y-%m-%d %H:%M:%S", &time);
-  return out;
-}
 bool Equal(const FileAttribute &a, const FileAttribute &b) {
   return a.name == b.name && a.type == b.type && a.size == b.size &&
          a.bytes == b.bytes;
@@ -297,6 +290,15 @@ FileAttribute PropertySession::Attribute(const std::string &name) {
   }
   return a;
 }
+std::string LocalFileDate(int64 seconds) {
+  const auto value = static_cast<time_t>(seconds);
+  struct tm local {};
+  char out[64];
+  if (int64(value) != seconds || !localtime_r(&value, &local) ||
+      !strftime(out, sizeof(out), "%Y-%m-%d %H:%M:%S", &local))
+    return {};
+  return out;
+}
 std::string AttributeCell(BNode &node, const char *name, type_code *type, type_code expectedType) {
   if (type)
     *type = 0;
@@ -317,6 +319,14 @@ std::string AttributeCell(BNode &node, const char *name, type_code *type, type_c
   if (info.size && node.ReadAttr(name, info.type, 0, value.bytes.data(),
                                  info.size) != info.size)
     return expectedType ? "" : "(changed)";
+  // Haiku Mail writes TIME attributes in both native time_t and legacy
+  // 32-bit widths. The renderer formats this signed value in local time
+  // and compares the original seconds (not the formatted date).
+  if (value.type == B_TIME_TYPE &&
+      (Decode<int32>(value.bytes, value.text) || Decode<int64>(value.bytes, value.text))) {
+    if (type) *type = B_TIME_TYPE;
+    return value.text;
+  }
   // Some native audio taggers store CSTR bytes without the final NUL.
   if (expectedType == B_STRING_TYPE && !value.bytes.empty() && value.bytes.back() != 0)
     value.bytes.push_back(0);
@@ -426,8 +436,8 @@ PropertySnapshot PropertySession::Read() {
                                           : "File")
        << " | " << result.stat.st_size << " bytes (entry size) | owner "
        << result.stat.st_uid << " | group " << result.stat.st_gid
-       << "\nModified: " << Date(result.stat.st_mtime)
-       << " | Created: " << Date(result.stat.st_crtime);
+       << "\nModified: " << LocalFileDate(result.stat.st_mtime)
+       << " | Created: " << LocalFileDate(result.stat.st_crtime);
   if (S_ISLNK(result.stat.st_mode)) {
     char link[PATH_MAX];
     auto n = readlink(path.c_str(), link, sizeof(link));

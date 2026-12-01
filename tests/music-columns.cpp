@@ -49,11 +49,36 @@ static void AddCustom(Pane &pane, const char *key) {
   pane.MessageReceived(&add);
 }
 
+static void MailFixtures(const fs::path &folder) {
+  fs::create_directory(folder);
+  Store(folder / "later", "text/x-email");
+  Store(folder / "earlier", "text/x-partial-email");
+  Store(folder / "epoch", "message/rfc822");
+  Store(folder / "broken", "message/rfc822");
+  Store(folder / "wrong", "text/plain");
+  Store(folder / "missing", "text/plain");
+  Store(folder / "deceptive.eml", "text/plain");
+  const int32 old = -299900000;
+  const int64 later = 2538475200, zero = 0;
+  BNode message((folder / "later").c_str());
+  assert(message.WriteAttr("MAIL:from", B_STRING_TYPE, 0, "Arne", 4) == 4);
+  assert(message.WriteAttr("MAIL:subject", B_STRING_TYPE, 0, "Ferie", 6) == 6);
+  assert(message.WriteAttr("MAIL:when", B_TIME_TYPE, 0, &later, 8) == 8);
+  BNode early((folder / "earlier").c_str()), epoch((folder / "epoch").c_str());
+  assert(early.WriteAttr("MAIL:when", B_TIME_TYPE, 0, &old, 4) == 4);
+  assert(epoch.WriteAttr("MAIL:when", B_TIME_TYPE, 0, &zero, 8) == 8);
+  BNode wrong((folder / "wrong").c_str()), broken((folder / "broken").c_str());
+  assert(wrong.WriteAttr("MAIL:when", B_INT32_TYPE, 0, &old, 4) == 4);
+  assert(wrong.WriteAttr("MAIL:from", B_INT32_TYPE, 0, &old, 4) == 4);
+  assert(broken.WriteAttr("MAIL:when", B_TIME_TYPE, 0, &old, 2) == 2);
+}
 int main() {
   BApplication app("application/x-vnd.Listi-music-columns-test");
   char tmp[] = "/tmp/listi-music-columns-XXXXXX";
   assert(mkdtemp(tmp));
   const auto root = fs::canonical(tmp), music = root / "one", mixed = root / "two";
+  const auto mail = root / "inbox";
+  MailFixtures(mail);
   settings = root / "settings";
   for (const auto &dir : {music, mixed, settings}) fs::create_directory(dir);
   Store(music / "untitled", "audio/mpeg");
@@ -146,6 +171,39 @@ int main() {
   ready(music, 4);
   w->MessageReceived(&old);
   assert(!left.IsScanning() && Rows(left).CountColumns() == 4);
+  left.Navigate(mail.c_str());
+  w->Unlock();
+  ready(mail, 4);
+  menu();
+  auto *mailItem = bar->FindItem(kMailColumns);
+  assert(mailItem && std::string(mailItem->Menu()->Name()) == "View" && mailItem->IsEnabled() &&
+         !mailItem->IsMarked() && !item->IsEnabled());
+  BMessage oldMail(*mailItem->Message());
+  assert(static_cast<BInvoker *>(mailItem)->Invoke() == B_OK);
+  w->Unlock();
+  ready(mail, 7);
+  const auto from = Row(left, "later");
+  assert(from && Cell(from, 4) == "Arne" && Cell(from, 5) == "Ferie" &&
+         Cell(from, 6).substr(0, 4) == "2050");
+  const auto early = Row(left, "earlier"), epoch = Row(left, "epoch");
+  assert(early && epoch && Cell(early, 6).substr(0, 3) == "196" && !Cell(epoch, 6).empty());
+  auto *dateColumn = Rows(left).ColumnAt(6);
+  assert(dateColumn->CompareFields(early->GetField(6), epoch->GetField(6)) < 0 &&
+         dateColumn->CompareFields(epoch->GetField(6), from->GetField(6)) < 0);
+  for (const char *name : {"wrong", "broken", "missing"}) {
+    auto *row = Row(left, name);
+    assert(row && Cell(row, 4).empty() && Cell(row, 5).empty() && Cell(row, 6).empty());
+    assert(dateColumn->CompareFields(row->GetField(6), early->GetField(6)) < 0);
+  }
+  assert(Rows(right).CountColumns() == 3 && Rows(left).ColumnAt(3) == custom && custom->Width() == 205);
+  left.Navigate(music.c_str());
+  w->Unlock();
+  ready(music, 4);
+  menu();
+  w->MessageReceived(&oldMail);
+  assert(!mailItem->IsEnabled() && item->IsEnabled() && left.Sorting().column == 3 &&
+         !left.Sorting().ascending && !left.IsScanning() && Rows(left).CountColumns() == 4);
+  puts("PASS native and RFC822 mail suggestion, typed sender/subject, 32/64-bit TIME, blank invalid dates, signed chronological ordering, independent layouts");
   AddCustom(left, "User:Year");
   w->Unlock();
   ready(music, 5);

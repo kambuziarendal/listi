@@ -110,8 +110,8 @@ Listi::PaneNavigationState Pane::CaptureNavigation() {
   if (mode == 0 && !state.location.empty() && state.location.front() == '/' &&
       state.sorting.column >= 3 && size_t(state.sorting.column - 3) < attributeColumns.size())
     state.sortAttribute = attributeColumns[state.sorting.column - 3];
-  else if (musicColumns && state.sorting.column >= 3)
-    state.sorting = {}; // A temporary music column has no saved slot.
+  else if (activePreset && state.sorting.column >= 3)
+    state.sorting = {}; // A temporary preset column has no saved slot.
   state.scroll = ScrollPosition();
   state.archiveVersion = entries.archiveVersion;
   state.selection = savedSelection;

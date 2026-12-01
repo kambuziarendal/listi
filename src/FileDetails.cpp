@@ -4,6 +4,7 @@
 #include "AdaptiveColumnList.h"
 // Only this renderer depends on Haiku's private ColumnListView API.
 #include "FileDetails.h"
+#include "FileProperties.h"
 #include "PanelAppearance.h"
 #include "RubberBand.h"
 #include "TypeToSelect.h"
@@ -20,6 +21,7 @@
 #include <LayoutBuilder.h>
 #include <Window.h>
 #include <algorithm>
+#include <charconv>
 #include <locale>
 #include <map>
 #include <set>
@@ -35,9 +37,12 @@ struct FileRow : BRow {
   FileRow(PaneEntry *e, float height) : BRow(height), entry(e) {}
 };
 struct AttributeField : BStringField {
-  enum Kind { Unavailable, Number, Text };
+  enum Kind { Unavailable, Number, Timestamp, Text };
   Kind kind = Unavailable;
-  long double number = 0;
+  union {
+    long double number = 0;
+    int64 timestamp;
+  };
 
   template <class T> void ReadNumber(const std::string &text) {
     T value{};
@@ -54,6 +59,20 @@ struct AttributeField : BStringField {
     // Parse once in the stored precision, not during sorting. Haiku x86_64's
     // long double can compare finite doubles and exact 64-bit integers.
     switch (cell.type) {
+    case B_TIME_TYPE: {
+      int64 seconds;
+      const char *end = cell.text.data() + cell.text.size();
+      const auto parsed = std::from_chars(cell.text.data(), end, seconds);
+      std::string label;
+      if (parsed.ec == std::errc() && parsed.ptr == end)
+        label = Listi::LocalFileDate(seconds);
+      SetString(label.c_str());
+      if (!label.empty()) {
+        timestamp = seconds;
+        kind = Timestamp;
+      }
+      break;
+    }
     case B_INT32_TYPE:
     case B_INT64_TYPE:
       ReadNumber<int64>(cell.text);
@@ -86,6 +105,8 @@ public:
     const auto &right = *static_cast<AttributeField *>(b);
     if (left.kind != right.kind)
       return left.kind < right.kind ? -1 : 1;
+    if (left.kind == AttributeField::Timestamp)
+      return (left.timestamp > right.timestamp) - (left.timestamp < right.timestamp);
     if (left.kind == AttributeField::Number)
       return (left.number > right.number) - (left.number < right.number);
     return BStringColumn::CompareFields(a, b);

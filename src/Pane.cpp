@@ -48,6 +48,7 @@
 #include <dirent.h>
 #include <map>
 #include <set>
+#include <array>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
@@ -56,14 +57,19 @@ namespace {
 constexpr uint32 kRefreshDirectory = 'rdir';
 constexpr bigtime_t kRefreshInterval = 250000;
 
-// Names and native types from Haiku's audio MIME attribute definitions.
-struct MusicColumn {
+// Haiku's audio and mail MIME definitions use these exact attribute types.
+struct PresetColumn {
   const char *key, *title;
   type_code type;
 };
-constexpr MusicColumn kMusicFields[] = {
-    {"Audio:Artist", "Artist", B_STRING_TYPE}, {"Audio:Album", "Album", B_STRING_TYPE},
-    {"Audio:Track", "Track", B_INT32_TYPE}};
+using PresetFields = std::array<PresetColumn, 3>;
+const PresetFields &FieldsForPreset(uint32 preset) {
+  static constexpr PresetFields music = {{{"Audio:Artist", "Artist", B_STRING_TYPE},
+      {"Audio:Album", "Album", B_STRING_TYPE}, {"Audio:Track", "Track", B_INT32_TYPE}}};
+  static constexpr PresetFields mail = {{{"MAIL:from", "Sender", B_STRING_TYPE},
+      {"MAIL:subject", "Subject", B_STRING_TYPE}, {"MAIL:when", "Date", B_TIME_TYPE}}};
+  return preset == kMailColumns ? mail : music;
+}
 
 bool ColumnEntryUnchanged(const BMessage &action) {
   const char *path = action.GetString("clickedPath", nullptr);
@@ -671,15 +677,15 @@ void Pane::UpdateNavigation() {
   back->SetEnabled(history.Back() >= 0);
   forward->SetEnabled(history.Forward() >= 0);
 }
-int64 Pane::MusicColumnsRevision() const {
+int64 Pane::ColumnPresetRevision(uint32 preset) const {
   if (scanning || !locationValid || mode != 0 || path[0] != '/' || IsSearchList())
     return -1;
-  if (musicColumns)
+  if (activePreset == preset)
     return serial;
-  if (!musicFolder)
+  if (suggestedPreset != preset)
     return -1;
   size_t missing = 0;
-  for (const auto &field : kMusicFields)
+  for (const auto &field : FieldsForPreset(preset))
     if (std::find(attributeColumns.begin(), attributeColumns.end(), field.key) == attributeColumns.end())
       ++missing;
   return missing && attributeColumns.size() + missing <= 4 ? serial : -1;
@@ -690,11 +696,11 @@ void Pane::ConfigureDetails(BMessage *scan) {
     if (!scan) list->SetAttributes({"Original folder"});
     return;
   }
-  std::vector<MusicColumn> fields;
+  std::vector<PresetColumn> fields;
   for (const auto &key : attributeColumns)
     fields.push_back({key.c_str(), key.c_str(), 0});
-  if (musicColumns)
-    for (const auto &field : kMusicFields)
+  if (activePreset)
+    for (const auto &field : FieldsForPreset(activePreset))
       if (std::find(attributeColumns.begin(), attributeColumns.end(), field.key) == attributeColumns.end())
         fields.push_back(field);
 
@@ -744,9 +750,9 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   Listi::RetireReadWorker(queryWorker);
   queryRows.clear();
   const bool sameDirectory = !trash && path == request.c_str();
-  const bool leavePreset = musicColumns && (!sameDirectory || restore);
-  if (leavePreset) musicColumns = false;
-  musicFolder = false;
+  const bool leavePreset = activePreset && (!sameDirectory || restore);
+  if (leavePreset) activePreset = 0;
+  suggestedPreset = 0;
   if (ftpSourceView && (!sameDirectory || restore)) ftpSourceView->Leave();
   directoryRefreshPending = false;
   mediaReadSuspended = false;
@@ -813,7 +819,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   m.AddInt32("iconSize", mode == 0 || mode == MillerMode || mode == MiniIconMode ? 16 : 96);
   m.AddBool("trash", trash);
   if (mode == 0) {
-    m.AddBool("checkMusic", !trash);
+    m.AddBool("checkColumnPresets", !trash);
     ConfigureDetails(&m);
   }
   BMessage check(kCheckScanDelivery);
@@ -1227,10 +1233,10 @@ void Pane::MessageReceived(BMessage *m) {
     PublishDisplay();
     break;
   }
-  case kMusicColumns:
+  case kMusicColumns: case kMailColumns:
     if (m->GetInt32("pane", -1) == id && m->GetInt64("scan", -1) == serial &&
-        MusicColumnsRevision() == serial) {
-      musicColumns = !musicColumns;
+        ColumnPresetRevision(m->what) == serial) {
+      activePreset = activePreset == m->what ? 0 : m->what;
       ConfigureDetails();
       Reload();
     }
@@ -1240,7 +1246,7 @@ void Pane::MessageReceived(BMessage *m) {
     std::string name = m->GetString("attribute", "");
     BMessage reply(B_REPLY);
     if (m->what == kClearAttributeColumns) {
-      if (attributeColumns.empty() && !musicColumns)
+      if (attributeColumns.empty() && !activePreset)
         break;
       if (!IsSearchList())
         list->Sort({0, true}); // Explicit Clear restores the regular name sort.
@@ -1265,7 +1271,7 @@ void Pane::MessageReceived(BMessage *m) {
         attributeColumns.push_back(name);
       attributeDetails = true;
     }
-    musicColumns = false; // A subsequent explicit column choice takes precedence.
+    activePreset = 0; // A subsequent explicit column choice takes precedence.
     if (!IsSearchList()) {
       ConfigureDetails();
       StartNavigation(path.String());
@@ -1632,7 +1638,7 @@ void Pane::MessageReceived(BMessage *m) {
       restoring->focused.clear();
     }
     locationValid = error == nullptr;
-    musicFolder = locationValid && m->GetBool("musicFolder", false);
+    suggestedPreset = locationValid ? m->GetUInt32("columnPreset", 0) : 0;
     if (locationValid)
       readme->SetNote(m->GetString("readmeName", ""), m->GetString("readmeText", ""));
     if (locationValid && restoring)
