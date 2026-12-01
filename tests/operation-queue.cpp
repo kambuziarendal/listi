@@ -117,6 +117,8 @@ int main(){
  }
  check(popup->IsHidden() && !window->FindView("operations"),
        "separate presentation starts hidden and leaves no integrated duplicate");
+ check(popup->KeyMenuBar() && popup->KeyMenuBar() == popup->FindView("preview size menu"),
+       "detached Operations uses its own keyboard menu");
  check(popup->Look() == B_TITLED_WINDOW_LOOK && popup->Feel() == B_NORMAL_WINDOW_FEEL &&
            !(popup->Flags() & (B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_NOT_ZOOMABLE)) &&
            popup->Workspaces() == window->Workspaces(),
@@ -169,13 +171,22 @@ int main(){
  popup->Lock();
  check(!popup->IsHidden() && popup->FindView("operation") == compactTitle,
        "Operations reopens the same report after closing the popup");
+ // Show() returns before app_server finishes raising the popup. Settle that
+ // transition before asking the browser to be the front tab of a new stack.
+ popup->Unlock();
+ window->Unlock();
+ check(wait([&] { return popup->IsActive() && popup->IsFront(); }),
+       "reopened Operations is on screen before stacking");
+ window->Lock();
+ popup->Lock();
  // Exercise app_server stacking rather than simulating a stack flag.
  BWindowStack stack(window);
  check(stack.AddWindow(popup) == B_OK && stack.HasWindow(popup), "fixture stacks operations with its owner");
  popup->Unlock();
  window->Activate();
  window->Unlock();
- check(wait([&] { return window->IsActive(); }), "browser tab is in front before attention");
+ check(wait([&] { return window->IsActive() && window->IsFront(); }),
+       "browser tab is active and in front before attention");
  Result fatCopy;
  fatCopy.completed = 1;
  fatCopy.copyLimitations = true;

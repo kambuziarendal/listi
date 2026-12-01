@@ -45,6 +45,20 @@ constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp', kAwaitReconnect = '
                  kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
                  kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
 
+class ConflictSizeMenuBar : public BMenuBar {
+public:
+  ConflictSizeMenuBar() : BMenuBar("preview size menu") {}
+
+  void AttachedToWindow() override {
+    auto *previous = Window()->KeyMenuBar();
+    BMenuBar::AttachedToWindow();
+    // When docked, leave keyboard navigation with the file manager's menu.
+    // In a standalone Operations window this can be the only menu bar.
+    if (previous)
+      Window()->SetKeyMenuBar(previous);
+  }
+};
+
 void RequireAvailableEndpoints(const Listi::Job &job, bool resolveLinks = false) {
   const auto requireAvailable = [resolveLinks](const std::string &path) {
     auto &volumes = Listi::InterruptedVolumes();
@@ -255,7 +269,7 @@ public:
     choices = new BGroupView(B_HORIZONTAL, 4);
     previewChoice = new BButton("preview identical conflicts", "Preview identical files…", new BMessage(kPreviewIdentical));
     previewNewer = new BButton("preview newer destinations", "Preview newer destinations…", new BMessage(kPreviewNewer));
-    sizeRules = new BMenuBar("preview size menu");
+    sizeRules = new ConflictSizeMenuBar();
     auto *sizeMenu = new BMenu("Preview by size");
     for (bool smaller : {false, true}) {
       auto *message = new BMessage(kPreviewSize);

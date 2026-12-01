@@ -147,38 +147,57 @@ public:
 };
 
 void CheckMoveToWindow() {
+  char root[] = "/boot/home/Listi-tab-move-XXXXXX";
+  Check(mkdtemp(root), "create disposable tab fixture");
+  const std::string moved = std::string(root) + "/transferred";
+  Check(mkdir(moved.c_str(), 0700) == 0, "create folder for the transferred tab");
   Preferences prefs;
   prefs.workspace = Workspace::einn;
-  auto *source = CreateMainWindow(prefs, {}, {}, false, {}, false);
-  auto *target = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  BrowserRequest request;
+  request.path = root;
+  auto *source = CreateMainWindow(prefs, {}, {}, false, {}, false, request);
+  prefs.operationsInWindow = true;
+  auto *target = CreateMainWindow(prefs, {}, {}, false, {}, false, request);
   BMessenger from(source), to(target);
   source->Show();
   target->Show();
+  Check(With(to, [](BWindow &w) {
+    if (w.FindView("preview size menu")) return false;
+    SuspendBrowserOperationsWindow(&w, true);
+    return w.FindView("preview size menu") && w.KeyMenuBar() == w.FindView("menu");
+  }), "redocking Operations preserves the destination's main keyboard menu");
   int64 id = 0;
   Check(With(from, [&](BWindow &w) {
     auto &bar = static_cast<PanelTools *>(w.FindView("first panel tools"))->FolderBar();
-    bar.OpenDirectory("/boot/system");
+    bar.OpenDirectory(moved.c_str());
     bar.Rename("Transferred");
     id = bar.ActiveId();
     w.MenusBeginning();
+    Check(w.KeyMenuBar() == w.FindView("menu"),
+          "keyboard navigation uses the main menu, not a docked conflict control");
     auto *item = w.KeyMenuBar()->FindItem(kMoveTabToWindow);
     const bool invoked = item && static_cast<BInvoker *>(item)->Invoke() == B_OK;
     w.MenusEnded();
     return invoked;
   }), "invoke the chosen destination from the native Window menu");
   Check(Wait([&] { return With(to, [&](BWindow &w) {
-    auto &bar = static_cast<PanelTools *>(w.FindView("first panel tools"))->FolderBar();
-    return bar.Count() == 2 && bar.ActiveId() == id && bar.Snapshot().alias == "Transferred";
+    auto &panel = *static_cast<PanelTools *>(w.FindView("first panel tools"));
+    auto &bar = panel.FolderBar();
+    return bar.Count() == 2 && bar.ActiveId() == id && bar.Snapshot().alias == "Transferred" &&
+           panel.Files().LocationValid() && !panel.Files().IsScanning() && panel.Files().Path() == moved;
   }); }), "destination keeps its original tab and accepts the selected tab identity");
   Check(With(from, [&](BWindow &w) {
     auto &bar = static_cast<PanelTools *>(w.FindView("first panel tools"))->FolderBar();
     return bar.Count() == 1 && !bar.CopyTab(id);
   }), "source window and its other tab remain open");
-  Check(With(from, [](BWindow &w) { return w.QuitRequested(); }), "source ready to close");
   Check(from.SendMessage(B_QUIT_REQUESTED) == B_OK, "source close request delivered");
   Check(Wait([&] { return !from.IsValid(); }), "source window closes independently");
+  Check(With(to, [&](BWindow &w) {
+    return static_cast<PanelTools *>(w.FindView("first panel tools"))->FolderBar().ActiveId() == id;
+  }), "destination still serves the transferred tab after the source closes");
   to.SendMessage(B_QUIT_REQUESTED);
   Check(Wait([&] { return !to.IsValid(); }), "destination window closes");
+  Check(rmdir(moved.c_str()) == 0 && rmdir(root) == 0, "transferred folder remains unchanged");
 }
 
 void CheckContextDetach() {
