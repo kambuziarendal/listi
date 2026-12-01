@@ -167,7 +167,9 @@ public:
       case kFinished: FinishLookup(); break;
       case kRelease: ShowMode(); break;
       case kTrack: ShowRecordings(); break;
-      case kRecording: PickRecording(); break;
+      case kRecording:
+        if (RememberRecording()) ShowChoices();
+        break;
       case kApply: Apply(); break;
       case kSaved:
         saving = false;
@@ -299,15 +301,20 @@ private:
   }
 
   void ShowMode() {
-    ShowChoices();
     ShowRecordings();
+    ShowChoices();
   }
 
   void ShowRecordings() {
+    const int32 i = result && !saving && releaseList->CurrentSelection() == 0
+                      ? trackList->CurrentSelection() : -1;
+    // Programmatic Select() and mouse/keyboard selection both queue notices.
+    // A late notice for the same track must not rebuild the choices underneath
+    // a click. Before moving to another track, retain the actual selected row.
+    if (i == recordingTrack) return;
+    if (RememberRecording()) ShowChoices();
     recordingTrack = -1;
     Empty(recordingList);
-    if (!result || saving || releaseList->CurrentSelection() != 0) return;
-    const int32 i = trackList->CurrentSelection();
     if (i < 0 || static_cast<size_t>(i) >= chosen.size()) return;
     recordingTrack = i;
     recordingList->AddItem(new BStringItem(result->matches[i].empty() ?
@@ -317,18 +324,19 @@ private:
     recordingList->Select(chosen[i] + 1);
   }
 
-  void PickRecording() {
+  bool RememberRecording() {
     const int32 i = recordingTrack;
-    if (!result || saving || releaseList->CurrentSelection() != 0 ||
-        i < 0 || i != trackList->CurrentSelection()) return;
+    if (!result || saving || i < 0 || static_cast<size_t>(i) >= chosen.size()) return false;
     const int32 row = recordingList->CurrentSelection();
-    if (row < 0 || static_cast<size_t>(row) > result->matches[i].size() || chosen[i] == row - 1) return;
+    if (row < 0 || static_cast<size_t>(row) > result->matches[i].size() || chosen[i] == row - 1)
+      return false;
     chosen[i] = row - 1;
-    ShowChoices();
+    return true;
   }
 
   void Apply() {
     if (saving || attempt || !result || !apply->IsEnabled()) return;
+    RememberRecording();
     std::vector<MusicChoice> choices;
     for (size_t i = 0; i < chosen.size(); ++i)
       if (const auto* tags = Choice(i))
