@@ -56,6 +56,15 @@ namespace {
 constexpr uint32 kRefreshDirectory = 'rdir';
 constexpr bigtime_t kRefreshInterval = 250000;
 
+// Names and native types from Haiku's audio MIME attribute definitions.
+struct MusicColumn {
+  const char *key, *title;
+  type_code type;
+};
+constexpr MusicColumn kMusicFields[] = {
+    {"Audio:Artist", "Artist", B_STRING_TYPE}, {"Audio:Album", "Album", B_STRING_TYPE},
+    {"Audio:Track", "Track", B_INT32_TYPE}};
+
 bool ColumnEntryUnchanged(const BMessage &action) {
   const char *path = action.GetString("clickedPath", nullptr);
   if (!path)
@@ -662,6 +671,48 @@ void Pane::UpdateNavigation() {
   back->SetEnabled(history.Back() >= 0);
   forward->SetEnabled(history.Forward() >= 0);
 }
+int64 Pane::MusicColumnsRevision() const {
+  if (scanning || !locationValid || mode != 0 || path[0] != '/' || IsSearchList())
+    return -1;
+  if (musicColumns)
+    return serial;
+  if (!musicFolder)
+    return -1;
+  size_t missing = 0;
+  for (const auto &field : kMusicFields)
+    if (std::find(attributeColumns.begin(), attributeColumns.end(), field.key) == attributeColumns.end())
+      ++missing;
+  return missing && attributeColumns.size() + missing <= 4 ? serial : -1;
+}
+
+void Pane::ConfigureDetails(BMessage *scan) {
+  if (IsSearchList()) {
+    if (!scan) list->SetAttributes({"Original folder"});
+    return;
+  }
+  std::vector<MusicColumn> fields;
+  for (const auto &key : attributeColumns)
+    fields.push_back({key.c_str(), key.c_str(), 0});
+  if (musicColumns)
+    for (const auto &field : kMusicFields)
+      if (std::find(attributeColumns.begin(), attributeColumns.end(), field.key) == attributeColumns.end())
+        fields.push_back(field);
+
+  std::vector<std::string> titles;
+  for (const auto &field : fields) {
+    if (scan) {
+      scan->AddString("attribute", field.key);
+      scan->AddUInt32("expectedType", field.type);
+    } else {
+      // A manually chosen attribute can itself be named "Artist", etc.
+      const bool ambiguous = field.type &&
+          std::find(attributeColumns.begin(), attributeColumns.end(), field.title) != attributeColumns.end();
+      titles.emplace_back(ambiguous ? field.key : field.title);
+    }
+  }
+  if (!scan) list->SetAttributes(titles);
+}
+
 void Pane::StartNavigation(const std::string &request, int target, bool trash,
                            bool restore, bool refresh, int64 connectionAttempt) {
   try {
@@ -693,6 +744,9 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   Listi::RetireReadWorker(queryWorker);
   queryRows.clear();
   const bool sameDirectory = !trash && path == request.c_str();
+  const bool leavePreset = musicColumns && (!sameDirectory || restore);
+  if (leavePreset) musicColumns = false;
+  musicFolder = false;
   if (ftpSourceView && (!sameDirectory || restore)) ftpSourceView->Leave();
   directoryRefreshPending = false;
   mediaReadSuspended = false;
@@ -743,8 +797,8 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     ClearRows();
     hasQuerySnapshot = false;
   }
-  if (IsSearchList() != wasQuery || restore)
-    list->SetAttributes(IsSearchList() ? std::vector<std::string>{"Original folder"} : attributeColumns);
+  if (IsSearchList() != wasQuery || restore || leavePreset)
+    ConfigureDetails();
   SetDisplayMode(LocationMode());
   navigationFailed = false;
   SetStatus("Reading directory...");
@@ -758,9 +812,10 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
       m.AddInt64("connectionAttempt", connectionAttempt) == B_OK;
   m.AddInt32("iconSize", mode == 0 || mode == MillerMode || mode == MiniIconMode ? 16 : 96);
   m.AddBool("trash", trash);
-  if (mode == 0)
-    for (auto &name : attributeColumns)
-      m.AddString("attribute", name.c_str());
+  if (mode == 0) {
+    m.AddBool("checkMusic", !trash);
+    ConfigureDetails(&m);
+  }
   BMessage check(kCheckScanDelivery);
   check.AddInt64("serial", serial);
   scanTimer.reset(new BMessageRunner(BMessenger(this), &check, 250000));
@@ -1172,13 +1227,23 @@ void Pane::MessageReceived(BMessage *m) {
     PublishDisplay();
     break;
   }
+  case kMusicColumns:
+    if (m->GetInt32("pane", -1) == id && m->GetInt64("scan", -1) == serial &&
+        MusicColumnsRevision() == serial) {
+      musicColumns = !musicColumns;
+      ConfigureDetails();
+      Reload();
+    }
+    break;
   case kShowAttributeColumn:
   case kClearAttributeColumns: {
     std::string name = m->GetString("attribute", "");
     BMessage reply(B_REPLY);
     if (m->what == kClearAttributeColumns) {
-      if (attributeColumns.empty())
+      if (attributeColumns.empty() && !musicColumns)
         break;
+      if (!IsSearchList())
+        list->Sort({0, true}); // Explicit Clear restores the regular name sort.
       attributeColumns.clear();
       attributeDetails = false;
     } else if (path[0] != '/' || Listi::IsVirtual(path.String())) {
@@ -1200,8 +1265,9 @@ void Pane::MessageReceived(BMessage *m) {
         attributeColumns.push_back(name);
       attributeDetails = true;
     }
+    musicColumns = false; // A subsequent explicit column choice takes precedence.
     if (!IsSearchList()) {
-      list->SetAttributes(attributeColumns);
+      ConfigureDetails();
       StartNavigation(path.String());
     }
     if (m->IsSourceWaiting())
@@ -1566,6 +1632,7 @@ void Pane::MessageReceived(BMessage *m) {
       restoring->focused.clear();
     }
     locationValid = error == nullptr;
+    musicFolder = locationValid && m->GetBool("musicFolder", false);
     if (locationValid)
       readme->SetNote(m->GetString("readmeName", ""), m->GetString("readmeText", ""));
     if (locationValid && restoring)

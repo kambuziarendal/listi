@@ -195,6 +195,7 @@ void MainWindowMenu::AddViewMenu() {
   fileView->AddSeparatorItem();
   fileView->AddItem(new BMenuItem("Use workspace default", resetView));
   viewMenu->AddItem(fileView);
+  AddCommand(viewMenu, "Music columns (Artist, Album, Track)", kMusicColumns)->SetEnabled(false);
   bankToggle = AddCommand(viewMenu, "Show function buttons", kToggleBank);
   fullBankToggle = AddCommand(viewMenu, "Full action buttons", kToggleFullBank);
   compactActions = new BMenu("Function actions");

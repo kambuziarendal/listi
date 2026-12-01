@@ -297,11 +297,13 @@ FileAttribute PropertySession::Attribute(const std::string &name) {
   }
   return a;
 }
-std::string AttributeCell(BNode &node, const char *name, type_code *type) {
+std::string AttributeCell(BNode &node, const char *name, type_code *type, type_code expectedType) {
   if (type)
     *type = 0;
   attr_info info;
   auto status = node.GetAttrInfo(name, &info);
+  if (expectedType && (status != B_OK || info.type != expectedType))
+    return {};
   if (status == B_ENTRY_NOT_FOUND)
     return "(missing)";
   if (status != B_OK)
@@ -309,19 +311,22 @@ std::string AttributeCell(BNode &node, const char *name, type_code *type) {
   FileAttribute value;
   value.type = info.type;
   if (info.size < 0 || info.size > off_t(MaxText + 1))
-    return AttributeTypeName(info.type) + " (" + std::to_string(info.size) +
+    return expectedType ? "" : AttributeTypeName(info.type) + " (" + std::to_string(info.size) +
            " bytes)";
   value.bytes.resize(info.size);
   if (info.size && node.ReadAttr(name, info.type, 0, value.bytes.data(),
                                  info.size) != info.size)
-    return "(changed)";
+    return expectedType ? "" : "(changed)";
+  // Some native audio taggers store CSTR bytes without the final NUL.
+  if (expectedType == B_STRING_TYPE && !value.bytes.empty() && value.bytes.back() != 0)
+    value.bytes.push_back(0);
   if (!Text(value))
-    return AttributeTypeName(info.type) + " (" + std::to_string(info.size) +
+    return expectedType ? "" : AttributeTypeName(info.type) + " (" + std::to_string(info.size) +
            " bytes)";
   if (type)
     *type = info.type;
   if (value.text.empty())
-    return "(empty)";
+    return expectedType ? "" : "(empty)";
   std::replace_if(
       value.text.begin(), value.text.end(),
       [](char c) { return c == '\n' || c == '\r' || c == '\t'; }, ' ');

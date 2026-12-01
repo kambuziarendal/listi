@@ -631,19 +631,41 @@ public:
     Redraw();
   }
   void SetAttributes(const std::vector<std::string> &names) override {
-    if (!attributes.empty()) {
-      // Native RemoveColumn does not remove pointers from the sort list.
-      list->ClearSortColumns();
-      list->SetSortColumn(list->name, false, true);
+    size_t keep = 0;
+    while (keep < attributes.size() && keep < names.size()) {
+      BString title;
+      attributes[keep]->GetColumnName(&title);
+      if (names[keep] != title.String()) break;
+      ++keep;
     }
-    while (!attributes.empty()) {
+    if (keep < attributes.size()) {
+      // Native RemoveColumn leaves its pointer in the sort list. Preserve
+      // the sort order of surviving columns before dropping the old suffix.
+      BMessage state, retained;
+      list->SaveState(&state);
+      list->ClearSortColumns();
+      retained.AddBool("sortingenabled", list->SortingEnabled());
+      int32 id;
+      for (int32 i = 0; state.FindInt32("sortID", i, &id) == B_OK; ++i) {
+        if (id >= int32(3 + keep)) continue;
+        bool ascending = true;
+        state.FindBool("sortascending", i, &ascending);
+        retained.AddInt32("sortID", id);
+        retained.AddBool("sortascending", ascending);
+      }
+      if (retained.HasInt32("sortID"))
+        list->LoadState(&retained);
+      else
+        list->SetSortColumn(list->name, false, true);
+    }
+    while (attributes.size() > keep) {
       auto column = attributes.back();
       list->RemoveColumn(column);
       delete column;
       attributes.pop_back();
     }
-    for (auto &name : names) {
-      auto column = new AttributeColumn(name.c_str());
+    for (size_t i = keep; i < names.size(); ++i) {
+      auto column = new AttributeColumn(names[i].c_str());
       list->AddColumn(column, 3 + attributes.size());
       attributes.push_back(column);
     }

@@ -1010,6 +1010,14 @@ public:
     const bool flat = page == PanelPage::Flat;
     const auto &bar = split->Panel(split->Source()).FolderBar();
     const bool filePage = page == PanelPage::Files;
+    auto *music = menu->FindItem(kMusicColumns);
+    const int64 revision = filePage ? pane.MusicColumnsRevision() : -1;
+    auto *toggle = new BMessage(kMusicColumns);
+    toggle->AddInt32("pane", split->Source());
+    toggle->AddInt64("scan", revision);
+    music->SetMessage(toggle);
+    music->SetMarked(revision >= 0 && pane.ShowsMusicColumns());
+    music->SetEnabled(revision >= 0);
     menu->SetTabDestinations(WindowId(), split->Source(), bar.ActiveId(), filePage);
     menu->FindItem(kDeferCopy)->SetEnabled(!prefs.SinglePane() && split->AllowsCommand(kDeferCopy) &&
         menu->FindItem(kCopy)->IsEnabled());

@@ -22,6 +22,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <fs_info.h>
 #include <map>
 #include <sys/stat.h>
 namespace {
@@ -304,6 +305,8 @@ public:
       if (++count == batchLimit)
         send();
     };
+    bool checkMusic = false;
+    int64 regularFiles = 0, audioFiles = 0;
     std::string inspectionWarning;
     auto row = [&](const char *full, const char *label, bool parent = false,
                    int directory = -1, const struct stat *opened = nullptr,
@@ -358,24 +361,35 @@ public:
       const bool cells = !parent && (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) &&
                          m->HasString("attribute");
       const bool localIcon = icons && (S_ISREG(targetMode) || S_ISDIR(targetMode));
-      if (cells || localIcon) {
+      const bool checkType = checkMusic && !parent && S_ISREG(st.st_mode);
+      if (checkType)
+        ++regularFiles;
+      if (cells || localIcon || checkType) {
         entry_ref ref;
         if (opened)
           ref = entry_ref(opened->st_dev, opened->st_ino, label);
         else if (BEntry(full, false).GetRef(&ref) != B_OK)
           ref = entry_ref();
-        if (cells && ref.name) {
+        if ((cells || checkType) && ref.name) {
           BNode node(&ref);
           node_ref observed;
           bool same = node.GetNodeRef(&observed) == B_OK &&
                       observed.device == st.st_dev &&
                       observed.node == st.st_ino;
+          if (checkType && same) {
+            char type[B_MIME_TYPE_LENGTH];
+            if (BNodeInfo(&node).GetType(type) == B_OK && !strncasecmp(type, "audio/", 6) &&
+                BMimeType::IsValid(type))
+              ++audioFiles;
+          }
           const char *key;
           for (int32 i = 0;
                i < 4 && m->FindString("attribute", i, &key) == B_OK; ++i) {
             type_code type = 0;
-            auto cell =
-                same ? Listi::AttributeCell(node, key, &type) : "(unavailable)";
+            uint32 expected = 0;
+            m->FindUInt32("expectedType", i, &expected);
+            auto cell = same ? Listi::AttributeCell(node, key, &type, expected)
+                             : expected ? "" : "(unavailable)";
             // Bound the BMessage batch even for large string attributes.
             if (cell.size() > 160) {
               size_t end = 160;
@@ -556,6 +570,9 @@ public:
           struct stat opened;
           const bool identified = fstat(dirfd(dir), &opened) == 0;
           if (identified) {
+            fs_info info;
+            checkMusic = m->GetBool("checkMusic", false) && !fs_stat_dev(opened.st_dev, &info) &&
+                         (info.flags & B_FS_HAS_ATTR) && !(info.flags & B_FS_IS_SHARED);
             done.AddInt64("folderDevice", opened.st_dev);
             done.AddInt64("folderNode", opened.st_ino);
           }
@@ -642,6 +659,8 @@ public:
       if (!inspectionWarning.empty() &&
           done.AddString("inspectionWarning", inspectionWarning.c_str()) != B_OK)
         scanError = "Incomplete directory listing. Reload to try again.";
+      if (checkMusic && inspectionWarning.empty() && audioFiles > regularFiles / 2)
+        done.AddBool("musicFolder", true);
       if (scanError.empty())
         done.AddInt64("rowTotal", total);
       else
