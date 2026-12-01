@@ -448,11 +448,20 @@ bool Leaf(const std::string &name) {
       name.find('/') == std::string::npos;
 }
 
-void RestoreBytes(int output, int store, const BMessage &entry, const std::atomic_bool &cancel) {
+std::string ObjectDigest(const BMessage &entry) {
   std::string digest = entry.GetString("digest", "");
   Require(Token(digest, "0123456789abcdef", 64) && digest.size() == 64, "Invalid history digest.");
-  FD input(openat(store, ("object-" + digest).c_str(),
-                  O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC), "Open saved file");
+  return digest;
+}
+
+int OpenObject(int store, const std::string &digest) {
+  return openat(store, ("object-" + digest).c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+}
+
+void RestoreBytes(int output, int store, const BMessage &entry, const std::atomic_bool &cancel) {
+  const auto digest = ObjectDigest(entry);
+  FD input(OpenObject(store, digest),
+           "Open saved file");
   const auto before = Stat(input.fd);
   Require(S_ISREG(before.st_mode), "Invalid content object.");
   Require(Digest(input.fd, output, cancel, before.st_size) == digest &&
@@ -675,6 +684,48 @@ BMessage HistoryStore::Browse(const std::string &point) const {
   Require(node.Unflatten(&stream) == B_OK && S_ISDIR(node.GetInt32("mode", 0)), "Invalid history point.");
   state->store->Verify();
   return node;
+}
+
+namespace {
+std::string ReadComparisonBytes(int fd, size_t limit) {
+  const auto before = Stat(fd);
+  Require(S_ISREG(before.st_mode), "Not a regular file.");
+  Require(before.st_size >= 0 && uint64(before.st_size) <= limit,
+          "File exceeds the comparison limit (" + std::to_string(limit) + " bytes).");
+  auto bytes = Read(fd, limit);
+  Require(Unchanged(before, Stat(fd)), "File changed during comparison.");
+  return bytes;
+}
+}
+
+std::string HistoryStore::ReadSavedFile(const std::string &point, const std::string &relative,
+                                        size_t limit) const {
+  const auto digest = ObjectDigest(FindRegularFile(Browse(point), relative));
+  FD object(OpenObject(state->store->Descriptor(), digest), "Open saved content");
+  auto bytes = ReadComparisonBytes(object.fd, limit);
+  Sha256 hash;
+  hash.Update(bytes.data(), bytes.size());
+  Require(hash.Finish() == digest, "Saved file content is damaged.");
+  state->store->Verify();
+  return bytes;
+}
+
+std::string HistoryStore::ReadCurrentFile(const std::string &relative, size_t limit) const {
+  const fs::path path(relative);
+  Require(state->root && !path.empty() && path.is_relative(), "No local source folder.");
+  state->root->Verify();
+  int parent = state->root->Descriptor();
+  std::unique_ptr<FD> opened;
+  for (auto part = path.begin(); part != path.end(); ++part) {
+    Require(Leaf(*part), "Invalid relative path.");
+    int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+    if (std::next(part) != path.end()) flags |= O_DIRECTORY;
+    opened = std::make_unique<FD>(openat(parent, part->c_str(), flags), "Open current file");
+    parent = opened->fd;
+  }
+  auto bytes = ReadComparisonBytes(parent, limit);
+  state->root->Verify();
+  return bytes;
 }
 
 void HistoryStore::Save(const std::atomic_bool &cancel) const {

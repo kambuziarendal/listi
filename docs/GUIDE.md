@@ -1019,6 +1019,12 @@ Use a destination parent that other processes do not edit. When a
 connected history folder is gone or replaced, close the history window and
 reopen it to explicitly connect again.
 
+In **Files → Folder history…**, select a version and a regular file, then
+choose **Compare with current**. The two read-only columns show the saved text
+and the current file at the same relative path. No restore is needed. Each
+side accepts complete UTF-8 text up to 256 KiB; missing, damaged, binary or
+larger content is marked unavailable rather than shown as an empty file.
+
 ## Automatic folder history (optional)
 
 1. In Listi, choose **Files → Automatic history settings…**. It starts off

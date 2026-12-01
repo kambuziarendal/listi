@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "FolderHistory.h"
 #include "LeafName.h"
+#include "InspectorContent.h"
 #include "HistorySettings.h"
 #include "AutomaticHistory.h"
 #include "FolderHistoryListing.h"
@@ -20,6 +21,7 @@
 #include <Slider.h>
 #include <StringView.h>
 #include <TextControl.h>
+#include <TextView.h>
 #include <Window.h>
 #include <algorithm>
 #include <cstdlib>
@@ -37,7 +39,7 @@ namespace Listi {
 namespace {
 namespace fs = std::filesystem;
 constexpr uint32 kOpen = 'fbop', kChoose = 'fbch', kChosen = 'fbcn', kSave = 'fbsv',
-    kLoad = 'fbld', kOlder = 'fbol', kNewer = 'fbnw', kSelect = 'fbse',
+    kCompare = 'fbcm', kLoad = 'fbld', kOlder = 'fbol', kNewer = 'fbnw', kSelect = 'fbse',
     kPickFile = 'fbpf', kPickFolder = 'fbpd', kRestore = 'fbrs', kDone = 'fbdn',
     kCancel = 'fbca', kRefresh = 'fbrf', kSuggest = 'fbsu', kConfirm = 'fbcf', kBack = 'fbbk';
 std::atomic_int active{0};
@@ -90,12 +92,59 @@ public:
   }
 };
 
+struct ComparisonSide {
+  std::string text, error;
+};
+
+template<class Reader>
+ComparisonSide ReadComparison(Reader read) {
+  try {
+    auto bytes = read();
+    Inspector::ValidateText(bytes);
+    Inspector::NormalizeNewlines(bytes);
+    return {std::move(bytes), {}};
+  } catch (const std::exception &error) {
+    return {{}, error.what()};
+  }
+}
+
+void ShowComparison(const std::string &file, const std::string &point,
+                    const ComparisonSide &saved, const ComparisonSide &current) {
+  auto *window = new BWindow(BRect(120, 100, 880, 520), "Compare with current",
+                             B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS);
+  auto layout = BLayoutBuilder::Group<>(window, B_VERTICAL);
+  layout.SetInsets(B_USE_SMALL_SPACING);
+  auto *path = new BStringView("comparison path", file.c_str());
+  path->SetTruncation(B_TRUNCATE_MIDDLE);
+  path->SetToolTip(file.c_str());
+  layout.Add(path);
+  auto columns = layout.AddGroup(B_HORIZONTAL);
+  auto add = [&](const char *name, std::string label, const ComparisonSide &side) {
+    if (!side.error.empty()) label += " (unavailable)";
+    else if (side.text.empty()) label += " (empty file)";
+    auto *heading = new BStringView(nullptr, label.c_str());
+    heading->SetTruncation(B_TRUNCATE_END);
+    heading->SetToolTip(label.c_str());
+    auto *text = new BTextView(name);
+    text->MakeEditable(false);
+    text->SetText(side.error.empty() ? side.text.c_str() : side.error.c_str());
+    auto *scroll = new BScrollView(nullptr, text, 0, false, true);
+    columns.AddGroup(B_VERTICAL, B_USE_SMALL_SPACING, 1).Add(heading).Add(scroll).End();
+  };
+  add("saved text", "Saved: " + PointDate(point), saved);
+  add("current text", "Current", current);
+  window->AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
+  window->MoveOnScreen();
+  window->Show();
+}
+
 struct Task {
   std::atomic_bool cancel{false};
   std::mutex lock;
   std::shared_ptr<HistoryStore> store;
   std::vector<std::string> points;
   HistoryRows rows;
+  ComparisonSide saved, current;
   std::string notice, suggestion, file;
   bool manual = false, failed = false;
 };
@@ -139,7 +188,10 @@ public:
     notice->SetTruncation(B_TRUNCATE_END);
     controls.Add(notice);
     if (panel < 0) {
-      if (!savedOnly) save = Button("Save version", kSave);
+      if (!savedOnly) {
+        save = Button("Save version", kSave);
+        compare = Button("Compare with current", kCompare);
+      }
       one = Button("Restore file…", kPickFile);
       all = Button("Restore folder…", kPickFolder);
       cancel = Button("Cancel", kCancel);
@@ -153,7 +205,7 @@ public:
       SetViewVisible(confirmRow, false);
       actions = new BGroupView(B_HORIZONTAL);
       auto buttons = BLayoutBuilder::Group<>(actions, B_HORIZONTAL);
-      if (save) buttons.Add(save);
+      if (save) buttons.Add(save).Add(compare);
       buttons.Add(cancel).AddGlue().Add(one).Add(all);
       controls.Add(actions, 0);
     }
@@ -171,7 +223,7 @@ public:
 
   void AttachedToWindow() override {
     BGroupView::AttachedToWindow();
-    for (auto *button : {older, newer, choose, refresh, save, cancel, one, all, confirm, back})
+    for (auto *button : {older, newer, choose, refresh, save, compare, cancel, one, all, confirm, back})
       if (button) button->SetTarget(this);
     list->SetTarget(this);
     timeline->SetTarget(this);
@@ -197,6 +249,10 @@ public:
       break;
     }
     case kSave: Start(kSave); break;
+    case kCompare:
+      if (compare && !task && !loaded.empty() && loaded == Wanted() && SelectedFile())
+        Start(kCompare, {}, SelectedFile()->path);
+      break;
     case kCancel:
       if (task) {
         task->cancel = true;
@@ -293,6 +349,7 @@ private:
       cancel->SetEnabled(task && !task->cancel);
       all->SetEnabled(!task && !loaded.empty() && loaded == id);
       one->SetEnabled(all->IsEnabled() && SelectedFile());
+      if (compare) compare->SetEnabled(one->IsEnabled());
     }
   }
   void Pick(bool restore, const std::string &file) {
@@ -363,6 +420,15 @@ private:
               work->store = std::move(history);
             } else if (action == kLoad) {
               work->rows = DescribeVersion(*history, id, previous, work->notice, work->cancel);
+            } else if (action == kCompare) {
+              work->file = (fs::path(history->SourcePath()) / file).string();
+              work->saved = ReadComparison([&] {
+                return history->ReadSavedFile(id, file, Inspector::TextLimit);
+              });
+              work->current = ReadComparison([&] {
+                return history->ReadCurrentFile(file, Inspector::TextLimit);
+              });
+              work->notice = "Comparison opened.";
             } else if (action == kSuggest) {
               const fs::path original(file.empty() ? history->SourcePath() : file);
               work->suggestion = SuggestCopy(path, original.filename(), file.empty());
@@ -414,6 +480,8 @@ private:
                               : points.empty() ? 0 : int32(points.size()) - 1);
       if (points.empty()) Status("No versions saved yet.");
       else Start(kLoad);
+    } else if (kind == kCompare && !work->failed) {
+      ShowComparison(work->file, loading, work->saved, work->current);
     } else if (kind == kSuggest && !work->failed && loading == Wanted()) {
       pendingPoint = loading;
       pendingFile = std::move(work->file);
@@ -449,7 +517,7 @@ private:
   const int32 panel;
   const bool savedOnly;
   BButton *older, *newer, *refresh, *choose, *close = nullptr, *save = nullptr,
-          *one = nullptr, *all = nullptr, *cancel = nullptr;
+          *compare = nullptr, *one = nullptr, *all = nullptr, *cancel = nullptr;
   BSlider *timeline;
   BListView *list;
   BStringView *header, *notice;
