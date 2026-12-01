@@ -782,6 +782,17 @@ void Pane::RequestVisibleIcon(PaneEntry &row) {
     pendingIcons[row.path] = &row;
   }
 }
+void Pane::ForgetGitHub() {
+  history.ForgetGitHub();
+  sidebar->ForgetGitHub();
+  if (Listi::GitHubPath(Path())) {
+    locationValid = false;
+    Navigate("/boot/home");
+  } else {
+    sidebar->UpdateLocation();
+    UpdateNavigation();
+  }
+}
 void Pane::Reload() {
   if (!Window())
     return;

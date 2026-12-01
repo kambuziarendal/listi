@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "GitHubFile.h"
+#include "GitHubEpoch.h"
 #include <Json.h>
 #include <JsonMessageWriter.h>
 #include <algorithm>
@@ -70,6 +71,7 @@ std::vector<FileEntry> Tree(const Location &folder, const std::string &id,
 }
 }
 std::vector<FileEntry> ListGitHub(const Location &location, const TransferControl &control) {
+  const auto suffix = GitHubRowSuffix();
   Location folder = location;
   folder.path = "/";
   auto entries = Tree(folder, "HEAD", control);
@@ -88,6 +90,9 @@ std::vector<FileEntry> ListGitHub(const Location &location, const TransferContro
       break;
     start = end + 1;
   }
+  if (suffix != GitHubRowSuffix())
+    throw std::runtime_error("GitHub account changed. Reload this folder.");
+  for (auto &entry : entries) entry.providerIdentity += suffix;
   return entries;
 }
 bool StatGitHub(const Location &location, FileEntry &entry, const TransferControl &control) {
@@ -115,11 +120,13 @@ void ReadGitHub(const Location &location, const DataSink &sink, const TransferCo
       throw std::runtime_error("GitHub file no longer exists.");
     entry = &resolved;
   }
+  CheckGitHubRow(entry->providerIdentity);
+  const auto blob = entry->providerIdentity.substr(0, 40);
   if (entry->path != location.URL() || entry->directory || entry->link ||
-      !entry->sizeKnown || entry->size < 0 || !ObjectId(entry->providerIdentity))
+      !entry->sizeKnown || entry->size < 0 || !ObjectId(blob))
     throw std::runtime_error("Select an ordinary GitHub file.");
   int64_t remaining = entry->size;
-  GetGitHubObject(location, "blobs/" + entry->providerIdentity, true, [&](const char *p, size_t n) {
+  GetGitHubObject(location, "blobs/" + blob, true, [&](const char *p, size_t n) {
     if (n > static_cast<uint64_t>(remaining))
       throw std::runtime_error("GitHub blob length does not match the repository entry.");
     sink(p, n);

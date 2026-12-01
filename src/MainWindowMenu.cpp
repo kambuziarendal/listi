@@ -2,6 +2,7 @@
 #include "MainWindowMenu.h"
 #include "DuplicateReview.h"
 #include "CommandPalette.h"
+#include "GitHubAccount.h"
 #include "WorkspaceSplit.h"
 #include "Common.h"
 #include "FlatView.h"
@@ -204,6 +205,7 @@ void MainWindowMenu::AddListiMenu() {
   auto view = new BMenu("Listi");
   AddCommand(view, "Switch panel", kSwitch, 'S');
   AddCommand(view, "Same folder in other panel", kSame, 'S', B_SHIFT_KEY);
+  AddCommand(view, "Sign in to GitHub…", Listi::kGitHubAccount);
   AddCommand(view, "Connect to server...", kNetwork, 'K');
   AddCommand(view, "Add to Haiku file panel favorites…", kFilePanelFavorite);
   AddCommand(view, "Refresh", kRefresh, 'L');

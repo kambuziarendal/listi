@@ -70,6 +70,7 @@ private:
   const bool standalone;
   int page = 1, lastPage = 0;
   bool playing = false;
+  uint64_t gitHubPreviewEpoch = 0;
   std::string path, caption = "Select a file to inspect";
   std::optional<std::string> pendingFile;
 };

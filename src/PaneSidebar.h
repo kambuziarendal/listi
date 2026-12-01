@@ -30,6 +30,7 @@ public:
   void UpdateMode(const WorkspaceLayout &);
   void ToggleFocus();
   void ResetTree();
+  void ForgetGitHub();
   void ShowTreePath();
   void SetPlaces(const Listi::SavedPlaces &, bool writable);
   void UpdateLocation();

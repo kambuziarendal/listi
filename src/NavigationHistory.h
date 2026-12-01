@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "GitHubEpoch.h"
 #include <algorithm>
 #include <cstdint>
 #include <map>
@@ -80,6 +81,20 @@ public:
         recentFolders.pop_back();
     }
     return true;
+  }
+
+  void ForgetGitHub() {
+    // Remove from the back so the indices of earlier visits remain valid.
+    for (int i = int(visits.size()) - 1; i >= 0; --i) {
+      if (!GitHubPath(visits[i].path)) continue;
+      visits.erase(visits.begin() + i);
+      if (i == cursor) detached = true;
+      if (cursor >= i) --cursor;
+      if (i == destination) destination = -1;
+      else if (destination > i) --destination;
+    }
+    recentFolders.erase(std::remove_if(recentFolders.begin(), recentFolders.end(), GitHubPath),
+                        recentFolders.end());
   }
 
 private:

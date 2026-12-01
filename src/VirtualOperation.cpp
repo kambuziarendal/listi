@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ComparedCopyJob.h"
+#include "GitHubEpoch.h"
 #include "JobReportStore.h"
 #include "DirectoryFinalization.h"
 #include "RemovableCopy.h"
@@ -440,6 +441,11 @@ struct Runner {
   std::map<std::string, bool> localUploadPlan;
   LocalDownloadPlan localDownloadPlan;
   void Guard() {
+    if (GitHubPath(selectedSource)) {
+      const auto row = job.expectedRemoteSources.find(selectedSource);
+      if (row != job.expectedRemoteSources.end())
+        CheckGitHubRow(row->second.providerIdentity);
+    }
     if (job.checkDestinationWindow)
       job.checkDestinationWindow();
     if (InterruptedVolumes().Contains(selectedSource))
@@ -1010,7 +1016,7 @@ struct Runner {
         if (lstat(temp.path.c_str(), &staged) || staged.st_dev != temp.file.st_dev ||
             staged.st_ino != temp.file.st_ino || staged.st_size != source.size)
           throw std::runtime_error("Cannot verify the staged GitHub blob.");
-        publish.checkDestinationWindow = [&] { Guard(); };
+        publish.checkDestinationWindow = [&] { CheckGitHubRow(source.providerIdentity); Guard(); };
         done = RunComparedCopy(publish, local, staged);
       } else
         done = Run(publish, local);

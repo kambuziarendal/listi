@@ -180,6 +180,18 @@ std::string FolderTabs::DescribeTab(int64 id) const {
       return "Tab " + std::to_string(i + 1) + ": " + LabelAt(i);
   return {};
 }
+void FolderTabs::ForgetGitHub() {
+  auto forget = [](FolderTab &tab) {
+    if (GitHubPath(tab.state.location)) {
+      tab.state = {};
+      tab.alias.clear();
+    } else
+      tab.state.history.ForgetGitHub();
+  };
+  for (auto &tab : tabs) forget(tab);
+  if (closed) forget(*closed);
+  Rebuild();
+}
 void FolderTabs::ForgetUnmountedDevice(int32 device) {
   if (device < 0)
     return;

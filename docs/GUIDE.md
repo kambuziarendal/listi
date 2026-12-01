@@ -1089,6 +1089,52 @@ pointer is a repository file, not the large object it refers to. Failed or
 incomplete listings are reported as errors. If GitHub limits anonymous
 requests, wait before reloading the folder.
 
+### Optional access to private GitHub repositories
+
+Public browsing does not need an account. For a private repository, open
+**Listi > Sign in to GitHub…**. Choose one of these read-only workflows:
+
+- **GitHub App:** enter the public client ID for the Listi GitHub App (or
+  use the ID prefilled from `LISTI_GITHUB_CLIENT_ID`) and click **Sign in
+  with browser**. Listi opens **https://github.com/login/device** in your
+  ordinary browser. Enter the short code displayed in Listi there, check the
+  app name and approve. **Cancel sign-in** abandons a pending request. If a
+  code expires or you deny access, start again to get a fresh code. This
+  uses a GitHub App user token, not an installation token: only repositories
+  available to both your account and the app installation are accessible.
+- **Fine-grained personal access token:** on GitHub, go to **Settings >
+  Developer settings > Personal access tokens > Fine-grained tokens**.
+  Choose the appropriate resource owner, **Only select repositories**, an
+  expiry, and **Contents: Read-only** with the required **Metadata:
+  Read-only**. Leave other permissions ungranted. Enter the token only in
+  Listi’s masked **Fine-grained read token** field and click **Use token**.
+  This is a separate fallback: access is governed by that token and any
+  organization approval, not by a Listi app installation. Listi issues
+  read requests; it cannot reduce the privileges of a token issued elsewhere.
+
+After Listi displays **Signed in as** and your account name, enter the
+repository URL in the panel and use the same folder navigation and single-file
+copy as above. Existing destination files are not overwritten. Listi keeps
+the credential in RAM for this process; it does not save it in settings.
+**Log out** clears local authorization, GitHub panel listings and GitHub
+navigation history (including suspended tabs). It does not remove copies you
+deliberately saved to disk, sign out your browser, or revoke a grant at
+GitHub. Use GitHub’s settings if you want to revoke it there as well.
+
+**App owner setup:** This source tree has no registered Listi client ID.
+The owner must create a **GitHub App** under the owner’s **Settings >
+Developer settings > GitHub Apps > New GitHub App**. Give it a Listi name
+and its real homepage. Enable **Device Flow**, disable unneeded webhooks,
+grant repository **Contents: Read-only** and required **Metadata: Read-only**
+only, and leave account/organization permissions unset. Choose the intended
+installation audience. Install the app in the account or organization
+holding the private repository, choosing **Only select repositories**.
+Provide the app’s **Client ID** (not its numeric App ID, client secret or
+private key) to Listi users. Paste the ID in the sign-in window or set the
+public `LISTI_GITHUB_CLIENT_ID` environment variable before launching Listi.
+No client secret, private key, broad OAuth `repo` scope, or token in a
+command line is needed.
+
 ## Network locations
 
 SMB, SFTP, FTP and FTPS use the panel and job interface. Capabilities and recovery

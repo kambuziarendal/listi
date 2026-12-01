@@ -2,6 +2,8 @@
 #include "DynamicLibrary.h"
 #include "CurlLibrary.h"
 #include "GitHubFile.h"
+#include "GitHubAccount.h"
+#include "GitHubEpoch.h"
 #include "SftpFile.h"
 #include "VirtualFile.h"
 #include <algorithm>
@@ -520,15 +522,59 @@ bool RecheckFtpListingEntry(const Location &location, FileEntry &current,
   return StatNetwork(location, current, control);
 }
 
+std::string GitHubLoginRequest(GitHubLoginEndpoint endpoint, const std::string &form,
+                               const std::string &token, const TransferControl &control) {
+  Location github;
+  github.scheme = "https";
+  CurlSession request(github, control);
+  const bool user = endpoint == GitHubLoginEndpoint::User;
+  const char *url = user ? "https://api.github.com/user" :
+      endpoint == GitHubLoginEndpoint::DeviceCode ? "https://github.com/login/device/code" :
+                                                   "https://github.com/login/oauth/access_token";
+  request.Set(CURLOPT_URL, url);
+  request.Set(CURLOPT_USERAGENT, "Listi");
+  request.Set(CURLOPT_TIMEOUT, 30L);
+  request.Command("Accept: application/json");
+  if (user)
+    request.Command("Authorization: Bearer " + token);
+  else
+    request.Set(CURLOPT_POSTFIELDS, form.c_str());
+  request.Set(CURLOPT_HTTPHEADER, request.commands);
+  std::string body;
+  request.sink = [&](const char *p, size_t n) {
+    if (n > 65536 - body.size()) throw std::runtime_error("Invalid GitHub response.");
+    body.append(p, n);
+  };
+  try {
+    request.Perform();
+  } catch (const std::runtime_error &) {
+    throw std::runtime_error("GitHub sign-in request failed. Check the connection and retry.");
+  }
+  long code = 0;
+  LIBCALL(request.lib, curl_easy_getinfo)(request.curl, CURLINFO_RESPONSE_CODE, &code);
+  if (code != 200 && !(endpoint == GitHubLoginEndpoint::Exchange && code == 400))
+    throw std::runtime_error("GitHub did not accept the sign-in request (HTTP " +
+                             std::to_string(code) + ").");
+  return body;
+}
+
 void GetGitHubObject(const Location &repository, const std::string &object, bool raw,
                      const DataSink &sink, const TransferControl &control) {
-  CurlSession request(repository, control);
+  const auto access = CurrentGitHubAccess();
+  auto guarded = control;
+  guarded.proceed = [&] { return access.epoch == gitHubEpoch.load() &&
+                                 (!control.proceed || control.proceed()); };
+  CurlSession request(repository, guarded);
   const auto url = "https://api.github.com/repos/" + repository.repository + "/git/" + object;
   request.Set(CURLOPT_URL, url.c_str());
   request.Set(CURLOPT_USERAGENT, "Listi");
   request.Command(raw ? "Accept: application/vnd.github.raw+json" : "Accept: application/vnd.github+json");
   request.Set(CURLOPT_HTTPHEADER, request.commands);
   request.Set(CURLOPT_FAILONERROR, 1L);
+  if (!access.token.empty()) {
+    request.Command("Authorization: Bearer " + access.token);
+    request.Set(CURLOPT_HTTPHEADER, request.commands);
+  }
   request.sink = sink;
   auto status = [&] {
     long code = 0;
@@ -540,12 +586,17 @@ void GetGitHubObject(const Location &repository, const std::string &object, bool
   } catch (const std::runtime_error &error) {
     const long code = status();
     if (code == 403 || code == 429)
-      throw std::runtime_error("GitHub denied access or limited anonymous API requests (HTTP " +
+      throw std::runtime_error("GitHub denied access or limited API requests (HTTP " +
                                std::to_string(code) + "). Try again later.");
+    if (code == 401)
+      throw std::runtime_error("GitHub no longer accepts this sign-in. Log out and sign in again (HTTP 401).");
     if (code == 404)
-      throw std::runtime_error("GitHub repository or object is unavailable to anonymous readers (HTTP 404).");
+      throw std::runtime_error("GitHub repository or object is unavailable with the current GitHub access (HTTP 404).");
+    if (!access.token.empty())
+      throw std::runtime_error("GitHub request failed. Check the connection and the repository access.");
     throw std::runtime_error(std::string("GitHub request failed: ") + error.what());
   }
+  guarded.Check();
   if (status() != 200)
     throw std::runtime_error("Unexpected GitHub HTTP response: " + std::to_string(status()));
 }

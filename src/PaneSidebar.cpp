@@ -251,6 +251,7 @@ void PaneSidebar::ShowTreePath() {
     tree->ShowPath(pane.SearchRoot());
 }
 
+void PaneSidebar::ForgetGitHub() { tree->ForgetGitHub(); }
 void PaneSidebar::ResetTree() { tree->Reset(); }
 
 void PaneSidebar::AddSidebarModes(BMenu &choices, bool menuField) {

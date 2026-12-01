@@ -8,6 +8,8 @@
 #include <Invoker.h>
 #include <sys/utsname.h>
 #include "MainWindow.h"
+#include "GitHubAccount.h"
+#include "GitHubEpoch.h"
 #include "WindowOverview.h"
 #include "FolderTabs.h"
 #include <Screen.h>
@@ -158,6 +160,7 @@ constexpr uint32 kDismissOpenGuidance = 'opgx';
 std::atomic<int> browserCount{0};
 class MainWindow : public Listi::WorkingWindow {
   BMessenger overview, guide;
+  uint64_t observedGitHubEpoch = Listi::gitHubEpoch.load();
   std::vector<BMessage> historyPairs;
   bool readingConfig = false, refreshConfig = false, automaticEnabled = false;
   std::string titleLocation;
@@ -1074,6 +1077,25 @@ public:
     return true;
   }
   void MessageReceived(BMessage *m) override {
+    if (m->what == Listi::kGitHubAccount) {
+      Listi::OpenGitHubAccount();
+      return;
+    }
+    // The existing periodic queue wake also covers a dropped notification.
+    const auto epoch = Listi::gitHubEpoch.load();
+    if (epoch != observedGitHubEpoch) {
+      const bool loggedOut = Listi::gitHubLastLogout.load() > observedGitHubEpoch;
+      observedGitHubEpoch = epoch;
+      for (int side = 0; side < 2; ++side) {
+        if (loggedOut) {
+          split->Panel(side).FolderBar().ForgetGitHub();
+          panes[side]->ForgetGitHub();
+        } else if (Listi::GitHubPath(panes[side]->Path()))
+          panes[side]->Reload();
+      }
+      split->UpdatePreviews();
+    }
+    if (m->what == Listi::kGitHubChanged) return;
     if (m->what == B_NODE_MONITOR && m->GetInt32("opcode", 0) == B_DEVICE_UNMOUNTED) {
       for (int side = 0; side < 2; ++side) {
         split->Panel(side).FolderBar().ForgetUnmountedDevice(m->GetInt32("device", -1));

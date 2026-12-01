@@ -4,6 +4,7 @@
 #include "StagingSpace.h"
 #include "AdaptiveScrollView.h"
 #include "ImagePreview.h"
+#include "GitHubEpoch.h"
 #include "WindowOverview.h"
 #include "WorkspaceSplit.h"
 #include "ViewVisibility.h"
@@ -565,7 +566,10 @@ bool ImagePreview::ShowFile(const std::string &selection) {
     return true;
   if (Listi::InterruptedVolumes().Contains(path))
     Listi::RetireReadWorker(loader);
+  if (Listi::GitHubPath(path) && path != p)
+    text->SetText("");
   path = p;
+  gitHubPreviewEpoch = Listi::gitHubEpoch.load();
   ReloadFile();
   return true;
 }
@@ -692,6 +696,10 @@ void ImagePreview::UpdateControls() {
   Invalidate();
 }
 void ImagePreview::Pulse() {
+  if (Listi::GitHubPath(path) && gitHubPreviewEpoch != Listi::gitHubEpoch.load()) {
+    ShowFile("");
+    if (standalone && Window()) Window()->PostMessage(B_QUIT_REQUESTED);
+  }
   for (auto &reply : terminal->Take())
     MessageReceived(&reply);
 }

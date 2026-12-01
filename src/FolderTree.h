@@ -23,6 +23,7 @@ public:
   void NavigateSelection(const std::string &);
   void ExpandPath(const std::string &);
   void Reset();
+  void ForgetGitHub();
 
 private:
   std::shared_ptr<TerminalReplies> terminal = std::make_shared<TerminalReplies>();

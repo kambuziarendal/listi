@@ -54,6 +54,7 @@ public:
     return query == queries.end() ? path.String() : query->second.request.root.c_str();
   }
   void Reload();
+  void ForgetGitHub();
   void SetPlaces(const Listi::SavedPlaces &, bool writable);
   void SetSource(bool);
   bool IsSource() const { return active; }
