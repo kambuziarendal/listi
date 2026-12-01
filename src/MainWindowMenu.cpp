@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MainWindowMenu.h"
+#include "DuplicateReview.h"
 #include "CommandPalette.h"
 #include "WorkspaceSplit.h"
 #include "Common.h"
@@ -174,6 +175,7 @@ void MainWindowMenu::AddViewMenu() {
   AddCommand(workspace, "Customize workspace…", kOpenWorkspaceEditor);
   viewMenu->AddItem(workspace);
   AddCommand(viewMenu, "Compare folders...", kCompareFolders);
+  AddCommand(viewMenu, "Find duplicate files…", Listi::kFindDuplicates);
   previewMenu = AddCommand(viewMenu, "Inspector panel", kPreviewToggle, 'P');
   inspectorDockItem = AddCommand(viewMenu, "Detach Inspector", Listi::kDetachInspector);
   quickViewMenu = AddCommand(viewMenu, "Quick view", kQuickView, 'P', B_SHIFT_KEY);

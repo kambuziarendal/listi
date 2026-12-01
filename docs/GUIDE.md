@@ -838,6 +838,21 @@ remote checks depend on the server's metadata, and hashing can download entire
 files. Limits are 100,000 entries per side, 256 levels and 5,000 displayed rows;
 truncation and incomplete scans are reported.
 
+## Review duplicate files
+
+Open **View > Find duplicate files…**. The active local folder is initially listed.
+Use **Add folders…** or **Remove from scan** to choose what to search, then **Scan**.
+Removing a folder from this list does not remove it from disk. Listi searches
+subfolders without following links or crossing into other mounted volumes.
+It reads only regular files with a shared size and groups matching SHA-256
+digests, regardless of filename. Overlapping folders count each path once.
+
+The read-only report lists each matching path, its modification time and the
+size shared by its group. Separate hard links can name the same underlying data.
+A skipped or changed file is not a verified match. Results describe the scan,
+not subsequent edits. Choose smaller folders if the 50,000-entry limit is reached;
+the report shows at most 2,000 matching paths.
+
 ## Archives
 
 Available formats depend on optional system libraries and engines. Listi can

@@ -29,6 +29,7 @@
 #include "RecoveryReviewWindow.h"
 #include "FlatView.h"
 #include "MainWindowMenu.h"
+#include "DuplicateReview.h"
 #include "ApplicationServices.h"
 #include "ArchivePasswords.h"
 #include "Common.h"
@@ -131,6 +132,8 @@ bool CheckSharedQuitBlockers() {
     ShowQuitBlocker("Search attributes are being applied. Let the batch finish before quitting.");
   else if (Listi::ChecksumManifestBusy())
     ShowQuitBlocker("A checksum operation is running. Finish or cancel it before quitting.");
+  else if (Listi::DuplicateReviewBusy())
+    ShowQuitBlocker("A duplicate scan is running. Cancel it or wait for it to finish.");
   else if (FolderCompareBusy())
     ShowQuitBlocker("A folder comparison is running. Let it finish or cancel it, then try again.");
   else if (!InspectorEditorsAllowQuit())
@@ -1457,6 +1460,9 @@ public:
         queue.ErrorInfo("Wait for the active operation before reviewing recovery records.");
       else
         Listi::OpenRecoveryReview(Frame());
+      break;
+    case Listi::kFindDuplicates:
+      Listi::OpenDuplicateReview(panes[source]->Path());
       break;
     case kCompareFolders:
       OpenFolderCompare(panes[0]->Path(), panes[1]->Path());

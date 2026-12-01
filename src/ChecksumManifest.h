@@ -12,6 +12,9 @@ struct ChecksumRow {
   std::string detail;
 };
 
+// Read through the pinned root and reject a different revision from the listing.
+std::string VerifiedFileSha256(int root, const std::string &prefix, const std::string &relative,
+                               const struct stat &listed, const TransferControl &);
 void CreateChecksumManifest(const std::string &manifestPath,
                             const std::vector<std::string> &selectedPaths,
                             const std::map<std::string, NodeIdentity> &expected = {},

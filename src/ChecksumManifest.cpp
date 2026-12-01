@@ -33,13 +33,15 @@ struct FileRead {
 // For a checksum, stream only the size initially observed. A growing or
 // truncated input must not loop forever or produce a successful comparison.
 FileRead Read(int root, const std::string &prefix, const std::string &name, NodeIdentity expected,
-              const TransferControl &control, ChecksumFormat format, bool manifest = false) {
+              const TransferControl &control, ChecksumFormat format, bool manifest = false,
+              const struct stat *listed = nullptr) {
   Available(prefix + name);
   Descriptor input(OpenFile(root, name));
   FileRead result{};
   if (fstat(input.fd, &result.revision)) SystemError("Inspect " + name);
   const auto size = result.revision.st_size;
   CheckIdentity(result.revision, expected);
+  if (listed) Require(SameRevision(*listed, result.revision), "File changed since listing.");
   Require(size >= 0, "Invalid file size.");
   Require(!manifest || uint64_t(size) <= MaxManifestBytes, "Manifest exceeds 16 MiB.");
   Sha256 hash;
@@ -163,6 +165,12 @@ std::vector<Record> Parse(const std::string &data, ChecksumFormat format) {
   return records;
 }
 
+}
+
+std::string VerifiedFileSha256(int root, const std::string &prefix, const std::string &relative,
+                               const struct stat &listed, const TransferControl &control) {
+  ValidateRelative(relative);
+  return Read(root, prefix, relative, {}, control, ChecksumFormat::Sha256, false, &listed).value;
 }
 
 void CreateChecksumManifest(const std::string &path, const std::vector<std::string> &selected,
