@@ -189,6 +189,18 @@ int main(){
  auto *attention = window->FindView("operation attention");
  check(attention && attention->IsHidden() && window->IsFront(),
        "routine FAT copy leaves the operations tab behind with no error banner");
+ Result ordinaryMove;
+ ordinaryMove.completed = 1;
+ ordinaryMove.recoverableMoves = 1;
+ BMessage moveDone(kJobDone);
+ moveDone.AddString("result", "Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.");
+ moveDone.AddBool("complete", true);
+ moveDone.AddBool("seriousResult", ordinaryMove.NeedsRecoveryAttention());
+ window->queue->PresentEvent(moveDone);
+ check(!ordinaryMove.NeedsRecoveryAttention() && attention && attention->IsHidden() && window->IsFront(),
+       "completed cross-volume move with the original in Trash does not raise an error or select the operations tab");
+ ordinaryMove.unconfirmedDeletions = 1;
+ check(ordinaryMove.NeedsRecoveryAttention(), "a recoverable move does not mask an unconfirmed deletion");
  window->Unlock();
  fatCopy.partialCopies = 1;
  check(fatCopy.NeedsRecoveryAttention(), "a partial copy still requires attention");

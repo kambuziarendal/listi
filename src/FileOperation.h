@@ -160,7 +160,7 @@ struct Result {
   int unconfirmedDeletions = 0;
   bool NeedsRecoveryAttention() const {
     return bulkRenameRecoveryNeeded || unconfirmedDeletions || partialDeletions ||
-           partialCopies || recoverableMoves;
+           partialCopies;
   }
   int partialCopies = 0; // Selected folders changed but not fully copied.
 };
