@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <SupportDefs.h>
+#include <string>
+#include <utility>
 #include <vector>
 
 class BButton;
@@ -20,6 +22,11 @@ class WorkspaceToolbar {
 public:
   WorkspaceToolbar(BWindow &window, MainWindowMenu &menu, Preferences &prefs);
 
+  ~WorkspaceToolbar();
+  BGroupView *Left() const {return zones[3];}
+  BGroupView *Right() const {return zones[4];}
+  BGroupView *Middle() const {return zones[2];}
+  bool HasMiddle() const;
   BGroupView *Top() const { return fTop; }
   BGroupView *Bottom() const { return fBottom; }
   const char *CommandText() const;
@@ -34,6 +41,11 @@ public:
 
 private:
   const std::vector<int32> &Actions() const;
+  void BuildNamedBars();
+  std::vector<std::pair<BButton*,uint32>> transfers;
+  std::string arrow, destination;
+  bool narrowBars=false;
+  BGroupView *zones[5];
   void ChooseDensity(float width);
   void SetBankVisible(bool visible);
 

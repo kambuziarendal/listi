@@ -19,6 +19,7 @@
 #include "WorkingSets.h"
 #include "CommandPalette.h"
 #include "OpenWith.h"
+#include "SelectionLibrary.h"
 #include "StoredFields.h"
 #include <atomic>
 #include <MenuItem.h>
@@ -46,6 +47,7 @@
 #include "FolderCompare.h"
 #include "PropertiesWindow.h"
 #include "OpenWith.h"
+#include "SelectionLibrary.h"
 #include "SavedNavigationController.h"
 #include "FilePanelFavorite.h"
 #include <FindDirectory.h>
@@ -330,6 +332,7 @@ class MainWindow : public Listi::WorkingWindow {
       (*wasEinn ? einnFrame : wideFrame) = Frame();
     for (int side = 0; side < 2; ++side)
       split->Panel(side).ShowFolderTabs(prefs.alwaysFolderTabs);
+    split->PlaceToolbars(toolbar.Middle(), !prefs.SinglePane() && toolbar.HasMiddle());
     toolbar.Arrange();
     split->ApplyWorkspace();
     terminalDock->SetPositionAvailable(!prefs.IsEinn());
@@ -893,7 +896,9 @@ public:
         .Add(menu, 0)
         .Add(toolbar.Top(), 0)
         .Add(openGuidance, 0)
-        .Add(terminalSplit)
+        .AddGroup(B_HORIZONTAL, 0)
+          .Add(toolbar.Left(), 0).Add(terminalSplit).Add(toolbar.Right(), 0)
+        .End()
         .Add(actionArea, 0)
         .Add(queue.View(), 0)
         .Add(toolbar.Bottom(), 0);
@@ -1220,8 +1225,9 @@ public:
       auto &pane = *panes[side];
       try {
         BMessage requested;
+        const auto actions = SelectionLibrary(prefs.selectionAction);
         if (m->FindMessage("configured", &requested) != B_OK ||
-            !requested.HasSameData(prefs.selectionAction))
+            std::none_of(actions.begin(),actions.end(),[&](const auto &action){return requested.HasSameData(action);}))
           throw std::runtime_error("This selection action has been changed or removed.");
         if (split->Panel(side).Current() != PanelPage::Files || pane.IsScanning() || !pane.LocationValid())
           throw std::runtime_error("Select files in a ready local file panel.");
@@ -1233,7 +1239,7 @@ public:
         }
         if (files.size() != pane.Selected().size())
           throw std::runtime_error("Refresh the panel and select the files again.");
-        Listi::SendSelection(prefs.selectionAction, files);
+        Listi::SendSelection(requested, files);
       } catch (const std::exception &error) {
         pane.ShowStatus(error.what());
       }

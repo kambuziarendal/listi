@@ -43,9 +43,20 @@ WorkspaceSplit::WorkspaceSplit(Pane &first, Pane &second, Preferences &settings,
 }
 
 int WorkspaceSplit::SplitIndex(int logicalIndex) const {
-  if (inspectorOnLeft)
-    return logicalIndex == kInspector ? 0 : logicalIndex + 1;
-  return logicalIndex;
+  const int base = inspectorOnLeft ? (logicalIndex == kInspector ? 0 : logicalIndex+1) : logicalIndex;
+  return base + (middleAttached && base > (inspectorOnLeft ? 1 : 0));
+}
+
+void WorkspaceSplit::PlaceToolbars(BGroupView *middle, bool show) {
+  if (middleAttached == show) return;
+  if (show) {
+    int index = SplitIndex(0)+1;
+    AddChild(index, middle, 0.0f);
+    SetCollapsible(index,false);
+  } else {
+    GetLayout()->RemoveView(middle);
+  }
+  middleAttached = show;
 }
 
 void WorkspaceSplit::PlaceInspector(bool first, float weight) {

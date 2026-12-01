@@ -3,7 +3,12 @@
 
 #include "Common.h"
 #include "OpenWith.h"
+#include "SelectionLibrary.h"
+#include <GridView.h>
+#include <GridLayout.h>
+#include "VirtualFile.h"
 #include <Button.h>
+#include <algorithm>
 #include <MenuItem.h>
 #include "ExplicitSubmit.h"
 #include "FunctionButtonBank.h"
@@ -45,6 +50,9 @@ WorkspaceToolbar::WorkspaceToolbar(BWindow &window, MainWindowMenu &menu,
   fSelection = new BButton("user selection action", "", nullptr);
   fBottom->AddChild(fSelection);
   fSelection->Hide();
+  for(auto &zone:zones) {zone=new BGroupView(B_VERTICAL,2); zone->Hide();}
+  fTop->AddChild(zones[0]);
+  fBottom->AddChild(zones[1]);
 }
 
 const char *WorkspaceToolbar::CommandText() const { return fCommand->Text(); }
@@ -66,6 +74,15 @@ void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char 
   }
   const char *arrow = fPrefs.panelsStacked ? (source == 0 ? "↓" : "↑")
                                           : (source == 0 ? "→" : "←");
+  this->arrow = available ? arrow : "";
+  this->destination = available && destination ? destination : "";
+  for (auto &entry : transfers) {
+    const auto base = entry.first->Name();
+    auto label = std::string(base) + (available ? std::string(" ") + arrow : "");
+    entry.first->SetLabel(label.c_str());
+    entry.first->SetToolTip(available ? destination : "No opposite file panel");
+    entry.first->SetEnabled(available);
+  }
   fBank->SetDestination(available ? arrow : "", available && destination ? destination : "");
   SetViewVisible(fTransferTarget, available);
   SetBankVisible(!fBank->IsHidden(fBank));
@@ -74,21 +91,81 @@ void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char 
 
 void WorkspaceToolbar::SyncSelectionAction() {
   auto *files = fMenu.SubmenuAt(0);
-  if (auto *old = files->FindItem(kSendSelection)) {
+  while (auto *old = files->FindItem(kSendSelection)) {
     files->RemoveItem(old);
     delete old;
   }
-  const auto &action = fPrefs.selectionAction;
-  if (action.HasInt64("id")) {
-    auto command = BMessage(kSendSelection);
+  const auto actions = SelectionLibrary(fPrefs.selectionAction);
+  for (const auto &action : actions) {
+    BMessage command(kSendSelection);
     command.AddMessage("configured", &action);
     auto label = action.GetString("label", "");
-    fSelection->SetLabel(label);
-    fSelection->SetMessage(new BMessage(command));
     files->AddItem(new BMenuItem(label, new BMessage(command)));
+    if (&action == &actions.front()) {
+      fSelection->SetLabel(label);
+      fSelection->SetMessage(new BMessage(command));
+    }
   }
-  SetViewVisible(fSelection, action.HasInt64("id"));
+  SetViewVisible(fSelection, !actions.empty() && !fPrefs.toolbars.customized);
+  BuildNamedBars();
   SetBankVisible(!fBank->IsHidden(fBank));
+}
+
+WorkspaceToolbar::~WorkspaceToolbar() {
+  if (!Middle()->Parent()) delete Middle();
+}
+
+bool WorkspaceToolbar::HasMiddle() const {
+  for (const auto &bar:fPrefs.toolbars.bars)
+    if (bar.shown && !bar.items.empty() && bar.dock==ToolbarDock::Between) return true;
+  return false;
+}
+
+void WorkspaceToolbar::BuildNamedBars() {
+  transfers.clear();
+  for (auto zone:zones) {
+    while (auto child=zone->ChildAt(0)) { child->RemoveSelf(); delete child; }
+  }
+  narrowBars=fWindow.Bounds().Width()<850;
+  const auto library=SelectionLibrary(fPrefs.selectionAction);
+  for (const auto &bar:fPrefs.toolbars.bars) {
+    if (!bar.shown) continue;
+    const auto dock=(bar.dock==ToolbarDock::Between && fPrefs.SinglePane())?ToolbarDock::Bottom:bar.dock;
+    const bool column=dock==ToolbarDock::Left || dock==ToolbarDock::Right ||
+                       (dock==ToolbarDock::Between && !fPrefs.panelsStacked);
+    auto grid=new BGridView(2,2);
+    grid->SetName(bar.name.c_str());
+    int index=0;
+    for (const auto &item:bar.items) {
+      BMessage command;
+      std::string label=item.label;
+      if (item.command>=0 && item.command<WorkspaceLayout::ActionButtonCount) {
+        const auto &builtIn=kWorkspaceActions[item.command];
+        command.what=builtIn.message;
+        if(label.empty()) label=builtIn.label;
+      } else {
+        auto found=std::find_if(library.begin(),library.end(),[&](const auto &action){
+          return action.GetInt64("id",0)==item.command;
+        });
+        if(found==library.end()) continue;
+        command.what=kSendSelection;
+        command.AddMessage("configured",&*found);
+        if(label.empty()) label=found->GetString("label","");
+      }
+      auto button=new BButton(label.c_str(),label.c_str(),new BMessage(command));
+      if(command.what==kCopy || command.what==kMove) {
+        transfers.emplace_back(button,command.what);
+        button->SetEnabled(!arrow.empty());
+        if(!arrow.empty()) button->SetLabel((label+" "+arrow).c_str());
+        button->SetToolTip(destination.c_str());
+      }
+      int columns=column?1:(narrowBars?2:6);
+      grid->GridLayout()->AddView(button,index%columns,index/columns);
+      ++index;
+    }
+    if(index) zones[int(dock)]->AddChild(grid); else delete grid;
+  }
+  for(auto zone:zones) SetViewVisible(zone,zone->CountChildren()>0);
 }
 
 void WorkspaceToolbar::Arrange() {
@@ -112,6 +189,7 @@ void WorkspaceToolbar::ApplyVisibility(bool promptPending) {
 }
 
 void WorkspaceToolbar::Resize(float width, bool promptPending) {
+  if(fPrefs.toolbars.customized && narrowBars!=(width<850)) BuildNamedBars();
   ChooseDensity(width);
   Refresh(promptPending);
 }
@@ -134,14 +212,16 @@ void WorkspaceToolbar::SetBankVisible(bool visible) {
     const bool hasTransfer =
         fTransferTarget->Parent() == zone && !fTransferTarget->IsHidden(fTransferTarget);
     SetViewVisible(zone, hasBank || hasCommand || hasTransfer ||
-                         (zone == fBottom && !fSelection->IsHidden(fSelection)));
+                         (zone == fBottom && (!fSelection->IsHidden(fSelection) || !zones[1]->IsHidden(zones[1]))) ||
+                         (zone == fTop && !zones[0]->IsHidden(zones[0])));
   }
 }
 
 void WorkspaceToolbar::Refresh(bool promptPending) {
-  const bool available = !fPrefs.SinglePane() && !Actions().empty();
+  const bool available = fPrefs.toolbars.customized ? !fPrefs.toolbars.bars.empty() : !fPrefs.SinglePane() && !Actions().empty();
   const bool requested = fPrefs.ActionButtonsVisible();
-  const bool visible = available && requested && !promptPending;
+  for(auto zone:zones) SetViewVisible(zone,zone->CountChildren()>0 && !promptPending && requested);
+  const bool visible = available && requested && !promptPending && !fPrefs.toolbars.customized;
   bool overflow = false;
   SetBankVisible(visible);
   if (visible) {
@@ -164,7 +244,7 @@ void WorkspaceToolbar::Refresh(bool promptPending) {
 }
 
 bool WorkspaceToolbar::Toggle(bool promptPending) {
-  if (fPrefs.SinglePane() || Actions().empty())
+  if (fPrefs.SinglePane() || (!fPrefs.toolbars.customized && Actions().empty()))
     return false;
   auto &choice =
       fPrefs.IsSmidja() ? fPrefs.smidjaButtons : fPrefs.tviskiptButtons;
