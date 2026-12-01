@@ -195,7 +195,7 @@ void MainWindowMenu::AddViewMenu() {
   fileView->AddSeparatorItem();
   fileView->AddItem(new BMenuItem("Use workspace default", resetView));
   viewMenu->AddItem(fileView);
-  AddCommand(viewMenu, "Music columns (Artist, Album, Track)", kMusicColumns)->SetEnabled(false);
+  AddCommand(viewMenu, "Music columns (Artist, Title, Album, Track)", kMusicColumns)->SetEnabled(false);
   AddCommand(viewMenu, "Mail columns (Sender, Subject, Date)", kMailColumns)->SetEnabled(false);
   bankToggle = AddCommand(viewMenu, "Show function buttons", kToggleBank);
   fullBankToggle = AddCommand(viewMenu, "Full action buttons", kToggleFullBank);

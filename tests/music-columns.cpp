@@ -8,6 +8,7 @@
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
 #include <MenuBar.h>
+#include <MenuField.h>
 #include <MenuItem.h>
 #include <NodeInfo.h>
 #include <Window.h>
@@ -88,6 +89,19 @@ int main() {
   Store(music / "untitled", "audio/mpeg");
   Store(music / "incomplete", "audio/x-flac");
   Store(music / "sleeve", "image/png");
+  // Portable ID3v1.1 with no stored MIME. The existing Title attribute wins
+  // until the user explicitly chooses a recognition result.
+  std::string id3(128, '\0');
+  id3.replace(0, 3, "TAG");
+  id3.replace(3, 6, "Tagged");
+  id3.replace(33, 6, "Singer");
+  id3.replace(63, 3, "LP1");
+  id3[126] = 7;
+  const auto untyped = root / "portable";
+  fs::create_directory(untyped);
+  std::ofstream(untyped / "legacy.mp3", std::ios::binary) << id3;
+  BNode portable((untyped / "legacy.mp3").c_str());
+  assert(portable.WriteAttr("Media:Title", B_STRING_TYPE, 0, "Haiku Title", 11) == 11);
   Store(mixed / "has audio", "audio/mpeg");
   Store(mixed / "fake.mp3", "text/plain");
 
@@ -143,9 +157,9 @@ int main() {
   menu();
   assert(static_cast<BInvoker *>(item)->Invoke() == B_OK);
   w->Unlock();
-  ready(music, 6);
+  ready(music, 7);
   manualArtist = Row(left, "untitled");
-  assert(manualArtist && Cell(manualArtist, 3) == "Musician" && Cell(manualArtist, 4) == "Record");
+  assert(manualArtist && Cell(manualArtist, 3) == "Musician" && Cell(manualArtist, 4).empty() && Cell(manualArtist, 5) == "Record");
   BMessage clear(kClearAttributeColumns);
   left.MessageReceived(&clear);
   w->Unlock();
@@ -159,19 +173,19 @@ int main() {
   menu();
   assert(item->IsEnabled() && static_cast<BInvoker *>(item)->Invoke() == B_OK);
   w->Unlock();
-  ready(music, 7);
+  ready(music, 8);
   menu();
   assert(item->IsMarked() && Rows(right).CountColumns() == 3);
-  for (int i = 0; i < 3; ++i) {
-    const char *names[] = {"Artist", "Album", "Track"};
+  for (int i = 0; i < 4; ++i) {
+    const char *names[] = {"Artist", "Title", "Album", "Track"};
     BString title;
     Rows(left).ColumnAt(4 + i)->GetColumnName(&title);
     assert(title == names[i]);
   }
   auto *tagged = Row(left, "untitled"), *missing = Row(left, "incomplete");
-  assert(tagged && missing && Cell(tagged, 4) == "Musician" && Cell(tagged, 5) == "Record" &&
-         Cell(tagged, 6) == "12" && Cell(missing, 4).empty() && Cell(missing, 5).empty() &&
-         Cell(missing, 6).empty());
+  assert(tagged && missing && Cell(tagged, 4) == "Musician" && Cell(tagged, 5).empty() && Cell(tagged, 6) == "Record" &&
+         Cell(tagged, 7) == "12" && Cell(missing, 4).empty() && Cell(missing, 5).empty() &&
+         Cell(missing, 6).empty() && Cell(missing, 7).empty());
   assert(static_cast<BInvoker *>(item)->Invoke() == B_OK);
   w->Unlock();
   ready(music, 4);
@@ -181,7 +195,7 @@ int main() {
   BMessage old(*item->Message());
   assert(static_cast<BInvoker *>(item)->Invoke() == B_OK);
   w->Unlock();
-  ready(music, 7);
+  ready(music, 8);
   left.Navigate(mixed.c_str());
   w->Unlock();
   ready(mixed, 4);
@@ -230,7 +244,24 @@ int main() {
   w->Unlock();
   ready(music, 5);
   menu();
-  assert(!item->IsEnabled() && Rows(left).ColumnAt(3) == custom);
+  assert(item->IsEnabled() && Rows(left).ColumnAt(3) == custom);
+  left.Navigate(untyped.c_str());
+  w->Unlock();
+  ready(untyped, 5);
+  auto *paneView = static_cast<BMenuField *>(left.FindView("display mode"));
+  auto *paneMusic = paneView->Menu()->FindItem(kMusicColumns);
+  assert(paneMusic && paneMusic->IsEnabled() && static_cast<BInvoker *>(paneMusic)->Invoke() == B_OK);
+  w->Unlock();
+  ready(untyped, 9);
+  auto portableRow = Row(left, "legacy.mp3");
+  assert(portableRow && Cell(portableRow, 5) == "Singer" && Cell(portableRow, 6) == "Haiku Title" &&
+         Cell(portableRow, 7) == "LP1" && Cell(portableRow, 8) == "7");
+  assert(paneMusic->IsMarked() && Rows(left).ColumnAt(3) == custom && Rows(right).CountColumns() == 3);
+  std::ifstream readback(untyped / "legacy.mp3", std::ios::binary);
+  assert(std::string(std::istreambuf_iterator<char>(readback), {}) == id3);
+  char titleBack[11];
+  assert(portable.ReadAttr("Media:Title", B_STRING_TYPE, 0, titleBack, sizeof(titleBack)) == 11);
+  assert(std::string(titleBack, sizeof(titleBack)) == "Haiku Title");
   w->Quit();
   assert(fs::file_size(music / "untitled") == 15);
   int32 after = 0;

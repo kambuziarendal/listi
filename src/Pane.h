@@ -111,6 +111,7 @@ public:
   void RequestVisibleIcon(PaneEntry &);
   PaneSort Sorting();
   void Sort(PaneSort);
+  void ShowMusicColumns();
   int64 ColumnPresetRevision(uint32 preset) const;
   uint32 ActiveColumnPreset() const { return activePreset; }
   int32 CurrentView() const { return mode; }
@@ -191,7 +192,7 @@ private:
 
   void StartNavigation(const std::string &, int target = -1,
                        bool trash = false, bool restore = false, bool refresh = false,
-                       int64 connectionAttempt = 0);
+                       int64 connectionAttempt = 0, bool showMusic = false);
   void UpdateNavigation();
   BTextControl *filter;
   BButton *clearFilter, *clearEmptyFilter;

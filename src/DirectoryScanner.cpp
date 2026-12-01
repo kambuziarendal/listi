@@ -7,6 +7,7 @@
 #include "Common.h"
 #include "FileOperation.h"
 #include "FileProperties.h"
+#include "MusicRecognitionStore.h"
 #include "Utf8Prefix.h"
 #include "VirtualFile.h"
 #include "Trash.h"
@@ -25,8 +26,16 @@
 #include <fcntl.h>
 #include <fs_info.h>
 #include <map>
+#include <optional>
 #include <sys/stat.h>
 namespace {
+std::string MusicValue(const Listi::MusicTags &tags, const char *key) {
+  if (!strcmp(key, "Audio:Artist")) return tags.artist;
+  if (!strcmp(key, "Media:Title")) return tags.title;
+  if (!strcmp(key, "Audio:Album")) return tags.album;
+  if (!strcmp(key, "Audio:Track") && tags.track > 0) return std::to_string(tags.track);
+  return {};
+}
 void ReadLocalIcon(const entry_ref &ref, int32 pixels, BMessage &row) {
   BBitmap bitmap(BRect(0, 0, pixels - 1, pixels - 1), B_RGBA32);
   if (bitmap.InitCheck() == B_OK &&
@@ -307,6 +316,7 @@ public:
         send();
     };
     bool checkColumnPresets = false;
+    const bool musicFields = m->GetBool("musicFields", false);
     int64 regularFiles = 0, audioFiles = 0, mailFiles = 0;
     std::string inspectionWarning;
     auto row = [&](const char *full, const char *label, bool parent = false,
@@ -377,24 +387,45 @@ public:
           bool same = node.GetNodeRef(&observed) == B_OK &&
                       observed.device == st.st_dev &&
                       observed.node == st.st_ino;
+          bool audio = false;
+          const bool musicFilename = Listi::IsMusicFilename(label);
           if (checkType && same) {
-            char type[B_MIME_TYPE_LENGTH];
-            if (BNodeInfo(&node).GetType(type) == B_OK) {
-              if (!strncasecmp(type, "audio/", 6) && BMimeType::IsValid(type))
-                ++audioFiles;
-              else if (!strcasecmp(type, "text/x-email") || !strcasecmp(type, "text/x-partial-email") ||
-                       !strcasecmp(type, "message/rfc822"))
-                ++mailFiles;
-            }
+            char type[B_MIME_TYPE_LENGTH] = {};
+            const bool hasType = BNodeInfo(&node).GetType(type) == B_OK && BMimeType::IsValid(type);
+            audio = hasType && !strncasecmp(type, "audio/", 6);
+            // Files on non-BFS volumes typically have no stored MIME type.
+            if (audio || (musicFilename && (!hasType || !strcasecmp(type, "application/octet-stream"))))
+              ++audioFiles;
+            else if (hasType && (!strcasecmp(type, "text/x-email") || !strcasecmp(type, "text/x-partial-email") ||
+                                 !strcasecmp(type, "message/rfc822")))
+              ++mailFiles;
           }
+          const bool readMusic = same && S_ISREG(st.st_mode) && musicFields && (audio || musicFilename);
+          Listi::MusicTags chosen;
+          if (readMusic) chosen = Listi::RecognizedMusicTags(full, st);
+          std::optional<Listi::MusicTags> embedded;
           const char *key;
+          // Up to four manual columns followed by the four temporary music fields.
           for (int32 i = 0;
-               i < 4 && m->FindString("attribute", i, &key) == B_OK; ++i) {
+               i < 8 && m->FindString("attribute", i, &key) == B_OK; ++i) {
             type_code type = 0;
             uint32 expected = 0;
             m->FindUInt32("expectedType", i, &expected);
             auto cell = same ? Listi::AttributeCell(node, key, &type, expected)
                              : expected ? "" : "(unavailable)";
+            if (readMusic && expected) {
+              auto override = MusicValue(chosen, key);
+              if (!override.empty()) {
+                cell = std::move(override);
+                type = expected;
+              } else if (cell.empty()) {
+                if (!embedded) embedded = Listi::ReadMusicTags(full, st);
+                cell = MusicValue(*embedded, key);
+                if (!cell.empty()) type = expected;
+              }
+              std::replace_if(cell.begin(), cell.end(),
+                  [](char c) { return c == '\t' || c == '\r' || c == '\n'; }, ' ');
+            }
             // Bound the BMessage batch even for large string attributes.
             if (cell.size() > Listi::AttributeColumnPreviewBytes) {
               cell.resize(Listi::Utf8PrefixBytes(cell, Listi::AttributeColumnPreviewBytes));
@@ -573,7 +604,7 @@ public:
           if (identified) {
             fs_info info;
             checkColumnPresets = m->GetBool("checkColumnPresets", false) && !fs_stat_dev(opened.st_dev, &info) &&
-                         (info.flags & B_FS_HAS_ATTR) && !(info.flags & B_FS_IS_SHARED);
+                         !(info.flags & B_FS_IS_SHARED);
             done.AddInt64("folderDevice", opened.st_dev);
             done.AddInt64("folderNode", opened.st_ino);
           }

@@ -31,7 +31,7 @@ live-search query-builder search-history path-list path-list-menu search-results
 inspector-content inspector-document inspector-editor inspector-photo
 terminal-session terminal-dock bulk-rename bulk-rename-window rename-date-window shelf shelf-collections
 shelf-collections-window named-entry file-properties file-comment attribute-columns
-attribute-columns-ui music-columns folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
+attribute-columns-ui music-columns music-tags music-recognition-store music-recognition-worker folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
 audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-window
 """.split()
 
@@ -82,6 +82,7 @@ WRAPS = {
     "shelf-collections-window": ["_ZN5Listi22ResolveShelfReferencesERSt6vectorINS_10ShelfEntryESaIS1_EE"],
     "duplicate-review": ["read"],
     "folder-compare": ['opendir'],
+    "music-recognition-store": ["_Z12SettingsPathPKc"],
     "music-columns": ["_Z12SettingsPathPKc"],
     "attribute-columns-ui": ["_ZN5Listi15PropertySession4ReadEv", "_ZN5BNode9WriteAttrEPKcjlPKvm"],
     "folder-peek": ["opendir"],

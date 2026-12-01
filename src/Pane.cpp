@@ -48,7 +48,6 @@
 #include <dirent.h>
 #include <map>
 #include <set>
-#include <array>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
@@ -62,12 +61,13 @@ struct PresetColumn {
   const char *key, *title;
   type_code type;
 };
-using PresetFields = std::array<PresetColumn, 3>;
+using PresetFields = std::vector<PresetColumn>;
 const PresetFields &FieldsForPreset(uint32 preset) {
-  static constexpr PresetFields music = {{{"Audio:Artist", "Artist", B_STRING_TYPE},
-      {"Audio:Album", "Album", B_STRING_TYPE}, {"Audio:Track", "Track", B_INT32_TYPE}}};
-  static constexpr PresetFields mail = {{{"MAIL:from", "Sender", B_STRING_TYPE},
-      {"MAIL:subject", "Subject", B_STRING_TYPE}, {"MAIL:when", "Date", B_TIME_TYPE}}};
+  static const PresetFields music = {{"Audio:Artist", "Artist", B_STRING_TYPE},
+      {"Media:Title", "Title", B_STRING_TYPE}, {"Audio:Album", "Album", B_STRING_TYPE},
+      {"Audio:Track", "Track", B_INT32_TYPE}};
+  static const PresetFields mail = {{"MAIL:from", "Sender", B_STRING_TYPE},
+      {"MAIL:subject", "Subject", B_STRING_TYPE}, {"MAIL:when", "Date", B_TIME_TYPE}};
   return preset == kMailColumns ? mail : music;
 }
 
@@ -177,6 +177,10 @@ Pane::Pane(int32 number, const Preferences &p,
   modes->AddItem(new BMenuItem("Use workspace default", workspaceView));
   modes->AddItem(new BMenuItem("Clear attribute columns",
                                new BMessage(kClearAttributeColumns)));
+  auto music = new BMessage(kMusicColumns);
+  music->AddInt32("pane", id);
+  music->AddInt64("scan", -1);
+  modes->AddItem(new BMenuItem("Music columns (Artist, Title, Album, Track)", music));
   modes->SetRadioMode(false);
   modes->SetLabelFromMarked(false);
   display = new BMenuField("display mode", "View:", modes);
@@ -438,6 +442,11 @@ void Pane::SetDisplayMode(int32 value, bool appendedDetails) {
   for (int i = 0; i < ViewModeCount; ++i)
     menu->ItemAt(i)->SetMarked(mode == i);
   menu->ItemAt(FlatMode)->SetEnabled(path[0] == '/' && !Listi::IsVirtual(path.String()));
+  auto music = menu->FindItem(kMusicColumns);
+  const int64 revision = ColumnPresetRevision(kMusicColumns);
+  music->SetEnabled(revision >= 0);
+  music->SetMarked(activePreset == kMusicColumns);
+  music->Message()->ReplaceInt64("scan", revision);
   menu->Superitem()->SetLabel(menu->ItemAt(mode)->Label());
   menu->ItemAt(kRememberViewItem)
       ->SetMarked(prefs.folderModes.count(path.String()));
@@ -684,11 +693,23 @@ int64 Pane::ColumnPresetRevision(uint32 preset) const {
     return serial;
   if (suggestedPreset != preset)
     return -1;
+  // The four music fields are display overlays, not saved custom slots.
+  if (preset == kMusicColumns)
+    return serial;
   size_t missing = 0;
   for (const auto &field : FieldsForPreset(preset))
     if (std::find(attributeColumns.begin(), attributeColumns.end(), field.key) == attributeColumns.end())
       ++missing;
   return missing && attributeColumns.size() + missing <= 4 ? serial : -1;
+}
+
+void Pane::ShowMusicColumns() {
+  if (path[0] != '/' || IsSearchList() || Listi::IsVirtual(path.String()))
+    return;
+  activePreset = kMusicColumns;
+  if (mode != 0) workingSetView = 0;
+  ConfigureDetails();
+  Reload();
 }
 
 void Pane::ConfigureDetails(BMessage *scan) {
@@ -708,7 +729,14 @@ void Pane::ConfigureDetails(BMessage *scan) {
   for (const auto &field : fields) {
     if (scan) {
       scan->AddString("attribute", field.key);
-      scan->AddUInt32("expectedType", field.type);
+      type_code expected = field.type;
+      if (activePreset == kMusicColumns && !expected) {
+        // Keep a matching custom header/width in place. Use music values only
+        // while the preset is active; toggling it off restores the raw column.
+        for (const auto &music : FieldsForPreset(kMusicColumns))
+          if (!strcmp(music.key, field.key)) expected = music.type;
+      }
+      scan->AddUInt32("expectedType", expected);
     } else {
       // A manually chosen attribute can itself be named "Artist", etc.
       const bool ambiguous = field.type &&
@@ -720,7 +748,7 @@ void Pane::ConfigureDetails(BMessage *scan) {
 }
 
 void Pane::StartNavigation(const std::string &request, int target, bool trash,
-                           bool restore, bool refresh, int64 connectionAttempt) {
+                           bool restore, bool refresh, int64 connectionAttempt, bool showMusic) {
   try {
     const auto query = queries.find(request);
     if (Listi::InterruptedVolumes().Contains(
@@ -752,6 +780,10 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   const bool sameDirectory = !trash && path == request.c_str();
   const bool leavePreset = activePreset && (!sameDirectory || restore);
   if (leavePreset) activePreset = 0;
+  if (showMusic) {
+    activePreset = kMusicColumns;
+    workingSetView = 0;
+  }
   suggestedPreset = 0;
   if (ftpSourceView && (!sameDirectory || restore)) ftpSourceView->Leave();
   directoryRefreshPending = false;
@@ -803,7 +835,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     ClearRows();
     hasQuerySnapshot = false;
   }
-  if (IsSearchList() != wasQuery || restore || leavePreset)
+  if (IsSearchList() != wasQuery || restore || leavePreset || showMusic)
     ConfigureDetails();
   SetDisplayMode(LocationMode());
   navigationFailed = false;
@@ -820,6 +852,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   m.AddBool("trash", trash);
   if (mode == 0) {
     m.AddBool("checkColumnPresets", !trash);
+    m.AddBool("musicFields", activePreset == kMusicColumns);
     ConfigureDetails(&m);
   }
   BMessage check(kCheckScanDelivery);
@@ -1231,6 +1264,16 @@ void Pane::MessageReceived(BMessage *m) {
     prefs.SetSidebar(id, static_cast<SidebarMode>(choice));
     sidebar->UpdateMode(prefs);
     PublishDisplay();
+    break;
+  }
+  case kMusicRecognitionApplied: {
+    const std::string folder = m->GetString("folder", "");
+    if (!folder.empty() && folder == path.String()) {
+      ShowMusicColumns();
+    } else if (!folder.empty() && folder.front() == '/' && locationValid &&
+               !scanning && !IsSearchList() && SelectedFolder() == folder) {
+      StartNavigation(folder, -1, false, false, false, 0, true);
+    }
     break;
   }
   case kMusicColumns: case kMailColumns:

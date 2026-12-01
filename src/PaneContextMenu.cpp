@@ -4,12 +4,15 @@
 #include "FileContextMenu.h"
 #include "JobSnapshot.h"
 #include "MainWindow.h"
+#include "MusicTags.h"
+#include "MusicRecognitionWindow.h"
 #include "Pane.h"
 #include "PropertiesWindow.h"
 #include "SavedPlaces.h"
 #include "Shelf.h"
 #include "ShelfWindow.h"
 #include "VirtualFile.h"
+#include <algorithm>
 #include <exception>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -94,6 +97,12 @@ PaneContextMenuResult RunPaneContextMenu(
     }
     selectedArchive = selectedLocation.archive;
   }
+  const auto musicScan = pane.ColumnPresetRevision(kMusicColumns);
+  options.musicColumnsAvailable = musicScan >= 0;
+  options.musicColumnsShown = pane.ActiveColumnPreset() == kMusicColumns;
+  options.musicSelection = folderLocal && local && !disk && !selected.empty() &&
+      ((selected.size() == 1 && options.directory) ||
+       std::all_of(selected.begin(), selected.end(), IsMusicFilename));
   options.fileType = pane.SelectedFileType();
   options.sort = pane.Sorting();
   options.view = pane.CurrentView();
@@ -167,6 +176,13 @@ PaneContextMenuResult RunPaneContextMenu(
                         folderBefore.st_ino != folderAfter.st_ino))
       throw std::runtime_error(
           "The folder changed. Open the menu again.");
+    if (action == kMusicColumns && options.musicColumnsAvailable) {
+      BMessage command(kMusicColumns);
+      command.AddInt32("pane", owner);
+      command.AddInt64("scan", musicScan);
+      pane.MessageReceived(&command);
+      return {};
+    }
     if (action == kSort) {
       pane.Sort({choice.value, choice.ascending});
       return {};
@@ -185,6 +201,23 @@ PaneContextMenuResult RunPaneContextMenu(
     }
     if (action == kRefresh)
       return {BMessage(action), {}};
+  } else if (action == kRecognizeMusic && options.musicSelection) {
+    // A read-only lookup is not a transfer; distinct hard-link names are valid.
+    if (selected.size() > 256)
+      throw std::runtime_error("Select one album folder or up to 256 tracks.");
+    if (revision < 0 || pane.SelectionRevision() != revision)
+      throw std::runtime_error("The music selection changed. Open the menu again.");
+    const auto musicNodes = pane.SelectedLocalIdentities(256);
+    for (const auto& path : selected) {
+      const auto found = musicNodes.find(path);
+      struct stat current;
+      if (found == musicNodes.end() || lstat(path.c_str(), &current) ||
+          current.st_dev != found->second.device || current.st_ino != found->second.inode ||
+          !(S_ISREG(current.st_mode) || (selected.size() == 1 && S_ISDIR(current.st_mode))))
+        throw std::runtime_error("The music selection changed. Select local tracks or an album folder again.");
+    }
+    OpenMusicRecognitionWindow(BMessenger(&pane), selected);
+    return {};
   } else if (local) {
     if (fileSnapshotError)
       std::rethrow_exception(fileSnapshotError);

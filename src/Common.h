@@ -16,6 +16,7 @@ constexpr const char *kSignature = "application/x-vnd.Kambuzi-Lister";
 enum : uint32 {
   kGridMode = 'gmod',
   kMusicColumns = 'mcol', kMailColumns = 'emcl',
+  kRecognizeMusic = 'mrcg', kMusicRecognitionApplied = 'mrap',
   kRememberView = 'grem',
   kForgetView = 'gfor',
   kSort = 'sort',

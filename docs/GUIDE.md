@@ -1010,10 +1010,13 @@ editors.
 Two **View** commands offer columns suited to the current local Details
 panel. Neither applies automatically:
 
-- **Music columns (Artist, Album, Track)** is available when more than half
-  the directly listed regular files have a stored MIME type starting with
-  `audio/`. It adds Artist (`Audio:Artist`, string), Album (`Audio:Album`,
-  string) and Track (`Audio:Track`, signed 32-bit integer).
+- **Music columns (Artist, Title, Album, Track)** is in the main View menu
+  and the pane's View selector. Use it in a local Details folder where more
+  than half the directly listed regular files are audio. An MP3 or FLAC file
+  does not need a stored MIME type. Listi first uses the typed Haiku fields
+  `Audio:Artist`, `Media:Title`, `Audio:Album` and `Audio:Track`, then fills
+  missing fields from local MP3 ID3 or FLAC Vorbis tags. Missing values stay
+  blank. Browsing and showing these columns never contacts a music service.
 - **Mail columns (Sender, Subject, Date)** uses the same majority rule for
   `text/x-email`, `text/x-partial-email` and `message/rfc822` combined.
   Sender and Subject are the stored strings `MAIL:from` and `MAIL:subject`.
@@ -1023,14 +1026,25 @@ panel. Neither applies automatically:
   time as a substitute. An RFC822 file without attributes has blank cells.
 
 Both suggestions use the full directory listing, not just the filtered rows.
-An empty folder, a tie, or filenames alone do not qualify. Folders and links
-do not count. Missing values and values with the wrong type are blank in
-the suggested columns. Existing custom columns keep their position, width and
-sort order; the preset does not add a second copy of an attribute you already
-chose. If the missing columns would exceed the four attribute slots, the
-command is unavailable. Select it again to remove just the preset. Leaving
-the folder or making a new manual attribute-column choice also removes the
-preset. The other panel, remembered views, files and attributes are unchanged.
+An empty folder or a tie does not qualify. Folders and links do not count.
+Existing custom columns keep their position, width and sort order. Music
+fields are additional display columns. The mail preset shares the four
+attribute slots with custom columns. Select the preset again to remove it.
+Leaving the folder or choosing a new custom attribute removes the preset.
+The other pane and saved workspace profiles are unchanged.
+
+To identify music without usable tags, right-click one or more local MP3 or
+FLAC files, or one album folder, and choose **Recognize music…**. An album
+lookup uses its directly contained tracks, not subfolders (up to 256 tracks).
+Enter your own AcoustID application key and choose **Look up** to start.
+Python 3 and Chromaprint's `fpcalc` are needed only for online recognition.
+Listi sends an acoustic fingerprint and duration to AcoustID, not audio files
+or filenames; release details come from MusicBrainz. Cancel to discard the
+lookup, or inspect the available recordings and editions and apply your
+choice. Choosing a release shows the corresponding track titles and numbers
+in Details. Accepted matches are kept in Listi's private settings, bound to
+the original files; they take precedence for the fields they supply. Neither
+recognition nor showing the columns writes music tags or BFS attributes.
 
 **Make searchable…** names the volume before creating an index there. This is a
 volume-wide action, not a change to the current folder. Listi supports the BFS

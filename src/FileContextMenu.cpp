@@ -52,6 +52,8 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
     add(*views, ViewModeLabel(mode), kGridMode, true, mode, options.view == mode);
   add(*views, ViewModeLabel(FlatMode), kGridMode, options.folderLocal, FlatMode);
   views->AddSeparatorItem();
+  add(*views, "Music columns (Artist, Title, Album, Track)", kMusicColumns,
+      options.musicColumnsAvailable, 0, options.musicColumnsShown);
   add(*views, "Remember view for this folder", kRememberView, true, 0,
       options.rememberView);
   add(*views, "Use pane view for this folder", kForgetView, options.rememberView);
@@ -96,6 +98,8 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     return;
   }
   add("Open", kInvoke, single);
+  if (options.musicSelection)
+    add("Recognize music…", kRecognizeMusic);
   if (single && directory) {
     add("Open in new window", kSelectedBrowser);
     if (options.diskAction == Listi::kUnmountDisk)
