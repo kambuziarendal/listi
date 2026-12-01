@@ -733,7 +733,7 @@ quitting Listi clears the working Shelf.
 
 *Check Original folder before acting: the log is in Field notes, while the checklist is in Publication. Adding them to the Shelf did not move either file.*
 
-Use **Collections > Save current Shelf...** to keep a named snapshot of the
+Click **Save collection…** in the Shelf window, or use **Collections > Save current Shelf...**, to keep a named snapshot of the
 references. **Collections > Load** restores a snapshot to the working Shelf;
 it does not start file jobs. Changes to the working Shelf are not written into
 the saved snapshot until you save again and confirm replacement. Deleting a

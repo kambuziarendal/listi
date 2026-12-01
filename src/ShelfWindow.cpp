@@ -134,7 +134,7 @@ class ShelfWindow : public BWindow {
   BMessenger owner;
   std::shared_ptr<Shelf> shelf;
   ShelfList *rows;
-  BButton *remove, *relink;
+  BButton *remove, *relink, *saveButton;
   BStringView *status;
   InlineAction *question;
   BMenu *loadCollections, *deleteCollections;
@@ -228,6 +228,7 @@ class ShelfWindow : public BWindow {
     move->SetEnabled(!snapshot.entries.empty());
     archive->SetEnabled(!snapshot.entries.empty());
     saveCollection->SetEnabled(!snapshot.entries.empty());
+    saveButton->SetEnabled(!snapshot.entries.empty());
     rendered = std::move(snapshot);
   }
 
@@ -541,6 +542,7 @@ public:
     status->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     status->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     status->SetTruncation(B_TRUNCATE_END);
+    saveButton = new BButton("save collection", "Save collection…", new BMessage(kSaveCollection));
     remove = new BButton("Remove from Shelf", new BMessage(kRemove));
     relink = new BButton("Relink...", new BMessage(kPickRelink));
     question = new InlineAction(BMessenger(this));
@@ -554,7 +556,11 @@ public:
         .Add(status)
         .Add(question)
         .AddGroup(B_HORIZONTAL, 8)
+        .Add(saveButton)
         .Add(new BButton("Refresh", new BMessage(kRefreshShelf)))
+        .AddGlue()
+        .End()
+        .AddGroup(B_HORIZONTAL, 8)
         .Add(relink)
         .Add(remove)
         .AddGlue()
