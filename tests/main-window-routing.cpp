@@ -841,8 +841,15 @@ int main(int argc, char **argv) {
       }, [&] { trace("timeout"); });
       return dialog;
     };
+    // The dialog has frozen its inputs. Leave the watched folder before
+    // writing there; re-enter it to select from the new directory snapshot.
+    auto leaveManifestFolder = [&] {
+      pane->Navigate(temp);
+      waitFor([&] { return !pane->IsScanning() && !strcmp(pane->Path(), temp); });
+    };
     auto createManifest = [&](uint32 action, const char *title, const std::string &targetPath) {
       BWindow *create = invoke(action, title);
+      leaveManifestFolder();
       assert(create->Lock());
       auto *save = dynamic_cast<BButton *>(create->FindView("manifest run"));
       auto *destination = dynamic_cast<BTextControl *>(create->FindView("manifest path"));
@@ -860,7 +867,7 @@ int main(int argc, char **argv) {
       create->Quit();
     };
     createManifest(kCreateChecksumManifest, "Create SHA-256 manifest", manifest);
-    pane->Reload();
+    pane->Navigate(root);
     waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("* selected", false) == 4; });
     assert(pane->MatchPattern("* selected", true) == 4);
     const std::string sfvPath = folder + "/checksums.sfv";
@@ -873,7 +880,7 @@ int main(int argc, char **argv) {
     assert(saved.find("unselected") == std::string::npos);
     for (const auto &file : files)
       if (file.first != "unselected") assert(saved.find(file.first) != std::string::npos);
-    pane->Reload();
+    pane->Navigate(root);
     waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("checksums.sha256", false) == 1; });
     assert(pane->MatchPattern("checksums.sha256", true) == 1);
     auto *verify = invoke(kVerifyChecksumManifest, "Verify SHA-256 manifest");
@@ -885,6 +892,7 @@ int main(int argc, char **argv) {
       return equal;
     };
     waitFor([&] { return statusIs("Verified: all 4 entries match."); });
+    leaveManifestFolder();
     assert(std::ofstream(folder + "/changed selected") << "modified");
     assert(!unlink((folder + "/missing selected").c_str()));
     struct stat bad;
@@ -914,6 +922,8 @@ int main(int argc, char **argv) {
       verify->Quit();
     };
     checkResultsAndClose();
+    pane->Navigate(root);
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("checksums.sfv", false) == 1; });
     assert(pane->MatchPattern("checksums.sfv", true) == 1);
     unreadableManifestInput.store(bad.st_ino);
     verify = invoke(kVerifySfvManifest, "Verify SFV manifest");
@@ -928,10 +938,14 @@ int main(int argc, char **argv) {
            read(folder + "/unreadable selected") == "read fault" &&
            read(folder + "/unselected") == "untouched" &&
            access((folder + "/missing selected").c_str(), F_OK) != 0);
-    const std::string source = folder + "/piece source", set = source + ".parts";
+    // Set up this input outside the watched checksum folder before opening it.
+    // A late refresh from the checksum writes must not consume the split selection.
+    const std::string pieces = folder + "/split-fixture";
+    assert(std::filesystem::create_directory(pieces));
+    const std::string source = pieces + "/piece source", set = source + ".parts";
     const std::string bytes("ab\0cdEFGH", 9), joined = folder + "/piece result";
     assert(std::ofstream(source, std::ios::binary).write(bytes.data(), bytes.size()));
-    pane->Reload();
+    pane->Navigate(pieces.c_str());
     waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("piece source", false) == 1; });
     assert(pane->MatchPattern("piece source", true) == 1);
     auto *splitFile = invoke(kSplitFile, "Split file");
@@ -976,7 +990,7 @@ int main(int argc, char **argv) {
     puts("Files menu splits a binary file into three parts and combines its manifest into one new verified file");
     pane->Navigate(temp);
     waitFor([&] { return !pane->IsScanning(); });
-    assert(std::filesystem::remove_all(folder) == 14);
+    assert(std::filesystem::remove_all(folder) == 15);
     puts("Files menu creates a selection-only SHA-256 manifest and checks match, changed, missing and read failure without writes");
   }
   assert(pane->MatchPattern("visible.txt", true) == 1);
