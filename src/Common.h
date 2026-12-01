@@ -144,7 +144,7 @@ struct Preferences : WorkspaceLayout {
     return SinglePane() || choice < 0 ? buttons : choice == 1;
   }
   bool CanToggleFullActionButtons() const {
-    return !SinglePane() && ActionButtonsVisible() && !actionButtons.empty();
+    return !toolbars.customized && !SinglePane() && ActionButtonsVisible() && !actionButtons.empty();
   }
   BMessage selectionAction; // Private launcher configuration, never imported from working sets.
   WorkspaceProfiles profiles;
