@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <fcntl.h>
 #include <iostream>
 #include <stdexcept>
 #include <unistd.h>
@@ -117,6 +118,14 @@ struct Fixture {
           "create directory symlink fixture");
     Check(symlink("missing", (folder + "/dangling-link").c_str()) == 0,
           "create dangling symlink fixture");
+    const auto now = time(nullptr);
+    auto date = [&](const std::string &path, int days) {
+      timespec times[2]{{now, 0}, {now - days * 86400, 0}};
+      Check(utimensat(AT_FDCWD, path.c_str(), times, 0) == 0, "set fixture modification date");
+    };
+    date(first, 1);
+    date(folder + "/one", 400);
+    date(folder + "/smaller/three", 30);
     Check(lstat(folder.c_str(), &identity) == 0, "pin inspected fixture identity");
   }
   void AddOmissions() {
@@ -185,7 +194,13 @@ bool ShowsBreakdown(BWindow &window, bool partial) {
     const auto file = text.find("5 B  one\n");
     const auto small = text.find(partial ? "3 B  smaller/  [partial] [1 other-volume omitted]"
                                          : "3 B  smaller/ [1 duplicate hard links skipped]");
-    correct = explanation < large && large < file && file < small &&
+    const std::string heading = "Logical bytes by modification age at scan start";
+    const bool ages = text.find(partial ? "Partial: " + heading : heading) != std::string::npos &&
+        text.find("Under 30 days: 1 file, 7 B  [#####.....]") != std::string::npos &&
+        text.find("30 to under 365 days: 1 file, 3 B  [##........]") != std::string::npos &&
+        text.find("365 days or more: 1 file, 5 B  [###.......]") != std::string::npos &&
+        text.find("Unknown date: 0 files, 0 B") != std::string::npos;
+    correct = ages && explanation < large && large < file && file < small &&
               small != std::string::npos;
   }
   window.Unlock();
@@ -259,7 +274,7 @@ void CheckProperties(BApplication &app, Fixture &fixture) {
         "shows duplicate and symlink exclusions in Properties");
   Check(Click(*window, "Show breakdown") &&
             Await([&] { return ShowsBreakdown(*window, false); }),
-        "shows both unequal subfolders and the file in byte order, with hard-link attribution");
+        "GUI: 7 recent, 3 intermediate and 5 old logical bytes sum to 15; existing entry order and link attribution retained");
 
   fixture.AddOmissions();
   injectFaults.store(true);
@@ -330,6 +345,19 @@ int main() {
   BApplication app("application/x-vnd.Listi-FolderSizeTest");
 #endif
   try {
+    const time_t anchor = 1800000000;
+    Listi::ModificationAges ages;
+    ages.Count({anchor - 30 * 86400 + 1, 0}, anchor, 1);
+    ages.Count({anchor - 30 * 86400, 0}, anchor, 2);
+    ages.Count({anchor - 365 * 86400 + 1, 0}, anchor, 4);
+    ages.Count({anchor - 365 * 86400, 0}, anchor, 8);
+    ages.Count({anchor + 1, 0}, anchor, 16);
+    ages.Count({}, anchor, 32);
+    ages.Count({anchor, -1}, anchor, 64);
+    Check(ages.bands[0].bytes == 1 && ages.bands[1].bytes == 6 &&
+          ages.bands[2].bytes == 8 && ages.bands[3].bytes == 16 &&
+          ages.bands[4].files == 2 && ages.bands[4].bytes == 96,
+          "exact 30/365-day boundaries, future timestamps and unknown dates are distinct");
     Fixture fixture;
     fixture.Build();
     std::atomic_bool stop{false};
@@ -337,6 +365,14 @@ int main() {
     Check(!result.Partial() && result.bytes == 15 && result.files == 3 &&
               result.duplicateLinks == 2 && result.symlinks == 2,
           "count regular contents across nested and empty folders, once per hard link identity");
+    uint64_t bandFiles = 0, bandBytes = 0;
+    for (const auto &band : result.ages.bands) {
+      bandFiles += band.files;
+      bandBytes += band.bytes;
+    }
+    Check(bandFiles == result.files && bandBytes == result.bytes &&
+          result.ages.bands[0].bytes == 7 && result.ages.bands[1].bytes == 3 &&
+          result.ages.bands[2].bytes == 5, "mtime bands reconcile to the same unique regular files and bytes");
     const auto &entries = result.entries;
     Check(entries.size() == 5 && entries[0].name == "nested" && entries[0].directory &&
               entries[0].bytes == 7 && entries[0].duplicateLinks == 1 &&

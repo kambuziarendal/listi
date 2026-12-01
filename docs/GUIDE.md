@@ -622,7 +622,7 @@ Detected concurrent changes block editing, but checks cannot lock out all other
 programs or guarantee power-loss atomicity.
 
 For a local folder, click **Calculate folder size** to count logical bytes in
-regular files below it. **Show breakdown** lists immediate files and folders
+regular files below it. **Show breakdown** groups unique regular files by modification age at scan start (in whole seconds, using 24-hour days). Each row shows its count, exact logical bytes and an approximate share of counted bytes. Future dates and unknown dates (zero or invalid timestamps) are separate. Partial scans show only counted files. This is not access history. The same view lists immediate files and folders
 by their known byte contribution, largest first. A folder's row includes
 its descendants; the rows add up to the displayed total. Hard links to the
 same file count once: when the file appears under multiple immediate

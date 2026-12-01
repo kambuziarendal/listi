@@ -234,7 +234,20 @@ class PropertiesWindow : public BWindow {
                 << " distinct omissions are listed.\n";
     for (const auto &omission : result.omissions)
       omissions << DisplayPathBytes(omission.path) << ": " << omission.reason << '\n';
+    if (!result.entries.empty() || !result.Partial()) {
+      children << (result.Partial() ? "Partial: " : "")
+               << "Logical bytes by modification age at scan start\n";
+      for (const auto &band : result.ages.bands) {
+        // Round the share to ten steps; keep a nonzero contribution visible.
+        const int steps = band.bytes
+            ? std::max(1, int(10.0L * band.bytes / result.bytes + 0.5L)) : 0;
+        children << band.label << ": " << band.files
+                 << (band.files == 1 ? " file, " : " files, ") << band.bytes << " B  ["
+                 << std::string(steps, '#') << std::string(10 - steps, '.') << "]\n";
+      }
+    }
     if (!result.entries.empty()) {
+      children << "\n";
       children << "Largest first. Shared file bytes go to the first entry by name.\n";
       if (result.rootChanged)
         children << "The folder or its path changed. Entries reflect the scan, not the current folder.\n";

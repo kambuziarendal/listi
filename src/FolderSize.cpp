@@ -13,6 +13,24 @@
 #include <vector>
 
 namespace Listi {
+void ModificationAges::Count(timespec modified, time_t scanTime, uint64_t bytes) {
+  size_t band = 4;
+  if (scanTime != time_t(-1) && modified.tv_nsec >= 0 && modified.tv_nsec < 1000000000 &&
+      (modified.tv_sec != 0 || modified.tv_nsec != 0)) {
+    const double seconds = std::difftime(scanTime, modified.tv_sec);
+    if (seconds < 0)
+      band = 3;
+    else if (seconds < 30 * 86400)
+      band = 0;
+    else if (seconds < 365 * 86400)
+      band = 1;
+    else
+      band = 2;
+  }
+  ++bands[band].files;
+  bands[band].bytes += bytes;
+}
+
 namespace {
 constexpr int kDirectoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 struct CloseDirectory {
@@ -121,6 +139,7 @@ public:
 
 private:
   const std::atomic_bool &stop;
+  const time_t scanTime = std::time(nullptr);
   FolderSizeResult result;
   FolderSizeEntry *current = nullptr;
   dev_t volume = 0;
@@ -272,6 +291,7 @@ private:
     files.emplace(entry.st_dev, entry.st_ino);
     Add(&FolderSizeCounts::bytes, uint64_t(entry.st_size));
     Add(&FolderSizeCounts::files);
+    result.ages.Count(entry.st_mtim, scanTime, uint64_t(entry.st_size));
   }
 };
 } // namespace

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <array>
 #include <atomic>
+#include <ctime>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -32,7 +34,18 @@ struct FolderSizeEntry : FolderSizeCounts {
   bool directory = false;
 };
 
+struct ModificationBand {
+  const char *label;
+  uint64_t files = 0, bytes = 0;
+};
+struct ModificationAges {
+  std::array<ModificationBand, 5> bands{{
+      {"Under 30 days"}, {"30 to under 365 days"}, {"365 days or more"},
+      {"Future date"}, {"Unknown date"}}};
+  void Count(timespec modified, time_t scanTime, uint64_t bytes);
+};
 struct FolderSizeResult : FolderSizeCounts {
+  ModificationAges ages;
   // Immediate entries, largest known byte contribution first, then by name.
   std::vector<FolderSizeEntry> entries;
   bool rootChanged = false;
