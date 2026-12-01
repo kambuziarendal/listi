@@ -7,6 +7,7 @@
 #include "Common.h"
 #include "FileOperation.h"
 #include "FileProperties.h"
+#include "Utf8Prefix.h"
 #include "VirtualFile.h"
 #include "Trash.h"
 #include <Bitmap.h>
@@ -395,12 +396,8 @@ public:
             auto cell = same ? Listi::AttributeCell(node, key, &type, expected)
                              : expected ? "" : "(unavailable)";
             // Bound the BMessage batch even for large string attributes.
-            if (cell.size() > 160) {
-              size_t end = 160;
-              while (end &&
-                     (static_cast<unsigned char>(cell[end]) & 0xc0) == 0x80)
-                --end;
-              cell.resize(end);
+            if (cell.size() > Listi::AttributeColumnPreviewBytes) {
+              cell.resize(Listi::Utf8PrefixBytes(cell, Listi::AttributeColumnPreviewBytes));
               cell += "…";
             }
             if (item.AddString("cell", cell.c_str()) != B_OK ||

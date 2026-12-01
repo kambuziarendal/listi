@@ -23,6 +23,7 @@ struct PropertySnapshot {
 };
 std::string LocalFileDate(int64 seconds);
 // Worker-side bounded preview for an optional Details column.
+inline constexpr size_t AttributeColumnPreviewBytes = 160;
 std::string AttributeCell(BNode &, const char *name, type_code *type = nullptr,
                           type_code expectedType = 0);
 bool IndexableAttribute(type_code);

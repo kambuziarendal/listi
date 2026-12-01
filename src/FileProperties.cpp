@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FileProperties.h"
+#include "Utf8Prefix.h"
 #include <Entry.h>
 #include <File.h>
 #include <FindDirectory.h>
@@ -312,13 +313,24 @@ std::string AttributeCell(BNode &node, const char *name, type_code *type, type_c
     return "(unavailable)";
   FileAttribute value;
   value.type = info.type;
-  if (info.size < 0 || info.size > off_t(MaxText + 1))
+  const bool oversized = info.size > off_t(MaxText);
+  if (info.size < 0 || (oversized && info.type != B_STRING_TYPE))
     return expectedType ? "" : AttributeTypeName(info.type) + " (" + std::to_string(info.size) +
            " bytes)";
-  value.bytes.resize(info.size);
-  if (info.size && node.ReadAttr(name, info.type, 0, value.bytes.data(),
-                                 info.size) != info.size)
+  // List columns are previews, not editors. For a long string read only
+  // the visible prefix plus one byte to locate a UTF-8 boundary.
+  const size_t count = oversized ? AttributeColumnPreviewBytes + 1 : size_t(info.size);
+  value.bytes.resize(count);
+  if (count && node.ReadAttr(name, info.type, 0, value.bytes.data(), count) != ssize_t(count))
     return expectedType ? "" : "(changed)";
+  if (oversized) {
+    std::string_view prefix(reinterpret_cast<const char *>(value.bytes.data()), count);
+    const size_t keep = Utf8PrefixBytes(prefix, AttributeColumnPreviewBytes);
+    // A valid character can straddle the cutoff by at most three bytes.
+    // Leave an invalid run intact for Text() to reject.
+    if (AttributeColumnPreviewBytes - keep <= 3)
+      value.bytes.resize(keep);
+  }
   // Haiku Mail writes TIME attributes in both native time_t and legacy
   // 32-bit widths. The renderer formats this signed value in local time
   // and compares the original seconds (not the formatted date).
@@ -327,8 +339,9 @@ std::string AttributeCell(BNode &node, const char *name, type_code *type, type_c
     if (type) *type = B_TIME_TYPE;
     return value.text;
   }
-  // Some native audio taggers store CSTR bytes without the final NUL.
-  if (expectedType == B_STRING_TYPE && !value.bytes.empty() && value.bytes.back() != 0)
+  // Native taggers can omit the CSTR terminator. Apply the same display
+  // rules to manual and suggested columns, without changing editability.
+  if (value.type == B_STRING_TYPE && (oversized || (!value.bytes.empty() && value.bytes.back() != 0)))
     value.bytes.push_back(0);
   if (!Text(value))
     return expectedType ? "" : AttributeTypeName(info.type) + " (" + std::to_string(info.size) +
@@ -337,6 +350,8 @@ std::string AttributeCell(BNode &node, const char *name, type_code *type, type_c
     *type = info.type;
   if (value.text.empty())
     return expectedType ? "" : "(empty)";
+  if (oversized)
+    value.text += "…";
   std::replace_if(
       value.text.begin(), value.text.end(),
       [](char c) { return c == '\n' || c == '\r' || c == '\t'; }, ' ');

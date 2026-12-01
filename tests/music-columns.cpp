@@ -65,6 +65,10 @@ static void MailFixtures(const fs::path &folder) {
   assert(message.WriteAttr("MAIL:subject", B_STRING_TYPE, 0, "Ferie", 6) == 6);
   assert(message.WriteAttr("MAIL:when", B_TIME_TYPE, 0, &later, 8) == 8);
   BNode early((folder / "earlier").c_str()), epoch((folder / "epoch").c_str());
+  std::string longSubject = std::string(159, 'a') + "🌍";
+  longSubject.resize(4097, 'b');
+  assert(early.WriteAttr("MAIL:subject", B_STRING_TYPE, 0, longSubject.data(),
+                         longSubject.size()) == ssize_t(longSubject.size()));
   assert(early.WriteAttr("MAIL:when", B_TIME_TYPE, 0, &old, 4) == 4);
   assert(epoch.WriteAttr("MAIL:when", B_TIME_TYPE, 0, &zero, 8) == 8);
   BNode wrong((folder / "wrong").c_str()), broken((folder / "broken").c_str());
@@ -129,6 +133,23 @@ int main() {
   ready(music, 3);
   menu();
   assert(item->IsEnabled() && !item->IsMarked() && Rows(right).CountColumns() == 3);
+  // A native artist tag need not end in NUL. Choosing it in Properties first
+  // must give the same text, including when the preset reuses its column.
+  AddCustom(left, "Audio:Artist");
+  w->Unlock();
+  ready(music, 4);
+  auto *manualArtist = Row(left, "untitled");
+  assert(manualArtist && Cell(manualArtist, 3) == "Musician");
+  menu();
+  assert(static_cast<BInvoker *>(item)->Invoke() == B_OK);
+  w->Unlock();
+  ready(music, 6);
+  manualArtist = Row(left, "untitled");
+  assert(manualArtist && Cell(manualArtist, 3) == "Musician" && Cell(manualArtist, 4) == "Record");
+  BMessage clear(kClearAttributeColumns);
+  left.MessageReceived(&clear);
+  w->Unlock();
+  ready(music, 3);
   AddCustom(left, "User:Score");
   w->Unlock();
   ready(music, 4);
@@ -187,6 +208,7 @@ int main() {
          Cell(from, 6).substr(0, 4) == "2050");
   const auto early = Row(left, "earlier"), epoch = Row(left, "epoch");
   assert(early && epoch && Cell(early, 6).substr(0, 3) == "196" && !Cell(epoch, 6).empty());
+  assert(Cell(early, 5) == std::string(159, 'a') + "…");
   auto *dateColumn = Rows(left).ColumnAt(6);
   assert(dateColumn->CompareFields(early->GetField(6), epoch->GetField(6)) < 0 &&
          dateColumn->CompareFields(epoch->GetField(6), from->GetField(6)) < 0);
