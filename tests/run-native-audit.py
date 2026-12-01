@@ -65,7 +65,7 @@ WRAPS = {
                        "_ZN6BEntry6MoveToEP10BDirectoryPKcb"],
     "recovery-inventory": ["lstat", "access"],
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
-    "bulk-rename": ["openat", "write", "renameat"],
+    "bulk-rename": ["openat", "write", "renameat", "fstatvfs", "pread"],
     "message-store-faults": ["mkstemp", "write", "close", "fsync", "renameat"],
     "inspector-content": ["_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_",
                           "_ZN5BView10DrawStringEPKc6BPointP16escapement_delta"],

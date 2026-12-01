@@ -4,6 +4,7 @@
 #include "DirectoryFinalization.h"
 #include "EmptyAttribute.h"
 #include "NamedEntry.h"
+#include "NamespaceOutcome.h"
 #include "RecoveryInventory.h"
 #include "Sha256.h"
 #include <NodeMonitor.h>
@@ -13,9 +14,11 @@
 #include <cstring>
 #include <fcntl.h>
 #include <iomanip>
+#include <limits>
 #include <memory>
 #include <set>
 #include <sstream>
+#include <sys/statvfs.h>
 
 namespace Listi {
 using namespace BulkRenameInternal;
@@ -90,24 +93,54 @@ void RecordField(Sha256 &hash, const std::string &field) {
   hash.Update(field.data(), field.size());
 }
 
+struct CopySpace {
+  uint64_t blockSize;
+  uint64_t required = 0;
+
+  void Add(uint64_t size, uint64_t metadata) {
+    const auto blocks = size / blockSize + (size % blockSize != 0);
+    const auto limit = std::numeric_limits<uint64_t>::max();
+    if (blocks > limit - metadata || required > limit - blocks - metadata)
+      required = limit;
+    else
+      required += blocks + metadata;
+  }
+};
+
+struct DigestControl {
+  const Hooks *hooks = nullptr;
+  CopySpace *space = nullptr;
+  const std::string *progressPath = nullptr;
+
+  void Poll() const {
+    if (hooks)
+      Continue(*hooks);
+  }
+  void Copied(uint64_t bytes) const {
+    if (hooks && hooks->progress && progressPath)
+      hooks->progress(*progressPath, bytes);
+  }
+};
+
 // With an output descriptor this streams a copy and fingerprints exactly what
 // was read. Verification separately reads the published inode and its attrs.
 std::string FileDigest(int file, const struct stat &st, int output = -1,
-                       const Hooks *hooks = nullptr) {
+                       const DigestControl &control = {}) {
   Require(S_ISREG(st.st_mode) && st.st_size >= 0, "The selected file is no longer regular.");
   Sha256 bytes;
   std::vector<char> buffer(65536);
   for (off_t offset = 0; offset < st.st_size;) {
-    if (hooks)
-      Continue(*hooks);
+    control.Poll();
     const auto count = std::min<off_t>(buffer.size(), st.st_size - offset);
     const auto read = pread(file, buffer.data(), count, offset);
     if (read < 0 && errno == EINTR)
       continue;
     Require(read > 0, "Cannot read all selected file bytes.");
     bytes.Update(buffer.data(), read);
-    if (output >= 0)
+    if (output >= 0) {
       WriteAll(output, buffer.data(), read);
+      control.Copied(read);
+    }
     offset += read;
   }
   std::unique_ptr<DIR, decltype(&fs_close_attr_dir)> attrs(fs_fopen_attr_dir(file),
@@ -115,8 +148,7 @@ std::string FileDigest(int file, const struct stat &st, int output = -1,
   Require(bool(attrs), "Cannot open the file's Haiku attributes.");
   std::map<std::string, AttributeDigest> attributeDigests;
   while (true) {
-    if (hooks)
-      Continue(*hooks);
+    control.Poll();
     errno = 0;
     const auto *entry = fs_read_attr_dir(attrs.get());
     if (!entry) {
@@ -127,12 +159,13 @@ std::string FileDigest(int file, const struct stat &st, int output = -1,
     attr_info attr{};
     Require(!fs_stat_attr(file, name.c_str(), &attr) && attr.size >= 0,
             "Cannot inspect Haiku attribute " + name + ".");
+    if (control.space)
+      control.space->Add(attr.size ? uint64_t(attr.size) : 16 * 1024, 4);
     if (output >= 0 && !attr.size)
       RestoreEmptyAttribute(output, name.c_str(), attr.type);
     Sha256 attribute;
     for (off_t offset = 0; offset < attr.size;) {
-      if (hooks)
-        Continue(*hooks);
+      control.Poll();
       const auto count = std::min<off_t>(buffer.size(), attr.size - offset);
       const auto read = fs_read_attr(file, name.c_str(), attr.type, offset,
                                      buffer.data(), count);
@@ -161,8 +194,9 @@ std::string FileDigest(int file, const struct stat &st, int output = -1,
 
 struct RenameRow {
   std::string source, before, after, slot, digest;
-  struct stat original{}, staged{}, published{};
+  struct stat original{}, staged{}, published{}, restored{};
   size_t index;
+  bool captureUncertain = false, captured = false, publicationRisk = false;
 };
 
 void Journal(int manifest, const std::string &event) {
@@ -193,7 +227,7 @@ void CheckPublished(const PinnedDirectory &parent, const RenameRow &row) {
 }
 
 void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &parent,
-                  Result &result, std::vector<RenameRow> &rows) {
+                  Result &result, std::vector<RenameRow> &rows, CopySpace &space) {
   const auto count = job.sources.size();
   const bool undo = job.action == Action::UndoBulkRename;
   const auto &stamps = job.bulkSourceStamps;
@@ -230,12 +264,13 @@ void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &par
                     O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     const auto opened = OpenStat(input.n);
     Require(Stamp(opened) == stamp, "A selected entry changed before preparation: " + source);
-    auto digest = FileDigest(input.n, opened, -1, &hooks);
+    space.Add(uint64_t(opened.st_size), 12);
+    auto digest = FileDigest(input.n, opened, -1, {&hooks, &space});
     if (undo)
       Require(digest == job.bulkFingerprints.at(source).contents,
               "Undo refused because the renamed file or its attributes changed: " + source);
     RenameRow row{source, before, after->second, "original-" + std::to_string(i + 1),
-                  std::move(digest), opened, {}, {}, i};
+                  std::move(digest), opened, {}, {}, {}, i};
     rows.push_back(std::move(row));
   }
   CheckTargets(preview);
@@ -248,23 +283,50 @@ void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &par
   }
 }
 
-void CheckFilesystem(int vault, const std::vector<RenameRow> &rows) {
-  // Check equivalence using this filesystem's actual lookup rules, not a
-  // locale-dependent fold. A concurrent insertion in the real directory
-  // is still guarded by exclusive publication below.
+bool LinkUnsupported(int error) {
+  // Haiku libc maps the BFS driver's B_UNSUPPORTED to EPERM.
+  return error == EPERM || error == B_UNSUPPORTED || error == ENOTSUP ||
+         error == EOPNOTSUPP || error == ENOSYS;
+}
+
+void RemoveOwned(int directory, const std::string &leaf, const NodeIdentity &identity,
+                 int flags = 0) {
+  Require(SameNode(LeafStat(directory, leaf), identity) &&
+              !unlinkat(directory, leaf.c_str(), flags),
+          "Cannot retire the owned recovery entry " + leaf + ".");
+}
+
+struct statvfs VolumeSpace(int directory) {
+  struct statvfs volume{};
+  Require(!fstatvfs(directory, &volume) && volume.f_frsize,
+          "Cannot inspect free space on the selected volume.");
+  return volume;
+}
+
+void CheckFilesystem(int vault, const std::vector<RenameRow> &rows,
+                     const CopySpace &space) {
+  // Probe equivalent names with this filesystem's own lookup rules. Any
+  // concurrent insertion in the real directory is guarded by O_EXCL/linkat.
   Require(!mkdirat(vault, "name-check", 0700), "Cannot reserve a private name-check directory.");
   FD names(openat(vault, "name-check", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
-  Require(names.n >= 0, "Cannot open the private name-check directory.");
-  for (const auto &row : rows) {
-    FD claim(openat(names.n, row.after.c_str(),
-                    O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600));
-    Require(claim.n >= 0, "The filesystem cannot reserve the exact name or an equivalent name was already requested: " +
-                            row.after);
-  }
-  // A filesystem may advertise read-only xattrs on a writable volume.
-  // Confirm the metadata operations used by the fallback before taking any
-  // original. This is a capability probe, not a space or durability promise.
-  {
+  const auto directory = OpenStat(names.n);
+  std::vector<std::pair<std::string, NodeIdentity>> claims;
+  const auto clean = [&] {
+    for (const auto &[name, identity] : claims)
+      RemoveOwned(names.n, name, identity);
+    RemoveOwned(vault, "name-check", Identity(directory), AT_REMOVEDIR);
+  };
+  try {
+    for (const auto &row : rows) {
+      FD claim(openat(names.n, row.after.c_str(),
+                      O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600));
+      Require(claim.n >= 0, "The filesystem cannot reserve the exact name or an equivalent name was already requested: " +
+                              row.after);
+      claims.emplace_back(row.after, Identity(OpenStat(claim.n)));
+    }
+
+    // A writable filesystem may expose only read-only attributes. Probe
+    // the fallback metadata operations before taking an original.
     FD probe(openat(names.n, rows.front().after.c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC));
     Require(probe.n >= 0, "Cannot open the private metadata probe.");
     constexpr char marker[] = "Listi";
@@ -278,10 +340,22 @@ void CheckFilesystem(int vault, const std::vector<RenameRow> &rows) {
     Require(SameTime(dates.st_mtim, original.st_mtim) &&
                 SameTime(dates.st_crtim, original.st_crtim),
             "This volume cannot preserve exact modification and creation dates.");
+
+    if (linkat(names.n, rows.front().after.c_str(), vault, "link-check", 0) == 0) {
+      RemoveOwned(vault, "link-check", Identity(dates));
+    } else {
+      const int error = errno;
+      Require(LinkUnsupported(error), "Cannot test safe publication on this volume: " +
+                                         std::string(strerror(error)));
+      const auto volume = VolumeSpace(vault);
+      Require(volume.f_bavail >= space.required,
+              "Not enough free space to rename these files without overwriting anything.");
+    }
+  } catch (...) {
+    clean();
+    throw;
   }
-  for (const auto &row : rows)
-    Require(!unlinkat(names.n, row.after.c_str(), 0), "Cannot clear the private name check.");
-  Require(!unlinkat(vault, "name-check", AT_REMOVEDIR), "Cannot retire the private name check.");
+  clean();
 }
 
 void Stage(const PinnedDirectory &parent, const PinnedDirectory &vault,
@@ -294,10 +368,16 @@ void Stage(const PinnedDirectory &parent, const PinnedDirectory &vault,
   Journal(manifest, "staging " + row.slot);
   outcome.status = "capture-unconfirmed";
   outcome.detail = "Inspect both the original name and recovery slot " + row.slot + ".";
-  const auto moved = renameat(parent.Descriptor(), row.before.c_str(), vault.Descriptor(),
-                             row.slot.c_str());
-  if (moved)
-    throw std::runtime_error("Cannot capture " + row.before + ": " + strerror(errno));
+  row.captureUncertain = true;
+  if (renameat(parent.Descriptor(), row.before.c_str(), vault.Descriptor(), row.slot.c_str())) {
+    const int error = errno;
+    row.captureUncertain = NamespaceOutcomeUncertain(error);
+    if (!row.captureUncertain) {
+      outcome.status = "unprocessed";
+      outcome.detail = "The original was not moved.";
+    }
+    throw std::runtime_error("Cannot capture " + row.before + ": " + strerror(error));
+  }
   row.staged = LeafStat(vault.Descriptor(), row.slot);
   const bool matches = SameNode(row.staged, Identity(row.original)) &&
       row.staged.st_nlink == row.original.st_nlink &&
@@ -306,6 +386,8 @@ void Stage(const PinnedDirectory &parent, const PinnedDirectory &vault,
     outcome.status = "captured-unexpected-entry";
     outcome.detail = "The captured entry did not match. It was retained untouched in " + row.slot + ".";
   } else {
+    row.captured = true;
+    row.captureUncertain = false;
     outcome.status = "retained-in-recovery";
     outcome.detail = "Original retained in " + row.slot + ".";
   }
@@ -315,8 +397,27 @@ void Stage(const PinnedDirectory &parent, const PinnedDirectory &vault,
   Journal(manifest, "staged " + row.slot);
 }
 
+struct stat CopyFile(int input, const struct stat &original, int output,
+                     const std::string &digest, const DigestControl &control = {}) {
+  const auto initial = OpenStat(output);
+  Require(FileDigest(input, original, output, control) == digest,
+          "The captured file no longer matches its frozen bytes or Haiku attributes.");
+  if (initial.st_uid != original.st_uid || initial.st_gid != original.st_gid)
+    Require(!fchown(output, original.st_uid, original.st_gid), "Cannot preserve file ownership.");
+  Require(!fchmod(output, original.st_mode & 07777), "Cannot preserve file permissions.");
+  Require(_kern_write_stat(output, nullptr, false, &original, sizeof(original),
+                           B_STAT_MODIFICATION_TIME | B_STAT_CREATION_TIME) == B_OK,
+          "Cannot preserve modification and creation dates.");
+  const auto completed = OpenStat(output);
+  Require(completed.st_nlink == 1 && EquivalentMetadata(completed, original) &&
+              FileDigest(output, completed, -1, {control.hooks}) == digest,
+          "Readback differs from the frozen file or its metadata.");
+  Sync(output, "the completed file");
+  return completed;
+}
+
 void Publish(const PinnedDirectory &parent, const PinnedDirectory &vault,
-             int manifest, RenameRow &row, EntryOutcome &outcome) {
+             int manifest, RenameRow &row, EntryOutcome &outcome, const Hooks &hooks) {
   const int dir = parent.Descriptor(), backup = vault.Descriptor();
   parent.Verify();
   vault.Verify("private recovery directory");
@@ -324,59 +425,56 @@ void Publish(const PinnedDirectory &parent, const PinnedDirectory &vault,
   const auto original = OpenStat(input.n);
   Require(Stamp(original) == Stamp(row.staged), "The captured file changed before publication.");
   Journal(manifest, "publishing " + row.slot);
-  // Once an output is created never write again via its name and never try
-  // to delete it on failure. Only the exclusive creator's descriptor is used.
+  // Publish/restore are never allowed to overwrite a public name. The
+  // optional fallback writes only through its exclusively-created descriptor.
   outcome.status = "publication-unconfirmed";
   outcome.detail = "Inspect the destination and the retained original in " + row.slot + ".";
   const bool linked = !linkat(backup, row.slot.c_str(), dir, row.after.c_str(), 0);
-  // Haiku libc maps the BFS driver's B_UNSUPPORTED hard-link response to
-  // EPERM. The fallback also claims the name exclusively; it does not relax
-  // directory write permissions or use rename over a placeholder.
-  if (!linked && errno != EPERM && errno != B_UNSUPPORTED && errno != ENOTSUP &&
-      errno != EOPNOTSUPP && errno != ENOSYS) {
-    if (errno == EEXIST) {
+  if (!linked && !LinkUnsupported(errno)) {
+    const int error = errno;
+    row.publicationRisk = NamespaceOutcomeUncertain(error);
+    if (error == EEXIST) {
       outcome.status = "destination-occupied";
-      outcome.detail = "The competing entry was not changed; original retained in " + row.slot + ".";
+      outcome.detail = "The competing destination was not changed.";
     }
-    throw std::runtime_error("Cannot publish without replacing " + row.after + ": " + strerror(errno));
+    throw std::runtime_error("Cannot publish without replacing " + row.after + ": " + strerror(error));
   }
   if (!linked) {
-    const auto created = openat(dir, row.after.c_str(),
-                               O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (created < 0) {
+    FD output(openat(dir, row.after.c_str(), O_CREAT | O_EXCL | O_RDWR |
+                                            O_NOFOLLOW | O_CLOEXEC, 0600));
+    if (output.n < 0) {
       const int error = errno;
+      row.publicationRisk = NamespaceOutcomeUncertain(error);
+      // ENOSPC at open is an ordinary refusal before a file descriptor was
+      // returned; recheck the name to distinguish a possible side effect.
+      struct stat exists{};
+      if (error == ENOSPC)
+        row.publicationRisk = !fstatat(dir, row.after.c_str(), &exists, AT_SYMLINK_NOFOLLOW) ||
+                              errno != ENOENT;
       if (error == EEXIST) {
         outcome.status = "destination-occupied";
-        outcome.detail = "The competing entry was not changed; original retained in " + row.slot + ".";
+        outcome.detail = "The competing destination was not changed.";
       }
       throw std::runtime_error("Cannot create " + row.after + " exclusively: " + strerror(error));
     }
-    FD output(created);
+    row.publicationRisk = true;
     const auto initial = OpenStat(output.n);
     Journal(manifest, "created " + row.slot + " " + std::to_string(initial.st_dev) +
                           " " + std::to_string(initial.st_ino));
-    Require(FileDigest(input.n, original, output.n) == row.digest,
-            "The captured file no longer matches its frozen bytes or Haiku attributes.");
-    if (initial.st_uid != original.st_uid || initial.st_gid != original.st_gid)
-      Require(!fchown(output.n, original.st_uid, original.st_gid), "Cannot preserve file ownership.");
-    Require(!fchmod(output.n, original.st_mode & 07777), "Cannot preserve file permissions.");
-    Require(_kern_write_stat(output.n, nullptr, false, &original, sizeof(original),
-                             B_STAT_MODIFICATION_TIME | B_STAT_CREATION_TIME) == B_OK,
-            "Cannot preserve modification and creation dates.");
-    const auto completed = OpenStat(output.n);
-    Require(completed.st_nlink == 1 && EquivalentMetadata(completed, original) &&
-                FileDigest(output.n, completed) == row.digest,
-            "Readback differs from the frozen file or its metadata.");
-    Sync(output.n, "the renamed file");
-    row.published = completed;
+    if (hooks.fileSize)
+      hooks.fileSize(outcome.destination, uint64_t(original.st_size));
+    row.published = CopyFile(input.n, original, output.n, row.digest,
+                             {&hooks, nullptr, &outcome.destination});
   } else {
+    row.publicationRisk = true;
     const auto completed = OpenStat(input.n);
     Require(SameNode(completed, Identity(original)) && completed.st_nlink == 2 &&
-                EquivalentMetadata(completed, original) &&
-                FileDigest(input.n, completed) == row.digest,
+                EquivalentMetadata(completed, original),
             "The linked file changed while it was published.");
+    row.staged = completed; // Link creation may change the private slot's ctime.
+    Require(FileDigest(input.n, completed, -1, {&hooks}) == row.digest,
+            "The linked bytes or Haiku attributes changed.");
     Sync(input.n, "the linked file");
-    row.staged = completed;
     row.published = completed;
   }
   CheckPublished(parent, row);
@@ -385,6 +483,45 @@ void Publish(const PinnedDirectory &parent, const PinnedDirectory &vault,
                         " " + std::to_string(row.published.st_ino));
   outcome.status = "published";
   outcome.detail = linked ? "Verified original inode." : "Verified bytes, Haiku attributes, permissions, owner and dates in a new inode.";
+}
+
+void Restore(const PinnedDirectory &parent, const PinnedDirectory &vault,
+             RenameRow &row, EntryOutcome &outcome) {
+  const int dir = parent.Descriptor(), backup = vault.Descriptor();
+  parent.Verify();
+  vault.Verify("private recovery directory");
+  FD input(openat(backup, row.slot.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+  const auto original = OpenStat(input.n);
+  Require(Stamp(original) == Stamp(row.staged) && FileDigest(input.n, original) == row.digest,
+          "The recovery slot changed; original name was not reclaimed.");
+  struct stat restored{};
+  if (!linkat(backup, row.slot.c_str(), dir, row.before.c_str(), 0)) {
+    restored = OpenStat(input.n);
+    Require(SameNode(restored, Identity(original)) &&
+                EquivalentMetadata(restored, original) &&
+                original.st_nlink + 1 == restored.st_nlink,
+            "Cannot verify the restored hard link.");
+    row.staged = restored;
+    Sync(input.n, "the restored original");
+  } else {
+    const int error = errno;
+    Require(LinkUnsupported(error),
+            "Original name could not be reclaimed without replacement: " + std::string(strerror(error)));
+    FD output(openat(dir, row.before.c_str(), O_CREAT | O_EXCL | O_RDWR |
+                                              O_NOFOLLOW | O_CLOEXEC, 0600));
+    if (output.n < 0)
+      throw std::runtime_error("Original name could not be reclaimed without replacement: " +
+                                std::string(strerror(errno)));
+    restored = CopyFile(input.n, original, output.n, row.digest);
+  }
+  parent.RequireExactLeaf(row.before);
+  Require(Stamp(LeafStat(dir, row.before)) == Stamp(restored), "The restored original was replaced.");
+  Sync(dir, "the original file directory");
+  row.restored = restored;
+  row.captured = false;
+  outcome.detail += " Original restored to " + row.before + ".";
+  if (!row.publicationRisk)
+    outcome.status = "restored";
 }
 
 Job UndoJob(const Job &job, const std::vector<RenameRow> &rows,
@@ -412,6 +549,169 @@ Job UndoJob(const Job &job, const std::vector<RenameRow> &rows,
   }
   return undo;
 }
+void WriteManifest(int manifest, const Job &job, const std::vector<RenameRow> &rows) {
+  std::string map = "Listi bulk rename recovery v1\nFolder " + EscapedName(job.destinationFolder) +
+                    "\nOriginal slot | original name | intended name | device | inode | digest\n";
+  for (const auto &row : rows)
+    map += row.slot + " " + EscapedName(row.before) + " " + EscapedName(row.after) +
+           " " + std::to_string(row.original.st_dev) + " " +
+           std::to_string(row.original.st_ino) + " " + row.digest + "\n";
+  Journal(manifest, map + "\nEvents (last event may be incomplete):");
+}
+
+void RemoveVault(const PinnedDirectory &parent, const PinnedDirectory &vault,
+                 const std::string &leaf, int manifest) {
+  vault.Verify("private recovery directory");
+  parent.Verify();
+  if (manifest >= 0)
+    RemoveOwned(vault.Descriptor(), "manifest.txt", Identity(OpenStat(manifest)));
+  // There is no conditional rmdir in Haiku. This unique, owned directory
+  // is rechecked by identity and rmdir will refuse any non-empty directory.
+  RemoveOwned(parent.Descriptor(), leaf, Identity(OpenStat(vault.Descriptor())), AT_REMOVEDIR);
+  Sync(parent.Descriptor(), "the cleaned file directory");
+}
+
+bool RestoreBatch(const PinnedDirectory &parent, const PinnedDirectory &vault,
+                  std::vector<RenameRow> &rows, Result &result) {
+  bool unresolved = false;
+  for (auto &row : rows) {
+    auto &outcome = result.outcomes[row.index];
+    if (row.captured && !row.captureUncertain) {
+      try {
+        Restore(parent, vault, row, outcome);
+      } catch (const std::exception &failure) {
+        outcome.detail += " Original slot retained; restoration could not be verified: " +
+                          std::string(failure.what());
+      }
+    }
+    unresolved = unresolved || row.captured || row.captureUncertain || row.publicationRisk;
+  }
+  return !unresolved;
+}
+
+void DiscardOriginalSlots(const PinnedDirectory &parent, const PinnedDirectory &vault,
+                          const std::vector<RenameRow> &rows, bool committed) {
+  for (const auto &row : rows) {
+    if (!committed && !row.restored.st_ino)
+      continue;
+    vault.Verify("private recovery directory");
+    if (committed) {
+      CheckPublished(parent, row);
+    } else {
+      parent.Verify();
+      parent.RequireExactLeaf(row.before);
+      Require(Stamp(LeafStat(parent.Descriptor(), row.before)) == Stamp(row.restored),
+              "The restored name changed before cleanup: " + row.before);
+    }
+    const auto current = LeafStat(vault.Descriptor(), row.slot);
+    Require(Stamp(current) == Stamp(row.staged),
+            "The original recovery slot changed before cleanup: " + row.slot);
+    RemoveOwned(vault.Descriptor(), row.slot, Identity(current));
+  }
+  Sync(vault.Descriptor(), "private recovery cleanup");
+}
+
+void RecordFailure(Result &result) {
+  try {
+    throw;
+  } catch (const Cancelled &) {
+    result.cancelled = true;
+  } catch (const std::exception &failure) {
+    result.errors.emplace_back(failure.what());
+  }
+}
+
+void Execute(const Job &job, const Hooks &hooks, Result &result) {
+  Continue(hooks);
+  InspectFolder(job);
+  PinnedDirectory parent(job.destinationFolder, job.expectedDestination.device,
+                         job.expectedDestination.inode, true);
+  std::vector<RenameRow> rows;
+  CopySpace space{VolumeSpace(parent.Descriptor()).f_frsize};
+  PrepareBatch(job, hooks, parent, result, rows, space);
+  Continue(hooks);
+  parent.Verify();
+
+  auto recovery = Join(job.destinationFolder, ".listi-bulk-XXXXXX");
+  Require(mkdtemp(recovery.data()) != nullptr, "Cannot create a private bulk rename recovery directory.");
+  const auto recoveryLeaf = Leaf(recovery);
+  struct stat directory{};
+  Require(!lstat(recovery.c_str(), &directory) && S_ISDIR(directory.st_mode) &&
+              directory.st_dev == static_cast<dev_t>(job.expectedDestination.device) &&
+              directory.st_uid == geteuid() && !(directory.st_mode & 0077),
+          "Cannot verify the newly created private recovery directory: " + recovery);
+  Require(SameNode(LeafStat(parent.Descriptor(), recoveryLeaf), Identity(directory)),
+          "The selected folder changed before recovery preparation: " + recovery);
+  PinnedDirectory vault(recovery, directory.st_dev, directory.st_ino);
+  const auto backup = vault.Descriptor();
+
+  FD manifest(openat(backup, "manifest.txt", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW |
+                                           O_APPEND | O_CLOEXEC, 0600));
+  std::unique_ptr<RecoveryRecord> inventory;
+  bool committed = false;
+  try {
+    Require(manifest.n >= 0, "Cannot prepare the bulk rename manifest.");
+    WriteManifest(manifest.n, job, rows);
+    CheckFilesystem(backup, rows, space);
+    Sync(backup, "the bulk rename recovery directory");
+    Sync(parent.Descriptor(), "the selected folder");
+    Continue(hooks);
+    inventory = std::make_unique<RecoveryRecord>("rename", recovery, directory);
+
+    for (auto &row : rows) {
+      if (hooks.progress)
+        hooks.progress(row.source, 0);
+      Continue(hooks);
+      Stage(parent, vault, manifest.n, row, result.outcomes[row.index]);
+    }
+    for (auto &row : rows) {
+      if (hooks.progress)
+        hooks.progress(result.outcomes[row.index].destination, 0);
+      Continue(hooks);
+      Publish(parent, vault, manifest.n, row, result.outcomes[row.index], hooks);
+    }
+    for (const auto &row : rows)
+      CheckPublished(parent, row);
+    Sync(parent.Descriptor(), "the completed bulk rename directory");
+    Journal(manifest.n, "complete (all destinations verified; private copies may now be retired)");
+    committed = true;
+  } catch (...) {
+    RecordFailure(result);
+  }
+
+  // Do not rely on additional journal writes after failure or cancellation.
+  // The durable intent still identifies the backups if this recovery itself
+  // is interrupted. Leave every possibly created public target alone.
+  const bool safeToClean = committed || RestoreBatch(parent, vault, rows, result);
+  if (safeToClean) {
+    try {
+      DiscardOriginalSlots(parent, vault, rows, committed);
+      if (committed && job.action == Action::BulkRename)
+        result.bulkRenameUndo = UndoJob(job, rows, parent);
+      RemoveVault(parent, vault, recoveryLeaf, manifest.n);
+      if (inventory)
+        inventory->Retire();
+      if (committed) {
+        for (const auto &row : rows)
+          result.completedRoots.emplace_back(row.source, Join(job.destinationFolder, row.after));
+        result.completed = int(rows.size());
+      }
+      return;
+    } catch (...) {
+      RecordFailure(result);
+    }
+  }
+  result.bulkRenameUndo.reset();
+  result.bulkRenameRecoveryNeeded = true;
+  result.errors.push_back("Check original slots and manifest.txt in " + recovery +
+                          " if present. Do not replace any occupied name during recovery.");
+  for (auto &outcome : result.outcomes) {
+    if (outcome.status == "published")
+      outcome.detail += " Publication verified at the time; recheck the current destination before recovery.";
+    else if (outcome.status == "unprocessed" && outcome.detail.empty())
+      outcome.detail = "No change was attempted for this source.";
+  }
+}
 } // namespace
 
 Result RunBulkRename(const Job &job, const Hooks &hooks) {
@@ -425,109 +725,10 @@ Result RunBulkRename(const Job &job, const Hooks &hooks) {
     outcome.status = "unprocessed";
     result.outcomes.push_back(std::move(outcome));
   }
-  std::string recovery;
-  std::unique_ptr<RecoveryRecord> inventory;
   try {
-    Continue(hooks);
-    InspectFolder(job);
-    PinnedDirectory parent(job.destinationFolder, job.expectedDestination.device,
-                           job.expectedDestination.inode, true);
-    std::vector<RenameRow> rows;
-    PrepareBatch(job, hooks, parent, result, rows);
-    Continue(hooks);
-    parent.Verify();
-    recovery = Join(job.destinationFolder, ".listi-bulk-XXXXXX");
-    Require(mkdtemp(recovery.data()) != nullptr, "Cannot create a private bulk rename recovery directory.");
-    struct stat directory{};
-    Require(!lstat(recovery.c_str(), &directory) && S_ISDIR(directory.st_mode) &&
-                directory.st_dev == static_cast<dev_t>(job.expectedDestination.device) &&
-                directory.st_uid == geteuid() && !(directory.st_mode & 0077),
-            "Cannot verify the newly created private recovery directory.");
-    const auto recoveryLeaf = Leaf(recovery);
-    Require(SameNode(LeafStat(parent.Descriptor(), recoveryLeaf), Identity(directory)),
-            "The selected folder changed before recovery preparation.");
-    PinnedDirectory vault(recovery, directory.st_dev, directory.st_ino);
-    const auto backup = vault.Descriptor();
-    FD manifest(openat(backup, "manifest.txt", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW |
-                                             O_APPEND | O_CLOEXEC, 0600));
-    Require(manifest.n >= 0, "Cannot prepare the bulk rename manifest.");
-    std::string map = "Listi bulk rename recovery v1\nFolder " + EscapedName(job.destinationFolder) +
-                      "\nOriginal slot | original name | intended name | device | inode | digest\n";
-    for (const auto &row : rows)
-      map += row.slot + " " + EscapedName(row.before) + " " + EscapedName(row.after) +
-             " " + std::to_string(row.original.st_dev) + " " +
-             std::to_string(row.original.st_ino) + " " + row.digest + "\n";
-    Journal(manifest.n, map + "\nEvents (last event may be incomplete):");
-    CheckFilesystem(backup, rows);
-    Sync(backup, "the bulk rename recovery directory");
-    Sync(parent.Descriptor(), "the selected folder");
-    inventory = std::make_unique<RecoveryRecord>("rename", recovery, directory);
-
-    for (auto &row : rows) {
-      if (hooks.progress)
-        hooks.progress(row.source, 0);
-      Continue(hooks);
-      Stage(parent, vault, manifest.n, row, result.outcomes[row.index]);
-    }
-    for (auto &row : rows) {
-      if (hooks.progress)
-        hooks.progress(result.outcomes[row.index].destination, 0);
-      Continue(hooks);
-      Publish(parent, vault, manifest.n, row, result.outcomes[row.index]);
-    }
-    for (const auto &row : rows)
-      CheckPublished(parent, row);
-    Sync(parent.Descriptor(), "the completed bulk rename directory");
-    Journal(manifest.n, "complete (all destinations verified; private copies may now be retired)");
-
-    // This is the commit point. Never delete a public path. After a fully
-    // verified commit, only discard known private entries, preserving any
-    // unexpectedly changed recovery content for manual review.
-    for (const auto &row : rows) {
-      vault.Verify("private recovery directory");
-      CheckPublished(parent, row);
-      Require(Stamp(LeafStat(backup, row.slot)) == Stamp(row.staged),
-              "The recovery slot changed before cleanup: " + row.slot);
-      Require(!unlinkat(backup, row.slot.c_str(), 0),
-              "Cannot retire a committed private original: " + row.slot);
-      result.outcomes[row.index].detail += " Private recovery slot retired.";
-    }
-    Sync(backup, "private recovery cleanup");
-    Journal(manifest.n, "clean (no retained original slots)");
-    if (job.action == Action::BulkRename)
-      result.bulkRenameUndo = UndoJob(job, rows, parent);
-    inventory->Retire();
-    inventory.reset();
-    for (const auto &row : rows)
-      result.completedRoots.emplace_back(row.source, Join(job.destinationFolder, row.after));
-    result.completed = int(rows.size());
-  } catch (const Cancelled &) {
-    result.cancelled = true;
-  } catch (const std::exception &failure) {
-    result.errors.emplace_back(failure.what());
-  }
-  const bool potentiallyChanged = std::any_of(result.outcomes.begin(), result.outcomes.end(),
-      [](const EntryOutcome &outcome) {
-        return outcome.status != "unprocessed" && outcome.status != "unchanged";
-      });
-  if (inventory && !potentiallyChanged) {
-    try {
-      inventory->Retire();
-    } catch (const std::runtime_error &failure) {
-      result.errors.emplace_back(failure.what());
-    }
-  }
-  if (!result.completed && potentiallyChanged) {
-    result.bulkRenameUndo.reset();
-    result.bulkRenameRecoveryNeeded = true;
-    result.errors.push_back("Check original slots and manifest.txt in " + recovery +
-                            ". Do not replace any occupied name during recovery.");
-    for (auto &outcome : result.outcomes) {
-      if (outcome.status == "published")
-        outcome.detail += " Publication verified at the time; recheck the current destination before recovery.";
-      else if (outcome.status == "unprocessed" && outcome.detail.empty())
-        outcome.detail = "No change was attempted for this source.";
-    }
+    Execute(job, hooks, result);
+  } catch (...) {
+    RecordFailure(result);
   }
   return result;
 }

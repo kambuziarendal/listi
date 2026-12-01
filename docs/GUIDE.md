@@ -821,10 +821,16 @@ this window, wait for the queue to finish and choose **Files > Undo last bulk
 rename**. Undo checks the files again; it does not overwrite a file that
 arrived later.
 
-On BFS a changed regular file can receive a new node identity. Do not use
-bulk rename to preserve an open file descriptor's association with a path.
-A batch is not an atomic transaction: intermediate names can be visible. If
-interrupted, read **Operations > Details** or, after reopening Listi, **View >
+Only ordinary, single-link regular files can move in a batch. A directory,
+symbolic link or multiply linked file that would change name blocks Apply;
+a row left unchanged is not copied. On BFS the replacement file gets a new
+node identity, so an already open file descriptor does not follow it to the
+new name. Allow enough disk space for the changed files and their attributes;
+Listi copies and verifies them before discarding the captured originals.
+A batch is not atomic: intermediate names can be visible. On failure or
+cancellation, Listi tries to restore captured files to free original names. It
+does not overwrite an occupied name or remove a possibly changed output. If
+recovery material remains, read **Operations > Details** or, after reopening Listi, **View >
 Review interrupted operations** before trying again.
 
 **Files > Properties** pins one local entry and exposes timestamps, numeric

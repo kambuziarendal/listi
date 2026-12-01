@@ -11,6 +11,7 @@
 #include <cstdarg>
 #include <cstring>
 #include <fs_attr.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <array>
 #include <cstdio>
@@ -29,9 +30,18 @@ using namespace Listi;
 
 namespace fs = std::filesystem;
 namespace {
-enum class Fault { None, JournalFull, CaptureRace, ReplacePublishedName, ExitOnSecondPublish, ExitAfterCreate };
+enum class Fault { None, LowSpace, JournalFull, CaptureRace, ReplacePublishedName, CancelVerify, ExitOnSecondPublish, ExitAfterCreate };
 Fault fault = Fault::None;
-bool atPublicCreate = false;
+bool atPublicCreate = false, validationRead = false;
+int verificationFd = -1;
+}
+
+extern "C" int __real_fstatvfs(int, struct statvfs *);
+extern "C" int __wrap_fstatvfs(int fd, struct statvfs *volume) {
+  const auto result = __real_fstatvfs(fd, volume);
+  if (!result && fault == Fault::LowSpace)
+    volume->f_bavail = 0;
+  return result;
 }
 
 extern "C" ssize_t __real_write(int, const void *, size_t);
@@ -70,12 +80,22 @@ extern "C" int __wrap_openat(int parent, const char *leaf, int flags, ...) {
   if (atPublicCreate && fd >= 0 && (flags & O_EXCL) && std::string_view(leaf) == "first-new") {
     if (fault == Fault::ExitAfterCreate)
       _exit(41);
+    if (fault == Fault::CancelVerify)
+      verificationFd = fd;
     if (fault == Fault::ReplacePublishedName &&
         (__real_renameat(parent, leaf, parent, "displaced-exclusively-created-output") ||
          __real_renameat(parent, "competitor", parent, leaf)))
       _exit(42);
   }
   return fd;
+}
+
+extern "C" ssize_t __real_pread(int, void *, size_t, off_t);
+extern "C" ssize_t __wrap_pread(int fd, void *bytes, size_t count, off_t offset) {
+  const auto result = __real_pread(fd, bytes, count, offset);
+  if (fault == Fault::CancelVerify && fd == verificationFd && result > 0)
+    validationRead = true;
+  return result;
 }
 
 namespace {
@@ -208,6 +228,30 @@ std::string Vault(const std::string &folder) {
   throw std::runtime_error("Recovery directory not found");
 }
 
+void CheckNoArtifacts(const std::string &folder) {
+  for (const auto &entry : fs::directory_iterator(folder))
+    Check(entry.path().filename().string().rfind(".listi-bulk-", 0) != 0,
+          "no bulk rename vault or local manifest remains");
+  BPath settings;
+  Check(find_directory(B_USER_SETTINGS_DIRECTORY, &settings) == B_OK &&
+            settings.Append("Listi-recovery") == B_OK,
+        "resolve shared recovery inventory");
+  if (!fs::exists(settings.Path()))
+    return;
+  const auto prefix = Join(folder, ".listi-bulk-");
+  for (const auto &entry : fs::directory_iterator(settings.Path())) {
+    if (!entry.is_regular_file() || entry.path().filename().string().size() != 13)
+      continue;
+    std::string path;
+    try {
+      path = LoadMessageStore(entry.path(), true).GetString("path", "");
+    } catch (const std::runtime_error &) {
+      continue;
+    }
+    Check(path.rfind(prefix, 0) != 0, "shared recovery inventory has no record for the cleaned fixture");
+  }
+}
+
 std::string CheckRecoveryRecord(const std::string &vault,
                                 const std::string &reviewFolder) {
   BPath settings;
@@ -264,11 +308,8 @@ void CheckInterrupted(const std::string &root, Fault mode, const std::string &fi
       if (path == Join(folder, "first-new"))
         atPublicCreate = true;
     };
-    const auto result = Run(job, hooks);
-    _exit(mode == Fault::JournalFull && !result.completed && !result.errors.empty() &&
-              result.bulkRenameRecoveryNeeded &&
-              result.outcomes[0].status == "retained-in-recovery" &&
-              result.outcomes[1].status == "unprocessed" ? 41 : 2);
+    Run(job, hooks);
+    _exit(2);
   }
   int status = 0;
   Check(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 41,
@@ -279,22 +320,15 @@ void CheckInterrupted(const std::string &root, Fault mode, const std::string &fi
             manifest.find("staging original-1\n") != std::string::npos &&
             !Exists(Join(folder, "first")) && !Exists(Join(folder, "second-new")),
         "fresh readback finds the original payload and the preceding durable intent");
-  if (mode == Fault::JournalFull) {
-    Check(Read(Join(folder, "second")) == "second payload" &&
-              !Exists(Join(folder, "first-new")) &&
-              manifest.find("staged original-1\n") == std::string::npos,
-          "journal write failure leaves the moved original in the recorded vault and does not move the second source");
-  } else {
-    Check(Read(Join(vault, "original-2")) == "second payload" &&
-              !Exists(Join(folder, "second")) &&
-              Exists(Join(folder, "first-new")) &&
-              Read(Join(folder, "first-new")) ==
-                  (mode == Fault::ExitAfterCreate ? "" : "first payload"),
-          "fresh process distinguishes a created file from a verified publication without guessing where originals went");
-    const bool recordedPublish = manifest.find("published original-1 ") != std::string::npos;
-    Check(recordedPublish == (mode == Fault::ExitOnSecondPublish),
-          "durable ledger never reports the first publication as verified too early");
-  }
+  Check(Read(Join(vault, "original-2")) == "second payload" &&
+            !Exists(Join(folder, "second")) &&
+            Exists(Join(folder, "first-new")) &&
+            Read(Join(folder, "first-new")) ==
+                (mode == Fault::ExitAfterCreate ? "" : "first payload"),
+        "fresh process distinguishes created and verified publications without guessing where originals went");
+  const bool recordedPublish = manifest.find("published original-1 ") != std::string::npos;
+  Check(recordedPublish == (mode == Fault::ExitOnSecondPublish),
+        "durable ledger never reports the first publication as verified too early");
   const auto retry = Run(job, {});
   Check(!retry.completed && !retry.errors.empty() &&
             Read(Join(vault, "original-1")) == "first payload" &&
@@ -329,12 +363,34 @@ void CheckRacesAndCancellation(const std::string &root) {
   vault = Vault(folder);
   Check(!collided.completed && !collided.bulkRenameUndo && collided.bulkRenameRecoveryNeeded &&
             collided.outcomes[0].status == "published" &&
-            collided.outcomes[1].status == "destination-occupied" &&
+            collided.outcomes[1].status == "restored" &&
             Read(Join(folder, "first-new")) == "first payload" &&
             Read(Join(folder, "second-new")) == "competing destination" &&
+            Read(Join(folder, "first")) == "first payload" &&
+            Read(Join(folder, "second")) == "second payload" &&
             Read(Join(vault, "original-1")) == "first payload" &&
             Read(Join(vault, "original-2")) == "second payload",
         "exclusive publication never overwrites a competing destination, even after an earlier row was published");
+  CheckRecoveryRecord(vault, Join(root, "review"));
+
+  folder = Join(root, "rollback-original-is-reoccupied");
+  job = TwoFiles(folder);
+  BulkRenameOptions swap;
+  swap.overrides = {{Join(folder, "first"), "second"}, {Join(folder, "second"), "first"}};
+  job = PreviewBulkRename(FreezeBulkRename(folder, job.sources), swap).job;
+  unsigned calls = 0;
+  hooks.progress = [&](const std::string &path, uint64_t) {
+    if (++calls == 3)
+      Write(path, "replacement in old name");
+  };
+  const auto occupiedOriginal = Run(job, hooks);
+  vault = Vault(folder);
+  Check(!occupiedOriginal.completed && occupiedOriginal.bulkRenameRecoveryNeeded &&
+            occupiedOriginal.outcomes[0].status == "restored" &&
+            Read(Join(folder, "first")) == "first payload" &&
+            Read(Join(folder, "second")) == "replacement in old name" &&
+            Read(Join(vault, "original-2")) == "second payload",
+        "rollback restores a free name but preserves the competitor and retains the original when its old name was reoccupied");
   CheckRecoveryRecord(vault, Join(root, "review"));
 
   folder = Join(root, "publication-replaced-during-write");
@@ -372,13 +428,92 @@ void CheckRacesAndCancellation(const std::string &root) {
     cancelled = path == Join(folder, "second");
   };
   const auto after = Run(job, hooks);
-  vault = Vault(folder);
-  Check(after.cancelled && !after.completed && after.bulkRenameRecoveryNeeded &&
-            Read(Join(vault, "original-1")) == "first payload" &&
+  Check(after.cancelled && !after.completed && !after.bulkRenameRecoveryNeeded &&
+            after.outcomes[0].status == "restored" &&
+            Read(Join(folder, "first")) == "first payload" &&
             Read(Join(folder, "second")) == "second payload" &&
             !Exists(Join(folder, "first-new")),
-        "cancelling after first capture reports the retained original and leaves the next source alone");
-  CheckRecoveryRecord(vault, Join(root, "review"));
+        "cancelling after first capture restores the original and leaves the next source alone");
+  CheckNoArtifacts(folder);
+
+  folder = Join(root, "cancel-before-first-publication");
+  job = TwoFiles(folder);
+  cancelled = false;
+  hooks.progress = [&](const std::string &path, uint64_t) {
+    cancelled = path == Join(folder, "first-new");
+  };
+  const auto beforePublication = Run(job, hooks);
+  Check(beforePublication.cancelled && !beforePublication.bulkRenameRecoveryNeeded &&
+            Read(Join(folder, "first")) == "first payload" &&
+            Read(Join(folder, "second")) == "second payload",
+        "cancel immediately before publication restores every captured original");
+  CheckNoArtifacts(folder);
+}
+
+void CheckRecoverableFaults(const std::string &root) {
+  std::string folder = Join(root, "known-low-space");
+  auto job = TwoFiles(folder);
+  fault = Fault::LowSpace;
+  const auto noSpace = Run(job, {});
+  fault = Fault::None;
+  Check(!noSpace.completed && !noSpace.errors.empty() && !noSpace.bulkRenameRecoveryNeeded &&
+            noSpace.errors.front().find("Not enough free space") != std::string::npos &&
+            Read(Join(folder, "first")) == "first payload" &&
+            Read(Join(folder, "second")) == "second payload" &&
+            !Exists(Join(folder, "first-new")),
+        "known insufficient free space refuses before mutation");
+  CheckNoArtifacts(folder);
+
+  folder = Join(root, "journal-full");
+  job = TwoFiles(folder);
+  fault = Fault::JournalFull;
+  const auto blockedJournal = Run(job, {});
+  fault = Fault::None;
+  Check(!blockedJournal.completed && !blockedJournal.errors.empty() &&
+            !blockedJournal.bulkRenameRecoveryNeeded &&
+            blockedJournal.outcomes[0].status == "restored" &&
+            blockedJournal.outcomes[1].status == "unprocessed" &&
+            Read(Join(folder, "first")) == "first payload" &&
+            Read(Join(folder, "second")) == "second payload" &&
+            !Exists(Join(folder, "first-new")),
+        "failed post-capture journal write restores the first original without a fresh journal write");
+  CheckNoArtifacts(folder);
+
+  for (const bool duringVerification : {false, true}) {
+    folder = Join(root, duringVerification ? "cancel-in-readback" : "cancel-in-copy");
+    job = TwoFiles(folder);
+    const auto original = Join(folder, "first"), target = Join(folder, "first-new");
+    const std::string large(4 * 65536, 'L');
+    Write(original, large);
+    BulkRenameOptions options;
+    options.overrides = job.bulkNames;
+    job = PreviewBulkRename(FreezeBulkRename(folder, job.sources), options).job;
+    Hooks hooks;
+    bool cancel = false;
+    if (duringVerification)
+      fault = Fault::CancelVerify;
+    hooks.proceed = [&] { return !cancel && !validationRead; };
+    hooks.progress = [&](const std::string &path, uint64_t size) {
+      atPublicCreate = path == target;
+      if (atPublicCreate && !duringVerification && size)
+        cancel = true;
+    };
+    const auto partial = Run(job, hooks);
+    fault = Fault::None;
+    atPublicCreate = validationRead = false;
+    verificationFd = -1;
+    const auto vault = Vault(folder);
+    Check(partial.cancelled && !partial.completed && partial.bulkRenameRecoveryNeeded &&
+              partial.outcomes[0].status == "publication-unconfirmed" &&
+              partial.outcomes[0].detail.find("Original restored") != std::string::npos &&
+              partial.outcomes[1].status == "restored" &&
+              Read(original) == large && Read(Join(folder, "second")) == "second payload" &&
+              Read(target) == (duringVerification ? large : large.substr(0, 65536)) &&
+              !Exists(Join(folder, "second-new")),
+          duringVerification ? "cancel during independent readback is observed and restores originals"
+                             : "cancel during a real multi-chunk write restores originals without touching the public target");
+    CheckRecoveryRecord(vault, Join(root, "review"));
+  }
 }
 
 void CheckMetadataAndUndo(const std::string &root) {
@@ -433,10 +568,7 @@ void CheckMetadataAndUndo(const std::string &root) {
           "independent reopening verifies exact timestamps, ownership, mode and typed attribute contents");
   };
   verify(renamed);
-  const auto vault = Vault(folder);
-  Check(!Exists(Join(vault, "original-1")) && !Exists(Join(vault, "original-2")) &&
-            Read(Join(vault, "manifest.txt")).find("clean (no retained original slots)") != std::string::npos,
-        "a committed successful batch retires its private original copies");
+  CheckNoArtifacts(folder);
 
   Write(original, "do not overwrite");
   const auto occupied = Run(*result.bulkRenameUndo, {});
@@ -449,6 +581,7 @@ void CheckMetadataAndUndo(const std::string &root) {
             Read(original) == "first payload" && Read(second) == "second payload",
         "Undo revalidates and can retry once the competing original name is vacant");
   verify(original);
+  CheckNoArtifacts(folder);
   auto reapplied = Run(PreviewBulkRename(FreezeBulkRename(folder, {original, second}), options).job, {});
   Check(reapplied.bulkRenameUndo.has_value(), "a new verified batch offers a fresh Undo");
   Write(renamed, "new user edit");
@@ -496,7 +629,7 @@ int main() {
     CheckMetadataAndUndo(root);
     CheckCaseNames(root);
     CheckRacesAndCancellation(root);
-    CheckInterrupted(root, Fault::JournalFull, "journal-full");
+    CheckRecoverableFaults(root);
     CheckInterrupted(root, Fault::ExitOnSecondPublish, "interrupted-after-publish");
     CheckInterrupted(root, Fault::ExitAfterCreate, "interrupted-after-exclusive-create");
     if (mkdir(folder.c_str(), 0700))
