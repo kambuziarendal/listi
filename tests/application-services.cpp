@@ -205,6 +205,39 @@ int main() {
     assert(std::string(e.what()).find("assigned document application") !=
            std::string::npos);
   }
+  // A stock FAT volume reports a generic type for extensionless entries.
+  // The copied BFS attribute must not hide confirmed text or override the
+  // file's explicitly unavailable handler. The chooser must stay generic.
+  const auto fatText = Listi::Join(settings, "New file");
+  std::ofstream(fatText) << "Text written by an editor.";
+  BNode fatNode(fatText.c_str());
+  BNodeInfo fatInfo(&fatNode);
+  assert(fatInfo.SetType("application/octet-stream") == B_OK);
+  assert(fatInfo.SetPreferredApp("application/x-vnd.Listi-Missing5033") == B_OK);
+  entry_ref fatRef;
+  struct stat fatStat;
+  assert(get_ref_for_path(fatText.c_str(), &fatRef) == B_OK);
+  assert(lstat(fatText.c_str(), &fatStat) == 0);
+  Listi::OpenWithSession fatDocument(fatText);
+  assert(!fatDocument.Inspect().CanSetTypeDefault());
+  try {
+    fatDocument.LaunchPreferredText(fatRef, fatStat);
+    assert(false);
+  } catch (const std::exception &e) {
+    assert(std::string(e.what()).find("assigned document application") !=
+           std::string::npos);
+  }
+  assert(fatInfo.SetType("application/pdf") == B_OK);
+  assert(lstat(fatText.c_str(), &fatStat) == 0);
+  assert(!Listi::OpenWithSession(fatText).LaunchPreferredText(fatRef, fatStat));
+  assert(fatInfo.SetType("application/octet-stream") == B_OK);
+  for (const std::string &payload : {std::string(), std::string("#!test"),
+                                     std::string("a\0b", 3)}) {
+    std::ofstream(fatText, std::ios::binary) << payload;
+    assert(lstat(fatText.c_str(), &fatStat) == 0);
+    assert(!Listi::OpenWithSession(fatText).LaunchPreferredText(fatRef, fatStat));
+  }
+  assert(unlink(fatText.c_str()) == 0);
   std::ofstream(document, std::ios::app) << "Changed.";
   try {
     Listi::OpenWithSession(document).LaunchPreferredText(original,

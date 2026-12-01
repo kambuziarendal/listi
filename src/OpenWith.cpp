@@ -99,11 +99,12 @@ bool OpenTypeInfo::CanSetTypeDefault() const {
          strcasecmp(mime.c_str(), "application/octet-stream") != 0;
 }
 namespace {
-OpenTypeInfo ReadType(BFile &file, const entry_ref &ref) {
+OpenTypeInfo ReadType(BFile &file, const entry_ref &ref, bool inferGeneric = false) {
   OpenTypeInfo result;
   char type[B_MIME_TYPE_LENGTH] = {}, preferred[B_MIME_TYPE_LENGTH] = {};
   BNodeInfo info(&file);
-  if (info.GetType(type) == B_OK && BMimeType::IsValid(type))
+  if (info.GetType(type) == B_OK && BMimeType::IsValid(type) &&
+      !(inferGeneric && SameMimeName(type, "application/octet-stream")))
     result.mime = type;
   else {
     BMimeType guess;
@@ -190,7 +191,10 @@ bool OpenWithSession::LaunchPreferredText(const entry_ref &requested,
   // the current association below; Validate still guards the pinned session.
   if (ref != requested || !SameFileData(identity, before))
     throw std::runtime_error("The selected file changed. Select it again.");
-  const auto type = ReadType(file, ref);
+  // FAT can synthesize application/octet-stream for an extensionless file.
+  // Only the refused document-open path treats this placeholder as unknown;
+  // the reference and the bytes below must independently identify text.
+  const auto type = ReadType(file, ref, true);
   if (strncasecmp(type.mime.c_str(), "text/", 5) != 0)
     return false;
 
