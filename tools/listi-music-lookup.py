@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Listi's optional read-only recognizer. One request and reply, both JSON."""
+import json
+import os
+import re
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+LOOKUP = "https://api.acoustid.org/v2/lookup"
+MB_RELEASE = "https://musicbrainz.org/ws/2/release/"
+MBID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+MAX_RESPONSE = 8 * 1024 * 1024
+
+
+class Failure(Exception):
+    pass
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+class Services:
+    def __init__(self):
+        self.opener = build_opener(ProxyHandler({}), NoRedirect())
+        self.next_call = {}
+
+    def request(self, url, form=None):
+        service = "AcoustID" if form is not None else "MusicBrainz"
+        time.sleep(max(0, self.next_call.get(service, 0) - time.monotonic()))
+        self.next_call[service] = time.monotonic() + (0.5 if form is not None else 1.05)
+        body = urlencode(form).encode("ascii") if form is not None else None
+        req = Request(url, data=body, headers={"User-Agent": "Listi/0.38 (music recognition)",
+                                              "Accept": "application/json"})
+        try:
+            with self.opener.open(req, timeout=15) as response:
+                data = response.read(MAX_RESPONSE + 1)
+        except HTTPError as exc:
+            raise Failure(f"{service} returned HTTP {exc.code}.") from None
+        except (TimeoutError, URLError, OSError):
+            raise Failure(f"Could not reach {service} securely.") from None
+        if len(data) > MAX_RESPONSE:
+            raise Failure(f"{service} response was too large.")
+        return json.loads(data)
+
+
+def fingerprint(path):
+    try:
+        child = subprocess.Popen(["fpcalc", "-json", "-length", "120", path],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL)
+    except OSError:
+        raise Failure("Install a working fpcalc (Chromaprint) to recognize music.") from None
+    try:
+        output, _ = child.communicate(timeout=90)
+    except subprocess.TimeoutExpired:
+        raise Failure("Fingerprint calculation timed out.") from None
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+    if child.returncode:
+        raise Failure("fpcalc could not decode a selected audio file.")
+    result = json.loads(output)
+    duration = int(result["duration"])
+    value = result["fingerprint"]
+    if duration <= 0 or not isinstance(value, str) or not value:
+        raise Failure("fpcalc returned no usable fingerprint.")
+    return duration, value
+
+
+def artist(credits):
+    return "".join(c.get("name", "") + c.get("joinphrase", "")
+                   for c in credits)
+
+
+def valid_id(value):
+    return isinstance(value, str) and MBID.fullmatch(value)
+
+
+def match_release(release, allowed):
+    # Album ordinal across discs, independent of file order and printed numbers.
+    slots = []
+    for disc in sorted(release.get("media", []), key=lambda m: m["position"]):
+        for track in sorted(disc.get("tracks", []), key=lambda t: t["position"]):
+            rec = track.get("recording", {})
+            credits = track.get("artist-credit") or rec.get("artist-credit") or release.get("artist-credit", [])
+            slots.append((rec.get("id"), track.get("title") or rec.get("title", ""), artist(credits)))
+    choices = [[i for i, slot in enumerate(slots) if slot[0] in ids] for ids in allowed]
+    # Augment rather than greedily taking an occurrence another file needs.
+    owners = {}
+    def reserve(file_index, seen):
+        for slot in choices[file_index]:
+            if slot in seen:
+                continue
+            seen.add(slot)
+            if slot not in owners or reserve(owners[slot], seen):
+                owners[slot] = file_index
+                return True
+        return False
+    for index in reversed(range(len(allowed))):
+        if not reserve(index, set()):
+            return None
+    return [(index, slot + 1, slots[slot]) for slot, index in sorted(owners.items())]
+
+
+def recognize(request, read=fingerprint, fetch=None):
+    paths, client = request.get("paths"), request.get("client")
+    if not isinstance(client, str) or not client.strip():
+        raise Failure("An AcoustID application key is required.")
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 256:
+        raise Failure("Select between 1 and 256 local audio files.")
+    for path in paths:
+        if not isinstance(path, str) or not os.path.isabs(path) or not stat.S_ISREG(os.lstat(path).st_mode):
+            raise Failure("Select only local regular files.")
+    if len(set(paths)) != len(paths):
+        raise Failure("The selection contains duplicate paths.")
+    fetch = fetch or Services().request
+    tracks, editions = [], []
+    for path in paths:
+        duration, value = read(path)
+        reply = fetch(LOOKUP, {"client": client, "duration": duration, "fingerprint": value,
+                               "meta": "recordings releasegroups releases", "format": "json"})
+        if reply.get("status") != "ok":
+            raise Failure("AcoustID rejected the lookup. Check the application key.")
+        matches, releases = {}, {}
+        for result in reply["results"]:
+            for rec in result.get("recordings", []):
+                rid = rec.get("id")
+                if not valid_id(rid):
+                    continue
+                matches.setdefault(rid, {"recording_id": rid, "artist": artist(rec.get("artists", [])),
+                                         "title": rec.get("title", "")})
+                candidates = list(rec.get("releases", []))
+                for group in rec.get("releasegroups", []):
+                    candidates.extend(group.get("releases", []))
+                for release in candidates:
+                    eid = release.get("id")
+                    if valid_id(eid):
+                        releases.setdefault(eid, set()).add(rid)
+        tracks.append({"path": path, "matches": list(matches.values())})
+        editions.append(releases)
+    reports = []
+    for eid in editions[0]:
+        if not all(eid in releases for releases in editions):
+            continue
+        release = fetch(MB_RELEASE + eid + "?inc=recordings+artist-credits&fmt=json")
+        if release.get("id") != eid:
+            raise Failure("MusicBrainz returned an unexpected release.")
+        assignment = match_release(release, [r[eid] for r in editions])
+        if assignment:
+            reports.append({"id": eid, "title": release.get("title", ""),
+                            "artist": artist(release.get("artist-credit", [])),
+                            "tracks": [{"path": paths[idx], "title": title, "artist": credit,
+                                        "track": ordinal}
+                                       for idx, ordinal, (_, title, credit) in assignment]})
+    return {"status": "ok", "tracks": tracks, "releases": reports}
+
+
+def main():
+    parent = os.getppid()
+    def watch_parent():
+        while os.getppid() == parent:
+            time.sleep(0.5)
+        os.kill(os.getpid(), signal.SIGTERM)
+    def cancel(*_):
+        raise SystemExit(1)
+    signal.signal(signal.SIGTERM, cancel)
+    threading.Thread(target=watch_parent, daemon=True).start()
+    try:
+        reply = recognize(json.load(sys.stdin))
+    except Failure as exc:
+        reply = {"status": "error", "message": str(exc)}
+    except OSError:
+        reply = {"status": "error", "message": "Could not access a selected local file."}
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        reply = {"status": "error", "message": "Invalid request or unrecognized service response."}
+    print(json.dumps(reply, ensure_ascii=True))
+
+
+if __name__ == "__main__":
+    main()
