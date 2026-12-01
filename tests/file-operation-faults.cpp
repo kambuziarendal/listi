@@ -416,7 +416,7 @@ void TestFileClaims(const fs::path &parent, bool insensitive) {
       Check(recovered.completed == 1 && recovered.errors.empty() &&
                 metadataChoices == (fatCopy ? 2 : 0) && recovered.copyLimitations == fatCopy &&
                 Read(dest / "report (2).tmp") == "second report" &&
-                Read(dest / first.filename()) == "first report",
+                Read(dest / first.filename()) == "first report" && fs::exists(second) != move,
             "retry under a separate name delivers the remaining file without losing the first");
     }
     fs::remove_all(base);

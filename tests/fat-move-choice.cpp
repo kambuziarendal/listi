@@ -104,6 +104,20 @@ int main() {
     ++prompts;
     return allow;
   };
+  // Stock implementations differ: a FAT filename may supply a complete
+  // MIME attribute even though arbitrary BFS attributes cannot be written.
+  const fs::path natural = dest / "NATURAL.TXT";
+  std::ofstream(natural) << "capability";
+  BNode naturalNode(natural.c_str());
+  attr_info naturalAttr;
+  char naturalMime[sizeof(mime)];
+  const bool stockMime = naturalNode.GetAttrInfo("BEOS:TYPE", &naturalAttr) == B_OK &&
+      naturalAttr.type == B_MIME_STRING_TYPE && naturalAttr.size == sizeof(mime) &&
+      naturalNode.ReadAttr("BEOS:TYPE", B_MIME_STRING_TYPE, 0, naturalMime, sizeof(naturalMime)) == sizeof(mime) &&
+      std::memcmp(naturalMime, mime, sizeof(mime)) == 0;
+  naturalNode.Unset();
+  fs::remove(natural);
+  printf("Stock FAT supplies byte-for-byte filename-derived text/plain: %s\n", stockMime ? "yes" : "no");
   auto move = [&](std::vector<std::string> roots) {
     auto r = Run(PrepareTransfer({Action::Move, roots, dest.string()}), hooks);
     for (auto &error : r.errors) printf("receipt: %s\n", error.c_str());
@@ -116,7 +130,7 @@ int main() {
     scenario = test;
     prompts = 0;
     auto r = move({source.string()});
-    if (test == Case::Match) {
+    if (test == Case::Match || (test == Case::Stock && stockMime)) {
       assert(!prompts && r.errors.empty() && r.completed == 1 && r.recoverableMoves == 1 && Read(final) == payload);
       Restore(r, source);
     } else if (test == Case::CorruptRead || test == Case::FinalChanged) {
@@ -130,7 +144,7 @@ int main() {
     assert(Read(source) == payload);
     if (fs::exists(final)) fs::remove(final);
   }
-  puts("PASS final-name-only MIME match, type/size/bytes mismatch, stock cancellation, changed final MIME, failed probe read with cleanup and corrupt readback keep originals.");
+  puts("PASS final-name-only MIME match, type/size/bytes mismatch, stock MIME behavior, changed final MIME, failed probe read with cleanup and corrupt readback keep originals.");
   auto plain = local / "untyped";
   std::ofstream(plain) << "eligible";
   assert(BNode(source.c_str()).WriteAttr("be:encoding", B_STRING_TYPE, 0, "UTF-8", 6) == 6);

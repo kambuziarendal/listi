@@ -1184,7 +1184,14 @@ struct Runner {
         Problem(it->first, error);
         throw std::runtime_error(error);
       }
-      HeldEntry captured(parent.n, parentPath, leaf);
+      // Never widen access to a held source. A regular, already public FAT
+      // file cannot be written by other users, and the holder is in exactly
+      // the same parent. Private files and all deletion routes stay private.
+      const bool publicFatMove = guardedJob->action == Action::Move && !recoverableMove &&
+          S_ISREG(now.st_mode) && now.st_uid == geteuid() &&
+          (now.st_mode & 0066) == 0044 && backingDevices.at(now.st_dev).fat;
+      HeldEntry captured(parent.n, parentPath, leaf, {}, publicFatMove
+          ? HeldEntry::Access::PublicReadOnlyFatFile : HeldEntry::Access::Private);
       try {
         captured.Take(now);
         VerifyCopy(it->first, it->second);
