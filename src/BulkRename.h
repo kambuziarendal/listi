@@ -3,8 +3,6 @@
 #include "FileOperation.h"
 
 namespace Listi {
-inline constexpr char kBulkRenamePreviewOnly[] =
-    "Preview only in beta: another program could replace a reserved name before rename.";
 struct BulkRenameOptions {
   std::string prefix, suffix, search, replacement;
   std::map<std::string, std::string> overrides; // Frozen source path to exact new name.

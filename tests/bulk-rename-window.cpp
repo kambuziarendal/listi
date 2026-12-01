@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include "BulkRename.h"
 #include "BulkRenameWindow.h"
+#include "Common.h"
+#include "JobSnapshot.h"
 #include <Application.h>
 #include <Button.h>
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
-#include <StringView.h>
+#include <Looper.h>
 #include <TextControl.h>
 #include <Window.h>
 #include <cstdio>
@@ -15,6 +17,42 @@
 #include <unistd.h>
 
 namespace {
+constexpr uint32 kSubmissionFence = 'bsfn';
+
+bool SameNode(const Listi::NodeIdentity &a, const Listi::NodeIdentity &b) {
+  return a.device == b.device && a.inode == b.inode;
+}
+
+bool SameSources(const Listi::Job &actual, const Listi::Job &expected) {
+  if (actual.expectedSources.size() != expected.expectedSources.size())
+    return false;
+  for (const auto &[path, identity] : expected.expectedSources) {
+    const auto found = actual.expectedSources.find(path);
+    if (found == actual.expectedSources.end() || !SameNode(found->second, identity))
+      return false;
+  }
+  return true;
+}
+
+class Submission : public BLooper {
+public:
+  Submission() : BLooper("bulk rename owner") {}
+
+  void MessageReceived(BMessage *message) override {
+    if (message->what == kBulkRenameAccepted) {
+      ++count;
+      job = Listi::DecodeSubmittedJob(*message, {Listi::Action::BulkRename});
+    } else if (message->what == kSubmissionFence) {
+      message->SendReply(B_REPLY);
+    } else {
+      BLooper::MessageReceived(message);
+    }
+  }
+
+  int count = 0;
+  std::optional<Listi::Job> job;
+};
+
 std::string Read(const std::string &path) {
   std::ifstream file(path);
   return {std::istreambuf_iterator<char>(file), {}};
@@ -55,8 +93,11 @@ int main() {
   const std::string folder(temp), a = folder + "/alpha", b = folder + "/beta";
   std::ofstream(a) << "first";
   std::ofstream(b) << "second";
-  const auto dialog = Listi::OpenBulkRenameWindow(
-      Listi::FreezeBulkRename(folder, {a, b}));
+  auto owner = new Submission;
+  owner->Run();
+  const BMessenger destination(owner);
+  const auto frozen = Listi::FreezeBulkRename(folder, {a, b});
+  const auto dialog = Listi::OpenBulkRenameWindow(frozen, destination);
 
   auto rows = [](BWindow &window) {
     return dynamic_cast<BColumnListView *>(window.FindView("rename preview"));
@@ -190,20 +231,38 @@ int main() {
   ok &= check(WithWindow(dialog, [&](BWindow &window) {
                 auto update = button(window, "update-preview");
                 return update && update->Invoke() == B_OK;
-              }) && WaitFor(dialog, swapPreview) &&
-                  WithWindow(dialog, [&](BWindow &window) {
-                    auto apply = button(window, "apply-rename");
-                    auto notice = dynamic_cast<BStringView *>(window.FindView("rename availability"));
-                    if (!apply || !notice || std::string(notice->Text()) != Listi::kBulkRenamePreviewOnly)
-                      return false;
-                    window.MessageReceived(apply->Message());
-                    auto status = dynamic_cast<BStringView *>(window.FindView("rename status"));
-                    return status && std::string(status->Text()) == Listi::kBulkRenamePreviewOnly;
-                  }) && Read(a) == "first" && Read(b) == "second",
-              "valid names remain preview-only even after a stale Apply message");
+              }) && WaitFor(dialog, swapPreview),
+              "refresh restores Apply for the committed swap");
+  ok &= check(WithWindow(dialog, [&](BWindow &window) {
+                auto apply = button(window, "apply-rename");
+                return apply && apply->IsEnabled() && apply->Invoke() == B_OK;
+              }), "invoke the enabled Apply button");
+
+  for (int i = 0; i < 150 && dialog.IsValid(); ++i)
+    snooze(20000);
+  ok &= check(!dialog.IsValid(), "successful submission closes the bulk dialog");
+  BMessage fence(kSubmissionFence), reply;
+  ok &= check(destination.SendMessage(&fence, &reply, 3000000, 3000000) == B_OK &&
+                  reply.what == B_REPLY,
+              "owner received all earlier dialog messages");
+  int submitted = 0;
+  bool exact = false;
+  if (owner->Lock()) {
+    submitted = owner->count;
+    exact = owner->job && owner->job->sources == frozen.sources &&
+            owner->job->destinationFolder == folder &&
+            SameSources(*owner->job, frozen) &&
+            SameNode(owner->job->expectedDestination, frozen.expectedDestination) &&
+            owner->job->bulkNames == std::map<std::string, std::string>{{a, "beta"}, {b, "alpha"}};
+    owner->Unlock();
+  }
+  ok &= check(submitted == 1 && exact && Read(a) == "first" && Read(b) == "second",
+              "only committed names and frozen identities reach the owner; the dialog itself never renames");
 
   if (dialog.IsValid())
     dialog.SendMessage(B_QUIT_REQUESTED);
+  if (owner->Lock())
+    owner->Quit();
   unlink(a.c_str());
   unlink(b.c_str());
   rmdir(folder.c_str());

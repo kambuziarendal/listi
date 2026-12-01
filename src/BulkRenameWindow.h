@@ -4,5 +4,5 @@
 #include <Messenger.h>
 
 namespace Listi {
-BMessenger OpenBulkRenameWindow(Job);
+BMessenger OpenBulkRenameWindow(Job, BMessenger owner);
 }

@@ -113,6 +113,9 @@ BMessage EncodeJob(const Job &job, uint32 what) {
     BMessage item;
     RequireJobField(item.AddString("source", rename.first.c_str()));
     RequireJobField(item.AddString("name", rename.second.c_str()));
+    const auto stamp = job.bulkSourceStamps.find(rename.first);
+    if (stamp != job.bulkSourceStamps.end())
+      RequireJobField(item.AddString("revision", stamp->second.c_str()));
     RequireJobField(m.AddMessage("bulkName", &item));
   }
   for (const auto &entry : job.expectedSources) {
@@ -187,7 +190,10 @@ Job DecodeJob(const BMessage &m) {
     RequireSnapshot(job.archiveRenames.emplace(RequiredString(item, "from"), RequiredString(item, "to")).second);
   });
   ReadItems(m, "bulkName", [&](const BMessage &item) {
-    RequireSnapshot(job.bulkNames.emplace(RequiredString(item, "source"), RequiredString(item, "name")).second);
+    const auto source = RequiredString(item, "source");
+    RequireSnapshot(job.bulkNames.emplace(source, RequiredString(item, "name")).second);
+    if (FieldCount(item, "revision", B_STRING_TYPE))
+      job.bulkSourceStamps.emplace(source, RequiredString(item, "revision"));
   });
   ReadItems(m, "identity", [&](const BMessage &item) {
     NodeIdentity identity{item.GetInt32("device", -1), item.GetInt64("node", -1)};

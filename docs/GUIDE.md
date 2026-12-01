@@ -804,10 +804,18 @@ individual **Set name** overrides stay literal.
 For a swap, select each row, type its complete new
 name and click **Set name**. The preview permits a name another selected row
 will release, but rejects duplicate outputs and occupied, unrelated names.
-In beta the preview does not change any files. Applying or undoing a batch is
-unavailable because another program can replace even an exclusively created
-placeholder before the final rename.
-See the [roadmap](ROADMAP.md#operations-withheld-in-beta).
+**Update preview** and **Close** do not change any files. When all changed
+rows are valid, **Apply rename** submits the displayed names to Operations.
+It does not use a later selection. To reverse the last successful batch in
+this window, wait for the queue to finish and choose **Files > Undo last bulk
+rename**. Undo checks the files again; it does not overwrite a file that
+arrived later.
+
+On BFS a changed regular file can receive a new node identity. Do not use
+bulk rename to preserve an open file descriptor's association with a path.
+A batch is not an atomic transaction: intermediate names can be visible. If
+interrupted, read **Operations > Details** or, after reopening Listi, **View >
+Review interrupted operations** before trying again.
 
 **Files > Properties** pins one local entry and exposes timestamps, numeric
 ownership, ordinary octal permissions and supported typed BFS attributes. Saves

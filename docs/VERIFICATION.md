@@ -337,15 +337,16 @@ prevent the test user from writing.
 
 ### Bulk rename and undo
 
-Beta check: edit individual names or rules and update the preview. Check that
-neither the original filenames nor their contents change. Applying a valid plan must explain the beta restriction and leave
-every entry untouched. Previously queued apply and undo requests must report refusal without
-modifying an entry. The native cases are `bulk-rename`, `bulk-rename-window`
-and `operation-queue`. The bulk fixture reproduces the gap between exclusive
-creation and rename with a second writer. Haiku's
-[BEntry implementation](https://github.com/haiku/haiku/blob/1200d7580c88cad19c29845e0e89f461d9979dba/src/kits/storage/Entry.cpp#L724-L732)
-also checks existence separately from its rename syscall. Neither result
-qualifies bulk metadata, BFS index updates or node-monitor events.
+Exercise edits, manual overrides, swaps and chains from Files > Bulk rename.
+Preview and Close must not write. Apply a valid plan, read back the actual
+names, bytes and typed BFS attributes, then use Files > Undo last bulk rename
+and repeat the readback. Keep an unrelated file in the folder throughout.
+Check a stale source and a target occupied after preview; neither may be
+silently renamed or overwritten. Cancel at a partial stage and interrupt a
+separate disposable test process; inspect the reported per-file outcome and
+recovery record rather than inferring success from a new name alone.
+The focused native cases are `bulk-rename`, `bulk-rename-window`,
+`rename-date-window` and `operation-queue`.
 
 On Haiku R1 beta 6 (hrev59866+79, BFS in QEMU), the two-writer test
 confirmed that rename can replace the entry installed after exclusive create.

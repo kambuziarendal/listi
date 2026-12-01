@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: MIT
 #include "BulkRename.h"
+#include "EmptyAttribute.h"
 #include "JobSnapshot.h"
+#include "MessageStore.h"
+#include "RecoveryInventory.h"
 #include <Application.h>
+#include <FindDirectory.h>
+#include <Path.h>
+#include <cerrno>
+#include <cstdarg>
+#include <cstring>
+#include <fs_attr.h>
+#include <sys/wait.h>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -11,10 +21,62 @@
 #include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>
 
 using namespace Listi;
+
+namespace fs = std::filesystem;
+namespace {
+enum class Fault { None, JournalFull, CaptureRace, ReplacePublishedName, ExitOnSecondPublish, ExitAfterCreate };
+Fault fault = Fault::None;
+bool atPublicCreate = false;
+}
+
+extern "C" ssize_t __real_write(int, const void *, size_t);
+extern "C" ssize_t __wrap_write(int fd, const void *bytes, size_t count) {
+  if (fault == Fault::None || !count)
+    return __real_write(fd, bytes, count);
+  const std::string_view event(static_cast<const char *>(bytes), count);
+  if (fault == Fault::JournalFull && event == "staged original-1\n") {
+    errno = ENOSPC;
+    return -1;
+  }
+  if (fault == Fault::ExitOnSecondPublish && event == "publishing original-2\n")
+    _exit(41);
+  return __real_write(fd, bytes, count);
+}
+
+extern "C" int __real_renameat(int, const char *, int, const char *);
+extern "C" int __wrap_renameat(int from, const char *oldLeaf, int to, const char *leaf) {
+  if (fault == Fault::CaptureRace && std::string_view(leaf) == "original-1") {
+    if (__real_renameat(from, oldLeaf, from, "moved-by-concurrent-writer") ||
+        __real_renameat(from, "competitor", from, oldLeaf))
+      _exit(42);
+  }
+  return __real_renameat(from, oldLeaf, to, leaf);
+}
+
+extern "C" int __real_openat(int, const char *, int, ...);
+extern "C" int __wrap_openat(int parent, const char *leaf, int flags, ...) {
+  if (!(flags & O_CREAT))
+    return __real_openat(parent, leaf, flags);
+  va_list args;
+  va_start(args, flags);
+  const auto mode = va_arg(args, int);
+  va_end(args);
+  const auto fd = __real_openat(parent, leaf, flags, mode);
+  if (atPublicCreate && fd >= 0 && (flags & O_EXCL) && std::string_view(leaf) == "first-new") {
+    if (fault == Fault::ExitAfterCreate)
+      _exit(41);
+    if (fault == Fault::ReplacePublishedName &&
+        (__real_renameat(parent, leaf, parent, "displaced-exclusively-created-output") ||
+         __real_renameat(parent, "competitor", parent, leaf)))
+      _exit(42);
+  }
+  return fd;
+}
 
 namespace {
 void Check(bool ok, const char *label) {
@@ -79,18 +141,18 @@ void CheckMappings(const std::string &folder) {
   const auto snapshot = [&] {
     std::map<std::string, std::string> files;
     for (const auto &entry : std::filesystem::directory_iterator(folder))
-      files.emplace(entry.path().filename().string(), Read(entry.path().string()));
+      if (!entry.is_directory())
+        files.emplace(entry.path().filename().string(), Read(entry.path().string()));
     return files;
   };
   const auto original = snapshot();
-  const auto batch = FreezeBulkRename(folder, sources);
   for (size_t a = 0; a < names.size(); ++a) {
     for (size_t b = 0; b < names.size(); ++b) {
       for (size_t c = 0; c < names.size(); ++c) {
         BulkRenameOptions options;
         options.overrides = {{sources[0], names[a]}, {sources[1], names[b]},
                              {sources[2], names[c]}};
-        const auto preview = PreviewBulkRename(batch, options);
+        const auto preview = PreviewBulkRename(FreezeBulkRename(folder, sources), options);
         const int changes = (a != 0) + (b != 1) + (c != 2);
         const bool valid = a < 5 && b < 5 && c < 5 &&
                            a != b && b != c && a != c && changes;
@@ -103,21 +165,32 @@ void CheckMappings(const std::string &folder) {
         if (a == 1 && b == 2 && c == 5 && preview.blocked != 3)
           fail();
         auto result = Run(preview.job, {});
-        if (result.completed || result.cancelled ||
-            result.errors != std::vector<std::string>{kBulkRenamePreviewOnly} ||
-            result.bulkRenameUndo || result.bulkRenameRecoveryNeeded ||
+        if (result.cancelled || result.bulkRenameRecoveryNeeded ||
             result.outcomes.size() != sources.size())
           fail();
         const std::array<size_t, 3> targets{a, b, c};
+        if (!valid) {
+          if (result.completed || result.errors.empty() || result.bulkRenameUndo ||
+              snapshot() != original)
+            fail();
+          continue;
+        }
+        if (result.completed != changes || !result.errors.empty() || !result.bulkRenameUndo)
+          fail();
+        auto renamed = std::map<std::string, std::string>{{names[5], "keep"}};
         for (size_t i = 0; i < sources.size(); ++i) {
+          renamed.emplace(names[targets[i]], std::to_string(i));
           const auto &outcome = result.outcomes[i];
           if (outcome.source != sources[i] ||
               outcome.destination != Join(folder, names[targets[i]]) ||
-              outcome.status != "unprocessed" ||
-              outcome.detail != kBulkRenamePreviewOnly)
+              outcome.status != (targets[i] == i ? "unchanged" : "published"))
             fail();
         }
-        if (snapshot() != original)
+        if (snapshot() != renamed)
+          fail();
+        const auto reversed = Run(*result.bulkRenameUndo, {});
+        if (reversed.completed != changes || !reversed.errors.empty() ||
+            reversed.bulkRenameUndo || snapshot() != original)
           fail();
       }
     }
@@ -125,9 +198,289 @@ void CheckMappings(const std::string &folder) {
   for (const auto &source : sources)
     unlink(source.c_str());
   unlink(occupied.c_str());
-  rmdir(folder.c_str());
-  Check(true, "216 mappings (including free, occupied and duplicate targets) "
-              "retain all names and bytes; every row reports unprocessed");
+  fs::remove_all(folder);
+  Check(true, "216 mappings publish and undo valid swaps/chains, and reject invalid targets without mutation");
+}
+std::string Vault(const std::string &folder) {
+  for (const auto &entry : fs::directory_iterator(folder))
+    if (entry.is_directory() && entry.path().filename().string().rfind(".listi-bulk-", 0) == 0)
+      return entry.path().string();
+  throw std::runtime_error("Recovery directory not found");
+}
+
+std::string CheckRecoveryRecord(const std::string &vault,
+                                const std::string &reviewFolder) {
+  BPath settings;
+  Check(find_directory(B_USER_SETTINGS_DIRECTORY, &settings) == B_OK &&
+            settings.Append("Listi-recovery") == B_OK,
+        "resolve recovery settings from the reviewing process");
+  fs::create_directory(reviewFolder);
+  for (const auto &entry : fs::directory_iterator(settings.Path())) {
+    if (!entry.is_regular_file() || entry.path().filename().string().size() != 13)
+      continue;
+    BMessage message;
+    try {
+      message = LoadMessageStore(entry.path(), true);
+    } catch (const std::runtime_error &) {
+      continue;
+    }
+    if (message.GetString("path", "") != vault)
+      continue;
+    const auto copiedRecord = fs::path(reviewFolder) / entry.path().filename();
+    fs::copy_file(entry.path(), copiedRecord);
+    const auto review = ReviewRecovery(reviewFolder, RecoveryReview::CheckLocalPaths);
+    Check(review.find(vault) != std::string::npos &&
+              review.find("Recorded identity matches") != std::string::npos &&
+              review == ReviewRecovery(reviewFolder, RecoveryReview::CheckLocalPaths),
+          "reopening the journal from a separate process finds the recorded recovery directory");
+    fs::remove(copiedRecord);
+    fs::remove(entry.path());
+    return Read(Join(vault, "manifest.txt"));
+  }
+  throw std::runtime_error("No matching recovery inventory record");
+}
+
+Job TwoFiles(const std::string &folder) {
+  fs::create_directory(folder);
+  const auto first = Join(folder, "first"), second = Join(folder, "second");
+  Write(first, "first payload");
+  Write(second, "second payload");
+  BulkRenameOptions options;
+  options.overrides = {{first, "first-new"}, {second, "second-new"}};
+  const auto preview = PreviewBulkRename(FreezeBulkRename(folder, {first, second}), options);
+  Check(preview.HasValidChanges(), "two-file preview accepts destination names");
+  return preview.job;
+}
+
+void CheckInterrupted(const std::string &root, Fault mode, const std::string &fixture) {
+  const auto folder = Join(root, fixture);
+  const auto job = TwoFiles(folder);
+  const auto child = fork();
+  Check(child >= 0, "fork native interruption fixture");
+  if (!child) {
+    fault = mode;
+    Hooks hooks;
+    hooks.progress = [&](const std::string &path, uint64_t) {
+      if (path == Join(folder, "first-new"))
+        atPublicCreate = true;
+    };
+    const auto result = Run(job, hooks);
+    _exit(mode == Fault::JournalFull && !result.completed && !result.errors.empty() &&
+              result.bulkRenameRecoveryNeeded &&
+              result.outcomes[0].status == "retained-in-recovery" &&
+              result.outcomes[1].status == "unprocessed" ? 41 : 2);
+  }
+  int status = 0;
+  Check(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 41,
+        "worker stops at the selected native transaction boundary");
+  const auto vault = Vault(folder);
+  const auto manifest = CheckRecoveryRecord(vault, Join(root, "review"));
+  Check(Read(Join(vault, "original-1")) == "first payload" &&
+            manifest.find("staging original-1\n") != std::string::npos &&
+            !Exists(Join(folder, "first")) && !Exists(Join(folder, "second-new")),
+        "fresh readback finds the original payload and the preceding durable intent");
+  if (mode == Fault::JournalFull) {
+    Check(Read(Join(folder, "second")) == "second payload" &&
+              !Exists(Join(folder, "first-new")) &&
+              manifest.find("staged original-1\n") == std::string::npos,
+          "journal write failure leaves the moved original in the recorded vault and does not move the second source");
+  } else {
+    Check(Read(Join(vault, "original-2")) == "second payload" &&
+              !Exists(Join(folder, "second")) &&
+              Exists(Join(folder, "first-new")) &&
+              Read(Join(folder, "first-new")) ==
+                  (mode == Fault::ExitAfterCreate ? "" : "first payload"),
+          "fresh process distinguishes a created file from a verified publication without guessing where originals went");
+    const bool recordedPublish = manifest.find("published original-1 ") != std::string::npos;
+    Check(recordedPublish == (mode == Fault::ExitOnSecondPublish),
+          "durable ledger never reports the first publication as verified too early");
+  }
+  const auto retry = Run(job, {});
+  Check(!retry.completed && !retry.errors.empty() &&
+            Read(Join(vault, "original-1")) == "first payload" &&
+            Read(Join(vault, "manifest.txt")) == manifest,
+        "a stale blind retry after interruption never consumes or changes the retained recovery files");
+}
+
+void CheckRacesAndCancellation(const std::string &root) {
+  auto folder = Join(root, "capture-race");
+  auto job = TwoFiles(folder);
+  Write(Join(folder, "competitor"), "do not delete");
+  fault = Fault::CaptureRace;
+  const auto captured = Run(job, {});
+  fault = Fault::None;
+  auto vault = Vault(folder);
+  Check(!captured.completed && captured.bulkRenameRecoveryNeeded &&
+            captured.outcomes[0].status == "captured-unexpected-entry" &&
+            Read(Join(vault, "original-1")) == "do not delete" &&
+            Read(Join(folder, "moved-by-concurrent-writer")) == "first payload" &&
+            Read(Join(folder, "second")) == "second payload",
+        "late source substitution is retained, never discarded or published");
+  CheckRecoveryRecord(vault, Join(root, "review"));
+
+  folder = Join(root, "destination-race");
+  job = TwoFiles(folder);
+  Hooks hooks;
+  hooks.progress = [&](const std::string &path, uint64_t) {
+    if (path == Join(folder, "second-new"))
+      Write(path, "competing destination");
+  };
+  const auto collided = Run(job, hooks);
+  vault = Vault(folder);
+  Check(!collided.completed && !collided.bulkRenameUndo && collided.bulkRenameRecoveryNeeded &&
+            collided.outcomes[0].status == "published" &&
+            collided.outcomes[1].status == "destination-occupied" &&
+            Read(Join(folder, "first-new")) == "first payload" &&
+            Read(Join(folder, "second-new")) == "competing destination" &&
+            Read(Join(vault, "original-1")) == "first payload" &&
+            Read(Join(vault, "original-2")) == "second payload",
+        "exclusive publication never overwrites a competing destination, even after an earlier row was published");
+  CheckRecoveryRecord(vault, Join(root, "review"));
+
+  folder = Join(root, "publication-replaced-during-write");
+  job = TwoFiles(folder);
+  Write(Join(folder, "competitor"), "keep my bytes");
+  fault = Fault::ReplacePublishedName;
+  hooks.progress = [&](const std::string &path, uint64_t) {
+    atPublicCreate = path == Join(folder, "first-new");
+  };
+  const auto replaced = Run(job, hooks);
+  fault = Fault::None;
+  atPublicCreate = false;
+  vault = Vault(folder);
+  Check(!replaced.completed && replaced.bulkRenameRecoveryNeeded &&
+            replaced.outcomes[0].status == "publication-unconfirmed" &&
+            Read(Join(folder, "first-new")) == "keep my bytes" &&
+            Read(Join(folder, "displaced-exclusively-created-output")) == "first payload" &&
+            Read(Join(vault, "original-1")) == "first payload",
+        "replacing the public name after exclusive creation cannot redirect writes or trigger deletion of a competitor");
+  CheckRecoveryRecord(vault, Join(root, "review"));
+
+  folder = Join(root, "cancel");
+  job = TwoFiles(folder);
+  hooks = {};
+  hooks.proceed = [] { return false; };
+  const auto before = Run(job, hooks);
+  Check(before.cancelled && !before.bulkRenameRecoveryNeeded &&
+            Read(Join(folder, "first")) == "first payload" &&
+            Read(Join(folder, "second")) == "second payload" &&
+            !Exists(Join(folder, "first-new")),
+        "cancelling before work leaves original names and bytes untouched");
+  bool cancelled = false;
+  hooks.proceed = [&] { return !cancelled; };
+  hooks.progress = [&](const std::string &path, uint64_t) {
+    cancelled = path == Join(folder, "second");
+  };
+  const auto after = Run(job, hooks);
+  vault = Vault(folder);
+  Check(after.cancelled && !after.completed && after.bulkRenameRecoveryNeeded &&
+            Read(Join(vault, "original-1")) == "first payload" &&
+            Read(Join(folder, "second")) == "second payload" &&
+            !Exists(Join(folder, "first-new")),
+        "cancelling after first capture reports the retained original and leaves the next source alone");
+  CheckRecoveryRecord(vault, Join(root, "review"));
+}
+
+void CheckMetadataAndUndo(const std::string &root) {
+  const auto folder = Join(root, "verification");
+  auto job = TwoFiles(folder);
+  const auto original = Join(folder, "first"), renamed = Join(folder, "first-new"),
+             second = Join(folder, "second"), secondRenamed = Join(folder, "second-new");
+  const int fd = open(original.c_str(), O_RDWR);
+  const std::string data(30001, '\x7f');
+  const int32 size = data.size();
+  Check(fd >= 0 && fs_write_attr(fd, "listi:typed", B_INT32_TYPE, 0, &size, sizeof(size)) == sizeof(size) &&
+            fs_write_attr(fd, "listi:data", B_RAW_TYPE, 0, data.data(), data.size()) == ssize_t(data.size()) &&
+            fchmod(fd, 0640) == 0,
+        "create typed and externally stored BFS attribute fixtures");
+  RestoreEmptyAttribute(fd, "listi:empty", B_RAW_TYPE);
+  const timespec modification[] = {{0, UTIME_OMIT}, {1697498873, 2815000}};
+  Check(futimens(fd, modification) == 0, "set known source modification time");
+  struct stat before{};
+  Check(fstat(fd, &before) == 0 && close(fd) == 0, "capture original metadata");
+  const auto stale = Run(job, {});
+  Check(!stale.completed && !stale.errors.empty() && !stale.bulkRenameRecoveryNeeded &&
+            Exists(original) && !Exists(renamed),
+        "same-inode file metadata changed since preview blocks Apply before mutation");
+  BulkRenameOptions options;
+  options.overrides = job.bulkNames;
+  job = PreviewBulkRename(FreezeBulkRename(folder, {original, second}), options).job;
+  const auto result = Run(DecodeJob(EncodeJob(job, 'brrt')), {});
+  Check(result.completed == 2 && result.errors.empty() && result.bulkRenameUndo &&
+            Read(renamed) == "first payload" && Read(secondRenamed) == "second payload" &&
+            !Exists(original) && !Exists(second),
+        "decoded preview executes through Run and both destination bytes match independently");
+  const auto verify = [&](const std::string &path) {
+    const int opened = open(path.c_str(), O_RDONLY);
+    int32 typed = 0;
+    attr_info info{};
+    std::string copied(data.size(), 0);
+    struct stat after{};
+    Check(opened >= 0 && !fstat(opened, &after) && after.st_mode == before.st_mode &&
+              after.st_uid == before.st_uid && after.st_gid == before.st_gid &&
+              after.st_mtim.tv_sec == before.st_mtim.tv_sec &&
+              after.st_mtim.tv_nsec == before.st_mtim.tv_nsec &&
+              after.st_crtim.tv_sec == before.st_crtim.tv_sec &&
+              after.st_crtim.tv_nsec == before.st_crtim.tv_nsec &&
+              !fs_stat_attr(opened, "listi:typed", &info) && info.type == B_INT32_TYPE &&
+              info.size == sizeof(typed) &&
+              fs_read_attr(opened, "listi:typed", B_INT32_TYPE, 0, &typed, sizeof(typed)) == sizeof(typed) &&
+              typed == size && !fs_stat_attr(opened, "listi:data", &info) &&
+              info.type == B_RAW_TYPE && info.size == ssize_t(data.size()) &&
+              fs_read_attr(opened, "listi:data", B_RAW_TYPE, 0, copied.data(), copied.size()) == ssize_t(data.size()) &&
+              copied == data && !fs_stat_attr(opened, "listi:empty", &info) &&
+              info.type == B_RAW_TYPE && info.size == 0 && !close(opened),
+          "independent reopening verifies exact timestamps, ownership, mode and typed attribute contents");
+  };
+  verify(renamed);
+  const auto vault = Vault(folder);
+  Check(!Exists(Join(vault, "original-1")) && !Exists(Join(vault, "original-2")) &&
+            Read(Join(vault, "manifest.txt")).find("clean (no retained original slots)") != std::string::npos,
+        "a committed successful batch retires its private original copies");
+
+  Write(original, "do not overwrite");
+  const auto occupied = Run(*result.bulkRenameUndo, {});
+  Check(!occupied.completed && !occupied.errors.empty() && !occupied.bulkRenameRecoveryNeeded &&
+            Read(original) == "do not overwrite" && Read(renamed) == "first payload",
+        "Undo never overwrites an original name reoccupied by another file");
+  fs::remove(original);
+  const auto undone = Run(*result.bulkRenameUndo, {});
+  Check(undone.completed == 2 && undone.errors.empty() && !Exists(renamed) &&
+            Read(original) == "first payload" && Read(second) == "second payload",
+        "Undo revalidates and can retry once the competing original name is vacant");
+  verify(original);
+  auto reapplied = Run(PreviewBulkRename(FreezeBulkRename(folder, {original, second}), options).job, {});
+  Check(reapplied.bulkRenameUndo.has_value(), "a new verified batch offers a fresh Undo");
+  Write(renamed, "new user edit");
+  const auto changed = Run(*reapplied.bulkRenameUndo, {});
+  Check(!changed.completed && !changed.errors.empty() && !changed.bulkRenameRecoveryNeeded &&
+            Read(renamed) == "new user edit" && !Exists(original),
+        "Undo refuses an edited result and leaves edited bytes untouched");
+}
+
+void CheckCaseNames(const std::string &root) {
+  const auto folder = Join(root, "case");
+  auto job = TwoFiles(folder);
+  const auto lower = Join(folder, "first"), upper = Join(folder, "FIRST");
+  BulkRenameOptions options;
+  options.overrides = {{lower, "FIRST"}};
+  const auto preview = PreviewBulkRename(job, options);
+  Check(!Exists(upper) && preview.HasValidChanges(), "BFS resolves differently cased names independently");
+  const auto applied = Run(preview.job, {});
+  Check(applied.completed == 1 && applied.bulkRenameUndo && !Exists(lower) &&
+            Read(upper) == "first payload" && Read(Join(folder, "second")) == "second payload",
+        "BFS case-only rename publishes the exact requested spelling");
+  options.overrides = {{Join(folder, "second"), "FIRST"}};
+  Check(!PreviewBulkRename(FreezeBulkRename(folder, {upper, Join(folder, "second")}), options).HasValidChanges(),
+        "BFS refuses an exactly occupied target even when one name differs only by case");
+  const auto undone = Run(*applied.bulkRenameUndo, {});
+  Check(undone.completed == 1 && Exists(lower) && !Exists(upper), "Undo restores case exactly");
+  const auto second = Join(folder, "second");
+  options.overrides = {{lower, "CaSe"}, {second, "case"}};
+  const auto distinct = Run(PreviewBulkRename(FreezeBulkRename(folder, {lower, second}), options).job, {});
+  Check(distinct.completed == 2 && Read(Join(folder, "CaSe")) == "first payload" &&
+            Read(Join(folder, "case")) == "second payload",
+        "BFS accepts both spellings when they name different destinations");
 }
 } // namespace
 
@@ -140,6 +493,12 @@ int main() {
   try {
     CheckPlaceholder(root);
     CheckMappings(root + "/mappings");
+    CheckMetadataAndUndo(root);
+    CheckCaseNames(root);
+    CheckRacesAndCancellation(root);
+    CheckInterrupted(root, Fault::JournalFull, "journal-full");
+    CheckInterrupted(root, Fault::ExitOnSecondPublish, "interrupted-after-publish");
+    CheckInterrupted(root, Fault::ExitAfterCreate, "interrupted-after-exclusive-create");
     if (mkdir(folder.c_str(), 0700))
       throw std::runtime_error("Cannot create fixture directory");
     const auto a = folder + "/find find.txt", b = folder + "/find folder.v1",
@@ -167,7 +526,7 @@ int main() {
     options.start = 4;
     options.digits = 2;
     const auto preview = PreviewBulkRename(batch, options);
-    Check(preview.HasValidChanges() && preview.rows[0].after == "Pre æ folder.v1 end 04" &&
+    Check(!preview.HasValidChanges() && preview.blocked == 2 && preview.rows[0].after == "Pre æ folder.v1 end 04" &&
               preview.rows[1].after == "Pre æ æ end 05.txt" &&
               preview.rows[2].after == "Pre .link end 06",
           "all rules compose in frozen order without changing file extensions");
@@ -185,10 +544,11 @@ int main() {
               dated.rows[0].error.find("date unavailable") != std::string::npos &&
               dated.rows[2].error.find("date unavailable") != std::string::npos,
           "a folder and dangling link cannot supply the required regular-file date");
-    dates.overrides[b] = "{mtime}-manual";
+    dates.overrides[b] = Leaf(b);
     dates.overrides[c] = ".link";
+    dates.overrides[a] = "{mtime}-manual.txt";
     dated = PreviewBulkRename(batch, dates);
-    Check(dated.HasValidChanges() && dated.rows[0].after == "{mtime}-manual",
+    Check(dated.HasValidChanges() && dated.rows[1].after == "{mtime}-manual.txt",
           "per-row overrides are exact names, even with a date token");
 
     BulkRenameOptions wideNumber;
@@ -196,7 +556,7 @@ int main() {
     wideNumber.start = std::numeric_limits<unsigned>::max();
     const auto wide = PreviewBulkRename(batch, wideNumber);
     const auto next = uint64_t(wideNumber.start) + 1;
-    Check(wide.HasValidChanges() &&
+    Check(!wide.HasValidChanges() && wide.blocked == 2 &&
               wide.rows[1].after == "find find " + std::to_string(next) + ".txt",
           "numbering continues past the largest starting number without wrapping");
 
@@ -220,15 +580,17 @@ int main() {
     collision = PreviewBulkRename(FreezeBulkRename(folder, {x, y}), collapse);
     Check(collision.HasValidChanges() && collision.changed == 2,
           "preview accepts a chain ending at an unused name");
-    auto queued = DecodeJob(EncodeJob(preview.job, 'brrt'));
+    auto queued = DecodeJob(EncodeJob(collision.job, 'brrt'));
+    Check(queued.bulkSourceStamps == collision.job.bulkSourceStamps, "validated source stamps survive enqueue encoding");
+    queued.bulkSourceStamps.clear();
     for (auto action : {Action::BulkRename, Action::UndoBulkRename}) {
       queued.action = action;
       const auto result = Run(queued, {});
       Check(result.completed == 0 && !result.bulkRenameUndo &&
                 !result.bulkRenameRecoveryNeeded &&
-                result.errors == std::vector<std::string>{kBulkRenamePreviewOnly} &&
+                !result.errors.empty() &&
                 result.outcomes.size() == queued.sources.size(),
-            "previously queued apply and undo report the beta restriction");
+            "legacy apply without a preview revision and externally submitted undo are refused");
       for (const auto &row : result.outcomes)
         Check(row.status == "unprocessed", "a refused rename reports no modification");
     }

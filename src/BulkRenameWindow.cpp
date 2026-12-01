@@ -2,6 +2,7 @@
 #include "ColumnRows.h"
 #include "BulkRenameWindow.h"
 #include "BulkRename.h"
+#include "JobSnapshot.h"
 #include "Common.h"
 #include <Button.h>
 #include <CheckBox.h>
@@ -32,6 +33,8 @@ unsigned Number(const BTextControl *field, const char *error) {
 
 class BulkRenameWindow : public BWindow {
   const Listi::Job frozen;
+  const BMessenger owner;
+  bool submitted = false;
   Listi::BulkRenameOptions previewOptions;
   Listi::BulkRenamePreview preview;
   std::map<std::string, std::string> overrides;
@@ -110,7 +113,7 @@ class BulkRenameWindow : public BWindow {
   void UpdateStatus() {
     const bool current = HasCurrentPreview();
     const bool pending = HasPendingName();
-    apply->SetEnabled(current && !pending && preview.HasValidChanges());
+    apply->SetEnabled(!submitted && current && !pending && preview.HasValidChanges());
     if (!preview.error.empty()) {
       status->SetText(preview.error.c_str());
     } else if (!current) {
@@ -154,10 +157,10 @@ class BulkRenameWindow : public BWindow {
   }
 
 public:
-  explicit BulkRenameWindow(Listi::Job job)
+  BulkRenameWindow(Listi::Job job, BMessenger target)
       : BWindow(BRect(130, 120, 930, 650), "Listi: Bulk rename",
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
-        frozen(std::move(job)) {
+        frozen(std::move(job)), owner(target) {
     search = Field("Find:");
     replacement = Field("Replace with:");
     prefix = Field("Prefix:");
@@ -222,7 +225,8 @@ public:
             .Add(resetName)
         .End()
         .Add(status)
-        .Add(new BStringView("rename availability", Listi::kBulkRenamePreviewOnly))
+        .Add(new BStringView("rename storage",
+            "On BFS, files are copied to new nodes. Allow time and free space for the batch."))
         .AddGroup(B_HORIZONTAL, 8)
             .Add(new BButton("update-preview", "Update preview",
                              new BMessage(kPreview)))
@@ -287,9 +291,23 @@ public:
       }
       break;
     }
-    case kApply:
-      status->SetText(Listi::kBulkRenamePreviewOnly);
+    case kApply: {
+      if (submitted || !HasCurrentPreview() || HasPendingName() || !preview.HasValidChanges())
+        break;
+      try {
+        auto request = Listi::EncodeJob(preview.job, kBulkRenameAccepted);
+        if (owner.SendMessage(&request) != B_OK) {
+          status->SetText("The main window is no longer available. Nothing was queued.");
+          break;
+        }
+        submitted = true;
+        apply->SetEnabled(false);
+        PostMessage(B_QUIT_REQUESTED);
+      } catch (const std::exception &error) {
+        status->SetText(error.what());
+      }
       break;
+    }
     default:
       BWindow::MessageReceived(message);
       break;
@@ -299,8 +317,8 @@ public:
 } // namespace
 
 namespace Listi {
-BMessenger OpenBulkRenameWindow(Job job) {
-  auto window = new BulkRenameWindow(std::move(job));
+BMessenger OpenBulkRenameWindow(Job job, BMessenger owner) {
+  auto window = new BulkRenameWindow(std::move(job), owner);
   BMessenger messenger(window);
   window->Show();
   return messenger;

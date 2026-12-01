@@ -10,6 +10,7 @@
 #include <ColumnTypes.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
+#include <Node.h>
 #include <StringView.h>
 #include <TextControl.h>
 #include <Window.h>
@@ -18,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <sys/stat.h>
 #include <utime.h>
 
 namespace fs = std::filesystem;
@@ -38,6 +40,41 @@ std::string Read(const fs::path &file) {
   assert(stream);
   return {std::istreambuf_iterator<char>(stream), {}};
 }
+constexpr char kBulkAttribute[] = "Listi:bulk-rename-test";
+struct FileContents {
+  std::string bytes;
+  int32 attribute;
+  time_t modified;
+};
+
+struct stat FileStat(const fs::path &file) {
+  struct stat state{};
+  assert(stat(file.c_str(), &state) == 0);
+  return state;
+}
+
+void VerifyFile(const fs::path &file, const FileContents &expected) {
+  assert(Read(file) == expected.bytes);
+  BNode node(file.c_str());
+  attr_info info{};
+  int32 value = 0;
+  assert(node.GetAttrInfo(kBulkAttribute, &info) == B_OK &&
+         info.type == B_INT32_TYPE && info.size == sizeof(value));
+  assert(node.ReadAttr(kBulkAttribute, B_INT32_TYPE, 0, &value,
+                       sizeof(value)) == sizeof(value) && value == expected.attribute);
+  assert(FileStat(file).st_mtime == expected.modified);
+}
+
+void WriteFixture(const fs::path &file, const FileContents &contents) {
+  std::ofstream(file, std::ios::binary) << contents.bytes;
+  BNode node(file.c_str());
+  assert(node.WriteAttr(kBulkAttribute, B_INT32_TYPE, 0, &contents.attribute,
+                        sizeof(contents.attribute)) == sizeof(contents.attribute));
+  utimbuf times{contents.modified, contents.modified};
+  assert(utime(file.c_str(), &times) == 0);
+  VerifyFile(file, contents);
+}
+
 // The caller holds the window lock. Let its looper deliver real control events.
 template <class F> void Wait(BWindow &window, const char *step, F ready) {
   for (int i = 0; i < 500; ++i) {
@@ -98,6 +135,7 @@ int main() {
 
   Preferences prefs;
   prefs.workspace = Workspace::tviskipt;
+  prefs.operationsInWindow = false;
   BrowserRequest request;
   request.path = pattern;
   auto browser = CreateMainWindow(prefs, {}, {}, false, {}, false, request);
@@ -124,6 +162,7 @@ int main() {
     fprintf(stderr, "invoke 0x%08x at %s scanning=%d selection:", unsigned(action), pane.Path(), pane.IsScanning());
     for (const auto &path : pane.Selected()) fprintf(stderr, " [%s]", path.c_str());
     fprintf(stderr, "\n");
+    browser->MenusBeginning();
     auto item = Control<BMenuBar>(*browser, "menu")->FindItem(action);
     assert(item && item->IsEnabled() && static_cast<BInvoker *>(item)->Invoke() == B_OK);
   };
@@ -140,6 +179,39 @@ int main() {
     assert(dialog->Lock());
     return dialog;
   };
+  auto closeBatch = [&](BWindow &dialog, const char *action) {
+    BMessenger messenger(&dialog);
+    Click(dialog, action);
+    dialog.Unlock();
+    Wait(*browser, "bulk dialog closed", [&] { return !messenger.IsValid(); });
+  };
+  auto waitForResult = [&](const char *expected, bool failed = false) {
+    Wait(*browser, expected, [&] {
+      auto operations = browser->FindView("operations");
+      auto summary = operations
+                         ? dynamic_cast<BStringView *>(operations->FindView("summary"))
+                         : nullptr;
+      if (!summary)
+        return false;
+      const std::string text(summary->Text());
+      return text.find(expected) == 0 &&
+             (!failed || text.find(", 0 errors") == std::string::npos);
+    });
+  };
+  auto undo = [&](int changed) {
+    auto item = Control<BMenuBar>(*browser, "menu")->FindItem(kUndoBulkRename);
+    assert(item);
+    Wait(*browser, "Files > Undo last bulk rename enabled", [&] {
+      browser->MenusBeginning();
+      return item->IsEnabled();
+    });
+    assert(static_cast<BInvoker *>(item)->Invoke() == B_OK);
+    const auto expected = "Undo bulk rename: " + std::to_string(changed) +
+                          " completed, 0 skipped, 0 errors";
+    waitForResult(expected.c_str());
+    browser->MenusBeginning();
+    assert(!item->IsEnabled());
+  };
   auto batch = openBatch("*.txt", 2);
   auto prefix = Control<BTextControl>(*batch, "Prefix:");
   prefix->SetText("{mtime}-");
@@ -155,8 +227,7 @@ int main() {
     }
     return names["alpha.txt"] == "2004-02-29-alpha.txt" && names["beta.txt"] == "2019-12-31-beta.txt";
   });
-  Click(*batch, "Close");
-  batch->Unlock();
+  closeBatch(*batch, "Close");
   assert(Read(first) == payload && Read(second) == "beta bytes");
   puts("PASS Files > Bulk rename: 2004-02-29-alpha.txt and 2019-12-31-beta.txt; closing leaves originals");
 
@@ -317,11 +388,163 @@ int main() {
         rowMatches("cam-first.JPG", "cam-first-2026-01-02.JPG", "Valid name") &&
         !Control<BButton>(*batch, "apply-rename")->IsEnabled();
   });
-  Click(*batch, "Close");
-  batch->Unlock();
+  closeBatch(*batch, "Close");
   assert(!fs::exists(folder / "cam-first-2026-01-02.JPG") && Read(occupied) == "not selected");
   for (const auto &[name, bytes] : images) assert(Read(folder / name) == bytes);
   puts("PASS Files > Bulk rename: four rows, common mtime 1998-07-03, capture suffixes 2026-01-02 and 2000-02-29; missing and invalid rows blocked, refreshed collision distinguished, originals and occupant unchanged");
+  const std::map<std::string, FileContents> originals{
+      {"graph-a", {payload, 11, 1000000000}},
+      {"graph-b", {"beta", 22, 1000100000}},
+      {"graph-c", {"gamma", 33, 1000200000}},
+      {"graph-d", {"delta", 44, 1000300000}},
+      {"graph-keep", {"unchanged", 55, 1000400000}}};
+  for (const auto &[name, contents] : originals)
+    WriteFixture(folder / name, contents);
+  const auto untouched = FileStat(folder / "graph-keep");
+  auto verifyUntouched = [&] {
+    const auto state = FileStat(folder / "graph-keep");
+    assert(state.st_dev == untouched.st_dev && state.st_ino == untouched.st_ino);
+    VerifyFile(folder / "graph-keep", originals.at("graph-keep"));
+  };
+  batch = openBatch("graph-*", originals.size());
+  rows = Control<BColumnListView>(*batch, "rename preview");
+  auto overrideName = [&](const char *source, const char *newName) {
+    BRow *selected = nullptr;
+    for (int i = 0; i < rows->CountRows(); ++i) {
+      auto row = rows->RowAt(i);
+      if (!strcmp(static_cast<BStringField *>(row->GetField(0))->String(), source))
+        selected = row;
+    }
+    assert(selected);
+    rows->DeselectAll();
+    rows->SetFocusRow(selected, true);
+    rows->SelectionChanged();
+    auto field = Control<BTextControl>(*batch, "row-name");
+    Wait(*batch, "selected source in row editor", [&] {
+      return field->IsEnabled() && !strcmp(field->Text(), source);
+    });
+    field->SetText(newName);
+    Click(*batch, "Set name");
+    Wait(*batch, "manual override reflected in preview", [&] {
+      return rowMatches(source, newName, "");
+    });
+  };
+  overrideName("graph-a", "graph-b");
+  overrideName("graph-b", "graph-a");
+  overrideName("graph-c", "graph-d");
+  overrideName("graph-d", "graph-end");
+  assert(rowMatches("graph-keep", "graph-keep", "Unchanged"));
+  closeBatch(*batch, "Apply rename");
+  waitForResult("Bulk rename: 4 completed, 0 skipped, 0 errors");
+  VerifyFile(folder / "graph-b", originals.at("graph-a"));
+  VerifyFile(folder / "graph-a", originals.at("graph-b"));
+  VerifyFile(folder / "graph-d", originals.at("graph-c"));
+  VerifyFile(folder / "graph-end", originals.at("graph-d"));
+  verifyUntouched();
+  assert(!fs::exists(folder / "graph-c"));
+  undo(4);
+  for (const auto &[name, contents] : originals)
+    VerifyFile(folder / name, contents);
+  assert(!fs::exists(folder / "graph-end"));
+  verifyUntouched();
+  puts("PASS Files > Bulk rename and Undo: swap and chain via manual overrides; exact bytes, BFS attributes and modification times");
+
+  auto graphPrefix = [&](const char *value) {
+    batch = openBatch("graph-*", originals.size());
+    rows = Control<BColumnListView>(*batch, "rename preview");
+    Control<BTextControl>(*batch, "Prefix:")->SetText(value);
+    Click(*batch, "Update preview");
+    Wait(*batch, "valid graph prefix preview", [&] {
+      return Control<BButton>(*batch, "apply-rename")->IsEnabled();
+    });
+  };
+  graphPrefix("late-");
+  const auto late = folder / "late-graph-b";
+  const FileContents occupant{"unrelated", 66, 1000500000};
+  WriteFixture(late, occupant);
+  closeBatch(*batch, "Apply rename");
+  waitForResult("Bulk rename: 0 completed", true);
+  VerifyFile(late, occupant);
+  for (const auto &[name, contents] : originals) {
+    VerifyFile(folder / name, contents);
+    if (name != "graph-b")
+      assert(!fs::exists(folder / ("late-" + name)));
+  }
+  puts("PASS occupied after preview: queued Apply leaves all originals and the unrelated occupant intact");
+
+  // Separate the two failure receipts with a real successful batch. Its dated
+  // names are based on individual source mtimes rather than the current time.
+  const std::string datedBeta = "2019-12-31-beta.txt";
+  const std::map<std::string, FileContents> datedOriginals{
+      {dated, {payload, 77, FileStat(folder / dated).st_mtime}},
+      {datedBeta, {"beta bytes", 78, FileStat(folder / datedBeta).st_mtime}}};
+  for (const auto &[name, contents] : datedOriginals)
+    WriteFixture(folder / name, contents);
+  batch = openBatch("20??-*.txt", 2);
+  rows = Control<BColumnListView>(*batch, "rename preview");
+  Control<BTextControl>(*batch, "Prefix:")->SetText("{mtime}-");
+  EnableDate(*batch);
+  Click(*batch, "Update preview");
+  const std::map<std::string, std::string> datedTargets{
+      {dated, "2004-02-29-2004-02-29-alpha.txt"},
+      {datedBeta, "2019-12-31-2019-12-31-beta.txt"}};
+  Wait(*batch, "dated batch ready", [&] {
+    for (const auto &[name, proposed] : datedTargets)
+      if (!rowMatches(name.c_str(), proposed.c_str(), "Valid name"))
+        return false;
+    return Control<BButton>(*batch, "apply-rename")->IsEnabled();
+  });
+  closeBatch(*batch, "Apply rename");
+  waitForResult("Bulk rename: 2 completed, 0 skipped, 0 errors");
+  for (const auto &[name, proposed] : datedTargets) {
+    VerifyFile(folder / proposed, datedOriginals.at(name));
+    assert(!fs::exists(folder / name));
+  }
+  const auto changedDate = folder / "mtime-change.txt";
+  FileContents changed{"same source bytes", 79, 1000700000};
+  WriteFixture(changedDate, changed);
+  batch = openBatch("mtime-change.txt", 1);
+  rows = Control<BColumnListView>(*batch, "rename preview");
+  Control<BTextControl>(*batch, "Prefix:")->SetText("{mtime}-");
+  EnableDate(*batch);
+  Click(*batch, "Update preview");
+  Wait(*batch, "mtime-change batch ready", [&] {
+    return rows->CountRows() == 1 &&
+           Control<BButton>(*batch, "apply-rename")->IsEnabled();
+  });
+  const std::string oldDateTarget(
+      static_cast<BStringField *>(rows->RowAt(0)->GetField(1))->String());
+  SetDate(changedDate, 2006, 4, 17);
+  changed.modified = FileStat(changedDate).st_mtime;
+  closeBatch(*batch, "Apply rename");
+  waitForResult("Bulk rename: 0 completed", true);
+  VerifyFile(changedDate, changed);
+  assert(!fs::exists(folder / oldDateTarget));
+  puts("PASS modification date changed after bulk preview: no stale name was applied");
+
+  // A failed batch must not replace the last successful Undo.
+  undo(2);
+  for (const auto &[name, proposed] : datedTargets) {
+    VerifyFile(folder / name, datedOriginals.at(name));
+    assert(!fs::exists(folder / proposed));
+  }
+  puts("PASS dated preview applies and undoes both per-file dates; bytes, BFS attributes and mtimes retained");
+
+  graphPrefix("stale-");
+  const auto stale = folder / "graph-c";
+  const auto displaced = folder / "external-original";
+  fs::rename(stale, displaced);
+  const FileContents replacement{"replacement", 88, 1000600000};
+  WriteFixture(stale, replacement);
+  closeBatch(*batch, "Apply rename");
+  waitForResult("Bulk rename: 0 completed", true);
+  VerifyFile(displaced, originals.at("graph-c"));
+  for (const auto &[name, contents] : originals) {
+    VerifyFile(folder / name, name == "graph-c" ? replacement : contents);
+    assert(!fs::exists(folder / ("stale-" + name)));
+  }
+  VerifyFile(late, occupant);
+  puts("PASS source replaced after preview: queued Apply leaves the replacement, displaced original, and other rows intact");
   browser->Quit();
   fs::remove_all(folder);
 }

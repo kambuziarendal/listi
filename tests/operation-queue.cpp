@@ -542,17 +542,20 @@ int main(){
 
  const auto renameFolder = root + "/in";
  const auto one = renameFolder + "/item2", two = renameFolder + "/item3";
- auto swap = FreezeBulkRename(renameFolder, {one, two});
- swap.bulkNames = {{one, Leaf(two)}, {two, Leaf(one)}};
+ BulkRenameOptions swapNames;
+ swapNames.overrides = {{one, Leaf(two)}, {two, Leaf(one)}};
+ auto preview = PreviewBulkRename(FreezeBulkRename(renameFolder, {one, two}), swapNames);
+ check(preview.HasValidChanges(), "two-file swap has a current validated preview");
+ auto swap = preview.job;
  swap.tag = 350;
  check(!window->queue->CanUndoBulkRename(),
        "undo is unavailable before any completed batch");
  const auto swapped = window->queue->Enqueue(swap);
- check(wait([&] { return finished(swapped, 350, false, false, false); }) &&
-           !window->queue->CanUndoBulkRename() &&
-           bytes(one) == std::string(32768, 'C') &&
-           bytes(two) == std::string(32768, 'D'),
-       "the worker refuses queued bulk rename and preserves both selected files");
+ check(wait([&] { return finished(swapped, 350, true, false, false); }) &&
+           window->queue->CanUndoBulkRename() &&
+           bytes(one) == std::string(32768, 'D') &&
+           bytes(two) == std::string(32768, 'C'),
+       "queued swap publishes both exact payloads and makes undo available");
  const auto busy = window->queue->Enqueue(job(0, 351));
  if (!wait([&] { return window->conflicts.size() == 4; }))
    return 2;
@@ -561,8 +564,15 @@ int main(){
            window->queue->CancelOperation(busy) &&
            wait([&] { return !window->queue->Busy(); }),
        "undo cannot interleave with earlier active operations");
- check(!window->queue->EnqueueBulkRenameUndo(),
-       "a refused batch cannot create a queued undo");
+ const auto undone = window->queue->EnqueueBulkRenameUndo();
+ check(undone && wait([&] {
+   for (const auto &event : window->completed)
+     if (event.GetInt64("operation", 0) == undone)
+       return event.GetBool("complete", false);
+   return false;
+ }) && !window->queue->CanUndoBulkRename() &&
+     bytes(one) == std::string(32768, 'C') && bytes(two) == std::string(32768, 'D'),
+       "one undo restores both payloads and consumes the successful batch");
 
  // Failures and successful rows must both remain accessible past page one.
  const auto reportFolder = root + "/in/report-tree";

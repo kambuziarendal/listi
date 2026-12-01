@@ -244,7 +244,7 @@ void FileOperationFlow::ShowBulkRename(const Pane &source) {
     return;
   auto job = FreezeBulkRename(source.Path(), source.Selected(),
                               source.SelectedLocalIdentities());
-  bulkRenameWindow = OpenBulkRenameWindow(std::move(job));
+  bulkRenameWindow = OpenBulkRenameWindow(std::move(job), owner);
 }
 
 void FileOperationFlow::SubmitTransfer(Job job) {
