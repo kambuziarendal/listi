@@ -107,6 +107,12 @@ Choose **Files → New window** (Command+Shift+N) to browse the active folder in
 
 From Terminal, use `/boot/system/apps/Listi --new-window [directory]`. Without a directory it opens the default location. In Preferences, the separate-window launch option controls whether launching Listi again from Tracker or Deskbar opens a browser; selecting an existing window only activates it.
 
+To have other applications open folders in Listi, choose **Listi** under
+**FileTypes → Folder → Preferred application**. Installing Listi does not
+change your current choice. Select **Tracker** there to switch back. This
+setting applies when an application asks Haiku which app should open a folder;
+it does not replace the desktop or redirect requests sent directly to Tracker.
+
 **Close window** (Command+W) closes that browser; **Quit Listi** (Command+Q) requests application-wide shutdown. Close a browser’s CLI sessions and finish or cancel its file operations first. Closing the last browser normally quits Listi. Additional browsers keep layout changes for the session; global preferences, Places, and saved searches are shared.
 
 ## Mount or unmount a volume

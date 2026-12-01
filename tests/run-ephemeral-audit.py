@@ -193,6 +193,9 @@ def audit(args, output, ssh, archive):
         receipts["validate_full_audit"](lines, required)
         package = """set -eu
 cd ~/listi-ephemeral
+mkdir -p build
+g++ -std=c++17 tests/installed-folder-handler.cpp -lbe -o build/check-folder-handler
+folder_preference=$(build/check-folder-handler)
 make package
 set -- dist/*.hpkg
 test "$#" -eq 1
@@ -201,6 +204,8 @@ metadata=$(awk '$1 == "version" {print $2}' PackageInfo)
 active=/boot/system/packages/listi-${metadata}-x86_64.hpkg
 cmp "$1" "$active"
 cmp src/objects.*-release/Listi /boot/system/apps/Listi
+catattr -r META:FILE_TYPES /boot/system/data/mime_db/application/x-vnd.kambuzi-lister > /dev/null
+build/check-folder-handler "$folder_preference"
 for doc in README.md CHANGELOG.md docs/VERIFICATION.md docs/ROADMAP.md; do
     cmp "$doc" "/boot/system/documentation/packages/listi/$doc"
 done
