@@ -2,6 +2,11 @@
 
 Listi is a native Haiku file manager for people who work with selections and a source and destination. A single folder window should still be useful without configuring a workspace. See the [feature tour](FEATURES.md) for what works today and the [changelog](../CHANGELOG.md) for what shipped. The directions below are not a release schedule.
 
+## In development
+
+- **Recognize music.** Show artist, song title, album and track number from local FLAC and MP3 tags, even when the files have no Haiku attributes. An optional context-menu action will identify selected tracks or an album folder using AcoustID and MusicBrainz. Opening a folder will not contact either service. When a recording appears on several releases, the user chooses which one to display. Recognition will not rewrite the files.
+- **Write to FTP and SFTP servers.** Add uploads to FTP and FTPS in the normal two-pane Copy workflow. SFTP already has a write path; verify the same workflow there and fix any gaps. Test the remote bytes, filename conflicts and interrupted uploads on disposable servers. Do not silently overwrite an existing file or present a partial upload as complete.
+
 ## Before beta: trustworthy file operations
 
 - **Ordinary local rename: verified on Haiku R1/beta6 (BFS, QEMU).** A file or populated folder can be renamed through the normal UI. Native tests also checked that contents and BFS attributes survive and that an occupied name is refused without offering Replace. We accept [Haiku’s check-then-rename race](GUIDE.md#rename-one-file-or-folder) for a single local rename, not for batch operations.
@@ -13,7 +18,7 @@ Listi is a native Haiku file manager for people who work with selections and a s
 ## Operations withheld in beta
 
 - **Bulk rename beyond regular files:** [Apply and Undo for ordinary local files](GUIDE.md#bulk-rename) must not be generalized to directories or special entries by replacing a reserved destination with a blind rename. Support additional entry types only where publication and recovery can preserve unrelated entries.
-- **FTP and FTPS writes:** Keep these connections read-only. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option. Revisit uploads only for adapters with a documented conditional publication operation, tested with concurrent writers.
+- **FTP and FTPS writes in the current build:** These connections are read-only. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option. The upload work above must distinguish ordinary FTP guarantees from server-specific behavior and exercise concurrent writers.
 
 ## Candidates after beta 1
 
