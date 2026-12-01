@@ -1033,6 +1033,11 @@ void OperationQueue::Finish(
     done.AddString("saveCopyTitle", Listi::TimestampedActivity("FTP download").c_str());
     done.ReplaceString("result", details->FtpSummary(done.GetBool("cancelled", false)).c_str());
   }
+  if (details->IsExtraction()) {
+    done.AddString("saveCopyTitle", Listi::TimestampedActivity(details->ExtractionTitle()).c_str());
+    done.ReplaceString("result", details->FinishExtraction(done.GetBool("cancelled", false),
+                       done.GetBool("beforeStart", false)).c_str());
+  }
   details->Seal();
   std::string reportSummary = done.GetString("result", "");
   const char *source, *destination;
@@ -1520,7 +1525,7 @@ void OperationQueue::Loop() {
         issue += ": " + Listi::LocationLeaf(failedSource);
       if (!ftpDownload && !job.destination.empty() && transfer)
         issue += " → " + job.destination;
-      issue += ftpDownload ? ". See Details for the recorded outcome." : ". Check Details before retrying.";
+      issue += ftpDownload || details.IsExtraction() ? ". See Details for the recorded outcome." : ". Check Details before retrying.";
       done.AddString("issue", issue.c_str());
     }
     const auto sample = details.Page(0, 4);

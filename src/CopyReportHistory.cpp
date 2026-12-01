@@ -21,8 +21,11 @@ fs::path Directory() {
 constexpr size_t retained = 24;
 bool ReportName(const std::string &leaf) {
   const auto split = leaf.rfind('-');
-  const size_t prefix = leaf.rfind("copy-", 0) == 0 ? 5 : leaf.rfind("ftp-", 0) == 0 ? 4 : 0;
-  return prefix && split > prefix && leaf.size() == split + 7 &&
+  const auto first = leaf.find('-');
+  if (first == std::string::npos) return false;
+  const auto kind = leaf.substr(0, first);
+  const auto prefix = first + 1;
+  return (kind == "copy" || kind == "ftp" || kind == "extract") && split > prefix && leaf.size() == split + 7 &&
          leaf.find_first_not_of("0123456789", prefix) == split &&
          leaf.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", split + 1)
              == std::string::npos;
@@ -73,7 +76,9 @@ std::string SaveCopyReport(JobReportStore &details, const std::string &title, co
     throw std::runtime_error("Cannot create saved copy report directory.");
   if (!fs::is_directory(fs::symlink_status(root)))
     throw std::runtime_error("Invalid copy report directory.");
-  const std::string prefix = details.IsFtpDownload() ? "ftp-" : "copy-";
+  std::string prefix = "copy-";
+  if (details.IsFtpDownload()) prefix = "ftp-";
+  if (details.IsExtraction()) prefix = "extract-";
   std::string pattern = (root / (prefix + std::to_string(real_time_clock_usecs()) + "-XXXXXX")).string();
   if (!mkdtemp(pattern.data()))
     throw std::runtime_error("Cannot reserve a saved copy report.");

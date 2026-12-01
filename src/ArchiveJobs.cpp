@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ArchiveJobs.h"
+#include "ExtractionHistory.h"
+#include "JobReportStore.h"
 #include "ArchiveJobChecks.h"
 #include "DataIsoVerification.h"
 #include "DirectoryFinalization.h"
@@ -829,11 +831,20 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
       copy.sources = selected;
       copy.destination = PathOf(stage.dir);
       auto guarded = InnerCopyHooks(tracked, true);
-      // Defer all member completion notifications until atomic publication.
-      // Otherwise the UI leaves successfully extracted members marked failed.
-      if (hooks.fileDone)
-        guarded.fileDone = [&](const std::string &path, const std::string &) {
-          completedPaths.insert(path);
+      // A staged completion is evidence about the private tree only. Resolve
+      // it to a delivery only after the single public directory commit.
+      if (hooks.report) {
+        for (const auto &path : selected)
+          hooks.report->ExtractionMember(path, LocationLeaf(path), "not confirmed");
+        guarded.fileFailed = [&](const std::string &path, const std::string &) {
+          hooks.report->ExtractionMember(path, LocationLeaf(path), "failed");
+        };
+      }
+      if (hooks.fileDone || hooks.report)
+        guarded.fileDone = [&](const std::string &path, const std::string &destination) {
+          if (hooks.fileDone) completedPaths.insert(path);
+          if (hooks.report && destination.compare(0, copy.destination.size() + 1, copy.destination + "/") == 0)
+            hooks.report->ExtractionMember(path, destination.substr(copy.destination.size() + 1), "staged");
         };
       guarded.proceed = [&] {
         check();
@@ -884,9 +895,13 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
                         check);
     } else {
       // Haiku checks a directory's destination separately from its rename.
-      Require(publish.MoveTo(&stage.parent, job.entryName.c_str(), false) == B_OK,
-              "Could not publish the extracted folder. Check the destination.");
+      if (hooks.report) hooks.report->ExtractionPublished(ExtractionPublication::Attempted);
+      const status_t moved = publish.MoveTo(&stage.parent, job.entryName.c_str(), false);
+      if (hooks.report && moved == B_FILE_EXISTS)
+        hooks.report->ExtractionPublished(ExtractionPublication::NotPublished);
+      Require(moved == B_OK, "Could not publish the extracted folder. Check the destination.");
       stage.published = true;
+      if (hooks.report) hooks.report->ExtractionPublished(ExtractionPublication::Published);
     }
     stage.retainRecovery = true;
     try {
@@ -904,6 +919,7 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
     stage.recovery->Advance(RecoveryPhase::Published);
     stage.retainRecovery = false;
     result.completed = 1;
+    if (hooks.report) hooks.report->ExtractionPublished(ExtractionPublication::Confirmed);
     if (hooks.fileDone) {
       completedPaths.insert(job.sources.begin(), job.sources.end());
       for (const auto &source : completedPaths)

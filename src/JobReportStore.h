@@ -8,6 +8,7 @@
 #include <vector>
 
 namespace Listi {
+enum class ExtractionPublication;
 std::string OutcomeLabel(const std::string &status);
 
 struct ReportPage {
@@ -31,6 +32,16 @@ public:
   // identities and allowlisted outcomes may enter this report's SQLite pages.
   static std::shared_ptr<JobReportStore> ForJob(const Job &, bool captureReceipt);
   bool IsFtpDownload() const;
+  bool IsExtraction() const;
+  bool CanSaveReceipt() const;
+  bool CanPreviewRetry() const;
+  // The queue owns the outer report. Inner copies only contribute definite
+  // stage evidence, never normal copy outcomes or retry/receipt authority.
+  void ExtractionMember(const std::string &source, const std::string &relativeTarget,
+                        const char *status);
+  void ExtractionPublished(ExtractionPublication);
+  std::string FinishExtraction(bool cancelled, bool beforeStart);
+  std::string ExtractionTitle() const;
   void FinishFtpEntry(const std::string &source, const std::string &status);
   std::string FtpSummary(bool cancelled) const;
   ~JobReportStore();

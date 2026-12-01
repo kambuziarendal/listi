@@ -223,7 +223,7 @@ void CreateChecksumManifest(const std::string &path, const std::vector<std::stri
 }
 ReceiptResult SaveCopyReceipt(const std::string &path, const JobReportStore &report,
                               const TransferControl &control, NodeIdentity expectedFolder) {
-  Require(!report.copyDestination.empty(), "Not a copy to a local folder.");
+  Require(report.CanSaveReceipt(), "Not a copy to a local folder.");
   Destination dest(path, expectedFolder);
   Require(Canonical(report.copyDestination) == Canonical(dest.parent),
           "Save the receipt in the job's destination folder.");

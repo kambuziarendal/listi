@@ -881,11 +881,28 @@ void *run(void *) {
   ForgetArchivePasswords();
   auto url=OpenArchive(archive);
   auto subset=PrepareArchiveJob(true,{url+"folder",url+"empty"});SetArchiveDestination(subset,out,"selected-members");
-  auto subsetResult=Run(subset,{});
+  Hooks extractionReport;
+  extractionReport.report = JobReportStore::ForJob(subset, false);
+  auto subsetResult = Run(subset, extractionReport);
+  const auto published = extractionReport.report->FinishExtraction(false, false);
+  const auto members = extractionReport.report->Page(0, 50).outcomes;
+  check(published.find("published and confirmed") != std::string::npos &&
+        std::any_of(members.begin(), members.end(), [&](const auto &row) {
+          return row.status == "extracted" && row.source == "folder/æ name ; $(no).txt" &&
+                 row.destination == subset.destination + "/" + row.source;
+        }), "published extraction reports the completed nested member at its final path");
   check(subsetResult.completed==1 && read(subset.destination+"/folder/æ name ; $(no).txt")=="payload\n" && exists(subset.destination+"/empty"),"multiple selected archive entries extract together");
   auto late=PrepareArchiveJob(true,{archive});SetArchiveDestination(late,out,"late-directory");Hooks lateHook;bool lateMade=false;
   lateHook.progress=[&](auto &,uint64_t){if(!lateMade){lateMade=true;mkdir(late.destination.c_str(),0700);write(late.destination+"/existing","preserve");}};
-  check(!Run(late,lateHook).errors.empty() && read(late.destination+"/existing")=="preserve","late extraction destination is preserved");
+  lateHook.report = JobReportStore::ForJob(late, false);
+  const auto lateResult = Run(late, lateHook);
+  lateHook.report->FinishExtraction(false, false);
+  const auto unpublished = lateHook.report->Page(0, 50).outcomes;
+  check(!unpublished.empty() &&
+        std::none_of(unpublished.begin(), unpublished.end(), [](const auto &row) {
+          return row.status == "extracted";
+        }), "an occupied final folder does not turn completed private staging into deliveries");
+  check(!lateResult.errors.empty() && read(late.destination+"/existing")=="preserve","late extraction destination is preserved");
   write(input + "/7:30.txt", "breakfast");
   for (const std::string format : {"zip", "7z"}) {
     if (format == "7z" && !SevenZipCanCreate())

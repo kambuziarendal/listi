@@ -205,9 +205,8 @@ void JobResultsView::Display() {
     auto save = new BMessage(kSaveReceipt);
     save->AddInt64("operation", selected);
     receipt->SetMessage(save);
-    receipt->SetEnabled(!report->details->copyDestination.empty());
-    previewRetry->SetEnabled(!report->details->IsFtpDownload() && !report->details->copyDestination.empty() &&
-                             report->details->ErrorCount() > 0);
+    receipt->SetEnabled(report->details->CanSaveReceipt());
+    previewRetry->SetEnabled(report->details->CanPreviewRetry());
     page += "\n" + report->summary + "\n";
     const auto details = report->details->Page(first, kPageSize);
     const size_t end = std::min(details.total, first + kPageSize);
@@ -291,8 +290,8 @@ void JobResultsView::LoadSaved() {
           OperationQueue::JobReport{summary, std::move(details), *it}));
       clear->SetEnabled(true);
     }
-    ShowNotice((paths.empty() ? "No saved copy reports." :
-                "Choose a finished copy from the Job menu.") + warning);
+    ShowNotice((paths.empty() ? "No saved copy or extraction reports." :
+                "Choose a saved job from the Job menu.") + warning);
   } catch (const std::exception &error) {
     ShowNotice(std::string("Cannot load saved copies: ") + error.what());
   }
@@ -370,7 +369,7 @@ void JobResultsView::MessageReceived(BMessage *m) {
   case kSaveReceipt:
     if (selected && selected == m->GetInt64("operation", 0)) {
       auto report = Report(selected);
-      if (report && !report->details->copyDestination.empty())
+      if (report && report->details->CanSaveReceipt())
         Listi::ShowCopyReceipt(report->details);
     }
     break;

@@ -5,6 +5,7 @@
 // -pthread -lsqlite3 -o /tmp/listi-faults
 // Real staging/dispatch code, deterministic fake network commit failures.
 #include "ArchiveVolumes.h"
+#include "ExtractionHistory.h"
 #include "FileOperation.h"
 #include "FolderCompare.h"
 #include "ComparedCopyJob.h"
@@ -23,6 +24,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
+#include <sqlite3.h>
 #include <map>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -581,6 +583,59 @@ int main() {
   editSmbSourceOnRead = false;
   const std::string downloadFolder = std::string(dir) + "/downloads";
   if (mkdir(downloadFolder.c_str(), 0700)) return 1;
+  {
+    const std::string archive = std::string(dir) + "/never-reopen.zip";
+    const auto base = "archive://" + EncodePath(archive) + "!/nested/";
+    const auto snapshot = std::string(dir) + "/extraction.sqlite";
+    Job selected{Action::ExtractArchive, {base + "first", base + "later"}, downloadFolder};
+    for (auto phase : {ExtractionPublication::NotPublished, ExtractionPublication::Published,
+                       ExtractionPublication::Confirmed}) {
+      auto details = JobReportStore::ForJob(selected, true);
+      details->ExtractionMember(base + "first", "first", "staged");
+      details->ExtractionPublished(phase);
+      if (phase != ExtractionPublication::Confirmed)
+        details->AddError("backend-private-diagnostic-canary");
+      const auto summary = details->FinishExtraction(phase == ExtractionPublication::NotPublished, false);
+      { std::ofstream create(snapshot, std::ios::binary); }
+      details->SaveSnapshot(snapshot, details->ExtractionTitle(), summary);
+      details.reset();
+      std::string title, storedSummary;
+      const auto saved = JobReportStore::OpenSnapshot(snapshot, title, storedSummary);
+      const auto page = saved->Page(0, 10);
+      const std::string expected = phase == ExtractionPublication::Confirmed ? "extracted" :
+          phase == ExtractionPublication::Published ? "staged; publication not confirmed" : "staged; not published";
+      std::ifstream db(snapshot, std::ios::binary);
+      const std::string bytes(std::istreambuf_iterator<char>(db), {});
+      check(saved->IsExtraction() && saved->copyDestination.empty() &&
+            storedSummary == summary && storedSummary.find(archive) != std::string::npos &&
+            page.outcomes.size() == 2 && page.outcomes[0].status == expected &&
+            page.outcomes[0].source == "nested/first" && page.outcomes[0].destination == downloadFolder + "/first" &&
+            page.outcomes[1].status == "not confirmed" && saved->RetryFor(page.outcomes[1]).revision.empty() &&
+            bytes.find("backend-private-diagnostic-canary") == std::string::npos,
+            "offline extraction history binds delivered names to both staged completion and confirmed publication");
+      db.close();
+      unlink(snapshot.c_str());
+    }
+  }
+  // Read pre-extraction snapshots as-is; no migration or contact with the
+  // original files is needed. Only the old local report offers retry preview.
+  for (const bool legacyFtp : {false, true}) {
+    const auto path = std::string(dir) + "/legacy.sqlite";
+    sqlite3 *db = nullptr;
+    const std::string create = "CREATE TABLE entries(src,dst,status,detail,digest,revision);"
+        "CREATE TABLE errors(id,message); INSERT INTO errors VALUES(1,'old error');"
+        "CREATE TABLE report(title,summary,folder,dev,node" + std::string(legacyFtp ? ",ftp_download" : "") +
+        "); INSERT INTO report VALUES('old','saved','/offline',1,2" + (legacyFtp ? ",1" : "") + ");";
+    if (sqlite3_open(path.c_str(), &db) != SQLITE_OK ||
+        sqlite3_exec(db, create.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK) return 1;
+    sqlite3_close(db);
+    std::string title, summary;
+    const auto saved = JobReportStore::OpenSnapshot(path, title, summary);
+    check(saved->IsFtpDownload() == legacyFtp && !saved->IsExtraction() &&
+          saved->CanPreviewRetry() == !legacyFtp && saved->CanSaveReceipt() &&
+          title == "old" && summary == "saved", "older local and FTP reports keep their original actions");
+    unlink(path.c_str());
+  }
   const auto localTarget = downloadFolder + "/input";
   const Job downloadJob{Action::Copy, {remote}, downloadFolder};
   {

@@ -2060,7 +2060,9 @@ Result Run(const Job &j, const Hooks &h) {
     // Archive routines make private intermediate calls to Run and use their
     // synchronous Result to decide whether publication may proceed.
     Hooks archive = h;
-    archive.report.reset();
+    // Only ExtractArchive records outer folder publication. InnerCopyHooks
+    // still detaches the report from its private intermediate copy.
+    if (j.action != Action::ExtractArchive) archive.report.reset();
     return RunArchiveJob(j, archive);
   }
   // Source-only actions must not depend on the location in the other pane.

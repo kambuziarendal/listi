@@ -464,13 +464,26 @@ newest notice does not dismiss older errors or remove them from the log. A
 specific job shows its source and destination paths where available. Large
 reports have multiple pages, with errors first.
 The current window keeps the newest 24 finished jobs. In addition, Listi saves
-the newest 24 finished local copy reports and, separately, the newest 24
-FTP-to-local download reports in your user settings (`Listi_copy_reports/`).
+the newest 24 reports of each kind in your user settings (`Listi_copy_reports/`):
+local copies, FTP-to-local downloads and local archive extractions.
 These include outcomes, not file contents.
 After restarting, open **Operations > Details**, click **Saved copies** and
 choose a timestamped job in the **Job** menu. This only reads the reports; it
 does not open the recorded source files or start a job. **Clear finished**
 clears the window’s list; it does not remove saved copies or recovery records.
+
+For **Files > Archives > Extract to folder…**, choose **Extract archive: _folder name_**.
+The report identifies the local archive and the requested output folder.
+**Extracted** means Listi recorded that member's completion and confirmed
+publication of the folder. Extracting selected members lists only that
+selection and its observed descendants, not other archive contents.
+**Staged; not published** is not a delivery: Listi prepares the tree privately
+before publishing the new folder. If publication or the final directory check
+failed, the report distinguishes that uncertainty from a confirmed extraction.
+A cancelled job or one that failed before listing may have no member details.
+Reports are historical: they do not reopen the archive, check today's output,
+prompt for a password, offer a receipt or retry the job. The report retains
+archive, member and destination names, not passwords, staged paths or tool output.
 
 For an ordinary FTP panel download, choose **FTP download** in that menu.
 Each selected item has a number, a filename and its intended local target

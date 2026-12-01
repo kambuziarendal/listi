@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "JobReportStore.h"
 #include "FileOperation.h"
+#include "ExtractionHistory.h"
 #include "FileRevisionKey.h"
 #include "VirtualFile.h"
 #include <stdexcept>
@@ -91,7 +92,11 @@ struct JobReportStore::State {
   Statement write, find, error;
   mutable std::mutex lock;
   size_t outcomes = 0, errors = 0, storedErrors = 0;
-  bool incomplete = false, ftpDownload = false;
+  bool incomplete = false;
+  enum class Kind { LocalCopy = 0, FtpDownload = 1, Extraction = 2 }; // Saved report_kind values.
+  Kind kind = Kind::LocalCopy;
+  std::unique_ptr<ExtractionHistory> extraction;
+  std::vector<std::string> liveExtractionErrors;
   // Raw URL keys are worker-only, never bound to SQL. Discard on handoff.
   std::map<std::string, FtpSelection> ftpEntries;
   // Keep a small high-priority sample if the temp filesystem fails. The real
@@ -138,10 +143,16 @@ bool JobReportStore::IsFtpToLocalCopy(const Job &job) {
 std::shared_ptr<JobReportStore> JobReportStore::ForJob(const Job &job, bool captureReceipt) {
   const bool ftp = IsFtpToLocalCopy(job);
   auto report = std::make_shared<JobReportStore>(
-      captureReceipt && (!ftp || SafeReportName(job.destination)) ? job.destination : "",
+      captureReceipt && job.action == Action::Copy && (!ftp || SafeReportName(job.destination)) ? job.destination : "",
       job.expectedDestination);
+  if (job.action == Action::ExtractArchive) {
+    report->state->kind = State::Kind::Extraction;
+    report->state->extraction = std::make_unique<ExtractionHistory>(job);
+    for (const auto &source : job.sources)
+      report->ExtractionMember(source, LocationLeaf(source), "not confirmed");
+  }
   if (!ftp) return report;
-  report->state->ftpDownload = true;
+  report->state->kind = State::Kind::FtpDownload;
   for (size_t i = 0; i < job.sources.size(); ++i) {
     const auto &source = job.sources[i];
     std::string leaf;
@@ -161,7 +172,45 @@ std::shared_ptr<JobReportStore> JobReportStore::ForJob(const Job &job, bool capt
   return report;
 }
 
-bool JobReportStore::IsFtpDownload() const { return state->ftpDownload; }
+bool JobReportStore::IsFtpDownload() const { return state->kind == State::Kind::FtpDownload; }
+bool JobReportStore::IsExtraction() const { return state->kind == State::Kind::Extraction; }
+bool JobReportStore::CanSaveReceipt() const { return !IsExtraction() && !copyDestination.empty(); }
+bool JobReportStore::CanPreviewRetry() const {
+  return state->kind == State::Kind::LocalCopy && !copyDestination.empty() && ErrorCount() > 0;
+}
+
+void JobReportStore::ExtractionMember(const std::string &source, const std::string &relativeTarget,
+                                      const char *status) {
+  if (!state->extraction || relativeTarget.empty()) return;
+  const auto member = ParseLocation(source);
+  if (!member.Archive() || member.path.size() <= 1) return;
+  StoreOutcome({member.path.substr(1), state->extraction->destination + "/" + relativeTarget,
+                status, ""}, true);
+}
+
+void JobReportStore::ExtractionPublished(ExtractionPublication phase) {
+  if (state->extraction) state->extraction->publication = phase;
+}
+
+std::string JobReportStore::ExtractionTitle() const {
+  return "Extract archive: " + LocationLeaf(state->extraction->destination);
+}
+
+std::string JobReportStore::FinishExtraction(bool cancelled, bool beforeStart) {
+  const auto phase = state->extraction->publication;
+  const char *staged = phase == ExtractionPublication::Confirmed ? "extracted" :
+      phase == ExtractionPublication::NotPublished ? "staged; not published" : "staged; publication not confirmed";
+  Statement resolve;
+  if (!state->incomplete &&
+      (!resolve.Prepare(state->db, "UPDATE entries SET status=? WHERE status='staged'")
+       || !Bind(resolve.stmt, 1, staged) || sqlite3_step(resolve.stmt) != SQLITE_DONE))
+    state->incomplete = true;
+  if (beforeStart && !state->incomplete &&
+      sqlite3_exec(state->db, "UPDATE entries SET status='unprocessed' WHERE status='not confirmed'",
+                   nullptr, nullptr, nullptr) != SQLITE_OK)
+    state->incomplete = true;
+  return state->extraction->Summary(cancelled, beforeStart, ErrorCount() != 0);
+}
 
 void JobReportStore::FinishFtpEntry(const std::string &source, const std::string &status) {
   auto item = state->ftpEntries.find(source);
@@ -205,6 +254,7 @@ EntryOutcome JobReportStore::FindOutcome(const std::string &source) {
 }
 
 void JobReportStore::WriteOutcome(const EntryOutcome &row, bool update, const std::string &selectedRoot) {
+  if (IsExtraction()) return; // Only ExtractionMember knows the public destination.
   if (!IsFtpDownload()) {
     StoreOutcome(row, update);
     return;
@@ -284,8 +334,23 @@ void JobReportStore::StoreOutcome(const EntryOutcome &row, bool update) {
 }
 
 void JobReportStore::AddError(const std::string &rawMessage) {
-  const std::string message = IsFtpDownload()
-      ? "FTP download error. See the selected entries below." : rawMessage;
+  std::string message = rawMessage;
+  if (IsFtpDownload()) message = "FTP download error. See the selected entries below.";
+  if (IsExtraction()) {
+    // Keep live recovery diagnostics available, but never persist a tool's
+    // stderr, credentials or a private staging path in the historical report.
+    if (state->liveExtractionErrors.size() < kEmergencyRows)
+      state->liveExtractionErrors.push_back(rawMessage);
+    if (rawMessage == "The destination already exists or is unavailable. Choose another name; nothing was replaced." ||
+        rawMessage == "Could not publish the extracted folder. Check the destination." ||
+        rawMessage == "Archive changed during extraction." ||
+        rawMessage == "Archive parts changed after selection. Reload and select again." ||
+        rawMessage == "The destination folder was replaced. Choose it again." ||
+        rawMessage == "A selected source was replaced. Select it again.")
+      message = rawMessage;
+    else
+      message = "Extraction reported an error. See the recorded publication and member outcomes.";
+  }
   auto &s = *state;
   ++s.errors;
   if (!s.incomplete && Bind(s.error.stmt, 1, message)) {
@@ -306,7 +371,7 @@ void JobReportStore::RecordRetry(const std::string &source, const std::string &d
                                  const struct stat &revision, NodeIdentity parent) {
   auto &s = *state;
   Statement insert;
-  if (IsFtpDownload() || s.incomplete || parent.device < 0 || !S_ISREG(revision.st_mode))
+  if (state->kind != State::Kind::LocalCopy || s.incomplete || parent.device < 0 || !S_ISREG(revision.st_mode))
     return;
   // A repeated/ambiguous claim to the same source is not a retry authority.
   if (!insert.Prepare(s.db, "INSERT INTO retry VALUES(?,?,?,?,?) ON CONFLICT(src) DO UPDATE SET revision=''")
@@ -322,7 +387,7 @@ JobReportStore::RetryWitness JobReportStore::RetryFor(const EntryOutcome &row) c
   auto &s = *state;
   std::lock_guard<std::mutex> guard(s.lock);
   Statement query;
-  if (IsFtpDownload() || row.status != "failed" || s.incomplete ||
+  if (state->kind != State::Kind::LocalCopy || row.status != "failed" || s.incomplete ||
       !query.Prepare(s.db, "SELECT revision,dev,node FROM retry WHERE src=? AND dst=?") ||
       !Bind(query.stmt, 1, row.source) || !Bind(query.stmt, 2, row.destination) ||
       sqlite3_step(query.stmt) != SQLITE_ROW)
@@ -348,16 +413,17 @@ void JobReportStore::SaveSnapshot(const std::string &path, const std::string &ti
   const auto copied = sqlite3_backup_step(backup, -1);
   const auto finished = sqlite3_backup_finish(backup);
   if (copied != SQLITE_DONE || finished != SQLITE_OK ||
-      sqlite3_exec(output.db, "PRAGMA synchronous=FULL; CREATE TABLE report(title,summary,folder,dev,node,ftp_download);",
+      sqlite3_exec(output.db, "PRAGMA synchronous=FULL; CREATE TABLE report(title,summary,folder,dev,node,ftp_download,report_kind);",
                    nullptr, nullptr, nullptr) != SQLITE_OK)
     throw std::runtime_error("Could not save complete copy details.");
   Statement header;
-  if (!header.Prepare(output.db, "INSERT INTO report VALUES(?,?,?,?,?,?)")
+  if (!header.Prepare(output.db, "INSERT INTO report VALUES(?,?,?,?,?,?,?)")
       || !Bind(header.stmt, 1, title) || !Bind(header.stmt, 2, summary)
       || !Bind(header.stmt, 3, copyDestination)
       || sqlite3_bind_int(header.stmt, 4, copyFolder.device) != SQLITE_OK
       || sqlite3_bind_int64(header.stmt, 5, copyFolder.inode) != SQLITE_OK
       || sqlite3_bind_int(header.stmt, 6, IsFtpDownload()) != SQLITE_OK
+      || sqlite3_bind_int(header.stmt, 7, static_cast<int>(state->kind)) != SQLITE_OK
       || sqlite3_step(header.stmt) != SQLITE_DONE)
     throw std::runtime_error("Could not finish saved copy report.");
 }
@@ -377,9 +443,15 @@ std::shared_ptr<JobReportStore> JobReportStore::OpenSnapshot(const std::string &
   NodeIdentity folder{sqlite3_column_int(header.stmt, 3), sqlite3_column_int64(header.stmt, 4)};
   auto s = std::make_unique<State>();
   Statement kind;
-  // Older local reports have no adapter column and keep their original semantics.
-  s->ftpDownload = kind.Prepare(input.db, "SELECT ftp_download FROM report") &&
-                   sqlite3_step(kind.stmt) == SQLITE_ROW && sqlite3_column_int(kind.stmt, 0) != 0;
+  if (kind.Prepare(input.db, "SELECT report_kind FROM report") && sqlite3_step(kind.stmt) == SQLITE_ROW) {
+    s->kind = static_cast<State::Kind>(sqlite3_column_int(kind.stmt, 0));
+  } else {
+    // R52 FTP reports used a flag; older local reports have neither column.
+    Statement legacy;
+    if (legacy.Prepare(input.db, "SELECT ftp_download FROM report") &&
+        sqlite3_step(legacy.stmt) == SQLITE_ROW && sqlite3_column_int(legacy.stmt, 0))
+      s->kind = State::Kind::FtpDownload;
+  }
   s->db = input.db;
   input.db = nullptr;
   s->outcomes = sqlite3_column_int64(header.stmt, 5);
@@ -427,7 +499,9 @@ ReportPage JobReportStore::Page(size_t start, size_t limit) const {
   // Put errors and any emergency details first so failures are easy to find.
   read("SELECT message FROM errors WHERE id BETWEEN ? AND ? ORDER BY id",
        start, std::min(end, s.storedErrors), [&](sqlite3_stmt *row) {
-         page.errors.emplace_back(String(row, 0));
+         const auto index = start + page.errors.size();
+         page.errors.emplace_back(index < s.liveExtractionErrors.size()
+             ? s.liveExtractionErrors[index] : String(row, 0));
        });
   for (size_t i = std::max(start, s.storedErrors); i < std::min(end, errors); ++i)
     page.errors.push_back(s.recentErrors[i - s.storedErrors]);
