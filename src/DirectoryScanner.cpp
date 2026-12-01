@@ -448,6 +448,8 @@ public:
             return (identified && volumes.ContainsDevice(opened.st_dev)) ||
                    volumes.Contains(path.String());
           };
+          const int32 previewLimit = m->GetInt32("previewLimit", 0);
+          int32 previewEntries = 0;
           while (!deliveryFailed && generation->load() == serial && !blocked()) {
             errno = 0;
             auto e = readdir(dir);
@@ -459,6 +461,10 @@ public:
             if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") ||
                 Listi::IsListiPrivateEntry(Listi::Join(path.String(), e->d_name)))
               continue;
+            if (previewLimit > 0 && previewEntries++ >= previewLimit) {
+              done.AddBool("limited", true);
+              break;
+            }
             row(Listi::Join(path.String(), e->d_name).c_str(), e->d_name,
                 false, dirfd(dir), identified ? &opened : nullptr);
           }

@@ -31,7 +31,7 @@ live-search search-history path-list path-list-menu search-results-view flat-vie
 inspector-content inspector-document inspector-editor inspector-photo
 terminal-session terminal-dock bulk-rename bulk-rename-window shelf shelf-collections
 shelf-collections-window named-entry file-properties attribute-columns
-attribute-columns-ui folder-size adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
+attribute-columns-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
 audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-window
 """.split()
 
@@ -82,6 +82,7 @@ WRAPS = {
     "duplicate-review": ["read"],
     "folder-compare": ['opendir'],
     "attribute-columns-ui": ["_ZN5Listi15PropertySession4ReadEv", "_ZN5BNode9WriteAttrEPKcjlPKvm"],
+    "folder-peek": ["opendir"],
     "folder-size": ["fstatat"],
     "properties-faults": ['_ZN5BNode9WriteAttrEPKcjlPKvm', '_ZN5BNode4SyncEv', '_ZN8BMessage9AddStringEPKcS1_', 'fsync'],
 }
@@ -370,6 +371,7 @@ def run():
         subprocess.run([
             *compiler, *shlex.split(config["flags"]), ROOT / "tests" / f"{name}.cpp",
             *inputs, *shlex.split(config["libraries"]),
+            *(["-lgame"] if name == "folder-peek" else []),
             *(f"-Wl,--wrap={symbol}" for symbol in WRAPS.get(name, [])),
             "-o", binary,
         ], cwd=SRC, check=True)

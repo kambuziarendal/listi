@@ -60,6 +60,7 @@
 #include "ViewVisibility.h"
 #include "VirtualFile.h"
 #include "WindowKeyFilter.h"
+#include "FolderPeek.h"
 #include "WindowScripting.h"
 #include "WorkspaceEditor.h"
 #include "WorkspaceSplit.h"
@@ -841,6 +842,7 @@ public:
     // Suspended tabs outlive the active panes' per-directory subscriptions.
     watch_node(nullptr, B_WATCH_MOUNT, BMessenger(this));
     queue.Start();
+    AddCommonFilter(Listi::CreateFolderPeekFilter());
     AddCommonFilter(new Listi::WindowKeyFilter(
         [this](uint32 action, BView *focus) {
           return RunCommanderAction(action, focus);

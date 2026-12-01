@@ -322,6 +322,7 @@ public:
     SetSelectionMode(B_MULTIPLE_SELECTION_LIST);
     SetSortColumn(name, false, true);
     SetInvocationMessage(new BMessage(kInvoke));
+    ScrollView()->SetToolTip("Hold F3 over a local folder to peek inside.");
     ScrollView()->AddFilter(new ContextClick(this, pane, typeSelect));
     ScrollView()->AddFilter(new FolderHoverFilter(this, pane, name));
     band = new RubberBand(ScrollView());
@@ -503,6 +504,12 @@ public:
         model(state), prefs(p) {
     list = new DetailsList(pane, state, p);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0).Add(list);
+  }
+  PaneEntry *EntryAtScreen(BPoint screen) const override {
+    auto *surface = list->ScrollView();
+    const auto point = surface->ConvertFromScreen(screen);
+    auto *row = surface->Bounds().Contains(point) ? static_cast<FileRow *>(list->RowAt(point)) : nullptr;
+    return row ? row->entry : nullptr;
   }
   ~DetailsView() { list->syncing = true; }
   std::vector<PaneEntry *> DisplayedRows() const override {

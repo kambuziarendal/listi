@@ -52,7 +52,7 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Natural-language BFS queries:** Turn “images from last year over 5 MB” into an editable query. Show the date range, which timestamp it uses, and a read-only preview of matches.
 - **File archaeology:** Folder Properties now groups logical bytes by modification age in Show breakdown. Last-opened dates remain a separate idea, only where reliable. An unknown access date is not evidence that a file is unused.
 - **File comments:** Store a searchable comment as a BFS attribute. Check Tracker compatibility and whether comments survive copying to other filesystems.
-- **Folder peek:** Hold a key over a folder to preview its contents. Releasing it returns to the same selection, scroll position and keyboard focus.
+- **Folder peek:** Available in the browser: hold F3 over a local folder to preview its immediate entries without changing the selection, scroll position or keyboard focus.
 - **Undo journal:** Record moves and renames. Offer reversal only when the original operation can still be safely undone without overwriting another entry.
 - **Dry-run mode:** Explore a global switch that shows what each action would do in a readable log without changing files.
 - **Optional sounds:** Use Haiku system sounds for events such as a long copy finishing or a job failing, rather than playing a sound for each file.

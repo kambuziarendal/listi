@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+#include "MainWindow.h"
+#include "Pane.h"
+#include "PanelTools.h"
+#include "SavedSearches.h"
+#include <Application.h>
+#include <ColumnListView.h>
+#include <ColumnTypes.h>
+#include <TextView.h>
+#include <WindowScreen.h>
+#include <cassert>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <filesystem>
+#include <fstream>
+
+namespace fs = std::filesystem;
+static std::string unavailable, slow;
+static std::atomic_bool holding{true}, entered{false}, returned{false};
+extern "C" DIR *__real_opendir(const char *);
+extern "C" DIR *__wrap_opendir(const char *path) {
+  if (slow == path) {
+    entered = true;
+    while (holding) snooze(1000);
+    returned = true;
+  }
+  if (unavailable == path) {
+    errno = EACCES;
+    return nullptr;
+  }
+  return __real_opendir(path);
+}
+
+int main() {
+  BApplication app("application/x-vnd.Listi-folder-peek-test");
+  char temp[] = "/boot/home/listi-peek-XXXXXX";
+  assert(mkdtemp(temp));
+  fs::path root(temp);
+  for (int i = 0; i < 80; ++i)
+    fs::create_directory(root / ("row-" + std::to_string(i)));
+  auto target = root / "row-65";
+  fs::create_directory(target / "child");
+  assert(std::ofstream(target / "child" / "not-immediate") << "nested");
+  assert(std::ofstream(target / "visible") << "unchanged");
+  unavailable = (root / "row-68").string();
+  slow = (root / "row-67").string();
+  Preferences prefs;
+  prefs.workspace = Workspace::tviskipt;
+  BrowserRequest request;
+  request.path = temp;
+  auto *window = CreateMainWindow(prefs, {}, {}, false, {}, false, request);
+  auto &pane = static_cast<Listi::PanelTools *>(window->FindView("first panel tools"))->Files();
+  pane.Navigate(temp);
+  window->Show();
+  assert(window->Lock());
+  auto wait = [&](const char *label, auto ready) {
+    for (int i = 0; i < 500 && !ready(); ++i) {
+      window->Unlock();
+      snooze(10000);
+      assert(window->Lock());
+    }
+    if (!ready()) { fprintf(stderr, "Timeout: %s\n", label); abort(); }
+  };
+  wait("folder rows", [&] { return !pane.IsScanning() && pane.LocationValid(); });
+  auto *list = dynamic_cast<BColumnListView *>(pane.FindView("files"));
+  assert(list && pane.MatchPattern("row-61", true) == 1);
+  pane.FocusList();
+  auto *focus = window->CurrentFocus();
+  const auto selection = pane.Selected();
+  assert(selection.size() == 1 && selection[0] == (root / "row-61").string());
+  auto surface = list->ScrollView();
+  BPoint oldPointer;
+  uint32 buttons;
+  surface->GetMouse(&oldPointer, &buttons, false);
+  oldPointer = surface->ConvertToScreen(oldPointer);
+  auto pointAt = [&](const char *name) {
+    BRow *row = nullptr;
+    for (int i = 0; i < list->CountRows(); ++i) {
+      auto *candidate = list->RowAt(i);
+      auto field = static_cast<BStringField *>(candidate->GetField(0));
+      if (!strcmp(field->String(), name)) row = candidate;
+    }
+    assert(row);
+    list->ScrollTo(row);
+    BRect rect;
+    assert(list->GetRowRect(row, &rect));
+    auto point = surface->ConvertToScreen(BPoint(25, floorf((rect.top + rect.bottom) / 2)));
+    set_mouse_position(int32(point.x), int32(point.y));
+    wait("pointer over intended row", [&] {
+      BPoint mouse;
+      surface->GetMouse(&mouse, &buttons, false);
+      return list->RowAt(mouse) == row && surface->Bounds().Contains(mouse);
+    });
+    return surface->Bounds().LeftTop();
+  };
+  auto key = [&](uint32 what, int repeat = 0) {
+    BMessage event(what);
+    event.AddInt32("key", B_F3_KEY);
+    const char bytes[] = {B_FUNCTION_KEY, 0};
+    event.AddString("bytes", bytes);
+    event.AddInt32("be:key_repeat", repeat);
+    assert(window->PostMessage(&event, focus) == B_OK);
+  };
+  auto popups = [&](const char *wanted) {
+    int count = 0;
+    for (int i = 0; i < app.CountWindows(); ++i) {
+      auto *popup = app.WindowAt(i);
+      if (popup && !strcmp(popup->Title(), "Listi: Folder peek")) {
+        assert(popup->Lock());
+        auto contents = dynamic_cast<BTextView *>(popup->FindView("peek contents"));
+        if (!wanted || (contents && !strcmp(contents->Text(), wanted))) ++count;
+        popup->Unlock();
+      }
+    }
+    return count;
+  };
+  auto exercise = [&](const char *name, const char *expected) {
+    const auto scroll = pointAt(name);
+    assert(scroll.y > 0);
+    key(B_KEY_DOWN);
+    wait(expected, [&] { return popups(expected) == 1; });
+    key(B_KEY_DOWN, 1);
+    key(B_KEY_DOWN, 2);
+    window->Unlock();
+    BMessage barrier(B_GET_SUPPORTED_SUITES), reply;
+    assert(BMessenger(window).SendMessage(&barrier, &reply) == B_OK);
+    assert(window->Lock());
+    assert(popups(nullptr) == 1 && window->CurrentFocus() == focus);
+    key(B_KEY_UP);
+    wait("release closes peek", [&] { return popups(nullptr) == 0; });
+    assert(window->CurrentFocus() == focus && pane.Selected() == selection &&
+           surface->Bounds().LeftTop() == scroll && pane.Path() == root.string());
+  };
+  exercise("row-65", "child/\nvisible\n");
+  exercise("row-66", "Empty folder.");
+  exercise("row-68", "Folder unavailable or changed.");
+  const auto before = pointAt("row-67");
+  key(B_KEY_DOWN);
+  wait("reader held", [&] { return entered.load() && popups("Reading folder…") == 1; });
+  key(B_KEY_UP);
+  wait("release while reader is blocked", [&] { return popups(nullptr) == 0; });
+  holding = false;
+  wait("released worker", [&] { return returned.load(); });
+  assert(window->CurrentFocus() == focus && pane.Selected() == selection &&
+         surface->Bounds().LeftTop() == before && popups(nullptr) == 0);
+  puts("PASS release closes the preview while its directory read is still blocked");
+  set_mouse_position(int32(oldPointer.x), int32(oldPointer.y));
+  window->Quit();
+  std::string payload;
+  std::getline(std::ifstream(target / "visible"), payload);
+  assert(payload == "unchanged" && fs::is_empty(root / "row-66") && fs::is_empty(unavailable));
+  fs::remove_all(root);
+  puts("PASS F3 peeks at hovered (not selected) folder, immediate children only; repeat and release retain selection, scroll, path and focus; empty and unavailable folders are read-only");
+}

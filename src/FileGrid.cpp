@@ -130,6 +130,7 @@ public:
                                   B_FULL_UPDATE_ON_RESIZE),
         pane(p), model(state),
         generation(std::make_shared<std::atomic<int64>>(0)) {
+    SetToolTip("Hold F3 over a local folder to peek inside.");
     // The scroll container owns geometry. Current viewport size must not
     // become a growing layout minimum when an unnecessary bar is reclaimed.
     SetExplicitMinSize(BSize(0, 0));
@@ -319,11 +320,16 @@ public:
   std::string DropTarget(BPoint point) const {
     if (!Bounds().Contains(point) || pane->IsSearchList())
       return {};
+    return Listi::FolderDropTarget(pane->Path(), EntryAt(point));
+  }
+  PaneEntry *EntryAtScreen(BPoint screen) const override { return EntryAt(ConvertFromScreen(screen)); }
+  PaneEntry *EntryAt(BPoint point) const {
+    if (!Bounds().Contains(point))
+      return nullptr;
     const int index = int(point.y / cellHeight) * Columns() +
         int(point.x / ((Bounds().Width() + 1) / Columns()));
     const auto &rows = model->Visible();
-    return Listi::FolderDropTarget(pane->Path(),
-        index >= 0 && index < int(rows.size()) ? rows[index] : nullptr);
+    return index >= 0 && index < int(rows.size()) ? rows[index] : nullptr;
   }
   void MouseMoved(BPoint point, uint32 transit, const BMessage *payload) override {
     Listi::SetFolderHover(this, hoverPath,

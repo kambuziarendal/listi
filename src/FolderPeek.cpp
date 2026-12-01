@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: MIT
+#include "FolderPeek.h"
+#include "FolderDropTarget.h"
+#include "DirectoryScanner.h"
+#include "FileDetails.h"
+#include "FileGrid.h"
+#include "MillerColumns.h"
+#include "Pane.h"
+#include "PathList.h"
+#include <LayoutBuilder.h>
+#include <MessageFilter.h>
+#include <MessageRunner.h>
+#include <Screen.h>
+#include <StringView.h>
+#include <TextView.h>
+#include <Window.h>
+#include <algorithm>
+
+namespace Listi {
+namespace {
+constexpr uint32 kCheckDelivery = 'pkck';
+class PeekWindow : public BWindow {
+  BTextView *contents;
+  NodeIdentity expected;
+  ReadWorker *reader = nullptr;
+  std::shared_ptr<std::atomic<int64>> generation = std::make_shared<std::atomic<int64>>(1);
+  std::shared_ptr<DirectoryScanDelivery> delivery = std::make_shared<DirectoryScanDelivery>();
+  std::unique_ptr<BMessageRunner> timer;
+  ScanRows received;
+  std::vector<std::string> names;
+public:
+  PeekWindow(BWindow &owner, BPoint screen, const PaneEntry &entry)
+      : BWindow(BRect(0, 0, 380, 300), "Listi: Folder peek", B_BORDERED_WINDOW_LOOK,
+                B_FLOATING_SUBSET_WINDOW_FEEL, B_AVOID_FOCUS | B_NOT_MOVABLE | B_NOT_RESIZABLE),
+        expected{int32(entry.device), entry.node} {
+    AddToSubset(&owner);
+    const auto frame = BScreen(&owner).Frame();
+    MoveTo(std::clamp(screen.x + 16, frame.left, std::max(frame.left, frame.right - Bounds().Width())),
+           std::clamp(screen.y + 16, frame.top, std::max(frame.top, frame.bottom - Bounds().Height())));
+    auto title = new BStringView("peek title", DisplayPathBytes(entry.path).c_str());
+    title->SetTruncation(B_TRUNCATE_MIDDLE);
+    contents = new BTextView("peek contents");
+    contents->MakeEditable(false);
+    contents->MakeSelectable(false);
+    contents->SetWordWrap(false);
+    contents->SetText("Reading folder…");
+    BLayoutBuilder::Group<>(this, B_VERTICAL, 4).SetInsets(8).Add(title).Add(contents);
+    reader = CreateDirectoryScanner(BMessenger(this), generation, delivery);
+    BMessage scan(kScan), check(kCheckDelivery);
+    scan.AddInt64("serial", 1);
+    scan.AddString("path", entry.path.c_str());
+    scan.AddBool("icons", false);
+    scan.AddInt32("previewLimit", 12);
+    timer = std::make_unique<BMessageRunner>(BMessenger(this), &check, 250000);
+    if (!StartReadWorker(reader) || timer->InitCheck() != B_OK || reader->PostMessage(&scan) != B_OK)
+      Finish("Folder unavailable.");
+  }
+  ~PeekWindow() {
+    ++*generation;
+    RetireReadWorker(reader);
+  }
+  void Finish(const std::string &text) {
+    timer.reset();
+    contents->SetText(text.c_str());
+  }
+  void MessageReceived(BMessage *m) override {
+    if (m->what == kRows) {
+      received.Read(*m, "entry", [&](const BMessage &row) {
+        if (!row.GetBool("parent", false))
+          names.push_back(DisplayPathBytes(row.GetString("name", "")) +
+                          (row.GetBool("directory", false) ? "/" : ""));
+      });
+    } else if (m->what == kScanDone) {
+      if (m->HasString("error") || !received.Complete(*m) ||
+          m->GetInt64("folderDevice", -1) != expected.device ||
+          m->GetInt64("folderNode", -1) != expected.inode) {
+        Finish("Folder unavailable or changed.");
+        return;
+      }
+      std::sort(names.begin(), names.end());
+      std::string text;
+      for (const auto &name : names)
+        text += name + "\n";
+      if (m->GetBool("limited", false)) text += "More entries…\n";
+      if (m->HasString("inspectionWarning")) text += "Some entries could not be read.";
+      Finish(text.empty() ? "Empty folder." : text);
+    } else if (m->what == kCheckDelivery) {
+      if (delivery->failedSerial.load() == 1) Finish("Folder unavailable.");
+    } else {
+      BWindow::MessageReceived(m);
+    }
+  }
+};
+
+class PeekFilter : public BMessageFilter {
+  BMessenger popup;
+  void Close() {
+    if (popup.IsValid()) popup.SendMessage(B_QUIT_REQUESTED);
+    popup = {};
+  }
+public:
+  PeekFilter() : BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE) {}
+  ~PeekFilter() { Close(); }
+  filter_result Filter(BMessage *m, BHandler **) override {
+    if (m->what == B_WINDOW_ACTIVATED && !m->GetBool("active", true))
+      Close();
+    if ((m->what != B_KEY_DOWN && m->what != B_KEY_UP) || m->GetInt32("key", 0) != B_F3_KEY)
+      return B_DISPATCH_MESSAGE;
+    if (m->what == B_KEY_UP) {
+      if (!popup.IsValid()) return B_DISPATCH_MESSAGE;
+      Close();
+      return B_SKIP_MESSAGE;
+    }
+    if (popup.IsValid()) return B_SKIP_MESSAGE;
+    auto *window = dynamic_cast<BWindow *>(Looper());
+    auto *focus = window ? window->CurrentFocus() : nullptr;
+    if (!focus || m->GetInt32("be:key_repeat", 0) ||
+        (m->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_OPTION_KEY | B_CONTROL_KEY | B_SHIFT_KEY)))
+      return B_DISPATCH_MESSAGE;
+    Pane *keyboardPane = nullptr;
+    for (auto *v = focus; v && !keyboardPane; v = v->Parent())
+      keyboardPane = dynamic_cast<Pane *>(v);
+    if (!keyboardPane || !keyboardPane->FileListContains(focus)) return B_DISPATCH_MESSAGE;
+    BPoint point;
+    uint32 buttons;
+    focus->GetMouse(&point, &buttons, false);
+    if (buttons) return B_DISPATCH_MESSAGE;
+    const auto screen = focus->ConvertToScreen(point);
+    const PaneEntry *entry = nullptr;
+    for (auto *v = window->FindView(window->ConvertFromScreen(screen)); v; v = v->Parent()) {
+      if (auto *details = dynamic_cast<FileDetails *>(v)) entry = details->EntryAtScreen(screen);
+      if (auto *grid = dynamic_cast<FileGrid *>(v)) entry = grid->EntryAtScreen(screen);
+      if (auto *columns = dynamic_cast<MillerColumns *>(v)) entry = columns->EntryAtScreen(screen);
+      if (auto *pane = dynamic_cast<Pane *>(v)) {
+        if (pane->IsScanning() || !pane->LocationValid() ||
+            FolderDropTarget(pane->Path(), entry).empty())
+          return B_DISPATCH_MESSAGE;
+        break;
+      }
+    }
+    if (!entry || entry->device < 0 || entry->node < 0)
+      return B_DISPATCH_MESSAGE;
+    auto *peek = new PeekWindow(*window, screen, *entry);
+    popup = BMessenger(peek);
+    peek->Show();
+    return B_SKIP_MESSAGE;
+  }
+};
+}
+BMessageFilter *CreateFolderPeekFilter() { return new PeekFilter; }
+}

@@ -329,6 +329,8 @@ choices.
 
 ### Commander shortcuts
 
+With the file list focused, point at a local folder and hold **F3** to peek at up to 12 immediate entries. Release F3 to dismiss the preview without navigating, selecting the folder or moving the list. Folder links are not followed.
+
 Enable **Commander shortcuts (F5 to F8)** in **Listi > Settings… > Workflow**.
 In the focused file list, F5 copies to the other panel, F6 moves to the other
 panel, F7 opens the new-folder prompt, and F8 opens the normal **Move to
