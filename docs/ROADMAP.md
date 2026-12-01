@@ -49,7 +49,7 @@ These are proposed increments, not beta requirements. Start each increment by ch
 
 These suggestions have not been researched or scheduled. None adds a requirement for beta.
 
-- **Natural-language BFS queries:** Turn “images from last year over 5 MB” into an editable query. Show the date range, which timestamp it uses, and a read-only preview of matches.
+- **Natural-language BFS queries:** Find files → Query builder now interprets a limited local English phrase such as “images from last year over 5 MB”, with editable MIME family, threshold, modification dates and a read-only BFS preview.
 - **File archaeology:** Folder Properties now groups logical bytes by modification age in Show breakdown. Last-opened dates remain a separate idea, only where reliable. An unknown access date is not evidence that a file is unused.
 - **File comments:** Store a searchable comment as a BFS attribute. Check Tracker compatibility and whether comments survive copying to other filesystems.
 - **Folder peek:** Available in the browser: hold F3 over a local folder to preview its immediate entries without changing the selection, scroll position or keyboard focus.

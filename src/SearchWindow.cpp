@@ -10,6 +10,7 @@
 #include "SearchWorker.h"
 #include "SearchResultsView.h"
 #include "SearchHistory.h"
+#include "QueryBuilder.h"
 #include "StoredFields.h"
 #include <sys/stat.h>
 #include <Application.h>
@@ -40,7 +41,8 @@ constexpr uint32 kStart = 'ssrt', kStop = 'sstp', kHit = 'shit',
 class SearchView : public BGroupView {
   bool embedded;
   BPopUpMenu *sectionMenu = nullptr, *orderMenu;
-  BGroupView *sections[3]{};
+  BGroupView *sections[4]{};
+  QueryBuilder *builder;
   int32 section = 0;
   bool initialized = false;
   BMessenger owner;
@@ -303,16 +305,17 @@ public:
     // Keep the everyday name search short. Criteria and saved searches use
     // the same controls and worker as the standalone form, on demand.
     sectionMenu = new BPopUpMenu("search section");
-    const char *labels[] = {"Results", "File filters", "Saved searches"};
-    for (int32 i = 0; i < 3; ++i) {
+    const char *labels[] = {"Results", "File filters", "Saved searches", "Query builder"};
+    for (int32 i = 0; i < 4; ++i) {
       auto pick = new BMessage(kSection);
       pick->AddInt32("section", i);
       sectionMenu->AddItem(new BMenuItem(labels[i], pick));
-      sections[i] = new BGroupView(B_VERTICAL, 4);
+      if (i < 3) sections[i] = new BGroupView(B_VERTICAL, 4);
     }
+    sections[3] = builder = new QueryBuilder;
     sectionMenu->ItemAt(0)->SetMarked(true);
     auto sectionField = new BMenuField("search section", nullptr, sectionMenu);
-    sectionField->SetToolTip("Switch between results, file filters and saved searches");
+    sectionField->SetToolTip("Choose results, file filters, saved searches or the query builder");
     BLayoutBuilder::Group<>(sections[0], B_VERTICAL, 4)
         .Add(root)
         .Add(expression)
@@ -364,10 +367,12 @@ public:
         .Add(sections[0])
         .Add(sections[1])
         .Add(sections[2])
+        .Add(sections[3])
         .Add(scope)
         .Add(status);
     sections[1]->Hide();
     sections[2]->Hide();
+    sections[3]->Hide();
   }
 
   void RefreshHistory() {
@@ -401,7 +406,7 @@ public:
   }
 
   void SelectSection(int32 next) {
-    if (!sectionMenu || next < 0 || next > 2 || next == section)
+    if (!sectionMenu || next < 0 || next > 3 || next == section)
       return;
     sections[section]->Hide();
     section = next;
@@ -624,6 +629,29 @@ public:
               : "Names: literal, case-insensitive. Subfolders on this volume; no link traversal.";
       hint->SetText(text);
       hint->SetToolTip(text);
+      break;
+    }
+    case kPreviewBuiltQuery: {
+      if (busy || saving) {
+        Status("Finish the current search or save before previewing.");
+        break;
+      }
+      try {
+        const auto query = builder->Criteria();
+        // A generated preview is a new draft, never an edit of a named search.
+        BMessage fresh(kLoad);
+        MessageReceived(&fresh);
+        savedMenu->ItemAt(0)->SetMarked(true);
+        expression->SetText(query.expression.c_str());
+        predicate->SetValue(B_CONTROL_ON);
+        Filters(query.filters);
+        BMessage mode(kMode);
+        MessageReceived(&mode);
+        BMessage startPreview(kStart);
+        MessageReceived(&startPreview);
+      } catch (const std::exception &error) {
+        Status(error.what());
+      }
       break;
     }
     case kStart: {

@@ -788,6 +788,19 @@ Select a local regular file and choose its format explicitly: **Listi → Import
 
 In **Smiðja**, **Listi > Find files** (Command+Shift+F) opens **Search** in the active panel. Enter a name fragment and press Enter. Click **Files** to return to the same file list, then **Search** to resume without restarting. **Quick view** opens **Preview** in the opposite panel. Close a tool with **×**; closing the last tool removes the tab row. Outside Smiðja, Find files still opens its own window.
 
+In **Find files → Query builder**, enter a phrase such as `images from last year over 5 MB`
+and click **Interpret phrase**. The supported English pattern is
+`images|audio|videos from last year over N MB`, with a non-negative whole number
+for N. This local builder is not a general language interpreter. It never runs
+a search for an unrecognised phrase.
+
+Review or edit the MIME family (`image/*`, `audio/*` or `video/*`), the strict
+size threshold (one MB is 1,000,000 bytes), and both inclusive modification
+dates. “Last year” means the previous local calendar year, not the last 365 days.
+**Preview matches** runs the normal read-only BFS search in the chosen folder.
+Type comes from indexed MIME metadata, not the filename extension. The resulting
+BFS formula and file filters can also be edited in the normal search controls.
+
 In the Find files window or Smiðja Search panel, open **Saved searches** and turn on **Remember recent searches** to keep the last 12 distinct searches in one shared list. Choose a recent search to restore its folder and criteria, then press **Search** to run it. Recording is off by default. Turning it off keeps existing entries; **Clear search history** removes them without affecting named searches.
 
 **Listi > Find files** combines a name fragment or BFS formula with extension,
