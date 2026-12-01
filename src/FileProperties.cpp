@@ -7,6 +7,7 @@
 #include <Path.h>
 #include <fs_attr.h>
 #include <fs_index.h>
+#include <fs_info.h>
 #include <Volume.h>
 #include <Query.h>
 #include <algorithm>
@@ -411,6 +412,9 @@ PropertySnapshot PropertySession::Read() {
   Require(node.GetStat(&result.stat), "Read file properties");
   result.writableKind =
       S_ISREG(result.stat.st_mode) || S_ISDIR(result.stat.st_mode);
+  fs_info volume {};
+  result.supportsFileComment = S_ISREG(result.stat.st_mode) &&
+      fs_stat_dev(result.stat.st_dev, &volume) == B_OK && !strcmp(volume.fsh_name, "bfs");
   std::ostringstream info;
   info << (S_ISDIR(result.stat.st_mode)   ? "Folder"
            : S_ISLNK(result.stat.st_mode) ? "Symbolic link"

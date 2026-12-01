@@ -19,7 +19,7 @@ struct PropertySnapshot {
   std::string path, summary;
   struct stat stat {};
   std::vector<FileAttribute> attributes;
-  bool limited = false, writableKind = false;
+  bool limited = false, writableKind = false, supportsFileComment = false;
 };
 // Worker-side bounded preview for an optional Details column.
 std::string AttributeCell(BNode &, const char *name, type_code *type = nullptr);

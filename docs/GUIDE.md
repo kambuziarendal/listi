@@ -623,6 +623,20 @@ editor's limits remain read-only; this is not a MIME editor or bulk attribute to
 Detected concurrent changes block editing, but checks cannot lock out all other
 programs or guarantee power-loss atomicity.
 
+For a regular BFS file, choose **File comment…**, type in the value field and
+click **Save comment**. Open **File comment…** again to read or edit it.
+**Discard draft** leaves the stored value alone. The comment is a UTF-8 text
+attribute named `Media:Comment`, not part of the file contents. In Tracker's
+list view, image files can show it under **Attributes > Image file > Comment**.
+The available columns depend on the file's MIME type.
+
+In **Listi > Find files**, select **BFS formula**. For example,
+`(name=="*.png")&&(Media:Comment=="Harbor light")` finds matching PNG names
+with that exact comment. The name condition uses the standard BFS name index;
+saving a comment does not create a volume-wide index. A Listi copy to BFS
+preserves the comment. FAT cannot store it: confirming the copy transfers the
+file contents without the comment or other BFS attributes.
+
 For a local folder, click **Calculate folder size** to count logical bytes in
 regular files below it. **Show breakdown** groups unique regular files by modification age at scan start (in whole seconds, using 24-hour days). Each row shows its count, exact logical bytes and an approximate share of counted bytes. Future dates and unknown dates (zero or invalid timestamps) are separate. Partial scans show only counted files. This is not access history. The same view lists immediate files and folders
 by their known byte contribution, largest first. A folder's row includes

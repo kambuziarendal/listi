@@ -30,7 +30,7 @@ pane-filter pane-search-list file-list-export selection-summary selection-sort s
 live-search query-builder search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
 inspector-content inspector-document inspector-editor inspector-photo
 terminal-session terminal-dock bulk-rename bulk-rename-window shelf shelf-collections
-shelf-collections-window named-entry file-properties attribute-columns
+shelf-collections-window named-entry file-properties file-comment attribute-columns
 attribute-columns-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
 audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-window
 """.split()

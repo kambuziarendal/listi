@@ -51,7 +51,8 @@ struct AttributeRow : BRow {
     SetField(new BStringField(preview.c_str()), 2);
   }
 };
-constexpr uint32 kMakeSearchable = 'mkix';
+constexpr uint32 kMakeSearchable = 'mkix', kComment = 'prcm';
+constexpr const char *kCommentAttribute = "Media:Comment";
 struct Delivery {
   std::string completion;
   std::mutex mutex;
@@ -79,7 +80,7 @@ class PropertiesWindow : public BWindow {
   BPopUpMenu *types;
   BMenuField *typeField;
   BButton *save, *remove, *discard, *edit, *create, *refresh, *apply;
-  BButton *showColumn, *index;
+  BButton *showColumn, *index, *comment;
   BGroupView *sizeGroup;
   BButton *measureSize, *showOmissions, *showBreakdown;
   ThemeTextView *breakdown;
@@ -90,7 +91,7 @@ class PropertiesWindow : public BWindow {
   std::shared_ptr<SizeDelivery> sizeScan;
   bool discardSizeScan = false;
   bool busy = false, creating = false, confirmRemove = false;
-  bool stale = false, retainPermissions = false;
+  bool stale = false, retainPermissions = false, editingComment = false;
   std::string originalName, originalValue, cleanPermissions;
   type_code originalType = B_STRING_TYPE;
   mode_t permissionBase = 0;
@@ -278,13 +279,15 @@ class PropertiesWindow : public BWindow {
     SizeControls();
     const bool ready = !busy && !stale;
     bool writable = (editing && editing->editable) || creating;
-    name->SetEnabled(ready && creating);
+    name->SetEnabled(ready && creating && !editingComment);
     value->MakeEditable(ready && writable);
-    typeField->SetEnabled(ready && creating);
+    typeField->SetEnabled(ready && creating && !editingComment);
     save->SetEnabled(ready && writable);
     remove->SetEnabled(ready && editing && editing->editable);
     discard->SetEnabled(!busy && (!stale || PermissionDirty()));
     edit->SetEnabled(ready);
+    comment->SetEnabled(ready && snapshot.supportsFileComment);
+    save->SetLabel(editingComment ? "Save comment" : "Save attribute");
     showColumn->SetEnabled(ready && pane.IsValid());
     index->SetEnabled(ready && session);
     create->SetEnabled(ready && snapshot.writableKind);
@@ -296,6 +299,7 @@ class PropertiesWindow : public BWindow {
   }
   void Reset(bool keepPermissionDraft = false) {
     editing.reset();
+    editingComment = false;
     creating = false;
     confirmRemove = false;
     originalName = "";
@@ -442,6 +446,8 @@ public:
     attributes->SetInvocationMessage(new BMessage(kEdit));
     attributes->SetTarget(this);
     attributes->SetExplicitMinSize(BSize(300, 100));
+    comment = new BButton("File comment…", new BMessage(kComment));
+    comment->SetToolTip("Read or edit the Media:Comment text on a regular BFS file.");
     edit = new BButton("Edit selected", new BMessage(kEdit));
     showColumn =
         new BButton("Show in Details", new BMessage(kShowAttributeColumn));
@@ -484,6 +490,7 @@ public:
         .End()
         .Add(attributes)
         .AddGroup(B_HORIZONTAL, 8)
+        .Add(comment)
         .Add(edit)
         .Add(create)
         .Add(showColumn)
@@ -671,20 +678,39 @@ public:
       });
       break;
     }
+    case kComment:
     case kEdit: {
       if (busy || !MayReplaceDraft())
         break;
-      auto row = static_cast<AttributeRow *>(attributes->CurrentSelection());
-      if (!row) {
-        Status("Select an attribute first.");
-        break;
+      const bool fileComment = message->what == kComment;
+      const FileAttribute *attribute = nullptr;
+      if (fileComment) {
+        if (!snapshot.supportsFileComment)
+          break;
+        for (const auto &a : snapshot.attributes)
+          if (a.name == kCommentAttribute)
+            attribute = &a;
+        if (!attribute && snapshot.limited) {
+          Status("Attribute list incomplete. Cannot confirm whether a comment exists.");
+          break;
+        }
+      } else {
+        auto row = static_cast<AttributeRow *>(attributes->CurrentSelection());
+        if (!row) {
+          Status("Select an attribute first.");
+          break;
+        }
+        attribute = &row->value;
       }
-      editing = std::make_unique<FileAttribute>(row->value);
-      creating = false;
+      editing = attribute ? std::make_unique<FileAttribute>(*attribute) : nullptr;
+      if (fileComment && editing && editing->type != B_STRING_TYPE)
+        editing->editable = false;
+      editingComment = fileComment;
+      creating = !editing;
       confirmRemove = false;
-      originalName = editing->name;
-      originalValue = editing->text;
-      originalType = editing->type;
+      originalName = editing ? editing->name : kCommentAttribute;
+      originalValue = editing ? editing->text : "";
+      originalType = editing ? editing->type : B_STRING_TYPE;
       name->SetText(originalName.c_str());
       value->SetText(originalValue.c_str());
       for (int32 i = 0; i < types->CountItems(); ++i)
@@ -693,16 +719,19 @@ public:
             originalType);
       if (types->Superitem())
         types->Superitem()->SetLabel(AttributeTypeName(originalType).c_str());
-      heading->SetText(
-          (std::string(editing->editable ? "Editing: " : "Read-only: ") +
-           editing->name)
-              .c_str());
+      const bool writable = creating || editing->editable;
+      const std::string title = fileComment ? "File comment (Media:Comment)"
+          : std::string(writable ? "Editing: " : "Read-only: ") + originalName;
+      heading->SetText(title.c_str());
       heading->SetToolTip(heading->Text());
       Controls();
-      Status(
-          editing->editable
-              ? "Save updates this attribute only. Switching file selection does not retarget it."
-              : "System, binary, oversized or malformed values are inspection-only.");
+      if (!writable)
+        Status("This system attribute, type or value is inspection-only.");
+      else if (fileComment) {
+        Status("Save comment writes only this text attribute. Discard leaves the file unchanged.");
+        value->MakeFocus();
+      } else
+        Status("Save updates this attribute only. Switching file selection does not retarget it.");
       break;
     }
     case kSave: {
