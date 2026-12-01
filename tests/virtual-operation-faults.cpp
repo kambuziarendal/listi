@@ -421,8 +421,11 @@ void ChangeNetwork(const Location &l, const char *action,
 int main() {
   using namespace Listi;
   char pattern[] = "/tmp/listi-faults-XXXXXX";
-  char *dir = mkdtemp(pattern);
-  if (!dir) return 1;
+  if (!mkdtemp(pattern)) return 1;
+  // Haiku's /tmp is an alias. Use the physical fixture directory, just as
+  // CopyReportHistory does before opening a saved report with NOFOLLOW.
+  const auto fixtureDirectory = std::filesystem::canonical(pattern);
+  const char *dir = fixtureDirectory.c_str();
   std::string source = std::string(dir) + "/input";
   { std::ofstream stream(source); stream << "new contents"; }
   Job job{Action::Copy, {source}, "sftp://fixture/out"};
@@ -1936,9 +1939,12 @@ int main() {
     for (const bool preexisting : {false, true}) {
       reset();
       giveCreatedFoldersIds = true;
-      const auto localParent = nestedSwap ? nested : folder;
-      if (nestedSwap && mkdir(nested.c_str(), 0700))
-        return 1;
+      namespace fs = std::filesystem;
+      const auto scenario = fs::path(dir) / (std::string("smb-") +
+          (nestedSwap ? "nested-" : "direct-") + (preexisting ? "existing" : "new"));
+      const auto uploadFolder = scenario / "upload-folder";
+      const auto localParent = (nestedSwap ? uploadFolder / "nested" : uploadFolder).string();
+      if (!fs::create_directories(localParent)) return 1;
       const auto firstLocal = localParent + "/sibling";
       const auto secondLocal = localParent + "/another";
       std::ofstream(firstLocal) << "healthy sibling";
@@ -1962,7 +1968,7 @@ int main() {
         files.erase(path);
         files[remoteParent].identity = "replacement";
       };
-      Job upload{Action::Copy, {folder}, serverOut};
+      Job upload{Action::Copy, {uploadFolder.string()}, serverOut};
       r = RunVirtual(upload, swap);
       check(!delivered.empty() && r.completed == 0 && r.partialCopies == 1 &&
                 errorHas(r, remoteParent.c_str()) &&
@@ -1979,11 +1985,7 @@ int main() {
       check(r.completed == 1 && files.at(remoteParent + "/sibling").data == "healthy sibling" &&
                 files.at(remoteParent + "/another").data == "another" && files.count(moved + "/" + delivered),
             "fresh SMB upload retry binds the current folder and preserves the first delivery");
-      unlink(secondLocal.c_str());
-      if (nestedSwap) {
-        unlink(firstLocal.c_str());
-        rmdir(nested.c_str());
-      }
+      fs::remove_all(scenario);
     }
   }
   // Select the folder, both children, or a single child on the same share.
