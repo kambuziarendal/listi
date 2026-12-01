@@ -10,6 +10,7 @@
 #include <ListView.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
+#include <RadioButton.h>
 #include <TextView.h>
 #include <Window.h>
 #include <cassert>
@@ -74,6 +75,11 @@ static void Exercise(BApplication &app) {
   std::ofstream(left / "different", std::ios::binary).write("a\0b!", 4);
   std::ofstream(right / "unique") << "unique";
   fs::create_symlink(a, left / "link");
+  const auto nameA = nested / "Notes.txt", nameB = right / "Notes.txt";
+  std::ofstream(nameA) << "first name match";
+  std::ofstream(nameB) << "second name match, different size";
+  std::ofstream(right / "notes.txt") << "lowercase";
+  std::ofstream(left / "Notes.TXT") << "other extension case";
   const auto before = Inventory(root);
 
   BrowserRequest request;
@@ -134,11 +140,36 @@ static void Exercise(BApplication &app) {
     });
     Wait(picker, "dismissed picker", [&] { return picker->IsHidden(); });
   }
-  Wait(review, "start scan", [&] {
-    if (roots()->CountItems() != 3) return false;
-    auto *scan = static_cast<BButton *>(review->FindView("scan duplicate folders"));
-    return scan->IsEnabled() && scan->Invoke() == B_OK;
+  auto radio = [&](const char *viewName) {
+    auto *button = dynamic_cast<BRadioButton *>(review->FindView(viewName));
+    assert(button);
+    return button;
+  };
+  auto scan = [&] {
+    Wait(review, "start scan", [&] {
+      auto *button = static_cast<BButton *>(review->FindView("scan duplicate folders"));
+      return button->IsEnabled() && button->Invoke() == B_OK;
+    });
+  };
+  auto changeMode = [&](const char *viewName) {
+    Wait(review, "choose match mode", [&] {
+      auto *button = radio(viewName);
+      assert(button->IsEnabled() && button->Value() == B_CONTROL_OFF);
+      button->MakeFocus(true);
+      button->KeyDown(" ", 1);
+      return true;
+    });
+    Wait(review, "mode changed, old report cleared before Scan", [&] {
+      auto *report = static_cast<BTextView *>(review->FindView("duplicate results"));
+      return radio(viewName)->Value() == B_CONTROL_ON &&
+             std::string(report->Text()).find(root.string()) == std::string::npos;
+    });
+  };
+  Wait(review, "verified contents is the default", [&] {
+    return radio("duplicate contents")->Value() == B_CONTROL_ON &&
+           radio("duplicate exact name")->Value() == B_CONTROL_OFF;
   });
+  scan();
   Wait(review, "verified group", [&] {
     auto *report = static_cast<BTextView *>(review->FindView("duplicate results"));
     std::string text = report->Text();
@@ -155,9 +186,36 @@ static void Exercise(BApplication &app) {
       const auto at = text.find(match.string() + "    Modified: " + modified);
       assert(at != std::string::npos && text.find(match.string(), at + 1) == std::string::npos);
     }
-    for (auto &excluded : {left / "different", right / "unique", left / "link"})
+    for (auto &excluded : {left / "different", right / "unique", left / "link", nameA, nameB})
       assert(text.find(excluded.string()) == std::string::npos);
     return true;
+  });
+  changeMode("duplicate exact name");
+  scan();
+  Wait(review, "exact name groups, not verified contents", [&] {
+    auto *report = static_cast<BTextView *>(review->FindView("duplicate results"));
+    const std::string text = report->Text();
+    if (text.find("Contents were not compared") == std::string::npos ||
+        text.find(nameA.string()) == std::string::npos) return false;
+    puts(text.c_str());
+    assert(!report->IsEditable() && text.find("verified by SHA-256") == std::string::npos);
+    for (const auto &path : {nameA, nameB}) {
+      const auto at = text.find(path.string());
+      assert(at != std::string::npos && text.find(path.string(), at + 1) == std::string::npos);
+      const auto line = text.substr(at, text.find('\n', at) - at);
+      assert(line.find(std::to_string(fs::file_size(path)) + " bytes") != std::string::npos);
+    }
+    for (const auto &path : {a, b, right / "notes.txt", left / "Notes.TXT", left / "link"})
+      assert(text.find(path.string()) == std::string::npos);
+    return true;
+  });
+  changeMode("duplicate contents");
+  scan();
+  Wait(review, "new SHA-256 scan, name-only groups no longer present", [&] {
+    const std::string text = static_cast<BTextView *>(review->FindView("duplicate results"))->Text();
+    return text.find("verified by SHA-256") != std::string::npos &&
+           text.find(a.string()) != std::string::npos && text.find(b.string()) != std::string::npos &&
+           text.find(nameA.string()) == std::string::npos && text.find(nameB.string()) == std::string::npos;
   });
   assert(before == Inventory(root));
   assert(review->Lock());
@@ -174,6 +232,9 @@ static void Exercise(BApplication &app) {
   scope.push_back((root / "missing").string());
   auto missing = Listi::ReviewDuplicates(scope);
   assert(missing.groups.size() == 1 && missing.skipped == 1);
+  auto named = Listi::ReviewDuplicates(scope, {}, Listi::DuplicateMode::ExactName);
+  assert(named.groups.size() == 1 && named.groups.front().size() == 2 &&
+         named.skipped == 1 && named.firstIssue.find("missing") != std::string::npos);
   scope.pop_back();
 
   std::ofstream(left / "later-a") << "different!";
@@ -194,6 +255,9 @@ static void Exercise(BApplication &app) {
   control.proceed = [] { return false; };
   try { Listi::ReviewDuplicates(scope, control); assert(false); }
   catch (const Listi::Cancelled &) {}
+  try { Listi::ReviewDuplicates(scope, control, Listi::DuplicateMode::ExactName); assert(false); }
+  catch (const Listi::Cancelled &) {}
+  puts("PASS exact-name review: unequal bytes and sizes, case-sensitive entire filename, full paths, overlap, read-only inventory, mode reset, missing root and cancellation.");
   puts("PASS unreadable content, missing folder, replacement after hashing, unique-size file not read, cancellation.");
   fs::remove_all(root);
 }

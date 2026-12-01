@@ -5,6 +5,7 @@
 #include <FilePanel.h>
 #include <LayoutBuilder.h>
 #include <ListView.h>
+#include <RadioButton.h>
 #include <Path.h>
 #include <ScrollView.h>
 #include <Window.h>
@@ -18,7 +19,7 @@
 namespace Listi {
 namespace {
 constexpr uint32 kAdd = 'duad', kChosen = 'duch', kRemove = 'durm', kSelection = 'duse',
-                 kScan = 'dusc', kCancel = 'duca', kDone = 'dudn';
+                 kScan = 'dusc', kCancel = 'duca', kDone = 'dudn', kContents = 'duhc', kExactName = 'dunm';
 std::atomic<int> active{0};
 std::string DisplayPath(const std::string &path) {
   std::string out;
@@ -34,22 +35,34 @@ std::string DisplayPath(const std::string &path) {
 }
 
 std::string Report(const DuplicateReview &review) {
-  std::string text = std::to_string(review.groups.size()) +
-      (review.groups.size() == 1 ? " duplicate group" : " duplicate groups") + " verified by SHA-256.";
+  const bool names = review.mode == DuplicateMode::ExactName;
+  std::string text = std::to_string(review.groups.size());
+  if (names) {
+    text += review.groups.size() == 1 ? " same-name group." : " same-name groups.";
+    text += " Contents were not compared.";
+  } else {
+    text += review.groups.size() == 1 ? " duplicate group" : " duplicate groups";
+    text += " verified by SHA-256.";
+  }
   if (review.skipped) text += "\nIncomplete: " + std::to_string(review.skipped) +
       " skipped. First issue: " + DisplayPath(review.firstIssue);
   size_t groupNumber = 0, displayed = 0;
   for (const auto &group : review.groups) {
-    text += "\n\nGroup " + std::to_string(++groupNumber) + " · " +
-        std::to_string(group.size()) + " paths · " + std::to_string(group.front().revision.st_size) +
-        " bytes each";
+    text += "\n\nGroup " + std::to_string(++groupNumber) + " · " + std::to_string(group.size()) + " paths · ";
+    if (names) {
+      const auto &path = group.front().path;
+      text += "Name: " + DisplayPath(path.substr(path.rfind('/') + 1));
+    } else
+      text += std::to_string(group.front().revision.st_size) + " bytes each";
     for (const auto &file : group) {
       if (displayed++ >= 2000) return text + "\nDisplay limit: only the first 2,000 paths are shown.";
       tm local{};
       char date[32] = "";
       if (localtime_r(&file.revision.st_mtime, &local))
         strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &local);
-      text += "\n" + DisplayPath(file.path) + "    Modified: " + (*date ? date : "unknown");
+      text += "\n" + DisplayPath(file.path);
+      if (names) text += "    " + std::to_string(file.revision.st_size) + " bytes";
+      text += std::string("    Modified: ") + (*date ? date : "unknown");
     }
   }
   return text;
@@ -62,12 +75,16 @@ struct Task {
 
 class ReviewWindow : public BWindow {
   BListView *folders;
+  BRadioButton *contents, *exactName;
+  DuplicateMode mode = DuplicateMode::Contents;
   BTextView *results;
   BButton *add, *remove, *scan, *cancel;
   std::vector<std::string> paths;
   std::unique_ptr<BFilePanel> picker;
   std::shared_ptr<Task> task;
   void Controls() {
+    contents->SetEnabled(!task);
+    exactName->SetEnabled(!task);
     add->SetEnabled(!task);
     remove->SetEnabled(!task && folders->CurrentSelection() >= 0);
     scan->SetEnabled(!task && !paths.empty());
@@ -85,12 +102,12 @@ class ReviewWindow : public BWindow {
       task = std::make_shared<Task>();
       ++active;
       try {
-        std::thread([state = task, roots = paths, reply = BMessenger(this)] {
+        std::thread([state = task, roots = paths, mode = mode, reply = BMessenger(this)] {
           std::string report;
           try {
             TransferControl control;
             control.proceed = [&] { return !state->cancel; };
-            report = Report(ReviewDuplicates(roots, control));
+            report = Report(ReviewDuplicates(roots, control, mode));
           } catch (const Cancelled &) { report = "Scan canceled. No results shown."; }
           catch (const std::exception &e) { report = std::string("Incomplete scan: ") + e.what(); }
           {
@@ -101,7 +118,8 @@ class ReviewWindow : public BWindow {
           reply.SendMessage(kDone);
         }).detach();
       } catch (...) { --active; throw; }
-      results->SetText("Scanning folders and verifying contents…");
+      results->SetText(mode == DuplicateMode::ExactName ? "Scanning for exact file names…" :
+                                                         "Scanning folders and verifying contents…");
     } catch (const std::exception &e) {
       task.reset();
       results->SetText(e.what());
@@ -114,6 +132,8 @@ public:
                 B_AUTO_UPDATE_SIZE_LIMITS) {
     folders = new BListView("duplicate folders");
     folders->SetSelectionMessage(new BMessage(kSelection));
+    contents = new BRadioButton("duplicate contents", "Same contents (SHA-256)", new BMessage(kContents));
+    exactName = new BRadioButton("duplicate exact name", "Same file name (exact)", new BMessage(kExactName));
     add = new BButton("add duplicate folders", "Add folders…", new BMessage(kAdd));
     remove = new BButton("Remove from scan", new BMessage(kRemove));
     scan = new BButton("scan duplicate folders", "Scan", new BMessage(kScan));
@@ -124,8 +144,10 @@ public:
     results->MakeEditable(false);
     results->SetText("Add local folders to review.");
     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(B_USE_WINDOW_SPACING)
+        .AddGroup(B_HORIZONTAL).Add(contents).Add(exactName).AddGlue().End()
         .Add(roots, 0).AddGroup(B_HORIZONTAL).Add(add).Add(remove).AddGlue().Add(cancel).Add(scan).End()
         .Add(new BScrollView("verified groups", results, 0, false, true));
+    contents->SetValue(B_CONTROL_ON);
     if (!current.empty() && current.front() == '/') Add(current);
     Controls();
     MoveOnScreen();
@@ -162,6 +184,16 @@ public:
         results->SetText("Folders changed. Run a new scan.");
       }
       Controls();
+      break;
+    }
+    case kContents:
+    case kExactName: {
+      const auto selected = m->what == kExactName ? DuplicateMode::ExactName : DuplicateMode::Contents;
+      if (!task && mode != selected) {
+        mode = selected;
+        results->SetText("Match mode changed. Run a new scan.");
+      }
+      (mode == DuplicateMode::ExactName ? exactName : contents)->SetValue(B_CONTROL_ON);
       break;
     }
     case kSelection: Controls(); break;

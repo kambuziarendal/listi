@@ -18,7 +18,10 @@ struct Scan {
   DuplicateReview result;
   std::set<std::string> directories;
   std::map<off_t, std::vector<DuplicateFile>> sizes;
+  std::map<std::string, std::vector<DuplicateFile>> names;
   size_t entries = 0;
+
+  Scan(const TransferControl &c, DuplicateMode mode) : control(c) { result.mode = mode; }
 
   void Skip(const std::string &detail) {
     if (!result.skipped++) result.firstIssue = detail;
@@ -60,15 +63,17 @@ struct Scan {
       } else if (S_ISDIR(st.st_mode)) {
         List(current, name.c_str(), child, device, depth + 1);
       } else if (S_ISREG(st.st_mode)) {
-        sizes[st.st_size].push_back({std::move(child), st});
+        auto &bucket = result.mode == DuplicateMode::ExactName ? names[name] : sizes[st.st_size];
+        bucket.push_back({std::move(child), st});
       }
     }
   }
 };
 }
 
-DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const TransferControl &control) {
-  Scan scan{control, {}, {}, {}};
+DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const TransferControl &control,
+                                 DuplicateMode mode) {
+  Scan scan(control, mode);
   Descriptor root(open("/", O_DIRECTORY | O_RDONLY | O_CLOEXEC));
   if (root.fd < 0) SystemError("Open filesystem root");
   for (const auto &chosen : folders) {
@@ -92,6 +97,13 @@ DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const 
     scan.List(AT_FDCWD, path.c_str(), path, folder.st_dev, 0);
   }
 
+  // Exact names (including the extension) use the filesystem's original
+  // bytes. No size prefilter, case folding, normalization or content read.
+  for (auto &[name, files] : scan.names) {
+    control.Check();
+    if (files.size() > 1) scan.result.groups.push_back(std::move(files));
+  }
+
   for (auto &[size, files] : scan.sizes) {
     if (files.size() < 2) continue;
     std::map<std::string, std::vector<DuplicateFile>> hashes;
@@ -106,7 +118,9 @@ DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const 
     for (auto &[hash, group] : hashes)
       if (group.size() > 1) scan.result.groups.push_back(std::move(group));
   }
-  // An early match may have disappeared or changed while later files were read.
+  // CheckNamed opens the regular file read-only through pinned, no-follow
+  // descriptors and compares its currently opened revision with the listing.
+  // It does not read payload bytes: name matches are not content matches.
   for (auto &group : scan.result.groups) {
     group.erase(std::remove_if(group.begin(), group.end(), [&](const DuplicateFile &file) {
       control.Check();

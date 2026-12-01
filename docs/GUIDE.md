@@ -1123,14 +1123,23 @@ truncation and incomplete scans are reported.
 ## Review duplicate files
 
 Open **View > Find duplicate files…**. The active local folder is initially listed.
-Use **Add folders…** or **Remove from scan** to choose what to search, then **Scan**.
-Removing a folder from this list does not remove it from disk. Listi searches
-subfolders without following links or crossing into other mounted volumes.
-It reads only regular files with a shared size and groups matching SHA-256
-digests, regardless of filename. Overlapping folders count each path once.
+Use **Add folders…** or **Remove from scan** to choose what to search. Removing
+a folder from the list does not remove it from disk. Subfolders are included;
+the scan does not follow links inside them or cross into other mounted volumes.
+Overlapping folders count each path once.
 
-The read-only report lists each matching path, its modification time and the
-size shared by its group. Separate hard links can name the same underlying data.
+Choose a match mode, then **Scan**:
+
+- **Same contents (SHA-256)** is the default. Listi reads regular files with
+  a shared size and groups matching SHA-256 digests, regardless of filename.
+- **Same file name (exact)** compares only the filename, including its extension.
+  Names must match byte for byte, including case: `Report.txt` is different
+  from `report.txt`. Files can have different sizes and bytes. This mode checks
+  that candidates are readable but does not read or compare their contents.
+
+The read-only report shows full paths, sizes and modification times. Switching
+modes clears the report; choose **Scan** again to run the new comparison.
+Separate hard links can name the same underlying data.
 A skipped or changed file is not a verified match. Results describe the scan,
 not subsequent edits. Choose smaller folders if the 50,000-entry limit is reached;
 the report shows at most 2,000 matching paths.
