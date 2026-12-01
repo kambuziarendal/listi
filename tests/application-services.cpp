@@ -186,6 +186,9 @@ int main() {
     assert(result.HasString("error") && !result.HasMessage("snapshot"));
     assert(unlink(SettingsPath(kind == kSavePlaces ? "Lister_places" : "Lister_searches").String()) == 0);
   }
+  // Verified package copies may leave an empty recovery inventory.
+  const auto inventory = Listi::Join(settings, "Listi-recovery");
+  assert(rmdir(inventory.c_str()) == 0 || errno == ENOENT);
   assert(rmdir(settings) == 0);
 
   const auto stop = [](BLooper *looper) {
