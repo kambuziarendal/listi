@@ -149,7 +149,9 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   reopen it. Saving a place is not saving credentials.
 - **Same folder in other panel:** open the active location on the other side.
 - **View:** Details, Icons, Mini icons (small icons beside filenames), Large icons, Thumbnails and Miller columns; optional folder tree per
-  panel. Details columns can also be used to choose sort order.
+  panel. Thumbnails shows still frames from supported local video files. If a
+  frame cannot be decoded, the normal file icon remains. Details columns can
+  also be used to choose sort order.
 - **Remember view for this folder / Use pane view for this folder:** save or clear
   a folder-specific display-mode override. This is not a saved workspace or a
   promise to remember every column, tree or sort setting per folder. Right-click empty space and open **View** to change modes (including Miller columns), remember a folder view, or use the workspace default.

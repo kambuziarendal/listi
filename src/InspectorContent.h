@@ -34,6 +34,7 @@ private:
   off_t position = 0, length = 0;
 };
 
+bool IsVideoExtension(std::string_view);
 Kind Identify(const std::string &, Input &);
 constexpr size_t ComparisonImageLimit = 8 * 1024 * 1024;
 // Returns null for non-image data. Recognized but invalid images report an error.
@@ -52,6 +53,7 @@ struct PdfEndOfDocument : std::runtime_error {
 };
 std::unique_ptr<BBitmap> RenderPdf(Input &, int page, const Listi::TransferControl &,
                                    int *fallbackPage = nullptr);
+std::unique_ptr<BBitmap> ReadVideoStill(Input &, const Listi::TransferControl &);
 using PresentFrame = std::function<void(std::unique_ptr<BBitmap>)>;
 std::string InspectMedia(Input &, Kind, bool play, const Listi::TransferControl &,
                          const PresentFrame &);

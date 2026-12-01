@@ -220,6 +220,19 @@ void CopyPdf(Input &input, const std::string &destination,
     throw std::runtime_error("Cannot write temporary PDF preview");
 }
 
+bool DecodeVideoFormat(BMediaTrack &track, media_format &format) {
+  format = {};
+  format.type = B_MEDIA_RAW_VIDEO;
+  format.u.raw_video.display.format = B_RGB32;
+  if (track.DecodedFormat(&format) != B_OK)
+    return false;
+  const auto &display = format.u.raw_video.display;
+  return display.format == B_RGB32 && display.line_width &&
+         display.line_width <= 4096 && display.line_count &&
+         display.line_count <= 2160 && display.bytes_per_row >= display.line_width * 4 &&
+         display.bytes_per_row <= 4096 * 4;
+}
+
 std::unique_ptr<BBitmap> ReadVideoFrame(BMediaTrack &track,
                                         const media_video_display_info &display) {
   auto frame = std::make_unique<BBitmap>(
@@ -361,6 +374,11 @@ Kind ProbeInstalledReaders(Input &input) {
 }
 } // namespace
 
+bool IsVideoExtension(std::string_view ext) {
+  return IsOneOf(ext, {"mp4", "m4v", "mov", "mkv", "avi", "webm", "mpg", "mpeg",
+                       "ogv", "ogg", "wmv", "flv", "m2ts", "3gp", "y4m"});
+}
+
 Kind Identify(const std::string &leaf, Input &input) {
   auto dot = leaf.rfind('.');
   std::string ext = dot == std::string::npos ? "" : leaf.substr(dot + 1);
@@ -376,8 +394,7 @@ Kind Identify(const std::string &leaf, Input &input) {
   if (IsOneOf(ext, {"mp3", "wav", "flac", "aac", "aif", "aiff", "m4a", "oga",
                     "opus", "au", "wma"}))
     return Kind::Audio;
-  if (IsOneOf(ext, {"mp4", "m4v", "mov", "mkv", "avi", "webm", "mpg", "mpeg",
-                    "ogv", "ogg", "wmv", "flv", "m2ts", "3gp", "y4m"}))
+  if (IsVideoExtension(ext))
     return Kind::Video;
   if (IsOneOf(ext, {"md", "markdown", "mdown", "mkd"}))
     return Kind::Markdown;
@@ -536,6 +553,29 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page, const Listi::Transfer
   }
 }
 
+std::unique_ptr<BBitmap> ReadVideoStill(Input &input, const Listi::TransferControl &control) {
+  control.Check();
+  input.Seek(0, SEEK_SET);
+  BMediaFile file(&input);
+  if (file.InitCheck() != B_OK)
+    return {};
+  const int32 count = std::min<int32>(file.CountTracks(), 128);
+  for (int32 i = 0; i < count; ++i) {
+    control.Check();
+    BMediaTrack *track = file.TrackAt(i);
+    if (!track)
+      continue;
+    media_format encoded{}, decoded{};
+    if (track->EncodedFormat(&encoded) == B_OK && MediaKind(encoded.type) == Kind::Video &&
+        DecodeVideoFormat(*track, decoded)) {
+      control.Check();
+      return ReadVideoFrame(*track, decoded.u.raw_video.display);
+    }
+    file.ReleaseTrack(track);
+  }
+  return {};
+}
+
 std::string InspectMedia(Input &input, Kind kind, bool play,
                          const Listi::TransferControl &control,
                          const PresentFrame &present) {
@@ -557,19 +597,10 @@ std::string InspectMedia(Input &input, Kind kind, bool play,
         audio = track;
         continue;
       }
-      if (!video && kind == Kind::Video && MediaKind(encoded.type) == Kind::Video) {
-        videoFormat.type = B_MEDIA_RAW_VIDEO;
-        videoFormat.u.raw_video.display.format = B_RGB32;
-        if (track->DecodedFormat(&videoFormat) == B_OK) {
-          const auto &display = videoFormat.u.raw_video.display;
-          if (display.format == B_RGB32 && display.line_width &&
-              display.line_width <= 4096 && display.line_count &&
-              display.line_count <= 2160 && display.bytes_per_row >= display.line_width * 4 &&
-              display.bytes_per_row <= 4096 * 4) {
-            video = track;
-            continue;
-          }
-        }
+      if (!video && kind == Kind::Video && MediaKind(encoded.type) == Kind::Video &&
+          DecodeVideoFormat(*track, videoFormat)) {
+        video = track;
+        continue;
       }
     }
     file.ReleaseTrack(track);

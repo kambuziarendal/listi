@@ -390,50 +390,58 @@ std::unique_ptr<BBitmap> Inspector::DecodeComparisonImage(std::string_view bytes
   return std::unique_ptr<BBitmap>(bitmap);
 }
 
+namespace {
+std::unique_ptr<BBitmap> ResizePreview(std::unique_ptr<BBitmap> image, int maxSize) {
+  if (!image || maxSize <= 0)
+    return image;
+  const auto bounds = image->Bounds();
+  const float width = bounds.Width() + 1, height = bounds.Height() + 1;
+  if (width <= maxSize && height <= maxSize)
+    return image;
+  const float scale = std::min(maxSize / width, maxSize / height);
+  auto small = std::make_unique<BBitmap>(
+      BRect(0, 0, std::max(1.f, width * scale) - 1,
+            std::max(1.f, height * scale) - 1),
+      B_BITMAP_ACCEPTS_VIEWS, B_RGBA32);
+  if (small->InitCheck() != B_OK)
+    throw std::runtime_error("Cannot allocate thumbnail");
+  auto drawing =
+      std::make_unique<BView>(small->Bounds(), "thumbnail", B_FOLLOW_NONE, B_WILL_DRAW);
+  small->AddChild(drawing.get());
+  if (!small->Lock()) {
+    small->RemoveChild(drawing.get());
+    throw std::runtime_error("Cannot lock thumbnail view");
+  }
+  drawing->SetHighColor(0, 0, 0, 0);
+  drawing->FillRect(drawing->Bounds());
+  drawing->SetDrawingMode(B_OP_ALPHA);
+  drawing->DrawBitmap(image.get(), image->Bounds(), drawing->Bounds());
+  drawing->Sync();
+  small->Unlock();
+  small->RemoveChild(drawing.get());
+  return small;
+}
+} // namespace
+
 BBitmap *LoadPreviewBitmap(const std::string &source,
                            const Listi::TransferControl &c, int maxSize) {
-  BBitmap *image = nullptr;
-  try {
-    c.Check();
-    CachedPreview file(source, c);
-    Inspector::Input input(file.path, 64 * 1024 * 1024);
-    image = DecodeImage(input, c);
-
-    if (maxSize > 0 && (image->Bounds().Width() + 1 > maxSize ||
-                        image->Bounds().Height() + 1 > maxSize)) {
-      auto bounds = image->Bounds();
-      float scale = std::min(float(maxSize) / (bounds.Width() + 1),
-                             float(maxSize) / (bounds.Height() + 1));
-      auto small = new BBitmap(
-          BRect(0, 0, std::max(1.f, (bounds.Width() + 1) * scale) - 1,
-                std::max(1.f, (bounds.Height() + 1) * scale) - 1),
-          B_BITMAP_ACCEPTS_VIEWS, B_RGBA32);
-      if (small->InitCheck() != B_OK) {
-        delete small;
-        throw std::runtime_error("Cannot allocate thumbnail");
-      }
-      auto drawing =
-          new BView(small->Bounds(), "thumbnail", B_FOLLOW_NONE, B_WILL_DRAW);
-      small->AddChild(drawing);
-      small->Lock();
-      drawing->SetHighColor(0, 0, 0, 0);
-      drawing->FillRect(drawing->Bounds());
-      drawing->SetDrawingMode(B_OP_ALPHA);
-      drawing->DrawBitmap(image, image->Bounds(), drawing->Bounds());
-      drawing->Sync();
-      small->Unlock();
-      small->RemoveChild(drawing);
-      delete drawing;
-      delete image;
-      image = small;
-    }
-    c.Check();
-    return image;
-  } catch (...) {
-    delete image;
-    throw;
-  }
+  c.Check();
+  CachedPreview file(source, c);
+  Inspector::Input input(file.path, 64 * 1024 * 1024);
+  auto image = ResizePreview(std::unique_ptr<BBitmap>(DecodeImage(input, c)), maxSize);
+  c.Check();
+  return image.release();
 }
+
+std::unique_ptr<BBitmap> LoadLocalVideoThumbnail(const std::string &path,
+                                                const Listi::TransferControl &c, int maxSize) {
+  c.Check();
+  Inspector::Input input(path);
+  auto frame = Inspector::ReadVideoStill(input, c);
+  c.Check();
+  return ResizePreview(std::move(frame), maxSize);
+}
+
 void ImagePreview::OpenWindow(const std::string &path) {
   auto window = new Listi::WorkingWindow(BRect(120, 100, 900, 650), path.c_str(),
                                          "Preview", B_AUTO_UPDATE_SIZE_LIMITS);
