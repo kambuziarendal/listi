@@ -40,12 +40,12 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     ManifestFiles::ValidateRelative(row.relative);
     const auto &file = *row.copyFile;
     const auto &src = file.revision;
-    const auto path = Join(plan.leftFolder.canonical, row.relative);
-    const auto dest = ManifestFiles::Parent(Join(plan.rightFolder.canonical, row.relative));
+    const auto path = Join(plan.Source().canonical, row.relative);
+    const auto dest = ManifestFiles::Parent(Join(plan.Destination().canonical, row.relative));
     auto parents = file.destinationParents;
     const auto check = [&] {
-      CheckRoot(plan.leftFolder);
-      CheckRoot(plan.rightFolder);
+      CheckRoot(plan.Source());
+      CheckRoot(plan.Destination());
       ManifestFiles::Available(path);
       for (const auto &parent : file.sourceParents)
         parent->Verify("source directory");
@@ -60,7 +60,7 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     for (const auto &relative : file.missingFolders) {
       control.Check();
       check();
-      auto folder = Join(plan.rightFolder.canonical, relative);
+      auto folder = Join(plan.Destination().canonical, relative);
       ManifestFiles::Available(folder);
       const auto found = created.find(relative);
       if (found != created.end()) {

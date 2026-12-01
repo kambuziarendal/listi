@@ -21,7 +21,7 @@ The first two ideas are the priorities for discussion. None of these is a commit
 
 | Task | Available today | Possible next step |
 | --- | --- | --- |
-| Bring one folder up to date from another | Compare two folders by size or SHA-256 without changing either | Preview a one-way copy plan, choose entries and recheck them before copying. A missing name alone must never authorize deletion. |
+| Bring one folder up to date from another | Compare by size or SHA-256; copy selected missing files in either one-way direction after revalidation | Extend adapter coverage without inferring deletion from a missing name. |
 | Tag a set of search results | Inspect typed BFS attributes, edit supported values and save live queries | Preview old and new attribute values across selected results before applying a batch edit. |
 | Pick up a project where you left it | Working sets reopen saved windows, layouts and folder tabs | Restore finer details such as selection, sort order and a shell's starting folder without replaying commands or jobs. |
 | Follow up on a failed job | Read the current window's results or review recorded interrupted operations | Retain completed job details across restarts and prepare an explicit retry for failed entries only. |

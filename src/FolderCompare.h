@@ -26,6 +26,7 @@ enum class ComparePlan {
   CopyFile,
   MissingFolder,
   KeepRight,
+  KeepLeft,
   Conflict,
   UncheckedContent,
   Review
@@ -40,7 +41,7 @@ class PinnedDirectory;
 struct ComparedFile {
   struct stat revision {};
   std::vector<std::shared_ptr<const PinnedDirectory>> sourceParents, destinationParents;
-  std::vector<std::string> missingFolders; // Relative to the right comparison root.
+  std::vector<std::string> missingFolders; // Relative to the destination comparison root.
 };
 struct CompareEntry {
   std::string relative, left, right, leftHash, rightHash, detail;
@@ -54,10 +55,14 @@ struct CompareRequest {
   std::string left, right;
   bool checksum = false;
   size_t entryLimit = 100000;
+  bool rightToLeft = false;
 };
 struct CompareResult {
   std::vector<CompareEntry> entries;
   ComparedFolder leftFolder, rightFolder;
+  bool rightToLeft = false;
+  const ComparedFolder &Source() const { return rightToLeft ? rightFolder : leftFolder; }
+  const ComparedFolder &Destination() const { return rightToLeft ? leftFolder : rightFolder; }
   bool complete = false, cancelled = false, checksum = false;
   size_t different = 0, verified = 0, sizeOnly = 0, unverified = 0;
   std::string error;

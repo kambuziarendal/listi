@@ -8,6 +8,8 @@
 #include "SavedSearches.h"
 #include <Application.h>
 #include <Button.h>
+#include <CheckBox.h>
+#include <TextControl.h>
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
 #include <MenuBar.h>
@@ -189,7 +191,8 @@ int main() {
     });
     Wait(dialog, "preview only the selected file and needed folders", [&] {
       if (!confirm()->IsEnabled()) return false;
-      assert(detail() == "New folders on the right:\n" + fresh.string() + "\n" +
+      assert(detail() == "Source: " + left.string() + "\nDestination: " + right.string() +
+          "\nNew folders on the right:\n" + fresh.string() + "\n" +
           (fresh / "selected").string() + "\n\nSelected files to copy:\n" + one);
       assert(!fs::exists(fresh));
       return true;
@@ -241,6 +244,74 @@ int main() {
     return !FolderCompareBusy() && rowResult(other).find("Skipped:") == 0;
   });
   assert(fs::is_empty(root / "untouched"));
+  // Reverse the plan without changing either path or navigating a panel.
+  const auto rightTree = right / "reverse";
+  const auto leftTree = left / "reverse";
+  fs::create_directories(rightTree / "selected");
+  fs::create_directories(rightTree / "other");
+  std::ofstream(rightTree / "selected" / "binary", std::ios::binary).write("r\0l\377", 4);
+  std::ofstream(rightTree / "other" / "skip") << "leave on right";
+  std::ofstream(right / "contested") << "right source";
+  std::ofstream(right / "changed") << "original revision";
+  auto direction = static_cast<BCheckBox *>(dialog->FindView("compare direction"));
+  Wait(dialog, "choose right as source", [&] {
+    assert(direction && direction->IsEnabled());
+    direction->SetValue(B_CONTROL_ON);
+    return direction->Invoke() == B_OK;
+  });
+  Wait(dialog, "old plan discarded", [&] {
+    return !table()->CountRows() && !copyButton()->IsEnabled() &&
+           !strcmp(copyButton()->Label(), "Copy selected right to left") &&
+           button("compare by size")->Invoke() == B_OK;
+  });
+  const std::string chosen = "reverse/selected/binary";
+  auto selectReverse = [&](const std::string &name) {
+    Wait(dialog, "select one right-only file", [&] {
+      if (FolderCompareBusy() || rowResult(name).empty()) return false;
+      assert(rowResult(name) == "Copy candidate");
+      table()->DeselectAll();
+      select(name);
+      return true;
+    });
+    Wait(dialog, "open reverse preview", [&] {
+      return copyButton()->IsEnabled() && copyButton()->Invoke() == B_OK;
+    });
+    Wait(dialog, "inspect reverse preview", [&] {
+      if (!confirm()->IsEnabled()) return false;
+      std::string preview = "Source: " + right.string() + "\nDestination: " + left.string();
+      if (name == chosen)
+        preview += "\nNew folders on the left:\n" + leftTree.string() + "\n" +
+                   (leftTree / "selected").string();
+      assert(detail() == preview + "\n\nSelected files to copy:\n" + name);
+      assert(!direction->IsEnabled());
+      return true;
+    });
+  };
+  selectReverse(chosen);
+  assert(!fs::exists(leftTree));
+  Wait(dialog, "cancel reverse plan", [&] { return button("compare cancel")->Invoke() == B_OK; });
+  Wait(dialog, "cancel leaves destination untouched", [&] { return !confirm()->IsEnabled() && !fs::exists(leftTree); });
+  selectReverse(chosen);
+  Wait(dialog, "confirm right to left", [&] { return confirm()->Invoke() == B_OK; });
+  Wait(dialog, "reverse receipt", [&] { return !FolderCompareBusy() && rowResult(chosen).find("Copied:") == 0; });
+  assert(ReadFile(left / chosen) == std::string("r\0l\377", 4) && ReadFile(left / chosen) == ReadFile(right / chosen));
+  assert(!fs::exists(leftTree / "other") && ReadFile(rightTree / "other" / "skip") == "leave on right");
+  for (const std::string name : {"contested", "changed"}) {
+    selectReverse(name);
+    if (name == "contested") std::ofstream(left / name) << "late occupant";
+    else std::ofstream(right / name) << "modified since comparison";
+    Wait(dialog, "confirm obsolete plan", [&] { return confirm()->Invoke() == B_OK; });
+    Wait(dialog, "stale row reports refusal", [&] {
+      return !FolderCompareBusy() && rowResult(name).find(name == "contested" ? "exists" : "changed") != std::string::npos;
+    });
+  }
+  assert(ReadFile(left / "contested") == "late occupant" && ReadFile(right / "contested") == "right source");
+  assert(!fs::exists(left / "changed") && ReadFile(right / "changed") == "modified since comparison");
+  assert(!fs::exists(leftTree / "other"));
+  assert(window->Lock());
+  assert(left == source.Path() && right == destination.Path());
+  window->Unlock();
+  puts("PASS View > Compare folders: reverse selected-only copy, explicit roots and subfolders, cancel, occupied target and stale source; panels unchanged.");
   assert(dialog->Lock());
   dialog->Quit();
   // An incomplete plan and a replaced parent are never write authority.

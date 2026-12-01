@@ -847,11 +847,13 @@ Size mode does not verify equal content; SHA-256 mode reads content on both
 sides. Comparison is read-only: it does not repair or synchronise anything.
 Permissions, ownership and BFS attributes are not compared.
 
-For two local folders, the **Left to right plan** column shows regular files
-missing on the right as copy candidates, marks missing folders separately and
-keeps entries found only on the right. A different type, size or checked
+For two local folders, the **Copy plan** column shows regular files missing
+at the destination as copy candidates, marks missing folders separately and
+keeps destination-only entries. The default source is the left folder. To use
+the right folder as source, select **Copy from right to left** and run the
+comparison. Changing direction discards the old plan, not the panel locations. A different type, size or checked
 content is a conflict, not a replacement suggestion. If a file or link blocks
-a folder on the right, its missing descendants are conflicts too. Left-only
+a destination folder, its missing descendants are conflicts too. Source-only
 links and special files are not copy candidates. Use **Show matching entries**
 to inspect equal-size pairs; in size mode their contents are unchecked.
 
@@ -859,10 +861,10 @@ An incomplete comparison does not confirm any copy candidates. Nested roots,
 archives and server folders still compare but do not get a copy plan. The
 preview compares listed relative names: it does not check whether the target
 can accept a particular name or file. Scanning and selection write nothing. Select the desired candidates and choose
-**Copy selected left to right**. Only regular files whose source revision and
+**Copy selected left to right** or **Copy selected right to left**. Only regular files whose source revision and
 containing folders still match the comparison can be copied, and only to an
-unused name. When the selection needs new folders on the right, review the
-listed folders and files, then choose **Confirm copy** or **Cancel**. Copying
+unused name. For a right-to-left copy, or when a left-to-right selection needs
+new folders, review both roots, the necessary subfolders and selected files, then choose **Confirm copy** or **Cancel**. Copying
 creates only the folders needed for the selected files; it does not copy
 unselected siblings or empty folders. A folder that appears independently
 after comparison is not accepted in place of a planned new folder.

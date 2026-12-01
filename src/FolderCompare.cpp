@@ -315,6 +315,8 @@ const char *ComparePlanLabel(ComparePlan plan) {
     return "Copy candidate";
   case ComparePlan::MissingFolder:
     return "Missing folder";
+  case ComparePlan::KeepLeft:
+    return "Keep on left";
   case ComparePlan::KeepRight:
     return "Keep on right";
   case ComparePlan::Conflict:
@@ -357,6 +359,7 @@ CompareResult CompareFolders(const CompareRequest &r,
   control.sftpSessions = &sessions;
   CompareResult result;
   result.checksum = r.checksum;
+  result.rightToLeft = r.rightToLeft;
   bool finalChecksPassed = false;
   try {
     if (ParseLocation(r.left).Local() && ParseLocation(r.right).Local())
@@ -410,23 +413,26 @@ CompareResult CompareFolders(const CompareRequest &r,
         } else
           e.state = onlyRight ? CompareState::OnlyRight : CompareState::OnlyLeft;
         if (result.planScope == ComparePlanScope::Local) {
-          if (onlyRight)
-            e.plan = ComparePlan::KeepRight;
+          const auto &present = onlyRight ? b->second : a->second;
+          if (onlyRight != r.rightToLeft)
+            e.plan = onlyRight ? ComparePlan::KeepRight : ComparePlan::KeepLeft;
           else if (!S_ISDIR(parent->second.native.st_mode)) {
             e.plan = ComparePlan::Conflict;
-            e.detail = "The right-side parent is not a folder: " + parent->first;
-          } else if (S_ISREG(a->second.native.st_mode)) {
+            e.detail = std::string(r.rightToLeft ? "The left-side" : "The right-side") +
+                       " parent is not a folder: " + parent->first;
+          } else if (S_ISREG(present.native.st_mode)) {
             e.plan = ComparePlan::CopyFile;
             const auto slash = name.rfind('/');
             const auto immediate = slash == std::string::npos ? "" : name.substr(0, slash);
             try {
-              e.copyFile = std::make_shared<HeldComparedFile>(a->second, left, right,
-                                                               immediate, parent->first);
+              e.copyFile = std::make_shared<HeldComparedFile>(
+                  present, r.rightToLeft ? right : left, r.rightToLeft ? left : right,
+                  immediate, parent->first);
             } catch (const std::runtime_error &error) {
               e.plan = ComparePlan::Review;
               e.detail = error.what();
             }
-          } else if (S_ISDIR(a->second.native.st_mode))
+          } else if (S_ISDIR(present.native.st_mode))
             e.plan = ComparePlan::MissingFolder;
           else {
             e.plan = ComparePlan::Review;

@@ -31,7 +31,7 @@ constexpr uint32 kPathsChanged = 'cmpc';
 constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone = 'cmdn',
                  kTick = 'cmtk', kCancel = 'cmca', kFilter = 'cmfi',
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
-                 kConfirmCopy = 'cmcf';
+                 kConfirmCopy = 'cmcf', kDirection = 'cmdr';
 BTextView *Text(const char *name, float height) {
   auto v =
       new ThemeTextView(name, B_PANEL_BACKGROUND_COLOR, B_PANEL_TEXT_COLOR);
@@ -82,7 +82,7 @@ struct WorkState {
 class CompareWindow : public BWindow {
   BTextControl *left, *right;
   BButton *copy, *confirm, *quick, *hash, *cancel, *browseLeft, *browseRight;
-  BCheckBox *matches;
+  BCheckBox *matches, *fromRight;
   BTextView *summary, *detail;
   Listi::AdaptiveColumnList *rows;
   BStringColumn *planColumn;
@@ -114,6 +114,7 @@ class CompareWindow : public BWindow {
     const bool idle = !busy && pendingCopy.empty();
     for (auto b : {quick, hash, browseLeft, browseRight})
       b->SetEnabled(idle);
+    fromRight->SetEnabled(idle);
     left->SetEnabled(idle);
     right->SetEnabled(idle);
     matches->SetEnabled(idle && haveResults);
@@ -181,8 +182,8 @@ class CompareWindow : public BWindow {
       text += std::to_string(displayed) + " rows shown.";
     if (result.planScope == Listi::ComparePlanScope::Local) {
       text += result.complete
-                  ? "\nSelect missing files to copy left to right. Existing targets are never replaced."
-                  : "\nLeft to right preview incomplete. No copy candidates confirmed.";
+                  ? std::string("\nSelect missing files to copy ") + (result.rightToLeft ? "right to left." : "left to right.") + " Existing targets are never replaced."
+                  : "\nCopy preview incomplete. No copy candidates confirmed.";
     } else if (result.planScope == Listi::ComparePlanScope::Overlapping)
       text += "\nNo copy preview: one folder is inside the other.";
     summary->SetText(text.c_str());
@@ -198,6 +199,7 @@ class CompareWindow : public BWindow {
     ShowPlanColumn(false);
     try {
       Listi::CompareRequest request{left->Text(), right->Text(), checksum};
+      request.rightToLeft = fromRight->Value() == B_CONTROL_ON;
       comparedLeft = request.left;
       comparedRight = request.right;
       heading = checksum ? "SHA-256 comparison. " : "Quick size comparison. ";
@@ -234,7 +236,8 @@ class CompareWindow : public BWindow {
   void CopySelection(bool confirmed) {
     if (busy || !haveResults || !result.complete || !(confirmed ? confirm : copy)->IsEnabled())
       return;
-    if (comparedLeft != left->Text() || comparedRight != right->Text()) {
+    if (comparedLeft != left->Text() || comparedRight != right->Text() ||
+        result.rightToLeft != (fromRight->Value() == B_CONTROL_ON)) {
       PathsChanged();
       return;
     }
@@ -253,10 +256,13 @@ class CompareWindow : public BWindow {
       }
       if (selected.empty())
         return;
-      if (!folders.empty()) {
-        std::string preview = "New folders on the right:";
+      if (!folders.empty() || result.rightToLeft) {
+        std::string preview = "Source: " + Listi::DisplayPathBytes(result.Source().canonical) +
+            "\nDestination: " + Listi::DisplayPathBytes(result.Destination().canonical);
+        if (!folders.empty())
+          preview += result.rightToLeft ? "\nNew folders on the left:" : "\nNew folders on the right:";
         for (const auto &folder : folders)
-          preview += "\n" + Listi::DisplayPathBytes(Listi::Join(result.rightFolder.canonical, folder));
+          preview += "\n" + Listi::DisplayPathBytes(Listi::Join(result.Destination().canonical, folder));
         preview += "\n\nSelected files to copy:";
         for (const auto index : selected)
           preview += "\n" + Listi::DisplayPathBytes(result.entries[index].relative);
@@ -303,7 +309,7 @@ class CompareWindow : public BWindow {
     ++activeComparisons;
     Controls();
     detail->SetText("");
-    summary->SetText("Copying selected files left to right. Existing targets are not replaced.");
+    summary->SetText("Copying selected files. Existing targets are not replaced.");
   }
 
 public:
@@ -322,6 +328,7 @@ public:
     browseLeft = new BButton("Choose...", lm);
     browseRight = new BButton("Choose...", rm);
     copy = new BButton("copy selected candidates", "Copy selected left to right", new BMessage(kCopySelected));
+    fromRight = new BCheckBox("compare direction", "Copy from right to left", new BMessage(kDirection));
     confirm = new BButton("confirm compared copy", "Confirm copy", new BMessage(kConfirmCopy));
     quick = new BButton("compare by size", "Compare names and sizes", new BMessage(kQuick));
     hash = new BButton("Compare with SHA-256", new BMessage(kHash));
@@ -337,7 +344,7 @@ public:
                     1);
     rows->AddColumn(new ByteColumn("Left bytes"), 2);
     rows->AddColumn(new ByteColumn("Right bytes"), 3);
-    planColumn = new BStringColumn("Left to right plan", 180, 120, 400,
+    planColumn = new BStringColumn("Copy plan", 180, 120, 400,
                                    B_TRUNCATE_END);
     rows->AddColumn(planColumn, 4);
     planColumn->SetVisible(false);
@@ -349,7 +356,7 @@ public:
     summary->SetText(
         "Compare recursively without changing either folder. Quick mode checks "
         "sizes only; SHA-256 also reads file contents. Two local folders also "
-        "show a left to right copy preview.");
+        "show a one-way copy preview.");
     detail = Text("compare detail", 85);
     auto scroll =
         new Listi::AdaptiveScrollView("compare detail scroll", detail, false);
@@ -364,6 +371,7 @@ public:
         .Add(browseRight)
         .End()
         .AddGroup(B_HORIZONTAL, 8)
+        .Add(fromRight)
         .Add(quick)
         .Add(hash)
         .AddGlue()
@@ -408,6 +416,13 @@ public:
   }
   void MessageReceived(BMessage *m) override {
     switch (m->what) {
+    case kDirection:
+      if (!busy && pendingCopy.empty()) {
+        PathsChanged();
+        copy->SetLabel(fromRight->Value() ? "Copy selected right to left" : "Copy selected left to right");
+        summary->SetText("Copy direction changed. Run a comparison to prepare the new plan.");
+      }
+      return;
     case kPathsChanged:
       if (!busy)
         PathsChanged();
@@ -484,11 +499,12 @@ public:
         return;
       }
       auto &e = result.entries[row->index];
-      std::string s = e.relative + "\nLeft: " + e.left + "\nRight: " + e.right;
-      if (e.plan == Listi::ComparePlan::CopyFile && e.right.empty())
-        s += Listi::Join(result.rightFolder.path, e.relative);
+      std::string leftPath = e.left, rightPath = e.right;
+      if (e.plan == Listi::ComparePlan::CopyFile)
+        (result.rightToLeft ? leftPath : rightPath) = Listi::Join(result.Destination().path, e.relative);
+      std::string s = e.relative + "\nLeft: " + leftPath + "\nRight: " + rightPath;
       if (e.plan != Listi::ComparePlan::None)
-        s += std::string("\nLeft to right plan: ") + Listi::ComparePlanLabel(e.plan);
+        s += std::string(result.rightToLeft ? "\nRight to left plan: " : "\nLeft to right plan: ") + Listi::ComparePlanLabel(e.plan);
       if (!e.copyOutcome.empty()) s += "\n" + e.copyOutcome;
       if (e.copyFile) {
         std::string folders;
@@ -496,7 +512,7 @@ public:
           if (!batch.createdFolders.count(folder))
             folders += "\n" + Listi::DisplayPathBytes(folder);
         if (!folders.empty())
-          s += "\nRequires new folders on the right:" + folders;
+          s += (result.rightToLeft ? "\nRequires new folders on the left:" : "\nRequires new folders on the right:") + folders;
       }
       if (!e.leftHash.empty())
         s += "\nLeft SHA-256: " + e.leftHash;
