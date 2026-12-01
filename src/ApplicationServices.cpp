@@ -2,6 +2,7 @@
 #include "ApplicationServices.h"
 #include "UnavailableVolume.h"
 #include "Common.h"
+#include "DisplayPathBytes.h"
 #include "ImageConvert.h"
 #include "JobSnapshot.h"
 #include "MessageStore.h"
@@ -70,24 +71,25 @@ public:
     }
     if (m->what == kImageDropProbe) {
       BMessenger target;
-      if (m->FindMessenger("replyTo", &target) != B_OK)
+      if (m->IsSourceRemote() || m->FindMessenger("replyTo", &target) != B_OK)
         return;
-      BMessage reply(*m);
-      reply.what = kImageDropOutputs;
+      BMessage reply(kImageDropOutputs);
+      reply.AddInt64("request", m->GetInt64("request", -1));
+      reply.AddInt32("index", m->GetInt32("index", -1));
       try {
-        auto outputs = Listi::ImageOutputs(Listi::DecodeJob(*m));
+        const auto job = Listi::DecodeJob(*m);
+        auto outputs = Listi::ImageOutputs(job);
         for (const auto &output : outputs) {
           BMessage choice;
-          choice.AddInt32("type", output.type);
-          choice.AddString("mime", output.mime.c_str());
-          choice.AddString("name", output.name.c_str());
-          choice.AddString("extension", output.extension.c_str());
-          reply.AddMessage("output", &choice);
+          Listi::RequireJobField(choice.AddInt32("type", output.type));
+          Listi::RequireJobField(choice.AddString("mime", output.mime.c_str()));
+          Listi::RequireJobField(choice.AddString("name", output.name.c_str()));
+          Listi::RequireJobField(choice.AddString("extension", output.extension.c_str()));
+          Listi::RequireJobField(reply.AddMessage("output", &choice));
         }
         if (outputs.empty())
-          reply.AddString(
-              "error",
-              "No installed translator can encode another image format.");
+          throw std::runtime_error("No installed image output format for " +
+                                   Listi::DisplayPathBytes(job.sources.front()));
       } catch (const std::exception &e) {
         reply.AddString("error", e.what());
       }

@@ -70,7 +70,7 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Deferred jobs:** Files can queue a one-shot regular-file copy to a verified BFS backup disk on its next mount. Operations provides cancellation and a result; see [the guide](GUIDE.md) for supported disk identities and restart behavior.
 - **Column presets by file type:** Suggest music columns (artist, album, track) or mail columns (sender, subject, date) based on folder contents. Keep an explicit user layout in preference to the preset.
 - **README in the folder header:** Available in local file panels. A short, collapsible plain-text excerpt from README.md or README.txt appears above the list when there is a readable note.
-- **Batch conversion with the Translation Kit:** Extend “Convert here” with a choice of output formats supported by installed translators for the selected inputs. Preview the results before converting multiple files.
+- **Batch conversion with the Translation Kit:** Local “Convert here” drops offer the installed output formats shared by the selected images. Each source and proposed output is shown before submitting the batch.
 - **Commander keyboard layout:** Available under Settings > Workflow. Opt in to F5 for copy, F6 for move, F7 for a new folder and F8 for Move to Trash. The focused terminal keeps its function keys.
 
 ## Other directions

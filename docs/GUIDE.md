@@ -741,12 +741,25 @@ and the parent entry are not subfolder targets. Duplicate and symbolic
 link creation are local, single-entry actions; links can be relative or absolute.
 Archive and network drops remain copy-only.
 
-**Convert here:** Drop one local image onto a local panel,
-choose **Convert here**, select a format and confirm **Convert**. The choices
-depend on the image and the installed Haiku translators. Listi creates a new
-file in the receiving folder and won't replace the original or an existing
-output file. The new file grants no broader permissions than the source image
-and the process creation mask allow.
+**Convert here:** Select one or more local images and drag them onto the
+receiving local panel or folder. Choose **Convert here**. Listi checks each
+image's contents with the installed Haiku translators. The **Format** menu
+offers only output formats available for every selected image, excluding
+each image's current format. An unsupported file is not silently skipped.
+
+Select a format to preview every source path and proposed output path. Two
+images named `cover.png` and `cover.bmp`, for example, would both produce
+`cover.jpg`. A duplicate or occupied output name blocks **Convert**. Choose
+another format if that resolves the conflict, or cancel and change the
+selection or receiving folder. Cancelling the check or preview writes nothing
+to the receiving folder.
+
+Confirm **Convert** to submit one job. Listi rechecks the sources and
+destination and creates each new file without replacing existing entries.
+The originals remain unchanged; output permissions are limited by both the
+source permissions and the process creation mask. If a file changes or
+conversion stops partway through, already converted files stay in place.
+**Operations > Details** lists the results for individual files.
 
 ### Rename one file or folder
 

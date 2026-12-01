@@ -21,7 +21,7 @@
 #include <utility>
 namespace {
 constexpr uint32 kAccept = 'iacc', kAlternate = 'ialt', kCancel = 'iccl',
-                 kClosed = 'ican', kThird = 'i3rd', kDatePreview = 'irdp';
+                 kClosed = 'ican', kChoice = 'ichc', kThird = 'i3rd', kDatePreview = 'irdp';
 }
 InlineAction::InlineAction(BMessenger receiver, std::function<void()> beforeOpen)
     : BGroupView(B_VERTICAL, 5), target(receiver),
@@ -44,6 +44,10 @@ void InlineAction::Close() {
   captureDate.reset();
   datePreview = nullptr;
   options = nullptr;
+  choicePreview = {};
+  choiceText = nullptr;
+  choiceAccept = nullptr;
+  previewedOption = -1;
   result.MakeEmpty();
   // Destroy connection password controls immediately, not on the next prompt.
   while (auto child = ChildAt(0)) {
@@ -64,7 +68,7 @@ void InlineAction::FocusQuestion() {
 bool InlineAction::Ask(const char *text, const char *button,
                        const BMessage &accepted, const char *initial,
                        const char *alternative, const char *third,
-                       const std::vector<std::string> &choices) {
+                       const std::vector<std::string> &choices, ChoicePreview preview) {
   if (pending) {
     FocusQuestion();
     return false;
@@ -84,7 +88,14 @@ bool InlineAction::Ask(const char *text, const char *button,
   explanation->SetHighUIColor(B_PANEL_TEXT_COLOR);
   explanation->SetExplicitMinSize(BSize(300, 35));
   explanation->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 75));
-  if (accepted.HasString("preview") && accepted.HasMessage("restoreTarget")) {
+  choicePreview = std::move(preview);
+  if (choicePreview) {
+    choiceText = explanation;
+    auto *scroll = new Listi::AdaptiveScrollView("output names", explanation, false);
+    scroll->SetExplicitMinSize(BSize(300, 70));
+    scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 125));
+    AddChild(scroll);
+  } else if (accepted.HasString("preview") && accepted.HasMessage("restoreTarget")) {
     auto *scroll = new Listi::AdaptiveScrollView("restore destinations", explanation, false);
     scroll->SetExplicitMinSize(BSize(300, 58));
     scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 100));
@@ -126,8 +137,11 @@ bool InlineAction::Ask(const char *text, const char *button,
   }
   if (!choices.empty()) {
     options = new BPopUpMenu("Output formats");
-    for (const auto &choice : choices)
-      options->AddItem(new BMenuItem(choice.c_str(), nullptr));
+    for (const auto &choice : choices) {
+      auto item = new BMenuItem(choice.c_str(), choicePreview ? new BMessage(Event(kChoice)) : nullptr);
+      options->AddItem(item);
+      item->SetTarget(this);
+    }
     options->ItemAt(0)->SetMarked(true);
     AddChild(new BMenuField("output format", "Format:", options));
   }
@@ -140,6 +154,7 @@ bool InlineAction::Ask(const char *text, const char *button,
     auto accept = new BButton(button, new BMessage(Event(kAccept)));
     buttons->AddChild(accept);
     accept->SetTarget(this);
+    if (choicePreview) choiceAccept = accept;
   }
   if (alternative) {
     auto alternate = new BButton(alternative, new BMessage(Event(kAlternate)));
@@ -154,6 +169,7 @@ bool InlineAction::Ask(const char *text, const char *button,
   AddChild(buttons);
   cancel->SetTarget(this);
   pending = true;
+  if (choicePreview) UpdateChoicePreview();
   Show();
   if (name) {
     name->MakeFocus(true);
@@ -197,7 +213,26 @@ void InlineAction::UpdateDatePreview() {
   datePreview->SetText(hint.c_str());
   datePreview->SetToolTip(hint.c_str());
 }
+void InlineAction::UpdateChoicePreview() {
+  previewedOption = options->IndexOf(options->FindMarked());
+  std::string text;
+  bool allowed = false;
+  try {
+    allowed = choicePreview(previewedOption, text);
+  } catch (const std::exception &e) {
+    text = e.what();
+  }
+  choiceText->SetText(text.c_str());
+  choiceText->ScrollTo(0, 0);
+  choiceText->Parent()->InvalidateLayout();
+  choiceAccept->SetEnabled(allowed);
+}
 void InlineAction::MessageReceived(BMessage *message) {
+  if (message->what == kChoice) {
+    if (choicePreview && message->GetInt64("question", -1) == serial)
+      UpdateChoicePreview();
+    return;
+  }
   if (message->what == kDatePreview) {
     if (datePreview && message->GetInt64("question", -1) == serial)
       UpdateDatePreview();
@@ -210,6 +245,11 @@ void InlineAction::MessageReceived(BMessage *message) {
   }
   if (!pending || message->GetInt64("question", -1) != serial)
     return;
+  if (message->what == kAccept && choicePreview) {
+    const auto shown = previewedOption;
+    UpdateChoicePreview();
+    if (!choiceAccept->IsEnabled() || shown != previewedOption) return;
+  }
   BMessage accepted(result);
   if (message->what != kCancel) {
     if (name) {
@@ -260,9 +300,10 @@ void InlineAction::MessageReceived(BMessage *message) {
       return;
     }
   }
+  BMessage closed = Event(kInlineClosed);
   Close();
   // No queued close event may cancel an unrelated later question.
   if (message->what != kCancel && accepted.what != kClosed)
     target.SendMessage(&accepted);
-  target.SendMessage(kInlineClosed);
+  target.SendMessage(&closed);
 }

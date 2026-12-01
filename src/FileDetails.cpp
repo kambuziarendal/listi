@@ -235,23 +235,62 @@ public:
   }
 };
 
-class ContextClick : public BMessageFilter {
+class DetailsPress : public BMessageFilter {
   BColumnListView *list;
   Pane *pane;
+  PaneModel &model;
   Listi::TypeToSelect &typeSelect;
+  std::vector<std::string> dragPaths;
+  std::map<std::string, Listi::NodeIdentity> dragNodes;
+  std::string dragError;
 
 public:
-  ContextClick(BColumnListView *view, Pane *owner, Listi::TypeToSelect &typing)
-      : BMessageFilter(B_MOUSE_DOWN), list(view), pane(owner),
+  DetailsPress(BColumnListView *view, Pane *owner, PaneModel &state, Listi::TypeToSelect &typing)
+      : BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE), list(view), pane(owner), model(state),
         typeSelect(typing) {}
+
+  BMessage Drag() {
+    if (!dragError.empty()) throw std::runtime_error(dragError);
+    if (dragPaths.empty()) return Listi::MakePaneFileDrag(model);
+    auto message = Listi::MakeFileDrag(dragPaths, dragNodes);
+    const auto *focused = model.Focused();
+    model.SetSelection(dragPaths, focused ? focused->path : dragPaths.front());
+    pane->SendSelection(true);
+    return message;
+  }
+
   filter_result Filter(BMessage *message, BHandler **) override {
-    typeSelect.Reset();
-    if (!(message->GetInt32("buttons", 0) & B_SECONDARY_MOUSE_BUTTON))
+    if (message->what != B_MOUSE_DOWN && message->what != B_MOUSE_UP)
       return B_DISPATCH_MESSAGE;
+    dragPaths.clear();
+    dragNodes.clear();
+    dragError.clear();
+    if (message->what == B_MOUSE_UP) return B_DISPATCH_MESSAGE;
+
+    typeSelect.Reset();
     BPoint point;
-    if (message->FindPoint("where", &point) != B_OK)
-      return B_SKIP_MESSAGE;
+    if (message->FindPoint("where", &point) != B_OK) return B_DISPATCH_MESSAGE;
     auto row = static_cast<FileRow *>(list->RowAt(point));
+    const auto buttons = message->GetInt32("buttons", 0);
+    if (!(buttons & B_SECONDARY_MOUSE_BUTTON)) {
+      // OutlineView::MouseDown collapses a multiple selection before
+      // InitiateDrag. Keep the displayed local identities for a potential
+      // drag, but let the native view handle an ordinary click unchanged.
+      if (buttons == B_PRIMARY_MOUSE_BUTTON && message->GetInt32("clicks", 1) == 1 &&
+          !(modifiers() & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) &&
+          row && row->IsSelected() && list->CurrentSelection(list->CurrentSelection()) &&
+          !Listi::IsVirtual(row->entry->path) && list->ColumnAt(point)) {
+        try {
+          dragPaths = model.SelectedFiles();
+          dragNodes = model.SelectedLocalIdentities(Listi::kFileSelectionLimit);
+          if (dragPaths.empty() || dragNodes.size() != dragPaths.size())
+            throw std::runtime_error("Refresh the selection and drag the files again.");
+        } catch (const std::exception &e) {
+          dragError = e.what();
+        }
+      }
+      return B_DISPATCH_MESSAGE;
+    }
     if (row && !row->entry->parent) {
       const auto path = row->entry->path;
       list->MakeFocus();
@@ -308,6 +347,7 @@ public:
   double rowsHeight = 0;
   float ContentHeight() override { return static_cast<float>(rowsHeight); }
   RubberBand *band;
+  DetailsPress *press;
   DetailsList(Pane *p, PaneModel *state, const Preferences &prefs)
       : AdaptiveColumnList("files", B_WILL_DRAW | B_NAVIGABLE | B_DRAW_ON_CHILDREN,
                         B_FANCY_BORDER),
@@ -323,7 +363,8 @@ public:
     SetSortColumn(name, false, true);
     SetInvocationMessage(new BMessage(kInvoke));
     ScrollView()->SetToolTip("Hold F3 over a local folder to peek inside.");
-    ScrollView()->AddFilter(new ContextClick(this, pane, typeSelect));
+    press = new DetailsPress(this, pane, *model, typeSelect);
+    ScrollView()->AddFilter(press);
     ScrollView()->AddFilter(new FolderHoverFilter(this, pane, name));
     band = new RubberBand(ScrollView());
     band->ready = [this] { return !pane->IsScanning(); };
@@ -472,7 +513,7 @@ public:
   bool InitiateDrag(BPoint point, bool) override {
     BMessage drag;
     try {
-      drag = Listi::MakePaneFileDrag(*model);
+      drag = press->Drag();
     } catch (const std::exception &e) {
       pane->ShowStatus(e.what());
       return false;

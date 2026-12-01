@@ -67,6 +67,9 @@ struct Job {
   // Selected Translation Kit output for ConvertImage.
   uint32_t imageFormat = 0;
   std::string imageMime;
+  // In-process only: fixed names and source revisions from the drop preview.
+  std::string imageExtension;
+  std::map<std::string, std::string> imageRevisions;
   std::string archiveFormat = "zip";
   int archiveLevel = 6;
   // A process-local handle, never the password itself. Jobs cannot survive an
