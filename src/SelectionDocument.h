@@ -13,7 +13,7 @@ struct SelectionDocument {
   struct stat Inspect() const {
     struct stat actual{};
     if (path.empty() || path.front() != '/' || lstat(path.c_str(), &actual) != 0 ||
-        !S_ISREG(actual.st_mode) || actual.st_dev != device ||
+        !S_ISREG(actual.st_mode) || int64_t(actual.st_dev) != device ||
         int64_t(actual.st_ino) != inode || actual.st_size != size || actual.st_mtime != modified)
       throw std::runtime_error("Select unchanged local regular files. Refresh the panel: " + path);
     return actual;
