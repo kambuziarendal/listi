@@ -69,7 +69,9 @@ private:
   Listi::Decision Ask(const std::string &, const Listi::CopyConflict * = nullptr,
                       const std::string *fatDestination = nullptr,
                       bool skipOnly = false);
-  BGroupView *dock;
+  void RefreshAttention(bool separate);
+  BGroupView *dock, *attentionRow;
+  class WrappedLabel *attentionText;
   class ProgressView *view;
   class OperationWindow *popup = nullptr;
   bool compact = false;

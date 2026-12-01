@@ -1423,6 +1423,8 @@ public:
       if (m->GetInt32("state", 0) == 3 &&
           queue.ErrorDismissed(m->GetInt64("operation", 0), m->GetString("path", "")))
         break;
+      if (m->GetInt32("state", 0) == 3)
+        queue.PresentEvent(*m);
       [[fallthrough]];
     case kOperationErrorDismissed:
       for (auto p : panes)

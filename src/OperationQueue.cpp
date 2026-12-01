@@ -7,6 +7,8 @@
 #include "ArchiveBackend.h"
 #include "VirtualFile.h"
 #include "ViewVisibility.h"
+#include "WrappedLabel.h"
+#include <private/interface/WindowStack.h>
 #include <Application.h>
 #include <Autolock.h>
 #include <Button.h>
@@ -28,6 +30,7 @@
 #include <set>
 #include <sys/stat.h>
 namespace {
+constexpr uint32 kRefreshAttention = 'jatt';
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp',
                  kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
                  kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
@@ -114,7 +117,7 @@ class ProgressView : public BView {
   BStatusBar *bar;
   BButton *pause, *cancelButton, *cancelAllButton;
   BGroupView *errorRow;
-  BStringView *errorText;
+  WrappedLabel *errorText;
   BButton *dismissError;
   struct UnreadError {
     std::string text;
@@ -124,6 +127,15 @@ class ProgressView : public BView {
   std::deque<UnreadError> unreadErrors;
   std::set<std::pair<int64, std::string>> dismissedErrors;
   bool hasCompletion = false;
+  int64 lastFinished = 0;
+  unsigned attentionSerial = 0;
+  friend class OperationQueue;
+
+  std::string AttentionText() const {
+    if (choicesVisible)
+      return std::string(summary->Text()) + " " + file->Text();
+    return unreadErrors.empty() ? "" : errorText->Text();
+  }
 
   void ShowNextError() {
     Listi::SetViewVisible(errorRow, !unreadErrors.empty());
@@ -133,18 +145,19 @@ class ProgressView : public BView {
     label << unreadErrors.front().text.c_str();
     if (unreadErrors.size() > 1)
       label << " (+" << int64(unreadErrors.size() - 1) << ")";
-    errorText->SetText(label);
-    errorText->SetToolTip(label);
+    errorText->SetMessage(label);
   }
   void KeepError(const char *error, int64 operation = 0, const char *path = "") {
     if (!*error || ErrorDismissed(operation, path) ||
-        (!unreadErrors.empty() && unreadErrors.back().text == error &&
-         unreadErrors.back().operation == operation && unreadErrors.back().path == path))
+        std::any_of(unreadErrors.begin(), unreadErrors.end(), [&](const UnreadError &item) {
+          return item.operation == operation && item.path == path && item.text == error;
+        }))
       return;
     // Full job errors remain available in their report.
     if (unreadErrors.size() == 24)
       unreadErrors.pop_back();
     unreadErrors.push_back({error, operation, path});
+    ++attentionSerial;
     ShowNextError();
   }
   BGroupView *choices;
@@ -256,10 +269,7 @@ public:
         .End();
     details->Hide();
     detailsButton = new BButton("Details", new BMessage(kShowJobs));
-    errorText = new BStringView("operation error", "");
-    errorText->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
-    errorText->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
-    errorText->SetTruncation(B_TRUNCATE_END);
+    errorText = new WrappedLabel("operation error", "");
     dismissError = new BButton("Dismiss error", new BMessage(kDismissError));
     errorRow = new BGroupView(B_HORIZONTAL, 8);
     errorRow->AddChild(errorText);
@@ -340,17 +350,22 @@ public:
            (*path && dismissedErrors.count({operation, path}) != 0);
   }
   void MessageReceived(BMessage *m) override {
+    const bool wasWaiting = choicesVisible;
     switch (m->what) {
     case kShowJobs:
       Toggle();
       break;
+    case kFileProgress:
+      if (m->GetInt32("state", 0) != 3 || m->GetInt64("operation", 0) <= lastFinished)
+        break;
+      [[fallthrough]];
     case kFileErrorSelected:
       if (const char *error = m->GetString("error", nullptr)) {
         const auto operation = m->GetInt64("operation", 0);
         const auto *path = m->GetString("path", "");
         if (ErrorDismissed(operation, path))
           break;
-        if (unreadErrors.empty() || unreadErrors.back().text != error)
+        if (m->what == kFileErrorSelected && (unreadErrors.empty() || unreadErrors.back().text != error))
           results->ShowFileError(error);
         KeepError(error, operation, path);
       }
@@ -433,7 +448,15 @@ public:
       if (!activeOperation || cancelling ||
           m->GetInt64("operation", 0) != activeOperation)
         break;
-      conflictRequest = m->GetInt64("request", -1);
+      const auto request = m->GetInt64("request", -1);
+      {
+        std::lock_guard<std::mutex> lock(owner->mutex);
+        if (request <= conflictRequest || request != owner->conflictSerial ||
+            !owner->awaitingAnswer || owner->answer >= 0 || owner->cancel)
+          break;
+      }
+      conflictRequest = request;
+      ++attentionSerial;
       for (int i = 0; i < 3; ++i) {
         const char *line = nullptr;
         bool present = m->FindString("detail", i, &line) == B_OK;
@@ -474,8 +497,7 @@ public:
       file->SetText(conflictPath);
       file->SetToolTip(conflictPath);
       ShowChoices(true);
-      // A worker is blocked on this choice. Unlike progress, bring it to the front.
-      owner->Show();
+      Expand(true);
       break;
     }
     case kJobAccepted:
@@ -549,6 +571,12 @@ public:
       // failure for another file, or a separate error in the final report.
       const auto *onlyFailedFile = m->GetString("onlyFailedFile", "");
       const bool dismissed = ErrorDismissed(operation, onlyFailedFile);
+      // A queued cancellation can finish before an older running operation.
+      if (operation && operation <= lastStarted && !m->GetBool("beforeStart", false)) {
+        if (operation <= lastFinished)
+          break;
+        lastFinished = operation;
+      }
       const bool activeDone = activeOperation && operation == activeOperation;
       if (activeDone) {
         if (m->GetBool("complete", false))
@@ -585,13 +613,18 @@ public:
       }
       const char *error;
       if (!dismissed) {
-        if (const auto *issue = m->GetString("issue", nullptr))
-          KeepError(issue, operation);
-        else
+        if (const auto *issue = m->GetString("issue", nullptr)) {
+          BString message(issue);
+          if (const auto *reason = m->GetString("error", nullptr))
+            message << "\n" << reason;
+          KeepError(message, operation);
+        } else
           for (int32 i = 0; m->FindString("error", i, &error) == B_OK; ++i)
             KeepError(error, operation);
       }
-      if (m->HasString("retainedSource")) {
+      if (!dismissed && m->GetBool("seriousResult", false))
+        KeepError(s, operation);
+      if (!dismissed && m->HasString("retainedSource")) {
         BString retained("Complete copy retained at: ");
         retained << m->GetString("retainedDestination", "");
         KeepError(retained, operation);
@@ -607,6 +640,12 @@ public:
       break;
     }
     UpdateVisibility();
+    // Popup controls run on their own looper. Let the owner refresh its mirror
+    // from current state, rather than posting text that may already be stale.
+    if (m->what == kDismissError || (wasWaiting && !choicesVisible)) {
+      BMessage refresh(kRefreshAttention);
+      owner->display.SendMessage(&refresh, (BHandler *)nullptr, 0);
+    }
   }
 };
 namespace {
@@ -618,7 +657,8 @@ public:
       : BGroupView("operations dock", B_VERTICAL, 0), queue(queue) {}
 
   void MessageReceived(BMessage *message) override {
-    if (message->what == kJobUpdate || message->what == kFileErrorSelected)
+    if (message->what == kJobUpdate || message->what == kFileErrorSelected ||
+        message->what == kRefreshAttention)
       queue.PresentEvent(*message);
     else
       BGroupView::MessageReceived(message);
@@ -666,6 +706,14 @@ private:
 OperationQueue::OperationQueue(BMessenger m)
     : dock(new OperationsDock(*this)), view(new ProgressView(this)), main(m) {
   dock->GroupLayout()->AddView(view);
+  attentionRow = new BGroupView("operation attention", B_HORIZONTAL, 8);
+  attentionText = new WrappedLabel("operation attention text", "");
+  auto *open = new BButton("Open operations", new BMessage(kShowJobs));
+  attentionRow->AddChild(attentionText);
+  attentionRow->AddChild(open);
+  open->SetTarget(main);
+  dock->AddChild(attentionRow);
+  attentionRow->Hide();
 }
 BView *OperationQueue::View() { return dock; }
 void OperationQueue::Start() {
@@ -707,7 +755,7 @@ void OperationQueue::SetSeparateWindow(bool value) {
   if (value) {
     const bool show = view->HasActivity();
     view->RemoveSelf();
-    dock->Hide();
+    RefreshAttention(true);
     view->SetCompact(false);
     popup = new OperationWindow(dock->Window(), view);
     if (show) {
@@ -724,7 +772,7 @@ void OperationQueue::SetSeparateWindow(bool value) {
     popup->Quit();
     popup = nullptr;
     dock->GroupLayout()->AddView(view);
-    dock->Show();
+    RefreshAttention(false);
     view->SetCompact(compact);
   }
 }
@@ -950,14 +998,28 @@ void OperationQueue::PresentEvent(BMessage &event) {
   std::optional<BAutolock> lock;
   if (popup && !lock.emplace(popup).IsLocked())
     return;
-  view->MessageReceived(&event);
-  if (popup && popup->IsHidden() &&
-      (event.what == kJobAccepted ||
-       event.what == kJobDone || event.what == kFileErrorSelected ||
-       (event.what == kJobUpdate && event.GetBool("start", false)))) {
-    view->Expand(true);
-    popup->Show();
+  if (event.what == kRefreshAttention) {
+    RefreshAttention(popup != nullptr);
+    return;
   }
+  const auto previous = view->attentionSerial;
+  view->MessageReceived(&event);
+  if (!popup)
+    return;
+  if (view->attentionSerial != previous) {
+    RefreshAttention(true);
+    // Activate the operations tab only if app_server confirms a real stack.
+    // A separate, unstacked window need not interrupt the user's current app.
+    if (BWindowStack(popup).CountWindows() > 1)
+      Show();
+  } else if (event.what == kJobDone || (event.what == kJobUpdate && event.GetBool("start", false)))
+    RefreshAttention(true);
+}
+
+void OperationQueue::RefreshAttention(bool separate) {
+  const auto text = separate ? view->AttentionText() : std::string();
+  attentionText->SetMessage(text.c_str());
+  Listi::SetViewVisible(attentionRow, !text.empty());
 }
 void OperationQueue::NotifyErrorDismissed(int64 operation, const char *path) {
   BMessage dismissed(kOperationErrorDismissed);
@@ -1297,6 +1359,9 @@ void OperationQueue::Loop() {
     if (details.Incomplete())
       summary << ". Job report storage unavailable; some details may be missing.";
     done.AddString("result", summary);
+    if (result.bulkRenameRecoveryNeeded || result.unconfirmedDeletions || result.partialDeletions ||
+        result.partialCopies || result.copyLimitations || result.recoverableMoves)
+      done.AddBool("seriousResult", true);
     if (!result.interruptedCopyFolder.empty())
       done.AddString("interruptedCopyFolder", result.interruptedCopyFolder.c_str());
     if (transfer) {

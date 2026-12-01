@@ -31,6 +31,7 @@
 #include <set>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <private/interface/WindowStack.h>
 using namespace Listi;
 std::atomic<int> failedWakes{0};
 std::atomic<int> rootDirectoryOpens{0};
@@ -144,8 +145,9 @@ int main(){
  check(compactTitle && std::string(compactTitle->Text()).find("Copied item19 to ") == 0 &&
            compactPath && compactPath->IsHidden() && compactSummary && compactSummary->IsHidden(),
        "ordinary success is one concise line with the destination");
- check(!popup->IsHidden() && !window->FindView("operations"),
-       "operation activity opens the separate presentation automatically");
+ check(popup->IsHidden() && !window->FindView("operations"),
+       "ordinary progress and success do not open or activate the presentation");
+ window->queue->Show();
  check(popup->SendBehind(window) == B_OK, "operations can be sent behind its browser");
  popup->Minimize(true);
  BMessage progressEvent(kJobUpdate);
@@ -162,6 +164,34 @@ int main(){
  popup->Lock();
  check(!popup->IsHidden() && popup->FindView("operation") == compactTitle,
        "Operations reopens the same report after closing the popup");
+ // Exercise app_server stacking rather than simulating a stack flag.
+ BWindowStack stack(window);
+ check(stack.AddWindow(popup) == B_OK && stack.HasWindow(popup), "fixture stacks operations with its owner");
+ popup->Unlock();
+ window->Activate();
+ window->Unlock();
+ check(wait([&] { return window->IsActive(); }), "browser tab is in front before attention");
+ BMessage stackedError(kFileErrorSelected);
+ stackedError.AddInt64("operation", ids.back());
+ stackedError.AddString("error", "Stacked transfer failed");
+ window->Lock();
+ window->queue->PresentEvent(stackedError);
+ window->Unlock();
+ check(wait([&] { return popup->IsActive(); }), "new error selects the real operations tab");
+ window->Lock();
+ window->Activate();
+ window->Unlock();
+ check(wait([&] { return window->IsActive(); }), "user returns to the browser tab");
+ window->Lock();
+ window->queue->PresentEvent(stackedError);
+ popup->Lock();
+ auto *ack = dynamic_cast<BButton *>(popup->FindView("Dismiss error"));
+ if (!ack) return 2;
+ operationsView->MessageReceived(ack->Message());
+ window->queue->PresentEvent(stackedError);
+ popup->Sync();
+ check(window->IsActive(), "duplicate and dismissed errors do not reselect the operations tab");
+ check(stack.RemoveWindow(popup) == B_OK, "fixture unstacks operations");
  popup->Unlock();
  window->queue->SetSeparateWindow(false);
  check(window->FindView("operations") == operationsView,
@@ -388,15 +418,11 @@ int main(){
    return 2;
  window->Lock();
  const auto request = window->conflicts.back().GetInt64("request", 0);
- window->Unlock();
- check(wait([&] {
-         if (!popup->Lock())
-           return false;
-         bool front = !popup->IsMinimized() && popup->IsActive();
-         popup->Unlock();
-         return front;
-       }), "an overwrite decision restores and activates the operations window");
- window->Lock();
+ auto *mirror = dynamic_cast<BTextView *>(window->FindView("operation attention text"));
+ check(mirror && !mirror->IsHidden() &&
+           std::string(mirror->Text()).find(window->conflicts.back().GetString("path", "")) != std::string::npos &&
+           window->FindView("Open operations") && popup->IsMinimized(),
+       "unstacked decision shows its path and Operations action in its owner without activation");
  window->queue->SetSeparateWindow(false);
  window->Unlock();
  check(window->queue->Answer(Decision::Skip, request) &&
@@ -419,7 +445,7 @@ int main(){
  check(wait([&] { return reportText().find("Copy:") != std::string::npos; }),
        "recent activity can be reopened");
  window->Lock();
- auto *notice = dynamic_cast<BStringView *>(window->FindView("operation error"));
+ auto *notice = dynamic_cast<BTextView *>(window->FindView("operation error"));
  auto *dismiss = notice ? dynamic_cast<BButton *>(notice->NextSibling()) : nullptr;
  BMessage error(kFileErrorSelected);
  error.AddString("error", "Unread transfer error");
