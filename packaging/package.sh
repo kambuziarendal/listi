@@ -13,6 +13,22 @@ stage=$(mktemp -d build/package.XXXXXX)
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 mkdir -p "$stage/apps" "$stage/data/licenses" "$stage/data/deskbar/menu/Applications" "$stage/documentation/packages/listi"
 cp "$1" "$stage/apps/Listi"
+# Include Listi in FileTypes even before its first launch. Use Haiku's
+# system definitions for lookup, but write only to the staged MIME database.
+(
+    cd "$stage"
+    mkdir -p data/mime_db
+    mimeset -f --all --mimedb data/mime_db \
+        --mimedb "$(finddir B_SYSTEM_DATA_DIRECTORY)/mime_db" apps/Listi
+    entry=data/mime_db/application/x-vnd.kambuzi-lister
+    catattr -r META:FILE_TYPES "$entry" > /dev/null
+    # The generated app hint points into this temporary staging directory.
+    rmattr META:PPATH "$entry"
+    if [ -e data/mime_db/application/x-vnd.be-directory ]; then
+        echo 'Refusing to package a replacement for the system Folder type.' >&2
+        exit 1
+    fi
+)
 mkdir -p "$stage/lib/listi"
 cp "${1%/*}/ListiHistory" "$stage/lib/listi/ListiHistory"
 cp PackageInfo "$stage/.PackageInfo"
