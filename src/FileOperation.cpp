@@ -2057,12 +2057,11 @@ Result Run(const Job &j, const Hooks &h) {
     return RunImageConversion(j, h);
   if (j.action == Action::CreateArchive || j.action == Action::ExtractArchive ||
       j.action == Action::EditArchive || j.action == Action::MoveArchive) {
-    // Archive routines make private intermediate calls to Run and use their
-    // synchronous Result to decide whether publication may proceed.
+    // Only creation/extraction record their outer publication. Private inner
+    // operations return synchronous results, detached from the public report.
     Hooks archive = h;
-    // Only ExtractArchive records outer folder publication. InnerCopyHooks
-    // still detaches the report from its private intermediate copy.
-    if (j.action != Action::ExtractArchive) archive.report.reset();
+    if (j.action == Action::EditArchive || j.action == Action::MoveArchive)
+      archive.report.reset();
     return RunArchiveJob(j, archive);
   }
   // Source-only actions must not depend on the location in the other pane.

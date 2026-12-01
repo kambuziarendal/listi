@@ -25,7 +25,7 @@ bool ReportName(const std::string &leaf) {
   if (first == std::string::npos) return false;
   const auto kind = leaf.substr(0, first);
   const auto prefix = first + 1;
-  return (kind == "copy" || kind == "ftp" || kind == "extract") && split > prefix && leaf.size() == split + 7 &&
+  return (kind == "copy" || kind == "ftp" || kind == "extract" || kind == "create") && split > prefix && leaf.size() == split + 7 &&
          leaf.find_first_not_of("0123456789", prefix) == split &&
          leaf.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", split + 1)
              == std::string::npos;
@@ -79,6 +79,7 @@ std::string SaveCopyReport(JobReportStore &details, const std::string &title, co
   std::string prefix = "copy-";
   if (details.IsFtpDownload()) prefix = "ftp-";
   if (details.IsExtraction()) prefix = "extract-";
+  if (details.IsArchiveCreation()) prefix = "create-";
   std::string pattern = (root / (prefix + std::to_string(real_time_clock_usecs()) + "-XXXXXX")).string();
   if (!mkdtemp(pattern.data()))
     throw std::runtime_error("Cannot reserve a saved copy report.");

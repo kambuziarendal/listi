@@ -68,7 +68,8 @@ private:
   int64 EnqueueLocked(const Listi::Job &, std::optional<struct stat> retry = {});
   void Loop();
   void Publish(const BMessage &);
-  void Finish(BMessage &, std::shared_ptr<Listi::JobReportStore>);
+  void Finish(BMessage &, std::shared_ptr<Listi::JobReportStore>,
+              std::shared_ptr<Listi::JobReportStore> liveOnlyDetails = {});
   bool CancelOne(int64 operation, bool waitingOnly);
   void PublishCancelled(const QueuedJob &);
   bool Proceed();

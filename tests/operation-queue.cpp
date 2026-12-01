@@ -368,6 +368,16 @@ int main(){
            finalPage.outcomes.front().source == removed.sources[50] &&
            finalPage.outcomes.front().status == "unprocessed",
        "a pending cancellation retains all untouched entries independently of the UI");
+ bool privateSnapshot = false;
+ if (pendingReport && !pendingReport->savedPath.empty()) {
+   std::string title, savedSummary;
+   auto saved = Listi::JobReportStore::OpenSnapshot(pendingReport->savedPath, title, savedSummary);
+   privateSnapshot = saved->IsArchiveCreation() && saved->OutcomeCount() == 0 &&
+       savedSummary.find("Cancelled before starting") != std::string::npos &&
+       savedSummary.find("Selected inputs: 51") != std::string::npos &&
+       bytes(pendingReport->savedPath).find("pending50") == std::string::npos;
+ }
+ check(privateSnapshot, "the saved cancellation keeps the input count but not the live page of source names");
  window->Lock();
  check(nextPage->IsEnabled() && reportText().find("Showing 1 to 50 of 51") != std::string::npos &&
            reportText().find("Not processed: " + removed.sources[0]) != std::string::npos,

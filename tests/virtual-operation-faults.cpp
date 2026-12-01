@@ -6,6 +6,7 @@
 // Real staging/dispatch code, deterministic fake network commit failures.
 #include "ArchiveVolumes.h"
 #include "ExtractionHistory.h"
+#include "ArchiveCreationHistory.h"
 #include "FileOperation.h"
 #include "FolderCompare.h"
 #include "ComparedCopyJob.h"
@@ -613,6 +614,48 @@ int main() {
             page.outcomes[1].status == "not confirmed" && saved->RetryFor(page.outcomes[1]).revision.empty() &&
             bytes.find("backend-private-diagnostic-canary") == std::string::npos,
             "offline extraction history binds delivered names to both staged completion and confirmed publication");
+      db.close();
+      unlink(snapshot.c_str());
+    }
+  }
+  {
+    const std::string privateInput = std::string(dir) + "/private-input-canary";
+    Job creation{Action::CreateArchive, {privateInput, privateInput + "-two"}, std::string(dir) + "/output.zip"};
+    creation.archivePasswordToken = 712345678;
+    creation.archiveEncryptNames = true;
+    const auto snapshot = std::string(dir) + "/creation.sqlite";
+    const std::pair<CreationPhase, const char *> phases[] = {
+        {CreationPhase::BeforeReservation, "Cancelled before starting"},
+        {CreationPhase::PrivateStaging, "Private staging is not publication"},
+        {CreationPhase::Occupied, "Destination already occupied"},
+        {CreationPhase::ReservationUnconfirmed, "reservation was not confirmed"},
+        {CreationPhase::Reserved, "archive may be incomplete"},
+        {CreationPhase::Written, "final confirmation incomplete"},
+        {CreationPhase::Confirmed, "Archive published and confirmed"}};
+    for (const auto &[phase, expected] : phases) {
+      auto details = JobReportStore::ForJob(creation, true);
+      details->CreationReached(phase);
+      // Neither a writer's progress/completions nor the queue's before-start
+      // cancellation rows are evidence about delivered members.
+      details->WriteOutcome({privateInput, creation.destination, "copied", "stage-canary"}, false);
+      if (phase != CreationPhase::Confirmed)
+        details->AddError("backend-canary with stage-canary and private-input-canary");
+      const bool beforeStart = phase == CreationPhase::BeforeReservation;
+      const auto summary = details->CreationSummary(beforeStart, beforeStart);
+      { std::ofstream create(snapshot, std::ios::binary); }
+      details->SaveSnapshot(snapshot, details->CreationTitle(), summary);
+      details.reset();
+      std::string title, savedSummary;
+      const auto saved = JobReportStore::OpenSnapshot(snapshot, title, savedSummary);
+      std::ifstream db(snapshot, std::ios::binary);
+      const std::string bytes(std::istreambuf_iterator<char>(db), {});
+      check(saved->IsArchiveCreation() && !saved->CanSaveReceipt() && !saved->CanPreviewRetry() &&
+            title == "Create archive: output.zip" && savedSummary == summary &&
+            savedSummary.find(expected) != std::string::npos &&
+            savedSummary.find("Selected inputs: 2") != std::string::npos && saved->OutcomeCount() == 0 &&
+            bytes.find("canary") == std::string::npos && bytes.find("712345678") == std::string::npos &&
+            access(creation.destination.c_str(), F_OK) != 0,
+            "offline creation history records the output boundary, not private inputs or inferred members");
       db.close();
       unlink(snapshot.c_str());
     }

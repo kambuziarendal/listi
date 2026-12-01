@@ -2,6 +2,7 @@
 #include "JobReportStore.h"
 #include "FileOperation.h"
 #include "ExtractionHistory.h"
+#include "ArchiveCreationHistory.h"
 #include "FileRevisionKey.h"
 #include "VirtualFile.h"
 #include <stdexcept>
@@ -93,10 +94,11 @@ struct JobReportStore::State {
   mutable std::mutex lock;
   size_t outcomes = 0, errors = 0, storedErrors = 0;
   bool incomplete = false;
-  enum class Kind { LocalCopy = 0, FtpDownload = 1, Extraction = 2 }; // Saved report_kind values.
+  enum class Kind { LocalCopy = 0, FtpDownload = 1, Extraction = 2, Creation = 3 }; // Saved report_kind values.
   Kind kind = Kind::LocalCopy;
   std::unique_ptr<ExtractionHistory> extraction;
-  std::vector<std::string> liveExtractionErrors;
+  std::unique_ptr<ArchiveCreationHistory> creation;
+  std::vector<std::string> liveArchiveErrors;
   // Raw URL keys are worker-only, never bound to SQL. Discard on handoff.
   std::map<std::string, FtpSelection> ftpEntries;
   // Keep a small high-priority sample if the temp filesystem fails. The real
@@ -145,6 +147,11 @@ std::shared_ptr<JobReportStore> JobReportStore::ForJob(const Job &job, bool capt
   auto report = std::make_shared<JobReportStore>(
       captureReceipt && job.action == Action::Copy && (!ftp || SafeReportName(job.destination)) ? job.destination : "",
       job.expectedDestination);
+  if (job.action == Action::CreateArchive) {
+    report->state->kind = State::Kind::Creation;
+    report->state->creation = std::make_unique<ArchiveCreationHistory>(job);
+    return report;
+  }
   if (job.action == Action::ExtractArchive) {
     report->state->kind = State::Kind::Extraction;
     report->state->extraction = std::make_unique<ExtractionHistory>(job);
@@ -174,7 +181,20 @@ std::shared_ptr<JobReportStore> JobReportStore::ForJob(const Job &job, bool capt
 
 bool JobReportStore::IsFtpDownload() const { return state->kind == State::Kind::FtpDownload; }
 bool JobReportStore::IsExtraction() const { return state->kind == State::Kind::Extraction; }
-bool JobReportStore::CanSaveReceipt() const { return !IsExtraction() && !copyDestination.empty(); }
+bool JobReportStore::IsArchiveCreation() const { return state->kind == State::Kind::Creation; }
+bool JobReportStore::CanSaveReceipt() const {
+  return (state->kind == State::Kind::LocalCopy || IsFtpDownload()) && !copyDestination.empty();
+}
+void JobReportStore::CreationReached(CreationPhase phase) {
+  if (state->creation) state->creation->phase = phase;
+}
+std::string JobReportStore::CreationSummary(bool cancelled, bool beforeStart) const {
+  return state->creation->Summary(cancelled, beforeStart, ErrorCount() != 0);
+}
+std::string JobReportStore::CreationTitle() const {
+  const auto &target = state->creation->destination;
+  return target.empty() ? "Create archive" : "Create archive: " + LocationLeaf(target);
+}
 bool JobReportStore::CanPreviewRetry() const {
   return state->kind == State::Kind::LocalCopy && !copyDestination.empty() && ErrorCount() > 0;
 }
@@ -254,7 +274,9 @@ EntryOutcome JobReportStore::FindOutcome(const std::string &source) {
 }
 
 void JobReportStore::WriteOutcome(const EntryOutcome &row, bool update, const std::string &selectedRoot) {
-  if (IsExtraction()) return; // Only ExtractionMember knows the public destination.
+  // ExtractionMember maps actual inner stages to public names. Archive creation
+  // reports only the publisher's single output, never its inputs as members.
+  if (IsExtraction() || IsArchiveCreation()) return;
   if (!IsFtpDownload()) {
     StoreOutcome(row, update);
     return;
@@ -336,11 +358,11 @@ void JobReportStore::StoreOutcome(const EntryOutcome &row, bool update) {
 void JobReportStore::AddError(const std::string &rawMessage) {
   std::string message = rawMessage;
   if (IsFtpDownload()) message = "FTP download error. See the selected entries below.";
-  if (IsExtraction()) {
+  if (IsExtraction() || IsArchiveCreation()) {
     // Keep live recovery diagnostics available, but never persist a tool's
     // stderr, credentials or a private staging path in the historical report.
-    if (state->liveExtractionErrors.size() < kEmergencyRows)
-      state->liveExtractionErrors.push_back(rawMessage);
+    if (state->liveArchiveErrors.size() < kEmergencyRows)
+      state->liveArchiveErrors.push_back(rawMessage);
     if (rawMessage == "The destination already exists or is unavailable. Choose another name; nothing was replaced." ||
         rawMessage == "Could not publish the extracted folder. Check the destination." ||
         rawMessage == "Archive changed during extraction." ||
@@ -348,6 +370,8 @@ void JobReportStore::AddError(const std::string &rawMessage) {
         rawMessage == "The destination folder was replaced. Choose it again." ||
         rawMessage == "A selected source was replaced. Select it again.")
       message = rawMessage;
+    else if (IsArchiveCreation())
+      message = "Archive creation reported an error. See the recorded publication outcome.";
     else
       message = "Extraction reported an error. See the recorded publication and member outcomes.";
   }
@@ -500,8 +524,8 @@ ReportPage JobReportStore::Page(size_t start, size_t limit) const {
   read("SELECT message FROM errors WHERE id BETWEEN ? AND ? ORDER BY id",
        start, std::min(end, s.storedErrors), [&](sqlite3_stmt *row) {
          const auto index = start + page.errors.size();
-         page.errors.emplace_back(index < s.liveExtractionErrors.size()
-             ? s.liveExtractionErrors[index] : String(row, 0));
+         page.errors.emplace_back(index < s.liveArchiveErrors.size()
+             ? s.liveArchiveErrors[index] : String(row, 0));
        });
   for (size_t i = std::max(start, s.storedErrors); i < std::min(end, errors); ++i)
     page.errors.push_back(s.recentErrors[i - s.storedErrors]);

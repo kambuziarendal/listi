@@ -928,11 +928,11 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   BMessage accepted(kJobAccepted);
   accepted.AddInt64("operation", operation);
   std::string title = retry ? "Retry copy" : Verb(j.action);
-  const auto leaf =
-      Listi::Leaf(j.sources.empty() ? j.destination : j.sources.front());
+  const bool creation = j.action == Listi::Action::CreateArchive;
+  const auto leaf = Listi::Leaf(creation || j.sources.empty() ? j.destination : j.sources.front());
   if (!leaf.empty()) {
     title += ": " + leaf;
-    if (j.sources.size() > 1)
+    if (j.sources.size() > 1 && !creation)
       title += " (+" + std::to_string(j.sources.size() - 1) + ")";
   }
   if (Listi::JobReportStore::IsFtpToLocalCopy(j)) title = "FTP download";
@@ -1020,18 +1020,29 @@ void OperationQueue::PublishCancelled(const QueuedJob &queued) {
   summary << Verb(queued.job.action) << ": Cancelled before starting.";
   done.AddString("result", summary);
   auto details = Listi::JobReportStore::ForJob(queued.job, false);
+  // Keep the waiting selection pageable in this window. Never back up its
+  // paths (including SQLite free pages) into the durable creation report.
+  std::shared_ptr<Listi::JobReportStore> liveOnlyDetails;
+  if (details->IsArchiveCreation())
+    liveOnlyDetails = std::make_shared<Listi::JobReportStore>();
+  auto &selection = liveOnlyDetails ? *liveOnlyDetails : *details;
   for (const auto &path : queued.job.sources)
-    details->WriteOutcome({path, "", "unprocessed", ""}, false);
+    selection.WriteOutcome({path, "", "unprocessed", ""}, false);
   if (queued.job.sources.empty() && !queued.job.destination.empty())
-    details->WriteOutcome({"", queued.job.destination, "unprocessed", ""}, false);
-  Finish(done, std::move(details));
+    selection.WriteOutcome({"", queued.job.destination, "unprocessed", ""}, false);
+  Finish(done, std::move(details), std::move(liveOnlyDetails));
 }
-void OperationQueue::Finish(
-    BMessage &done, std::shared_ptr<Listi::JobReportStore> details) {
+void OperationQueue::Finish(BMessage &done, std::shared_ptr<Listi::JobReportStore> details,
+                            std::shared_ptr<Listi::JobReportStore> liveOnlyDetails) {
   if (details->IsFtpDownload()) {
     done.AddBool("ftpDownloadReport", true);
     done.AddString("saveCopyTitle", Listi::TimestampedActivity("FTP download").c_str());
     done.ReplaceString("result", details->FtpSummary(done.GetBool("cancelled", false)).c_str());
+  }
+  if (details->IsArchiveCreation()) {
+    done.AddString("saveCopyTitle", Listi::TimestampedActivity(details->CreationTitle()).c_str());
+    done.ReplaceString("result", details->CreationSummary(done.GetBool("cancelled", false),
+                       done.GetBool("beforeStart", false)).c_str());
   }
   if (details->IsExtraction()) {
     done.AddString("saveCopyTitle", Listi::TimestampedActivity(details->ExtractionTitle()).c_str());
@@ -1059,6 +1070,10 @@ void OperationQueue::Finish(
       reportSummary += "\n" + notice;
       done.AddString("error", notice.c_str());
     }
+  }
+  if (liveOnlyDetails) {
+    liveOnlyDetails->Seal();
+    details = std::move(liveOnlyDetails);
   }
   auto report = std::make_shared<JobReport>(
       JobReport{std::move(reportSummary), std::move(details), std::move(savedPath)});
@@ -1285,6 +1300,8 @@ void OperationQueue::Loop() {
     BString title;
     if (ftpDownload) {
       title = "FTP download";
+    } else if (job.action == Listi::Action::CreateArchive) {
+      title << Verb(job.action) << ": " << Listi::Leaf(job.destination).c_str();
     } else {
       title << Verb(job.action) << ": ";
       if (job.sources.size() > 1)
@@ -1525,7 +1542,8 @@ void OperationQueue::Loop() {
         issue += ": " + Listi::LocationLeaf(failedSource);
       if (!ftpDownload && !job.destination.empty() && transfer)
         issue += " → " + job.destination;
-      issue += ftpDownload || details.IsExtraction() ? ". See Details for the recorded outcome." : ". Check Details before retrying.";
+      const bool historical = ftpDownload || details.IsExtraction() || details.IsArchiveCreation();
+      issue += historical ? ". See Details for the recorded outcome." : ". Check Details before retrying.";
       done.AddString("issue", issue.c_str());
     }
     const auto sample = details.Page(0, 4);

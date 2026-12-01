@@ -290,7 +290,7 @@ void JobResultsView::LoadSaved() {
           OperationQueue::JobReport{summary, std::move(details), *it}));
       clear->SetEnabled(true);
     }
-    ShowNotice((paths.empty() ? "No saved copy or extraction reports." :
+    ShowNotice((paths.empty() ? "No saved job reports." :
                 "Choose a saved job from the Job menu.") + warning);
   } catch (const std::exception &error) {
     ShowNotice(std::string("Cannot load saved copies: ") + error.what());

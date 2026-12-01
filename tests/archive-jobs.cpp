@@ -529,7 +529,13 @@ void *run(void *) {
     const auto payload = (flat ? "/" : "/folder/")+leaf;
     auto job=PrepareArchiveJob(false,{flat ? input+"/folder/"+leaf : input+"/folder",input+"/empty"});job.archiveFormat=f.id;
     SetArchiveDestination(job,out,"roundtrip"+f.extension);
-    job=DecodeJob(EncodeJob(job,0));auto result=Run(job,{});
+    job=DecodeJob(EncodeJob(job,0));
+    Hooks creationHooks;
+    if (f.id == "zip") creationHooks.report = JobReportStore::ForJob(job, false);
+    auto result = Run(job, creationHooks);
+    if (creationHooks.report)
+      check(creationHooks.report->CreationSummary(false, false).find("Archive published and confirmed") != std::string::npos &&
+            creationHooks.report->OutcomeCount() == 0, "ZIP job records its confirmed output without member claims");
     if(!result.errors.empty())std::cerr<<result.errors.front()<<std::endl;
     check(result.completed==1 && result.errors.empty(),f.id+" creates archive");
     if (f.id == "arj" || f.id == "rar5") {
@@ -644,9 +650,11 @@ void *run(void *) {
     substitute.fileDone = [&](const std::string &path, const std::string &) {
       finished.push_back(path);
     };
+    substitute.report = JobReportStore::ForJob(create, false);
     const auto rejected = RunArchiveJob(create, substitute);
     check(replaced && rejected.completed == 0 && !rejected.errors.empty() &&
-              !exists(create.destination) && finished.empty(),
+              !exists(create.destination) && finished.empty() &&
+              substitute.report->CreationSummary(false, false).find("No destination archive was created") != std::string::npos,
           "replaced staging output is never published or reported complete");
   }
   if (madeArchives.count("rar5")) {

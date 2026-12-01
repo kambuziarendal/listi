@@ -465,12 +465,26 @@ specific job shows its source and destination paths where available. Large
 reports have multiple pages, with errors first.
 The current window keeps the newest 24 finished jobs. In addition, Listi saves
 the newest 24 reports of each kind in your user settings (`Listi_copy_reports/`):
-local copies, FTP-to-local downloads and local archive extractions.
+local copies, FTP-to-local downloads, local archive extractions and local archive creations.
 These include outcomes, not file contents.
 After restarting, open **Operations > Details**, click **Saved copies** and
 choose a timestamped job in the **Job** menu. This only reads the reports; it
 does not open the recorded source files or start a job. **Clear finished**
 clears the window’s list; it does not remove saved copies or recovery records.
+
+For **Files > Archives > Create archive…**, choose **Create archive: _output
+name_**. The report shows the requested destination, number of selected inputs
+and what happened to the **single archive output**. Private staging did not
+create a destination file. A name already occupied was not replaced. If the
+job reserved a name but could not confirm the write, the file may be incomplete.
+A recorded write can also lack final identity, directory-flush or recovery
+confirmation. **Archive published and confirmed** means the job completed
+those checks at the time, not that Listi verified each member or that the file
+still exists. When a waiting job is cancelled before starting, this window
+can still show its selected inputs as **Not processed**. Those pages are not
+saved. The durable report contains no source list, password, staging paths or
+raw tool output. Viewing it does not open any files from the job or offer
+retry or a checksum receipt.
 
 For **Files > Archives > Extract to folder…**, choose **Extract archive: _folder name_**.
 The report identifies the local archive and the requested output folder.

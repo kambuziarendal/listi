@@ -9,6 +9,7 @@
 
 namespace Listi {
 enum class ExtractionPublication;
+enum class CreationPhase;
 std::string OutcomeLabel(const std::string &status);
 
 struct ReportPage {
@@ -33,6 +34,10 @@ public:
   static std::shared_ptr<JobReportStore> ForJob(const Job &, bool captureReceipt);
   bool IsFtpDownload() const;
   bool IsExtraction() const;
+  bool IsArchiveCreation() const;
+  void CreationReached(CreationPhase);
+  std::string CreationSummary(bool cancelled, bool beforeStart) const;
+  std::string CreationTitle() const;
   bool CanSaveReceipt() const;
   bool CanPreviewRetry() const;
   // The queue owns the outer report. Inner copies only contribute definite
