@@ -56,7 +56,7 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Undo journal:** Record moves and renames. Offer reversal only when the original operation can still be safely undone without overwriting another entry.
 - **Dry-run mode:** Explore a global switch that shows what each action would do in a readable log without changing files.
 - **Optional sounds:** Use Haiku system sounds for events such as a long copy finishing or a job failing, rather than playing a sound for each file.
-- **Find similar files:** Build an editable BFS query from a selected file. Preview criteria such as matching artist or type, or a size or date range, before running the search.
+- **Find similar files:** Listi → Find similar files opens an editable draft from one local file’s stored MIME type, byte size and modification day. Artist-specific criteria remain a possible extension.
 - **File provenance:** Optionally record a copy or download source and job identifier in searchable BFS attributes. Omit credentials and private URL parameters.
 - **Copy receipts:** Offer a portable checksum manifest for the files actually delivered by a job, verifiable later on another machine.
 - **Background integrity checks:** Explore using the Deskbar helper to compare file contents with saved SHA-256 values when modification times appear unchanged. Report a mismatch for inspection, not as proof of corruption.

@@ -649,6 +649,38 @@ class MainWindow : public Listi::WorkingWindow {
     case Listi::kFlatView:
       split->OpenFlat(shelf.Model());
       break;
+    case kFindSimilar: try {
+      auto &panel = split->Panel(source);
+      const auto path = panes[source]->SelectedPath();
+      const auto ids = panes[source]->SelectedLocalIdentities(1);
+      if (panel.Current() != PanelPage::Files || !ids.count(path) ||
+          !panes[source]->SelectedFolder().empty())
+        throw std::runtime_error("Select one local regular file first.");
+      BMessage seed(kFindSimilar);
+      if (seed.AddString("path", path.c_str()) != B_OK ||
+          seed.AddInt64("device", ids.at(path).device) != B_OK ||
+          seed.AddInt64("inode", ids.at(path).inode) != B_OK ||
+          seed.AddInt32("pane", source) != B_OK)
+        throw std::runtime_error("Could not prepare the selected file.");
+      BMessenger target;
+      if (prefs.IsSmidja()) {
+        split->OpenSearch(savedNavigation.SearchStore());
+        if (panel.Current() != PanelPage::Search)
+          break;
+        target = panel.SearchMessenger();
+      } else {
+        if (!searchWindow.IsValid())
+          searchWindow = OpenFileSearch(BMessenger(this), source, panes[source]->SearchRoot(),
+                                        savedNavigation.SearchStore());
+        target = searchWindow;
+      }
+      if (target.SendMessage(&seed) != B_OK)
+        throw std::runtime_error("Could not open the query builder.");
+      break;
+    } catch (const std::exception &e) {
+      PostMainWindowNotice(e.what());
+      break;
+    }
     case kSearch:
       if (prefs.IsSmidja()) {
         split->OpenSearch(savedNavigation.SearchStore());
@@ -970,6 +1002,9 @@ public:
     menu->FindItem(Listi::kTabRight)->SetEnabled(filePage && bar.Index() + 1 < bar.Count());
     menu->FindItem(Listi::kTabReopen)->SetEnabled(filePage && bar.CanReopen());
     menu->FindItem(Listi::kTabAlways)->SetMarked(prefs.alwaysFolderTabs);
+    const auto selectedPath = pane.SelectedPath();
+    menu->FindItem(kFindSimilar)->SetEnabled(filePage && !selectedPath.empty() &&
+        selectedPath.front() == '/' && pane.SelectedFolder().empty());
     menu->FindItem(kSelectedBrowser)->SetEnabled(filePage && !pane.SelectedFolder().empty());
     menu->SetFolderTree(page == PanelPage::Files && pane.CanToggleTree(),
                         SidebarHasTree(pane.Sidebar()));

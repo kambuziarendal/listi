@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include "QueryBuilder.h"
+#include "RenameDate.h"
+#include <Entry.h>
+#include <MimeType.h>
+#include <NodeInfo.h>
+#include <Query.h>
+#include <String.h>
+#include <Volume.h>
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <StringView.h>
@@ -35,14 +42,20 @@ QueryBuilder::QueryBuilder() : BGroupView("query builder", B_VERTICAL, 4) {
   from = new BTextControl("query from", "Modified from:", "", nullptr);
   through = new BTextControl("query through", "Modified through:", "", nullptr);
   preview = new BButton("preview built query", "Preview matches", new BMessage(kPreviewBuiltQuery));
+  discard = new BButton("discard similar", "Discard suggestion", new BMessage(kDiscardSimilar));
   feedback = new BStringView("query builder status", "");
   feedback->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
   feedback->SetTruncation(B_TRUNCATE_END);
-  BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
+  units = new BStringView("query units", "1 MB = 1,000,000 bytes. Local modification dates are inclusive.");
+  phraseControls = new BGroupView(B_VERTICAL, 4);
+  BLayoutBuilder::Group<>(phraseControls, B_VERTICAL, 4)
       .Add(new BStringView("phrase syntax", "images / audio / videos from last year over N MB"))
-      .Add(phrase).Add(review).Add(type).Add(threshold)
-      .Add(new BStringView("query units", "1 MB = 1,000,000 bytes. Local modification dates are inclusive."))
-      .Add(from).Add(through).Add(preview).Add(feedback).AddGlue();
+      .Add(phrase).Add(review);
+  BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
+      .Add(phraseControls).Add(type).Add(threshold).Add(units)
+      .Add(from).Add(through).AddGroup(B_HORIZONTAL, 4).Add(preview).Add(discard).End()
+      .Add(feedback).AddGlue();
+  discard->Hide();
   EnableDraft(false);
 }
 void QueryBuilder::AllAttached() {
@@ -50,6 +63,7 @@ void QueryBuilder::AllAttached() {
   phrase->SetTarget(this);
   review->SetTarget(this);
   preview->SetTarget(Parent());
+  discard->SetTarget(Parent());
 }
 void QueryBuilder::EnableDraft(bool enabled) {
   for (auto field : {type, threshold, from, through}) {
@@ -58,9 +72,67 @@ void QueryBuilder::EnableDraft(bool enabled) {
   }
   preview->SetEnabled(enabled);
 }
+void QueryBuilder::SimilarMode(bool enabled) {
+  if (similar == enabled) return;
+  similar = enabled;
+  if (enabled) {
+    phraseControls->Hide();
+    discard->Show();
+  } else {
+    discard->Hide();
+    phraseControls->Show();
+  }
+  type->SetLabel(enabled ? "Exact MIME type:" : "MIME family:");
+  threshold->SetLabel(enabled ? "Exact size (bytes):" : "Larger than (MB):");
+  units->SetText(enabled ? "Blank criteria are omitted. Dates are local modification dates."
+                         : "1 MB = 1,000,000 bytes. Local modification dates are inclusive.");
+}
+namespace {
+bool ExactMime(const std::string &mime) {
+  return BMimeType::IsValid(mime.c_str()) && mime.find('/') != std::string::npos &&
+         mime.find_first_of("*?[]\\") == std::string::npos;
+}
+}
+void QueryBuilder::FromFile(const std::string &path, int64 device, int64 inode) {
+  DiscardSuggestion();
+  BEntry entry(path.c_str(), false);
+  BNode node(&entry);
+  struct stat st;
+  if (path.empty() || path.front() != '/' || node.GetStat(&st) != B_OK ||
+      !S_ISREG(st.st_mode) || st.st_dev != device || int64(st.st_ino) != inode)
+    throw std::runtime_error("Selected file changed or is not a regular file. Refresh and select again.");
+  BVolume volume(st.st_dev);
+  if (volume.InitCheck() != B_OK || !volume.KnowsQuery())
+    throw std::runtime_error("The selected file's volume does not support BFS queries.");
+  char stored[B_MIME_TYPE_LENGTH] = {};
+  BNodeInfo info(&node);
+  const bool hasType = info.GetType(stored) == B_OK && ExactMime(stored);
+  auto day = LocalCalendarDate(st.st_mtime);
+  if (day.size() != 10 || day < "1970-01-01") day.clear();
+  SimilarMode(true);
+  EnableDraft(true);
+  type->SetText(hasType ? stored : "");
+  threshold->SetText(std::to_string(st.st_size).c_str());
+  from->SetText(day.c_str());
+  through->SetText(day.c_str());
+  std::string note = "Selected file: exact size";
+  note += hasType ? ", stored MIME type" : "; MIME type unknown or unsupported (omitted)";
+  note += day.empty() ? "; modification date unavailable (omitted)." : ", modification day.";
+  feedback->SetText(note.c_str());
+  feedback->SetToolTip(note.c_str());
+}
+
+void QueryBuilder::DiscardSuggestion() {
+  SimilarMode(false);
+  reviewed.clear();
+  EnableDraft(false);
+  feedback->SetText("Interpret a phrase to review its criteria.");
+  feedback->SetToolTip(feedback->Text());
+}
+
 void QueryBuilder::MessageReceived(BMessage *message) {
   if (message->what == kPhraseChanged) {
-    if (reviewed != phrase->Text()) {
+    if (!similar && reviewed != phrase->Text()) {
       reviewed.clear();
       EnableDraft(false);
       feedback->SetText("Interpret the phrase to review its criteria.");
@@ -72,6 +144,7 @@ void QueryBuilder::MessageReceived(BMessage *message) {
     return;
   }
   try {
+    SimilarMode(false);
     std::string input = phrase->Text();
     for (char &c : input) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     std::istringstream words(input);
@@ -102,6 +175,38 @@ void QueryBuilder::MessageReceived(BMessage *message) {
   feedback->SetToolTip(feedback->Text());
 }
 SearchRequest QueryBuilder::Criteria() const {
+  if (similar && preview->IsEnabled()) {
+    SearchRequest request;
+    request.predicate = true;
+    request.filters.fromDate = from->Text();
+    request.filters.throughDate = through->Text();
+    SearchFilters values = request.filters;
+    values.minimumSize = threshold->Text();
+    const auto compiled = CompileSearchFilters(values);
+    std::string mime = type->Text();
+    BQuery formula;
+    auto require = [](status_t status) {
+      if (status != B_OK) throw std::runtime_error("Could not build the BFS predicate.");
+    };
+    if (!mime.empty()) {
+      if (!ExactMime(mime))
+        throw std::runtime_error("Enter an exact MIME type or leave it blank.");
+      require(formula.PushAttr("BEOS:TYPE"));
+      require(formula.PushString(mime.c_str()));
+      require(formula.PushOp(B_EQ));
+    }
+    if (compiled.minimum >= 0) {
+      require(formula.PushAttr("size"));
+      require(formula.PushInt64(compiled.minimum));
+      require(formula.PushOp(B_EQ));
+      if (!mime.empty()) require(formula.PushOp(B_AND));
+    } else if (mime.empty())
+      throw std::runtime_error("Keep a MIME type or size for the indexed search.");
+    BString expression;
+    require(formula.GetPredicate(&expression));
+    request.expression = expression.String();
+    return request;
+  }
   if (reviewed.empty() || reviewed != phrase->Text())
     throw std::runtime_error("Interpret the current phrase first. No search was run.");
   std::string mime = type->Text();

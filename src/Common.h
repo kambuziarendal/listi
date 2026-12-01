@@ -95,6 +95,7 @@ enum : uint32 {
   kSame = 'same',
   kRefresh = 'rfsh',
   kSearch = 'srch',
+  kFindSimilar = 'fsim',
   kRevealSearch = 'srev',
   kFilter = 'fltr',
   kFilterChanged = 'flch',

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "Common.h"
 #include "MainWindow.h"
+#include "PanelTools.h"
+#include "Pane.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
 #include "SearchResultsView.h"
@@ -47,6 +49,7 @@ int main() {
   const auto first = jan1(year), end = jan1(year + 1);
   const std::map<std::string, File> files{
       {"first.bin", {"image/png", 5000001, first}},
+      {"same-but-no-extension", {"image/png", 5000001, first}},
       {"last", {"image/jpeg", 5000002, end - 1}},
       {"too-early", {"image/png", 5000001, first - 1}},
       {"too-late", {"image/png", 5000001, end}},
@@ -64,6 +67,11 @@ int main() {
     timespec times[2]{{now, 0}, {file.modified, 0}};
     assert(utimensat(AT_FDCWD, path.c_str(), times, 0) == 0);
   }
+  const auto unknown = root / "untyped.jpg";
+  int empty = open(unknown.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
+  assert(empty >= 0 && close(empty) == 0);
+  BNode untyped(unknown.c_str());
+  untyped.RemoveAttr("BEOS:TYPE");
   Preferences prefs;
   prefs.workspace = Workspace::tviskipt;
   BrowserRequest request;
@@ -111,7 +119,7 @@ int main() {
   auto builder = [&] {
     auto choice = section->FindItem("Query builder");
     assert(choice && static_cast<BInvoker *>(choice)->Invoke() == B_OK);
-    wait("builder visible", [&] { return !field("query phrase")->IsHidden(); });
+    wait("builder visible", [&] { return !field("query MIME")->IsHidden(); });
   };
   auto invoke = [&](const char *name) {
     auto control = button(name);
@@ -131,7 +139,7 @@ int main() {
          field("query through")->Text() == std::to_string(year) + "-12-31" &&
          !strcmp(field("query MIME")->Text(), "image/*") && !strcmp(field("query threshold")->Text(), "5"));
   assert(!results->CountRows());
-  preview({"first.bin", "last"});
+  preview({"first.bin", "same-but-no-extension", "last"});
   builder();
   field("query MIME")->SetText("audio/*");
   field("query threshold")->SetText("1");
@@ -146,9 +154,71 @@ int main() {
   assert(!field("query phrase")->IsHidden() && names() == std::set<std::string>{"edited"});
   assert(static_cast<BInvoker *>(section->FindItem("Results"))->Invoke() == B_OK);
   wait("result controls", [&] { return field("query phrase")->IsHidden(); });
+  auto similar = [&](const char *leaf) {
+    window->Unlock();
+    assert(browser->Lock());
+    auto panel = dynamic_cast<Listi::PanelTools *>(browser->FindView("first panel tools"));
+    assert(panel && panel->Files().MatchPattern(leaf, true) == 1);
+    browser->MenusBeginning();
+    auto action = menu->FindItem(kFindSimilar);
+    assert(action && action->IsEnabled() && static_cast<BInvoker *>(action)->Invoke() == B_OK);
+    browser->MenusEnded();
+    browser->Unlock();
+    assert(window->Lock());
+    wait("Find similar files opens a draft", [&] {
+      return !field("query MIME")->IsHidden() && strstr(label("search status"), leaf) &&
+             button("preview built query")->IsEnabled();
+    });
+    assert(!results->CountRows() && !*field("search expression")->Text());
+    assert(root == field("search scope")->Text());
+  };
+  similar("first.bin");
+  assert(!strcmp(field("query MIME")->Text(), "image/png") &&
+         !strcmp(field("query threshold")->Text(), "5000001") &&
+         field("query from")->Text() == std::to_string(year) + "-01-01" &&
+         !strcmp(field("query through")->Text(), field("query from")->Text()));
+  preview({"first.bin", "same-but-no-extension"});
+  builder();
+  field("query MIME")->SetText("audio/mpeg");
+  preview({"wrong.jpg"});
+  similar("untyped.jpg");
+  assert(!*field("query MIME")->Text() && !strcmp(field("query threshold")->Text(), "0"));
+  assert(strstr(label("query builder status"), "MIME type unknown"));
+  invoke("discard similar");
+  wait("discarded without a search", [&] {
+    return field("query MIME")->IsHidden() && strstr(label("search status"), "Suggestion discarded");
+  });
+  assert(!results->CountRows() && !*field("search expression")->Text());
   window->Quit();
+  puts("PASS Listi > Find similar files: selected stored MIME, exact bytes and local day, two exact matches, edited MIME, untyped .jpg omitted and discarded without searching.");
   assert(browser->Lock());
   browser->Quit();
+  prefs.workspace = Workspace::smidja;
+  browser = CreateMainWindow(prefs, {}, {}, false, {}, false, request);
+  browser->Show();
+  assert(browser->Lock());
+  auto panel = dynamic_cast<Listi::PanelTools *>(browser->FindView("first panel tools"));
+  assert(panel);
+  for (int i = 0; panel->Files().IsScanning() && i < 600; ++i) {
+    browser->Unlock();
+    snooze(10000);
+    assert(browser->Lock());
+  }
+  assert(panel->Files().MatchPattern("first.bin", true) == 1);
+  BMessage openSimilar(kFindSimilar);
+  browser->MessageReceived(&openSimilar);
+  assert(panel->Current() == Listi::PanelPage::Search);
+  auto view = panel->Page(Listi::PanelPage::Search);
+  auto mime = dynamic_cast<BTextControl *>(view->FindView("query MIME"));
+  for (int i = 0; mime->IsHidden() && i < 600; ++i) {
+    browser->Unlock();
+    snooze(10000);
+    assert(browser->Lock());
+  }
+  assert(!mime->IsHidden() && !strcmp(mime->Text(), "image/png"));
+  assert(!dynamic_cast<Listi::SearchResultsView *>(view->FindView("search results"))->CountRows());
+  browser->Quit();
+  puts("PASS Smiðja: selected file opened the editable draft in the embedded search without running.");
   for (const auto &[name, file] : files) {
     struct stat st;
     assert(!stat((root / name).c_str(), &st) && st.st_size == file.bytes && st.st_mtime == file.modified);

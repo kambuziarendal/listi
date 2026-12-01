@@ -631,6 +631,32 @@ public:
       hint->SetToolTip(text);
       break;
     }
+    case kDiscardSimilar:
+      builder->DiscardSuggestion();
+      SelectSection(0);
+      Status("Suggestion discarded.");
+      break;
+    case kFindSimilar: {
+      if (busy || saving) {
+        Status("Finish the current search or save before finding similar files.");
+        break;
+      }
+      try {
+        const std::string path = m->GetString("path", "");
+        builder->FromFile(path, m->GetInt64("device", -1), m->GetInt64("inode", -1));
+        pane = m->GetInt32("pane", pane);
+        BMessage fresh(kLoad);
+        MessageReceived(&fresh);
+        savedMenu->ItemAt(0)->SetMarked(true);
+        const auto folder = path.substr(0, path.rfind('/'));
+        root->SetText(folder.empty() ? "/" : folder.c_str());
+        SelectSection(3);
+        Status("Based on " + path + ". Review the criteria before searching its folder.");
+      } catch (const std::exception &error) {
+        Status(error.what());
+      }
+      break;
+    }
     case kPreviewBuiltQuery: {
       if (busy || saving) {
         Status("Finish the current search or save before previewing.");
@@ -862,6 +888,7 @@ public:
   void MessageReceived(BMessage *message) override {
     // Preserve the window messenger contract for callers outside Smiðja.
     switch (message->what) {
+    case kFindSimilar:
     case kSearch:
       Activate();
       // fall through

@@ -827,6 +827,15 @@ Select a local regular file and choose its format explicitly: **Listi → Import
 
 In **Smiðja**, **Listi > Find files** (Command+Shift+F) opens **Search** in the active panel. Enter a name fragment and press Enter. Click **Files** to return to the same file list, then **Search** to resume without restarting. **Quick view** opens **Preview** in the opposite panel. Close a tool with **×**; closing the last tool removes the tab row. Outside Smiðja, Find files still opens its own window.
 
+Select one local regular file and choose **Listi → Find similar files…** to
+open **Find files → Query builder**. The draft uses its stored MIME type,
+exact size in bytes and local modification day. Edit these fields before
+choosing **Preview matches**. Clear either date to open that end of the range;
+keep at least a size or exact type. Missing or unsupported values are noted
+and omitted, never inferred from the filename. The search includes the
+selected file’s folder and its subfolders on that query-capable volume; the
+file itself can match. **Discard suggestion** returns to Results without searching.
+
 In **Find files → Query builder**, enter a phrase such as `images from last year over 5 MB`
 and click **Interpret phrase**. The supported English pattern is
 `images|audio|videos from last year over N MB`, with a non-negative whole number
