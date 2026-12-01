@@ -119,6 +119,9 @@ struct Hooks {
   std::function<Decision(const CopyConflict &)> copyConflict;
   // Offered only by ordinary Copy, never Move or private staging.
   std::function<bool(const std::string &, const std::string &)> confirmFatCopy;
+  // Only for a selected BFS file going to attribute-less FAT. Consent applies
+  // to this copy, never to retiring the source or to other selected files.
+  std::function<bool(const std::string &, const std::string &, const std::string &)> confirmFatMoveCopy;
   // Outlives private staging, whose temporary file is NOT the only input.
   std::function<void(const std::string &, const struct stat &)> checkOverwrite;
 };
@@ -140,7 +143,7 @@ struct Result {
   int completed = 0, skipped = 0;
   bool cancelled = false;
   bool copyLimitations = false;
-  int recoverableMoves = 0;
+  int recoverableMoves = 0, copiedInsteadOfMoved = 0;
   std::vector<std::string> errors;
   std::vector<std::pair<std::string, std::string>> completedRoots;
   // A cancelled local move left a complete copy and removed no source entries.
@@ -151,10 +154,16 @@ struct Result {
   bool bulkRenameRecoveryNeeded = false;
   // Do not reread this folder automatically after a removable transfer lost it.
   std::string interruptedCopyFolder;
+  // The compact notice names one stage; the job report records every path.
+  std::string firstUnconfirmedStage;
   // For EditArchive, identifies the verified output under its published name.
   std::string publishedArchiveVersion;
   int partialDeletions = 0;
   int unconfirmedDeletions = 0;
+  bool NeedsRecoveryAttention() const {
+    return bulkRenameRecoveryNeeded || unconfirmedDeletions || partialDeletions ||
+           partialCopies;
+  }
   int partialCopies = 0; // Selected folders changed but not fully copied.
 };
 Result Run(const Job &, const Hooks &);

@@ -237,6 +237,9 @@ void MainWindowMenu::SetTransferDirection(const char *direction) {
 }
 
 void MainWindowMenu::SetWorkspace(const WorkspaceLayout &layout, bool quickView) {
+  for (auto command : {Listi::kTerminalBeside, Listi::kTerminalLeft})
+    if (auto item = FindItem(command))
+      item->SetEnabled(!layout.IsEinn());
   if (auto item = FindItem(kSame))
     item->SetEnabled(!layout.SinglePane());
   if (auto item = FindItem(kSwitch)) {

@@ -268,6 +268,7 @@ bool TerminalDock::TransferTo(int64 requested, TerminalDock &destination, int ta
   auto replacement = std::make_unique<TerminalPanel>(owner, lister);
   replacement->Hide();
   replacement->SetDockSide(side);
+  replacement->SetPositionVisible(positionAvailable);
   if (!band->GroupLayout()->AddView(index, replacement.get()))
     return false;
 
@@ -287,6 +288,7 @@ bool TerminalDock::TransferTo(int64 requested, TerminalDock &destination, int ta
     target.panel = panel;
     panel->SetOwner(destination.owner, targetLister);
     panel->SetDockSide(destination.side);
+    panel->SetPositionVisible(destination.positionAvailable);
     panel->SetPlacement(false, target.placement = ++destination.generation);
     target.visible = true;
   } else {
@@ -348,8 +350,17 @@ void TerminalDock::Show(int lister) {
   UpdateVisibility();
 }
 
+void TerminalDock::SetPositionAvailable(bool available) {
+  positionAvailable = available;
+  if (!available && IsSideDock(side))
+    SetSide(TerminalSide::Below);
+  for (auto &session : sessions)
+    if (session.panel)
+      session.panel->SetPositionVisible(available);
+}
+
 void TerminalDock::SetSide(TerminalSide requested) {
-  if (side == requested)
+  if ((!positionAvailable && IsSideDock(requested)) || side == requested)
     return;
   TerminalPanel *focused = nullptr;
   for (auto &session : sessions)
@@ -378,6 +389,8 @@ void TerminalDock::SetSide(TerminalSide requested) {
 }
 
 bool TerminalDock::Move(int64 requested) {
+  if (!positionAvailable)
+    return false;
   const int lister = FindSession(requested);
   if (lister < 0 || !sessions[lister].visible)
     return false;
@@ -468,6 +481,7 @@ bool TerminalDock::ReturnPanel(int lister) {
   returning->SetTabLabel(session.DisplayLabel());
   returning->SetDockSide(side);
   returning->SetPlacement(false, session.placement = ++generation);
+  returning->SetPositionVisible(positionAvailable);
   session.detached = {};
   window->Quit();
   return true;

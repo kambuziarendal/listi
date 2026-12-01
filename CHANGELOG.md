@@ -2,6 +2,15 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
 
+## [0.38.0-50 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-50)
+
+- Moving a BFS file to FAT verifies the final copy before moving the original to Trash. If attributes cannot be preserved, choose Copy without attributes to retain the original or Cancel move. Unsupported Trash messages explain the copy alternative.
+- Ordinary successful moves stay in the background. Errors and decisions remain visible; the Operations log lists timestamped notices newest first without duplicating errors. Read and write failures retain the affected paths and report what was delivered.
+- Opening a local HPKG uses the configured system association. An HPKG inside an archive can be viewed with HaikuDepot; for an ordinary archive member, Listi explains how to open a local copy without extracting it automatically.
+- In Einn, CLI position controls no longer offer unavailable layouts. Thumbnails can show a still frame for a local video when a suitable decoder is installed.
+
+See the [package verification record and limitations](docs/VERIFICATION.md#0380-50-public-alpha).
+
 ## [0.38.0-49 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49)
 
 The download is the exact HPKG from the [November 30 BFS qualification](docs/VERIFICATION.md#0380-49-public-alpha). It includes the changes below and those in the earlier revision 49 test builds. Physical FAT/USB disconnects remain unqualified.

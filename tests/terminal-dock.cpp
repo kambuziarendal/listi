@@ -168,6 +168,33 @@ public:
            panel->StartFolder() == (removeTarget ? original : target.string());
   }
 
+  void SetPositionAvailable(bool available) { dock->SetPositionAvailable(available); }
+
+  bool CheckPositionTransitions(TerminalPanel &panel) {
+    auto *button = dynamic_cast<BButton *>(panel.FindView("terminal position"));
+    if (!button || !button->IsHidden())
+      return false;
+    const BMessage queued(*button->Message());
+    SetPositionAvailable(true);
+    if (button->IsHidden() || !dock->Move(panel.Placement()) || !DockIs(B_HORIZONTAL, 0))
+      return false;
+    SetPositionAvailable(false);
+    dock->ApplyPlacement(queued);
+    if (!DockIs(B_VERTICAL, 0))
+      return false;
+    dock->ApplyPlacement(BMessage(kTerminalAbove));
+    for (const auto command : {kTerminalBeside, kTerminalLeft}) {
+      dock->ApplyPlacement(BMessage(command));
+      if (!DockIs(B_VERTICAL, 1))
+        return false;
+    }
+    if (!button->IsHidden() || dock->OpenPlacement(1) || !panel.Active())
+      return false;
+    dock->ApplyPlacement(BMessage(kTerminalBelow));
+    SetPositionAvailable(true);
+    return !button->IsHidden() && DockIs(B_VERTICAL, 0);
+  }
+
   bool DockIs(orientation direction, int32 workspaceIndex) const {
     return split->Orientation() == direction &&
            split->GetLayout()->IndexOfView(FindView("file panels")) ==
@@ -443,10 +470,13 @@ int main() {
     owner->Show();
     TerminalPanel *panel = nullptr;
     Check(WithWindow(main, [&](BWindow &) {
+            owner->SetPositionAvailable(false);
             panel = owner->Start(fixture.path);
             return panel != nullptr;
           }),
           "start CLI in the file window");
+    Check(WithWindow(main, [&](BWindow &) { return owner->CheckPositionTransitions(*panel); }),
+          "single-panel startup and live layout switches guard dock position commands");
     Check(WithWindow(main, [&](BWindow &) { return owner->CheckOwnerLabel(0); }),
           "tab-specific CLI tracks rename, reorder, close and reopen without changing owner");
     Check(WithWindow(main, [&](BWindow &) {

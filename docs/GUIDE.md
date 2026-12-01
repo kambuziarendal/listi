@@ -1,6 +1,6 @@
 # Workflow guide
 
-This guide describes the [0.38.0-49 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49). For revision 37, use the [guide from that release](https://github.com/kambuziarendal/listi/blob/v0.38.0-37/docs/GUIDE.md), but **do not run its physical USB disconnect test**. On either version, finish the write and unmount before disconnecting a FAT drive. [Physical USB incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
+This guide describes the [0.38.0-50 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-50). For revision 37, use the [guide from that release](https://github.com/kambuziarendal/listi/blob/v0.38.0-37/docs/GUIDE.md), but **do not run its physical USB disconnect test**. On either version, finish the write and unmount before disconnecting a FAT drive. [Physical USB incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
 
 **Start with a task**
 
@@ -139,7 +139,9 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   reopen it. Saving a place is not saving credentials.
 - **Same folder in other panel:** open the active location on the other side.
 - **View:** Details, Icons, Mini icons (small icons beside filenames), Large icons, Thumbnails and Miller columns; optional folder tree per
-  panel. Details columns can also be used to choose sort order.
+  panel. Thumbnails shows still frames from supported local video files. If a
+  frame cannot be decoded, the normal file icon remains. Details columns can
+  also be used to choose sort order.
 - **Remember view for this folder / Use pane view for this folder:** save or clear
   a folder-specific display-mode override. This is not a saved workspace or a
   promise to remember every column, tree or sort setting per folder. Right-click empty space and open **View** to change modes (including Miller columns), remember a folder view, or use the workspace default.
@@ -224,7 +226,12 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 - A regular copy to FAT can ask **Copy without attributes**: the file bytes can
   be copied, but the FAT volume cannot store the Haiku attributes on the source.
   Consent applies only to this copy job on that volume; the original retains
-  its attributes either way. This exception never applies to Move.
+  its attributes either way. For a selected BFS file moved to FAT, Listi can
+  verify a filename-derived MIME type on the final file. If FAT cannot represent
+  the source attributes, choose **Copy without attributes** to copy that file
+  instead, or **Cancel move**. A copy made this way leaves the original in its
+  folder, not in Trash. Other selected files are decided separately.
+- If double-clicking a FAT text file reports “File is mistakenly marked as executable”, right-click the same file and choose **Open with…** to select your text editor. This is an opening error, not a failed transfer.
 - After an ordinary successful copy the status line shows what went where.
   **Details** retains the results. A **Failed** row marks an operation on that
   entry, not damage to the original file.
@@ -380,8 +387,10 @@ editable text field still inserts text into that field.
 
 Open **Operations > Details** and choose a job by
 number to review its result, even after another job has started. **Recent
-activity** is the combined log; a specific job shows its source and destination
-paths where available. Large reports have multiple pages, with errors first.
+activity** lists messages newest first with local timestamps. Dismissing the
+newest notice does not dismiss older errors or remove them from the log. A
+specific job shows its source and destination paths where available. Large
+reports have multiple pages, with errors first.
 Listi keeps temporary reports for the newest 24 finished jobs in this window.
 They are not saved across sessions. **Clear finished** releases the reports
 without cancelling jobs or removing recovery records.
@@ -703,6 +712,10 @@ Available formats depend on optional system libraries and engines. Listi can
 browse many formats, but reading, creation and editing are different
 capabilities. A successful listing does not establish member-data integrity.
 
+- To open an ordinary member in its system application, copy it to a local
+  folder first and open the copy. The browser identifies the member and its
+  archive without extracting or editing either one. Opening an archived Haiku
+  package in HaikuDepot is a separate action.
 - Supported local single-volume writers include ZIP, 7z, TAR, TAR with gzip,
   xz, bzip2, LZMA, lzip or Unix compress (.tar.Z), CPIO and XAR. Zstandard/LZ4 wrappers are gated by the
   installed engine rather than universally promised. Reading support is broader

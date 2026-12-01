@@ -21,10 +21,11 @@ class UnavailableVolumes {
 public:
   void Block(const std::string &path, int64_t device = -1) {
     const auto parts = Components(path);
-    if (parts.empty())
+    if (parts.empty() && device < 0)
       return;
     std::lock_guard<std::mutex> lock(mutex);
-    roots.insert(parts);
+    if (!parts.empty())
+      roots.insert(parts);
     if (device >= 0)
       devices.insert(device);
   }
