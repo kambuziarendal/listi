@@ -39,6 +39,13 @@ int main(int argc, char** argv)
         puts(preferred);
         return 0;
     }
+    if (strcmp(argv[1], "--expect-unlisted") == 0) {
+        BMessage apps;
+        if (folder.GetSupportingApps(&apps) != B_OK || Contains(apps, "applications", kListi))
+            return 1;
+        puts("PASS old Listi is absent from Folder supporting apps");
+        return 0;
+    }
     if (strcasecmp(preferred, argv[1]) != 0) {
         fprintf(stderr, "Installation changed the folder application from %s to %s\n",
             argv[1], preferred);

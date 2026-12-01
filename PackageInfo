@@ -23,6 +23,7 @@ requires {
  lib:libsqlite3
  cmd:pdftoppm
 }
+post-install-scripts { boot/post-install/register-listi-types.sh }
 urls { "https://github.com/kambuziarendal/listi" }
 
 # Rename the package without leaving the predecessor installed beside it.

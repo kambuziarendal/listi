@@ -31,6 +31,8 @@ cp "$1" "$stage/apps/Listi"
 )
 mkdir -p "$stage/lib/listi"
 cp "${1%/*}/ListiHistory" "$stage/lib/listi/ListiHistory"
+mkdir -p "$stage/boot/post-install"
+cp packaging/register-listi-types.sh "$stage/boot/post-install/"
 cp PackageInfo "$stage/.PackageInfo"
 cp LICENSE "$stage/data/licenses/MIT"
 cp src/vendor/p7zip/copying.txt "$stage/data/licenses/LGPL-2.1"
