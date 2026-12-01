@@ -6,8 +6,8 @@ Listi is a native file manager for Haiku, inspired by Directory Opus. Open a sou
 
 ## Which version should I try?
 
-- **Packaged alpha (0.38.0-50):** Start with the download above if you want to try Listi without building it. For this release, all 103 required test suites passed on emulated Haiku, and the installed HPKG passed all 62 self-checks. See [what was tested and what wasn't](docs/VERIFICATION.md#0380-50-public-alpha).
-- **[Development branch](https://github.com/kambuziarendal/listi/tree/roadmap/selection-dates-4880):** [Build from source](#build-from-source) to try changes that aren't in the HPKG, such as the file-age breakdown in folder Properties. New features get targeted tests, including GUI checks on emulated Haiku, but not every commit goes through the full test suite and installed-package checks used for a release. Use copies of your files with either version.
+- **Packaged alpha:** Start with the HPKG above if you want to try Listi without building it. Each release has its own test results. For example, [revision 50](docs/VERIFICATION.md#0380-50-public-alpha) passed all 103 required test suites on emulated Haiku and all 62 self-checks in the installed package.
+- **[Development branch](https://github.com/kambuziarendal/listi/tree/roadmap/selection-dates-4880):** [Build this branch from source](#build-from-source) to try features before they're packaged. For example, the folder Properties view that groups files by when they were last modified was added after revision 50. Changes get targeted tests, including GUI checks on emulated Haiku, but not every commit goes through the full test suite and installed-package checks used for a release. Use copies of your files with either version.
 
 ![Listi on Haiku with the Lunar atlas folder on the left and Issue 01 on the right. The Copy and Move buttons name Issue 01 as their destination.](docs/screenshots/two-panels.png)
 
