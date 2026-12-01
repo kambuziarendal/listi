@@ -1,6 +1,6 @@
 # Workflow guide
 
-This guide describes the current source tree (0.38.0-49). If you installed the public 0.38.0-37 alpha, use the [guide for that package](https://github.com/kambuziarendal/listi/blob/v0.38.0-37/docs/GUIDE.md). In either version, do not unplug a FAT drive during a write: [physical USB incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
+This guide describes the [0.38.0-49 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49). For revision 37, use the [guide from that release](https://github.com/kambuziarendal/listi/blob/v0.38.0-37/docs/GUIDE.md), but **do not run its physical USB disconnect test**. On either version, finish the write and unmount before disconnecting a FAT drive. [Physical USB incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
 
 **Start with a task**
 
