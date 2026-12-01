@@ -2,6 +2,7 @@
 #include "Common.h"
 #include "MainWindow.h"
 #include "OpenWith.h"
+#include "SelectionLibrary.h"
 #include "Pane.h"
 #include "PanelTools.h"
 #include "SavedPlaces.h"
@@ -73,22 +74,34 @@ static void Edit(BWindow *owner, bool remove) {
     return false;
   });
 }
-static void Exercise(bool restart) {
+static void Exercise(bool restart, bool named) {
   Preferences prefs;
-  if (restart) {
+  if (restart || named) {
     BFile file((dir/"settings").c_str(), B_READ_ONLY);
     BMessage saved;
     Check(saved.Unflatten(&file)==B_OK,"preferences from prior process");
     prefs.Load(saved);
   }
+  if (named) {
+    auto library = SelectionLibrary(prefs.selectionAction);
+    Check(library.size() == 1, "legacy primary action restored");
+    auto second = Listi::ConfigureSelectionAction("Photo receiver", (dir/"Receiver").string(), {});
+    library.push_back(second);
+    prefs.selectionAction = SaveSelectionLibrary(library);
+    prefs.toolbars.customized = true;
+    prefs.toolbars.bars = {
+      {1, "Transfers", ToolbarDock::Between, true, {{2, 2, "Transfer"}}},
+      {3, "Foto", ToolbarDock::Top, true, {{4, second.GetInt64("id",0), "Send photos"}}}
+    };
+  }
   auto *win=CreateMainWindow(prefs,{}, {},false,{},false);
   win->Show();
-  if (!restart) Edit(win,false);
-  auto actionButton=[&]{return dynamic_cast<BButton*>(win->FindView("user selection action"));};
+  if (!restart && !named) Edit(win,false);
+  auto actionButton=[&]{return dynamic_cast<BButton*>(win->FindView(named ? "Send photos" : "user selection action"));};
   Wait("configured button visible",[&]{
     BAutolock lock(win);
     return actionButton() && !actionButton()->IsHidden() &&
-           std::string(actionButton()->Label())=="Send test refs";
+           std::string(actionButton()->Label())==(named ? "Send photos" : "Send test refs");
   });
   const int side=restart?1:0;
   const auto source=dir/(side?"right":"left");
@@ -128,6 +141,24 @@ static void Exercise(bool restart) {
     return !team.empty() && team.find_first_not_of("0123456789")==team.npos &&
            text.compare(text.size()-suffix.size(),suffix.size(),suffix)==0;
   });
+  if (named) {
+    BAutolock lock(win);
+    auto *foto=win->FindView("Foto"), *transfers=win->FindView("Transfers");
+    auto *left=win->FindView("first panel tools"), *right=win->FindView("second panel tools");
+    Check(foto && transfers && left && right && actionButton()->Parent()==foto,
+          "actual named toolbar owns the configured button");
+    auto frame=[](BView *v){return v->ConvertToScreen(v->Bounds());};
+    Check(frame(foto).bottom < frame(left).top && frame(transfers).left > frame(left).right &&
+          frame(transfers).right < frame(right).left, "Foto above; Transfers between the two panes");
+    auto *copy=dynamic_cast<BButton*>(transfers->FindView("Transfer"));
+    Check(copy && copy->IsEnabled() && std::string(copy->Label()).find("→") != std::string::npos,
+          "named transfer shows destination direction");
+    Check(pane->MatchPattern("transfer-only.bin", true)==1, "select transfer fixture");
+    Check(copy->Invoke()==B_OK,"invoke actual named Copy");
+  }
+  if (named) Wait("only selected bytes reach opposite pane",[&]{
+    return Read(dir/"right"/"transfer-only.bin")=="toolbar transfer fixture";
+  });
   if (restart) {
     const auto accepted=Read(receipts);
     fs::rename(dir/"Receiver",dir/"Receiver.original");
@@ -148,7 +179,7 @@ static void Exercise(bool restart) {
   for (auto folder:{source,other})
     for (auto name:{"01 'blå'.txt","02 two words.txt","ignored.bin"})
       Check(Read(folder/name)==folder.filename().string()+name,"original unchanged");
-  Wait("saved config matches requested state",[&]{
+  if (!named) Wait("saved config matches requested state",[&]{
     BFile file((dir/"settings").c_str(), B_READ_ONLY);
     BMessage saved, action;
     return saved.Unflatten(&file)==B_OK && saved.FindMessage("selectionAction",&action)==B_OK &&
@@ -161,6 +192,6 @@ int main(int argc,char **argv) {
   Check(argc==3,"usage: selection-action FIXTURE create|restart");
   dir=fs::canonical(argv[1]);
   Fixture app;
-  std::thread worker([&]{Exercise(std::string(argv[2])=="restart");});
+  std::thread worker([&]{Exercise(std::string(argv[2])=="restart", std::string(argv[2])=="named");});
   app.Run(); worker.join();
 }

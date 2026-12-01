@@ -389,6 +389,19 @@ still work without changing any settings.
 - **Action buttons:** remove buttons you rarely use and move the others into
   your preferred order. Removing a button does not remove its menu command
   or keyboard shortcut.
+- **Toolbars:** edit an ordered collection of named button bars. For example,
+  select **File actions**, choose **Between panels** and click **Update toolbar**.
+  Enter **Foto**, choose **Top**, and click **New toolbar**. Pick a command and
+  click **Add button** for each button you want. An optional label belongs only
+  to that occurrence. **Move to toolbar** preserves its identity; removing a
+  button does not delete its command. Use **Earlier** and **Later** to change
+  order without dragging. Top, bottom, left, right and between are available;
+  between uses the bottom in a single-panel workspace.
+- **Selection action:** use **New action** and **Keep in draft** to configure
+  multiple programs, then place them on the **Toolbars** tab. Profiles store
+  placement, not executable paths. Unknown actions cannot launch. **Save**
+  applies the draft; **Cancel** discards it. Reset restores the standard bank
+  without deleting your profiles or private actions.
 - **Modules:** place the button bank and command line above or below the panels,
   position the folder trees and name filters, or move the preview before or
   after the file panels. Arrange the panels side by side or vertically. The
