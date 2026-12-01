@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "VirtualFile.h"
+#include "CompareGhosts.h"
 #include <functional>
 #include <map>
 #include <memory>
@@ -58,11 +59,12 @@ struct CompareRequest {
   std::string left, right;
   bool checksum = false;
   size_t entryLimit = 100000;
-  bool rightToLeft = false;
+  bool rightToLeft = false, collectGhosts = false;
 };
 struct CompareResult {
   std::vector<CompareEntry> entries;
   ComparedFolder leftFolder, rightFolder;
+  GhostSnapshot ghosts;
   bool rightToLeft = false;
   bool ftpRowsValidated = false; // Both visible inventories were read and rechecked.
   bool CanCopy() const { return HasCopyPlan() && (complete || ftpRowsValidated); }
@@ -103,3 +105,5 @@ using CompareThreadFactory = std::thread (*)(std::function<void()>);
 BWindow *OpenFolderCompare(const std::string &left, const std::string &right,
                            CompareThreadFactory startThread);
 bool FolderCompareBusy();
+BWindow *OpenPanelFolderCompare(const std::string &left, const std::string &right,
+                                Listi::GhostPublisher leftPane, Listi::GhostPublisher rightPane);

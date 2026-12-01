@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "Common.h"
+#include "CompareGhosts.h"
 #include "IconCache.h"
 #include "PaneModel.h"
 #include "ScanRows.h"
@@ -30,6 +31,7 @@ namespace Listi {
 class ReadWorker;
 class Shelf;
 class FolderReadmeHeader;
+class ComparisonMissingRows;
 inline constexpr uint32 kApplyPattern = 'spap';
 }
 class BMessageRunner;
@@ -55,6 +57,7 @@ public:
     return query == queries.end() ? path.String() : query->second.request.root.c_str();
   }
   void Reload();
+  Listi::GhostPublisher BeginComparison();
   void ForgetGitHub();
   void SetPlaces(const Listi::SavedPlaces &, bool writable);
   void SetSource(bool);
@@ -139,6 +142,9 @@ private:
   bool einn = false;
   BCardView *cards;
   Listi::FolderReadmeHeader *readme;
+  Listi::ComparisonMissingRows *missing;
+  std::shared_ptr<Listi::GhostFeed> ghostFeed = std::make_shared<Listi::GhostFeed>();
+  void RequestMissingRows();
   BGroupView *header, *filterRow;
   BSplitView *content;
   bool chromeVisible = true;

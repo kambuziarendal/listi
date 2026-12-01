@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "DirectoryScanner.h"
+#include "DirectoryFinalization.h"
 #include "InspectorContent.h"
 #include "UnavailableVolume.h"
 #include "ReadWorker.h"
@@ -71,6 +72,44 @@ class Scanner : public Listi::ReadWorker {
   std::shared_ptr<DirectoryScanDelivery> delivery;
 
   std::shared_ptr<DirectoryWatch> watch;
+  std::shared_ptr<Listi::GhostFeed> ghosts;
+
+  void ReadComparisonGhosts(const BMessage &request) {
+    if (!ghosts) return;
+    const int64 serial = request.GetInt64("serial", -1);
+    const std::string path = request.GetString("path", "");
+    const auto [version, plan] = ghosts->Read();
+    if (!plan || version != request.GetInt64("version", -1) || generation->load() != serial) return;
+    const auto found = plan->find(path);
+    if (found == plan->end()) return;
+    const auto &folder = found->second;
+    const auto &volumes = Listi::InterruptedVolumes();
+    if (volumes.ContainsResolved(path) || volumes.ContainsDevice(folder.device)) return;
+    BMessage reply(kComparisonGhostRows);
+    reply.AddInt64("serial", serial);
+    reply.AddInt64("version", version);
+    try {
+      Listi::PinnedDirectory dir(path, folder.device, folder.node);
+      int displayed = 0;
+      for (const auto &marked : folder.names) {
+        if (generation->load() != serial || volumes.ContainsDevice(folder.device)) return;
+        const auto name = marked.back() == '/' ? marked.substr(0, marked.size() - 1) : marked;
+        struct stat current;
+        if (!fstatat(dir.Descriptor(), name.c_str(), &current, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+          continue;
+        if (displayed == 128) {
+          reply.AddBool("more", true);
+          break;
+        }
+        if (reply.AddString("missing", marked.c_str()) != B_OK) return;
+        ++displayed;
+      }
+      dir.Verify();
+      Send(reply, serial);
+    } catch (const std::runtime_error &) {
+      // A replaced/inaccessible folder receives no placeholders.
+    }
+  }
 
   bool Send(BMessage &message, int64 serial) {
     if (message.GetInt64("serial", -1) != serial)
@@ -94,9 +133,14 @@ class Scanner : public Listi::ReadWorker {
 
 public:
   Scanner(BMessenger t, std::shared_ptr<std::atomic<int64>> g,
-          std::shared_ptr<DirectoryScanDelivery> d, std::shared_ptr<DirectoryWatch> w)
-      : ReadWorker("directory reader"), target(t), generation(g), delivery(d), watch(w) {}
+          std::shared_ptr<DirectoryScanDelivery> d, std::shared_ptr<DirectoryWatch> w,
+          std::shared_ptr<Listi::GhostFeed> feed)
+      : ReadWorker("directory reader"), target(t), generation(g), delivery(d), watch(w), ghosts(std::move(feed)) {}
   void MessageReceived(BMessage *m) override {
+    if (m->what == kReadComparisonGhosts) {
+      ReadComparisonGhosts(*m);
+      return;
+    }
     if (m->what == kReadVisibleIcon) {
       const int64 serial = m->GetInt64("serial", -1);
       if (generation->load() != serial)
@@ -544,6 +588,6 @@ Listi::ReadWorker *
 CreateDirectoryScanner(BMessenger target,
                        std::shared_ptr<std::atomic<int64>> generation,
                        std::shared_ptr<DirectoryScanDelivery> delivery,
-                       std::shared_ptr<DirectoryWatch> watch) {
-  return new Scanner(target, generation, delivery, watch);
+                       std::shared_ptr<DirectoryWatch> watch, std::shared_ptr<Listi::GhostFeed> ghosts) {
+  return new Scanner(target, generation, delivery, watch, std::move(ghosts));
 }

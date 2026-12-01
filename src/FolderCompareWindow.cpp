@@ -92,6 +92,11 @@ class CompareWindow : public BWindow {
   uint64_t watchedLogout = 0;
   bool gitHubPlan = false;
   CompareThreadFactory startThread;
+  Listi::GhostPublisher leftPane, rightPane;
+  void PublishGhosts(const Listi::CompareResult *plan = nullptr) {
+    if (leftPane) leftPane(plan && plan->rightToLeft ? plan->ghosts : nullptr);
+    if (rightPane) rightPane(plan && !plan->rightToLeft ? plan->ghosts : nullptr);
+  }
   std::shared_ptr<WorkState> work;
   Listi::CompareResult result;
   Listi::ComparedCopyBatch batch;
@@ -165,6 +170,7 @@ class CompareWindow : public BWindow {
     }
   }
   void PathsChanged() {
+    PublishGhosts();
     UpdateGitHubPaths();
     pendingCopy.clear();
     haveResults = false;
@@ -225,12 +231,14 @@ class CompareWindow : public BWindow {
                   : "\nCopy preview incomplete. No copy candidates confirmed.";
     } else if (result.planScope == Listi::ComparePlanScope::Overlapping)
       text += "\nNo copy preview: one folder is inside the other.";
+    if (result.ghosts) text += "\nMissing entries are marked in the destination panel.";
     summary->SetText(text.c_str());
   }
   void Start(bool checksum) {
     if (busy || !pendingCopy.empty())
       return;
     picker.reset();
+    PublishGhosts();
     result = {};
     batch = {};
     haveResults = false;
@@ -238,6 +246,7 @@ class CompareWindow : public BWindow {
     ShowPlanColumn(false);
     try {
       Listi::CompareRequest request{left->Text(), right->Text(), checksum};
+      request.collectGhosts = leftPane || rightPane;
       request.rightToLeft = fromRight->Value() == B_CONTROL_ON;
       comparedLeft = request.left;
       comparedRight = request.right;
@@ -353,9 +362,11 @@ class CompareWindow : public BWindow {
   }
 
 public:
-  CompareWindow(const std::string &a, const std::string &b, CompareThreadFactory factory)
+  CompareWindow(const std::string &a, const std::string &b, CompareThreadFactory factory,
+                Listi::GhostPublisher leftTarget = {}, Listi::GhostPublisher rightTarget = {})
       : BWindow(BRect(100, 100, 1160, 690), "Listi: Compare folders",
-                B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS), startThread(factory) {
+                B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS), startThread(factory),
+                  leftPane(std::move(leftTarget)), rightPane(std::move(rightTarget)) {
     left = new BTextControl("compare left", "Left folder:", a.c_str(), nullptr);
     right =
         new BTextControl("compare right", "Right folder:", b.c_str(), nullptr);
@@ -523,6 +534,7 @@ public:
           PostMessage(B_QUIT_REQUESTED);
           return;
         }
+        if (!copying) PublishGhosts(&result);
         Render();
         if (copying) {
           size_t copied = 0, other = 0;
@@ -622,4 +634,10 @@ BWindow *OpenFolderCompare(const std::string &left, const std::string &right) {
   return OpenFolderCompare(left, right, [](std::function<void()> task) {
     return std::thread(std::move(task));
   });
+}
+BWindow *OpenPanelFolderCompare(const std::string &left, const std::string &right,
+                                Listi::GhostPublisher leftPane, Listi::GhostPublisher rightPane) {
+  return new CompareWindow(left, right, [](std::function<void()> task) {
+    return std::thread(std::move(task));
+  }, std::move(leftPane), std::move(rightPane));
 }

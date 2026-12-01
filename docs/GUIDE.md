@@ -960,6 +960,15 @@ a destination folder, its missing descendants are conflicts too. Source-only
 links and special files are not copy candidates. Use **Show matching entries**
 to inspect equal-size pairs; in size mode their contents are unchecked.
 
+After a complete local comparison, the destination panel shows subdued **Missing
+here:** rows below the real entries. Close the comparison and browse an existing
+subfolder to see its own missing children. A trailing slash marks a missing folder.
+These labels refer to the source as it was compared: they cannot be selected,
+opened, dragged or used in file actions. The panel rechecks absence on navigation
+and refresh, so an arriving file appears as a real entry instead. Opening another
+comparison clears the previous labels. The panel shows up to 128 missing entries
+per folder; use the comparison window for the full plan.
+
 An incomplete comparison does not confirm any copy candidates. Nested roots,
 other server folders and non-ZIP archive sources still compare without offering copies.
 For an FTP source and a local destination, choose the direction from the FTP panel.

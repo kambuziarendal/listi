@@ -624,10 +624,38 @@ CompareResult CompareFolders(const CompareRequest &r,
     else if (result.unverified)
       result.error = "Some entries could not be verified. See the result rows.";
     result.complete = result.error.empty();
+    if (result.complete && result.planScope == ComparePlanScope::Local && r.collectGhosts) {
+      auto ghosts = std::make_shared<CompareGhosts>();
+      const auto &target = result.rightToLeft ? left : right;
+      const auto &sourceTree = result.rightToLeft ? right : left;
+      const auto onlySource = result.rightToLeft ? CompareState::OnlyRight : CompareState::OnlyLeft;
+      for (const auto &entry : result.entries) {
+        control.Check();
+        if (entry.state != onlySource) continue;
+        const auto slash = entry.relative.rfind('/');
+        const auto relativeParent = slash == std::string::npos ? "" : entry.relative.substr(0, slash);
+        const auto parent = target.find(relativeParent);
+        if (parent == target.end() || !S_ISDIR(parent->second.native.st_mode)) continue;
+        std::string folder = result.Destination().canonical;
+        if (!relativeParent.empty()) {
+          if (folder.back() != '/') folder += '/';
+          folder += relativeParent;
+        }
+        const auto &file = sourceTree.at(entry.relative).entry;
+        auto &names = ghosts->try_emplace(folder, MissingInFolder{
+            parent->second.native.st_dev, parent->second.native.st_ino, {}}).first->second.names;
+        names.push_back(file.name + (file.directory && !file.link ? "/" : ""));
+      }
+      if (!ghosts->empty()) result.ghosts = std::move(ghosts);
+    }
   } catch (const Cancelled &) {
+    result.complete = false;
+    finalChecksPassed = false;
     result.cancelled = true;
     result.error = "Comparison cancelled. Results are incomplete.";
   } catch (const std::exception &e) {
+    result.complete = false;
+    finalChecksPassed = false;
     result.error = e.what();
   }
   if (!finalChecksPassed && !result.entries.empty()) {

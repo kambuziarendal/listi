@@ -1564,7 +1564,8 @@ public:
       Listi::OpenDuplicateReview(panes[source]->Path());
       break;
     case kCompareFolders:
-      OpenFolderCompare(panes[0]->Path(), panes[1]->Path());
+      OpenPanelFolderCompare(panes[0]->Path(), panes[1]->Path(),
+                             panes[0]->BeginComparison(), panes[1]->BeginComparison());
       break;
     case kOpenPaths:
       Listi::SetViewVisible(openGuidance, false);

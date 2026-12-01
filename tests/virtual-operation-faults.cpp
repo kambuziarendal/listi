@@ -2163,7 +2163,9 @@ int main() {
     fs::create_directories(left + "/new-folder");
     fs::create_directories(left + "/blocked-file/sub");
     fs::create_directories(left + "/blocked-link/sub");
-    fs::create_directories(right);
+    fs::create_directories(left + "/shared");
+    fs::create_directories(right + "/shared");
+    std::ofstream(left + "/shared/nested") << "nested";
     std::ofstream(left + "/new-folder/missing") << "source";
     std::ofstream(left + "/blocked-file/sub/child") << "source";
     std::ofstream(left + "/blocked-link/sub/child") << "source";
@@ -2196,6 +2198,36 @@ int main() {
               plan(quick, "new-link") == ComparePlan::Review &&
               plan(quick, "new-fifo") == ComparePlan::Review,
           "copy preview excludes special entries and descendants of a target file or link");
+    CompareRequest displayed{left, right};
+    displayed.collectGhosts = true;
+    const auto forward = CompareFolders(displayed);
+    const auto hasGhost = [](const CompareResult &result, const std::string &parent,
+                             const std::string &name) {
+      if (!result.ghosts) return false;
+      const auto directory = result.ghosts->find(parent);
+      if (directory == result.ghosts->end()) return false;
+      const auto &names = directory->second.names;
+      return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    const auto &destination = forward.Destination().canonical;
+    check(!quick.ghosts && hasGhost(forward, destination, "new-folder/") &&
+              hasGhost(forward, destination + "/shared", "nested") &&
+              !hasGhost(forward, destination, "extra") &&
+              !forward.ghosts->count(destination + "/new-folder") &&
+              !forward.ghosts->count(destination + "/blocked-link"),
+          "only immediate missing children of real destination folders are offered as ghost rows");
+    displayed.rightToLeft = true;
+    const auto reverse = CompareFolders(displayed);
+    check(hasGhost(reverse, reverse.Destination().canonical, "extra") &&
+              !hasGhost(reverse, reverse.Destination().canonical, "new-folder/"),
+          "reverse comparison offers ghosts only on the physical left destination");
+    GhostFeed feed;
+    const auto owner = feed.Begin();
+    const bool published = feed.Publish(owner, forward.ghosts);
+    const auto next = feed.Begin();
+    check(published && !feed.Publish(owner, forward.ghosts) && !feed.Read().second &&
+              feed.Publish(next, reverse.ghosts) && feed.Read().second == reverse.ghosts,
+          "new comparison clears the previous plan and rejects a late result from its dialog");
     const auto hashed = CompareFolders({left, right, true});
     check(hashed.complete && plan(hashed, "same-size") == ComparePlan::Conflict &&
               fs::exists(left + "/new-folder/missing") &&
@@ -2210,8 +2242,9 @@ int main() {
         changed = true;
       };
       control.proceed = [&] { return !cancel || !changed; };
-      const auto partial = CompareFolders({left, right, true}, control);
-      check(changed && !partial.complete && partial.cancelled == cancel &&
+      displayed.checksum = true;
+      const auto partial = CompareFolders(displayed, control);
+      check(changed && !partial.complete && !partial.ghosts && partial.cancelled == cancel &&
                 !partial.entries.empty() &&
                 std::all_of(partial.entries.begin(), partial.entries.end(), [](const auto &entry) {
                   return entry.plan == ComparePlan::Review;

@@ -23,6 +23,7 @@
 #include "ViewVisibility.h"
 #include "WrappedLabel.h"
 #include "FolderReadmeHeader.h"
+#include "ComparisonMissingRows.h"
 #include <Bitmap.h>
 #include <CardLayout.h>
 #include <CardView.h>
@@ -52,7 +53,7 @@
 #include <unistd.h>
 
 namespace {
-constexpr uint32 kRefreshDirectory = 'rdir';
+constexpr uint32 kRefreshDirectory = 'rdir', kGhostPlanChanged = 'ghpc';
 constexpr bigtime_t kRefreshInterval = 250000;
 
 bool ColumnEntryUnchanged(const BMessage &action) {
@@ -175,7 +176,8 @@ Pane::Pane(int32 number, const Preferences &p,
   content->AddChild(sidebar);
   auto listArea = new BGroupView(B_VERTICAL, 3);
   readme = new Listi::FolderReadmeHeader;
-  BLayoutBuilder::Group<>(listArea, B_VERTICAL, 3).Add(readme, 0).Add(cards);
+  missing = new Listi::ComparisonMissingRows;
+  BLayoutBuilder::Group<>(listArea, B_VERTICAL, 3).Add(readme, 0).Add(cards).Add(missing->Scroll(), 0);
   content->AddChild(listArea);
   content->SetItemWeight(0, 0.24f, false);
   content->SetItemWeight(1, 0.76f, true);
@@ -262,7 +264,7 @@ void Pane::StartDirectoryReader() {
   scanDelivery = std::make_shared<DirectoryScanDelivery>(32);
   if (!directoryWatch)
     directoryWatch = std::make_shared<DirectoryWatch>();
-  scanner = CreateDirectoryScanner(BMessenger(this), generation, scanDelivery, directoryWatch);
+  scanner = CreateDirectoryScanner(BMessenger(this), generation, scanDelivery, directoryWatch, ghostFeed);
   Listi::StartReadWorker(scanner);
 }
 void Pane::AfterInterruptedCopy() {
@@ -465,7 +467,31 @@ void Pane::FocusFilter() {
   filter->MakeFocus(true);
   filter->TextView()->SelectAll();
 }
+Listi::GhostPublisher Pane::BeginComparison() {
+  const int64 owner = ghostFeed->Begin();
+  missing->Clear();
+  return [owner, feed = std::weak_ptr<Listi::GhostFeed>(ghostFeed), pane = BMessenger(this)](
+      Listi::GhostSnapshot plan) {
+    if (auto slot = feed.lock(); slot && slot->Publish(owner, std::move(plan)))
+      pane.SendMessage(kGhostPlanChanged);
+  };
+}
+void Pane::RequestMissingRows() {
+  missing->Clear();
+  const auto [version, plan] = ghostFeed->Read();
+  if (!plan || !scanner || scanning || directoryRefreshPending || navigationFailed || !locationValid)
+    return;
+  const auto folder = plan->find(path.String());
+  if (folder == plan->end() || folderIdentity.first != folder->second.device ||
+      folderIdentity.second != folder->second.node) return;
+  BMessage request(kReadComparisonGhosts);
+  request.AddInt64("serial", serial);
+  request.AddInt64("version", version);
+  request.AddString("path", path);
+  scanner->PostMessage(&request);
+}
 void Pane::ClearRows() {
+  missing->Clear();
   readme->SetNote();
   SetFilterEmptyState(false);
   ++selectionRevision;
@@ -478,6 +504,7 @@ void Pane::ClearRows() {
   columns->SyncSelection();
 }
 void Pane::ApplyFilter() {
+  missing->Filter(einn ? "" : filter->Text());
   ++selectionRevision;
   entries.Filter(einn ? "" : filter->Text());
   list->Refresh();
@@ -751,6 +778,7 @@ void Pane::ScheduleDirectoryRefresh() {
   if (mediaReadSuspended)
     return;
   directoryRefreshPending = true;
+  missing->Clear();
   // Arm once per burst rather than postponing on every event: a long
   // transfer should still show newly published files as it runs.
   if (!directoryRefreshTimer) {
@@ -959,6 +987,14 @@ void Pane::MessageReceived(BMessage *m) {
   if (HandleQueryReply(*m))
     return;
   switch (m->what) {
+  case kGhostPlanChanged:
+    RequestMissingRows();
+    break;
+  case kComparisonGhostRows:
+    if (m->GetInt64("serial", -1) == serial && m->GetInt64("version", -1) == ghostFeed->Read().first &&
+        !scanning && !directoryRefreshPending && locationValid && !navigationFailed)
+      missing->Present(*m, einn ? "" : filter->Text());
+    break;
   case Listi::kOpenSearchList:
     try {
       OpenSearchList(Listi::SavedSearch::FromMessage(*m));
@@ -1603,6 +1639,7 @@ void Pane::MessageReceived(BMessage *m) {
     }
     if (locationValid && m->HasString("inspectionWarning"))
       SetNavigationError(m->GetString("inspectionWarning", ""));
+    RequestMissingRows();
     if (refreshPending) {
       directoryRefreshTimer.reset();
       directoryRefreshPending = false;
