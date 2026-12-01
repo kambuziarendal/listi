@@ -177,7 +177,7 @@ Pane::Pane(int32 number, const Preferences &p,
   auto listArea = new BGroupView(B_VERTICAL, 3);
   readme = new Listi::FolderReadmeHeader;
   missing = new Listi::ComparisonMissingRows;
-  BLayoutBuilder::Group<>(listArea, B_VERTICAL, 3).Add(readme, 0).Add(cards).Add(missing->Scroll(), 0);
+  BLayoutBuilder::Group<>(listArea, B_VERTICAL, 3).Add(readme, 0).Add(cards).Add(missing->TimeLabel(), 0).Add(missing->Scroll(), 0);
   content->AddChild(listArea);
   content->SetItemWeight(0, 0.24f, false);
   content->SetItemWeight(1, 0.76f, true);
@@ -218,6 +218,7 @@ Pane::Pane(int32 number, const Preferences &p,
   SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
 }
 Pane::~Pane() {
+  if (ftpSourceView) ftpSourceView->Leave();
   generation->store(-1);
   Listi::RetireReadWorker(queryWorker);
   if (directoryWatch)
@@ -467,11 +468,19 @@ void Pane::FocusFilter() {
   filter->MakeFocus(true);
   filter->TextView()->SelectAll();
 }
-Listi::GhostPublisher Pane::BeginComparison() {
+Listi::GhostPublisher Pane::BeginComparison(Pane &other) {
+  if (other.ftpSourceView) other.ftpSourceView->Leave();
+  other.ftpSourceView.reset();
+  if (other.locationValid && !other.navigationFailed) {
+    const auto source = Listi::ParseLocation(other.Path());
+    if (source.scheme == "ftp")
+      other.ftpSourceView = std::make_shared<Listi::FtpSourceView>(source);
+  }
   const int64 owner = ghostFeed->Begin();
   missing->Clear();
-  return [owner, feed = std::weak_ptr<Listi::GhostFeed>(ghostFeed), pane = BMessenger(this)](
+  return [owner, source = other.ftpSourceView, feed = std::weak_ptr<Listi::GhostFeed>(ghostFeed), pane = BMessenger(this)](
       Listi::GhostSnapshot plan) {
+    if (plan && plan->ftp && !plan->ftp->Bind(source)) plan.reset();
     if (auto slot = feed.lock(); slot && slot->Publish(owner, std::move(plan)))
       pane.SendMessage(kGhostPlanChanged);
   };
@@ -642,6 +651,7 @@ void Pane::RejectAddress(const char *text) {
   SetStatus(text);
 }
 void Pane::SetNavigationError(const char *text) {
+  if (ftpSourceView) ftpSourceView->Leave();
   navigationFailed = true;
   status->SetMessage(text);
 }
@@ -683,6 +693,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   Listi::RetireReadWorker(queryWorker);
   queryRows.clear();
   const bool sameDirectory = !trash && path == request.c_str();
+  if (ftpSourceView && (!sameDirectory || restore)) ftpSourceView->Leave();
   directoryRefreshPending = false;
   mediaReadSuspended = false;
   reveal = {};

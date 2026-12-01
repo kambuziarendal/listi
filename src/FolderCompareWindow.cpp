@@ -234,7 +234,7 @@ class CompareWindow : public BWindow {
                   : "\nCopy preview incomplete. No copy candidates confirmed.";
     } else if (result.planScope == Listi::ComparePlanScope::Overlapping)
       text += "\nNo copy preview: one folder is inside the other.";
-    if (result.ghosts) text += "\nMissing entries are marked in the destination panel.";
+    if (result.ghosts && result.ghosts->Current()) text += "\nMissing entries are marked in the destination panel.";
     summary->SetText(text.c_str());
   }
   void Start(bool checksum) {

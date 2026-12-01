@@ -78,6 +78,8 @@ bool corruptUpload = false, denyReadback = false, cancelReadback = false;
 bool cancelAtReadyCheck = false, cancelAfterStore = false, hideStoredPart = false;
 bool replaceStageOnRead = false;
 std::string ghostFixtureZip;
+const std::string ghostFtpAuthority = "ftp://ghost-fixture";
+bool failGhostFtp = false, listOnlyGhostFtp = false;
 bool replaceGhostZipOnList = false;
 unsigned ghostFixtureRevision = 1;
 std::string unresolvedCanonical, canonicalAlias, omittedSftpName, specialSftpName;
@@ -260,11 +262,13 @@ std::string ArchiveVolumes::Fingerprint() const {
     throw std::runtime_error("Unexpected archive fingerprint");
   return files.front().identity;
 }
-FtpLookup LookupFtpName(const Location &, FileEntry &, const TransferControl &) {
-  throw std::runtime_error("Unexpected FTP name lookup");
+FtpLookup LookupFtpName(const Location &url, FileEntry &entry, const TransferControl &control) {
+  if (url.Authority() != ghostFtpAuthority) throw std::runtime_error("Unexpected FTP name lookup");
+  return StatNetwork(url, entry, control) ? FtpLookup::Found : FtpLookup::Missing;
 }
-bool RecheckFtpListingEntry(const Location &, FileEntry &, const TransferControl &) {
-  throw std::runtime_error("Unexpected FTP comparison");
+bool RecheckFtpListingEntry(const Location &url, FileEntry &entry, const TransferControl &control) {
+  if (url.Authority() != ghostFtpAuthority) throw std::runtime_error("Unexpected FTP comparison");
+  return StatNetwork(url, entry, control);
 }
 std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
                                    ListingMethod *method) {
@@ -272,6 +276,10 @@ std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
   if (method)
     *method = l.URL() == downgradeListing && ++folderReads > 1
                   ? ListingMethod::FtpList : ListingMethod::Provider;
+  if (l.Authority() == ghostFtpAuthority) {
+    if (failGhostFtp) throw std::runtime_error("FTP fixture access denied");
+    if (method) *method = listOnlyGhostFtp ? ListingMethod::FtpList : ListingMethod::FtpMlsd;
+  }
   std::vector<FileEntry> out;
   for (auto &item : files) {
     if (ParentLocation(item.first) == l.URL()) {
@@ -2319,6 +2327,50 @@ int main() {
                 return entry.plan == ComparePlan::None;
               }),
           "comparing a folder against itself gives an empty plan, not a nested-root conflict");
+    reset();
+    const std::string ftpRoot = ghostFtpAuthority + "/source";
+    files[ftpRoot] = {"", 1, 0, true, "directory"};
+    files[ftpRoot + "/top"] = {"member"};
+    files[ftpRoot + "/shared"] = {"", 1, 0, true, "subdirectory"};
+    files[ftpRoot + "/shared/inside"] = {"nested"};
+    CompareRequest ftp{ftpRoot, right};
+    ftp.collectGhosts = true;
+    auto ftpPlan = CompareFolders(ftp);
+    check(!ftpPlan.complete && !ftpPlan.ftpRowsValidated && hasGhost(ftpPlan, destination, "top") &&
+              hasGhost(ftpPlan, destination + "/shared", "inside") && !hasGhost(ftpPlan, destination, "extra") &&
+              ftpPlan.ghosts->ftp && ftpPlan.ghosts->Current() && ftpPlan.ghosts->ftpCompared > 0,
+          "quick FTP comparison labels proved MLSD children, not unlisted FTP names or downloads");
+    auto sourceView = std::make_shared<FtpSourceView>(ParseLocation(ftpRoot));
+    check(ftpPlan.ghosts && ftpPlan.ghosts->ftp->Bind(sourceView), "FTP snapshot binds the displayed source");
+    sourceView->Leave();
+    check(!ftpPlan.ghosts || !ftpPlan.ghosts->Current(), "leaving the FTP source permanently clears its snapshot");
+    std::swap(ftp.left, ftp.right);
+    ftp.rightToLeft = ftp.checksum = true;
+    ftpPlan = CompareFolders(ftp);
+    check(ftpPlan.ftpRowsValidated && hasGhost(ftpPlan, destination, "top") &&
+              plan(ftpPlan, "top") == ComparePlan::CopyFile, "reverse hashed FTP snapshot preserves explicit downloads");
+    const auto previousReaders = FtpSnapshot::Watching(ParseLocation(ftpRoot));
+    ftpPlan = CompareFolders(ftp);
+    FtpSnapshot::Failed(previousReaders);
+    ListFiles(ftpRoot + "/shared");
+    check(ftpPlan.ghosts && ftpPlan.ghosts->Current(),
+          "late failure of an older reader and unchanged MLSD metadata cannot revoke a new snapshot");
+    files[ftpRoot + "/shared/inside"].data = "different size";
+    ListFiles(ftpRoot + "/shared");
+    check(!ftpPlan.ghosts || !ftpPlan.ghosts->Current(), "observed changed nested MLSD metadata revokes old labels");
+    ftpPlan = CompareFolders(ftp);
+    failGhostFtp = true;
+    try { ListFiles(ftpRoot); } catch (const std::runtime_error &) {}
+    const auto deniedFtp = CompareFolders(ftp);
+    check(ftpPlan.ghosts && !ftpPlan.ghosts->Current() && !deniedFtp.ghosts && !deniedFtp.ftpRowsValidated,
+          "failed foreground FTP listing clears previous labels and cannot publish a new snapshot");
+    failGhostFtp = false;
+    listOnlyGhostFtp = true;
+    check(!CompareFolders(ftp).ghosts, "Unix LIST fallback is not positive typed evidence for FTP labels");
+    listOnlyGhostFtp = false;
+    unreadableSource = ftpRoot + "/top";
+    check(!CompareFolders(ftp).ghosts, "failed verification of an advertised FTP file cannot publish a new overlay");
+    unreadableSource.clear();
     // A GitHub tree revision commits to all its children. Changing it
     // between the walk and the final check revokes every planned difference.
     reset();

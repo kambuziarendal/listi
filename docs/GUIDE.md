@@ -985,6 +985,18 @@ staged and checked against its planned bytes before exclusive local publication.
 Changed or incomplete downloads and occupied names are not accepted as copies.
 The server is never modified.
 
+After two successful, consistent MLSD listings, the local panel can show
+**Missing here (FTP snapshot):** labels for ordinary files and folders the
+server actually advertised. The local comparison date and time appear above
+the labels. This also works in size-only mode and inside matching local
+subfolders. A displayed name is not a file: it cannot be selected, opened,
+dragged or copied. A real local entry takes its place if it arrives.
+Local browsing does not contact FTP, so the timestamp is not a live status
+indicator. A changed or failed listing observed later, loss of the connection,
+or leaving the FTP source clears the old snapshot. Compare again from the
+current source to get fresh labels. Failed, incomplete or LIST-only scans
+do not produce labels.
+
 With a GitHub repository folder in one panel and a local folder in the other,
 open **View > Compare folders...**. GitHub is the source whichever side it
 is on. **Compare names and sizes** shows missing local files and folders,

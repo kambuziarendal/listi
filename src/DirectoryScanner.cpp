@@ -150,6 +150,7 @@ class Scanner : public Listi::ReadWorker {
     reply.AddInt64("serial", serial);
     reply.AddInt64("version", version);
     if (plan->github) reply.AddBool("githubSnapshot", true);
+    if (plan->ftp && reply.AddInt64("ftpCompared", plan->ftpCompared) != B_OK) return;
     try {
       Listi::PinnedDirectory dir(path, folder.device, folder.node);
       int displayed = 0;

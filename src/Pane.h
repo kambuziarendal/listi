@@ -57,7 +57,7 @@ public:
     return query == queries.end() ? path.String() : query->second.request.root.c_str();
   }
   void Reload();
-  Listi::GhostPublisher BeginComparison();
+  Listi::GhostPublisher BeginComparison(Pane &other);
   void ForgetGitHub();
   void ClearStaleComparison();
   void SetPlaces(const Listi::SavedPlaces &, bool writable);
@@ -146,6 +146,7 @@ private:
   Listi::ComparisonMissingRows *missing;
   std::shared_ptr<Listi::GhostFeed> ghostFeed = std::make_shared<Listi::GhostFeed>();
   void RequestMissingRows();
+  std::shared_ptr<Listi::FtpSourceView> ftpSourceView;
   BGroupView *header, *filterRow;
   BSplitView *content;
   bool chromeVisible = true;

@@ -428,8 +428,14 @@ CompareResult CompareFolders(const CompareRequest &r,
       result.planScope = ComparePlanScope::Local;
     const auto &source = result.rightToLeft ? rightLocation : leftLocation;
     const auto &destination = result.rightToLeft ? leftLocation : rightLocation;
-    if (source.scheme == "ftp" && destination.Local())
+    std::shared_ptr<FtpSnapshot> ftp;
+    if (source.scheme == "ftp" && destination.Local()) {
       result.planScope = ComparePlanScope::FtpToLocal;
+      if (r.collectGhosts) {
+        ftp = FtpSnapshot::Start(source);
+        control.ftpSnapshot = ftp.get();
+      }
+    }
     Need(r.entryLimit > 0 && !r.left.empty() && !r.right.empty(),
          "Choose two folders to compare.");
     auto leftGuard = ArchiveGuard(r.left), rightGuard = ArchiveGuard(r.right);
@@ -468,7 +474,7 @@ CompareResult CompareFolders(const CompareRequest &r,
     for (auto &p : right)
       if (!p.first.empty())
         names.insert(p.first);
-    bool ftpExactLookup = true;
+    bool ftpExactLookup = true, ftpCandidatesChecked = true;
     for (auto &name : names) {
       control.Check();
       CompareEntry e;
@@ -523,6 +529,7 @@ CompareResult CompareFolders(const CompareRequest &r,
             } catch (const std::runtime_error &error) {
               e.plan = ComparePlan::Review;
               if (gitHubPlan) e.state = CompareState::Error;
+              if (ftpPlan) ftpCandidatesChecked = false;
               e.detail = error.what();
             }
           } else if (present.entry.directory && !present.entry.link)
@@ -630,7 +637,12 @@ CompareResult CompareFolders(const CompareRequest &r,
     result.complete = result.error.empty();
     const bool zipGhosts = result.planScope == ComparePlanScope::ZipToLocal;
     const bool gitGhosts = gitHubPlan && GitHubObservations::Current(gitSnapshot);
-    if (result.complete && r.collectGhosts && (result.planScope == ComparePlanScope::Local || zipGhosts || gitGhosts)) {
+    // MLSD cannot prove absence on FTP. Two successful matching inventories
+    // *can* prove which typed children were advertised and absent locally.
+    const bool ftpGhosts = ftp && ftpCandidatesChecked && ftp->Current() &&
+        std::none_of(result.entries.begin(), result.entries.end(), [](const auto &e){ return e.state == CompareState::Error; });
+    if (r.collectGhosts && (ftpGhosts || (result.complete &&
+        (result.planScope == ComparePlanScope::Local || zipGhosts || gitGhosts)))) {
       auto ghosts = std::make_shared<CompareGhosts>();
       const auto &target = result.rightToLeft ? left : right;
       const auto &sourceTree = result.rightToLeft ? right : left;
@@ -638,7 +650,7 @@ CompareResult CompareFolders(const CompareRequest &r,
       for (const auto &entry : result.entries) {
         control.Check();
         if (entry.state != onlySource) continue;
-        if ((zipGhosts || gitGhosts) && entry.plan != ComparePlan::CopyFile &&
+        if ((zipGhosts || gitGhosts || ftpGhosts) && entry.plan != ComparePlan::CopyFile &&
             entry.plan != ComparePlan::MissingFolder && entry.plan != ComparePlan::MissingLocalFile)
           continue; // Do not turn ambiguous, special or unconfirmed members into destination labels.
         const auto slash = entry.relative.rfind('/');
@@ -650,12 +662,18 @@ CompareResult CompareFolders(const CompareRequest &r,
           if (folder.back() != '/') folder += '/';
           folder += relativeParent;
         }
-        const auto &file = sourceTree.at(entry.relative).entry;
+        const auto &item = sourceTree.at(entry.relative);
+        if (ftpGhosts && (!item.fromMlsd || item.entry.link)) continue;
+        const auto &file = item.entry;
         auto &names = ghosts->folders.try_emplace(folder, MissingInFolder{
             parent->second.native.st_dev, parent->second.native.st_ino, {}}).first->second.names;
         names.push_back(file.name + (file.directory && !file.link ? "/" : ""));
       }
       if (!ghosts->folders.empty()) {
+        if (ftpGhosts) {
+          ghosts->ftp = ftp;
+          ghosts->ftpCompared = time(nullptr);
+        }
         if (gitGhosts) ghosts->github = gitSnapshot;
         if (zipGhosts) {
           auto zip = FindArchiveVolumes(source.archive);

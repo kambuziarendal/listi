@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "VirtualFile.h"
+#include "FtpSnapshot.h"
 #include "UnavailableVolume.h"
 #include <algorithm>
 #include <cctype>
@@ -141,6 +142,20 @@ std::vector<FileEntry> ListFiles(const std::string &p,
   auto l = ParseLocation(p);
   if (l.Archive())
     return ListArchive(l, c);
+  if (l.scheme == "ftp") {
+    const auto observers = FtpSnapshot::Watching(l);
+    ListingMethod observed = ListingMethod::Provider;
+    try {
+      auto rows = ListNetwork(l, c, &observed);
+      if (method) *method = observed;
+      const bool typed = observed == ListingMethod::FtpMlsd && (!c.listingWarning || c.listingWarning->empty());
+      FtpSnapshot::Listed(observers, l, rows, typed, c.ftpSnapshot);
+      return rows;
+    } catch (...) {
+      FtpSnapshot::Failed(observers);
+      throw;
+    }
+  }
   if (!l.Local())
     return ListNetwork(l, c, method);
   DIR *dir = opendir(p.c_str());

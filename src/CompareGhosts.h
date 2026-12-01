@@ -2,6 +2,7 @@
 #pragma once
 #include "ArchiveVolumes.h"
 #include "GitHubSnapshot.h"
+#include "FtpSnapshot.h"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -24,7 +25,11 @@ struct MissingInFolder {
 struct CompareGhosts {
   std::map<std::string, MissingInFolder> folders;
   std::optional<GitHubSnapshot> github;
-  bool Current() const { return !github || GitHubObservations::Current(*github); }
+  std::shared_ptr<FtpSnapshot> ftp;
+  time_t ftpCompared = 0;
+  bool Current() const {
+    return (!github || GitHubObservations::Current(*github)) && (!ftp || ftp->Current());
+  }
   std::optional<ArchiveVolumes> zip; // Captured local ZIP, never an editable source or a member path.
 };
 using GhostSnapshot = std::shared_ptr<const CompareGhosts>;

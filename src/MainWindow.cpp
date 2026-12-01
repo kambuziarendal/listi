@@ -161,6 +161,7 @@ std::atomic<int> browserCount{0};
 class MainWindow : public Listi::WorkingWindow {
   BMessenger overview, guide;
   uint64_t observedGitHubEpoch = Listi::gitHubEpoch.load();
+  uint64_t observedFtpChanges = Listi::ftpSnapshotChanges.load();
   uint64_t observedGitHubChanges = Listi::GitHubObservations::changes.load();
   uint64_t observedGitHubPurge = Listi::GitHubObservations::privatePurge.load();
   std::vector<BMessage> historyPairs;
@@ -1086,7 +1087,9 @@ public:
     // The existing periodic queue wake also covers a dropped notification.
     const auto epoch = Listi::gitHubEpoch.load();
     const auto changes = Listi::GitHubObservations::changes.load();
-    if (changes != observedGitHubChanges || epoch != observedGitHubEpoch) {
+    const auto ftpChanges = Listi::ftpSnapshotChanges.load();
+    if (ftpChanges != observedFtpChanges || changes != observedGitHubChanges || epoch != observedGitHubEpoch) {
+      observedFtpChanges = ftpChanges;
       observedGitHubChanges = changes;
       for (auto *pane : panes) pane->ClearStaleComparison();
     }
@@ -1574,7 +1577,7 @@ public:
       break;
     case kCompareFolders:
       OpenPanelFolderCompare(panes[0]->Path(), panes[1]->Path(),
-                             panes[0]->BeginComparison(), panes[1]->BeginComparison());
+                             panes[0]->BeginComparison(*panes[1]), panes[1]->BeginComparison(*panes[0]));
       break;
     case kOpenPaths:
       Listi::SetViewVisible(openGuidance, false);

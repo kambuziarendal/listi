@@ -2,6 +2,7 @@
 #include "DynamicLibrary.h"
 #include "CurlLibrary.h"
 #include "GitHubFile.h"
+#include "FtpSnapshot.h"
 #include "GitHubAccount.h"
 #include "GitHubSnapshot.h"
 #include "SftpFile.h"
@@ -215,6 +216,7 @@ struct CurlSession {
   DynamicLibrary &lib = Curl();
   CURL *curl = nullptr;
   Connection auth;
+  FtpSnapshot::Readers ftpObservers;
   const TransferControl &control;
   DataSink sink;
   std::exception_ptr failure;
@@ -225,6 +227,7 @@ struct CurlSession {
     curl = NewCurlHandle();
     try {
       Set(CURLOPT_URL, l.URL().c_str());
+      if (l.scheme == "ftp") ftpObservers = FtpSnapshot::Watching(l, true);
       if (!l.GitHub()) {
         auth = GetConnection(l.URL(), c.connectionAttempt);
         Set(CURLOPT_USERNAME, auth.username.c_str());
@@ -299,6 +302,15 @@ struct CurlSession {
       Set(CURLOPT_TIMEOUT_MS, control.cleanup->TimeoutMs());
     }
     auto r = LIBCALL(lib, curl_easy_perform)(curl);
+    if (r != CURLE_OK && !ftpObservers.empty() && !failure) {
+      long reply = 0;
+      LIBCALL(lib, curl_easy_getinfo)(curl, CURLINFO_RESPONSE_CODE, &reply);
+      if (reply == 421 || reply == 530 || reply == 532 || r == CURLE_LOGIN_DENIED ||
+          r == CURLE_COULDNT_CONNECT || r == CURLE_COULDNT_RESOLVE_HOST ||
+          r == CURLE_OPERATION_TIMEDOUT || r == CURLE_RECV_ERROR || r == CURLE_SEND_ERROR ||
+          r == CURLE_GOT_NOTHING || r == CURLE_PARTIAL_FILE)
+        FtpSnapshot::Failed(ftpObservers);
+    }
     if (failure)
       std::rethrow_exception(failure);
     if (r != CURLE_OK && !(missingOK && r == CURLE_REMOTE_FILE_NOT_FOUND) &&
@@ -369,7 +381,7 @@ FileEntry ParseList(const std::string &line, const Location &l, bool mlsd) {
   if (mlsd) {
     e.sizeKnown = false;
     auto at = line.find(' ');
-    if (at == std::string::npos)
+    if (at == std::string::npos || at == 0 || line[at - 1] != ';' || at + 1 == line.size())
       throw std::runtime_error("Invalid FTP MLSD response");
     e.name = line.substr(at + 1);
     std::string facts = line.substr(0, at);
@@ -381,8 +393,8 @@ FileEntry ParseList(const std::string &line, const Location &l, bool mlsd) {
         end = facts.size();
       auto fact = facts.substr(i, end - i);
       auto eq = fact.find('=');
-      auto key = fact.substr(0, eq),
-           v = eq == std::string::npos ? "" : fact.substr(eq + 1);
+      if (eq == std::string::npos || !eq) throw std::runtime_error("Invalid FTP MLSD fact");
+      auto key = fact.substr(0, eq), v = fact.substr(eq + 1);
       std::transform(key.begin(), key.end(), key.begin(),
                      [](unsigned char c) { return std::tolower(c); });
       if (key == "type") {
@@ -510,6 +522,7 @@ FtpLookup LookupFtpName(const Location &l, FileEntry &entry, const TransferContr
         last.compare(0, 4, "504 ") == 0)
       return FtpLookup::Unsupported;
   }
+  if (last.rfind("550 ", 0) == 0) FtpSnapshot::Failed(probe.ftpObservers, &l.path);
   throw std::runtime_error("FTP server did not confirm the state of this name: " + l.URL());
 }
 bool RecheckFtpListingEntry(const Location &location, FileEntry &current,
@@ -697,6 +710,8 @@ static std::vector<FileEntry> ListNetworkEntries(const Location &l, const Transf
     fetch(nullptr);
   if (method)
     *method = mlsd ? ListingMethod::FtpMlsd : ListingMethod::FtpList;
+  if (mlsd && !listing.empty() && listing.back() != '\n')
+    throw std::runtime_error("Incomplete final line in the FTP MLSD listing.");
   std::istringstream lines(listing);
   std::string line;
   while (std::getline(lines, line)) {
@@ -804,7 +819,12 @@ void ReadNetwork(const Location &l, const DataSink &sink,
     sink(p, n);
     c.Tick(n);
   };
-  s.Perform();
+  try {
+    s.Perform();
+  } catch (const std::runtime_error &) {
+    if (!s.failure) FtpSnapshot::Failed(s.ftpObservers, &l.path);
+    throw;
+  }
 }
 void UploadNetwork(const std::string &local, const Location &l,
                    const TransferControl &c) {
