@@ -3,6 +3,7 @@
 #include "FileRevisionKey.h"
 #include "Fat32CopyCheck.h"
 #include "Sha256.h"
+#include "DeferredCopy.h"
 #include "CopyRulePreview.h"
 #include "ComparedCopyJob.h"
 #include "TransferCommand.h"
@@ -111,6 +112,7 @@ using KeptMatch = std::optional<CopyRuleMatch>;
 struct Runner {
   const Hooks &h;
   const struct stat *comparedFile = nullptr;
+  const DeferredCopy *deferred = nullptr;
   bool skipAll = false, replaceStagedMembers = false;
   Result result;
   const Job *guardedJob = nullptr;
@@ -1576,6 +1578,8 @@ struct Runner {
           if (kept) throw StaleKeepBoth();
           throw std::runtime_error(src + ": source changed before copying");
         }
+        Sha256 sourceDigest;
+        auto *digest = deferred ? &sourceDigest : nullptr;
         auto copyAttributes = [&] {
           return OrdinaryAttributes(src, tmp, in.n, out.n, st.st_dev,
                                     stagingIdentity.st_dev);
@@ -1613,7 +1617,7 @@ struct Runner {
           try {
             modeSet = WriteRemovableStagingFile(
                 std::exchange(in.n, -1), std::exchange(out.n, -1), st,
-                checkpoint, true, permissions, ntfsTarget);
+                checkpoint, true, permissions, ntfsTarget, digest);
           } catch (const RemovableCopyInterrupted &) {
             // A checkpoint identifies its endpoint. A failed read/write or
             // unresolved syscall does not, so suspend each removable endpoint.
@@ -1632,7 +1636,7 @@ struct Runner {
           if (!modeSet)
             PermissionNotice(src);
         } else {
-          CopyBytes(in.n, out.n, src, dst, true);
+          CopyBytes(in.n, out.n, src, dst, true, digest);
           struct stat after;
           if (fstat(in.n, &after) || !SameEntry(after, st)) {
             if (kept) throw StaleKeepBoth();
@@ -1646,6 +1650,8 @@ struct Runner {
           CheckDestinationDevice(stagingIdentity.st_dev);
           SyncCopiedFile(out.n, st, tmp, ntfsTarget);
         }
+        if (deferred && sourceDigest.Finish() != deferred->Source(src).digest)
+          throw std::runtime_error(src + ": contents changed; backup not published.");
       }
       Check();
       struct stat current;
@@ -1852,6 +1858,7 @@ struct Runner {
         target = Join(job.destination, named ? job.entryName : Leaf(source));
       Outcome(source, target);
     }
+    if (deferred) deferred->CheckSelection(job, h);
     GuardTransferSelection(job);
     if (!CheckFat32Selection(job)) return;
     if (job.action == Action::Rename) {
@@ -1908,6 +1915,7 @@ struct Runner {
       deferCompletion = job.action == Action::Move;
       try {
         guardedSource = source;
+        if (deferred) comparedFile = &deferred->Source(source).revision;
         const bool transfer = job.action == Action::Copy || job.action == Action::Move ||
                               job.action == Action::Duplicate;
         if (transfer) {
@@ -2156,7 +2164,7 @@ Hooks VirtualTransferHooks(Job &job, const Hooks &hooks) {
   return guarded;
 }
 } // namespace
-static Result RunLocal(const Job &, const Hooks &, const struct stat *);
+static Result RunLocal(const Job &, const Hooks &, const struct stat *, const DeferredCopy * = nullptr);
 Result Run(const Job &j, const Hooks &h) {
   if (j.action == Action::BulkRename || j.action == Action::UndoBulkRename)
     return RunBulkRename(j, h);
@@ -2212,8 +2220,11 @@ Result RunComparedCopy(const Job &j, const Hooks &h, const struct stat &revision
     throw std::runtime_error("Invalid comparison copy request.");
   return RunLocal(j, h, &revision);
 }
-static Result RunLocal(const Job &j, const Hooks &h, const struct stat *revision) {
-  Runner r{h, revision};
+Result RunDeferredCopy(const Job &job, const Hooks &hooks, const DeferredCopy &plan) {
+  return RunLocal(job, hooks, nullptr, &plan);
+}
+static Result RunLocal(const Job &j, const Hooks &h, const struct stat *revision, const DeferredCopy *plan) {
+  Runner r{h, revision, plan};
   try {
     if (j.action == Action::Move) {
       Job move = j;

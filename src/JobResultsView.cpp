@@ -92,7 +92,7 @@ void JobResultsView::AttachedToWindow() {
   for (auto button : {previous, next, cancelWaiting, clear, receipt, loadSaved, previewRetry, cancelRetry, confirmRetry})
     button->SetTarget(this);
 }
-void JobResultsView::Accepted(int64 id, const char *title) {
+void JobResultsView::Accepted(int64 id, const char *title, bool deferred) {
   if (rows.count(id))
     return;
   auto msg = new BMessage(kSelectReport);
@@ -102,7 +102,11 @@ void JobResultsView::Accepted(int64 id, const char *title) {
   item->SetTarget(this);
   rows.emplace(id,
                Row{item, "#" + std::to_string(id) + " " + title, true, false});
-  SetState(id, "Waiting", true);
+  if (deferred) {
+    selected = id;
+    first = 0;
+  }
+  SetState(id, deferred ? "Recording sources" : "Waiting", true);
 }
 void JobResultsView::SetState(int64 id, const char *state, bool waiting) {
   auto found = rows.find(id);
@@ -115,6 +119,10 @@ void JobResultsView::SetState(int64 id, const char *state, bool waiting) {
     row.item->SetMarked(true);
     Display();
   }
+}
+bool JobResultsView::Unfinished(int64 id) const {
+  const auto row = rows.find(id);
+  return row != rows.end() && !row->second.finished;
 }
 void JobResultsView::Started(int64 id) { SetState(id, "Running", false); }
 

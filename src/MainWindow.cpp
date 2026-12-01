@@ -9,6 +9,7 @@
 #include <Invoker.h>
 #include <sys/utsname.h>
 #include "MainWindow.h"
+#include <DiskDeviceRoster.h>
 #include "GitHubAccount.h"
 #include "GitHubEpoch.h"
 #include "WindowOverview.h"
@@ -1010,6 +1011,8 @@ public:
     const auto &bar = split->Panel(split->Source()).FolderBar();
     const bool filePage = page == PanelPage::Files;
     menu->SetTabDestinations(WindowId(), split->Source(), bar.ActiveId(), filePage);
+    menu->FindItem(kDeferCopy)->SetEnabled(!prefs.SinglePane() && split->AllowsCommand(kDeferCopy) &&
+        menu->FindItem(kCopy)->IsEnabled());
     menu->FindItem(kCopyToWindow)->SetEnabled(filePage || flat);
     for (uint32 cmd : {Listi::kTabNew, Listi::kTabDuplicate, Listi::kTabRename,
                        Listi::kTabDetach, Listi::kTabAlways})
@@ -1047,7 +1050,7 @@ public:
     }
     if (queue.Busy() || clipboard.Busy()) {
       queue.Show();
-      ShowQuitBlocker("File operations are still running. Let them finish, or use Cancel all in the operation queue.");
+      ShowQuitBlocker("File operations are pending. Let them finish or cancel them in Operations. For a waiting job, use Cancel selected.");
       return false;
     }
     if (!split->FloatingInspectorAllowsQuit() || !InspectorEditorsAllowQuit(this)) {
@@ -1120,6 +1123,12 @@ public:
       split->UpdatePreviews();
     }
     if (m->what == Listi::kGitHubChanged) return;
+    if (m->what == B_DEVICE_UPDATE) {
+      queue.MountsChanged();
+      return;
+    }
+    if (m->what == B_NODE_MONITOR && m->GetInt32("opcode", 0) == B_DEVICE_MOUNTED)
+      queue.MountsChanged();
     if (m->what == B_NODE_MONITOR && m->GetInt32("opcode", 0) == B_DEVICE_UNMOUNTED) {
       for (int side = 0; side < 2; ++side) {
         split->Panel(side).FolderBar().ForgetUnmountedDevice(m->GetInt32("device", -1));
@@ -1377,7 +1386,7 @@ public:
     }
     // The last completed scan can explicitly invalidate the location, e.g.
     // after USB removal. Do not synchronously probe that stale mount on retry.
-    const bool panelTransfer = m->what == kCopy || m->what == kMove;
+    const bool panelTransfer = m->what == kDeferCopy || m->what == kCopy || m->what == kMove;
     const bool writesHere = m->what == kClipboardPaste || m->what == kClipboardSaveText ||
                            m->what == kClipboardSaveImage || m->what == kMkdir || m->what == kNewFile;
     const Pane &destination = *panes[panelTransfer ? 1 - source : source];

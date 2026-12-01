@@ -185,7 +185,7 @@ bool WorkspaceSplit::AllowsCommand(uint32 action) const {
     return (Panel(source).Current() == PanelPage::Files ||
             Panel(source).Current() == PanelPage::Flat) &&
            Panel(1 - source).Current() == PanelPage::Files;
-  case kSame: case kCreateLink:
+  case kDeferCopy: case kSame: case kCreateLink:
   case kCompareFolders: case kCreateArchive: case kExtractArchive:
     return Panel(0).Current() == PanelPage::Files &&
            Panel(1).Current() == PanelPage::Files;

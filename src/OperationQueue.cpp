@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
+#include "DeferredCopy.h"
+#include <DiskDeviceRoster.h>
+#include <VolumeRoster.h>
+#include <Volume.h>
 #include "DisplayPathBytes.h"
 #include "CopyRulePreview.h"
 #include "CopyTiming.h"
@@ -37,7 +41,7 @@ namespace {
 constexpr uint32 kRefreshAttention = 'jatt';
 constexpr uint32 kOperationInfo = 'join';
 constexpr uint32 kDismissOperationInfo = 'joix';
-constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp',
+constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp', kAwaitReconnect = 'awrc',
                  kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
                  kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
 
@@ -136,7 +140,6 @@ class ProgressView : public BView {
   std::deque<Notice> unreadNotices;
   std::set<std::pair<int64, std::string>> dismissedErrors;
   bool hasCompletion = false;
-  int64 lastFinished = 0;
   int64 attentionSerial = 0;
   friend class OperationQueue;
 
@@ -199,6 +202,7 @@ class ProgressView : public BView {
   bool expanded = false;
   bool choicesVisible = false;
   bool cancelling = false, singleRename = false;
+  int64 lastFinished = 0;
   int64 conflictRequest = 0, activeOperation = 0, lastStarted = 0;
   bool hasByteEstimate = false;
   void ShowChoices(bool show) {
@@ -379,7 +383,8 @@ public:
       Toggle();
       break;
     case kFileProgress:
-      if (m->GetInt32("state", 0) != 3 || m->GetInt64("operation", 0) <= lastFinished)
+      if (m->GetInt32("state", 0) != 3 || (m->GetInt64("operation", 0) <= lastFinished &&
+          !results->Unfinished(m->GetInt64("operation", 0))))
         break;
       [[fallthrough]];
     case kFileErrorSelected:
@@ -544,13 +549,17 @@ public:
       Expand(true);
       break;
     }
+    case kAwaitReconnect:
+      results->AwaitReconnect(m->GetInt64("operation", 0));
+      break;
     case kJobAccepted:
-      results->Accepted(m->GetInt64("operation", 0), m->GetString("title", ""));
+      results->Accepted(m->GetInt64("operation", 0), m->GetString("title", ""),
+                        m->GetBool("deferred", false));
       break;
     case kJobUpdate: {
       const auto operation = m->GetInt64("operation", 0);
       if (m->GetBool("start", false)) {
-        if (operation <= lastStarted)
+        if (operation == activeOperation || !results->Unfinished(operation))
           break;
         lastStarted = activeOperation = operation;
         singleRename = m->GetBool("singleRename", false);
@@ -616,11 +625,11 @@ public:
       // failure for another file, or a separate error in the final report.
       const auto *onlyFailedFile = m->GetString("onlyFailedFile", "");
       const bool dismissed = ErrorDismissed(operation, onlyFailedFile);
-      // A queued cancellation can finish before an older running operation.
-      if (operation && operation <= lastStarted && !m->GetBool("beforeStart", false)) {
-        if (operation <= lastFinished)
-          break;
-        lastFinished = operation;
+      // Deferred work may finish after newer IDs. A live row takes precedence
+      // over the high-water mark used to discard delayed progress.
+      if (operation && !m->GetBool("beforeStart", false)) {
+        if (operation <= lastFinished && !results->Unfinished(operation)) break;
+        lastFinished = std::max(lastFinished, operation);
       }
       const bool activeDone = activeOperation && operation == activeOperation;
       if (activeDone) {
@@ -789,6 +798,7 @@ void OperationQueue::Start() {
 }
 OperationQueue::~OperationQueue() {
   eventTimer.reset();
+  if (watchingMounts) BDiskDeviceRoster().StopWatching(main);
   std::deque<QueuedJob> discarded;
   {
     std::lock_guard<std::mutex> l(mutex);
@@ -924,13 +934,34 @@ int64 OperationQueue::EnqueueRetry(const Listi::CopyRetry &plan) {
   std::lock_guard<std::mutex> lock(mutex);
   return EnqueueLocked(job, revision);
 }
-int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct stat> retry) {
+void OperationQueue::DeferCopy(Listi::Job job) {
+  if (!watchingMounts) {
+    // The VFS mount event can precede the disk manager updating its inventory.
+    if (BDiskDeviceRoster().StartWatching(main, B_DEVICE_REQUEST_MOUNTING | B_DEVICE_REQUEST_DEVICE_LIST) != B_OK)
+      throw std::runtime_error("Cannot monitor backup disk mounts. No copy scheduled.");
+    watchingMounts = true;
+  }
+  auto plan = std::make_shared<Listi::DeferredCopy>(job);
+  std::lock_guard<std::mutex> lock(mutex);
+  checkMounts = true;
+  EnqueueLocked(job, {}, std::move(plan));
+}
+void OperationQueue::MountsChanged() {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (std::any_of(jobs.begin(), jobs.end(), [](const QueuedJob &q) { return q.deferred && !q.ready; })) {
+    checkMounts = true;
+    changed.notify_all();
+  }
+}
+int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct stat> retry,
+                                    std::shared_ptr<Listi::DeferredCopy> deferred) {
   const int64 operation = ++operationSerial;
   // Publish acceptance under the same lock as insertion so a fast worker or
   // a cancellation can never present the terminal event before the job exists.
   BMessage accepted(kJobAccepted);
   accepted.AddInt64("operation", operation);
   std::string title = retry ? "Retry copy" : Verb(j.action);
+  if (deferred) title = "Copy on reconnect to " + Listi::DisplayPathBytes(j.destination);
   const bool creation = j.action == Listi::Action::CreateArchive;
   const auto leaf = Listi::Leaf(creation || j.sources.empty() ? j.destination : j.sources.front());
   if (!leaf.empty()) {
@@ -940,8 +971,9 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   }
   if (Listi::JobReportStore::IsFtpToLocalCopy(j)) title = "FTP download";
   accepted.AddString("title", title.c_str());
+  if (deferred) accepted.AddBool("deferred", true);
   events.push_back(accepted);
-  jobs.push_back({operation, j, retry});
+  jobs.push_back({operation, j, retry, std::move(deferred)});
   count++;
   changed.notify_all();
   return operation;
@@ -1087,22 +1119,22 @@ void OperationQueue::Finish(BMessage &done, std::shared_ptr<Listi::JobReportStor
       JobReport{std::move(reportSummary), std::move(details), std::move(savedPath)});
   {
     std::lock_guard<std::mutex> lock(mutex);
-    reports.emplace(done.GetInt64("operation", 0), std::move(report));
-    while (reports.size() > kFinishedReportLimit)
-      reports.erase(reports.begin());
+    reports.emplace_back(done.GetInt64("operation", 0), std::move(report));
+    if (reports.size() > kFinishedReportLimit) reports.pop_front();
   }
   Publish(done);
 }
 std::shared_ptr<const OperationQueue::JobReport>
 OperationQueue::Report(int64 id) {
   std::lock_guard<std::mutex> lock(mutex);
-  auto found = reports.find(id);
+  auto found = std::find_if(reports.begin(), reports.end(), [&](const auto &row) { return row.first == id; });
   return found == reports.end() ? nullptr : found->second;
 }
 void OperationQueue::ForgetReports(const std::vector<int64> &presented) {
   std::lock_guard<std::mutex> lock(mutex);
-  for (auto id : presented)
-    reports.erase(id);
+  reports.erase(std::remove_if(reports.begin(), reports.end(), [&](const auto &row) {
+    return std::find(presented.begin(), presented.end(), row.first) != presented.end();
+  }), reports.end());
 }
 void OperationQueue::Publish(const BMessage &done) {
   {
@@ -1283,17 +1315,75 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
   return cancel || stopping ? Listi::Decision::Abort
                             : static_cast<Listi::Decision>(answer);
 }
+// The worker probes mounts and hashes files without holding the queue or UI lock.
+void OperationQueue::CheckDeferred() {
+  std::vector<QueuedJob> waiting;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto &q : jobs)
+      if (q.deferred && !q.ready) waiting.push_back(q);
+  }
+  for (auto &q : waiting) {
+    auto stillWaiting = [&] {
+      std::lock_guard<std::mutex> lock(mutex);
+      return !stopping && std::any_of(jobs.begin(), jobs.end(),
+          [&](const QueuedJob &item) { return item.operation == q.operation; });
+    };
+    bool armed = false;
+    try {
+      q.deferred->CheckRegistration();
+      if (!q.deferred->Recorded()) {
+        q.deferred->RecordSources(stillWaiting);
+        armed = true;
+      }
+      BVolumeRoster roster;
+      BVolume volume;
+      while (stillWaiting() && roster.GetNextVolume(&volume) == B_OK) {
+        auto folder = q.deferred->ReturningFolder(volume.Device());
+        if (!folder) continue;
+        if (q.ready) throw std::runtime_error("More than one mounted volume matches this backup disk.");
+        q.job.destination = q.job.destinationFolder = *folder;
+        q.job.expectedDestination.device = volume.Device();
+        q.ready = true;
+      }
+    } catch (const std::exception &error) {
+      q.preparationError = error.what();
+      q.ready = true;
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    auto live = std::find_if(jobs.begin(), jobs.end(),
+        [&](const QueuedJob &item) { return item.operation == q.operation; });
+    if (live == jobs.end()) continue; // Cancelled while checking.
+    if (q.ready) *live = std::move(q);
+    else if (armed) {
+      BMessage state(kAwaitReconnect);
+      state.AddInt64("operation", q.operation);
+      events.push_back(state);
+    }
+  }
+}
 void OperationQueue::Loop() {
   Listi::LoadCopyTimings();
   for (;;) {
     QueuedJob queued;
     {
       std::unique_lock<std::mutex> l(mutex);
-      changed.wait(l, [this] { return stopping || !jobs.empty(); });
-      if (stopping)
-        return;
-      queued = std::move(jobs.front());
-      jobs.pop_front();
+      auto runnable = [&] {
+        return std::find_if(jobs.begin(), jobs.end(), [](const QueuedJob &item) {
+          return !item.deferred || item.ready;
+        });
+      };
+      changed.wait(l, [&] { return stopping || checkMounts || runnable() != jobs.end(); });
+      if (stopping) return;
+      if (checkMounts) {
+        checkMounts = false;
+        l.unlock();
+        CheckDeferred();
+        continue;
+      }
+      auto next = runnable();
+      queued = std::move(*next);
+      jobs.erase(next);
       runningOperation = queued.operation;
       cancel = false;
       paused = false;
@@ -1305,6 +1395,7 @@ void OperationQueue::Loop() {
     // volume, but jobs with independent endpoints may continue.
     std::string unavailable;
     try {
+      if (!queued.preparationError.empty()) throw std::runtime_error(queued.preparationError);
       RequireAvailableEndpoints(job, true);
     } catch (const std::runtime_error &error) {
       unavailable = error.what();
@@ -1446,7 +1537,9 @@ void OperationQueue::Loop() {
       main.SendMessage(&file, (BHandler *)nullptr, 500000);
     };
     Listi::Result result;
-    if (unavailable.empty() && queued.retryRevision)
+    if (unavailable.empty() && queued.deferred)
+      result = Listi::RunDeferredCopy(job, hooks, *queued.deferred);
+    else if (unavailable.empty() && queued.retryRevision)
       result = Listi::RunComparedCopy(job, hooks, *queued.retryRevision);
     else if (unavailable.empty())
       result = Listi::Run(job, hooks);

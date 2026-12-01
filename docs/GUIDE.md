@@ -303,6 +303,27 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   Recent timings can survive a Listi restart within the same boot; a remounted
   volume starts without history rather than inheriting a speed by name or port.
   An unavailable estimate never disables copying.
+- To schedule a backup rather than copy now, mount the backup disk, open its
+  existing destination folder in the other Files panel, select regular local
+  files outside that disk, and choose **Files → Copy when backup disk reconnects**.
+  **Operations** lists the source selection and destination. Wait for **Waiting
+  for reconnect** while Listi records SHA-256 fingerprints. You can browse,
+  run ordinary copies, or select that waiting job and choose **Cancel selected**.
+- The destination must be writable BFS. For a disk device, Listi requires both
+  its BFS volume ID and a hardware-reported, globally unique SCSI logical-unit
+  identifier (IEEE registered NAA on a fixed-media device). For a Haiku disk
+  image, unmount and remount the **same registered image device**. Unregistering
+  it ends the job: an image reopened by filename could be a different disk.
+  Labels, mount paths and USB ports are not identities. Disks without a supported
+  identity can still be copied to immediately.
+- When that disk is mounted again, even at a different path, Listi checks the
+  original folder and every selected source revision, fingerprint and target
+  name before copying. A changed source, replaced folder or occupied name stops
+  the selection. Files are never replaced; a race or cancellation during the
+  copy can leave already delivered files. See **Operations → Details** for the
+  actual outcome. A job is single-use and belongs to this window. It is not
+  saved or replayed when Listi or Haiku restarts. Cancel waiting jobs before
+  closing the window normally.
 - Before a local copy to a confirmed FAT32 volume, Listi checks the sizes of the
   selected regular files, including files inside selected folders. One file of
   **4 GiB or more** stops the whole selection before anything is copied.

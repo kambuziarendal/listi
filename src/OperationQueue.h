@@ -7,7 +7,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
-namespace Listi { enum class CopyRule; struct CopyRetry; }
+namespace Listi { enum class CopyRule; struct CopyRetry; class DeferredCopy; }
 class BView;
 class BGroupView;
 class BMessageRunner;
@@ -17,6 +17,8 @@ public:
   explicit OperationQueue(BMessenger main);
   ~OperationQueue();
   int64 Enqueue(const Listi::Job &);
+  void DeferCopy(Listi::Job);
+  void MountsChanged();
   int64 EnqueueRetry(const Listi::CopyRetry &);
   bool CanUndoBulkRename();
   int64 EnqueueBulkRenameUndo();
@@ -45,7 +47,7 @@ public:
     std::string savedPath;
   };
   static constexpr size_t kFinishedReportLimit = 24;
-  // The newest finished reports by job ID, until cleared or the window closes.
+  // The most recently finished reports, until cleared or the window closes.
   std::shared_ptr<const JobReport> Report(int64 operation);
   void ForgetReports(const std::vector<int64> &presented);
   // With an ID, cancel all only if that job is still running.
@@ -64,8 +66,14 @@ private:
     int64 operation = 0;
     Listi::Job job;
     std::optional<struct stat> retryRevision;
+    std::shared_ptr<Listi::DeferredCopy> deferred;
+    bool ready = false;
+    std::string preparationError;
   };
-  int64 EnqueueLocked(const Listi::Job &, std::optional<struct stat> retry = {});
+  int64 EnqueueLocked(const Listi::Job &, std::optional<struct stat> retry = {},
+                      std::shared_ptr<Listi::DeferredCopy> deferred = {});
+  void CheckDeferred();
+  bool checkMounts = false, watchingMounts = false;
   void Loop();
   void Publish(const BMessage &);
   void Finish(BMessage &, std::shared_ptr<Listi::JobReportStore>,
@@ -89,7 +97,7 @@ private:
   std::deque<QueuedJob> jobs;
   std::optional<Listi::Job> lastBulkRename;
   std::vector<BMessage> events;
-  std::map<int64, std::shared_ptr<const JobReport>> reports;
+  std::deque<std::pair<int64, std::shared_ptr<const JobReport>>> reports;
   std::unique_ptr<BMessageRunner> eventTimer;
   std::atomic<int> count{0};
   bool paused = false, cancel = false, stopping = false;

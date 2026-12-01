@@ -384,6 +384,17 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
         queue.Enqueue(*job);
       break;
     }
+    case kDeferCopy: {
+      if (!CanBegin()) break;
+      if (singlePane) throw std::runtime_error("Open the backup folder in the other panel.");
+      Job job;
+      job.sources = source.Selected();
+      job.expectedSources = source.SelectedLocalIdentities();
+      target.BindTransferDestination(job);
+      queue.DeferCopy(std::move(job));
+      queue.Show();
+      break;
+    }
     case kCopy:
       BeginOperation(Action::Copy, source, target, singlePane);
       break;

@@ -2,6 +2,7 @@
 #include "OperationQueue.h"
 #include "Fat32CopyCheck.h"
 #include "CopyTiming.h"
+#include "DeferredCopy.h"
 #include "DisplayPathBytes.h"
 #include "TransferCommand.h"
 #include <Application.h>
@@ -43,6 +44,18 @@ struct Fixture {
 void Require(bool ok, const char *label) {
   if (!ok)
     throw std::runtime_error(label);
+}
+void BackupDiskIdentifiers() {
+  uint8_t page[] = {0, 0x83, 0, 12, 1, 3, 0, 8, 0x50, 1, 2, 3, 4, 5, 6, 7};
+  const std::string id(reinterpret_cast<char *>(page + 8), 8);
+  Require(ScsiBackupIdentifier(page, sizeof(page)) == id, "lost logical unit WWN");
+  Require(ScsiBackupIdentifier(page, sizeof(page) - 1).empty(), "accepted truncated VPD");
+  page[5] = 0x13;
+  Require(ScsiBackupIdentifier(page, sizeof(page)).empty(), "accepted a port as disk identity");
+  page[5] = 3;
+  page[4] = 2;
+  Require(ScsiBackupIdentifier(page, sizeof(page)).empty(), "accepted a textual serial as a WWN");
+  puts("PASS backup identifier: binary logical-unit NAA only, not port, text or truncated page");
 }
 void Fat32Boundaries(const fs::path &base) {
   const auto root = base / "selected", folder = root / "nested", out = base / "out";
@@ -349,6 +362,7 @@ int main() {
     }
     puts("PASS network preflight rejects component overlap, not a shared prefix");
     Fixture fixture;
+    BackupDiskIdentifiers();
     CopyTimingSample(fixture.root / "copy-timing");
     Fat32Boundaries(fixture.root / "fat32");
     Fat32CaseAliases(fixture.root / "fat32-names");

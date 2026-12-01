@@ -20,8 +20,10 @@ std::string TimestampedActivity(const std::string &line);
 class JobResultsView : public BGroupView {
 public:
   explicit JobResultsView(OperationQueue *);
-  void Accepted(int64 id, const char *title);
+  void Accepted(int64 id, const char *title, bool deferred = false);
   void Started(int64 id);
+  bool Unfinished(int64 id) const;
+  void AwaitReconnect(int64 id) { SetState(id, "Waiting for reconnect", true); }
   void Finished(const BMessage &event);
   void ShowNotice(const std::string &line);
   void AttachedToWindow() override;

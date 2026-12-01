@@ -71,6 +71,7 @@ enum : uint32 {
   kRemoveArchive = 'arrm',
   kCopyToWindow = 'cpwi',
   kCopy = 'copy',
+  kDeferCopy = 'dfcp',
   kMove = 'move',
   kDelete = 'dele',
   kPermanentDelete = 'pdel',
