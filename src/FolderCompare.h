@@ -31,7 +31,7 @@ enum class ComparePlan {
   UncheckedContent,
   Review
 };
-enum class ComparePlanScope { NotLocal, Local, Overlapping };
+enum class ComparePlanScope { NotLocal, Local, ZipToLocal, Overlapping };
 struct ComparedFolder {
   std::string path, canonical;
   dev_t device = -1;
@@ -39,6 +39,7 @@ struct ComparedFolder {
 };
 class PinnedDirectory;
 struct ComparedFile {
+  FileEntry archiveEntry;
   struct stat revision {};
   std::vector<std::shared_ptr<const PinnedDirectory>> sourceParents, destinationParents;
   std::vector<std::string> missingFolders; // Relative to the destination comparison root.
@@ -61,8 +62,12 @@ struct CompareResult {
   std::vector<CompareEntry> entries;
   ComparedFolder leftFolder, rightFolder;
   bool rightToLeft = false;
+  bool HasCopyPlan() const {
+    return planScope == ComparePlanScope::Local || planScope == ComparePlanScope::ZipToLocal;
+  }
   const ComparedFolder &Source() const { return rightToLeft ? rightFolder : leftFolder; }
   const ComparedFolder &Destination() const { return rightToLeft ? leftFolder : rightFolder; }
+  std::string zipVersion; // Nonempty only for a ZIP-to-local plan.
   bool complete = false, cancelled = false, checksum = false;
   size_t different = 0, verified = 0, sizeOnly = 0, unverified = 0;
   std::string error;

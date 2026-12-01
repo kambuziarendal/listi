@@ -99,7 +99,7 @@ class CompareWindow : public BWindow {
   std::string summaryBeforePreview;
   void EnableCopy() {
     bool eligible = false;
-    if (!busy && result.complete && result.planScope == Listi::ComparePlanScope::Local) {
+    if (!busy && result.complete && result.HasCopyPlan()) {
       for (auto *row = rows->CurrentSelection(); row; row = rows->CurrentSelection(row)) {
         const auto index = static_cast<Row *>(row)->index;
         if (index < result.entries.size() && result.entries[index].copyFile && result.entries[index].copyOutcome.empty()) {
@@ -152,7 +152,7 @@ class CompareWindow : public BWindow {
   }
   void Render() {
     ClearRows();
-    ShowPlanColumn(result.planScope == Listi::ComparePlanScope::Local);
+    ShowPlanColumn(result.HasCopyPlan());
     const auto visible =
         Listi::SelectCompareRows(result, matches->Value(), 5000);
     for (const auto index : visible.indices)
@@ -180,7 +180,7 @@ class CompareWindow : public BWindow {
               " rows, prioritizing differences and unverified entries.";
     else
       text += std::to_string(displayed) + " rows shown.";
-    if (result.planScope == Listi::ComparePlanScope::Local) {
+    if (result.HasCopyPlan()) {
       text += result.complete
                   ? std::string("\nSelect missing files to copy ") + (result.rightToLeft ? "right to left." : "left to right.") + " Existing targets are never replaced."
                   : "\nCopy preview incomplete. No copy candidates confirmed.";
@@ -256,7 +256,7 @@ class CompareWindow : public BWindow {
       }
       if (selected.empty())
         return;
-      if (!folders.empty() || result.rightToLeft) {
+      if (!folders.empty() || result.rightToLeft || !result.zipVersion.empty()) {
         std::string preview = "Source: " + Listi::DisplayPathBytes(result.Source().canonical) +
             "\nDestination: " + Listi::DisplayPathBytes(result.Destination().canonical);
         if (!folders.empty())
@@ -331,7 +331,7 @@ public:
     fromRight = new BCheckBox("compare direction", "Copy from right to left", new BMessage(kDirection));
     confirm = new BButton("confirm compared copy", "Confirm copy", new BMessage(kConfirmCopy));
     quick = new BButton("compare by size", "Compare names and sizes", new BMessage(kQuick));
-    hash = new BButton("Compare with SHA-256", new BMessage(kHash));
+    hash = new BButton("compare by hash", "Compare with SHA-256", new BMessage(kHash));
     cancel = new BButton("compare cancel", "Cancel", new BMessage(kCancel));
     matches = new BCheckBox("Show matching entries", new BMessage(kFilter));
     matches->SetName("compare show matches");
@@ -355,8 +355,8 @@ public:
     summary = Text("compare summary", 90);
     summary->SetText(
         "Compare recursively without changing either folder. Quick mode checks "
-        "sizes only; SHA-256 also reads file contents. Two local folders also "
-        "show a one-way copy preview.");
+        "sizes only; SHA-256 also reads file contents. Local-to-local and ZIP-to-local "
+        "comparisons also show a one-way copy preview.");
     detail = Text("compare detail", 85);
     auto scroll =
         new Listi::AdaptiveScrollView("compare detail scroll", detail, false);

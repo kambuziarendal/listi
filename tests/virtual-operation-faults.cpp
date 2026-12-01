@@ -229,6 +229,9 @@ std::set<std::string> ListSftpNames(const Location &folder, const TransferContro
   }
   return names;
 }
+bool LibarchiveIsZip(const std::string &, const TransferControl &) {
+  throw std::runtime_error("Unexpected ZIP comparison");
+}
 ArchiveVolumes FindArchiveVolumes(const std::string &) {
   throw std::runtime_error("Unexpected archive comparison");
 }

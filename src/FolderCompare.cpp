@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "FolderCompare.h"
 #include "ArchiveVolumes.h"
+#include "ArchiveBackend.h"
 #include "Sha256.h"
 #include "ManifestFiles.h"
 #include "PreviewPinBudget.h"
@@ -13,6 +14,7 @@
 #include <limits.h>
 #include <cstdlib>
 #include <set>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 namespace Listi {
@@ -71,12 +73,16 @@ struct HeldComparedFile : ComparedFile {
   ManifestFiles::Descriptor source;
   HeldComparedFile(const Item &file, Tree &left, Tree &right,
                    const std::string &immediate, const std::string &existing)
-      : source(open(file.entry.path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)) {
-    struct stat current;
-    Need(source.fd >= 0 && !fstat(source.fd, &current) && Stable(file.native, current),
-         "Cannot retain the compared source identity.");
-    revision = file.native;
-    sourceParents = HoldParents(left, immediate);
+      : source(file.local ? open(file.entry.path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) : -1) {
+    if (!file.local)
+      archiveEntry = file.entry;
+    else {
+      struct stat current;
+      Need(source.fd >= 0 && !fstat(source.fd, &current) && Stable(file.native, current),
+           "Cannot retain the compared source identity.");
+      revision = file.native;
+      sourceParents = HoldParents(left, immediate);
+    }
     destinationParents = HoldParents(right, existing);
     for (auto name = immediate; name != existing;) {
       missingFolders.push_back(name);
@@ -373,8 +379,21 @@ CompareResult CompareFolders(const CompareRequest &r,
         (ContainsNestedRoot(left, right.at("").native) ||
          ContainsNestedRoot(right, left.at("").native)))
       result.planScope = ComparePlanScope::Overlapping;
-    if (result.planScope == ComparePlanScope::Local) {
+    const auto source = ParseLocation(r.rightToLeft ? r.right : r.left);
+    const auto destination = ParseLocation(r.rightToLeft ? r.left : r.right);
+    const auto &version = r.rightToLeft ? rightGuard : leftGuard;
+    if (source.Archive() && destination.Local() && source.archive.size() > 4 &&
+        !strcasecmp(source.archive.c_str() + source.archive.size() - 4, ".zip")) {
+      auto probe = control;
+      probe.archiveVersion = &version;
+      if (LibarchiveIsZip(source.archive, probe)) {
+        result.zipVersion = version;
+        result.planScope = ComparePlanScope::ZipToLocal;
+      }
+    }
+    if (result.HasCopyPlan()) {
       auto freeze = [](const Item &root) {
+        if (!root.local) return ComparedFolder{root.entry.path, root.entry.path};
         char canonical[PATH_MAX];
         Need(realpath(root.entry.path.c_str(), canonical), "Cannot locate comparison root.");
         return ComparedFolder{root.entry.path, canonical, root.native.st_dev, root.native.st_ino};
@@ -412,7 +431,7 @@ CompareResult CompareFolders(const CompareRequest &r,
           e.detail = "Not shown by the FTP server; absence is not verified.";
         } else
           e.state = onlyRight ? CompareState::OnlyRight : CompareState::OnlyLeft;
-        if (result.planScope == ComparePlanScope::Local) {
+        if (result.HasCopyPlan()) {
           const auto &present = onlyRight ? b->second : a->second;
           if (onlyRight != r.rightToLeft)
             e.plan = onlyRight ? ComparePlan::KeepRight : ComparePlan::KeepLeft;
@@ -420,7 +439,8 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.plan = ComparePlan::Conflict;
             e.detail = std::string(r.rightToLeft ? "The left-side" : "The right-side") +
                        " parent is not a folder: " + parent->first;
-          } else if (S_ISREG(present.native.st_mode)) {
+          } else if (present.local ? S_ISREG(present.native.st_mode) :
+                     (!present.entry.directory && !present.entry.link && present.entry.sizeKnown)) {
             e.plan = ComparePlan::CopyFile;
             const auto slash = name.rfind('/');
             const auto immediate = slash == std::string::npos ? "" : name.substr(0, slash);
@@ -432,11 +452,12 @@ CompareResult CompareFolders(const CompareRequest &r,
               e.plan = ComparePlan::Review;
               e.detail = error.what();
             }
-          } else if (S_ISDIR(present.native.st_mode))
+          } else if (present.entry.directory && !present.entry.link)
             e.plan = ComparePlan::MissingFolder;
           else {
             e.plan = ComparePlan::Review;
-            e.detail = "Links and special files are not copy candidates.";
+            e.detail = !present.entry.sizeKnown ? "File size unknown; not a copy candidate."
+                                                : "Links and special files are not copy candidates.";
           }
         }
       } else {
@@ -484,7 +505,7 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.detail = error.what();
           }
         }
-        if (result.planScope == ComparePlanScope::Local)
+        if (result.HasCopyPlan())
           e.plan = PlanForPair(e.state);
       }
       if (e.state == CompareState::Verified)
@@ -537,7 +558,7 @@ CompareResult CompareFolders(const CompareRequest &r,
         entry.detail = "Final comparison checks did not finish successfully.";
     }
   }
-  if (result.planScope == ComparePlanScope::Local && !result.complete)
+  if (result.HasCopyPlan() && !result.complete)
     for (auto &entry : result.entries) {
       entry.plan = ComparePlan::Review;
       entry.copyFile.reset();

@@ -910,7 +910,11 @@ links and special files are not copy candidates. Use **Show matching entries**
 to inspect equal-size pairs; in size mode their contents are unchecked.
 
 An incomplete comparison does not confirm any copy candidates. Nested roots,
-archives and server folders still compare but do not get a copy plan. The
+server folders and non-ZIP archive sources still compare but do not get a copy plan.
+An open local .zip archive (including an internal folder) can be the source
+for a local destination. Choose the direction from the ZIP panel, compare,
+select missing regular files and review **Confirm copy**. The archive is
+read-only; a changed archive invalidates the remaining selections. The
 preview compares listed relative names: it does not check whether the target
 can accept a particular name or file. Scanning and selection write nothing. Select the desired candidates and choose
 **Copy selected left to right** or **Copy selected right to left**. Only regular files whose source revision and

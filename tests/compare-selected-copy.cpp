@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Common.h"
+#include "ArchiveJobs.h"
 #include "FolderCompare.h"
 #include "MainWindow.h"
 #include "PanelTools.h"
@@ -72,27 +73,31 @@ int main() {
   source.Navigate(left.c_str());
   destination.Navigate(right.c_str());
   window->Show();
-  Wait(window, "invoke View menu", [&] {
-    if (source.IsScanning() || destination.IsScanning() ||
-        left != source.Path() || right != destination.Path()) return false;
-    auto menu = static_cast<BMenuBar *>(window->FindView("menu"));
-    BMenuItem *action = nullptr;
-    for (int32 i = 0; i < menu->CountItems(); ++i) {
-      auto *item = menu->ItemAt(i);
-      if (std::string(item->Label()) == "View" && item->Submenu())
-        action = item->Submenu()->FindItem(kCompareFolders);
-    }
-    assert(action && action->IsEnabled());
-    return static_cast<BInvoker *>(action)->Invoke() == B_OK;
-  });
-  BWindow *dialog = nullptr;
-  Wait(window, "comparison window", [&] {
-    for (int i = 0; i < app.CountWindows(); ++i) {
-      auto w = app.WindowAt(i);
-      if (w && std::string(w->Title()) == "Listi: Compare folders") dialog = w;
-    }
-    return dialog != nullptr;
-  });
+  auto openComparison = [&](const std::string &leftPath, const std::string &rightPath) {
+    Wait(window, "invoke View menu", [&] {
+      if (source.IsScanning() || destination.IsScanning() ||
+          leftPath != source.Path() || rightPath != destination.Path()) return false;
+      auto menu = static_cast<BMenuBar *>(window->FindView("menu"));
+      BMenuItem *action = nullptr;
+      for (int32 i = 0; i < menu->CountItems(); ++i) {
+        auto *item = menu->ItemAt(i);
+        if (std::string(item->Label()) == "View" && item->Submenu())
+          action = item->Submenu()->FindItem(kCompareFolders);
+      }
+      assert(action && action->IsEnabled());
+      return static_cast<BInvoker *>(action)->Invoke() == B_OK;
+    });
+    BWindow *opened = nullptr;
+    Wait(window, "comparison window", [&] {
+      for (int i = 0; i < app.CountWindows(); ++i) {
+        auto w = app.WindowAt(i);
+        if (w && std::string(w->Title()) == "Listi: Compare folders") opened = w;
+      }
+      return opened != nullptr;
+    });
+    return opened;
+  };
+  BWindow *dialog = openComparison(left.string(), right.string());
   auto button = [&](const char *name) { return static_cast<BButton *>(dialog->FindView(name)); };
   auto table = [&] { return static_cast<BColumnListView *>(dialog->FindView("folder comparison results")); };
   for (bool stale : {false, true}) {
@@ -314,6 +319,79 @@ int main() {
   puts("PASS View > Compare folders: reverse selected-only copy, explicit roots and subfolders, cancel, occupied target and stale source; panels unchanged.");
   assert(dialog->Lock());
   dialog->Quit();
+  const auto inputs = root / "zip-inputs", target = root / "zip-target";
+  fs::create_directories(inputs / "sub");
+  fs::create_directory(target);
+  std::ofstream(inputs / "sub" / "binary", std::ios::binary).write("z\0p", 3);
+  std::vector<std::string> members{(inputs / "sub").string()};
+  for (const char *name : {"same", "different", "occupied", "stale", "unused"}) {
+    std::ofstream(inputs / name) << "zip";
+    members.push_back((inputs / name).string());
+  }
+  auto zip = Listi::PrepareArchiveJob(false, members);
+  Listi::SetArchiveDestination(zip, root.string(), "source.zip");
+  assert(Listi::Run(zip, {}).completed == 1);
+  const auto originalZip = ReadFile(zip.destination);
+  const auto url = Listi::OpenArchive(zip.destination);
+  assert(!url.empty());
+  std::ofstream(target / "same") << "zip";
+  std::ofstream(target / "different") << "ZIP";
+  std::ofstream(target / "keep") << "local";
+  assert(window->Lock());
+  source.Navigate(url.c_str());
+  destination.Navigate(target.c_str());
+  window->Unlock();
+  dialog = openComparison(url, target.string());
+  Wait(dialog, "hash ZIP and destination", [&] { auto hash = button("compare by hash"); assert(hash); return hash->Invoke() == B_OK; });
+  Wait(dialog, "ZIP plan", [&] {
+    if (FolderCompareBusy() || rowResult("unused").empty()) return false;
+    assert(rowResult("unused") == "Copy candidate" && rowResult("different") == "Conflict: review");
+    assert(rowResult("keep") == "Keep on right");
+    const auto summary = static_cast<BTextView *>(dialog->FindView("compare summary"));
+    assert(std::string(summary->Text()).find("1 SHA-256 matches") != std::string::npos);
+    return true;
+  });
+  auto reviewZip = [&](bool stale) {
+    Wait(dialog, "select ZIP members", [&] {
+      table()->DeselectAll();
+      if (stale) select("stale");
+      else { select("sub/binary"); select("occupied"); }
+      return true;
+    });
+    Wait(dialog, "review ZIP selection", [&] {
+      return copyButton()->IsEnabled() && copyButton()->Invoke() == B_OK;
+    });
+    Wait(dialog, "ZIP confirmation", [&] {
+      return confirm()->IsEnabled() && detail().find(stale ? "stale" : "sub/binary") != std::string::npos;
+    });
+  };
+  reviewZip(false);
+  Wait(dialog, "cancel ZIP selection", [&] { return button("compare cancel")->Invoke() == B_OK; });
+  Wait(dialog, "ZIP cancellation", [&] { return !confirm()->IsEnabled(); });
+  assert(!fs::exists(target / "sub") && !fs::exists(target / "occupied"));
+  reviewZip(false);
+  std::ofstream(target / "occupied") << "late arrival";
+  Wait(dialog, "confirm selected ZIP members", [&] { return confirm()->Invoke() == B_OK; });
+  Wait(dialog, "partial ZIP outcome", [&] {
+    return !FolderCompareBusy() && rowResult("sub/binary").find("Copied:") == 0 &&
+           rowResult("occupied").find("exists") != std::string::npos;
+  });
+  assert(ReadFile(target / "sub" / "binary") == std::string("z\0p", 3));
+  assert(ReadFile(target / "same") == "zip" && ReadFile(target / "different") == "ZIP");
+  assert(ReadFile(target / "keep") == "local" && ReadFile(target / "occupied") == "late arrival");
+  assert(!fs::exists(target / "unused") && ReadFile(zip.destination) == originalZip);
+  reviewZip(true);
+  fs::rename(zip.destination, root / "held.zip");
+  fs::copy_file(root / "held.zip", zip.destination);
+  Wait(dialog, "confirm after ZIP replacement", [&] { return confirm()->Invoke() == B_OK; });
+  Wait(dialog, "stale ZIP receipt", [&] {
+    return !FolderCompareBusy() && rowResult("stale").find("changed") != std::string::npos;
+  });
+  assert(!fs::exists(target / "stale") && ReadFile(zip.destination) == originalZip);
+  assert(ReadFile(root / "held.zip") == originalZip);
+  assert(dialog->Lock());
+  dialog->Quit();
+  puts("PASS open ZIP > View > Compare folders: hash classification, cancel, partial selected copy, archive replacement and byte readback.");
   // An incomplete plan and a replaced parent are never write authority.
   fs::create_directory(left / "nested");
   fs::create_directory(right / "nested");

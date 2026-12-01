@@ -1068,7 +1068,7 @@ struct Runner {
         throw StaleKeepBoth();
       parentDirectory.Verify();
     }
-    if (comparedFile) Guard();
+    if (comparedFile || !guardedJob->expectedArchiveSets.empty()) Guard();
     FD final(openat(parent, Leaf(dst).c_str(), O_RDWR | O_CREAT | O_EXCL |
                     O_NOFOLLOW | O_CLOEXEC, 0600));
     if (final.n < 0) {
@@ -1354,9 +1354,12 @@ struct Runner {
     struct stat parentIdentity;
     if (lstat(parentPath.c_str(), &parentIdentity))
       Fail(parentPath);
-    if (comparedFile && (parentIdentity.st_dev != guardedJob->expectedDestination.device ||
-                         parentIdentity.st_ino != guardedJob->expectedDestination.inode))
-      throw std::runtime_error(parentPath + ": destination folder replaced since comparison");
+    const auto &expectedParent = guardedJob->expectedDestination;
+    const bool archivePublication = !guardedJob->expectedArchiveSets.empty() &&
+        parentPath == guardedJob->destination && expectedParent.device >= 0;
+    if ((comparedFile || archivePublication) &&
+        (parentIdentity.st_dev != expectedParent.device || parentIdentity.st_ino != expectedParent.inode))
+      throw std::runtime_error(parentPath + ": selected destination folder was replaced");
     PinnedDirectory parentDirectory(parentPath, parentIdentity.st_dev,
                                     parentIdentity.st_ino);
     if (existed) {
