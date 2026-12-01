@@ -9,9 +9,11 @@
 #include <Button.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
+#include <StringView.h>
 #include <TextControl.h>
 #include <TextView.h>
 #include <Window.h>
+#include <array>
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
@@ -129,19 +131,45 @@ int main() {
       return !left.IsScanning() && left.LocationValid() && leftPath == left.Path() &&
              !right.IsScanning() && right.LocationValid() && rightPath == right.Path();
     };
+    // A completed job can still have a coalesced directory-monitor refresh
+    // pending. Wait for the displayed generations to settle before the next
+    // synthetic key, just as a user waits for the refreshed file rows.
+    auto whenReady = [&](auto action) {
+      std::array<int64, 2> previous{-1, -1};
+      bigtime_t steadySince = system_time();
+      return Await([&] {
+        return with([&] {
+          const std::array<int64, 2> revision{left.SelectionRevision(),
+                                              right.SelectionRevision()};
+          if (!ready() || revision != previous) {
+            previous = revision;
+            steadySince = system_time();
+            return false;
+          }
+          return system_time() - steadySince >= 400000 && action();
+        });
+      });
+    };
+    auto completed = [&](const char *summary) {
+      return with([&] {
+        auto *status = dynamic_cast<BStringView *>(window->FindView("summary"));
+        return status && std::strcmp(status->Text(), summary) == 0;
+      });
+    };
     auto select = [&](Pane &pane, const std::string &leaf) {
-      pane.Select(kNone);
+      pane.Select(0);
       if (pane.MatchPattern(leaf.c_str(), true) != 1)
         return false;
       pane.FocusList();
-      return true;
+      const auto paths = pane.Selected();
+      return paths.size() == 1 && fs::path(paths.front()).filename() == leaf;
     };
     // A synchronous reply queued behind the keystrokes makes negative checks
     // observe the window after its actual key filter has run.
     auto barrier = [&] {
-      BMessage reply;
-      return BMessenger(window).SendMessage(B_GET_SUPPORTED_SUITES, &reply,
-                                         1000000, 1000000) == B_OK;
+      BMessage request(B_GET_SUPPORTED_SUITES), reply;
+      return BMessenger(window).SendMessage(&request, &reply,
+                                           1000000, 1000000) == B_OK;
     };
     Check(Await([&] { return with(ready); }), "load the disposable file panes");
     Check(with([&] {
@@ -173,26 +201,25 @@ int main() {
           "modified and repeated keys do not start Commander actions");
 
     Check(with([&] {
-            left.Select(kNone);
+            left.Select(0);
             left.FocusList();
-            return Key(*window, B_F5_KEY) && Key(*window, B_F8_KEY);
+            return left.Selected().empty() && Key(*window, B_F5_KEY) &&
+                   Key(*window, B_F8_KEY);
           }) && barrier() && with([&] { return !window->FindView("question"); }) &&
           !fs::exists(rightPath / "copy.txt") &&
           Read(leftPath / trashName) == "trash payload",
           "empty selection cannot copy or trash files");
     Check(with([&] { return select(left, "copy.txt") && Key(*window, B_F5_KEY); }) &&
-          Await([&] { return Read(rightPath / "copy.txt") == "copy payload"; }) &&
+          Await([&] { return completed("Copy: 1 completed, 0 skipped, 0 errors"); }) &&
+          Read(rightPath / "copy.txt") == "copy payload" &&
           Read(leftPath / "copy.txt") == "copy payload",
           "F5 copies from the focused file list and preserves the original");
-    Check(Await([&] {
-            return with([&] { return ready() && select(right, "move.txt"); });
-          }) && with([&] { return Key(*window, B_F6_KEY); }) &&
-          Await([&] {
-            return !fs::exists(rightPath / "move.txt") &&
-                   Read(leftPath / "move.txt") == "move payload";
-          }), "F6 follows the focused right file list and moves into the left folder");
+    Check(whenReady([&] { return select(right, "move.txt") && Key(*window, B_F6_KEY); }) &&
+          Await([&] { return completed("Move: 1 completed, 0 skipped, 0 errors"); }) &&
+          !fs::exists(rightPath / "move.txt") && Read(leftPath / "move.txt") == "move payload",
+          "F6 follows the focused right file list and moves into the left folder");
 
-    Check(Await([&] { return with(ready); }) && with([&] {
+    Check(whenReady([&] {
             right.FocusList();
             return Key(*window, B_F7_KEY);
           }) && Await([&] {
@@ -215,14 +242,15 @@ int main() {
                 return Click(*window, "Create folder");
               }
             return false;
-          }) && Await([&] { return fs::is_directory(rightPath / "commander folder"); }) &&
+          }) && Await([&] { return completed("Create directory: 1 completed, 0 skipped, 0 errors"); }) &&
+          fs::is_directory(rightPath / "commander folder") &&
           !fs::exists(leftPath / "commander folder"),
           "confirming F7 creates only the requested directory");
 
     auto showTrash = [&] {
-      return Await([&] {
-        return with([&] { return ready() && select(left, trashName); });
-      }) && with([&] { return Key(*window, B_F8_KEY); }) && Await([&] {
+      return whenReady([&] {
+        return select(left, trashName) && Key(*window, B_F8_KEY);
+      }) && Await([&] {
         return with([&] { return PromptContains(*window, "You can restore from Trash"); });
       });
     };
@@ -231,9 +259,9 @@ int main() {
           Read(leftPath / trashName) == "trash payload" && !fs::exists(trashed),
           "F8 opens the ordinary reversible confirmation; Cancel leaves the file put");
     Check(showTrash() && with([&] { return Click(*window, "Move to Trash"); }) &&
-          Await([&] {
-            return !fs::exists(leftPath / trashName) && Read(trashed) == "trash payload";
-          }), "accepting F8 moves the exact file to Trash without deleting its data");
+          Await([&] { return completed("Move to Trash: 1 completed, 0 skipped, 0 errors"); }) &&
+          !fs::exists(leftPath / trashName) && Read(trashed) == "trash payload",
+          "accepting F8 moves the exact file to Trash without deleting its data");
     Check(Listi::RestoreFromTrash(trashed.string()) == (leftPath / trashName).string(),
           "restore only the disposable Trash fixture");
 
