@@ -32,4 +32,8 @@ inline std::string ExpandDateToken(std::string pattern, std::string_view token,
 inline std::string ExpandRenameDate(const std::string &pattern, const std::string &date) {
   return ExpandDateToken(pattern, "{mtime}", date, "File modification date unavailable for {mtime}.");
 }
+inline std::string ExpandCaptureDate(const std::string &pattern, const std::string &date) {
+  return ExpandDateToken(pattern, "{exifdate}", date,
+      "No valid JPEG EXIF DateTimeOriginal for {exifdate}. Nothing was renamed.");
+}
 }

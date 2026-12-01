@@ -609,8 +609,7 @@ For a JPEG, enable **Expand {exifdate} in name** and enter, for example,
 **DateTimeOriginal**, without a time-zone conversion. With a capture date of
 2026-01-02, the preview shows `2026-01-02-camera.JPG`, even if its modification
 date is different. Missing, unreadable or invalid capture dates block expansion;
-Listi does not substitute another tag, the modification date or today. This
-option applies only to single-file Rename, and is off by default.
+Listi does not substitute another tag, the modification date or today. Expansion is off by default.
 
 If the chosen name is already taken, Listi refuses the
 rename without offering to replace the other entry. This uses ordinary Haiku
@@ -627,7 +626,11 @@ choose **Update preview** to compare current and proposed names.
 Rules preserve extensions. To date several proposals, turn on **Expand {mtime}
 in prefix and suffix**, enter `{mtime}-` as the prefix, then update the
 preview. Each regular file uses its own local modification date. A row without
-the required file date is blocked. Original filenames, replacement text and
+the required file date is blocked. For the camera date instead, enable **Expand
+{exifdate} in prefix and suffix** and use `{exifdate}-` as the prefix. Each
+JPEG uses its own EXIF DateTimeOriginal; a missing or invalid date is reported
+on that row, without substituting the modification date. Update the preview
+to reread the files and check for occupied names. Original filenames, replacement text and
 individual **Set name** overrides stay literal.
 
 For a swap, select each row, type its complete new

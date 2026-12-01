@@ -26,8 +26,9 @@ void InspectFolder(const Job &job) {
     throw std::runtime_error("The selected folder changed or is unavailable.");
 }
 
-std::string NewName(const std::string &leaf, const struct stat &source,
+std::string NewName(const std::string &path, const struct stat &source,
                     const BulkRenameOptions &options, size_t index) {
+  const auto leaf = Leaf(path);
   std::string stem = leaf, extension;
   const auto dot = leaf.find_last_of('.');
   if (!S_ISDIR(source.st_mode) && dot != std::string::npos && dot > 0 && dot + 1 < leaf.size()) {
@@ -48,12 +49,19 @@ std::string NewName(const std::string &leaf, const struct stat &source,
       number.insert(0, options.digits - number.size(), '0');
     number.insert(0, " ");
   }
+  std::string prefix = options.prefix, suffix = options.suffix;
   if (options.expandDate) {
     const auto date = S_ISREG(source.st_mode) ? LocalCalendarDate(source.st_mtime) : "";
-    return ExpandRenameDate(options.prefix, date) + stem +
-           ExpandRenameDate(options.suffix, date) + number + extension;
+    prefix = ExpandRenameDate(prefix, date);
+    suffix = ExpandRenameDate(suffix, date);
   }
-  return options.prefix + stem + options.suffix + number + extension;
+  if (options.expandCapture && (prefix.find("{exifdate}") != std::string::npos ||
+                                suffix.find("{exifdate}") != std::string::npos)) {
+    const auto date = ReadRenameCaptureDate(path, source);
+    prefix = ExpandCaptureDate(prefix, date);
+    suffix = ExpandCaptureDate(suffix, date);
+  }
+  return prefix + stem + suffix + number + extension;
 }
 
 // A target may be occupied only by the exact selected name that will move.
@@ -149,7 +157,7 @@ BulkRenamePreview PreviewBulkRename(const Job &job,
       const auto metadata = InspectRenameSource(job, source);
       const auto override = options.overrides.find(source);
       row.after = override == options.overrides.end()
-                      ? NewName(row.before, metadata, options, i)
+                      ? NewName(source, metadata, options, i)
                       : override->second;
       preview.job.bulkNames.emplace(source, row.after);
     } catch (const std::runtime_error &error) {

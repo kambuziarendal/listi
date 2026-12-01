@@ -85,7 +85,10 @@ struct stat InspectRenameSource(const Job &job, const std::string &source) {
 
 std::string ReadRenameCaptureDate(const Job &job) {
   const auto &path = job.sources.at(0);
-  const auto expected = InspectRenameSource(job, path);
+  return ReadRenameCaptureDate(path, InspectRenameSource(job, path));
+}
+
+std::string ReadRenameCaptureDate(const std::string &path, const struct stat &expected) {
   if (!S_ISREG(expected.st_mode))
     return {};
   ArchiveJobChecks::FD fd(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK));

@@ -38,7 +38,7 @@ class BulkRenameWindow : public BWindow {
   BTextControl *rowName;
   BButton *setName, *resetName, *apply;
   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
-  BCheckBox *number, *expandDate;
+  BCheckBox *number, *expandDate, *expandCapture;
   BColumnListView *rows;
   BStringView *status;
   int32 editedRow = -1;
@@ -56,6 +56,7 @@ class BulkRenameWindow : public BWindow {
     options.replacement = replacement->Text();
     options.prefix = prefix->Text();
     options.suffix = suffix->Text();
+    options.expandCapture = expandCapture->Value() == B_CONTROL_ON;
     options.expandDate = expandDate->Value() == B_CONTROL_ON;
     options.number = number->Value() == B_CONTROL_ON;
     options.overrides = overrides;
@@ -75,6 +76,7 @@ class BulkRenameWindow : public BWindow {
              current.suffix == previewOptions.suffix &&
              current.search == previewOptions.search &&
              current.replacement == previewOptions.replacement &&
+             current.expandCapture == previewOptions.expandCapture &&
              current.expandDate == previewOptions.expandDate &&
              current.number == previewOptions.number &&
              current.start == previewOptions.start &&
@@ -167,6 +169,9 @@ public:
     expandDate = new BCheckBox("expand rename date",
         "Expand {mtime} in prefix and suffix (file modification date, YYYY-MM-DD)",
         new BMessage(kOptionsChanged));
+    expandCapture = new BCheckBox("expand capture date",
+        "Expand {exifdate} in prefix and suffix (JPEG capture date, DateTimeOriginal)",
+        new BMessage(kOptionsChanged));
     number = new BCheckBox("Add number", new BMessage(kOptionsChanged));
     rows = new Listi::AdaptiveColumnList("rename preview", B_WILL_DRAW | B_NAVIGABLE,
                                B_FANCY_BORDER);
@@ -206,6 +211,7 @@ public:
             .Add(digits)
         .End()
         .Add(expandDate)
+        .Add(expandCapture)
         .Add(new BStringView(
             "rename hint",
             "Replacements are case-sensitive. File extensions are kept."))

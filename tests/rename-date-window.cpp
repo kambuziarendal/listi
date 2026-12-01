@@ -127,16 +127,20 @@ int main() {
     auto item = Control<BMenuBar>(*browser, "menu")->FindItem(action);
     assert(item && item->IsEnabled() && static_cast<BInvoker *>(item)->Invoke() == B_OK);
   };
-  open(kBulkRename, "*.txt", 2);
-  BWindow *batch = nullptr;
-  Wait(*browser, "Files > Bulk rename", [&] {
-    for (int i = 0; i < app.CountWindows(); ++i) {
-      auto w = app.WindowAt(i);
-      if (w && !strcmp(w->Title(), "Listi: Bulk rename")) batch = w;
-    }
-    return batch != nullptr;
-  });
-  assert(batch->Lock());
+  auto openBatch = [&](const char *match, size_t count) {
+    open(kBulkRename, match, count);
+    BWindow *dialog = nullptr;
+    Wait(*browser, "Files > Bulk rename", [&] {
+      for (int i = 0; i < app.CountWindows(); ++i) {
+        auto w = app.WindowAt(i);
+        if (w && !strcmp(w->Title(), "Listi: Bulk rename")) dialog = w;
+      }
+      return dialog != nullptr;
+    });
+    assert(dialog->Lock());
+    return dialog;
+  };
+  auto batch = openBatch("*.txt", 2);
   auto prefix = Control<BTextControl>(*batch, "Prefix:");
   prefix->SetText("{mtime}-");
   EnableDate(*batch);
@@ -268,6 +272,56 @@ int main() {
   Wait(*browser, "renamed JPEG", [&] { return fs::exists(target); });
   assert(!fs::exists(photo) && Read(target) == jpeg);
   puts("PASS Files > Rename: capture 2026-01-02, mtime 1998-07-03, camera.JPG -> 2026-01-02-camera.JPG, exact JPEG bytes; cancel, collision and stale capture preserved");
+  // Exercise the Files menu with four selected paths and an unrelated occupant.
+  auto earlier = metadata;
+  earlier.replace(earlier.find("2026:01:02"), 10, "2000:02:29");
+  const std::map<std::string, std::string> images{
+      {"cam-first.JPG", jpeg}, {"cam-early.JPG", PhotoFixture::Jpeg(earlier)},
+      {"cam-missing.JPG", PhotoFixture::Jpeg("no EXIF")},
+      {"cam-bad.JPG", PhotoFixture::Jpeg(invalid)}};
+  for (const auto &[name, bytes] : images) {
+    std::ofstream(folder / name, std::ios::binary) << bytes;
+    SetDate(folder / name, 1998, 7, 3);
+  }
+  batch = openBatch("cam-*.JPG", images.size());
+  auto rows = Control<BColumnListView>(*batch, "rename preview");
+  auto rowMatches = [&](const char *source, const char *proposed, const char *status) {
+    for (int i = 0; i < rows->CountRows(); ++i) {
+      auto row = rows->RowAt(i);
+      auto field = [&](int col) { return static_cast<BStringField *>(row->GetField(col))->String(); };
+      if (!strcmp(field(0), source))
+        return !strcmp(field(1), proposed) && strstr(field(2), status) != nullptr;
+    }
+    return false;
+  };
+  Control<BTextControl>(*batch, "Suffix:")->SetText("-{exifdate}");
+  Click(*batch, "Update preview");
+  Wait(*batch, "EXIF token is literal until enabled", [&] {
+    return rowMatches("cam-first.JPG", "cam-first-{exifdate}.JPG", "Valid name");
+  });
+  EnableDate(*batch, "expand capture date");
+  Click(*batch, "Update preview");
+  Wait(*batch, "per-file capture dates and row-specific failures", [&] {
+    return rows->CountRows() == 4 &&
+        rowMatches("cam-first.JPG", "cam-first-2026-01-02.JPG", "Valid name") &&
+        rowMatches("cam-early.JPG", "cam-early-2000-02-29.JPG", "Valid name") &&
+        rowMatches("cam-missing.JPG", "", "No valid JPEG EXIF DateTimeOriginal") &&
+        rowMatches("cam-bad.JPG", "", "No valid JPEG EXIF DateTimeOriginal");
+  });
+  const auto occupied = folder / "cam-early-2000-02-29.JPG";
+  assert(!fs::exists(occupied));
+  std::ofstream(occupied) << "not selected";
+  Click(*batch, "Update preview");
+  Wait(*batch, "occupied EXIF result on the affected row", [&] {
+    return rowMatches("cam-early.JPG", "cam-early-2000-02-29.JPG", "already exists") &&
+        rowMatches("cam-first.JPG", "cam-first-2026-01-02.JPG", "Valid name") &&
+        !Control<BButton>(*batch, "apply-rename")->IsEnabled();
+  });
+  Click(*batch, "Close");
+  batch->Unlock();
+  assert(!fs::exists(folder / "cam-first-2026-01-02.JPG") && Read(occupied) == "not selected");
+  for (const auto &[name, bytes] : images) assert(Read(folder / name) == bytes);
+  puts("PASS Files > Bulk rename: four rows, common mtime 1998-07-03, capture suffixes 2026-01-02 and 2000-02-29; missing and invalid rows blocked, refreshed collision distinguished, originals and occupant unchanged");
   browser->Quit();
   fs::remove_all(folder);
 }

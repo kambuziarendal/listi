@@ -183,8 +183,7 @@ std::string InlineAction::ProposedName() {
   if (expandCapture->Value() == B_CONTROL_ON && value.find("{exifdate}") != std::string::npos) {
     if (!captureDate)
       captureDate = Listi::ReadRenameCaptureDate(Listi::DecodeJob(result));
-    value = Listi::ExpandDateToken(value, "{exifdate}", *captureDate,
-        "No valid JPEG EXIF DateTimeOriginal for {exifdate}. Nothing was renamed.");
+    value = Listi::ExpandCaptureDate(value, *captureDate);
   }
   return value;
 }
