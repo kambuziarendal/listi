@@ -25,7 +25,7 @@ archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
 sevenzip-backend archive-passwords archive-jobs ar-writer arj-writer rar-store
 cab-writer lha-writer preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows working-set-selection folder-tabs application-services settings-window
-workspace-layout workspace-editor miller-columns navigation-history selection-model type-to-select commander-keys
+workspace-layout workspace-editor selection-action miller-columns navigation-history selection-model type-to-select commander-keys
 pane-filter pane-search-list file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller file-search
 live-search query-builder search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
 inspector-content inspector-document inspector-editor inspector-photo
@@ -385,6 +385,23 @@ def run():
         if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")
                 and os.getenv("LISTI_QUALIFICATION_LINK_IMAGE")):
             run_hardlink_case(binary, name, os.environ["LISTI_QUALIFICATION_LINK_IMAGE"])
+        elif name == "selection-action":
+            with tempfile.TemporaryDirectory(prefix="listi-selection-") as tmp:
+                folder = Path(tmp).resolve()
+                fixture = ROOT / "tests/selection-action"
+                receiver = folder / "Receiver"
+                subprocess.run([*compiler, "-std=c++17", fixture / "receiver.cpp", "-lbe",
+                                "-o", receiver], check=True)
+                resources = folder / "receiver.rsrc"
+                subprocess.run(["rc", "-o", resources, fixture / "receiver.rdef"], check=True)
+                subprocess.run(["xres", "-o", receiver, resources], check=True)
+                subprocess.run(["mimeset", "-f", receiver], check=True)
+                for side in ("left", "right"):
+                    (folder / side).mkdir()
+                    for leaf in ("01 'blå'.txt", "02 two words.txt", "ignored.bin"):
+                        (folder / side / leaf).write_text(side + leaf)
+                for phase in ("create", "restart"):
+                    subprocess.run([binary, folder, phase], check=True, timeout=90)
         elif name == "disk-actions" and not os.environ.get("LISTI_TEST_DISK_DEVICE"):
             run_disk_actions(binary)
         elif name == "tar-edit-ownership":

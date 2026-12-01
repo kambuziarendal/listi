@@ -371,6 +371,16 @@ confirmed, Listi uses ordinary copy handling.
   **Details** retains the results. A **Failed** row marks an operation on that
   entry, not damage to the original file.
 
+### Send the selection to a chosen application
+
+In **View → Workspace → Customize workspace… → Selection action**, name the button,
+choose a native application, then **Save**. Select local regular files and click
+the button, choose its name in **Files**, or find it in the command palette.
+The application receives the active panel’s selected files in display order as
+file references, not shell text. This does not change file associations. Edit
+the same fields to rename or retarget it; **Remove action → Save** removes it.
+The action is a private preference shared across windows, not part of an imported layout.
+
 ### Custom workspaces
 
 Open **View > Workspace > Customize workspace…**, or go straight to **Modules** with **Listi > Settings > Workspaces > Customize current workspace layout…**. The four built-in presets

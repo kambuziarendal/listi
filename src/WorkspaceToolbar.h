@@ -3,6 +3,7 @@
 #include <SupportDefs.h>
 #include <vector>
 
+class BButton;
 class BGroupView;
 class BStringView;
 class BTextControl;
@@ -25,6 +26,7 @@ public:
 
   void SetTransferTarget(int source, bool available, const char *destination, const char *estimate = "");
   void Arrange();
+  void SyncSelectionAction();
   void ApplyVisibility(bool promptPending);
   void Resize(float width, bool promptPending);
   void Refresh(bool promptPending);
@@ -41,6 +43,7 @@ private:
   BGroupView *fTop, *fBottom;
   FunctionButtonBank *fBank;
   BTextControl *fCommand;
+  BButton *fSelection;
   BStringView *fTransferTarget;
 };
 

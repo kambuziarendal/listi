@@ -42,6 +42,8 @@ void Preferences::Load(const BMessage &m) {
   smidjaButtons = m.GetInt32("smidjaButtons", -1);
   if (smidjaButtons < -1 || smidjaButtons > 1)
     smidjaButtons = -1;
+  selectionAction.MakeEmpty();
+  m.FindMessage("selectionAction", &selectionAction);
   profiles.Load(m);
   folderModes.clear();
   BMessage folder;
@@ -96,6 +98,7 @@ void Preferences::ApplyDialog(const BMessage &message) {
   if (!hasChanges || changes.GetBool("command", false))
     layout.command = updated.command;
   updated.ApplyLayout(layout);
+  updated.selectionAction = selectionAction;
   updated.profiles = profiles;
   updated.folderModes = folderModes;
   BMessage delta;
@@ -122,6 +125,8 @@ BMessage Preferences::Save() const {
 }
 BMessage Preferences::SharedChanges(const Preferences *before) const {
   BMessage m(kSharedPreferences);
+  if (!before || !selectionAction.HasSameData(before->selectionAction))
+    m.AddMessage("selectionAction", &selectionAction);
   if (!before || folderOpening != before->folderOpening)
     m.AddInt32("folderOpening", folderOpening);
   if (!before || separateWindows != before->separateWindows)
@@ -160,6 +165,8 @@ BMessage Preferences::SharedChanges(const Preferences *before) const {
   return m;
 }
 void Preferences::ApplyShared(const BMessage &m) {
+  BMessage action;
+  if (m.FindMessage("selectionAction", &action) == B_OK) selectionAction = action;
   int32 opening = m.GetInt32("folderOpening", folderOpening);
   if (opening >= NewWindow && opening <= Ask)
     folderOpening = FolderOpening(opening);
