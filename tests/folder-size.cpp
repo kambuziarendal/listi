@@ -26,11 +26,14 @@ namespace {
 std::atomic_bool injectFaults{false}, simulateHardLink{false};
 std::atomic_bool holdLookup{false}, lookupReached{false};
 std::string moveAncestor;
+std::atomic_bool *cancelAtLookup = nullptr;
 }
 
 extern "C" int __real_fstatat(int, const char *, struct stat *, int);
 extern "C" int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags) {
   if (std::strcmp(name, "listi-size-two") == 0) {
+    if (cancelAtLookup)
+      cancelAtLookup->store(true);
     if (holdLookup.load()) {
       lookupReached.store(true);
       for (int i = 0; i < 500 && holdLookup.load(); ++i)
@@ -45,6 +48,8 @@ extern "C" int __wrap_fstatat(int fd, const char *name, struct stat *st, int fla
   }
   if (simulateHardLink && std::strcmp(name, "listi-size-hard") == 0)
     return __real_fstatat(fd, "listi-size-two", st, flags);
+  if (simulateHardLink && std::strcmp(name, "listi-size-cross") == 0)
+    return __real_fstatat(fd, "../nested/listi-size-two", st, flags);
   const int status = __real_fstatat(fd, name, st, flags);
   if (status == 0 && injectFaults) {
     if (std::strcmp(name, "listi-size-volume") == 0)
@@ -84,6 +89,9 @@ struct Fixture {
     std::filesystem::remove_all(base, ignored);
   }
   void Build() {
+    // Create the later sibling first; credit must not depend on readdir order.
+    std::filesystem::create_directories(folder + "/smaller");
+    std::ofstream(folder + "/smaller/three") << "123";
     std::filesystem::create_directories(folder + "/nested/empty");
     std::ofstream(folder + "/one") << "12345";
     const auto first = folder + "/nested/listi-size-two";
@@ -99,6 +107,12 @@ struct Fixture {
       throw std::runtime_error("create real hard-link fixture");
 #endif
     }
+    const auto cross = folder + "/smaller/listi-size-cross";
+    if (simulateHardLink)
+      std::ofstream(cross) << "1234567";
+    else
+      Check(link(first.c_str(), cross.c_str()) == 0,
+            "create a hard link spanning immediate siblings");
     Check(symlink("nested", (folder + "/directory-link").c_str()) == 0,
           "create directory symlink fixture");
     Check(symlink("missing", (folder + "/dangling-link").c_str()) == 0,
@@ -106,9 +120,9 @@ struct Fixture {
     Check(lstat(folder.c_str(), &identity) == 0, "pin inspected fixture identity");
   }
   void AddOmissions() {
-    std::filesystem::create_directory(folder + "/listi-size-volume");
-    std::ofstream(folder + "/listi-size-volume/not-counted") << "separate volume";
-    std::ofstream(folder + "/listi-size-unreadable") << "not read";
+    std::filesystem::create_directory(folder + "/smaller/listi-size-volume");
+    std::ofstream(folder + "/smaller/listi-size-volume/not-counted") << "separate volume";
+    std::ofstream(folder + "/nested/listi-size-unreadable") << "not read";
   }
 };
 }
@@ -158,12 +172,32 @@ bool Shows(BWindow &window, const char *view, const char *text) {
   return found;
 }
 
+bool ShowsBreakdown(BWindow &window, bool partial) {
+  if (!window.Lock())
+    return false;
+  auto *view = dynamic_cast<BTextView *>(window.FindView("folder size breakdown"));
+  bool correct = false;
+  if (view && !view->IsHidden()) {
+    const std::string text = view->Text();
+    const auto explanation = text.find("Shared file bytes go to the first entry by name");
+    const auto large = text.find(partial ? "7 B  nested/  [partial] [1 errors]"
+                                         : "7 B  nested/  [1 duplicate hard links skipped]");
+    const auto file = text.find("5 B  one\n");
+    const auto small = text.find(partial ? "3 B  smaller/  [partial] [1 other-volume omitted]"
+                                         : "3 B  smaller/  [1 duplicate hard links skipped]");
+    correct = explanation < large && large < file && file < small &&
+              small != std::string::npos;
+  }
+  window.Unlock();
+  return correct;
+}
+
 bool ShowsOmissionPaths(BWindow &window, const Fixture &fixture) {
   if (!window.Lock())
     return false;
   auto *details = dynamic_cast<BTextView *>(window.FindView("folder size omissions"));
-  const std::string volume = fixture.folder + "/listi-size-volume: Other device or mounted volume";
-  const std::string failure = fixture.folder + "/listi-size-unreadable: " + strerror(EIO);
+  const std::string volume = fixture.folder + "/smaller/listi-size-volume: Other device or mounted volume";
+  const std::string failure = fixture.folder + "/nested/listi-size-unreadable: " + strerror(EIO);
   const bool both = details && !details->IsHidden() &&
                     std::strstr(details->Text(), volume.c_str()) &&
                     std::strstr(details->Text(), failure.c_str());
@@ -218,19 +252,25 @@ void CheckProperties(BApplication &app, Fixture &fixture) {
   Check(Await([&] { return Click(*window, "Calculate folder size"); }),
         "start folder scan through its real button");
   Check(Await([&] { return Shows(*window, "folder size total",
-                                 "12 logical bytes in 2 regular files"); }) &&
+                                 "15 logical bytes in 3 regular files"); }) &&
         !Shows(*window, "folder size total", "Partial:"),
         "shows the known logical total in Properties");
-  Check(Shows(*window, "folder size exclusions", "1 duplicate hard links, 2 symbolic links"),
+  Check(Shows(*window, "folder size exclusions", "2 duplicate hard links, 2 symbolic links"),
         "shows duplicate and symlink exclusions in Properties");
+  Check(Click(*window, "Show breakdown") &&
+            Await([&] { return ShowsBreakdown(*window, false); }),
+        "shows both unequal subfolders and the file in byte order, with hard-link attribution");
 
   fixture.AddOmissions();
   injectFaults.store(true);
   Check(Click(*window, "Calculate folder size"), "rerun on demand");
   Check(Await([&] { return Shows(*window, "folder size total",
-                                 "Partial: 12 logical bytes in 2 regular files"); }) &&
+                                 "Partial: 15 logical bytes in 3 regular files"); }) &&
         Shows(*window, "folder size exclusions", "1 other-volume entries, 1 errors"),
         "shows a partial known total with the simulated volume and read failure omitted");
+  Check(Click(*window, "Show breakdown") &&
+            Await([&] { return ShowsBreakdown(*window, true); }),
+        "marks each affected subfolder partial without changing the known byte totals");
   Check(Click(*window, "Show omissions") &&
             Await([&] { return ShowsOmissionPaths(*window, fixture); }),
         "shows both affected paths and their reasons in the omission list");
@@ -246,6 +286,36 @@ void CheckProperties(BApplication &app, Fixture &fixture) {
   Check(cancelled && Await([&] { return Shows(*window, "folder size total", "(cancelled)"); }),
         "cancel leaves an explicitly partial result in Properties");
 
+  lookupReached.store(false);
+  holdLookup.store(true);
+  Check(Click(*window, "Calculate folder size") &&
+            Await([] { return lookupReached.load(); }),
+        "start another scan before refreshing Properties");
+  const bool refreshed = Click(*window, "Refresh") &&
+      Await([&] { return Shows(*window, "folder size total", "not disk space"); });
+  holdLookup.store(false);
+  Check(refreshed && Await([&] { return Click(*window, "Calculate folder size"); }) &&
+            Await([&] { return Shows(*window, "folder size total",
+                                   "15 logical bytes in 3 regular files"); }),
+        "refresh discards the older scan and a fresh scan can complete");
+
+  const auto renamed = fixture.parent + "/renamed";
+  Check(rename(fixture.folder.c_str(), renamed.c_str()) == 0 &&
+            mkdir(fixture.folder.c_str(), 0700) == 0,
+        "replace the folder while Properties still holds the old identity");
+  std::ofstream(fixture.folder + "/replacement") << "must not be read";
+  Check(Click(*window, "Calculate folder size") &&
+            Await([&] { return Shows(*window, "folder size total", "Partial: 0 logical bytes"); }) &&
+            !Click(*window, "Show breakdown"),
+        "rescan does not expose the replacement or previous breakdown");
+  Check(unlink((fixture.folder + "/replacement").c_str()) == 0 &&
+            rmdir(fixture.folder.c_str()) == 0 &&
+            rename(renamed.c_str(), fixture.folder.c_str()) == 0,
+        "restore the fixture after the stale-path test");
+  Check(Click(*window, "Calculate folder size") &&
+            Await([&] { return Shows(*window, "folder size total",
+                                   "15 logical bytes in 3 regular files"); }),
+        "a subsequent ordinary scan still works");
   Check(window->Lock(), "close Properties after its worker completes");
   window->Quit();
   Check(browser->Lock(), "close the main window fixture");
@@ -263,9 +333,28 @@ int main() {
     fixture.Build();
     std::atomic_bool stop{false};
     auto result = Listi::MeasureFolderSize(fixture.folder, fixture.identity, stop);
-    Check(!result.Partial() && result.bytes == 12 && result.files == 2 &&
-              result.duplicateLinks == 1 && result.symlinks == 2,
+    Check(!result.Partial() && result.bytes == 15 && result.files == 3 &&
+              result.duplicateLinks == 2 && result.symlinks == 2,
           "count regular contents across nested and empty folders, once per hard link identity");
+    const auto &entries = result.entries;
+    Check(entries.size() == 5 && entries[0].name == "nested" && entries[0].directory &&
+              entries[0].bytes == 7 && entries[0].duplicateLinks == 1 &&
+              entries[1].name == "one" && !entries[1].directory && entries[1].bytes == 5 &&
+              entries[2].name == "smaller" && entries[2].directory &&
+              entries[2].bytes == 3 && entries[2].duplicateLinks == 1 &&
+              entries[3].name == "dangling-link" && entries[3].symlinks == 1 &&
+              entries[4].name == "directory-link" && entries[4].symlinks == 1 &&
+              entries[0].bytes + entries[1].bytes + entries[2].bytes == result.bytes,
+          "sort immediate entries by known bytes and name, and credit cross-sibling links once");
+
+    cancelAtLookup = &stop;
+    result = Listi::MeasureFolderSize(fixture.folder, fixture.identity, stop);
+    cancelAtLookup = nullptr;
+    stop.store(false);
+    Check(result.Partial() && result.cancelled && result.entries.size() == 3 &&
+              result.entries[0].name == "nested" && result.entries[0].cancelled &&
+              result.entries[0].bytes == result.bytes,
+          "cancellation marks the active folder and omits unvisited siblings");
     const auto empty = fixture.folder + "/nested/empty";
     struct stat emptyStat {};
     Check(lstat(empty.c_str(), &emptyStat) == 0, "inspect empty folder identity");
@@ -282,36 +371,44 @@ int main() {
 #endif
     injectFaults.store(true);
     result = Listi::MeasureFolderSize(fixture.folder, fixture.identity, stop);
-    Check(result.Partial() && result.bytes == 12 && result.otherVolumes == 1 &&
+    Check(result.Partial() && result.bytes == 15 && result.otherVolumes == 1 &&
               result.errors == 1 && result.omissions.size() == 2 &&
               result.omissions[0].path != result.omissions[1].path,
           "omit a simulated other volume and failed metadata lookup, retaining known bytes");
+    Check(result.entries.size() == 5 &&
+              result.entries[0].name == "nested" && result.entries[0].Partial() &&
+              result.entries[0].errors == 1 && result.entries[0].bytes == 7 &&
+              result.entries[1].name == "one" && !result.entries[1].Partial() &&
+              result.entries[2].name == "smaller" && result.entries[2].Partial() &&
+              result.entries[2].otherVolumes == 1 && result.entries[2].bytes == 3,
+          "attach nested omissions to the affected immediate entries only");
 
     for (int i = 0; i < 15; ++i)
-      std::ofstream(fixture.folder + "/listi-size-unreadable-" + std::to_string(i));
+      std::ofstream(fixture.folder + "/nested/listi-size-unreadable-" + std::to_string(i));
     result = Listi::MeasureFolderSize(fixture.folder, fixture.identity, stop);
     Check(result.errors == 16 && result.otherVolumes == 1 &&
               result.omissionsLimited && result.omissions.size() == 12,
           "keep counting omissions after the distinct examples reach their limit");
     for (int i = 0; i < 15; ++i)
-      std::filesystem::remove(fixture.folder + "/listi-size-unreadable-" + std::to_string(i));
+      std::filesystem::remove(fixture.folder + "/nested/listi-size-unreadable-" + std::to_string(i));
 
     const auto renamed = fixture.parent + "/renamed";
     Check(rename(fixture.folder.c_str(), renamed.c_str()) == 0 &&
               mkdir(fixture.folder.c_str(), 0700) == 0,
           "replace the chosen folder after inspection");
     result = Listi::MeasureFolderSize(fixture.folder, fixture.identity, stop);
-    Check(result.Partial() && result.bytes == 0, "a replacement root is not scanned");
+    Check(result.Partial() && result.bytes == 0 && result.entries.empty(),
+          "a replacement root is not scanned");
     Check(rmdir(fixture.folder.c_str()) == 0 &&
               rename(renamed.c_str(), fixture.folder.c_str()) == 0,
           "restore disposable fixture root");
 
     injectFaults.store(false);
-    std::filesystem::remove_all(fixture.folder + "/listi-size-volume");
-    std::filesystem::remove(fixture.folder + "/listi-size-unreadable");
+    std::filesystem::remove_all(fixture.folder + "/smaller/listi-size-volume");
+    std::filesystem::remove(fixture.folder + "/nested/listi-size-unreadable");
     moveAncestor = fixture.parent;
     result = Listi::MeasureFolderSize(fixture.folder, fixture.identity, stop);
-    Check(result.Partial() && result.bytes == 12 &&
+    Check(result.Partial() && result.rootChanged && result.bytes == 15 &&
               result.omissions.size() == 1 && result.omissions[0].path == fixture.parent &&
               result.omissions[0].reason == "Folder or its mount changed during the scan",
           "detect a removed ancestor binding after counting only the pinned folder");

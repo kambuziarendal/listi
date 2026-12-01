@@ -611,13 +611,20 @@ Detected concurrent changes block editing, but checks cannot lock out all other
 programs or guarantee power-loss atomicity.
 
 For a local folder, click **Calculate folder size** to count logical bytes in
-regular files below it. Hard links to the same file count once. Symbolic links
+regular files below it. **Show breakdown** lists immediate files and folders
+by their known byte contribution, largest first. A folder's row includes
+its descendants; the rows add up to the displayed total. Hard links to the
+same file count once: when the file appears under multiple immediate
+entries, its bytes go to the first entry by name (case-sensitive). Symbolic links
 and special entries are skipped; mounted volumes on other devices are not
 scanned. This is not allocated disk space, and does not include attributes or
 directory metadata. **Cancel scan** stops after the current filesystem call and
-keeps the partial total. An omitted volume, a read error or a detected change
-also leaves a partial total. **Show omissions** lists affected paths and
-reasons, with a notice if the list is limited. The scan does not write data
+keeps the partial total and the rows reached so far. An omitted volume,
+a read error or a detected change also leaves a partial total. Affected rows
+show partial coverage; if the selected folder or its path changed during
+the scan, the whole breakdown is marked as no longer current. **Show
+omissions** lists affected paths and reasons, with a notice if the list is
+limited. The scan does not write data
 and is not a filesystem snapshot.
 
 ![Local Properties lists typed BFS attributes for the photograph, including Media:Width and its photo credit](screenshots/properties.png)

@@ -34,7 +34,7 @@ constexpr uint32 kRefresh = 'prrf', kEdit = 'pred', kNew = 'prnw',
                  kSave = 'prsv', kRemove = 'prrm', kDiscard = 'prdc',
                  kPermissions = 'prpm', kFinished = 'prdn', kCanQuit = 'prcq';
 constexpr uint32 kMeasureSize = 'prsz', kSizeFinished = 'prsf',
-                 kSizeOmissions = 'prso';
+                 kSizeOmissions = 'prso', kSizeBreakdown = 'prsb';
 std::mutex windowsMutex;
 std::vector<BMessenger> propertyWindows;
 struct AttributeRow : BRow {
@@ -81,11 +81,14 @@ class PropertiesWindow : public BWindow {
   BButton *save, *remove, *discard, *edit, *create, *refresh, *apply;
   BButton *showColumn, *index;
   BGroupView *sizeGroup;
-  BButton *measureSize, *showOmissions;
+  BButton *measureSize, *showOmissions, *showBreakdown;
+  ThemeTextView *breakdown;
+  BView *breakdownScroll;
   ThemeTextView *omittedPaths;
   BView *omissionScroll;
   BStringView *sizeTotal, *sizeExclusions;
   std::shared_ptr<SizeDelivery> sizeScan;
+  bool discardSizeScan = false;
   bool busy = false, creating = false, confirmRemove = false;
   bool stale = false, retainPermissions = false;
   std::string originalName, originalValue, cleanPermissions;
@@ -123,27 +126,44 @@ class PropertiesWindow : public BWindow {
     return line;
   }
   void SizeStatus(const std::string &total, const std::string &exclusions = {},
-                  const std::string &omissions = {}) {
+                  const std::string &omissions = {},
+                  const std::string &children = {}) {
     sizeTotal->SetText(total.c_str());
     sizeTotal->SetToolTip(total.c_str());
     sizeExclusions->SetText(exclusions.c_str());
     sizeExclusions->SetToolTip(exclusions.empty() ? nullptr : exclusions.c_str());
-    omittedPaths->SetText(omissions.c_str());
-    if (!omissionScroll->IsHidden(omissionScroll))
-      omissionScroll->Hide();
-    showOmissions->SetLabel("Show omissions");
-    showOmissions->SetEnabled(!omissions.empty());
+    ResetSizeDetails(*omittedPaths, *omissionScroll, *showOmissions,
+                     omissions, "Show omissions");
+    ResetSizeDetails(*breakdown, *breakdownScroll, *showBreakdown,
+                     children, "Show breakdown");
   }
-  void ToggleSizeOmissions() {
-    if (omittedPaths->TextLength() == 0)
+  static void ResetSizeDetails(ThemeTextView &view, BView &scroll, BButton &button,
+                               const std::string &text, const char *label) {
+    view.SetText(text.c_str());
+    view.ScrollTo(0, 0);
+    if (!scroll.IsHidden(&scroll))
+      scroll.Hide();
+    button.SetLabel(label);
+    button.SetEnabled(!text.empty());
+  }
+  static void ToggleSizeDetails(BView &scroll, BButton &button,
+                                const char *show, const char *hide) {
+    if (!button.IsEnabled())
       return;
-    if (omissionScroll->IsHidden(omissionScroll)) {
-      omissionScroll->Show();
-      showOmissions->SetLabel("Hide omissions");
+    if (scroll.IsHidden(&scroll)) {
+      scroll.Show();
+      button.SetLabel(hide);
     } else {
-      omissionScroll->Hide();
-      showOmissions->SetLabel("Show omissions");
+      scroll.Hide();
+      button.SetLabel(show);
     }
+  }
+  void ClearSizeScan() {
+    if (sizeScan) {
+      discardSizeScan = true;
+      sizeScan->cancelled.store(true);
+    }
+    SizeStatus("Counts file content, not disk space.");
   }
   void SizeControls() {
     const bool folder = S_ISDIR(snapshot.stat.st_mode);
@@ -192,9 +212,14 @@ class PropertiesWindow : public BWindow {
     if (!sizeScan)
       return;
     auto holder = std::move(sizeScan);
+    if (discardSizeScan) {
+      discardSizeScan = false;
+      SizeControls();
+      return;
+    }
     std::lock_guard<std::mutex> lock(holder->mutex);
     const auto &result = holder->result;
-    std::ostringstream total, exclusions, omissions;
+    std::ostringstream total, exclusions, omissions, children;
     total << (result.Partial() ? "Partial: " : "") << result.bytes
           << " logical bytes in " << result.files
           << (result.files == 1 ? " regular file" : " regular files");
@@ -209,7 +234,31 @@ class PropertiesWindow : public BWindow {
                 << " distinct omissions are listed.\n";
     for (const auto &omission : result.omissions)
       omissions << DisplayPathBytes(omission.path) << ": " << omission.reason << '\n';
-    SizeStatus(total.str(), exclusions.str(), omissions.str());
+    if (!result.entries.empty()) {
+      children << "Largest first. Shared file bytes go to the first entry by name.\n";
+      if (result.rootChanged)
+        children << "The folder or its path changed. Entries reflect the scan, not the current folder.\n";
+      for (const auto &entry : result.entries) {
+        children << entry.bytes << " B  " << DisplayPathBytes(entry.name)
+                 << (entry.directory ? "/" : "");
+        if (entry.Partial())
+          children << "  [partial]";
+        if (entry.cancelled)
+          children << " [cancelled]";
+        if (entry.otherVolumes)
+          children << " [" << entry.otherVolumes << " other-volume omitted]";
+        if (entry.errors)
+          children << " [" << entry.errors << " errors]";
+        if (entry.duplicateLinks)
+          children << " [" << entry.duplicateLinks << " duplicate hard links skipped]";
+        if (entry.symlinks)
+          children << " [" << entry.symlinks << " symbolic links skipped]";
+        if (entry.special)
+          children << " [" << entry.special << " special entries skipped]";
+        children << '\n';
+      }
+    }
+    SizeStatus(total.str(), exclusions.str(), omissions.str(), children.str());
     SizeControls();
   }
   void Controls() {
@@ -330,6 +379,17 @@ public:
     measureSize = new BButton("Calculate folder size", new BMessage(kMeasureSize));
     sizeTotal = Line("folder size total", "Counts file content, not disk space.");
     sizeExclusions = Line("folder size exclusions", "");
+    showBreakdown = new BButton("Show breakdown", new BMessage(kSizeBreakdown));
+    showBreakdown->SetEnabled(false);
+    breakdown = new ThemeTextView("folder size breakdown",
+                                   B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
+    breakdown->MakeEditable(false);
+    breakdown->MakeSelectable(true);
+    breakdown->SetWordWrap(true);
+    breakdownScroll =
+        new Listi::AdaptiveScrollView("folder size breakdown list", breakdown, false);
+    breakdownScroll->SetExplicitMinSize(BSize(0, 76));
+    breakdownScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 132));
     showOmissions = new BButton("Show omissions", new BMessage(kSizeOmissions));
     showOmissions->SetEnabled(false);
     omittedPaths = new ThemeTextView("folder size omissions",
@@ -345,9 +405,13 @@ public:
         .AddGroup(B_HORIZONTAL, 8)
         .Add(measureSize)
         .Add(sizeTotal)
+        .Add(showBreakdown)
+        .End()
+        .AddGroup(B_HORIZONTAL, 8)
+        .Add(sizeExclusions)
         .Add(showOmissions)
         .End()
-        .Add(sizeExclusions)
+        .Add(breakdownScroll)
         .Add(omissionScroll);
     permissions = new BTextControl("property permissions",
                                    "Permissions (octal):", "", nullptr);
@@ -428,6 +492,7 @@ public:
         .End()
         .Add(status);
     omissionScroll->Hide();
+    breakdownScroll->Hide();
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     {
@@ -467,7 +532,12 @@ public:
       SizeFinished();
       break;
     case kSizeOmissions:
-      ToggleSizeOmissions();
+      ToggleSizeDetails(*omissionScroll, *showOmissions,
+                        "Show omissions", "Hide omissions");
+      break;
+    case kSizeBreakdown:
+      ToggleSizeDetails(*breakdownScroll, *showBreakdown,
+                        "Show breakdown", "Hide breakdown");
       break;
     case kCanQuit: {
       bool allowed = QuitRequested();
@@ -483,6 +553,7 @@ public:
       std::lock_guard<std::mutex> lock(delivery->mutex);
       if (!delivery->error.empty()) {
         if (delivery->changed) {
+          ClearSizeScan();
           stale = true;
           Listi::ClearColumnRows(*attributes);
           details->SetText("Properties are out of date. Refresh to read the saved metadata.");
@@ -519,8 +590,10 @@ public:
       break;
     }
     case kRefresh:
-      if (!busy && (stale || MayReplaceDraft()))
+      if (!busy && (stale || MayReplaceDraft())) {
+        ClearSizeScan();
         Work({}, stale && PermissionDirty());
+      }
       break;
     case kDiscard:
       if (!busy) {

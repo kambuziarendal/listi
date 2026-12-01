@@ -49,69 +49,107 @@ public:
   FolderSizeResult Run(const std::string &path, const struct stat &expected) {
     if (path.empty() || path.front() != '/' || !S_ISDIR(expected.st_mode)) {
       Omit(path, "Not an absolute local folder");
-      return result;
+      return std::move(result);
     }
     std::vector<Folder> stack;
     if (!Push(stack, "/", "/"))
-      return result;
+      return std::move(result);
     for (size_t i = 1; i < path.size();) {
       const auto end = path.find('/', i);
       const auto component = path.substr(i, end == std::string::npos ? end : end - i);
       i = end == std::string::npos ? path.size() : end + 1;
       if (Cancelled())
-        return result;
+        return std::move(result);
       if (component.empty() || component == ".")
         continue;
       if (component == "..") {
         Omit(path, "Cannot scan a path with unresolved parent components");
-        return result;
+        return std::move(result);
       }
       if (!Push(stack, component, ChildPath(stack.back(), component)))
-        return result;
+        return std::move(result);
     }
     if (!SameDirectory(expected, stack.back().identity)) {
       Omit(path, "The selected folder was replaced");
-      return result;
+      return std::move(result);
     }
     const size_t rootDepth = stack.size();
     volume = expected.st_dev;
     directories.emplace(expected.st_dev, expected.st_ino);
-    while (stack.size() >= rootDepth && !Cancelled()) {
-      auto &folder = stack.back();
-      errno = 0;
-      auto *entry = readdir(folder.entries.get());
-      if (!entry) {
-        if (errno)
-          Omit(folder.path, strerror(errno));
-        if (stack.size() == rootDepth)
-          break;
+    auto &entries = result.entries;
+    while (!Cancelled()) {
+      auto name = ReadName(stack.back());
+      if (name.empty())
+        break;
+      entries.emplace_back(std::move(name));
+    }
+    // Visit each immediate entry in raw name order so cross-entry hard links
+    // always credit the same entry, regardless of filesystem enumeration.
+    std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
+      return a.name < b.name;
+    });
+    size_t processed = 0;
+    for (; processed < entries.size() && !Cancelled(); ++processed) {
+      current = &entries[processed];
+      Visit(stack, current->name, true);
+      while (stack.size() > rootDepth && !Cancelled()) {
+        auto name = ReadName(stack.back());
+        if (!name.empty()) {
+          Visit(stack, name);
+          continue;
+        }
         Verify(stack, stack.size() - 1, true);
         stack.pop_back();
-        continue;
       }
-      const std::string name = entry->d_name;
-      if (name == "." || name == "..")
-        continue;
-      Visit(stack, name);
+      current->cancelled = stack.size() > rootDepth;
     }
+    current = nullptr;
+    entries.erase(entries.begin() + processed, entries.end());
+    std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
+      return a.bytes != b.bytes ? a.bytes > b.bytes : a.name < b.name;
+    });
     // The scan holds directory descriptors, not paths. Check that the
     // originally selected path still connects to those same directories.
     for (size_t i = 0; i < rootDepth; ++i)
-      if (!Verify(stack, i, i + 1 == rootDepth))
+      if (!Verify(stack, i, i + 1 == rootDepth)) {
+        result.rootChanged = true;
         break;
+      }
     Cancelled();
-    return result;
+    return std::move(result);
   }
 
 private:
   const std::atomic_bool &stop;
   FolderSizeResult result;
+  FolderSizeEntry *current = nullptr;
   dev_t volume = 0;
   std::set<std::pair<dev_t, ino_t>> directories, files;
 
   bool Cancelled() {
     result.cancelled = stop.load(std::memory_order_relaxed);
     return result.cancelled;
+  }
+
+  void Add(uint64_t FolderSizeCounts::*count, uint64_t amount = 1) {
+    result.*count += amount;
+    if (current)
+      current->*count += amount;
+  }
+
+  std::string ReadName(const Folder &folder) {
+    while (true) {
+      errno = 0;
+      auto *entry = readdir(folder.entries.get());
+      if (!entry) {
+        if (errno)
+          Omit(folder.path, strerror(errno));
+        return {};
+      }
+      std::string name = entry->d_name;
+      if (name != "." && name != "..")
+        return name;
+    }
   }
 
   void RecordOmission(const std::string &path, const char *reason) {
@@ -127,12 +165,12 @@ private:
   }
 
   void Omit(const std::string &path, const char *reason) {
-    ++result.errors;
+    Add(&FolderSizeCounts::errors);
     RecordOmission(path, reason);
   }
 
   void SkipVolume(const std::string &path) {
-    ++result.otherVolumes;
+    Add(&FolderSizeCounts::otherVolumes);
     RecordOmission(path, "Other device or mounted volume");
   }
 
@@ -191,13 +229,16 @@ private:
     return true;
   }
 
-  void Visit(std::vector<Folder> &stack, const std::string &name) {
+  void Visit(std::vector<Folder> &stack, const std::string &name,
+             bool immediate = false) {
     const auto &parent = stack.back();
     struct stat entry {};
     if (fstatat(parent.Descriptor(), name.c_str(), &entry, AT_SYMLINK_NOFOLLOW)) {
       Omit(ChildPath(parent, name), strerror(errno));
       return;
     }
+    if (immediate)
+      current->directory = S_ISDIR(entry.st_mode);
     if (entry.st_dev != volume) {
       SkipVolume(ChildPath(parent, name));
       return;
@@ -212,15 +253,15 @@ private:
       return;
     }
     if (S_ISLNK(entry.st_mode)) {
-      ++result.symlinks;
+      Add(&FolderSizeCounts::symlinks);
       return;
     }
     if (!S_ISREG(entry.st_mode)) {
-      ++result.special;
+      Add(&FolderSizeCounts::special);
       return;
     }
     if (files.count({entry.st_dev, entry.st_ino})) {
-      ++result.duplicateLinks;
+      Add(&FolderSizeCounts::duplicateLinks);
       return;
     }
     if (entry.st_size < 0 ||
@@ -229,8 +270,8 @@ private:
       return;
     }
     files.emplace(entry.st_dev, entry.st_ino);
-    result.bytes += uint64_t(entry.st_size);
-    ++result.files;
+    Add(&FolderSizeCounts::bytes, uint64_t(entry.st_size));
+    Add(&FolderSizeCounts::files);
   }
 };
 } // namespace
