@@ -4,6 +4,8 @@
 #include "MainWindow.h"
 #include "MessageStore.h"
 #include "Pane.h"
+#include "PropertiesWindow.h"
+#include <Node.h>
 #include "PanelTools.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
@@ -16,6 +18,7 @@
 #include <ColumnListView.h>
 #include <ListView.h>
 #include <MenuBar.h>
+#include <MenuField.h>
 #include <MenuItem.h>
 #include <TextControl.h>
 #include <TextView.h>
@@ -26,6 +29,8 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 using namespace Listi;
@@ -258,16 +263,20 @@ static void TestPalette(BApplication &app, BWindow *owner, const fs::path &left,
   Accept(chooser);
 }
 
-int main() {
-  BApplication app("application/x-vnd.Listi-working-set-selection-test");
+int main(int argc, char **argv) {
+  const bool reopening = argc == 2;
+  BApplication app(reopening ? "application/x-vnd.Listi-working-set-reopen-test"
+                             : "application/x-vnd.Listi-working-set-selection-test");
   char scratch[] = "/tmp/listi-working-selection-XXXXXX";
-  assert(mkdtemp(scratch));
-  const auto root = fs::canonical(scratch), left = root / "left", right = root / "right";
+  if (!reopening) assert(mkdtemp(scratch));
+  const auto root = fs::canonical(reopening ? argv[1] : scratch), left = root / "left", right = root / "right";
   privateStore = (root / "sets").string();
-  for (const auto &folder : {left, right}) {
-    fs::create_directory(folder);
-    for (const char *name : {"left-choice", "right-choice", "left-two", "left-gone", "left-replaced", "other"})
-      std::ofstream(folder / name) << name;
+  if (!reopening) {
+    for (const auto &folder : {left, right}) {
+      fs::create_directory(folder);
+      for (const char *name : {"left-choice", "right-choice", "left-two", "left-gone", "left-replaced", "other"})
+        std::ofstream(folder / name) << name;
+    }
   }
   Preferences prefs;
   prefs.workspace = Workspace::tviskipt;
@@ -276,7 +285,7 @@ int main() {
   BrowserRequest seed;
   seed.localLayout = true;
   const auto destination = root / "palette destination";
-  fs::create_directory(destination);
+  if (!reopening) fs::create_directory(destination);
   SavedPlaces places;
   places.Add("Selection destination", destination.string());
   auto w = CreateMainWindow(prefs, {}, places, false, {}, false, seed, [&](BrowserRequest request) {
@@ -285,6 +294,86 @@ int main() {
     return true;
   });
   const auto shellLeft = root / "CLI left", shellRight = root / "CLI right";
+  if (reopening) {
+    w->Show();
+    for (int attempt = 0; attempt < 3; ++attempt) {
+      const bool legacy = attempt == 2;
+      if (attempt == 1)
+        fs::rename(shellRight, root / "renamed CLI");
+      auto dialog = Choose(app, w, false);
+      static_cast<BListView *>(dialog->FindView("working set choices"))->Select(legacy);
+      Accept(dialog);
+      BrowserRequest request;
+      {
+        std::lock_guard<std::mutex> guard(lock);
+        assert(opened && opened->workingSet);
+        request = std::move(*opened);
+        opened.reset();
+      }
+      auto restored = CreateMainWindow(prefs, {}, {}, false, {}, false, std::move(request));
+      restored->Show();
+      Ready(restored);
+      assert(restored->Lock());
+      for (int i = 0; i < 2; ++i) {
+        assert(fs::path(Files(restored, i).Path()) == (i ? right : left));
+        std::set<std::string> expected;
+        if (!legacy)
+          expected = i ? std::set<std::string>{(right / "right-choice").string()} :
+                         std::set<std::string>{(left / "left-choice").string(), (left / "left-two").string()};
+        const auto selected = Files(restored, i).Selected();
+        assert(std::set<std::string>(selected.begin(), selected.end()) == expected);
+        auto *rows = dynamic_cast<BColumnListView *>(Files(restored, i).FindView("files"));
+        assert(rows && !rows->IsHidden());
+        std::set<std::string> highlighted;
+        for (auto row = rows->CurrentSelection(); row; row = rows->CurrentSelection(row)) {
+          auto *field = static_cast<BStringField *>(row->GetField(0));
+          highlighted.insert(((i ? right : left) / field->String()).string());
+        }
+        assert(highlighted == expected);
+        const auto sort = Files(restored, i).Sorting();
+        assert(sort.column == (legacy ? 0 : (i ? 1 : 3)) && sort.ascending == bool(i));
+        if (!legacy && !i) {
+          // The rank was slot 4 at save time; this fresh pane has it in slot 3.
+          std::vector<std::string> ranked;
+          for (int row = 0; row < rows->CountRows(); ++row) {
+            auto item = rows->RowAt(row);
+            auto name = static_cast<BStringField *>(item->GetField(0))->String();
+            if (!strcmp(name, "left-choice") || !strcmp(name, "left-two")) {
+              ranked.emplace_back(name);
+              assert(!strcmp(static_cast<BStringField *>(item->GetField(3))->String(),
+                             !strcmp(name, "left-choice") ? "2" : "10"));
+            }
+          }
+          assert((ranked == std::vector<std::string>{"left-two", "left-choice"}));
+        }
+      }
+      assert(!BrowserHasCLIs(restored));
+      auto *jobs = dynamic_cast<BMenuField *>(restored->FindView("job-picker"));
+      assert(jobs && jobs->Menu()->CountItems() == 1); // Only Recent activity, no job reports.
+      restored->Unlock();
+      for (int side = 0; side < 2; ++side) {
+        const auto expected = side ? (attempt == 0 ? shellRight : right) : (legacy ? left : shellLeft);
+        // Keep test receipts outside watched panes: a scan while checking the
+        // original selection is not part of opening a working set.
+        const auto receipt = root / ("cwd-" + std::to_string(attempt) + "-" + std::to_string(side));
+        OpenCLI(restored, side, expected);
+        assert(restored->Lock());
+        Enter(*CLI(restored, side), ("pwd > " + receipt.string()).c_str());
+        restored->Unlock();
+        Wait("new shell verified actual cwd", [&] {
+          return FirstLine(receipt) == expected.string();
+        });
+      }
+      assert(restored->Lock());
+      assert(CloseBrowserCLIs(restored));
+      restored->Quit();
+    }
+    puts("Window menus: native per-pane sort restored (named rank descending, size ascending); legacy unnamed slot fell back to Name.");
+    puts("Window menus: saved and reread 4 left + 1 right; restored 2 left + 1 right after removal and replacement. Legacy set restored both panels without marks.");
+    assert(w->Lock());
+    w->Quit();
+    return 0;
+  }
   fs::create_directory(shellLeft);
   fs::create_directory(shellRight);
   Files(w, 0).Navigate(shellLeft.c_str());
@@ -303,6 +392,24 @@ int main() {
   w->Unlock();
   Ready(w);
   assert(w->Lock());
+  const char *rank = "Listi:test_rank";
+  for (const auto &[leaf, value] : {std::pair<const char *, int32>{"left-choice", 2}, {"left-two", 10}}) {
+    BNode file((left / leaf).c_str());
+    assert(file.WriteAttr(rank, B_INT32_TYPE, 0, &value, sizeof(value)) == sizeof(value));
+  }
+  for (const char *attribute : {"BEOS:TYPE", rank}) {
+    BMessage show(kShowAttributeColumn);
+    show.AddString("attribute", attribute);
+    Files(w, 0).MessageReceived(&show);
+    w->Unlock();
+    Ready(w);
+    assert(w->Lock());
+  }
+  auto details = [&](BWindow *win, int side) {
+    return dynamic_cast<BColumnListView *>(Files(win, side).FindView("files"));
+  };
+  details(w, 0)->SetSortColumn(details(w, 0)->ColumnAt(4), false, false);
+  details(w, 1)->SetSortColumn(details(w, 1)->ColumnAt(1), false, true);
   assert(Files(w, 0).MatchPattern("left-*", true) == 4);
   assert(Files(w, 1).MatchPattern("right-*", true) == 1);
   w->Unlock();
@@ -315,6 +422,13 @@ int main() {
   for (int i = 0; i < 2; ++i) {
     auto panel = StoredItem(snapshot, "panel", i);
     auto tab = StoredItem(panel, "tab", panel.GetInt32("active", -1));
+    assert(tab.GetInt32("sort", -1) == (i ? 1 : 4) && tab.GetBool("ascending", false) == bool(i));
+    if (!i) {
+      assert(!strcmp(tab.GetString("sortAttribute", ""), rank));
+      assert(tab.RemoveName("sortAttribute") == B_OK);
+    } else {
+      assert(tab.RemoveName("sort") == B_OK && tab.RemoveName("ascending") == B_OK);
+    }
     assert(StoredCount(tab, "selected") == (i ? 1 : 4));
     assert(fs::path(panel.GetString("cliStartFolder", "")) == (i ? shellRight : shellLeft));
     assert(panel.RemoveName("cliStartFolder") == B_OK);
@@ -331,61 +445,15 @@ int main() {
   fs::remove(left / "left-gone");
   fs::rename(left / "left-replaced", left / "old");
   std::ofstream(left / "left-replaced") << "replacement";
-  for (int attempt = 0; attempt < 3; ++attempt) {
-    const bool legacy = attempt == 2;
-    if (attempt == 1)
-      fs::rename(shellRight, root / "renamed CLI");
-    dialog = Choose(app, w, false);
-    static_cast<BListView *>(dialog->FindView("working set choices"))->Select(legacy);
-    Accept(dialog);
-    BrowserRequest request;
-    {
-      std::lock_guard<std::mutex> guard(lock);
-      assert(opened && opened->workingSet);
-      request = std::move(*opened);
-      opened.reset();
-    }
-    auto restored = CreateMainWindow(prefs, {}, {}, false, {}, false, std::move(request));
-    restored->Show();
-    Ready(restored);
-    assert(restored->Lock());
-    for (int i = 0; i < 2; ++i) {
-      assert(fs::path(Files(restored, i).Path()) == (i ? right : left));
-      std::set<std::string> expected;
-      if (!legacy)
-        expected = i ? std::set<std::string>{(right / "right-choice").string()} :
-                       std::set<std::string>{(left / "left-choice").string(), (left / "left-two").string()};
-      const auto selected = Files(restored, i).Selected();
-      assert(std::set<std::string>(selected.begin(), selected.end()) == expected);
-      auto *rows = dynamic_cast<BColumnListView *>(Files(restored, i).FindView("files"));
-      assert(rows && !rows->IsHidden());
-      std::set<std::string> highlighted;
-      for (auto row = rows->CurrentSelection(); row; row = rows->CurrentSelection(row)) {
-        auto *field = static_cast<BStringField *>(row->GetField(0));
-        highlighted.insert(((i ? right : left) / field->String()).string());
-      }
-      assert(highlighted == expected);
-    }
-    assert(!BrowserHasCLIs(restored));
-    restored->Unlock();
-    for (int side = 0; side < 2; ++side) {
-      const auto expected = side ? (attempt == 0 ? shellRight : right) : (legacy ? left : shellLeft);
-      // Keep test receipts outside watched panes: a scan while checking the
-      // original selection is not part of opening a working set.
-      const auto receipt = root / ("cwd-" + std::to_string(attempt) + "-" + std::to_string(side));
-      OpenCLI(restored, side, expected);
-      assert(restored->Lock());
-      Enter(*CLI(restored, side), ("pwd > " + receipt.string()).c_str());
-      restored->Unlock();
-      Wait("new shell verified actual cwd", [&] {
-        return FirstLine(receipt) == expected.string();
-      });
-    }
-    assert(restored->Lock());
-    assert(CloseBrowserCLIs(restored));
-    restored->Quit();
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) {
+    execl(argv[0], argv[0], root.c_str(), nullptr);
+    _exit(127);
   }
-  puts("Window menus: saved and reread 4 left + 1 right; restored 2 left + 1 right after removal and replacement. Legacy set restored both panels without marks.");
+  int status = 0;
+  assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  puts("A new Haiku process reopened the on-disk working sets through the Window menu with no queued jobs.");
   assert(w->Lock());
   assert(Files(w, 0).SelectedPath() == (left / "other").string());
   assert(Files(w, 1).SelectedPath() == (right / "other").string());

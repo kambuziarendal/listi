@@ -21,6 +21,7 @@ struct PaneNavigationState {
   std::pair<int64_t, int64_t> focusIdentity{-1, -1};
   WorkingMarks workingMarks;
   PaneSort sorting;
+  std::string sortAttribute; // Custom Details column slots are pane-local.
   int32 view = -1, folderView = -1;
   bool workingSetView = false;
   BPoint scroll{0, 0};

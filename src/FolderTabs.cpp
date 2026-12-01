@@ -67,6 +67,8 @@ BMessage FolderTabs::ArchiveTabs() {
     CheckStoredField(item.AddInt32("folderView", state.folderView));
     CheckStoredField(item.AddInt32("sort", state.sorting.column));
     CheckStoredField(item.AddBool("ascending", state.sorting.ascending));
+    if (!state.sortAttribute.empty())
+      CheckStoredField(item.AddString("sortAttribute", state.sortAttribute.c_str()));
     WriteWorkingMarks(item, state);
     auto found = state.queries.find(state.location);
     if (found != state.queries.end()) {
@@ -95,6 +97,13 @@ void FolderTabs::RestoreTabs(const BMessage &archive) {
     state.view = item.GetInt32("view", -1);
     state.folderView = item.GetInt32("folderView", -1);
     state.sorting = {item.GetInt32("sort", 0), item.GetBool("ascending", true)};
+    if (!state.location.empty() && state.location.front() == '/' && state.sorting.column >= 3) {
+      state.sortAttribute = item.GetString("sortAttribute", "");
+      if (state.sorting.column > 6 || state.sortAttribute.size() >= B_ATTR_NAME_LENGTH)
+        throw std::runtime_error("Invalid working-set sort attribute.");
+      // Older sets saved a slot, not the attribute occupying it.
+      if (state.sortAttribute.empty()) state.sorting.column = 0;
+    }
     item.FindPoint("scroll", &state.scroll);
     ReadWorkingMarks(item, state);
     if (StoredCount(item, "query", 1)) {
