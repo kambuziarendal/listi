@@ -432,6 +432,25 @@ Kind Identify(const std::string &leaf, Input &input) {
 
 void ValidateText(std::string_view text) { Utf8Length(text, false); }
 
+std::string TextExcerpt(std::string_view prefix, bool truncated) {
+  prefix = prefix.substr(0, Utf8Length(prefix, truncated));
+  if (prefix.substr(0, 3) == "\xef\xbb\xbf")
+    prefix.remove_prefix(3);
+  std::string excerpt;
+  bool space = false;
+  for (const char ch : prefix) {
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f') {
+      space = !excerpt.empty();
+    } else {
+      if (space) excerpt += ' ';
+      space = false;
+      excerpt += ch;
+    }
+  }
+  if (!excerpt.empty() && truncated) excerpt += "…";
+  return excerpt;
+}
+
 LineEndings NormalizeNewlines(std::string &text) {
   bool lf = false, crlf = false, classicCR = false;
   size_t out = 0;

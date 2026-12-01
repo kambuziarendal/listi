@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "DirectoryScanner.h"
+#include "InspectorContent.h"
 #include "UnavailableVolume.h"
 #include "ReadWorker.h"
 #include "Common.h"
@@ -15,6 +16,7 @@
 #include <Path.h>
 #include <Volume.h>
 #include <VolumeRoster.h>
+#include <algorithm>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
@@ -38,6 +40,29 @@ void ReadVirtualIcon(const std::string &name, bool directory, int32 pixels,
   if (bitmap.InitCheck() == B_OK &&
       mime.GetIcon(&bitmap, static_cast<icon_size>(pixels)) == B_OK)
     row.AddData("icon", B_RAW_TYPE, bitmap.Bits(), bitmap.BitsLength());
+}
+
+// The optional header uses the same revision-checked regular-file reader
+// as transfer previews. Never follow README links or block opening a FIFO.
+bool AddReadmeNote(BMessage &done, int directory, const std::string &folder,
+                   const char *name, const Listi::TransferControl &control) {
+  struct stat st;
+  if (fstatat(directory, name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) || st.st_size <= 0)
+    return false;
+  constexpr size_t limit = 192;
+  const size_t count = std::min<off_t>(limit, st.st_size);
+  try {
+    std::string prefix;
+    Listi::ReadLocalPrefix(Listi::Join(folder, name), st, count,
+        [&](const char *bytes, size_t n) { prefix.append(bytes, n); }, control);
+    auto excerpt = Inspector::TextExcerpt(prefix, st.st_size > static_cast<off_t>(count));
+    if (excerpt.empty()) return false;
+    done.AddString("readmeName", name);
+    done.AddString("readmeText", excerpt.c_str());
+    return true;
+  } catch (const std::runtime_error &) {
+    return false; // A missing or unreadable note is not a directory error.
+  }
 }
 
 class Scanner : public Listi::ReadWorker {
@@ -450,6 +475,7 @@ public:
           };
           const int32 previewLimit = m->GetInt32("previewLimit", 0);
           int32 previewEntries = 0;
+          bool hasMarkdown = false, hasText = false;
           while (!deliveryFailed && generation->load() == serial && !blocked()) {
             errno = 0;
             auto e = readdir(dir);
@@ -465,8 +491,22 @@ public:
               done.AddBool("limited", true);
               break;
             }
+            if (!strcmp(e->d_name, "README.md")) hasMarkdown = true;
+            if (!strcmp(e->d_name, "README.txt")) hasText = true;
             row(Listi::Join(path.String(), e->d_name).c_str(), e->d_name,
                 false, dirfd(dir), identified ? &opened : nullptr);
+          }
+          if ((hasMarkdown || hasText) && m->GetBool("readme", false) &&
+              !deliveryFailed && scanError.empty() && identified && !blocked() && generation->load() == serial) {
+            Listi::TransferControl control;
+            control.proceed = [&] { return generation->load() == serial && !blocked(); };
+            try {
+              if ((!hasMarkdown || !AddReadmeNote(done, dirfd(dir), path.String(), "README.md", control)) &&
+                  hasText && control.proceed())
+                AddReadmeNote(done, dirfd(dir), path.String(), "README.txt", control);
+            } catch (const Listi::Cancelled &) {
+              // The scan's normal cancellation/unavailable-volume handling follows.
+            }
           }
           closedir(dir);
           if (generation->load() != serial)

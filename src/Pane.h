@@ -29,6 +29,7 @@ class BMenuField;
 namespace Listi {
 class ReadWorker;
 class Shelf;
+class FolderReadmeHeader;
 inline constexpr uint32 kApplyPattern = 'spap';
 }
 class BMessageRunner;
@@ -137,6 +138,7 @@ private:
   PaneSidebar *sidebar;
   bool einn = false;
   BCardView *cards;
+  Listi::FolderReadmeHeader *readme;
   BGroupView *header, *filterRow;
   BSplitView *content;
   bool chromeVisible = true;

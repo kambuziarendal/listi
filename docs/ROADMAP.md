@@ -69,7 +69,7 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Protected files and folders:** Store an optional protection flag in a BFS attribute. Ask for extra confirmation before Listi moves or deletes a marked entry. The flag is a Listi safeguard, not a filesystem permission.
 - **Deferred jobs:** Queue a copy for when a chosen backup disk reconnects. Recognise the intended volume rather than its label alone, recheck the source and destination, and notify the user of the outcome.
 - **Column presets by file type:** Suggest music columns (artist, album, track) or mail columns (sender, subject, date) based on folder contents. Keep an explicit user layout in preference to the preset.
-- **README in the folder header:** Show a short, collapsible excerpt from README.md or README.txt above the file list so project notes are visible on entry.
+- **README in the folder header:** Available in local file panels. A short, collapsible plain-text excerpt from README.md or README.txt appears above the list when there is a readable note.
 - **Batch conversion with the Translation Kit:** Extend “Convert here” with a choice of output formats supported by installed translators for the selected inputs. Preview the results before converting multiple files.
 - **Commander keyboard layout:** Available under Settings > Workflow. Opt in to F5 for copy, F6 for move, F7 for a new folder and F8 for Move to Trash. The focused terminal keeps its function keys.
 

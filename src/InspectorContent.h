@@ -42,6 +42,7 @@ std::unique_ptr<BBitmap> DecodeComparisonImage(std::string_view bytes,
                                                 const Listi::TransferControl &control);
 constexpr size_t TextLimit = 256 * 1024;
 void ValidateText(std::string_view);
+std::string TextExcerpt(std::string_view prefix, bool truncated);
 enum class LineEndings { LF, CRLF, ClassicCR, Mixed };
 LineEndings NormalizeNewlines(std::string &text);
 const char *ReadOnlyReason(LineEndings);

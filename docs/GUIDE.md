@@ -160,6 +160,14 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 - **Remember view for this folder / Use pane view for this folder:** save or clear
   a folder-specific display-mode override. This is not a saved workspace or a
   promise to remember every column, tree or sort setting per folder. Right-click empty space and open **View** to change modes (including Miller columns), remember a folder view, or use the workspace default.
+- **Folder notes:** A local folder with a readable `README.md` shows an
+  excerpt above its file list. If there is no usable Markdown note, Listi
+  tries `README.txt`. The header reads at most the first 192 bytes of each
+  candidate as plain UTF-8, folds whitespace and marks a shortened excerpt
+  with an ellipsis. Empty excerpts, binary prefixes and links are not shown.
+  Use **Hide README.md** or **Show README.md** (or the corresponding
+  `.txt` button) to collapse or expand notes in just that panel. The README
+  remains an ordinary file: select it for Quick view or open it as usual.
 - **Type to select:** with the file list focused, type the beginning of a file or folder name to select it without opening it. After a one-second pause, the next letter starts a new match. This also works in icon views and Miller columns.
 - **All, None, Invert:** apply to the visible list; filtered-out entries do not
   silently rejoin the selection when revealed.

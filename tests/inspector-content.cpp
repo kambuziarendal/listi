@@ -126,6 +126,13 @@ std::string AiffFixture() {
 }
 
 void TestText(const std::string &path) {
+  assert(Inspector::TextExcerpt("\xef\xbb\xbf  # Åpent\r\n\t Notes  ", false) == "# Åpent Notes");
+  assert(Inspector::TextExcerpt("note\xe2\x82", true) == "note…");
+  assert(Inspector::TextExcerpt(" \n\t", true).empty());
+  bool binaryNote = false;
+  try { Inspector::TextExcerpt(std::string_view("a\0b", 3), false); }
+  catch (const std::runtime_error &) { binaryNote = true; }
+  assert(binaryNote);
   const std::string html = "<script>window.alert('not run')</script>\n";
   Write(path, "\xef\xbb\xbf" + html + "Æøå\r\nlast\r");
   {

@@ -22,6 +22,7 @@
 #include "VirtualFile.h"
 #include "ViewVisibility.h"
 #include "WrappedLabel.h"
+#include "FolderReadmeHeader.h"
 #include <Bitmap.h>
 #include <CardLayout.h>
 #include <CardView.h>
@@ -172,7 +173,10 @@ Pane::Pane(int32 number, const Preferences &p,
   content = new BSplitView(B_HORIZONTAL, 4);
   contentSplitterSize = content->SplitterSize();
   content->AddChild(sidebar);
-  content->AddChild(cards);
+  auto listArea = new BGroupView(B_VERTICAL, 3);
+  readme = new Listi::FolderReadmeHeader;
+  BLayoutBuilder::Group<>(listArea, B_VERTICAL, 3).Add(readme, 0).Add(cards);
+  content->AddChild(listArea);
   content->SetItemWeight(0, 0.24f, false);
   content->SetItemWeight(1, 0.76f, true);
   content->SetCollapsible(0, false);
@@ -462,6 +466,7 @@ void Pane::FocusFilter() {
   filter->TextView()->SelectAll();
 }
 void Pane::ClearRows() {
+  readme->SetNote();
   SetFilterEmptyState(false);
   ++selectionRevision;
   pendingIcons.clear();
@@ -706,6 +711,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   m.AddInt64("serial", serial);
   m.AddBool("icons", false);
   m.AddBool("firstScreen", true);
+  m.AddBool("readme", !trash);
   const bool attachedAttempt = !connectionAttempt ||
       m.AddInt64("connectionAttempt", connectionAttempt) == B_OK;
   m.AddInt32("iconSize", mode == 0 || mode == MillerMode || mode == MiniIconMode ? 16 : 96);
@@ -1507,6 +1513,8 @@ void Pane::MessageReceived(BMessage *m) {
       restoring->focused.clear();
     }
     locationValid = error == nullptr;
+    if (locationValid)
+      readme->SetNote(m->GetString("readmeName", ""), m->GetString("readmeText", ""));
     if (locationValid && restoring)
       Listi::RestoreWorkingMarks(entries, *restoring);
     folderIdentity = {m->GetInt64("folderDevice", -1), m->GetInt64("folderNode", -1)};
