@@ -125,22 +125,27 @@ def run_mounted_io_case(binary, name):
     # Mocks inject returned errors into app calls only. Both filesystems stay
     # healthy; never operate on a caller-supplied disk.
     scratch = Path(tempfile.mkdtemp(prefix="listi-mounted-io-"))
-    image, mountpoint = scratch / "media.bfs", scratch / "volume"
+    image, mountpoint = scratch / "media.img", scratch / "volume"
     mountpoint.mkdir()
-    with image.open("xb") as stream:
-        stream.truncate(16 * 1024 * 1024)
-    subprocess.run(["mkfs", "-q", "-t", "bfs", image, "ListiIOQA"], check=True)
+    filesystem = "fat" if name == "fat-move-choice" else "bfs"
+    variable = "LISTI_TEST_FAT_MOVE_DIR" if filesystem == "fat" else "LISTI_TEST_MOUNT_ROOT"
+    if filesystem == "fat":
+        shutil.copyfile(os.environ["LISTI_QUALIFICATION_FAT_IMAGE"], image)
+    else:
+        with image.open("xb") as stream:
+            stream.truncate(16 * 1024 * 1024)
+        subprocess.run(["mkfs", "-q", "-t", "bfs", image, "ListiIOQA"], check=True)
     registration = subprocess.check_output(["diskimage", "register", image], text=True)
     try:
         device = re.search(r'"(/dev/disk/virtual/files/[0-9]+/raw)"', registration)
         if not device:
             raise RuntimeError(f"Cannot identify file device for {image}: {registration}")
-        subprocess.run(["mount", "-t", "bfs", device[1], mountpoint], check=True)
+        subprocess.run(["mount", "-t", filesystem, device[1], mountpoint], check=True)
         try:
             cases = [["row"], ["readdir"]] if name == "scanner-media-loss" else [[]]
             for args in cases:
                 subprocess.run([binary, *args], cwd=ROOT, check=True, timeout=90,
-                               env={**os.environ, "LISTI_TEST_MOUNT_ROOT": str(mountpoint)})
+                               env={**os.environ, variable: str(mountpoint)})
         finally:
             subprocess.run(["unmount", mountpoint], check=True)
     finally:
@@ -407,7 +412,8 @@ def run():
         if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")
                 and os.getenv("LISTI_QUALIFICATION_LINK_IMAGE")):
             run_hardlink_case(binary, name, os.environ["LISTI_QUALIFICATION_LINK_IMAGE"])
-        elif name in ("scanner-media-loss", "mounted-transfer-io"):
+        elif (name in ("scanner-media-loss", "mounted-transfer-io")
+              or (name == "fat-move-choice" and os.getenv("LISTI_QUALIFICATION_FAT_IMAGE"))):
             run_mounted_io_case(binary, name)
         elif name == "disk-actions" and not os.environ.get("LISTI_TEST_DISK_DEVICE"):
             run_disk_actions(binary)

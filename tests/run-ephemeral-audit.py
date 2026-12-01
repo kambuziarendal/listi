@@ -179,6 +179,14 @@ def audit(args, output, ssh, archive):
             subprocess.run([*ssh, "set -eC; cd ~/listi-ephemeral; mkdir -p build; "
                                    "cat > build/qualification-links.img"], stdin=data, check=True)
         remote += '; export LISTI_QUALIFICATION_LINK_IMAGE="$PWD/build/qualification-links.img"'
+        fat_image = archive.parent / "fat.img"
+        with fat_image.open("xb") as data:
+            data.truncate(64 * 1024 * 1024)
+        subprocess.run(["mkfs.fat", "-F", "32", fat_image], check=True)
+        with fat_image.open("rb") as data:
+            subprocess.run([*ssh, "set -eC; cd ~/listi-ephemeral; cat > build/qualification-fat.img"],
+                           stdin=data, check=True)
+        remote += '; export LISTI_QUALIFICATION_FAT_IMAGE="$PWD/build/qualification-fat.img"'
     if not args.preflight:
         remote += "; " + shlex.join(["make", f"-j{args.jobs}", "audit",
                                      "TESTS=" + " ".join(args.tests)])

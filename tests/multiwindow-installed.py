@@ -191,7 +191,13 @@ def run(root, cleanup, entries_only=False):
         def refusal():
             for i in range(int(hey("count", "Window") or 0)):
                 try:
-                    label = hey("get", "Text", "of", "View", "operation error", "of", "Window", i)
+                    view = ["of", "View", "operation error", "of", "Window", i]
+                    if hey("get", "Hidden", *view) != "false":
+                        continue
+                    length = int(hey("count", "Text", *view))
+                    if not length:
+                        continue
+                    label = hey("get", "Text", "[0", "to", str(length) + "]", *view)
                     if "destination folder was replaced" in label and str(shown) in label:
                         return True
                 except subprocess.CalledProcessError:
