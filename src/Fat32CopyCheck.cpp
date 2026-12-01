@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <memory>
 #include <strings.h>
+#include <sys/utsname.h>
 #include <unordered_map>
 #include <unistd.h>
 
@@ -45,14 +46,65 @@ bool Fat32Geometry(const uint8_t *boot, const fs_info &volume) {
       uint32_t(volume.block_size) == sector * perCluster && volume.total_blocks == off_t(clusters);
 }
 
+// The FAT module retains the same filesystem name in Haiku releases with
+// different conversion code. Do not apply this kernel driver's byte table to
+// an unverified release. The caller has already confirmed a FAT32 volume.
+bool UsesTestedFatConversion() {
+  struct utsname os;
+  constexpr char revision[] = "hrev59866+79 ";
+  return uname(&os) == 0 && !strcmp(os.sysname, "Haiku") && !strcmp(os.release, "R1~beta6") &&
+      !strncmp(os.version, revision, sizeof(revision) - 1);
+}
+
+enum class FatEncoding { Unknown, ByteTable, ShiftJis, OutsideBmp };
+
+// r1beta6 FAT: unix2dosfn converts the *whole leaf* to UCS-2 before
+// is_unicode_japanese selects one short-name encoder for both base and extension.
+FatEncoding NameEncoding(const std::string &name) {
+  bool japanese = false, outsideBmp = false;
+  for (size_t i = 0; i < name.size();) {
+    const auto lead = static_cast<unsigned char>(name[i++]);
+    if (lead < 0x80) continue;
+    if (lead < 0xc2 || lead > 0xf4) return FatEncoding::Unknown;
+    const unsigned count = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+    if (count > name.size() - i) return FatEncoding::Unknown;
+    uint32_t cp = lead & (0x7f >> (count + 1));
+    for (unsigned j = 0; j < count; ++j) {
+      const auto byte = static_cast<unsigned char>(name[i++]);
+      if ((byte & 0xc0) != 0x80) return FatEncoding::Unknown;
+      cp = (cp << 6) | (byte & 0x3f);
+    }
+    if ((count == 2 && cp < 0x800) || (count == 3 && cp < 0x10000) ||
+        (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff)
+      return FatEncoding::Unknown;
+    if (cp > 0xffff) outsideBmp = true;
+    if ((cp >= 0x3000 && cp <= 0x30ff) || (cp >= 0x3200 && cp <= 0x3400) ||
+        (cp >= 0x4e00 && cp <= 0x9fff) || (cp >= 0xf900 && cp <= 0xfaff) ||
+        (cp >= 0xfe30 && cp <= 0xfe6f) || (cp >= 0xff00 && cp <= 0xffef))
+      japanese = true;
+  }
+  if (outsideBmp) return FatEncoding::OutsideBmp;
+  return japanese ? FatEncoding::ShiftJis : FatEncoding::ByteTable;
+}
+
 // Haiku FAT's create, mkdir and rename use is_filename_legal and reject
 // reserved *generated short names*. A long name starting with CON, for
 // example, can receive CON~1 and must not be rejected by a prefix check.
-std::string RejectedNameReason(const std::string &leaf) {
+std::string RejectedNameReason(const std::string &leaf, bool testedConversion) {
+  const auto encoding = testedConversion ? NameEncoding(leaf) : FatEncoding::Unknown;
+  if (encoding == FatEncoding::OutsideBmp)
+    return "the driver cannot encode a character outside the Basic Multilingual Plane";
   for (unsigned char c : leaf) {
-    if (c < 32 || c == 127) {
+    if (c < 32 || (c == 127 && encoding == FatEncoding::ByteTable)) {
       char reason[64];
       snprintf(reason, sizeof(reason), "ASCII control byte 0x%02x is not allowed", unsigned(c));
+      return reason;
+    }
+    // unix2doschr indexes its translation table by UTF-8 byte, not by
+    // Unicode scalar. Shift-JIS mode bypasses the table entirely.
+    if (encoding == FatEncoding::ByteTable && c >= 0x80 && c <= 0xa0) {
+      char reason[80];
+      snprintf(reason, sizeof(reason), "the driver's short-name conversion rejects UTF-8 byte 0x%02x", unsigned(c));
       return reason;
     }
     if (strchr("\\:*?\"<>|", c))
@@ -69,7 +121,11 @@ std::string RejectedNameReason(const std::string &leaf) {
   if (dot != leaf.npos) {
     if (leaf.size() == dot + 1 || leaf.size() - dot - 1 > 3) return {};
     for (size_t i = dot + 1; i < leaf.size(); ++i) {
-      char c = leaf[i];
+      const auto c = static_cast<unsigned char>(leaf[i]);
+      // The confirmed byte table maps high bytes above 0xa0 and these
+      // additional printable ASCII bytes to a single non-padding DOS byte.
+      if (encoding == FatEncoding::ByteTable && (c > 0xa0 || strchr("!#$%&'()-@`^{}~", c)))
+        continue;
       if (!(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') &&
           !(c >= '0' && c <= '9') && c != '_') return {};
     }
@@ -92,6 +148,7 @@ using Identity = std::pair<dev_t, ino_t>;
 using SiblingNames = std::unordered_map<std::string, std::string>;
 struct Scan {
   dev_t volume;
+  bool testedConversion;
   const std::function<void()> &checkpoint;
   const Fat32Problem &problem;
   std::vector<Identity> ancestors;
@@ -130,7 +187,7 @@ struct Scan {
     if (selected && (entry.st_dev != selected->device || entry.st_ino != selected->inode))
       return; // The worker will reject the stale selected identity independently.
     const auto leaf = Leaf(path);
-    const auto reason = RejectedNameReason(leaf);
+    const auto reason = RejectedNameReason(leaf, testedConversion);
     if (!reason.empty()) {
       problem(path, target, "incompatible", "Haiku FAT32 rejects this name: " + DisplayPathBytes(path) +
               " → " + DisplayPathBytes(target) + ": " + reason +
@@ -206,7 +263,7 @@ std::string Fat32SizeProblem(const std::string &source, off_t size) {
 }
 void CheckFat32CopySelection(const Job &job, dev_t volume, const std::function<void()> &checkpoint,
                              const Fat32Problem &problem) {
-  Scan scan{volume, checkpoint, problem, {}};
+  Scan scan{volume, UsesTestedFatConversion(), checkpoint, problem, {}};
   SiblingNames roots;
   for (const auto &source : job.sources) {
     const auto leaf = Leaf(source);

@@ -302,18 +302,27 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   destination. The same names in different target folders do not collide.
 - Listi also stops before writing when a selected or nested entry has a
   name that Haiku's FAT driver rejects: `"`, `*`, `:`, `<`, `>`, `?`, `\`,
-  `|`, ASCII control bytes (including DEL), only dots and spaces, or a leading
+  `|`, ASCII control bytes below space, only dots and spaces, or a leading
   dot with no other dot (for example, `.profile`, but not `.profile.old`).
   It checks reserved short names such as `CON`, `prn.txt`, `COM0` and `LPT9.X`:
   the bases CON, PRN, AUX, NUL, COM0–9 and LPT0–9, optionally followed by a
   one-to-three-character extension of ASCII letters, digits or underscores.
+  On the tested Haiku R1 beta 6 revision (hrev59866+79), this includes short
+  extensions such as `é` that convert without requiring a numbered alias.
   It does not reject longer names merely for starting with one of those bases.
+  On that revision, a character outside the Basic Multilingual Plane (such as
+  the camera in `📷.jpg`) cannot be encoded. For other well-formed UTF-8 names,
+  the driver selects its short-name conversion from the **whole name**. Its
+  default table rejects bytes 0x7F through 0xA0, including DEL: `CÖN.txt`
+  fails, but `cön.JPG` works. Characters in the driver's Japanese ranges select
+  a different conversion: `CÖN.日本` does not fail that byte check. These
+  conversion-specific checks are not assumed on other system revisions.
   For a symbolic link, only its own name is checked; the target is not followed.
   **Details** shows the source, intended destination and reason. Rename or
   reselect the source, or choose another destination.
 
 These checks use the mounted FAT volume's readable disk geometry, not its
-label. They do not predict other generated short names, Unicode conversion or
+label. They do not predict other generated short names, every encoding failure or
 all spelling changes: for example, the driver can accept a trailing space or
 dot but store the name without it. A clean check does not reserve space or
 names; ordinary conflict and copy-time checks still apply. If FAT32 cannot be

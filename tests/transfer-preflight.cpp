@@ -14,6 +14,7 @@
 #include <fstream>
 #include <string_view>
 #include <set>
+#include <sys/utsname.h>
 
 using namespace Listi;
 namespace fs = std::filesystem;
@@ -26,6 +27,7 @@ std::atomic<bool> pauseScan{false};
 std::atomic<int> reads{0}, uiOpens{0};
 thread_local DIR *watched;
 thread_local bool injectSizes = false;
+thread_local const char *testRevision = nullptr;
 
 struct Fixture {
   fs::path root;
@@ -80,8 +82,8 @@ void Fat32CaseAliases(const fs::path &base) {
   std::ofstream(tree / "COVER") << "file and folder alias";
   std::ofstream(tree / "one/Photo") << "different parents";
   std::ofstream(tree / "two/photo") << "different parents";
-  std::ofstream(tree / "Å") << "no Unicode rule";
-  std::ofstream(tree / "å") << "no Unicode rule";
+  std::ofstream(tree / "日Å") << "no Unicode rule";
+  std::ofstream(tree / "日å") << "no Unicode rule";
   std::ofstream(out / "Title") << "preexisting";
   struct stat target;
   Require(stat(out.c_str(), &target) == 0, "cannot inspect test destination");
@@ -103,7 +105,7 @@ void Fat32CaseAliases(const fs::path &base) {
               !fs::exists(out / "tree"), "wrong root or nested FAT32 alias report");
   puts("PASS FAT32 name check: both source/target paths, file/folder alias, distinct parents and no Unicode folding");
 }
-void Fat32RejectedNames(const fs::path &base) {
+void Fat32RejectedNames(const fs::path &base, bool knownConversion) {
   const auto source = base / "source", folder = source / "set", out = base / "out";
   fs::create_directories(folder / "folder?name");
   fs::create_directory(out);
@@ -125,18 +127,22 @@ void Fat32RejectedNames(const fs::path &base) {
     expected.insert(path.string());
   };
   for (int byte = 1; byte < 32; ++byte) badFile("x" + std::string(1, char(byte)) + "z");
-  badFile("long.extended\x7f");
+  for (auto leaf : {"long.extended\x7f", "📷.jpg", "CÖN.txt", "COPY.📷日", "€uro", "CON.é"}) {
+    if (knownConversion) badFile(leaf);
+    else Require(bool(std::ofstream(folder / leaf) << "unknown"), "cannot create unverified source");
+  }
   for (char c : std::string("\\:*?\"<>|")) badFile("a" + std::string(1, c) + "b");
   for (auto leaf : {".profile", "...", ". ", "PRN", "coN.txt", "LPT0.ini", "COM9", "AUX.A_1"})
     badFile(leaf);
   for (auto leaf : {".profile.old", "..name", "CON.longextension", "CON..txt", "CON.a+b", "COM10",
-                    "trailing.", "space ", "file[,;+=]", "Nóté"})
+                    "trailing.", "space ", "file[,;+=]", "Nóté", "cön.JPG", "Tromsø", "CÖN.日本", "日\x7f.txt"})
     Require(bool(std::ofstream(folder / leaf) << "valid"), "cannot create near-miss source");
   struct stat target;
   Require(stat(out.c_str(), &target) == 0, "cannot inspect test destination");
   const Job job{Action::Copy, {(source / "earlier").string(), (source / "bad:name").string(),
                               (source / "bad:link").string(), folder.string()}, out.string()};
   std::set<std::string> reported;
+  testRevision = knownConversion ? "hrev59866+79 fixture" : "hrev59866+790 fixture";
   CheckFat32CopySelection(job, target.st_dev, [] {},
       [&](const auto &path, const auto &dst, const std::string &status, const std::string &detail) {
         Require(status == "incompatible" && detail.find("Haiku FAT32 rejects this name: ") == 0 &&
@@ -145,6 +151,7 @@ void Fat32RejectedNames(const fs::path &base) {
                 "expected a reason with exact escaped source and destination");
         reported.insert(path);
       });
+  testRevision = nullptr;
   Require(reported == expected && fs::is_empty(out), "wrong rejected names or unexpected destination write");
   puts("PASS FAT32 selected and nested rejected names, including link entries without following targets; escaped paths and valid lookalikes");
 }
@@ -242,6 +249,15 @@ void RunCase(TransferWindow *window, const fs::path &base, int count) {
 }
 }
 
+extern "C" int __real_uname(struct utsname *);
+extern "C" int __wrap_uname(struct utsname *os) {
+  if (!testRevision) return __real_uname(os);
+  *os = {};
+  strlcpy(os->sysname, "Haiku", sizeof(os->sysname));
+  strlcpy(os->release, "R1~beta6", sizeof(os->release));
+  strlcpy(os->version, testRevision, sizeof(os->version));
+  return 0;
+}
 extern "C" int __real_fstatat(int, const char *, struct stat *, int);
 extern "C" int __wrap_fstatat(int parent, const char *path, struct stat *st, int flags) {
   int result = __real_fstatat(parent, path, st, flags);
@@ -300,7 +316,8 @@ int main() {
     Fixture fixture;
     Fat32Boundaries(fixture.root / "fat32");
     Fat32CaseAliases(fixture.root / "fat32-names");
-    Fat32RejectedNames(fixture.root / "fat32-rejected");
+    Fat32RejectedNames(fixture.root / "fat32-rejected", true);
+    Fat32RejectedNames(fixture.root / "fat32-unverified", false);
     scanPaused = create_sem(0, "preflight paused");
     resumeScan = create_sem(0, "resume preflight");
     auto window = new TransferWindow;
