@@ -145,8 +145,9 @@ int main(){
  check(compactTitle && std::string(compactTitle->Text()).find("Copied item19 to ") == 0 &&
            compactPath && compactPath->IsHidden() && compactSummary && compactSummary->IsHidden(),
        "ordinary success is one concise line with the destination");
- check(popup->IsHidden() && !window->FindView("operations"),
-       "ordinary progress and success do not open or activate the presentation");
+ check(!popup->IsHidden() && !popup->IsActive() && !window->FindView("operations") &&
+           !(popup->Flags() & (B_AVOID_FRONT | B_AVOID_FOCUS)),
+       "ordinary work opens the separate window in the background and leaves it focusable");
  window->queue->Show();
  check(popup->SendBehind(window) == B_OK, "operations can be sent behind its browser");
  popup->Minimize(true);
@@ -171,6 +172,22 @@ int main(){
  window->Activate();
  window->Unlock();
  check(wait([&] { return window->IsActive(); }), "browser tab is in front before attention");
+ Result fatCopy;
+ fatCopy.completed = 1;
+ fatCopy.copyLimitations = true;
+ check(!fatCopy.NeedsRecoveryAttention(), "successful copy with filesystem limitations is informational");
+ BMessage fatDone(kJobDone);
+ fatDone.AddString("result", "Copy: 1 completed, 0 skipped, 0 errors. Metadata or filesystem limitations: see Details. Safely eject removable disks.");
+ fatDone.AddBool("complete", true);
+ fatDone.AddBool("seriousResult", fatCopy.NeedsRecoveryAttention());
+ window->Lock();
+ window->queue->PresentEvent(fatDone);
+ auto *attention = window->FindView("operation attention");
+ check(attention && attention->IsHidden() && window->IsActive(),
+       "routine FAT copy leaves the operations tab behind with no error banner");
+ window->Unlock();
+ fatCopy.partialCopies = 1;
+ check(fatCopy.NeedsRecoveryAttention(), "a partial copy still requires attention");
  BMessage stackedError(kFileErrorSelected);
  stackedError.AddInt64("operation", ids.back());
  stackedError.AddString("error", "Stacked transfer failed");

@@ -692,6 +692,18 @@ public:
     BWindow::DispatchMessage(message, target);
   }
 
+  void ShowInBackground() {
+    if (!IsHidden() || IsMinimized())
+      return;
+    const uint32 flags = Flags();
+    if (SetFlags(flags | B_AVOID_FRONT | B_AVOID_FOCUS) != B_OK)
+      return;
+    view->Expand(true);
+    Show();
+    Sync();
+    SetFlags(flags);
+  }
+
   void HidePresentation() {
     // Closing the presentation never cancels work or loses its reports;
     // keep a decision visible until it is explicitly answered.
@@ -1002,10 +1014,13 @@ void OperationQueue::PresentEvent(BMessage &event) {
     RefreshAttention(popup != nullptr);
     return;
   }
+  const auto previousStart = view->lastStarted;
   const auto previous = view->attentionSerial;
   view->MessageReceived(&event);
   if (!popup)
     return;
+  if (view->lastStarted != previousStart)
+    popup->ShowInBackground();
   if (view->attentionSerial != previous) {
     RefreshAttention(true);
     // Activate the operations tab only if app_server confirms a real stack.
@@ -1359,8 +1374,7 @@ void OperationQueue::Loop() {
     if (details.Incomplete())
       summary << ". Job report storage unavailable; some details may be missing.";
     done.AddString("result", summary);
-    if (result.bulkRenameRecoveryNeeded || result.unconfirmedDeletions || result.partialDeletions ||
-        result.partialCopies || result.copyLimitations || result.recoverableMoves)
+    if (result.NeedsRecoveryAttention())
       done.AddBool("seriousResult", true);
     if (!result.interruptedCopyFolder.empty())
       done.AddString("interruptedCopyFolder", result.interruptedCopyFolder.c_str());

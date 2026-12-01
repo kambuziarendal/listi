@@ -158,6 +158,10 @@ struct Result {
   std::string publishedArchiveVersion;
   int partialDeletions = 0;
   int unconfirmedDeletions = 0;
+  bool NeedsRecoveryAttention() const {
+    return bulkRenameRecoveryNeeded || unconfirmedDeletions || partialDeletions ||
+           partialCopies || recoverableMoves;
+  }
   int partialCopies = 0; // Selected folders changed but not fully copied.
 };
 Result Run(const Job &, const Hooks &);
