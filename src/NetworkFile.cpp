@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "DynamicLibrary.h"
 #include "CurlLibrary.h"
+#include "GitHubFile.h"
 #include "SftpFile.h"
 #include "VirtualFile.h"
 #include <algorithm>
@@ -218,19 +219,22 @@ struct CurlSession {
   char error[CURL_ERROR_SIZE] = {};
   curl_slist *commands = nullptr;
   explicit CurlSession(const Location &l, const TransferControl &c)
-      : auth(GetConnection(l.URL(), c.connectionAttempt)), control(c) {
+      : control(c) {
     curl = NewCurlHandle();
     try {
       Set(CURLOPT_URL, l.URL().c_str());
-      Set(CURLOPT_USERNAME, auth.username.c_str());
-      Set(CURLOPT_PASSWORD, auth.password.c_str());
+      if (!l.GitHub()) {
+        auth = GetConnection(l.URL(), c.connectionAttempt);
+        Set(CURLOPT_USERNAME, auth.username.c_str());
+        Set(CURLOPT_PASSWORD, auth.password.c_str());
+      }
       Set(CURLOPT_ERRORBUFFER, error);
       Set(CURLOPT_NOSIGNAL, 1L);
       Set(CURLOPT_CONNECTTIMEOUT, 10L);
       Set(CURLOPT_LOW_SPEED_LIMIT, 1L);
       Set(CURLOPT_LOW_SPEED_TIME, 20L);
       Set(CURLOPT_FOLLOWLOCATION, 0L);
-      Set(CURLOPT_PROTOCOLS_STR, "ftp,ftps");
+      Set(CURLOPT_PROTOCOLS_STR, l.GitHub() ? "https" : "ftp,ftps");
       Set(CURLOPT_WRITEFUNCTION, &Write);
       Set(CURLOPT_WRITEDATA, this);
       Set(CURLOPT_XFERINFOFUNCTION, &Progress);
@@ -516,6 +520,36 @@ bool RecheckFtpListingEntry(const Location &location, FileEntry &current,
   return StatNetwork(location, current, control);
 }
 
+void GetGitHubObject(const Location &repository, const std::string &object, bool raw,
+                     const DataSink &sink, const TransferControl &control) {
+  CurlSession request(repository, control);
+  const auto url = "https://api.github.com/repos/" + repository.repository + "/git/" + object;
+  request.Set(CURLOPT_URL, url.c_str());
+  request.Set(CURLOPT_USERAGENT, "Listi");
+  request.Command(raw ? "Accept: application/vnd.github.raw+json" : "Accept: application/vnd.github+json");
+  request.Set(CURLOPT_HTTPHEADER, request.commands);
+  request.Set(CURLOPT_FAILONERROR, 1L);
+  request.sink = sink;
+  auto status = [&] {
+    long code = 0;
+    LIBCALL(request.lib, curl_easy_getinfo)(request.curl, CURLINFO_RESPONSE_CODE, &code);
+    return code;
+  };
+  try {
+    request.Perform();
+  } catch (const std::runtime_error &error) {
+    const long code = status();
+    if (code == 403 || code == 429)
+      throw std::runtime_error("GitHub denied access or limited anonymous API requests (HTTP " +
+                               std::to_string(code) + "). Try again later.");
+    if (code == 404)
+      throw std::runtime_error("GitHub repository or object is unavailable to anonymous readers (HTTP 404).");
+    throw std::runtime_error(std::string("GitHub request failed: ") + error.what());
+  }
+  if (status() != 200)
+    throw std::runtime_error("Unexpected GitHub HTTP response: " + std::to_string(status()));
+}
+
 bool NetworkAvailable(const std::string &s) {
   // libssh2 is a linked package dependency; SFTP additionally needs curl for TCP.
   return s == "smb" ? SMB().Available() : Curl().Available();
@@ -526,6 +560,8 @@ static std::vector<FileEntry> ListNetworkEntries(const Location &l, const Transf
   if (method)
     *method = ListingMethod::Provider;
   c.Check();
+  if (l.GitHub())
+    return ListGitHub(l, c);
   if (l.scheme == "sftp")
     return ListSftp(l, c);
   std::vector<FileEntry> out;
@@ -637,6 +673,8 @@ std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
 bool StatNetwork(const Location &l, FileEntry &e, const TransferControl &c,
                  const FileEntry *discovered) {
   c.Check();
+  if (l.GitHub())
+    return StatGitHub(l, e, c);
   if (l.scheme == "sftp")
     return StatSftp(l, e, c);
   if (l.scheme == "smb") {
@@ -683,6 +721,8 @@ bool StatNetwork(const Location &l, FileEntry &e, const TransferControl &c,
 }
 void ReadNetwork(const Location &l, const DataSink &sink,
                  const TransferControl &c) {
+  if (l.GitHub())
+    return ReadGitHub(l, sink, c);
   if (l.scheme == "sftp")
     return ReadSftp(l, sink, c);
   if (l.scheme == "smb") {

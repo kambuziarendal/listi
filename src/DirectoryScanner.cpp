@@ -309,7 +309,7 @@ public:
         // but don't offer that unverified view as a transfer destination.
         Listi::FileEntry before;
         bool identified = false;
-        if (!location.Archive()) {
+        if (!location.Archive() && !location.GitHub()) {
           try {
             identified = Listi::StatFile(path.String(), before, control) && before.directory && !before.link;
           } catch (const Listi::Cancelled &) {

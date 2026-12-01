@@ -79,6 +79,6 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Customise repeated work:** try an action that sends the selection to a chosen application, saved rename templates and opt-in drop rules with a preview. Keep ordinary browsing useful without them.
 - **Integrate with Haiku:** investigate Tracker add-ons, a Shelf drop-zone Replicant and translation support. Listi should coexist with Tracker; replacing it would need a separate compatibility study.
 - **Inspect and share:** explore labels, optional Git status and more search scopes. A temporary local download for selected files or a persistent cross-device folder sync would be separate, opt-in workflows, not side effects of browsing.
-- **Extend archives and servers:** evaluate additional writable formats, metadata fidelity and interrupted transfers on more server implementations. A format that can be listed is not necessarily safe to edit.
+- **Extend archives and servers:** [Public GitHub repositories](GUIDE.md#browse-a-public-github-repository) can be browsed on their default branch, with exclusive single-file copies to local folders. Evaluate additional writable formats, metadata fidelity and interrupted transfers on more server implementations. A format that can be listed is not necessarily safe to edit.
 
 The [detailed planning notes as of 0.38.0-49](https://github.com/kambuziarendal/listi/blob/ada74ccb370fadbfc55fda6c62e0dcb18f561af7/docs/ROADMAP.md) preserve earlier proposals, rationale and design constraints.

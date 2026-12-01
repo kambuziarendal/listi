@@ -522,6 +522,9 @@ struct Runner {
     const uint64_t limit = expected.sizeKnown
                                ? uint64_t(expected.size)
                                : std::numeric_limits<uint64_t>::max();
+    auto readControl = control;
+    if (ParseLocation(src).GitHub())
+      readControl.gitBlob = &expected;
     ReadFile(
         src,
         [&](const char *data, size_t size) {
@@ -533,7 +536,7 @@ struct Runner {
             digest->Update(data, size);
           bytes += size;
         },
-        control);
+        readControl);
     FileEntry after;
     // Remote metadata is not a transactional snapshot. Reject observable
     // changes; never claim this detects same-size edits on servers without
@@ -764,6 +767,10 @@ struct Runner {
     FileEntry source, target;
     if (!StatFile(src, source, control, discovered))
       throw std::runtime_error("Source no longer exists");
+    const bool gitDownload = ParseLocation(src).GitHub();
+    if (gitDownload && (source.directory || source.link || !job.expectedRemoteSources.count(src) ||
+        job.expectedRemoteSources.at(src).providerIdentity.empty()))
+      throw std::runtime_error("Select one ordinary file in the GitHub panel, then copy it to a local folder.");
     if (depth == 0) {
       const auto selected = job.expectedRemoteSources.find(src);
       if (selected != job.expectedRemoteSources.end() && !MatchesRemoteSelection(selected->second, source))
@@ -778,6 +785,8 @@ struct Runner {
       throw std::runtime_error(
           "Links are not followed during archive/network transfers");
     bool exists = StatFile(dst, target, control);
+    if (gitDownload && exists)
+      throw std::runtime_error(dst + ": destination already exists; not replaced.");
     CheckLocalDownloadPlan(dst, exists);
     if (!localUploadPlan.empty()) {
       const auto planned = localUploadPlan.find(TransferIdentity(dst));
@@ -995,7 +1004,16 @@ struct Runner {
         publish.checkDestinationWindow = [&] { VerifyDownloadAccess(control); };
         VerifyDownloadAccess(control);
       }
-      auto done = Run(publish, local);
+      Result done;
+      if (gitDownload) {
+        struct stat staged;
+        if (lstat(temp.path.c_str(), &staged) || staged.st_dev != temp.file.st_dev ||
+            staged.st_ino != temp.file.st_ino || staged.st_size != source.size)
+          throw std::runtime_error("Cannot verify the staged GitHub blob.");
+        publish.checkDestinationWindow = [&] { Guard(); };
+        done = RunComparedCopy(publish, local, staged);
+      } else
+        done = Run(publish, local);
       result.copyLimitations |= done.copyLimitations;
       for (const auto &entry : done.outcomes)
         if (entry.status == "copied" || entry.status == "partial" ||

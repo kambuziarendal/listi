@@ -78,7 +78,7 @@ FileEntry Entry(const std::string &p, const struct stat &st) {
 } // namespace
 bool SetConnection(const std::string &url, const Connection &auth) {
   const auto location = ParseLocation(url);
-  if (location.Local() || location.Archive())
+  if (location.Local() || location.Archive() || location.GitHub())
     return false;
   std::lock_guard<std::mutex> guard(connectionsMutex);
   const auto [it, inserted] = connections.try_emplace(location.CanonicalAuthority(), auth);
@@ -86,12 +86,12 @@ bool SetConnection(const std::string &url, const Connection &auth) {
 }
 void RequireConnection(const std::string &url) {
   const auto location = ParseLocation(url);
-  if (!location.Local() && !location.Archive())
+  if (!location.Local() && !location.Archive() && !location.GitHub())
     BoundConnection(location);
 }
 int64_t BeginConnectionAttempt(const std::string &url, const Connection &auth) {
   const auto location = ParseLocation(url);
-  if (location.Local() || location.Archive())
+  if (location.Local() || location.Archive() || location.GitHub())
     throw std::runtime_error("Not a network address.");
   const auto route = location.CanonicalAuthority();
   std::lock_guard<std::mutex> guard(connectionsMutex);

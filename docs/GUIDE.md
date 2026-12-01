@@ -1057,6 +1057,21 @@ Use **Files > Archives > Resume archive edits** to resume a retained session.
 After closing edit windows and preserving needed work, remove obsolete copies
 manually. This is not write-back from arbitrary Open or Open With applications.
 
+## Browse a public GitHub repository
+
+Enter the repository URL, for example `https://github.com/github/gitignore`,
+in a panel’s path field and press Enter. Open folders as usual; Listi reads
+the default branch through GitHub’s public API. No clone, token or sign-in is
+needed. To download a file, open its local destination folder in the other
+panel, select one ordinary file in the GitHub panel, and choose **Files >
+Copy to other panel**. An occupied destination name is not replaced.
+
+This is a read-only view of the Git tree, not a checkout. It does not follow
+symlinks or submodules, switch branches, or download entire folders. A Git LFS
+pointer is a repository file, not the large object it refers to. Failed or
+incomplete listings are reported as errors. If GitHub limits anonymous
+requests, wait before reloading the folder.
+
 ## Network locations
 
 SMB, SFTP, FTP and FTPS use the panel and job interface. Capabilities and recovery

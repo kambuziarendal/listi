@@ -71,6 +71,7 @@ struct TransferControl {
   std::string *listingWarning = nullptr;
   bool requireExactName = false; // SFTP mutation guards also need exact spelling.
   int64_t connectionAttempt = 0; // Provisional credentials for one browsing scan only.
+  const FileEntry *gitBlob = nullptr; // Read the immutable blob identified before staging.
   void RequireArchiveVersion(const std::string &actual) const {
     if (archiveVersion && *archiveVersion != actual)
       throw std::runtime_error("Archive changed after selection. Reload and select again.");
@@ -90,9 +91,13 @@ struct TransferControl {
 struct Location {
   std::string scheme, host, path, archive;
   unsigned port = 0;
+  std::string repository; // owner/repo, separate from the path inside a GitHub tree.
+  bool GitHub() const { return scheme == "https"; }
   bool Local() const { return scheme.empty(); }
   bool Archive() const { return scheme == "archive"; }
   void RequireNetworkWrite() const {
+    if (GitHub())
+      throw std::runtime_error("GitHub repositories are read-only.");
     if (scheme == "ftp" || scheme == "ftps")
       throw std::runtime_error("FTP and FTPS are read-only. Use SFTP or SMB to change server files.");
   }
