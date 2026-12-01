@@ -111,7 +111,8 @@ MusicResults ReadMusicReply(std::vector<MusicSource> sources, const MusicLookupR
   std::set<std::string> editions;
   Each(root, "releases", [&](const BMessage& row) {
     MusicRelease release{row.GetString("id", ""), row.GetString("title", ""),
-                         row.GetString("artist", ""), {}};
+                         row.GetString("artist", ""), row.GetString("year", ""),
+                         row.GetString("country", ""), {}};
     if (release.id.empty() || !editions.insert(release.id).second)
       BadReply();
     release.tracks.resize(result.sources.size());

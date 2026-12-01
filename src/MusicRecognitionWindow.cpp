@@ -259,6 +259,8 @@ private:
     releaseList->AddItem(new BStringItem("Individual recordings"));
     for (const auto& release : result->releases) {
       std::string label = release.artist.empty() ? release.title : release.artist + " · " + release.title;
+      if (!release.year.empty()) label += " · " + release.year;
+      if (!release.country.empty()) label += " · " + release.country;
       releaseList->AddItem(new BStringItem((label + " [" + release.id + "]").c_str()));
     }
     for (const auto& source : result->sources)

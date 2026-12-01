@@ -10,7 +10,7 @@ struct MusicRecording {
   MusicTags tags;
 };
 struct MusicRelease {
-  std::string id, title, artist;
+  std::string id, title, artist, year, country;
   std::vector<MusicTags> tracks; // In input order, independent of service order.
 };
 struct MusicResults {
