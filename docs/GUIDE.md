@@ -465,12 +465,25 @@ specific job shows its source and destination paths where available. Large
 reports have multiple pages, with errors first.
 The current window keeps the newest 24 finished jobs. In addition, Listi saves
 the newest 24 reports of each kind in your user settings (`Listi_copy_reports/`):
-local copies, FTP-to-local downloads, local archive extractions and local archive creations.
+local copies, local moves, FTP-to-local downloads, local archive extractions and local archive creations.
 These include outcomes, not file contents.
 After restarting, open **Operations > Details**, click **Saved copies** and
 choose a timestamped job in the **Job** menu. This only reads the reports; it
 does not open the recorded source files or start a job. **Clear finished**
 clears the window’s list; it does not remove saved copies or recovery records.
+
+For **Files > Move to other panel** between local folders, choose **Move:
+_first selected name_**. The report identifies each **Selected entry** and its
+intended or chosen destination. A directory rename can be recorded as one
+move without listing its contents. For a copy followed by source cleanup,
+read the individual entries too: **Copied; source retained** is not a finished
+move, and a partially completed folder can contain moved, retained or skipped
+children. A successful cross-volume move records the original's Trash path.
+**Cancelled** and **Not processed** do not undo earlier entries. A lost rename
+reply, interrupted cleanup or failed directory flush can leave a name change
+unconfirmed. The report records what was observed, not where the files are now.
+Opening it does not revisit either path, offer a receipt or retry the move.
+Network and archive operations are not classified as local moves.
 
 For **Files > Archives > Create archive…**, choose **Create archive: _output
 name_**. The report shows the requested destination, number of selected inputs

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Trash.h"
+#include "NamespaceOutcome.h"
 #include "VirtualFile.h"
 #include "FileOperation.h"
 #include <Directory.h>
@@ -143,6 +144,9 @@ void CheckTrashSource(const std::string &path, const NodeIdentity *expected,
   CheckedTrash(EntryPath(entry), create);
 }
 std::string MoveToTrash(const std::string &path, const NodeIdentity *expected) {
+  return MoveToTrash(path, expected, nullptr);
+}
+std::string MoveToTrash(const std::string &path, const NodeIdentity *expected, bool *locationUnconfirmed) {
   BEntry entry(path.c_str(), false);
   Require(entry.InitCheck(), path);
   if (expected)
@@ -178,6 +182,8 @@ std::string MoveToTrash(const std::string &path, const NodeIdentity *expected) {
       if (expected)
         CheckIdentity(entry, *expected);
       status = entry.MoveTo(&directory, name.c_str(), false);
+      if (locationUnconfirmed)
+        *locationUnconfirmed = status == B_OK || (status != B_FILE_EXISTS && NamespaceOutcomeUncertain(status));
     }
     Require(status, original);
   } catch (const std::exception &failure) {

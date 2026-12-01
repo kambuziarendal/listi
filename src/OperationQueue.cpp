@@ -1026,8 +1026,9 @@ void OperationQueue::PublishCancelled(const QueuedJob &queued) {
   if (details->IsArchiveCreation())
     liveOnlyDetails = std::make_shared<Listi::JobReportStore>();
   auto &selection = liveOnlyDetails ? *liveOnlyDetails : *details;
-  for (const auto &path : queued.job.sources)
-    selection.WriteOutcome({path, "", "unprocessed", ""}, false);
+  if (!details->IsLocalMove()) // Move selections already include the intended targets.
+    for (const auto &path : queued.job.sources)
+      selection.WriteOutcome({path, "", "unprocessed", ""}, false);
   if (queued.job.sources.empty() && !queued.job.destination.empty())
     selection.WriteOutcome({"", queued.job.destination, "unprocessed", ""}, false);
   Finish(done, std::move(details), std::move(liveOnlyDetails));
@@ -1038,6 +1039,10 @@ void OperationQueue::Finish(BMessage &done, std::shared_ptr<Listi::JobReportStor
     done.AddBool("ftpDownloadReport", true);
     done.AddString("saveCopyTitle", Listi::TimestampedActivity("FTP download").c_str());
     done.ReplaceString("result", details->FtpSummary(done.GetBool("cancelled", false)).c_str());
+  }
+  if (details->IsLocalMove()) {
+    done.AddString("saveCopyTitle", Listi::TimestampedActivity(details->MoveTitle()).c_str());
+    done.ReplaceString("result", details->MoveSummary(done.GetString("result", "")).c_str());
   }
   if (details->IsArchiveCreation()) {
     done.AddString("saveCopyTitle", Listi::TimestampedActivity(details->CreationTitle()).c_str());
@@ -1542,7 +1547,7 @@ void OperationQueue::Loop() {
         issue += ": " + Listi::LocationLeaf(failedSource);
       if (!ftpDownload && !job.destination.empty() && transfer)
         issue += " → " + job.destination;
-      const bool historical = ftpDownload || details.IsExtraction() || details.IsArchiveCreation();
+      const bool historical = details.IsLocalMove() || ftpDownload || details.IsExtraction() || details.IsArchiveCreation();
       issue += historical ? ". See Details for the recorded outcome." : ". Check Details before retrying.";
       done.AddString("issue", issue.c_str());
     }

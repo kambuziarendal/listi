@@ -35,6 +35,9 @@ public:
   bool IsFtpDownload() const;
   bool IsExtraction() const;
   bool IsArchiveCreation() const;
+  bool IsLocalMove() const;
+  std::string MoveTitle() const;
+  std::string MoveSummary(const std::string &jobSummary) const;
   void CreationReached(CreationPhase);
   std::string CreationSummary(bool cancelled, bool beforeStart) const;
   std::string CreationTitle() const;

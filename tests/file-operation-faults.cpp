@@ -805,6 +805,32 @@ void TestRenameConflict(const fs::path &root) {
           "rename refuses a replacement for the selected entry");
   }
 }
+void TestRecordedMove(const fs::path &parent) {
+  const auto root = parent / "recorded-move", out = root / "target";
+  fs::create_directories(out);
+  Job move{Action::Move, {}, out.string()};
+  for (const char *name : {"moved-first", "skipped-second", "cancel-third", "waiting-fourth"}) {
+    const auto path = root / name;
+    std::ofstream(path) << "source";
+    move.sources.push_back(path.string());
+  }
+  std::ofstream(out / "skipped-second") << "untouched";
+  std::ofstream(out / "cancel-third") << "untouched";
+  Hooks hooks;
+  hooks.report = JobReportStore::ForJob(move, false);
+  hooks.conflict = [&](const std::string &path) {
+    return path == (out / "skipped-second").string() ? Decision::Skip : Decision::Abort;
+  };
+  const auto result = Run(move, hooks);
+  const auto rows = hooks.report->Page(0, 10).outcomes;
+  Check(result.cancelled && rows.size() == 4 && rows[0].status == "moved" &&
+        rows[1].status == "skipped" && rows[2].status == "cancelled" && rows[3].status == "unprocessed" &&
+        !fs::exists(move.sources[0]) && Read(out / "moved-first") == "source" &&
+        Read(out / "skipped-second") == "untouched" && Read(out / "cancel-third") == "untouched" &&
+        Read(move.sources[1]) == "source" && Read(move.sources[2]) == "source" &&
+        Read(move.sources[3]) == "source" && !fs::exists(out / "waiting-fourth"),
+        "local move report distinguishes moved, skipped, interrupted and not-started selections");
+}
 void TestNameFlush(const fs::path &root, const fs::path &out) {
   for (const auto action : {Action::MakeFile, Action::MakeDirectory, Action::Link,
                             Action::Move}) {
@@ -868,6 +894,7 @@ int main() {
   TestMovePermissions(root, out);
   TestFolderCopyAccess(root, out);
   TestNameFlush(root, out);
+  TestRecordedMove(root);
   TestRenameConflict(root);
   {
     const auto inputs = root / "skip-inputs", outputs = root / "skip-outputs";

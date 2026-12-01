@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "DirectoryFinalization.h"
+#include "NamespaceOutcome.h"
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -51,15 +52,17 @@ public:
   }
   bool HasEntry() const { return occupied; }
   std::string Location() const { return path + "/" + leaf; }
-  void Take(const struct stat &expected) {
+  void Take(const struct stat &expected, bool *uncertainCapture = nullptr) {
     if (S_ISDIR(expected.st_mode))
       CheckEmptyDirectory();
     struct stat current;
     if (!StillNamed() || fstatat(parent, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
         !SameRevision(expected, current, true))
       throw std::runtime_error(leaf + ": entry changed before capture; not removed");
-    if (renameat(parent, leaf.c_str(), fd, leaf.c_str()))
+    if (renameat(parent, leaf.c_str(), fd, leaf.c_str())) {
+      if (uncertainCapture) *uncertainCapture = NamespaceOutcomeUncertain(errno);
       Error("Cannot move selected entry to recovery");
+    }
     occupied = true;
     // Moving the directory entry may change ctime. Bind the new revision only
     // if identity, type, ownership, size, links and mtime still match.

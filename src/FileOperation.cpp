@@ -17,6 +17,7 @@
 #include "LeafName.h"
 #include "JobSnapshot.h"
 #include "MoveVolume.h"
+#include "NamespaceOutcome.h"
 #include "RemovableCopy.h"
 #include "StagingSpace.h"
 #include "RecoveryInventory.h"
@@ -226,7 +227,14 @@ struct Runner {
   void CheckSourceDevice(dev_t volume) {
     CheckDevice(volume, ParentLocation(guardedSource));
   }
-  size_t mutations = 0;
+  bool RecordingMove() const { return h.report && h.report->IsLocalMove(); }
+  size_t mutations = 0, uncertainMoveMutations = 0;
+  void NoteUncertainMoveMutation(const std::string &source, const std::string &destination, int error) {
+    if (RecordingMove() && NamespaceOutcomeUncertain(error)) {
+      ++uncertainMoveMutations;
+      Outcome(source, destination).status = "not confirmed";
+    }
+  }
   std::optional<EntryOutcome> pendingOutcome;
   void FlushOutcome() {
     if (pendingOutcome) {
@@ -891,8 +899,17 @@ struct Runner {
     CheckDestinationDevice(guardedJob->expectedDestination.device);
     // A cached read/flush is not proof of durable destination data. Only
     // rename the intact original into its own volume's recoverable Trash.
-    const auto trash =
-        MoveToTrash(source, &guardedJob->expectedSources.at(source));
+    bool locationUnconfirmed = false;
+    std::string trash;
+    try {
+      trash = MoveToTrash(source, &guardedJob->expectedSources.at(source), &locationUnconfirmed);
+    } catch (...) {
+      if (locationUnconfirmed && RecordingMove()) {
+        for (const auto &entry : copied)
+          Outcome(entry.first).status = "copied; source location not confirmed";
+      }
+      throw;
+    }
     for (const auto &entry : copied)
       Outcome(entry.first).status = "moved";
     Outcome(source).detail = "Original kept in Trash: " + trash;
@@ -945,8 +962,9 @@ struct Runner {
         throw std::runtime_error(error);
       }
       HeldEntry captured(parent.n, parentPath, leaf);
+      bool uncertainCapture = false;
       try {
-        captured.Take(now);
+        captured.Take(now, &uncertainCapture);
         VerifyCopy(it->first, it->second);
         captured.Discard();
       } catch (const std::runtime_error &error) {
@@ -955,6 +973,10 @@ struct Runner {
             *removedAny = true;
           Outcome(it->first).status = "failed";
           AddError("Inspect captured source in " + captured.Location());
+        }
+        if (RecordingMove() && (captured.HasEntry() || uncertainCapture)) {
+          Outcome(it->first).status = "copied; source location not confirmed";
+          if (it->first != root) Outcome(root).status = "partial";
         }
         Problem(it->first, error.what());
         throw;
@@ -1021,7 +1043,7 @@ struct Runner {
   }
   void CommitUnusedName(const std::string &source, const std::string &dst,
                         const struct stat &selected, const PinnedDirectory &parent,
-                        bool renameInPlace = false) {
+                        bool renameInPlace = false, const std::string *moveInput = nullptr) {
     Guard();
     parent.Verify();
     if (Exists(dst))
@@ -1045,8 +1067,11 @@ struct Runner {
                                           : entry.MoveTo(&directory, leaf.c_str(), false);
     if (renameInPlace && status == B_FILE_EXISTS)
       throw std::runtime_error(dst + ": already exists; not replaced");
-    if (status != B_OK)
+    if (status != B_OK) {
+      if (moveInput && status != B_FILE_EXISTS)
+        NoteUncertainMoveMutation(*moveInput, dst, status);
       throw std::runtime_error(dst + ": " + strerror(status));
+    }
   }
   struct stat PublishNewFile(const std::string &src, const std::string &dst,
                              const std::string &tmp, PinnedDirectory &parentDirectory,
@@ -1075,19 +1100,21 @@ struct Runner {
     FD final(openat(parent, Leaf(dst).c_str(), O_RDWR | O_CREAT | O_EXCL |
                     O_NOFOLLOW | O_CLOEXEC, 0600));
     if (final.n < 0) {
-      if (errno == EEXIST) {
+      const int error = errno;
+      if (error == EEXIST) {
         if (kept) throw StaleKeepBoth();
         throw std::runtime_error(dst + ": new destination already exists; no file was replaced");
       }
-      Fail(dst);
+      NoteUncertainMoveMutation(src, dst, error);
+      throw FilesystemError(dst, error);
     }
     published = true;
+    ++mutations;
+    Outcome(src, dst).status = "partial";
     struct stat reserved;
     if (fstat(final.n, &reserved))
       Fail(dst);
     publishedFiles.emplace(Key(reserved), src);
-    ++mutations;
-    Outcome(src, dst).status = "partial";
     const auto stagingDetail = Outcome(src).detail;
     Outcome(src).detail = "Publication incomplete; inspect the new file and recovery stage.";
     FD verify(dup(final.n));
@@ -1158,13 +1185,16 @@ struct Runner {
   bool Copy(const std::string &src, std::string &dst,
             unsigned depth = 0) {
     Outcome(src, dst);
-    const size_t before = mutations;
+    const size_t before = mutations, uncertainBefore = uncertainMoveMutations;
     struct stat retrySource{};
     const auto requested = dst;
     bool folder = false;
     auto recordPartial = [&] {
-      if (before == mutations)
-        return false;
+      if (before == mutations) {
+        if (uncertainBefore == uncertainMoveMutations) return false;
+        if (Outcome(src).status == "unprocessed") Outcome(src).status = "not confirmed";
+        return true;
+      }
       if (folder && !depth && !deferCompletion)
         ++result.partialCopies;
       if (Outcome(src).status == "unprocessed")
@@ -1192,8 +1222,10 @@ struct Runner {
     } catch (const Cancelled &) {
       recordPartial();
       auto &row = Outcome(src);
-      if (row.status == "unprocessed")
+      if (row.status == "unprocessed") {
+        if (RecordingMove()) row.status = "cancelled";
         row.detail = "Cancelled before commit.";
+      }
       throw;
     } catch (const std::runtime_error &error) {
       recordPartial();
@@ -1278,8 +1310,11 @@ struct Runner {
       }
       // Merge directories, but never traverse destination symbolic links.
       if (!existed) {
-        if (mkdirat(parent.Descriptor(), Leaf(dst).c_str(), 0700))
-          Fail(dst);
+        if (mkdirat(parent.Descriptor(), Leaf(dst).c_str(), 0700)) {
+          const int error = errno;
+          NoteUncertainMoveMutation(src, dst, error);
+          throw FilesystemError(dst, error);
+        }
         ++mutations;
         if (fstatat(parent.Descriptor(), Leaf(dst).c_str(), &before,
                     AT_SYMLINK_NOFOLLOW) || !S_ISDIR(before.st_mode))
@@ -1591,7 +1626,7 @@ struct Runner {
         staged = PublishNewFile(src, dst, tmp, parentDirectory, stagedInput,
                                 stagedMetadata, staged, published, ntfsTarget, kept);
       } else {
-        CommitUnusedName(tmp, dst, staged, parentDirectory);
+        CommitUnusedName(tmp, dst, staged, parentDirectory, false, &src);
       }
       published = true;
       publishedFiles.emplace(Key(staged), src);
@@ -1730,7 +1765,8 @@ struct Runner {
     const auto fromFolder = ParentLocation(source);
     auto oldParent = PinParent(fromFolder);
     oldParent.Verify();
-    CommitUnusedName(source, destination, original, parent);
+    CommitUnusedName(source, destination, original, parent, false, &source);
+    if (RecordingMove()) Outcome(source, destination).status = "published; confirmation incomplete";
     if (S_ISDIR(original.st_mode))
       directoryClaims.emplace(Key(original), source);
     else
@@ -1967,6 +2003,10 @@ struct Runner {
             for (auto &entry : copied)
               h.fileDone(entry.first, entry.second.destination);
         }
+      } catch (const Cancelled &) {
+        if (RecordingMove() && Outcome(source).status == "unprocessed")
+          Outcome(source).status = "cancelled";
+        throw;
       } catch (const RemovableCopyInterrupted &e) {
         result.interruptedCopyFolder = e.folder.empty() ? interruptedFolder : e.folder;
         if (!InterruptedVolumes().Contains(result.interruptedCopyFolder)) {

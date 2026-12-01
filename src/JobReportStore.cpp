@@ -94,8 +94,10 @@ struct JobReportStore::State {
   mutable std::mutex lock;
   size_t outcomes = 0, errors = 0, storedErrors = 0;
   bool incomplete = false;
-  enum class Kind { LocalCopy = 0, FtpDownload = 1, Extraction = 2, Creation = 3 }; // Saved report_kind values.
+  enum class Kind { LocalCopy = 0, FtpDownload = 1, Extraction = 2, Creation = 3, Move = 4 }; // Saved report_kind values.
   Kind kind = Kind::LocalCopy;
+  size_t moveRoots = 0;
+  std::string moveTitle, moveDestination;
   std::unique_ptr<ExtractionHistory> extraction;
   std::unique_ptr<ArchiveCreationHistory> creation;
   std::vector<std::string> liveArchiveErrors;
@@ -147,6 +149,23 @@ std::shared_ptr<JobReportStore> JobReportStore::ForJob(const Job &job, bool capt
   auto report = std::make_shared<JobReportStore>(
       captureReceipt && job.action == Action::Copy && (!ftp || SafeReportName(job.destination)) ? job.destination : "",
       job.expectedDestination);
+  const auto absolute = [](const auto &path) { return !path.empty() && path.front() == '/'; };
+  if (job.action == Action::Move && absolute(job.destination) && !job.sources.empty() &&
+      std::all_of(job.sources.begin(), job.sources.end(), absolute)) {
+    auto &s = *report->state;
+    s.kind = State::Kind::Move;
+    s.moveTitle = "Move: " + LocationLeaf(job.sources.front());
+    s.moveDestination = job.destination;
+    // Reserve the first rows for the requested roots, including entries never
+    // reached. The worker updates them by source, appending observed children.
+    for (const auto &source : job.sources) {
+      const auto leaf = LocationLeaf(source);
+      const auto target = leaf.empty() ? "" : job.destination + (job.destination.back() == '/' ? "" : "/") + leaf;
+      report->StoreOutcome({source, target, "unprocessed", ""}, true);
+    }
+    s.moveRoots = report->OutcomeCount();
+    return report;
+  }
   if (job.action == Action::CreateArchive) {
     report->state->kind = State::Kind::Creation;
     report->state->creation = std::make_unique<ArchiveCreationHistory>(job);
@@ -182,6 +201,13 @@ std::shared_ptr<JobReportStore> JobReportStore::ForJob(const Job &job, bool capt
 bool JobReportStore::IsFtpDownload() const { return state->kind == State::Kind::FtpDownload; }
 bool JobReportStore::IsExtraction() const { return state->kind == State::Kind::Extraction; }
 bool JobReportStore::IsArchiveCreation() const { return state->kind == State::Kind::Creation; }
+bool JobReportStore::IsLocalMove() const { return state->kind == State::Kind::Move; }
+std::string JobReportStore::MoveTitle() const { return state->moveTitle; }
+std::string JobReportStore::MoveSummary(const std::string &jobSummary) const {
+  return jobSummary + "\nHistorical local move. Destination folder: " + state->moveDestination +
+         "\nSelected entries: " + std::to_string(state->moveRoots) +
+         ". Source and destination have not been checked again.";
+}
 bool JobReportStore::CanSaveReceipt() const {
   return (state->kind == State::Kind::LocalCopy || IsFtpDownload()) && !copyDestination.empty();
 }
@@ -437,17 +463,18 @@ void JobReportStore::SaveSnapshot(const std::string &path, const std::string &ti
   const auto copied = sqlite3_backup_step(backup, -1);
   const auto finished = sqlite3_backup_finish(backup);
   if (copied != SQLITE_DONE || finished != SQLITE_OK ||
-      sqlite3_exec(output.db, "PRAGMA synchronous=FULL; CREATE TABLE report(title,summary,folder,dev,node,ftp_download,report_kind);",
+      sqlite3_exec(output.db, "PRAGMA synchronous=FULL; CREATE TABLE report(title,summary,folder,dev,node,ftp_download,report_kind,move_roots);",
                    nullptr, nullptr, nullptr) != SQLITE_OK)
     throw std::runtime_error("Could not save complete copy details.");
   Statement header;
-  if (!header.Prepare(output.db, "INSERT INTO report VALUES(?,?,?,?,?,?,?)")
+  if (!header.Prepare(output.db, "INSERT INTO report VALUES(?,?,?,?,?,?,?,?)")
       || !Bind(header.stmt, 1, title) || !Bind(header.stmt, 2, summary)
       || !Bind(header.stmt, 3, copyDestination)
       || sqlite3_bind_int(header.stmt, 4, copyFolder.device) != SQLITE_OK
       || sqlite3_bind_int64(header.stmt, 5, copyFolder.inode) != SQLITE_OK
       || sqlite3_bind_int(header.stmt, 6, IsFtpDownload()) != SQLITE_OK
       || sqlite3_bind_int(header.stmt, 7, static_cast<int>(state->kind)) != SQLITE_OK
+      || sqlite3_bind_int64(header.stmt, 8, state->moveRoots) != SQLITE_OK
       || sqlite3_step(header.stmt) != SQLITE_DONE)
     throw std::runtime_error("Could not finish saved copy report.");
 }
@@ -475,6 +502,12 @@ std::shared_ptr<JobReportStore> JobReportStore::OpenSnapshot(const std::string &
     if (legacy.Prepare(input.db, "SELECT ftp_download FROM report") &&
         sqlite3_step(legacy.stmt) == SQLITE_ROW && sqlite3_column_int(legacy.stmt, 0))
       s->kind = State::Kind::FtpDownload;
+  }
+  if (s->kind == State::Kind::Move) {
+    Statement count;
+    if (!count.Prepare(input.db, "SELECT move_roots FROM report") || sqlite3_step(count.stmt) != SQLITE_ROW)
+      throw std::runtime_error("Cannot read the saved move selection.");
+    s->moveRoots = sqlite3_column_int64(count.stmt, 0);
   }
   s->db = input.db;
   input.db = nullptr;
@@ -537,9 +570,14 @@ ReportPage JobReportStore::Page(size_t start, size_t limit) const {
     ++i;
   }
   if (end > storedStart)
-    read("SELECT src,dst,status,detail,digest,revision FROM entries WHERE id BETWEEN ? AND ? ORDER BY id",
+    read("SELECT src,dst,status,detail,digest,revision,id FROM entries WHERE id BETWEEN ? AND ? ORDER BY id",
          std::max(start, storedStart) - storedStart, end - storedStart,
-         [&](sqlite3_stmt *row) { page.outcomes.push_back(ReadOutcome(row)); });
+         [&](sqlite3_stmt *row) {
+           auto entry = ReadOutcome(row);
+           if (IsLocalMove() && size_t(sqlite3_column_int64(row, 6)) <= s.moveRoots)
+             entry.detail = entry.detail.empty() ? "Selected entry." : "Selected entry. " + entry.detail;
+           page.outcomes.push_back(std::move(entry));
+         });
   return page;
 }
 } // namespace Listi

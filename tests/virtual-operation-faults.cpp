@@ -660,6 +660,35 @@ int main() {
       unlink(snapshot.c_str());
     }
   }
+  {
+    const std::string input = std::string(dir) + "/absent-input/";
+    Job move{Action::Move, {input + "one", input + "tree", input + "later"}, downloadFolder};
+    auto details = JobReportStore::ForJob(move, true);
+    details->WriteOutcome({move.sources[0], downloadFolder + "/one", "moved", ""}, true);
+    details->WriteOutcome({move.sources[1], downloadFolder + "/tree", "partial", "Cleanup interrupted."}, true);
+    details->WriteOutcome({move.sources[1] + "/part", downloadFolder + "/tree/part", "source-retained", ""}, true);
+    const auto path = std::string(dir) + "/move.sqlite";
+    { std::ofstream file(path, std::ios::binary); }
+    details->SaveSnapshot(path, details->MoveTitle(), details->MoveSummary("Move: Cancelled."));
+    details.reset();
+    std::string title, summary;
+    const auto saved = JobReportStore::OpenSnapshot(path, title, summary);
+    const auto page = saved->Page(0, 50);
+    check(saved->IsLocalMove() && !saved->CanSaveReceipt() && !saved->CanPreviewRetry() &&
+          title == "Move: one" && summary.find("Selected entries: 3") != std::string::npos &&
+          page.outcomes.size() == 4 && page.outcomes[0].status == "moved" &&
+          page.outcomes[1].detail == "Selected entry. Cleanup interrupted." &&
+          page.outcomes[2].status == "unprocessed" && page.outcomes[2].destination == downloadFolder + "/later" &&
+          page.outcomes[3].status == "source-retained" && page.outcomes[3].detail.empty(),
+          "offline move history distinguishes selected roots and untouched targets from observed child outcomes");
+    unlink(path.c_str());
+    move.sources.push_back("ftp://fixture/entry");
+    const bool mixed = JobReportStore::ForJob(move, false)->IsLocalMove();
+    move.sources.pop_back();
+    move.destination = "sftp://fixture/folder";
+    check(!mixed && !JobReportStore::ForJob(move, false)->IsLocalMove(),
+          "a move with a virtual source or destination is not a local move report");
+  }
   // Read pre-extraction snapshots as-is; no migration or contact with the
   // original files is needed. Only the old local report offers retry preview.
   for (const bool legacyFtp : {false, true}) {
