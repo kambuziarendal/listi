@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "NamedEntry.h"
+#include "InspectorPhoto.h"
+#include "ArchiveJobChecks.h"
+#include <fcntl.h>
 #include "UnavailableVolume.h"
 #include "FileClipboard.h"
 #include "VirtualFile.h"
@@ -78,6 +81,23 @@ struct stat InspectRenameSource(const Job &job, const std::string &source) {
       st.st_dev != static_cast<dev_t>(job.expectedDestination.device))
     throw std::runtime_error("Mounted volumes cannot be renamed.");
   return st;
+}
+
+std::string ReadRenameCaptureDate(const Job &job) {
+  const auto &path = job.sources.at(0);
+  const auto expected = InspectRenameSource(job, path);
+  if (!S_ISREG(expected.st_mode))
+    return {};
+  ArchiveJobChecks::FD fd(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK));
+  struct stat opened, after;
+  if (fd.n < 0 || fstat(fd.n, &opened) || !ArchiveJobChecks::Unchanged(expected, opened))
+    return {};
+  auto photo = Inspector::ReadPhotoInfo([&](size_t pos, void *out, size_t size) {
+    return pread(fd.n, out, size, pos) == ssize_t(size);
+  });
+  if (fstat(fd.n, &after) || !ArchiveJobChecks::Unchanged(opened, after))
+    return {};
+  return photo.captureDate;
 }
 
 std::string SuggestNewFolderName(const std::string &folder) {

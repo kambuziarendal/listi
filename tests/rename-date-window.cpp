@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Common.h"
+#include "PhotoFixture.h"
 #include "MainWindow.h"
 #include "PanelTools.h"
 #include "Pane.h"
@@ -74,8 +75,8 @@ void Click(BWindow &window, const char *label) {
   if (!button) fprintf(stderr, "Missing button: %s / %s\n", window.Title(), label);
   assert(button && button->IsEnabled() && button->Invoke() == B_OK);
 }
-void EnableDate(BWindow &window) {
-  auto check = Control<BCheckBox>(window, "expand rename date");
+void EnableDate(BWindow &window, const char *control = "expand rename date") {
+  auto check = Control<BCheckBox>(window, control);
   assert(check->Value() == B_CONTROL_OFF);
   check->SetValue(B_CONTROL_ON);
   assert(check->Invoke() == B_OK);
@@ -155,7 +156,7 @@ int main() {
   assert(Read(first) == payload && Read(second) == "beta bytes");
   puts("PASS Files > Bulk rename: 2004-02-29-alpha.txt and 2019-12-31-beta.txt; closing leaves originals");
 
-  auto prepare = [&](const char *name, const char *expected) {
+  auto editDate = [&](const char *name, const std::string &pattern, const char *control) {
     open(kRename, name, 1);
     Wait(*browser, "Files > Rename", [&] { return browser->FindView("expand rename date"); });
     auto prompt = browser->FindView("question")->Parent();
@@ -164,8 +165,11 @@ int main() {
       field = dynamic_cast<BTextControl *>(prompt->ChildAt(i));
     assert(field && !field->IsHidden());
     assert(!strcmp(field->Text(), name));
-    field->SetText(("{mtime}-" + std::string(name)).c_str());
-    EnableDate(*browser);
+    field->SetText(pattern.c_str());
+    EnableDate(*browser, control);
+  };
+  auto prepare = [&](const char *name, const char *expected) {
+    editDate(name, "{mtime}-" + std::string(name), "expand rename date");
     Wait(*browser, "expanded inline preview", [&] {
       return Control<BStringView>(*browser, "date name preview")->Text() == std::string("New name: ") + expected;
     });
@@ -210,6 +214,60 @@ int main() {
   };
   confirm("alpha.txt", dated, payload);
   confirm("beta.txt", "2019-12-31-beta.txt", "beta bytes");
+  std::string metadata(PhotoFixture::exif, sizeof(PhotoFixture::exif) - 1);
+  const auto photo = folder / "camera.JPG", target = folder / "2026-01-02-camera.JPG";
+  const auto jpeg = PhotoFixture::Jpeg(metadata);
+  const auto save = [&](const std::string &bytes) {
+    std::ofstream(photo, std::ios::binary) << bytes;
+    SetDate(photo, 1998, 7, 3);
+  };
+  auto previewPhoto = [&](const char *expected) {
+    editDate("camera.JPG", "{exifdate}-camera.JPG", "expand capture date");
+    Wait(*browser, "EXIF date preview or explicit refusal", [&] {
+      return strstr(Control<BStringView>(*browser, "date name preview")->Text(), expected);
+    });
+  };
+  auto cancel = [&] {
+    Click(*browser, "Cancel");
+    Wait(*browser, "cancel EXIF rename", [&] { return !browser->FindView("question"); });
+  };
+  auto invalid = metadata;
+  invalid.replace(invalid.find("2026:01:02"), 10, "2026:02:30");
+  for (const auto &bytes : {PhotoFixture::Jpeg("no EXIF"), PhotoFixture::Jpeg(invalid)}) {
+    save(bytes);
+    previewPhoto("No valid JPEG EXIF DateTimeOriginal");
+    Click(*browser, "Rename");
+    cancel();
+    assert(Read(photo) == bytes && !fs::exists(target));
+  }
+  puts("PASS missing and invalid DateTimeOriginal: reason shown, no rename or fallback");
+  save(jpeg);
+  previewPhoto("New name: 2026-01-02-camera.JPG");
+  cancel();
+  assert(Read(photo) == jpeg && !fs::exists(target));
+  previewPhoto("New name: 2026-01-02-camera.JPG");
+  std::ofstream(target) << "occupied";
+  Click(*browser, "Rename");
+  Wait(*browser, "occupied EXIF target", [&] {
+    return strstr(Control<BStringView>(*browser, "date name preview")->Text(), "already exists");
+  });
+  cancel();
+  assert(Read(photo) == jpeg && Read(target) == "occupied");
+  assert(fs::remove(target));
+  previewPhoto("New name: 2026-01-02-camera.JPG");
+  save(PhotoFixture::Jpeg(invalid));
+  Click(*browser, "Rename");
+  Wait(*browser, "changed EXIF refused", [&] {
+    auto history = dynamic_cast<BTextView *>(browser->FindView("history"));
+    return history && strstr(history->Text(), "EXIF capture date changed");
+  });
+  assert(Read(photo) == PhotoFixture::Jpeg(invalid) && !fs::exists(target));
+  save(jpeg);
+  previewPhoto("New name: 2026-01-02-camera.JPG");
+  Click(*browser, "Rename");
+  Wait(*browser, "renamed JPEG", [&] { return fs::exists(target); });
+  assert(!fs::exists(photo) && Read(target) == jpeg);
+  puts("PASS Files > Rename: capture 2026-01-02, mtime 1998-07-03, camera.JPG -> 2026-01-02-camera.JPG, exact JPEG bytes; cancel, collision and stale capture preserved");
   browser->Quit();
   fs::remove_all(folder);
 }

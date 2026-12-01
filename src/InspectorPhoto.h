@@ -11,6 +11,7 @@ struct PhotoInfo {
   bool jpeg = false;
   unsigned width = 0, height = 0;
   std::string cameraDetails; // Never contains GPS tags.
+  std::string captureDate; // Validated DateTimeOriginal calendar day, YYYY-MM-DD.
   bool hasLocation = false;
   double latitude = 0, longitude = 0;
 };

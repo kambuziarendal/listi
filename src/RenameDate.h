@@ -4,6 +4,7 @@
 #include <ctime>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace Listi {
 // An empty result is unavailable, not today's date or the Unix epoch.
@@ -17,15 +18,18 @@ inline std::string LocalCalendarDate(int64_t seconds) {
   return text;
 }
 
-inline std::string ExpandRenameDate(std::string pattern, const std::string &date) {
-  constexpr char token[] = "{mtime}";
+inline std::string ExpandDateToken(std::string pattern, std::string_view token,
+                                   const std::string &date, const char *unavailable) {
   size_t pos = 0;
   while ((pos = pattern.find(token, pos)) != std::string::npos) {
     if (date.empty())
-      throw std::runtime_error("File modification date unavailable for {mtime}.");
-    pattern.replace(pos, sizeof(token) - 1, date);
+      throw std::runtime_error(unavailable);
+    pattern.replace(pos, token.size(), date);
     pos += date.size();
   }
   return pattern;
+}
+inline std::string ExpandRenameDate(const std::string &pattern, const std::string &date) {
+  return ExpandDateToken(pattern, "{mtime}", date, "File modification date unavailable for {mtime}.");
 }
 }

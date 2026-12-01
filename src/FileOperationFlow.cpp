@@ -467,6 +467,10 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
           DecodeSubmittedJob(message, {Action::Rename, Action::MakeDirectory, Action::MakeFile});
       if (!job)
         break;
+      if (const auto *date = message.GetString("usedCaptureDate", nullptr)) {
+        if (ReadRenameCaptureDate(*job) != date)
+          throw std::runtime_error("EXIF capture date changed or unavailable. Preview the name again.");
+      }
       if (message.GetBool("usedRenameDate", false)) {
         const auto st = InspectRenameSource(*job, job->sources.at(0));
         if (LocalCalendarDate(st.st_mtime) != message.GetString("renameDate", ""))

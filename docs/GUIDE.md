@@ -604,6 +604,14 @@ date in local time, not the photo capture date. **Rename** submits that name;
 unavailable date cannot be expanded, and if the date has changed when you
 confirm, refresh and preview again.
 
+For a JPEG, enable **Expand {exifdate} in name** and enter, for example,
+`{exifdate}-camera.JPG`. This uses the camera calendar date from EXIF
+**DateTimeOriginal**, without a time-zone conversion. With a capture date of
+2026-01-02, the preview shows `2026-01-02-camera.JPG`, even if its modification
+date is different. Missing, unreadable or invalid capture dates block expansion;
+Listi does not substitute another tag, the modification date or today. This
+option applies only to single-file Rename, and is off by default.
+
 If the chosen name is already taken, Listi refuses the
 rename without offering to replace the other entry. This uses ordinary Haiku
 behaviour: Haiku checks whether the name is free, then performs the rename in

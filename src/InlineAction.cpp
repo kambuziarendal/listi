@@ -40,6 +40,8 @@ void InlineAction::Close() {
   name = nullptr;
   nameHint = nullptr;
   expandDate = nullptr;
+  expandCapture = nullptr;
+  captureDate.reset();
   datePreview = nullptr;
   options = nullptr;
   result.MakeEmpty();
@@ -110,6 +112,11 @@ bool InlineAction::Ask(const char *text, const char *button,
         new BMessage(Event(kDatePreview)));
     AddChild(expandDate);
     expandDate->SetTarget(this);
+    expandCapture = new BCheckBox("expand capture date",
+        "Expand {exifdate} in name (JPEG capture date, DateTimeOriginal)",
+        new BMessage(Event(kDatePreview)));
+    AddChild(expandCapture);
+    expandCapture->SetTarget(this);
     name->SetModificationMessage(new BMessage(Event(kDatePreview)));
     datePreview = new BStringView("date name preview", "");
     datePreview->SetExplicitMinSize(BSize(200, B_SIZE_UNSET));
@@ -169,10 +176,17 @@ bool InlineAction::Connect(BMessenger pane) {
   Show();
   return true;
 }
-std::string InlineAction::ProposedName() const {
-  return expandDate && expandDate->Value() == B_CONTROL_ON
-      ? Listi::ExpandRenameDate(name->Text(), result.GetString("renameDate", ""))
-      : name->Text();
+std::string InlineAction::ProposedName() {
+  std::string value = name->Text();
+  if (expandDate->Value() == B_CONTROL_ON)
+    value = Listi::ExpandRenameDate(value, result.GetString("renameDate", ""));
+  if (expandCapture->Value() == B_CONTROL_ON && value.find("{exifdate}") != std::string::npos) {
+    if (!captureDate)
+      captureDate = Listi::ReadRenameCaptureDate(Listi::DecodeJob(result));
+    value = Listi::ExpandDateToken(value, "{exifdate}", *captureDate,
+        "No valid JPEG EXIF DateTimeOriginal for {exifdate}. Nothing was renamed.");
+  }
+  return value;
 }
 void InlineAction::UpdateDatePreview() {
   std::string hint;
@@ -201,12 +215,16 @@ void InlineAction::MessageReceived(BMessage *message) {
   if (message->what != kCancel) {
     if (name) {
       std::string value = name->Text();
-      if (expandDate && expandDate->Value() == B_CONTROL_ON) {
+      if (datePreview) {
         try {
           value = ProposedName();
           if (value != name->Text()) {
             Listi::ValidateNewEntryName(result.GetString("destinationFolder", ""), value);
-            Listi::RequireJobField(accepted.AddBool("usedRenameDate", true));
+            const std::string pattern = name->Text();
+            if (expandDate->Value() && pattern.find("{mtime}") != std::string::npos)
+              Listi::RequireJobField(accepted.AddBool("usedRenameDate", true));
+            if (expandCapture->Value() && pattern.find("{exifdate}") != std::string::npos)
+              Listi::RequireJobField(accepted.AddString("usedCaptureDate", captureDate->c_str()));
           }
         } catch (const std::exception &error) {
           datePreview->SetText(error.what());

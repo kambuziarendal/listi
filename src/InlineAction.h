@@ -4,6 +4,7 @@
 #include <Message.h>
 #include <Messenger.h>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 class BCheckBox;
@@ -33,8 +34,10 @@ private:
   BTextControl *name = nullptr;
   BStringView *nameHint = nullptr;
   BCheckBox *expandDate = nullptr;
+  BCheckBox *expandCapture = nullptr;
+  std::optional<std::string> captureDate;
   BStringView *datePreview = nullptr;
-  std::string ProposedName() const;
+  std::string ProposedName();
   void UpdateDatePreview();
   BPopUpMenu *options = nullptr;
   bool pending = false;
