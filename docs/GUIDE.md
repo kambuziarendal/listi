@@ -294,8 +294,16 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   **4 GiB or more** stops the whole selection before anything is copied.
   **Operations > Details** names the files and their sizes. Reselect without
   those files, or choose a filesystem that accepts them. The largest FAT32 file
-  is 4,294,967,295 bytes. This is a size check, not a free-space check or a
-  reservation. Sizes can still change; the worker checks again before copying.
+  is 4,294,967,295 bytes.
+- The same check stops the whole copy if two incoming file or folder names
+  differ only by ASCII letter case in the same destination folder (for example,
+  `Photo.JPG` and `photo.jpg`). **Details** shows both sources and their
+  intended target paths. Rename or reselect the sources, or use another
+  destination. The same names in different target folders do not collide.
+  This check does not predict Unicode case mappings, short names, or rejected
+  characters. A name already on the destination still uses the ordinary
+  conflict choices. Neither check reserves a name or tests free space;
+  normal copy-time checks still apply.
   Listi checks the mounted FAT volume's readable disk geometry, not its label.
   If FAT32 cannot be confirmed, the ordinary copy and error handling apply.
 - A regular copy to FAT can ask **Copy without attributes**: the file bytes can

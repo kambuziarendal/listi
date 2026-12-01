@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <memory>
 #include <strings.h>
+#include <unordered_map>
 #include <unistd.h>
 
 namespace Listi {
@@ -44,17 +45,39 @@ bool Fat32Geometry(const uint8_t *boot, const fs_info &volume) {
 
 using Directory = std::unique_ptr<DIR, decltype(&closedir)>;
 using Identity = std::pair<dev_t, ino_t>;
+// Only siblings compete for a destination name. A nested map lives just for
+// that directory's scan and stores leaves, not paths for the entire tree.
+using SiblingNames = std::unordered_map<std::string, std::string>;
 struct Scan {
   dev_t volume;
   const std::function<void()> &checkpoint;
   const Fat32Problem &problem;
   std::vector<Identity> ancestors;
 
+  void ClaimName(SiblingNames &siblings, bool root, const std::string &path,
+                 const std::string &target) {
+    const auto leaf = Leaf(path);
+    auto folded = leaf;
+    for (char &c : folded)
+      if (c >= 'A' && c <= 'Z') c += 'a' - 'A'; // No Unicode or locale inference.
+    auto [prior, inserted] = siblings.try_emplace(std::move(folded), root ? path : leaf);
+    if (inserted) return;
+    const auto firstLeaf = root ? Leaf(prior->second) : prior->second;
+    if (leaf == firstLeaf) return; // Exact spellings use the existing selection/conflict rules.
+    const auto firstSource = root ? prior->second : path.substr(0, path.size() - leaf.size()) + firstLeaf;
+    const auto firstTarget = target.substr(0, target.size() - leaf.size()) + firstLeaf;
+    problem(path, target, "incompatible",
+            "FAT32 name collision: " + firstSource + " → " + firstTarget + " and " + path +
+            " → " + target + " differ only by ASCII case at the destination. "
+            "Reselect or rename one source, or choose another destination.");
+  }
+
   void Entry(int parent, const std::string &name, const std::string &path,
-             const std::string &target, bool checkTarget, const NodeIdentity *selected = nullptr) {
+             const std::string &target, bool checkTarget, SiblingNames &siblings,
+             const NodeIdentity *selected = nullptr) {
     checkpoint();
     auto incomplete = [&](const std::string &reason) {
-      problem(path, target, "not checked", path + ": FAT32 size check incomplete: " + reason +
+      problem(path, target, "not checked", path + ": FAT32 compatibility check incomplete: " + reason +
           ". No files copied; check the source and reselect.");
     };
     struct stat entry;
@@ -65,12 +88,13 @@ struct Scan {
     }
     if (selected && (entry.st_dev != selected->device || entry.st_ino != selected->inode))
       return; // The worker will reject the stale selected identity independently.
+    if (!S_ISREG(entry.st_mode) && !S_ISDIR(entry.st_mode)) return; // No link traversal.
+    ClaimName(siblings, parent == AT_FDCWD, path, target);
     if (S_ISREG(entry.st_mode)) {
       if (entry.st_size > kFat32FileLimit)
         problem(path, target, "incompatible", Fat32SizeProblem(path, entry.st_size));
       return;
     }
-    if (!S_ISDIR(entry.st_mode)) return; // Never follow links or open special files.
     struct stat destination;
     const bool merge = checkTarget && lstat(target.c_str(), &destination) == 0 &&
         S_ISDIR(destination.st_mode);
@@ -92,6 +116,7 @@ struct Scan {
     if (!dir) { incomplete(strerror(errno)); return; }
     fd.fd = -1;
     ancestors.push_back(identity);
+    SiblingNames children;
     for (;;) {
       errno = 0;
       const auto *item = readdir(dir.get());
@@ -107,7 +132,7 @@ struct Scan {
       }
       if (!item) break;
       if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
-      Entry(dirfd(dir.get()), item->d_name, Join(path, item->d_name), Join(target, item->d_name), merge);
+      Entry(dirfd(dir.get()), item->d_name, Join(path, item->d_name), Join(target, item->d_name), merge, children);
     }
     ancestors.pop_back();
   }
@@ -134,11 +159,12 @@ std::string Fat32SizeProblem(const std::string &source, off_t size) {
 void CheckFat32CopySelection(const Job &job, dev_t volume, const std::function<void()> &checkpoint,
                              const Fat32Problem &problem) {
   Scan scan{volume, checkpoint, problem, {}};
+  SiblingNames roots;
   for (const auto &source : job.sources) {
     const auto leaf = Leaf(source);
     if (leaf.empty() || leaf == "." || leaf == "..") continue; // Rejected by the local worker.
     const auto frozen = job.expectedSources.find(source);
-    scan.Entry(AT_FDCWD, source, source, Join(job.destination, leaf), true,
+    scan.Entry(AT_FDCWD, source, source, Join(job.destination, leaf), true, roots,
                frozen == job.expectedSources.end() ? nullptr : &frozen->second);
   }
 }

@@ -221,7 +221,7 @@ struct Runner {
     struct stat root;
     if (stat(job.destination.c_str(), &root) || root.st_dev != volume ||
         (job.expectedDestination.device >= 0 && root.st_ino != job.expectedDestination.inode))
-      throw std::runtime_error("Selected destination changed before the FAT32 size check.");
+      throw std::runtime_error("Selected destination changed before the FAT32 compatibility check.");
     PinnedDirectory destination(job.destination, root.st_dev, root.st_ino, true);
     fat32Destination = volume;
     const auto report = [&](const auto &src, const auto &dst, const char *status, const auto &detail) {

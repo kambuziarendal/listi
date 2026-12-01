@@ -5,6 +5,7 @@
 #include <Application.h>
 #include <LayoutBuilder.h>
 #include <Window.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <dirent.h>
@@ -65,6 +66,41 @@ void Fat32Boundaries(const fs::path &base) {
               && fs::is_empty(out), "wrong FAT32 blockers or nonempty destination");
   puts("PASS FAT32 metadata fixture: mixed selection, nested inclusive 4 GiB boundary, "
        "maximum allowed and link loop; nothing written");
+}
+void Fat32CaseAliases(const fs::path &base) {
+  const auto a = base / "panel-a", b = base / "panel-b", out = base / "out", tree = a / "tree";
+  fs::create_directories(tree / "cover");
+  fs::create_directories(tree / "one");
+  fs::create_directories(tree / "two");
+  fs::create_directories(b);
+  fs::create_directories(out);
+  std::ofstream(a / "TITLE") << "one";
+  std::ofstream(b / "title") << "two";
+  std::ofstream(tree / "COVER") << "file and folder alias";
+  std::ofstream(tree / "one/Photo") << "different parents";
+  std::ofstream(tree / "two/photo") << "different parents";
+  std::ofstream(tree / "Å") << "no Unicode rule";
+  std::ofstream(tree / "å") << "no Unicode rule";
+  std::ofstream(out / "Title") << "preexisting";
+  struct stat target;
+  Require(stat(out.c_str(), &target) == 0, "cannot inspect test destination");
+  const Job job{Action::Copy, {(a / "TITLE").string(), tree.string(), (b / "title").string()}, out.string()};
+  std::vector<std::string> errors;
+  CheckFat32CopySelection(job, target.st_dev, [] {},
+      [&](const auto &, const auto &, const std::string &status, const std::string &detail) {
+        Require(status == "incompatible", "unexpected status for colliding source names");
+        errors.push_back(detail);
+      });
+  auto reported = [&](const fs::path &src1, const fs::path &dst1, const fs::path &src2, const fs::path &dst2) {
+    return std::any_of(errors.begin(), errors.end(), [&](const auto &error) {
+      return error.find(src1.string() + " → " + dst1.string()) != error.npos &&
+             error.find(src2.string() + " → " + dst2.string()) != error.npos;
+    });
+  };
+  Require(errors.size() == 2 && reported(a / "TITLE", out / "TITLE", b / "title", out / "title") &&
+              reported(tree / "COVER", out / "tree/COVER", tree / "cover", out / "tree/cover") &&
+              !fs::exists(out / "tree"), "wrong root or nested FAT32 alias report");
+  puts("PASS FAT32 name check: both source/target paths, file/folder alias, distinct parents and no Unicode folding");
 }
 class TransferWindow : public BWindow {
 public:
@@ -217,6 +253,7 @@ int main() {
     puts("PASS network preflight rejects component overlap, not a shared prefix");
     Fixture fixture;
     Fat32Boundaries(fixture.root / "fat32");
+    Fat32CaseAliases(fixture.root / "fat32-names");
     scanPaused = create_sem(0, "preflight paused");
     resumeScan = create_sem(0, "resume preflight");
     auto window = new TransferWindow;

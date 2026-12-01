@@ -1489,7 +1489,7 @@ void OperationQueue::Loop() {
         summary << ". Cancelled; completed entries kept.";
     } else if (renameBatch && result.completed && !undoAvailable)
       summary << ". Undo unavailable: contents could not be verified.";
-    const char *fat32Issue = "FAT32 size check stopped the copy before writing. "
+    const char *fat32Issue = "FAT32 compatibility check stopped the copy before writing. "
                              "See Details; reselect files or choose another destination.";
     if (result.fat32PreflightBlocked)
       summary << ". " << fat32Issue;
