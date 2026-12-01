@@ -1344,6 +1344,8 @@ void Pane::MessageReceived(BMessage *m) {
       else {
         BMessage open(kOpenPaths);
         open.AddString("path", r->path.c_str());
+        if (!entries.archiveVersion.empty())
+          open.AddString("archiveVersion", entries.archiveVersion.c_str());
         open.AddMessenger("pane", BMessenger(this));
         open.AddInt64("serial", serial);
         Window()->PostMessage(&open);

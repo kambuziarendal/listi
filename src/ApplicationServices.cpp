@@ -5,6 +5,7 @@
 #include "ImageConvert.h"
 #include "JobSnapshot.h"
 #include "MessageStore.h"
+#include "PackageOpen.h"
 #include "StoredFields.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
@@ -144,7 +145,24 @@ public:
         throw std::runtime_error(Listi::kUnavailableVolumeText);
       BMessenger pane;
       m->FindMessenger("pane", &pane);
-      if (mode == "open") {
+      const bool package = (mode == "open" || mode == "system") &&
+          Listi::IsPackageDocument(path.String());
+      if (package && Listi::IsVirtual(path.String())) {
+        Listi::OpenArchivedPackage(path.String(), m->GetString("archiveVersion", ""),
+            [](const std::string &file) {
+              entry_ref ref;
+              BMessage refs(B_REFS_RECEIVED);
+              status_t status = get_ref_for_path(file.c_str(), &ref);
+              if (status == B_OK)
+                status = refs.AddRef("refs", &ref);
+              if (status == B_OK)
+                status = be_roster->Launch("application/x-vnd.Haiku-HaikuDepot", &refs);
+              if (status != B_OK && status != B_ALREADY_RUNNING)
+                throw std::runtime_error(std::string("Could not open HaikuDepot: ") + strerror(status));
+            });
+        return;
+      }
+      if (mode == "open" && !package) {
         auto archive = Listi::OpenArchive(path.String());
         if (!archive.empty() && pane.IsValid()) {
           BMessage navigate(kNavigate);

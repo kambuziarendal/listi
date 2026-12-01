@@ -195,6 +195,8 @@ bool Pane::HandleOpenCommand(
       open.AddMessenger("origin", BMessenger(Window()));
       open.AddString("path", path.c_str());
       open.AddString("mode", externalEdit ? "edit" : "system");
+      if (!externalEdit && !entries.archiveVersion.empty())
+        open.AddString("archiveVersion", entries.archiveVersion.c_str());
       if (externalEdit)
         open.AddString("application", editor);
       service.SendMessage(&open);
