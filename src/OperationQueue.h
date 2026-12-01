@@ -72,7 +72,7 @@ private:
               std::shared_ptr<Listi::JobReportStore> liveOnlyDetails = {});
   bool CancelOne(int64 operation, bool waitingOnly);
   void PublishCancelled(const QueuedJob &);
-  bool Proceed();
+  bool Proceed(bigtime_t *waiting = nullptr);
   Listi::Decision Ask(const std::string &, const Listi::CopyConflict * = nullptr,
                       const std::string *fatDestination = nullptr,
                       bool skipOnly = false);

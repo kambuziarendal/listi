@@ -23,7 +23,7 @@ public:
   BGroupView *Bottom() const { return fBottom; }
   const char *CommandText() const;
 
-  void SetTransferTarget(int source, bool available, const char *destination);
+  void SetTransferTarget(int source, bool available, const char *destination, const char *estimate = "");
   void Arrange();
   void ApplyVisibility(bool promptPending);
   void Resize(float width, bool promptPending);

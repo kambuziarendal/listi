@@ -92,6 +92,7 @@ public:
   const std::vector<std::string> &RecentFolders() const { return history.RecentFolders(); }
   const char *Path() const { return path.String(); }
   std::vector<PaneEntry *> DisplayedRows() const;
+  const SelectionSummary &LastSelectionSummary() const { return lastSummary; }
   const PaneModel &ExportModel() const { return entries; }
   void BindTransferDestination(Listi::Job &) const;
   bool CancelSelectionGesture();
@@ -129,6 +130,7 @@ private:
   Preferences prefs;
   BString path = "/boot/home";
   PaneModel entries;
+  SelectionSummary lastSummary;
   int64 selectionRevision = 0;
   void SelectByPattern(const BMessage &, InlineAction &, OperationQueue &);
   std::vector<std::string> attributeColumns;

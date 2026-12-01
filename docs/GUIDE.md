@@ -289,6 +289,20 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 - Existing folders can merge. A folder with a different on-disk spelling is
   not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.
+- Before choosing **Files → Copy to other panel**, look for **Rough copy time**
+  beside the copy command or in the transfer direction line. It uses the selected
+  files’ listed sizes and the most recent measured copy to that mounted volume.
+  **No history for this volume** means no usable sample; **size unknown** means
+  the total is not known (for example, a selection includes a folder or link).
+  Listi does not scan the source tree or write a test file for the estimate.
+- Only fully completed local copies with at least 64 KiB delivered and 1 ms
+  of active regular-file copying update the estimate. Staging and publication
+  time count, but delivered bytes count only once; pauses, queue time and waits
+  for answers do not count. Cancelled, failed and skipped jobs do not train it.
+  Different sources, file sizes or competing I/O can change the actual duration.
+  Recent timings can survive a Listi restart within the same boot; a remounted
+  volume starts without history rather than inheriting a speed by name or port.
+  An unavailable estimate never disables copying.
 - Before a local copy to a confirmed FAT32 volume, Listi checks the sizes of the
   selected regular files, including files inside selected folders. One file of
   **4 GiB or more** stops the whole selection before anything is copied.

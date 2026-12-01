@@ -17,7 +17,7 @@ public:
   MainWindowMenu();
 
   void SetTabDestinations(int64 sourceWindow, int side, int64 tab, bool enabled);
-  void SetTransferDirection(const char *direction);
+  void SetTransferDirection(const char *direction, const char *estimate = "");
   void SetWorkspace(const WorkspaceLayout &layout, bool quickView);
   void SetFolderTree(bool available, bool visible);
   void SetPreview(const WorkspaceLayout &layout, bool showingQuickView,

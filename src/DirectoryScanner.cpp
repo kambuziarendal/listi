@@ -344,6 +344,7 @@ public:
           item.AddInt64("device", st.st_dev) != B_OK ||
           item.AddInt64("node", st.st_ino) != B_OK ||
           item.AddInt64("size", st.st_size) != B_OK ||
+          (!link && !dir && !S_ISREG(st.st_mode) && item.AddBool("sizeKnown", false) != B_OK) ||
           item.AddInt64("date", st.st_mtime) != B_OK ||
           item.AddBool("modifiedKnown", true) != B_OK) {
         deliveryFailed = true;

@@ -2,6 +2,7 @@
 #include "OperationQueue.h"
 #include "DisplayPathBytes.h"
 #include "CopyRulePreview.h"
+#include "CopyTiming.h"
 #include "CopyReportHistory.h"
 #include "ComparedCopyJob.h"
 #include "UnavailableVolume.h"
@@ -1173,9 +1174,13 @@ bool OperationQueue::Answer(Listi::Decision d, int64 request) {
   changed.notify_all();
   return true;
 }
-bool OperationQueue::Proceed() {
+bool OperationQueue::Proceed(bigtime_t *waiting) {
   std::unique_lock<std::mutex> l(mutex);
-  changed.wait(l, [this] { return !paused || cancel || stopping; });
+  if (paused) {
+    const auto start = system_time();
+    changed.wait(l, [this] { return !paused || cancel || stopping; });
+    if (waiting) *waiting += system_time() - start;
+  }
   return !cancel && !stopping;
 }
 void OperationQueue::PreviewCopyRule(int64 request, Listi::CopyRule rule) {
@@ -1279,6 +1284,7 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
                             : static_cast<Listi::Decision>(answer);
 }
 void OperationQueue::Loop() {
+  Listi::LoadCopyTimings();
   for (;;) {
     QueuedJob queued;
     {
@@ -1343,18 +1349,34 @@ void OperationQueue::Loop() {
     Listi::Hooks hooks;
     hooks.captureReceipt = job.action == Listi::Action::Copy && !Listi::IsVirtual(job.destination);
     hooks.report = Listi::JobReportStore::ForJob(job, hooks.captureReceipt);
-    hooks.proceed = [this] { return Proceed(); };
+    const bool localCopy = job.action == Listi::Action::Copy && !job.copyForArchiveMove &&
+        !job.adapterStage && job.expectedDestination.device >= 0 && !Listi::IsVirtual(job.destination) &&
+        std::none_of(job.sources.begin(), job.sources.end(), [](const auto &path) { return Listi::IsVirtual(path); });
+    bigtime_t waiting = 0;
+    if (localCopy) {
+      hooks.activeCopyClock = [&waiting] { return system_time() - waiting; };
+      hooks.proceed = [this, &waiting] { return Proceed(&waiting); };
+    } else {
+      hooks.proceed = [this] { return Proceed(); };
+    }
+    const auto ask = [&](const std::string &path, const Listi::CopyConflict *copy,
+                         const std::string *fat, bool skipOnly) {
+      const auto start = system_time();
+      const auto decision = Ask(path, copy, fat, skipOnly);
+      waiting += system_time() - start;
+      return decision;
+    };
     if ((job.action == Listi::Action::Copy || job.action == Listi::Action::Move) &&
         !Listi::IsVirtual(job.destination) &&
         std::none_of(job.sources.begin(), job.sources.end(),
                      [](const auto &path) { return Listi::IsVirtual(path); }))
-      hooks.copyConflict = [this](const auto &c) { return Ask(c.destination, &c); };
-    hooks.confirmFatCopy = [this](const auto &path, const auto &destination) {
-      return Ask(path, nullptr, &destination) == Listi::Decision::Replace;
+      hooks.copyConflict = [&ask](const auto &c) { return ask(c.destination, &c, nullptr, false); };
+    hooks.confirmFatCopy = [&ask](const auto &path, const auto &destination) {
+      return ask(path, nullptr, &destination, false) == Listi::Decision::Replace;
     };
-    hooks.conflict = [this, &job](auto &path) {
+    hooks.conflict = [&ask, &job](auto &path) {
       const bool transfer = job.action == Listi::Action::Copy || job.action == Listi::Action::Move;
-      return Ask(path, nullptr, nullptr, transfer);
+      return ask(path, nullptr, nullptr, transfer);
     };
     hooks.fileSize = [&](const std::string &path, uint64_t size) {
       activePath = path;
@@ -1440,6 +1462,10 @@ void OperationQueue::Loop() {
       details.AddError(error);
     for (const auto &row : result.outcomes)
       details.WriteOutcome(row, false);
+    if (localCopy && !result.cancelled && !result.skipped && !result.partialCopies &&
+        !result.unusableCopyTiming && result.completed == int(job.sources.size()) &&
+        !failedFiles && result.errors.empty() && !details.Incomplete() && !details.ErrorCount())
+      Listi::RememberCopyTiming(job.expectedDestination.device, result.deliveredCopyBytes, result.activeCopyUsecs);
     result.errors.clear();
     result.outcomes.clear();
     const bool renameBatch = job.action == Listi::Action::BulkRename;

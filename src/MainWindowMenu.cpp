@@ -237,7 +237,7 @@ void MainWindowMenu::AddListiMenu() {
   AddItem(view);
 }
 
-void MainWindowMenu::SetTransferDirection(const char *direction) {
+void MainWindowMenu::SetTransferDirection(const char *direction, const char *estimate) {
   for (auto action : {kCopy, kMove}) {
     if (auto item = FindItem(action)) {
       BString label(action == kCopy ? "Copy" : "Move");
@@ -245,6 +245,7 @@ void MainWindowMenu::SetTransferDirection(const char *direction) {
         label << ' ' << direction;
       else
         label << " to other panel";
+      if (action == kCopy && *estimate) label << " · " << estimate;
       if (label != item->Label())
         item->SetLabel(label);
       const bool available = direction != nullptr;

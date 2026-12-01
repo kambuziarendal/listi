@@ -127,6 +127,8 @@ struct Hooks {
   // Outlives private staging, whose temporary file is NOT the only input.
   std::function<void(const std::string &, const struct stat &)> checkOverwrite;
   bool captureReceipt = false;
+  // Optional monotonic microseconds, excluding queue pauses and user decisions.
+  std::function<int64_t()> activeCopyClock;
 };
 enum class Publication { NotAttempted, Unknown, Published };
 struct UploadVerification {
@@ -167,6 +169,9 @@ struct Result {
            partialCopies;
   }
   int partialCopies = 0; // Selected folders changed but not fully copied.
+  // Only verified regular-file deliveries on the frozen destination mount.
+  int64_t deliveredCopyBytes = 0, activeCopyUsecs = 0;
+  bool unusableCopyTiming = false;
   bool fat32PreflightBlocked = false; // Whole local selection stopped before staging.
 };
 Result Run(const Job &, const Hooks &);

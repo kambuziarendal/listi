@@ -43,7 +43,8 @@ WorkspaceToolbar::WorkspaceToolbar(BWindow &window, MainWindowMenu &menu,
 
 const char *WorkspaceToolbar::CommandText() const { return fCommand->Text(); }
 
-void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char *destination) {
+void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char *destination,
+                                          const char *estimate) {
   const char *direction =
       fPrefs.panelsStacked ? (source == 0 ? "Top → Bottom" : "Bottom → Top")
                            : (source == 0 ? "Left → Right" : "Right → Left");
@@ -52,6 +53,7 @@ void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char 
     label << "Copy / Move: " << direction << "   "
           << (destination ? destination : "Open a destination folder");
   }
+  if (*estimate) label << "   " << estimate;
   if (label != fTransferTarget->Text()) {
     fTransferTarget->SetText(label);
     fTransferTarget->SetToolTip(label.IsEmpty() ? nullptr : label.String());
@@ -61,7 +63,7 @@ void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char 
   fBank->SetDestination(available ? arrow : "", available && destination ? destination : "");
   SetViewVisible(fTransferTarget, available);
   SetBankVisible(!fBank->IsHidden(fBank));
-  fMenu.SetTransferDirection(available ? direction : nullptr);
+  fMenu.SetTransferDirection(available ? direction : nullptr, estimate);
 }
 
 void WorkspaceToolbar::Arrange() {

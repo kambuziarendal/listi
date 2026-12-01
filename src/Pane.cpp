@@ -916,7 +916,8 @@ bool Pane::CancelSelectionGesture() {
 }
 void Pane::SendSelection(bool gesture) {
   BString s;
-  const auto summary = entries.Summary();
+  lastSummary = entries.Summary();
+  const auto &summary = lastSummary;
   s << uint64(summary.selected) << " selected";
   if (summary.selected) {
     s << ": ";

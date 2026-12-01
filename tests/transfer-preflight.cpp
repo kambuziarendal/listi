@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
 #include "Fat32CopyCheck.h"
+#include "CopyTiming.h"
 #include "DisplayPathBytes.h"
 #include "TransferCommand.h"
 #include <Application.h>
@@ -69,6 +70,40 @@ void Fat32Boundaries(const fs::path &base) {
               && fs::is_empty(out), "wrong FAT32 blockers or nonempty destination");
   puts("PASS FAT32 metadata fixture: mixed selection, nested inclusive 4 GiB boundary, "
        "maximum allowed and link loop; nothing written");
+}
+void CopyTimingSample(const fs::path &base) {
+  const auto source = base / "payload", out = base / "out";
+  fs::create_directories(out);
+  const std::string payload(131072, 'x');
+  std::ofstream(source, std::ios::binary) << payload;
+  const auto job = PrepareTransfer({Action::Copy, {source.string()}, out.string()});
+  const auto device = job.expectedDestination.device;
+  LoadCopyTimings(); // The harness redirects the settings file into its private fixture.
+  Require(RoughCopyTime(device, payload.size()).find("no history") != std::string::npos,
+          "borrowed timing before the first delivery");
+  int64_t clock = 0;
+  Hooks hooks;
+  hooks.activeCopyClock = [&] { return clock += 500000; }; // Only the time is controlled.
+  auto copied = Run(job, hooks);
+  std::ifstream delivered(out / "payload", std::ios::binary);
+  Require(copied.completed == 1 && !copied.unusableCopyTiming &&
+              copied.deliveredCopyBytes == int64_t(payload.size()) && copied.activeCopyUsecs == 500000 &&
+              std::string(std::istreambuf_iterator<char>(delivered), {}) == payload,
+          "timing did not describe exactly the delivered bytes");
+  RememberCopyTiming(device, copied.deliveredCopyBytes, copied.activeCopyUsecs);
+  RememberCopyTiming(device, 8, 1); // Noise cannot overwrite a useful sample.
+  Require(RoughCopyTime(device, 4 * payload.size()) == "Rough copy time: 2 s" &&
+              RoughCopyTime(device, std::nullopt).find("size unknown") != std::string::npos &&
+              RoughCopyTime(device + 1, payload.size()).find("no history") != std::string::npos,
+          "size, volume or rate was not respected");
+  hooks.copyConflict = [](const auto &) { return Decision::Skip; };
+  const auto skipped = Run(job, hooks);
+  hooks.proceed = [] { return false; };
+  const auto cancelled = Run(job, hooks);
+  Require(skipped.skipped == 1 && !skipped.deliveredCopyBytes && !skipped.activeCopyUsecs &&
+              cancelled.cancelled && !cancelled.deliveredCopyBytes && !cancelled.activeCopyUsecs,
+          "undelivered data produced a timing sample");
+  puts("PASS copy time: real verified bytes, controlled active time, distinct mounts, unknown size, skip and cancel");
 }
 void Fat32CaseAliases(const fs::path &base) {
   const auto a = base / "panel-a", b = base / "panel-b", out = base / "out", tree = a / "tree";
@@ -314,6 +349,7 @@ int main() {
     }
     puts("PASS network preflight rejects component overlap, not a shared prefix");
     Fixture fixture;
+    CopyTimingSample(fixture.root / "copy-timing");
     Fat32Boundaries(fixture.root / "fat32");
     Fat32CaseAliases(fixture.root / "fat32-names");
     Fat32RejectedNames(fixture.root / "fat32-rejected", true);

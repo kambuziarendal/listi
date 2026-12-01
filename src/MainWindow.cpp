@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <stdexcept>
 #include "UnavailableVolume.h"
+#include "CopyTiming.h"
 #include "../build/ListiBuildIdentity.h"
 #include "FileClipboard.h"
 #include <Alert.h>
@@ -297,7 +298,16 @@ class MainWindow : public Listi::WorkingWindow {
     const auto &target = *panes[1 - source];
     const bool available = !prefs.SinglePane() && split->AllowsCommand(kCopy);
     const bool folder = !target.IsSearchList() && target.LocationValid() && strcmp(target.Path(), "@disks") != 0;
-    toolbar.SetTransferTarget(source, available, folder ? target.Path() : nullptr);
+    const auto &selected = panes[source]->LastSelectionSummary();
+    std::string estimate;
+    if (available && folder && target.Path()[0] == '/' && !target.IsScanning() &&
+        copyTarget && !panes[source]->IsScanning() && selected.selected) {
+      std::optional<uint64_t> bytes;
+      if (selected.selected == selected.files && !selected.unknown && !selected.overflow)
+        bytes = selected.bytes;
+      estimate = Listi::RoughCopyTime(target.FolderIdentity().first, bytes);
+    }
+    toolbar.SetTransferTarget(source, available, folder ? target.Path() : nullptr, estimate.c_str());
   }
   bool RunCommanderAction(uint32 action, BView *focus) {
     if (!prefs.commanderKeys || actionArea->Pending())
@@ -988,6 +998,8 @@ public:
   }
   void MenusBeginning() override {
     BWindow::MenusBeginning();
+    split->FollowFocus(CurrentFocus());
+    UpdateTransferTarget();
     RefreshMenuCommands();
   }
   void RefreshMenuCommands() {

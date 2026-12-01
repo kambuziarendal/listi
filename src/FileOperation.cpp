@@ -1513,6 +1513,8 @@ struct Runner {
     BNode stagedMetadata;
     struct stat stagingIdentity{};
     bool bound = false, published = false;
+    const bool measure = h.activeCopyClock && PlainCopy() && S_ISREG(st.st_mode);
+    const int64_t started = measure ? h.activeCopyClock() : 0;
     try {
       if (S_ISLNK(st.st_mode)) {
         char link[PATH_MAX];
@@ -1718,6 +1720,18 @@ struct Runner {
         throw std::runtime_error(dst + ": published, but recovery bookkeeping failed: " + error.what());
       }
       Done(src, dst, staged);
+      if (measure && staged.st_size > 0) {
+        const auto elapsed = h.activeCopyClock() - started;
+        if (staged.st_dev != guardedJob->expectedDestination.device ||
+            backingDevices.at(staged.st_dev).path.empty() || elapsed <= 0 ||
+            staged.st_size > INT64_MAX - result.deliveredCopyBytes ||
+            elapsed > INT64_MAX - result.activeCopyUsecs)
+          result.unusableCopyTiming = true;
+        else {
+          result.deliveredCopyBytes += staged.st_size;
+          result.activeCopyUsecs += elapsed;
+        }
+      }
       if (kept) {
         auto &detail = Outcome(src, dst).detail;
         if (!detail.empty()) detail += " ";
