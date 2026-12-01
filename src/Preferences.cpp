@@ -55,6 +55,7 @@ void Preferences::Load(const BMessage &m) {
   alwaysFolderTabs = m.GetBool("alwaysFolderTabs", false);
   separateWindows = m.GetBool("separateWindows", true);
   operationsInWindow = m.GetBool("operationsInWindow", false);
+  commanderKeys = m.GetBool("commanderKeys", false);
   icons = m.GetBool("icons", true);
   size = m.GetBool("size", true);
   date = m.GetBool("date", true);
@@ -127,6 +128,8 @@ BMessage Preferences::SharedChanges(const Preferences *before) const {
     m.AddBool("separateWindows", separateWindows);
   if (!before || operationsInWindow != before->operationsInWindow)
     m.AddBool("operationsInWindow", operationsInWindow);
+  if (!before || commanderKeys != before->commanderKeys)
+    m.AddBool("commanderKeys", commanderKeys);
   if (!before || alwaysFolderTabs != before->alwaysFolderTabs)
     m.AddBool("alwaysFolderTabs", alwaysFolderTabs);
   if (!before || icons != before->icons)
@@ -162,6 +165,7 @@ void Preferences::ApplyShared(const BMessage &m) {
     folderOpening = FolderOpening(opening);
   separateWindows = m.GetBool("separateWindows", separateWindows);
   operationsInWindow = m.GetBool("operationsInWindow", operationsInWindow);
+  commanderKeys = m.GetBool("commanderKeys", commanderKeys);
   alwaysFolderTabs = m.GetBool("alwaysFolderTabs", alwaysFolderTabs);
   icons = m.GetBool("icons", icons);
   size = m.GetBool("size", size);
@@ -195,7 +199,8 @@ class PreferencesWindow : public BWindow {
   BPopUpMenu *defaultModes[sizeof(kSettingsWorkspaces) /
                            sizeof(kSettingsWorkspaces[0])];
   BPopUpMenu *folderOpening, *operationsPresentation;
-  BCheckBox *icons, *size, *date, *buttons, *command, *separateWindows;
+  BCheckBox *icons, *size, *date, *buttons, *command, *separateWindows,
+            *commanderKeys;
   BTextControl *family, *fontSize, *folders, *files, *links, *editor, *terminal;
 
   void AddPage(BView *page) {
@@ -330,6 +335,9 @@ public:
     operationsPresentation->AddItem(new BMenuItem("Integrated", nullptr));
     operationsPresentation->AddItem(new BMenuItem("Separate window", nullptr));
     operationsPresentation->ItemAt(p.operationsInWindow ? 1 : 0)->SetMarked(true);
+    commanderKeys = new BCheckBox("commander keys", "Commander shortcuts (F5 to F8)",
+                                  nullptr);
+    commanderKeys->SetValue(p.commanderKeys);
     auto workflow = new BGroupView("Workflow", B_VERTICAL);
     BLayoutBuilder::Group<>(workflow)
         .SetInsets(B_USE_WINDOW_SPACING)
@@ -337,6 +345,9 @@ public:
         .Add(command)
         .Add(new BMenuField("operations presentation", "File operations:",
                             operationsPresentation))
+        .Add(commanderKeys)
+        .Add(new WrappedLabel("commander keys help",
+                              "F5 Copy, F6 Move, F7 New folder, F8 Move to Trash."), 0)
         .AddGlue();
     AddPage(workflow);
 
@@ -418,6 +429,7 @@ public:
     prefs.folderOpening = Preferences::FolderOpening(folderOpening->IndexOf(folderOpening->FindMarked()));
     prefs.separateWindows = separateWindows->Value();
     prefs.operationsInWindow = operationsPresentation->ItemAt(1)->IsMarked();
+    prefs.commanderKeys = commanderKeys->Value();
     prefs.font = selectedFont;
     prefs.font.SetSize(n);
     prefs.icons = icons->Value();

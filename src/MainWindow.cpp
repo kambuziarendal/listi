@@ -292,6 +292,18 @@ class MainWindow : public Listi::WorkingWindow {
     const bool folder = !target.IsSearchList() && target.LocationValid() && strcmp(target.Path(), "@disks") != 0;
     toolbar.SetTransferTarget(source, available, folder ? target.Path() : nullptr);
   }
+  bool RunCommanderAction(uint32 action, BView *focus) {
+    if (!prefs.commanderKeys || actionArea->Pending())
+      return false;
+    // Run synchronously: another focus or selection must not retarget the key.
+    split->FollowFocus(focus);
+    UpdateTransferTarget();
+    if (split->AllowsCommand(action) && menu->FindItem(action)->IsEnabled()) {
+      BMessage command(action);
+      MessageReceived(&command);
+    }
+    return true;
+  }
   void ApplyWorkspace() {
     const bool einn = prefs.workspace == Workspace::einn;
     const bool switchSize = !wasEinn || *wasEinn != einn;
@@ -762,6 +774,7 @@ class MainWindow : public Listi::WorkingWindow {
       changes.RemoveName("separateWindows");
       changes.RemoveName("alwaysFolderTabs");
       changes.RemoveName("operationsInWindow");
+      changes.RemoveName("commanderKeys");
       queue.SetSeparateWindow(prefs.operationsInWindow && !operationsWindowSuspended);
       if (!changes.IsEmpty())
         Apply();
@@ -828,7 +841,10 @@ public:
     // Suspended tabs outlive the active panes' per-directory subscriptions.
     watch_node(nullptr, B_WATCH_MOUNT, BMessenger(this));
     queue.Start();
-    AddCommonFilter(new Listi::WindowKeyFilter());
+    AddCommonFilter(new Listi::WindowKeyFilter(
+        [this](uint32 action, BView *focus) {
+          return RunCommanderAction(action, focus);
+        }));
 
     Apply();
     PublishPlaces();

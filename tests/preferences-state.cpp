@@ -15,6 +15,22 @@ int main() {
   Preferences live;
   Preferences other;
   other.Load(BMessage());
+  check(!live.commanderKeys && !other.commanderKeys,
+        "new and older settings both leave Commander shortcuts off");
+  auto commander = other;
+  commander.commanderKeys = true;
+  other.ApplyShared(commander.SharedChanges(&other));
+  Preferences withCommander;
+  withCommander.Load(other.Save());
+  check(withCommander.commanderKeys, "Commander shortcuts survive restart");
+  auto unchangedDialog = commander.Save();
+  BMessage noChanges = commander.SharedChanges(&commander);
+  unchangedDialog.AddMessage("sharedChanges", &noChanges);
+  commander.commanderKeys = false;
+  other.ApplyShared(commander.SharedChanges(&other));
+  other.ApplyDialog(unchangedDialog);
+  check(!other.commanderKeys,
+        "turning off Commander shortcuts survives an unrelated stale dialog");
   check(other.separateWindows, "older archives default to separate windows");
   check(!other.operationsInWindow, "older settings keep integrated operations");
   Preferences popupSettings = other;

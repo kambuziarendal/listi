@@ -325,6 +325,15 @@ discards both. **Reset layout**, followed by **Save**, restores the standard lay
 without deleting named profiles, folder-specific views, colours or application
 choices.
 
+### Commander shortcuts
+
+Enable **Commander shortcuts (F5 to F8)** in **Listi > Settings… > Workflow**.
+In the focused file list, F5 copies to the other panel, F6 moves to the other
+panel, F7 opens the new-folder prompt, and F8 opens the normal **Move to
+Trash** flow. The same selection, destination and confirmation rules apply as
+for the Files menu. The option is off by default and leaves modified keys,
+text fields and focused terminals unchanged.
+
 ### Archive controls
 
 - Favourite formats appear directly; others are grouped under **More formats**.

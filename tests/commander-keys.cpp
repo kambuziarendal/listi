@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: MIT
+#include "Common.h"
+#include "MainWindow.h"
+#include "Pane.h"
+#include "PanelTools.h"
+#include "TerminalPanel.h"
+#include "Trash.h"
+#include <Application.h>
+#include <Button.h>
+#include <MenuBar.h>
+#include <MenuItem.h>
+#include <TextControl.h>
+#include <TextView.h>
+#include <Window.h>
+#include <cassert>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+
+namespace {
+namespace fs = std::filesystem;
+using namespace Listi;
+
+struct Fixture {
+  fs::path root;
+  Fixture() {
+    char path[] = "/boot/home/listi-commander-XXXXXX";
+    assert(mkdtemp(path));
+    root = path;
+  }
+  ~Fixture() {
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+  }
+};
+
+template <class F> bool Await(F condition) {
+  const auto deadline = system_time() + 6000000;
+  do {
+    if (condition())
+      return true;
+    snooze(10000);
+  } while (system_time() < deadline);
+  return false;
+}
+
+template <class F> bool WithWindow(BWindow &window, F action) {
+  if (!window.Lock())
+    return false;
+  const bool result = action();
+  window.Unlock();
+  return result;
+}
+
+void Check(bool condition, const char *label) {
+  std::cout << (condition ? "PASS " : "FAIL ") << label << std::endl;
+  if (!condition)
+    throw std::runtime_error(label);
+}
+
+bool Key(BWindow &window, int32 functionKey, int32 modifiers = 0,
+         int32 repeat = 0) {
+  auto *target = window.CurrentFocus();
+  BMessage key(B_KEY_DOWN);
+  const char bytes[] = {B_FUNCTION_KEY, 0};
+  key.AddString("bytes", bytes);
+  key.AddInt32("key", functionKey);
+  key.AddInt32("modifiers", modifiers);
+  if (repeat)
+    key.AddInt32("be:key_repeat", repeat);
+  return target && window.PostMessage(&key, target) == B_OK;
+}
+
+std::string Read(const fs::path &path) {
+  std::ifstream file(path);
+  return {std::istreambuf_iterator<char>(file), {}};
+}
+
+bool PromptContains(BWindow &window, const std::string &expected) {
+  auto *question = dynamic_cast<BTextView *>(window.FindView("question"));
+  return question && std::string(question->Text()).find(expected) != std::string::npos;
+}
+
+BButton *FindButton(BView &view, const char *label) {
+  if (auto *button = dynamic_cast<BButton *>(&view))
+    return std::strcmp(button->Label(), label) == 0 ? button : nullptr;
+  for (int32 i = 0; i < view.CountChildren(); ++i)
+    if (auto *button = FindButton(*view.ChildAt(i), label))
+      return button;
+  return nullptr;
+}
+
+bool Click(BWindow &window, const char *label) {
+  auto *question = window.FindView("question");
+  auto *button = question ? FindButton(*question->Parent(), label) : nullptr;
+  return button && !button->IsHidden() && button->IsEnabled() &&
+         button->Invoke() == B_OK;
+}
+} // namespace
+
+int main() {
+  BApplication app("application/x-vnd.Listi-CommanderKeysTest");
+  try {
+    Fixture fixture;
+    const auto leftPath = fixture.root / "left", rightPath = fixture.root / "right";
+    fs::create_directory(leftPath);
+    fs::create_directory(rightPath);
+    const auto trashName = fixture.root.filename().string() + "-trash.txt";
+    std::ofstream(leftPath / trashName) << "trash payload";
+    std::ofstream(leftPath / "copy.txt") << "copy payload";
+    std::ofstream(rightPath / "move.txt") << "move payload";
+    const auto trash = Listi::TrashDirectory((leftPath / trashName).string(), true);
+    const auto trashed = fs::path(trash) / trashName;
+
+    Preferences prefs;
+    prefs.workspace = Workspace::tviskipt;
+    auto *window = CreateMainWindow(prefs, {}, {}, false, {}, false);
+    auto &left = static_cast<Listi::PanelTools *>(
+        window->FindView("first panel tools"))->Files();
+    auto &right = static_cast<Listi::PanelTools *>(
+        window->FindView("second panel tools"))->Files();
+    left.Navigate(leftPath.c_str());
+    right.Navigate(rightPath.c_str());
+    window->Show();
+    auto with = [&](auto action) { return WithWindow(*window, action); };
+    auto ready = [&] {
+      return !left.IsScanning() && left.LocationValid() && leftPath == left.Path() &&
+             !right.IsScanning() && right.LocationValid() && rightPath == right.Path();
+    };
+    auto select = [&](Pane &pane, const std::string &leaf) {
+      pane.Select(kNone);
+      if (pane.MatchPattern(leaf.c_str(), true) != 1)
+        return false;
+      pane.FocusList();
+      return true;
+    };
+    // A synchronous reply queued behind the keystrokes makes negative checks
+    // observe the window after its actual key filter has run.
+    auto barrier = [&] {
+      BMessage reply;
+      return BMessenger(window).SendMessage(B_GET_SUPPORTED_SUITES, &reply,
+                                         1000000, 1000000) == B_OK;
+    };
+    Check(Await([&] { return with(ready); }), "load the disposable file panes");
+    Check(with([&] {
+            return select(left, "copy.txt") && Key(*window, B_F5_KEY) &&
+                   Key(*window, B_F7_KEY);
+          }) && barrier() && with([&] { return !window->FindView("question"); }) &&
+          !fs::exists(rightPath / "copy.txt") && !fs::exists(leftPath / "New folder"),
+          "normal function keys do nothing with the default setting");
+
+    BMessage setting(kSharedPreferences);
+    setting.AddBool("commanderKeys", true);
+    Check(window->PostMessage(&setting) == B_OK && barrier() && with([&] {
+            auto *filter = dynamic_cast<BTextControl *>(left.FindView("filter"));
+            if (!filter)
+              return false;
+            filter->TextView()->MakeFocus();
+            return Key(*window, B_F7_KEY);
+          }) && barrier() && with([&] { return !window->FindView("question"); }),
+          "function keys in the filter retain text focus and cannot open actions");
+
+    Check(with([&] {
+            left.FocusList();
+            return Key(*window, B_F7_KEY, B_SHIFT_KEY) &&
+                   Key(*window, B_F7_KEY, B_CONTROL_KEY) &&
+                   Key(*window, B_F7_KEY, B_COMMAND_KEY) &&
+                   Key(*window, B_F7_KEY, B_OPTION_KEY) &&
+                   Key(*window, B_F7_KEY, 0, 2);
+          }) && barrier() && with([&] { return !window->FindView("question"); }),
+          "modified and repeated keys do not start Commander actions");
+
+    Check(with([&] {
+            left.Select(kNone);
+            left.FocusList();
+            return Key(*window, B_F5_KEY) && Key(*window, B_F8_KEY);
+          }) && barrier() && with([&] { return !window->FindView("question"); }) &&
+          !fs::exists(rightPath / "copy.txt") &&
+          Read(leftPath / trashName) == "trash payload",
+          "empty selection cannot copy or trash files");
+    Check(with([&] { return select(left, "copy.txt") && Key(*window, B_F5_KEY); }) &&
+          Await([&] { return Read(rightPath / "copy.txt") == "copy payload"; }) &&
+          Read(leftPath / "copy.txt") == "copy payload",
+          "F5 copies from the focused file list and preserves the original");
+    Check(Await([&] {
+            return with([&] { return ready() && select(right, "move.txt"); });
+          }) && with([&] { return Key(*window, B_F6_KEY); }) &&
+          Await([&] {
+            return !fs::exists(rightPath / "move.txt") &&
+                   Read(leftPath / "move.txt") == "move payload";
+          }), "F6 follows the focused right file list and moves into the left folder");
+
+    Check(Await([&] { return with(ready); }) && with([&] {
+            right.FocusList();
+            return Key(*window, B_F7_KEY);
+          }) && Await([&] {
+            return with([&] {
+              return PromptContains(*window, "Create in: " + rightPath.string());
+            });
+          }) && !fs::exists(rightPath / "New folder"),
+          "F7 uses the normal new-folder prompt without an early write");
+    Check(with([&] {
+            return select(left, trashName) && Key(*window, B_F8_KEY);
+          }) && barrier() && with([&] {
+            return PromptContains(*window, "Create in: " + rightPath.string());
+          }) && Read(leftPath / trashName) == "trash payload",
+          "an open folder prompt cannot be replaced or accepted with another file shortcut");
+    Check(with([&] {
+            auto *prompt = window->FindView("question")->Parent();
+            for (int32 i = 0; i < prompt->CountChildren(); ++i)
+              if (auto *name = dynamic_cast<BTextControl *>(prompt->ChildAt(i))) {
+                name->SetText("commander folder");
+                return Click(*window, "Create folder");
+              }
+            return false;
+          }) && Await([&] { return fs::is_directory(rightPath / "commander folder"); }) &&
+          !fs::exists(leftPath / "commander folder"),
+          "confirming F7 creates only the requested directory");
+
+    auto showTrash = [&] {
+      return Await([&] {
+        return with([&] { return ready() && select(left, trashName); });
+      }) && with([&] { return Key(*window, B_F8_KEY); }) && Await([&] {
+        return with([&] { return PromptContains(*window, "You can restore from Trash"); });
+      });
+    };
+    Check(showTrash() && Read(leftPath / trashName) == "trash payload" &&
+          with([&] { return Click(*window, "Cancel"); }) && barrier() &&
+          Read(leftPath / trashName) == "trash payload" && !fs::exists(trashed),
+          "F8 opens the ordinary reversible confirmation; Cancel leaves the file put");
+    Check(showTrash() && with([&] { return Click(*window, "Move to Trash"); }) &&
+          Await([&] {
+            return !fs::exists(leftPath / trashName) && Read(trashed) == "trash payload";
+          }), "accepting F8 moves the exact file to Trash without deleting its data");
+    Check(Listi::RestoreFromTrash(trashed.string()) == (leftPath / trashName).string(),
+          "restore only the disposable Trash fixture");
+
+    const auto terminalReady = leftPath / "terminal-ready";
+    const auto terminalBytes = leftPath / "terminal-bytes";
+    Listi::TerminalPanel *terminal = nullptr;
+    Check(window->PostMessage(Listi::kLeftCLI) == B_OK && Await([&] {
+            return with([&] {
+              terminal = dynamic_cast<Listi::TerminalPanel *>(
+                  window->FindView(Listi::TerminalName(0)));
+              return terminal && terminal->Active() && terminal->HasFocus();
+            });
+          }), "focus the normal docked terminal with Commander enabled");
+    Check(with([&] {
+            auto *screen = terminal->FindView("terminal screen");
+            BMessage command(B_KEY_DOWN), enter(B_KEY_DOWN);
+            command.AddString("bytes", "stty raw -echo; printf ready > terminal-ready; "
+                                       "dd bs=1 count=5 of=terminal-bytes 2>/dev/null; stty sane");
+            enter.AddString("bytes", "\n");
+            return screen && window->PostMessage(&command, screen) == B_OK &&
+                   window->PostMessage(&enter, screen) == B_OK;
+          }) && Await([&] { return Read(terminalReady) == "ready"; }) &&
+          with([&] { return terminal->HasFocus() && Key(*window, B_F8_KEY); }) &&
+          Await([&] { return Read(terminalBytes) == "\x1b[19~"; }) &&
+          with([&] { return !window->FindView("question"); }) &&
+          Read(leftPath / trashName) == "trash payload",
+          "F8 reaches the focused terminal as an xterm sequence and does not trash files");
+    Check(with([&] {
+            BMessage close(Listi::kCloseTerminal);
+            close.AddInt64("terminal placement", terminal->Placement());
+            window->MessageReceived(&close);
+            return terminal->IsHidden() && !terminal->Active();
+          }), "close the test terminal");
+
+    Check(with([&] {
+            BMessage workspace(kWorkspace);
+            workspace.AddInt32("workspace", int32(Workspace::einn));
+            window->MessageReceived(&workspace);
+            auto *copy = static_cast<BMenuBar *>(window->FindView("menu"))->FindItem(kCopy);
+            if (!copy || copy->IsEnabled())
+              return false;
+            auto &visible = left.IsHidden() ? right : left;
+            return select(visible, &visible == &left ? "move.txt" : "commander folder") &&
+                   Key(*window, B_F5_KEY) && Key(*window, B_F6_KEY);
+          }) && barrier() && !fs::exists(rightPath / "move.txt") &&
+          Read(leftPath / "move.txt") == "move payload" &&
+          !fs::exists(leftPath / "commander folder") &&
+          fs::is_directory(rightPath / "commander folder") &&
+          with([&] { return !window->FindView("question"); }),
+          "disabled single-pane transfer shortcuts cannot enqueue a write");
+
+    Check(window->Lock(), "close the disposable Commander browser");
+    window->Quit();
+    return 0;
+  } catch (const std::exception &error) {
+    std::cerr << error.what() << std::endl;
+    return 1;
+  }
+}

@@ -90,6 +90,7 @@ public:
   void BindTransferDestination(Listi::Job &) const;
   bool CancelSelectionGesture();
   void FocusList();
+  bool FileListContains(const BView *view) const;
   void ToggleTreeFocus();
   void FocusFilter();
   void Activate();

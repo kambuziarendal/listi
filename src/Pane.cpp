@@ -439,6 +439,17 @@ void Pane::FocusList() {
   else
     grid->MakeFocus(true);
 }
+bool Pane::FileListContains(const BView *view) const {
+  const BView *surface = grid;
+  if (mode == 0)
+    surface = list;
+  else if (mode == MillerMode)
+    surface = columns;
+  for (; view; view = view->Parent())
+    if (view == surface)
+      return true;
+  return false;
+}
 void Pane::ToggleTreeFocus() { sidebar->ToggleFocus(); }
 bool Pane::CanToggleTree() const {
   return !einn && (prefs.HasConfigurableSidebar() || mode != MillerMode);

@@ -132,6 +132,7 @@ struct Preferences : WorkspaceLayout {
   FolderOpening folderOpening = NewWindow;
   bool separateWindows = true;
   bool operationsInWindow = false;
+  bool commanderKeys = false;
   bool icons = true, size = true, date = true, alwaysFolderTabs = false;
   // Quick overrides are independent of saved layout profiles.
   int32 tviskiptButtons = -1, smidjaButtons = -1;
