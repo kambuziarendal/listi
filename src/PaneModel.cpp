@@ -6,6 +6,7 @@
 #include "RenameDate.h"
 #include "NamePattern.h"
 #include <limits>
+#include <tuple>
 #include <stdexcept>
 #include <strings.h>
 std::string FileTypeKey(const std::string &name) {
@@ -239,12 +240,8 @@ std::string SelectionSummary::ModifiedDateRange() const {
     return {};
   if (!dated)
     return "modified date unknown";
-  auto date = [](int64_t seconds) {
-    auto text = Listi::LocalCalendarDate(seconds);
-    return text.empty() ? "unknown" : text;
-  };
-  const auto first = date(oldestModified);
-  const auto last = date(newestModified);
+  const auto first = Listi::FormatCalendarDate(oldestModified);
+  const auto last = Listi::FormatCalendarDate(newestModified);
   std::string range = "modified " + first;
   if (first != last)
     range += " – " + last;
@@ -263,11 +260,14 @@ SelectionSummary PaneModel::Summary() const {
     if (!IsSelected(entry->path))
       continue;
     ++result.selected;
-    if (entry->HasModified()) {
-      if (!result.dated || entry->modified < result.oldestModified)
-        result.oldestModified = entry->modified;
-      if (!result.dated || entry->modified > result.newestModified)
-        result.newestModified = entry->modified;
+    std::tm local{};
+    if (entry->HasModified() && Listi::LocalCalendarTime(entry->modified, local)) {
+      // Epoch order can disagree with calendar order when clocks cross midnight.
+      auto day = [](const std::tm &t) { return std::tie(t.tm_year, t.tm_yday); };
+      if (!result.dated || day(local) < day(result.oldestModified))
+        result.oldestModified = local;
+      if (!result.dated || day(local) > day(result.newestModified))
+        result.newestModified = local;
       ++result.dated;
     }
     if (entry->kind == 2) {

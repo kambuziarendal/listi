@@ -8,14 +8,21 @@
 
 namespace Listi {
 // An empty result is unavailable, not today's date or the Unix epoch.
-inline std::string LocalCalendarDate(int64_t seconds) {
+inline bool LocalCalendarTime(int64_t seconds, struct tm &local) {
   const time_t value = static_cast<time_t>(seconds);
-  struct tm local {};
+  return static_cast<int64_t>(value) == seconds && localtime_r(&value, &local);
+}
+
+inline std::string FormatCalendarDate(const struct tm &local) {
   char text[32];
-  if (static_cast<int64_t>(value) != seconds || !localtime_r(&value, &local) ||
-      !strftime(text, sizeof(text), "%Y-%m-%d", &local))
+  if (!strftime(text, sizeof(text), "%Y-%m-%d", &local))
     return {};
   return text;
+}
+
+inline std::string LocalCalendarDate(int64_t seconds) {
+  struct tm local {};
+  return LocalCalendarTime(seconds, local) ? FormatCalendarDate(local) : std::string();
 }
 
 inline std::string ExpandDateToken(std::string pattern, std::string_view token,

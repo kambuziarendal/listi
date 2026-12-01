@@ -57,5 +57,15 @@ int main() {
   model.Filter(""); model.SetSelection({"missing-date"}, "missing-date");
   check(model.Summary().ModifiedDateRange() == "modified date unknown",
         "an omitted date is not shown as epoch");
+  model.Clear();
+  setenv("TZ", "America/Goose_Bay", 1);
+  tzset();
+  add("before", 0, 0, true, false, 1099191600);
+  add("rollback", 0, 0, true, false, 1099193400);
+  add("after", 0, 0, true, false, 1099195200);
+  add("unrepresentable", 0, 0, true, false, INT64_MAX);
+  model.Filter(""); model.Select(1);
+  check(model.Summary().ModifiedDateRange() == "modified 2004-10-30 – 2004-10-31 + unknown dates",
+        "midnight rollback includes interior minimum and ignores unrepresentable times");
   puts("selection summary checks passed");
 }
