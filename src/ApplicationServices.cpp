@@ -172,9 +172,25 @@ public:
           return;
         }
       }
-      if (Listi::IsVirtual(path.String()))
-        throw std::runtime_error(
-            "Copy this entry locally before editing or opening it with an application. Remote edits are not uploaded automatically.");
+      if (Listi::IsVirtual(path.String())) {
+        const auto location = Listi::ParseLocation(path.String());
+        if (!location.Archive())
+          throw std::runtime_error(
+              "Copy this entry locally before editing or opening it with an application. "
+              "Remote edits are not uploaded automatically.");
+        BString text;
+        text << "\"" << Listi::LocationLeaf(path.String()).c_str() << "\" is inside "
+             << "\"" << Listi::LocationLeaf(location.archive).c_str()
+             << "\". Copy the file to a local folder, then open the copy.";
+        BMessenger origin;
+        if (m->FindMessenger("origin", &origin) != B_OK)
+          throw std::runtime_error(text.String());
+        BMessage guidance(kOpenGuidance);
+        guidance.AddInt64("openRequest", m->GetInt64("openRequest", 0));
+        guidance.AddString("text", text);
+        origin.SendMessage(&guidance);
+        return;
+      }
       status_t s = B_OK;
       if (mode == "terminal" || mode == "command") {
         BString application =

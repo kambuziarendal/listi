@@ -57,12 +57,14 @@
 #include "PaneSidebar.h"
 #include "PanelTools.h"
 #include "TerminalDock.h"
+#include "ViewVisibility.h"
 #include "VirtualFile.h"
 #include "WindowKeyFilter.h"
 #include "WindowScripting.h"
 #include "WorkspaceEditor.h"
 #include "WorkspaceSplit.h"
 #include "WorkspaceToolbar.h"
+#include "WrappedLabel.h"
 #include <Application.h>
 #include <array>
 #include <exception>
@@ -151,6 +153,7 @@ bool CheckSharedQuitBlockers() {
 
 namespace {
 constexpr uint32 kConfirmWindowCLIQuit = 'wccl';
+constexpr uint32 kDismissOpenGuidance = 'opgx';
 std::atomic<int> browserCount{0};
 class MainWindow : public Listi::WorkingWindow {
   BMessenger overview, guide;
@@ -175,6 +178,10 @@ class MainWindow : public Listi::WorkingWindow {
   OperationQueue queue{BMessenger(this)};
   InlineAction *actionArea = new InlineAction(BMessenger(this),
                                              [this] { toolbar.Refresh(true); });
+  BGroupView *openGuidance = new BGroupView("open guidance", B_HORIZONTAL, 8);
+  WrappedLabel *openGuidanceText = new WrappedLabel("open guidance text", "");
+  BButton *dismissOpenGuidance = new BButton("dismiss open guidance", "Dismiss notice", nullptr);
+  int64 openRequest = 0;
   Listi::ClipboardFlow clipboard{*actionArea, queue};
   Listi::FileDropFlow fileDrop{*actionArea, queue, BMessenger(this), service};
   Listi::FileOperationFlow fileOperations{*actionArea, queue, clipboard, BMessenger(this)};
@@ -798,9 +805,16 @@ public:
     actionArea->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     actionArea->GroupLayout()->SetInsets(8, 6, 8, 6);
     actionArea->Hide();
+    openGuidance->GroupLayout()->SetInsets(8, 4, 8, 4);
+    BLayoutBuilder::Group<>(openGuidance)
+        .Add(openGuidanceText)
+        .Add(dismissOpenGuidance);
+    dismissOpenGuidance->SetTarget(this);
+    openGuidance->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
         .Add(menu, 0)
         .Add(toolbar.Top(), 0)
+        .Add(openGuidance, 0)
         .Add(terminalSplit)
         .Add(actionArea, 0)
         .Add(queue.View(), 0)
@@ -1319,7 +1333,7 @@ public:
         shelf.Handle(*m, pane, queue) || split->HandlePanelCommand(m) ||
         HandleNavigation(m) || HandleWorkspace(m) ||
         pane.HandleSelectionCommand(*m, *actionArea, queue) ||
-        pane.HandleOpenCommand(m->what, prefs.editor, service,
+        pane.HandleOpenCommand(m->what, prefs.editor,
                                [this](const std::string &path) { OpenSelectionPreview(path); }))
       return;
     switch (m->what) {
@@ -1470,8 +1484,23 @@ public:
       OpenFolderCompare(panes[0]->Path(), panes[1]->Path());
       break;
     case kOpenPaths:
+      Listi::SetViewVisible(openGuidance, false);
       m->AddMessenger("origin", BMessenger(this));
+      m->AddInt64("openRequest", ++openRequest);
       service.SendMessage(m);
+      break;
+    case kOpenGuidance:
+      if (m->GetInt64("openRequest", -1) == openRequest) {
+        openGuidanceText->SetMessage(m->GetString("text", ""));
+        auto *dismiss = new BMessage(kDismissOpenGuidance);
+        dismiss->AddInt64("openRequest", openRequest);
+        dismissOpenGuidance->SetMessage(dismiss);
+        Listi::SetViewVisible(openGuidance, true);
+      }
+      break;
+    case kDismissOpenGuidance:
+      if (m->GetInt64("openRequest", -1) == openRequest)
+        Listi::SetViewVisible(openGuidance, false);
       break;
     case kTerminal:
     case Listi::kLeftCLI:
