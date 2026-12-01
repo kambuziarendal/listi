@@ -80,6 +80,14 @@ static void Exercise(BApplication &app) {
   std::ofstream(nameB) << "second name match, different size";
   std::ofstream(right / "notes.txt") << "lowercase";
   std::ofstream(left / "Notes.TXT") << "other extension case";
+  const auto extra = root / "extra";
+  fs::create_directory(extra);
+  const auto firstFive = left / "five-a", secondFive = extra / "five-b";
+  std::ofstream(firstFive) << "hello";
+  std::ofstream(secondFive) << "world";
+  const auto firstEmpty = nested / "empty-a", secondEmpty = extra / "empty-b";
+  std::ofstream{firstEmpty};
+  std::ofstream{secondEmpty};
   const auto before = Inventory(root);
 
   BrowserRequest request;
@@ -114,7 +122,7 @@ static void Exercise(BApplication &app) {
     return nested == static_cast<BStringItem *>(roots()->ItemAt(0))->Text();
   });
   int count = 1;
-  for (auto &path : {left, right}) {
+  auto chooseFolder = [&](const fs::path &path) {
     Wait(review, "open folder picker", [&] {
       return static_cast<BButton *>(review->FindView("add duplicate folders"))->Invoke() == B_OK;
     });
@@ -139,7 +147,9 @@ static void Exercise(BApplication &app) {
       return true;
     });
     Wait(picker, "dismissed picker", [&] { return picker->IsHidden(); });
-  }
+  };
+  chooseFolder(left);
+  chooseFolder(right);
   auto radio = [&](const char *viewName) {
     auto *button = dynamic_cast<BRadioButton *>(review->FindView(viewName));
     assert(button);
@@ -209,12 +219,43 @@ static void Exercise(BApplication &app) {
       assert(text.find(path.string()) == std::string::npos);
     return true;
   });
+  chooseFolder(extra);
+  changeMode("duplicate size");
+  scan();
+  Wait(review, "matching byte counts without verifying contents", [&] {
+    auto *report = static_cast<BTextView *>(review->FindView("duplicate results"));
+    const std::string text = report->Text();
+    if (text.find("same-size groups.") == std::string::npos) return false;
+    puts(text.c_str());
+    assert(!report->IsEditable() && text.find("Contents were not compared.") != std::string::npos);
+    assert(text.find("verified by SHA-256") == std::string::npos && text.find("Incomplete") == std::string::npos);
+    assert(text.find("3 same-size groups.") == 0);
+    auto checkGroup = [&](const char *header, std::initializer_list<fs::path> paths) {
+      const auto pos = text.find(header);
+      assert(pos != std::string::npos);
+      const auto group = text.substr(pos, text.find("\n\nGroup ", pos) - pos);
+      for (const auto &path : paths) {
+        const auto at = text.find(path.string());
+        assert(group.find(path.string()) != std::string::npos &&
+               text.find(path.string(), at + 1) == std::string::npos);
+      }
+    };
+    checkGroup("2 paths · 0 bytes each", {firstEmpty, secondEmpty});
+    checkGroup("2 paths · 5 bytes each", {firstFive, secondFive});
+    checkGroup("3 paths · 4 bytes each", {a, b, left / "different"});
+    for (const auto &path : {right / "unique", left / "link", nameA, nameB})
+      assert(text.find(path.string()) == std::string::npos);
+    return true;
+  });
   changeMode("duplicate contents");
   scan();
-  Wait(review, "new SHA-256 scan, name-only groups no longer present", [&] {
+  Wait(review, "new SHA-256 scan excludes size-only and name-only matches", [&] {
     const std::string text = static_cast<BTextView *>(review->FindView("duplicate results"))->Text();
     return text.find("verified by SHA-256") != std::string::npos &&
            text.find(a.string()) != std::string::npos && text.find(b.string()) != std::string::npos &&
+           text.find(firstEmpty.string()) != std::string::npos && text.find(secondEmpty.string()) != std::string::npos &&
+           text.find(firstFive.string()) == std::string::npos && text.find(secondFive.string()) == std::string::npos &&
+           text.find((left / "different").string()) == std::string::npos &&
            text.find(nameA.string()) == std::string::npos && text.find(nameB.string()) == std::string::npos;
   });
   assert(before == Inventory(root));

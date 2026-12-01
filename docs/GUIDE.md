@@ -1136,6 +1136,9 @@ Choose a match mode, then **Scan**:
   Names must match byte for byte, including case: `Report.txt` is different
   from `report.txt`. Files can have different sizes and bytes. This mode checks
   that candidates are readable but does not read or compare their contents.
+- **Same file size (bytes)** groups readable regular files by their exact
+  length in bytes, including zero-byte files. Names can differ. No contents
+  are read or compared; equal size is not proof of equal contents.
 
 The read-only report shows full paths, sizes and modification times. Switching
 modes clears the report; choose **Scan** again to run the new comparison.

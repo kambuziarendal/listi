@@ -5,7 +5,7 @@
 
 namespace Listi {
 constexpr uint32_t kFindDuplicates = 'dupf';
-enum class DuplicateMode { Contents, ExactName };
+enum class DuplicateMode { Contents, ExactName, Size };
 struct DuplicateFile {
   std::string path;
   struct stat revision;

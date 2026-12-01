@@ -105,7 +105,12 @@ DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const 
   }
 
   for (auto &[size, files] : scan.sizes) {
+    control.Check();
     if (files.size() < 2) continue;
+    if (mode == DuplicateMode::Size) {
+      scan.result.groups.push_back(std::move(files));
+      continue;
+    }
     std::map<std::string, std::vector<DuplicateFile>> hashes;
     for (auto &file : files) {
       control.Check();
@@ -120,7 +125,7 @@ DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const 
   }
   // CheckNamed opens the regular file read-only through pinned, no-follow
   // descriptors and compares its currently opened revision with the listing.
-  // It does not read payload bytes: name matches are not content matches.
+  // It does not read payload bytes: name and size matches are not content matches.
   for (auto &group : scan.result.groups) {
     group.erase(std::remove_if(group.begin(), group.end(), [&](const DuplicateFile &file) {
       control.Check();
