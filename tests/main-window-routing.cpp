@@ -942,7 +942,10 @@ int main(int argc, char **argv) {
     // A late refresh from the checksum writes must not consume the split selection.
     const std::string pieces = folder + "/split-fixture";
     assert(std::filesystem::create_directory(pieces));
-    const std::string source = pieces + "/piece source", set = source + ".parts";
+    const std::string source = pieces + "/piece source";
+    // Write outside the watched source folder so Split cannot schedule a
+    // refresh between selecting the parts manifest and dispatching Combine.
+    const std::string set = folder + "/piece source.parts";
     const std::string bytes("ab\0cdEFGH", 9), joined = folder + "/piece result";
     assert(std::ofstream(source, std::ios::binary).write(bytes.data(), bytes.size()));
     pane->Navigate(pieces.c_str());
@@ -953,7 +956,8 @@ int main(int argc, char **argv) {
     auto *size = dynamic_cast<BTextControl *>(splitFile->FindView("part size"));
     auto *splitButton = dynamic_cast<BButton *>(splitFile->FindView("manifest run"));
     auto *destination = dynamic_cast<BTextControl *>(splitFile->FindView("manifest path"));
-    assert(size && splitButton && destination && destination->Text() == set);
+    assert(size && splitButton && destination && destination->Text() == source + ".parts");
+    destination->SetText(set.c_str());
     size->SetText("4");
     assert(static_cast<BInvoker *>(splitButton)->Invoke() == B_OK);
     splitFile->Unlock();
