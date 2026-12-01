@@ -88,6 +88,7 @@ static void Exercise(bool restart, bool named) {
     auto second = Listi::ConfigureSelectionAction("Photo receiver", (dir/"Receiver").string(), {});
     library.push_back(second);
     prefs.selectionAction = SaveSelectionLibrary(library);
+    prefs.operationsInWindow = false;
     prefs.toolbars.customized = true;
     prefs.toolbars.bars = {
       {1, "Transfers", ToolbarDock::Between, true, {{2, 2, "Transfer"}}},
@@ -159,6 +160,59 @@ static void Exercise(bool restart, bool named) {
   if (named) Wait("only selected bytes reach opposite pane",[&]{
     return Read(dir/"right"/"transfer-only.bin")=="toolbar transfer fixture";
   });
+  if (named) {
+    Wait("ready to begin one conflicting copy", [&] {
+      BAutolock lock(win);
+      if (pane->IsScanning()) return false;
+      Check(pane->MatchPattern("ignored.bin", true)==1, "select conflict fixture");
+      auto *copy=dynamic_cast<BButton*>(win->FindView("Transfer"));
+      Check(copy && copy->Invoke()==B_OK,"start conflicting copy");
+      return true;
+    });
+    int64 request = -1;
+    auto skipButton=[&]{return dynamic_cast<BButton*>(win->FindView("Skip"));};
+    Wait("real copy paused for a decision",[&] {
+      BAutolock lock(win);
+      auto *skip=skipButton();
+      if (!skip || skip->IsHidden() || !skip->Message()) return false;
+      request=skip->Message()->GetInt64("request",-1);
+      return request>=0;
+    });
+    win->PostMessage(kOpenWorkspaceEditor);
+    Wait("open toolbar draft during pending job",[&] {
+      for (int i=0; i<be_app->CountWindows(); ++i) {
+        auto *editor=be_app->WindowAt(i);
+        if (!editor) continue;
+        BAutolock lock(editor);
+        if (!lock.IsLocked() || std::string(editor->Title())!="Customize workspace") continue;
+        auto *tabs=dynamic_cast<BTabView*>(editor->FindView("workspace tabs"));
+        Check(tabs,"toolbar editor tabs");
+        tabs->Select(4);
+        auto *name=dynamic_cast<BTextControl*>(editor->FindView("toolbar name"));
+        auto *update=dynamic_cast<BButton*>(editor->FindView("Update toolbar"));
+        auto *save=dynamic_cast<BButton*>(editor->FindView("save workspace"));
+        Check(name && update && save,"rename controls");
+        name->SetText("Transfers pending");
+        Check(update->Invoke()==B_OK && save->Invoke()==B_OK,"apply layout change");
+        return true;
+      }
+      return false;
+    });
+    Wait("renamed toolbar leaves the same job pending",[&] {
+      BAutolock lock(win);
+      if (!win->FindView("Transfers pending")) return false;
+      auto *skip=skipButton();
+      Check(skip && !skip->IsHidden() && skip->Message()->GetInt64("request",-1)==request,
+            "original conflict not replaced or answered by layout change");
+      Check(skip->Invoke()==B_OK,"skip conflict once");
+      return true;
+    });
+    Wait("single answer releases pending conflict",[&] {
+      BAutolock lock(win);
+      return skipButton() && skipButton()->IsHidden();
+    });
+    Check(Read(dir/"right"/"ignored.bin")=="rightignored.bin","original destination retained");
+  }
   if (restart) {
     const auto accepted=Read(receipts);
     fs::rename(dir/"Receiver",dir/"Receiver.original");
