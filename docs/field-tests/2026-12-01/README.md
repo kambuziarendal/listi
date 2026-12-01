@@ -97,3 +97,36 @@ the screenshots do not independently identify the installed binary.
   This is a direct report, not a new screenshot or a playback test. It
   closes the earlier generic-video-icon observation for the tested file,
   not for every format or codec.
+
+## Operations focus and conflict layout after the 9173 field delivery
+
+The tester reported that the conflict notice **also appears in the file
+window**. What differs is which window comes to the front automatically:
+Operations comes forward when stacked with the file window, but not when
+detached. Both screenshots show a stack; the detached behavior is the
+tester's observation. The supplied field package was revision 9173; neither
+screenshot identifies the installed binary.
+
+- [Stacked Operations: Move #4 waiting for a decision](9173-stacked-conflict.jpg).
+  The destination already contains `Tekst ÆØÅ.txt`. The incoming and
+  existing files are listed as 29 bytes each. The tester found the decision
+  hard to scan: large vertical gaps separate the two files and the suggested
+  new name, and **Keep both**, **Skip**, and **Abort** are spread across the
+  width of the window.
+- [Stacked file window: the banner for decision #5](9173-file-window-decision.jpg).
+  The banner above the file panes names the destination conflict and offers
+  **Review decision**. This is a different job from #4, not a before/after
+  sequence. Neither image shows what happens when that button is pressed.
+
+**Retest target, not a result:** trigger a name collision from the file
+window, first stacked, then with Operations detached behind it. In both
+cases the file window should stay in front with the decision visible. An
+explicit **Review decision** should bring the matching job forward. Check
+that the two paths, proposed name and answer buttons are easy to compare
+without unnecessary spacing at both the pictured width and a narrower width.
+
+The tester agreed with keeping focus in the file window and asked for a
+more noticeable banner. Emphasize the kind of notice (for example,
+**Needs a response**) and keep its message and action on one line when
+they fit. At narrower widths the text should wrap without hiding the
+reason or the action.
