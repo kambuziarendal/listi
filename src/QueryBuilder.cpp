@@ -219,7 +219,7 @@ SearchRequest QueryBuilder::Criteria() const {
   query.filters.fromDate = from->Text();
   query.filters.throughDate = through->Text();
   auto dates = CompileSearchFilters(query.filters);
-  if (dates.from == INT64_MIN || dates.until == INT64_MIN)
+  if (!dates.fromDay || !dates.throughDay)
     throw std::runtime_error("Enter both modification dates (YYYY-MM-DD).");
   return query;
 }
