@@ -2,6 +2,9 @@
 #include "FolderHistory.h"
 #include "LeafName.h"
 #include "InspectorContent.h"
+#include "InspectorPhoto.h"
+#include "VirtualFile.h"
+#include <Bitmap.h>
 #include "HistorySettings.h"
 #include "AutomaticHistory.h"
 #include "FolderHistoryListing.h"
@@ -94,46 +97,85 @@ public:
 
 struct ComparisonSide {
   std::string text, error;
+  std::unique_ptr<BBitmap> image;
 };
 
 template<class Reader>
-ComparisonSide ReadComparison(Reader read) {
+ComparisonSide ReadComparison(Reader read, const std::atomic_bool &cancel) {
   try {
     auto bytes = read();
+    TransferControl control;
+    control.proceed = [&] { return !cancel.load(); };
+    if (auto image = Inspector::DecodeComparisonImage(bytes, control))
+      return {{}, {}, std::move(image)};
+    if (bytes.size() > Inspector::TextLimit)
+      throw std::runtime_error("File exceeds the comparison limit for text (256 KiB).");
     Inspector::ValidateText(bytes);
     Inspector::NormalizeNewlines(bytes);
-    return {std::move(bytes), {}};
+    return {std::move(bytes), {}, {}};
   } catch (const std::exception &error) {
-    return {{}, error.what()};
+    return {{}, error.what(), {}};
   }
 }
 
+class ComparisonImageView : public BView {
+  std::unique_ptr<BBitmap> image;
+public:
+  ComparisonImageView(const char *name, std::unique_ptr<BBitmap> bitmap)
+      : BView(name, B_WILL_DRAW | B_SUPPORTS_LAYOUT | B_FULL_UPDATE_ON_RESIZE),
+        image(std::move(bitmap)) {
+    SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+    SetExplicitMinSize(BSize(80, 60));
+  }
+  void Draw(BRect) override {
+    const BRect src = image->Bounds(), area = Bounds();
+    const auto fit = Inspector::PhotoView{}.Region(src.Width() + 1, src.Height() + 1,
+                                                  area.Width() + 1, area.Height() + 1);
+    if (fit.scale <= 0) return;
+    BRect dst(fit.x, fit.y, fit.x + fit.width * fit.scale - 1,
+              fit.y + fit.height * fit.scale - 1);
+    SetDrawingMode(image->ColorSpace() == B_RGBA32 ? B_OP_ALPHA : B_OP_COPY);
+    DrawBitmap(image.get(), src, dst);
+  }
+};
+
 void ShowComparison(const std::string &file, const std::string &point,
-                    const ComparisonSide &saved, const ComparisonSide &current) {
+                    ComparisonSide &saved, ComparisonSide &current) {
   auto *window = new BWindow(BRect(120, 100, 880, 520), "Compare with current",
                              B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS);
   auto layout = BLayoutBuilder::Group<>(window, B_VERTICAL);
   layout.SetInsets(B_USE_SMALL_SPACING);
   auto *path = new BStringView("comparison path", file.c_str());
   path->SetTruncation(B_TRUNCATE_MIDDLE);
+  path->SetExplicitMinSize(BSize(80, B_SIZE_UNSET));
+  path->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
   path->SetToolTip(file.c_str());
   layout.Add(path);
   auto columns = layout.AddGroup(B_HORIZONTAL);
-  auto add = [&](const char *name, std::string label, const ComparisonSide &side) {
+  auto add = [&](const char *name, std::string label, ComparisonSide &side) {
     if (!side.error.empty()) label += " (unavailable)";
-    else if (side.text.empty()) label += " (empty file)";
+    else if (!side.image && side.text.empty()) label += " (empty file)";
     auto *heading = new BStringView(nullptr, label.c_str());
     heading->SetTruncation(B_TRUNCATE_END);
+    heading->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     heading->SetToolTip(label.c_str());
-    auto *text = new BTextView(name);
+    auto column = columns.AddGroup(B_VERTICAL, B_USE_SMALL_SPACING, 1);
+    column.Add(heading);
+    if (side.image) {
+      column.Add(new ComparisonImageView((std::string(name) + " image").c_str(), std::move(side.image)));
+      return;
+    }
+    auto *text = new BTextView((std::string(name) + " text").c_str());
     text->MakeEditable(false);
     text->SetText(side.error.empty() ? side.text.c_str() : side.error.c_str());
     auto *scroll = new BScrollView(nullptr, text, 0, false, true);
-    columns.AddGroup(B_VERTICAL, B_USE_SMALL_SPACING, 1).Add(heading).Add(scroll).End();
+    column.Add(scroll);
   };
-  add("saved text", "Saved: " + PointDate(point), saved);
-  add("current text", "Current", current);
+  add("saved", "Saved: " + PointDate(point), saved);
+  add("current", "Current", current);
   window->AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
+  window->ResizeTo(std::min(760.f, BScreen(window).Frame().Width() - 32),
+                   std::min(420.f, BScreen(window).Frame().Height() - 56));
   window->MoveOnScreen();
   window->Show();
 }
@@ -423,11 +465,11 @@ private:
             } else if (action == kCompare) {
               work->file = (fs::path(history->SourcePath()) / file).string();
               work->saved = ReadComparison([&] {
-                return history->ReadSavedFile(id, file, Inspector::TextLimit);
-              });
+                return history->ReadSavedFile(id, file, Inspector::ComparisonImageLimit);
+              }, work->cancel);
               work->current = ReadComparison([&] {
-                return history->ReadCurrentFile(file, Inspector::TextLimit);
-              });
+                return history->ReadCurrentFile(file, Inspector::ComparisonImageLimit);
+              }, work->cancel);
               work->notice = "Comparison opened.";
             } else if (action == kSuggest) {
               const fs::path original(file.empty() ? history->SourcePath() : file);

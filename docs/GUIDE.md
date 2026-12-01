@@ -1020,10 +1020,11 @@ connected history folder is gone or replaced, close the history window and
 reopen it to explicitly connect again.
 
 In **Files → Folder history…**, select a version and a regular file, then
-choose **Compare with current**. The two read-only columns show the saved text
-and the current file at the same relative path. No restore is needed. Each
-side accepts complete UTF-8 text up to 256 KiB; missing, damaged, binary or
-larger content is marked unavailable rather than shown as an empty file.
+choose **Compare with current**. The read-only columns show saved and current content at
+the same relative path. No restore is needed. Each side can show complete
+UTF-8 text up to 256 KiB or a PNG or JPEG identified by its contents,
+up to 8 MiB encoded and 4,194,304 pixels. A missing, damaged, unsupported
+or oversized side shows its own error without hiding the other side.
 
 ## Automatic folder history (optional)
 

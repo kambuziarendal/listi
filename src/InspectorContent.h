@@ -35,6 +35,10 @@ private:
 };
 
 Kind Identify(const std::string &, Input &);
+constexpr size_t ComparisonImageLimit = 8 * 1024 * 1024;
+// Returns null for non-image data. Recognized but invalid images report an error.
+std::unique_ptr<BBitmap> DecodeComparisonImage(std::string_view bytes,
+                                                const Listi::TransferControl &control);
 constexpr size_t TextLimit = 256 * 1024;
 void ValidateText(std::string_view);
 enum class LineEndings { LF, CRLF, ClassicCR, Mixed };
