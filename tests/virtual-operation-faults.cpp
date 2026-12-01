@@ -77,6 +77,9 @@ std::string StoragePath(std::string path) {
 bool corruptUpload = false, denyReadback = false, cancelReadback = false;
 bool cancelAtReadyCheck = false, cancelAfterStore = false, hideStoredPart = false;
 bool replaceStageOnRead = false;
+std::string ghostFixtureZip;
+bool replaceGhostZipOnList = false;
+unsigned ghostFixtureRevision = 1;
 std::string unresolvedCanonical, canonicalAlias, omittedSftpName, specialSftpName;
 unsigned specialLookups = 0, specialReads = 0;
 std::string changeIdentityOnRead, tightenOnRead, downgradeListing;
@@ -160,8 +163,11 @@ Result Run(const Job &job, const Hooks &hooks) {
   }
   return result;
 }
-std::vector<FileEntry> ListArchive(const Location &, const TransferControl &) {
-  throw std::runtime_error("Unexpected archive dispatch");
+std::vector<FileEntry> ListArchive(const Location &folder, const TransferControl &control) {
+  if (ghostFixtureZip.empty() || folder.archive != ghostFixtureZip)
+    throw std::runtime_error("Unexpected archive dispatch");
+  if (replaceGhostZipOnList) ++ghostFixtureRevision;
+  return ListNetwork(folder, control);
 }
 bool StatArchive(const Location &, FileEntry &, const TransferControl &) { throw std::runtime_error("Unexpected archive dispatch"); }
 void ReadArchive(const Location &, const DataSink &, const TransferControl &) {
@@ -234,14 +240,19 @@ std::set<std::string> ListSftpNames(const Location &folder, const TransferContro
   }
   return names;
 }
-bool LibarchiveIsZip(const std::string &, const TransferControl &) {
-  throw std::runtime_error("Unexpected ZIP comparison");
+bool LibarchiveIsZip(const std::string &path, const TransferControl &control) {
+  if (path != ghostFixtureZip) throw std::runtime_error("Unexpected ZIP comparison");
+  control.RequireArchiveVersion(FindArchiveVolumes(path).Fingerprint());
+  return true;
 }
-ArchiveVolumes FindArchiveVolumes(const std::string &) {
-  throw std::runtime_error("Unexpected archive comparison");
+ArchiveVolumes FindArchiveVolumes(const std::string &path) {
+  if (path != ghostFixtureZip) throw std::runtime_error("Unexpected archive comparison");
+  return {ArchiveVolumes::Single, {{path, std::to_string(ghostFixtureRevision), 100, 1, 2}}};
 }
 std::string ArchiveVolumes::Fingerprint() const {
-  throw std::runtime_error("Unexpected archive fingerprint");
+  if (files.size() != 1 || files.front().path != ghostFixtureZip)
+    throw std::runtime_error("Unexpected archive fingerprint");
+  return files.front().identity;
 }
 FtpLookup LookupFtpName(const Location &, FileEntry &, const TransferControl &) {
   throw std::runtime_error("Unexpected FTP name lookup");
@@ -2204,8 +2215,8 @@ int main() {
     const auto hasGhost = [](const CompareResult &result, const std::string &parent,
                              const std::string &name) {
       if (!result.ghosts) return false;
-      const auto directory = result.ghosts->find(parent);
-      if (directory == result.ghosts->end()) return false;
+      const auto directory = result.ghosts->folders.find(parent);
+      if (directory == result.ghosts->folders.end()) return false;
       const auto &names = directory->second.names;
       return std::find(names.begin(), names.end(), name) != names.end();
     };
@@ -2213,8 +2224,8 @@ int main() {
     check(!quick.ghosts && hasGhost(forward, destination, "new-folder/") &&
               hasGhost(forward, destination + "/shared", "nested") &&
               !hasGhost(forward, destination, "extra") &&
-              !forward.ghosts->count(destination + "/new-folder") &&
-              !forward.ghosts->count(destination + "/blocked-link"),
+              !forward.ghosts->folders.count(destination + "/new-folder") &&
+              !forward.ghosts->folders.count(destination + "/blocked-link"),
           "only immediate missing children of real destination folders are offered as ghost rows");
     displayed.rightToLeft = true;
     const auto reverse = CompareFolders(displayed);
@@ -2228,6 +2239,38 @@ int main() {
     check(published && !feed.Publish(owner, forward.ghosts) && !feed.Read().second &&
               feed.Publish(next, reverse.ghosts) && feed.Read().second == reverse.ghosts,
           "new comparison clears the previous plan and rejects a late result from its dialog");
+    reset();
+    ghostFixtureZip = std::string(dir) + "/ghost-fixture.zip";
+    const auto zipRoot = "archive://" + EncodePath(ghostFixtureZip) + "!/";
+    files[zipRoot + "shared"] = {"", 1, 0, true, "dir"};
+    files[zipRoot + "shared/nested"] = {"zip member"};
+    files[zipRoot + "top"] = {"zip member"};
+    files[zipRoot + "absent-folder"] = {"", 1, 0, true, "dir2"};
+    files[zipRoot + "absent-folder/invisible"] = {"zip member"};
+    for (bool fromRight : {false, true}) {
+      CompareRequest zip{fromRight ? right : zipRoot, fromRight ? zipRoot : right};
+      zip.collectGhosts = true;
+      zip.rightToLeft = fromRight;
+      const auto result = CompareFolders(zip);
+      check(result.complete && result.planScope == ComparePlanScope::ZipToLocal &&
+                hasGhost(result, destination, "top") && hasGhost(result, destination, "absent-folder/") &&
+                hasGhost(result, destination + "/shared", "nested") &&
+                !result.ghosts->folders.count(destination + "/absent-folder") &&
+                result.ghosts->zip && result.ghosts->zip->Fingerprint() == result.zipVersion,
+            "ZIP placeholders in either direction bind immediate children and the same source revision");
+      check(!feed.Revoke(forward.ghosts) && feed.Publish(next, result.ghosts) &&
+                feed.Revoke(result.ghosts) && !feed.Read().second,
+            "only the current ZIP source snapshot can revoke its labels");
+    }
+    replaceGhostZipOnList = true;
+    CompareRequest changing{zipRoot, right};
+    changing.collectGhosts = true;
+    const auto changedZip = CompareFolders(changing);
+    check(!changedZip.complete && !changedZip.ghosts,
+          "a ZIP revision change during comparison cannot publish any missing labels");
+    ghostFixtureZip.clear();
+    replaceGhostZipOnList = false;
+    reset();
     const auto hashed = CompareFolders({left, right, true});
     check(hashed.complete && plan(hashed, "same-size") == ComparePlan::Conflict &&
               fs::exists(left + "/new-folder/missing") &&

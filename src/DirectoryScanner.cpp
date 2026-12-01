@@ -13,6 +13,7 @@
 #include <Directory.h>
 #include <Entry.h>
 #include <MimeType.h>
+#include <MessageRunner.h>
 #include <NodeInfo.h>
 #include <Path.h>
 #include <Volume.h>
@@ -66,6 +67,41 @@ bool AddReadmeNote(BMessage &done, int directory, const std::string &folder,
   }
 }
 
+constexpr uint32 kCheckGhostZip = 'zcgh';
+
+// All source checks run on the directory reader, not the window thread. The
+// node watch notices edits promptly; the lightweight path check also catches
+// an ancestor being moved or access lost without an event on the ZIP inode.
+struct ZipGhostWatch {
+  Listi::GhostSnapshot plan;
+  int64 serial;
+  BMessenger reader;
+  node_ref node;
+  bool watching;
+  BMessageRunner check;
+
+  ZipGhostWatch(Listi::GhostSnapshot snapshot, int64 generation, BMessenger target)
+      : plan(std::move(snapshot)), serial(generation), reader(target),
+        node{plan->zip->files.front().device, plan->zip->files.front().inode},
+        watching(watch_node(&node, B_WATCH_NAME | B_WATCH_STAT | B_WATCH_INTERIM_STAT, reader) == B_OK),
+        check(reader, BMessage(kCheckGhostZip), 1000000) {}
+  ~ZipGhostWatch() {
+    if (watching) watch_node(&node, B_STOP_WATCHING, reader);
+  }
+  bool Current() const {
+    const auto &source = plan->zip->files.front();
+    const auto &volumes = Listi::InterruptedVolumes();
+    if (check.InitCheck() != B_OK || volumes.ContainsDevice(source.device) ||
+        volumes.ContainsResolved(source.path) || access(source.path.c_str(), R_OK) != 0) return false;
+    try {
+      plan->zip->Verify();
+      return true;
+    } catch (const std::runtime_error &) {
+      return false;
+    }
+  }
+};
+
 class Scanner : public Listi::ReadWorker {
   BMessenger target;
   std::shared_ptr<std::atomic<int64>> generation;
@@ -74,14 +110,39 @@ class Scanner : public Listi::ReadWorker {
   std::shared_ptr<DirectoryWatch> watch;
   std::shared_ptr<Listi::GhostFeed> ghosts;
 
+  std::unique_ptr<ZipGhostWatch> zipWatch;
+  bool CheckGhostZip() {
+    if (!zipWatch) return false;
+    if (generation->load() != zipWatch->serial || ghosts->Read().second != zipWatch->plan) {
+      zipWatch.reset();
+      return false;
+    }
+    if (zipWatch->Current()) return true;
+    // Only revoke the snapshot that failed, never a newer dialog's result.
+    if (ghosts->Revoke(zipWatch->plan)) {
+      BMessage clear(kGhostPlanChanged);
+      clear.AddInt64("serial", zipWatch->serial);
+      Send(clear, zipWatch->serial);
+    }
+    zipWatch.reset();
+    return false;
+  }
+
   void ReadComparisonGhosts(const BMessage &request) {
     if (!ghosts) return;
     const int64 serial = request.GetInt64("serial", -1);
     const std::string path = request.GetString("path", "");
     const auto [version, plan] = ghosts->Read();
     if (!plan || version != request.GetInt64("version", -1) || generation->load() != serial) return;
-    const auto found = plan->find(path);
-    if (found == plan->end()) return;
+    const auto found = plan->folders.find(path);
+    if (found == plan->folders.end()) return;
+    if (plan->zip) {
+      if (!zipWatch || zipWatch->serial != serial || zipWatch->plan != plan) {
+        zipWatch.reset();
+        zipWatch = std::make_unique<ZipGhostWatch>(plan, serial, BMessenger(this));
+      }
+      if (!CheckGhostZip()) return;
+    }
     const auto &folder = found->second;
     const auto &volumes = Listi::InterruptedVolumes();
     if (volumes.ContainsResolved(path) || volumes.ContainsDevice(folder.device)) return;
@@ -105,7 +166,7 @@ class Scanner : public Listi::ReadWorker {
         ++displayed;
       }
       dir.Verify();
-      Send(reply, serial);
+      if (!plan->zip || CheckGhostZip()) Send(reply, serial);
     } catch (const std::runtime_error &) {
       // A replaced/inaccessible folder receives no placeholders.
     }
@@ -137,6 +198,10 @@ public:
           std::shared_ptr<Listi::GhostFeed> feed)
       : ReadWorker("directory reader"), target(t), generation(g), delivery(d), watch(w), ghosts(std::move(feed)) {}
   void MessageReceived(BMessage *m) override {
+    if (m->what == kCheckGhostZip || m->what == B_NODE_MONITOR) {
+      CheckGhostZip();
+      return;
+    }
     if (m->what == kReadComparisonGhosts) {
       ReadComparisonGhosts(*m);
       return;

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "ArchiveVolumes.h"
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <sys/types.h>
 #include <utility>
@@ -18,7 +20,10 @@ struct MissingInFolder {
   ino_t node;
   std::vector<std::string> names; // A trailing slash denotes a source directory.
 };
-using CompareGhosts = std::map<std::string, MissingInFolder>;
+struct CompareGhosts {
+  std::map<std::string, MissingInFolder> folders;
+  std::optional<ArchiveVolumes> zip; // Captured local ZIP, never an editable source or a member path.
+};
 using GhostSnapshot = std::shared_ptr<const CompareGhosts>;
 using GhostPublisher = std::function<void(GhostSnapshot)>;
 
@@ -36,6 +41,13 @@ public:
     std::lock_guard<std::mutex> guard(lock);
     if (sender != owner || plan == next) return false;
     plan = std::move(next);
+    ++version;
+    return true;
+  }
+  bool Revoke(const GhostSnapshot &observed) {
+    std::lock_guard<std::mutex> guard(lock);
+    if (!observed || observed != plan) return false;
+    plan.reset();
     ++version;
     return true;
   }

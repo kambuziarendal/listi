@@ -624,7 +624,8 @@ CompareResult CompareFolders(const CompareRequest &r,
     else if (result.unverified)
       result.error = "Some entries could not be verified. See the result rows.";
     result.complete = result.error.empty();
-    if (result.complete && result.planScope == ComparePlanScope::Local && r.collectGhosts) {
+    const bool zipGhosts = result.planScope == ComparePlanScope::ZipToLocal;
+    if (result.complete && r.collectGhosts && (result.planScope == ComparePlanScope::Local || zipGhosts)) {
       auto ghosts = std::make_shared<CompareGhosts>();
       const auto &target = result.rightToLeft ? left : right;
       const auto &sourceTree = result.rightToLeft ? right : left;
@@ -632,6 +633,8 @@ CompareResult CompareFolders(const CompareRequest &r,
       for (const auto &entry : result.entries) {
         control.Check();
         if (entry.state != onlySource) continue;
+        if (zipGhosts && entry.plan != ComparePlan::CopyFile && entry.plan != ComparePlan::MissingFolder)
+          continue; // Do not turn ambiguous, special or unconfirmed members into destination labels.
         const auto slash = entry.relative.rfind('/');
         const auto relativeParent = slash == std::string::npos ? "" : entry.relative.substr(0, slash);
         const auto parent = target.find(relativeParent);
@@ -642,11 +645,20 @@ CompareResult CompareFolders(const CompareRequest &r,
           folder += relativeParent;
         }
         const auto &file = sourceTree.at(entry.relative).entry;
-        auto &names = ghosts->try_emplace(folder, MissingInFolder{
+        auto &names = ghosts->folders.try_emplace(folder, MissingInFolder{
             parent->second.native.st_dev, parent->second.native.st_ino, {}}).first->second.names;
         names.push_back(file.name + (file.directory && !file.link ? "/" : ""));
       }
-      if (!ghosts->empty()) result.ghosts = std::move(ghosts);
+      if (!ghosts->folders.empty()) {
+        if (zipGhosts) {
+          auto zip = FindArchiveVolumes(source.archive);
+          Need(zip.kind == ArchiveVolumes::Single && zip.files.size() == 1 &&
+                   zip.Fingerprint() == result.zipVersion,
+               "The ZIP changed before its missing entries could be displayed. Compare again.");
+          ghosts->zip = std::move(zip);
+        }
+        result.ghosts = std::move(ghosts);
+      }
     }
   } catch (const Cancelled &) {
     result.complete = false;

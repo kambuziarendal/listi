@@ -1009,8 +1009,13 @@ further publication. An interrupted write cleans up its own incomplete output
 when the local target still identifies that file. The repository is never modified.
 
 An open local .zip archive (including an internal folder) can be the source
-for a local destination. Choose the direction from the ZIP panel, compare,
-select missing regular files and review **Confirm copy**. The archive is
+for a local destination. Choose the direction from the ZIP panel and compare.
+The local panel shows the same subdued **Missing here:** labels for confirmed
+missing files and folders, including the immediate children of matching subfolders.
+The labels remain read-only after closing the comparison. If the ZIP changes or
+becomes unavailable, its labels disappear; compare again for the new archive.
+To make an actual copy, select missing regular files in the comparison and
+review **Confirm copy**. The archive is
 read-only; a changed archive invalidates the remaining selections. The
 preview compares listed relative names: it does not check whether the target
 can accept a particular name or file. Scanning and selection write nothing. Select the desired candidates and choose

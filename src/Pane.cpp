@@ -53,7 +53,7 @@
 #include <unistd.h>
 
 namespace {
-constexpr uint32 kRefreshDirectory = 'rdir', kGhostPlanChanged = 'ghpc';
+constexpr uint32 kRefreshDirectory = 'rdir';
 constexpr bigtime_t kRefreshInterval = 250000;
 
 bool ColumnEntryUnchanged(const BMessage &action) {
@@ -481,8 +481,8 @@ void Pane::RequestMissingRows() {
   const auto [version, plan] = ghostFeed->Read();
   if (!plan || !scanner || scanning || directoryRefreshPending || navigationFailed || !locationValid)
     return;
-  const auto folder = plan->find(path.String());
-  if (folder == plan->end() || folderIdentity.first != folder->second.device ||
+  const auto folder = plan->folders.find(path.String());
+  if (folder == plan->folders.end() || folderIdentity.first != folder->second.device ||
       folderIdentity.second != folder->second.node) return;
   BMessage request(kReadComparisonGhosts);
   request.AddInt64("serial", serial);
