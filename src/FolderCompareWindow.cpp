@@ -2,6 +2,7 @@
 #include "AdaptiveScrollView.h"
 #include "ColumnRows.h"
 #include "FolderCompare.h"
+#include "GitHubEpoch.h"
 #include "FileOperation.h"
 #include "PathList.h"
 #include "ThemeTextView.h"
@@ -87,7 +88,9 @@ class CompareWindow : public BWindow {
   Listi::AdaptiveColumnList *rows;
   BStringColumn *planColumn;
   std::unique_ptr<BFilePanel> picker;
-  std::unique_ptr<BMessageRunner> timer;
+  std::unique_ptr<BMessageRunner> timer, accountWatch;
+  uint64_t watchedLogout = 0;
+  bool gitHubPlan = false;
   CompareThreadFactory startThread;
   std::shared_ptr<WorkState> work;
   Listi::CompareResult result;
@@ -110,11 +113,32 @@ class CompareWindow : public BWindow {
     }
     copy->SetEnabled(pendingCopy.empty() && eligible);
   }
+  void UpdateGitHubPaths() {
+    bool gitHub = false;
+    gitHubPlan = false;
+    try {
+      const auto a = Listi::ParseLocation(left->Text()), b = Listi::ParseLocation(right->Text());
+      gitHub = a.GitHub() || b.GitHub();
+      gitHubPlan = (a.GitHub() && b.Local()) || (b.GitHub() && a.Local());
+      if (gitHubPlan) fromRight->SetValue(b.GitHub() ? B_CONTROL_ON : B_CONTROL_OFF);
+    } catch (const std::runtime_error &) {
+      // A partially edited address is validated when the comparison starts.
+      gitHub = Listi::GitHubPath(left->Text()) || Listi::GitHubPath(right->Text());
+    }
+    fromRight->SetLabel(gitHubPlan ? "GitHub is the source (read-only)" : "Copy from right to left");
+    copy->SetLabel(fromRight->Value() ? "Copy selected right to left" : "Copy selected left to right");
+    if (gitHub && !accountWatch) {
+      watchedLogout = Listi::gitHubLastLogout.load();
+      BMessage tick(kTick);
+      accountWatch = std::make_unique<BMessageRunner>(BMessenger(this), &tick, 250000);
+    } else if (!gitHub)
+      accountWatch.reset();
+  }
   void Controls() {
     const bool idle = !busy && pendingCopy.empty();
     for (auto b : {quick, hash, browseLeft, browseRight})
       b->SetEnabled(idle);
-    fromRight->SetEnabled(idle);
+    fromRight->SetEnabled(idle && !gitHubPlan);
     left->SetEnabled(idle);
     right->SetEnabled(idle);
     matches->SetEnabled(idle && haveResults);
@@ -141,6 +165,7 @@ class CompareWindow : public BWindow {
     }
   }
   void PathsChanged() {
+    UpdateGitHubPaths();
     pendingCopy.clear();
     haveResults = false;
     result = {};
@@ -152,7 +177,7 @@ class CompareWindow : public BWindow {
   }
   void Render() {
     ClearRows();
-    ShowPlanColumn(result.HasCopyPlan());
+    ShowPlanColumn(result.HasPlan());
     const auto visible =
         Listi::SelectCompareRows(result, matches->Value(), 5000);
     for (const auto index : visible.indices)
@@ -187,6 +212,9 @@ class CompareWindow : public BWindow {
         text += "\nUse Compare with SHA-256 to prepare downloads.";
       else
         text += "\nNo downloads confirmed.";
+    } else if (result.planScope == Listi::ComparePlanScope::GitHubToLocal) {
+      text += std::string("\nRead-only GitHub plan: ") +
+              (result.rightToLeft ? "right to left." : "left to right.") + " Nothing is copied or removed.";
     } else if (result.HasCopyPlan()) {
       text += result.complete
                   ? std::string("\nSelect missing files to copy ") + (result.rightToLeft ? "right to left." : "left to right.") + " Existing targets are never replaced."
@@ -402,6 +430,7 @@ public:
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     confirm->Hide();
+    UpdateGitHubPaths();
     Controls();
     Show();
   }
@@ -422,6 +451,16 @@ public:
     return true;
   }
   void MessageReceived(BMessage *m) override {
+    // The dialog is independent of the panels. Drop private paths and rows
+    // on logout even when the comparison has already finished or is idle.
+    if (!closing && accountWatch && watchedLogout != Listi::gitHubLastLogout.load()) {
+      closing = true;
+      Hide();
+      if (busy) work->cancel = true;
+      else PostMessage(B_QUIT_REQUESTED);
+    }
+    if (closing && m->what != kDone && m->what != B_QUIT_REQUESTED)
+      return;
     switch (m->what) {
     case kDirection:
       if (!busy && pendingCopy.empty()) {
@@ -475,6 +514,10 @@ public:
         busy = false;
         --activeComparisons;
         timer.reset();
+        if (closing) {
+          PostMessage(B_QUIT_REQUESTED);
+          return;
+        }
         Render();
         if (copying) {
           size_t copied = 0, other = 0;
@@ -488,8 +531,6 @@ public:
           copying = false;
         }
         Controls();
-        if (closing)
-          PostMessage(B_QUIT_REQUESTED);
       }
       return;
     case kFilter:

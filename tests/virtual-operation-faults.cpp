@@ -7,6 +7,7 @@
 #include "ArchiveVolumes.h"
 #include "FileOperation.h"
 #include "FolderCompare.h"
+#include "GitHubFile.h"
 #include "LocalTransferSelection.h"
 #include <filesystem>
 #if defined(__HAIKU__) || defined(LISTI_DOWNLOAD_STAGE_PROBE)
@@ -265,6 +266,9 @@ std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
     files.at(changedAfterList).identity = "new-folder";
   listingRows[l.URL()] += out.size();
   return out;
+}
+std::vector<FileEntry> ListGitHubTree(const FileEntry &dir, const TransferControl &control) {
+  return ListNetwork(ParseLocation(dir.path), control);
 }
 void ReadNetwork(const Location &l, const DataSink &sink, const TransferControl &c) {
   if (l.URL() == specialSftpName) {
@@ -2232,6 +2236,30 @@ int main() {
                 return entry.plan == ComparePlan::None;
               }),
           "comparing a folder against itself gives an empty plan, not a nested-root conflict");
+    // A GitHub tree revision commits to all its children. Changing it
+    // between the walk and the final check revokes every planned difference.
+    reset();
+    const std::string github = "https://github.com/example/repo/sub";
+    files[github] = {"", 1, 0, true, "tree-revision"};
+    files[github + "/missing"] = {"remote"};
+    files[github + "/same-size"] = {"YYY"};
+    for (bool fromRight : {false, true}) {
+      const auto result = CompareFolders({fromRight ? right : github, fromRight ? github : right, true});
+      check(result.complete && result.planScope == ComparePlanScope::GitHubToLocal &&
+                result.rightToLeft == fromRight && !result.CanCopy() && result.verified == 1 &&
+                plan(result, "missing") == ComparePlan::MissingLocalFile &&
+                plan(result, "extra") == (fromRight ? ComparePlan::KeepLeft : ComparePlan::KeepRight) &&
+                !fs::exists(right + "/missing"),
+            "either GitHub panel gives a read-only plan with verified pairs and preserved local-only names");
+    }
+    changedAfterList = github;
+    const auto changedGit = CompareFolders({github, right});
+    check(!changedGit.complete && !changedGit.different && changedGit.unverified == changedGit.entries.size() &&
+              !changedGit.entries.empty() &&
+              std::all_of(changedGit.entries.begin(), changedGit.entries.end(), [](const auto &e) {
+                return e.plan == ComparePlan::Review && e.state == CompareState::Unverified;
+              }),
+          "changed GitHub tree during comparison revokes locally missing and target-only claims");
     fs::remove(alias);
     fs::remove_all(left);
     fs::remove_all(right);

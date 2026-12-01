@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "FolderCompare.h"
+#include "GitHubFile.h"
+#include "GitHubEpoch.h"
 #include "ArchiveVolumes.h"
 #include "ArchiveBackend.h"
 #include "Sha256.h"
@@ -119,7 +121,8 @@ Tree Scan(std::string root, size_t limit,
           const TransferControl &control) {
   // lstat("link/") follows the directory link even though lstat("link")
   // identifies the selected entry. Keep trailing slash spelling equivalent.
-  if (ParseLocation(root).Local())
+  const auto location = ParseLocation(root);
+  if (location.Local())
     while (root.size() > 1 && root.back() == '/')
       root.pop_back();
   control.Check();
@@ -144,7 +147,8 @@ Tree Scan(std::string root, size_t limit,
          "Folder nesting limit reached. Comparison is incomplete.");
     std::vector<std::string> omitted;
     auto &directory = out.at(p.relative);
-    auto entries = ListFiles(p.path, control, &omitted, &directory.listing);
+    auto entries = location.GitHub() ? ListGitHubTree(directory.entry, control) :
+                   ListFiles(p.path, control, &omitted, &directory.listing);
     if (!omitted.empty())
       throw std::runtime_error(omitted.front() + ": " + kUnavailableVolumeText);
     for (auto &e : entries) {
@@ -281,6 +285,9 @@ std::string Digest(Item &i, const TransferControl &control) {
   }
   Sha256 hash;
   uint64_t count = 0;
+  auto readControl = control;
+  const bool github = ParseLocation(i.entry.path).GitHub();
+  if (github) readControl.gitBlob = &i.entry;
   ReadFile(
       i.entry.path,
       [&](const char *p, size_t n) {
@@ -288,9 +295,10 @@ std::string Digest(Item &i, const TransferControl &control) {
         hash.Update(p, n);
         count += n;
       },
-      control);
+      readControl);
   Need(!expected.entry.sizeKnown || count == uint64_t(expected.entry.size),
        "Byte count changed while reading: " + i.entry.path);
+  if (github) return hash.Finish(); // Immutable listed blob; the tree is rechecked below.
   FileEntry after;
   const bool found = i.fromMlsd
       ? RecheckFtpListingEntry(ParseLocation(i.entry.path), after, control)
@@ -399,10 +407,23 @@ CompareResult CompareFolders(const CompareRequest &r,
   result.rightToLeft = r.rightToLeft;
   bool finalChecksPassed = false;
   try {
-    if (ParseLocation(r.left).Local() && ParseLocation(r.right).Local())
+    const auto leftLocation = ParseLocation(r.left), rightLocation = ParseLocation(r.right);
+    const bool gitHubPlan = (leftLocation.GitHub() && rightLocation.Local()) ||
+                            (rightLocation.GitHub() && leftLocation.Local());
+    if (gitHubPlan) {
+      result.planScope = ComparePlanScope::GitHubToLocal;
+      result.rightToLeft = rightLocation.GitHub();
+    }
+    const auto epoch = gitHubEpoch.load();
+    if (leftLocation.GitHub() || rightLocation.GitHub()) {
+      control.proceed = [&requestControl, epoch] {
+        return epoch == gitHubEpoch.load() && (!requestControl.proceed || requestControl.proceed());
+      };
+    }
+    if (leftLocation.Local() && rightLocation.Local())
       result.planScope = ComparePlanScope::Local;
-    const auto source = ParseLocation(r.rightToLeft ? r.right : r.left);
-    const auto destination = ParseLocation(r.rightToLeft ? r.left : r.right);
+    const auto &source = result.rightToLeft ? rightLocation : leftLocation;
+    const auto &destination = result.rightToLeft ? leftLocation : rightLocation;
     if (source.scheme == "ftp" && destination.Local())
       result.planScope = ComparePlanScope::FtpToLocal;
     Need(r.entryLimit > 0 && !r.left.empty() && !r.right.empty(),
@@ -414,7 +435,7 @@ CompareResult CompareFolders(const CompareRequest &r,
         (ContainsNestedRoot(left, right.at("").native) ||
          ContainsNestedRoot(right, left.at("").native)))
       result.planScope = ComparePlanScope::Overlapping;
-    const auto &version = r.rightToLeft ? rightGuard : leftGuard;
+    const auto &version = result.rightToLeft ? rightGuard : leftGuard;
     if (source.Archive() && destination.Local() && source.archive.size() > 4 &&
         !strcasecmp(source.archive.c_str() + source.archive.size() - 4, ".zip")) {
       auto probe = control;
@@ -466,17 +487,19 @@ CompareResult CompareFolders(const CompareRequest &r,
         } else
           e.state = onlyRight ? CompareState::OnlyRight : CompareState::OnlyLeft;
         const bool ftpPlan = result.planScope == ComparePlanScope::FtpToLocal;
-        if (result.HasCopyPlan()) {
+        if (result.HasPlan()) {
           auto &present = onlyRight ? b->second : a->second;
-          if (onlyRight != r.rightToLeft) {
+          if (onlyRight != result.rightToLeft) {
             if (ftpPlan && e.state == CompareState::Unverified && ftpExactLookup)
               CheckUnlistedFtpName(e, *parent, present.entry.name, onlyRight, ftpExactLookup, control);
             e.plan = e.state == CompareState::Unverified ? ComparePlan::LocalNotListed :
                      (onlyRight ? ComparePlan::KeepRight : ComparePlan::KeepLeft);
           } else if (!S_ISDIR(parent->second.native.st_mode)) {
             e.plan = ComparePlan::Conflict;
-            e.detail = std::string(r.rightToLeft ? "The left-side" : "The right-side") +
+            e.detail = std::string(result.rightToLeft ? "The left-side" : "The right-side") +
                        " parent is not a folder: " + parent->first;
+          } else if (gitHubPlan && !present.entry.directory && !present.entry.link) {
+            e.plan = ComparePlan::MissingLocalFile;
           } else if (ftpPlan && !present.entry.directory && !present.entry.link &&
                      (!r.checksum || !present.fromMlsd || !present.entry.sizeKnown)) {
             e.plan = ComparePlan::MissingLocalFile;
@@ -489,9 +512,9 @@ CompareResult CompareFolders(const CompareRequest &r,
             const auto immediate = slash == std::string::npos ? "" : name.substr(0, slash);
             try {
               if (ftpPlan)
-                (r.rightToLeft ? e.rightHash : e.leftHash) = Digest(present, control);
+                (result.rightToLeft ? e.rightHash : e.leftHash) = Digest(present, control);
               e.copyFile = std::make_shared<HeldComparedFile>(
-                  present, r.rightToLeft ? right : left, r.rightToLeft ? left : right,
+                  present, result.rightToLeft ? right : left, result.rightToLeft ? left : right,
                   immediate, parent->first);
             } catch (const std::runtime_error &error) {
               e.plan = ComparePlan::Review;
@@ -550,7 +573,7 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.detail = error.what();
           }
         }
-        if (result.HasCopyPlan())
+        if (result.HasPlan())
           e.plan = PlanForPair(e.state);
       }
       if (e.state == CompareState::Verified)
@@ -566,8 +589,24 @@ CompareResult CompareFolders(const CompareRequest &r,
     }
     // Re-list names and identities so missing/unreadable or changing trees
     // never turn into a successful comparison of a partial scan.
-    Validate(left, Scan(r.left, r.entryLimit, control), control);
-    Validate(right, Scan(r.right, r.entryLimit, control), control);
+    auto validateTree = [&](const Tree &tree, const std::string &path) {
+      if (!ParseLocation(path).GitHub()) {
+        Validate(tree, Scan(path, r.entryLimit, control), control);
+        return;
+      }
+      // Tree IDs cover all descendant names, subtrees and blob revisions.
+      FileEntry current;
+      Need(StatFile(path, current, control) && tree.at("").entry.SameRevision(current),
+           "The GitHub folder changed during comparison. Run it again.");
+    };
+    if (leftLocation.GitHub()) {
+      validateTree(right, r.right);
+      validateTree(left, r.left);
+    } else {
+      validateTree(left, r.left);
+      validateTree(right, r.right);
+    }
+    control.Check();
     Need(leftGuard == ArchiveGuard(r.left) &&
              rightGuard == ArchiveGuard(r.right),
          "An archive changed during comparison. Run it again.");
@@ -595,7 +634,7 @@ CompareResult CompareFolders(const CompareRequest &r,
     result.verified = result.sizeOnly = result.different = 0;
     result.unverified = result.entries.size();
     for (auto &entry : result.entries) {
-      if (result.planScope == ComparePlanScope::FtpToLocal)
+      if (result.planScope == ComparePlanScope::FtpToLocal || result.planScope == ComparePlanScope::GitHubToLocal)
         entry.plan = ComparePlan::Review;
       entry.leftBytes = entry.rightBytes = -1;
       entry.leftHash.clear();

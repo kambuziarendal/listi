@@ -16,7 +16,7 @@ bool ObjectId(const std::string &id) {
   throw std::runtime_error("GitHub returned an invalid or incomplete directory listing.");
 }
 std::vector<FileEntry> Tree(const Location &folder, const std::string &id,
-                            const TransferControl &control) {
+                            const TransferControl &control, std::string *resolved = nullptr) {
   std::string json;
   GetGitHubObject(folder, "trees/" + id, false, [&](const char *p, size_t n) {
     if (n > 16 * 1024 * 1024 - json.size())
@@ -67,6 +67,7 @@ std::vector<FileEntry> Tree(const Location &folder, const std::string &id,
       InvalidTree();
     files.push_back(std::move(file));
   }
+  if (resolved) *resolved = treeId;
   return files;
 }
 }
@@ -95,12 +96,28 @@ std::vector<FileEntry> ListGitHub(const Location &location, const TransferContro
   for (auto &entry : entries) entry.providerIdentity += suffix;
   return entries;
 }
+// A comparison walks children from one observed Git tree, not a series of
+// independently resolved HEADs. The caller rechecks its selected root last.
+std::vector<FileEntry> ListGitHubTree(const FileEntry &directory, const TransferControl &control) {
+  CheckGitHubRow(directory.providerIdentity);
+  const auto id = directory.providerIdentity.substr(0, 40);
+  if (!directory.directory || directory.link || !ObjectId(id))
+    InvalidTree();
+  auto entries = Tree(ParseLocation(directory.path), id, control);
+  CheckGitHubRow(directory.providerIdentity);
+  for (auto &entry : entries) entry.providerIdentity += directory.providerIdentity.substr(40);
+  return entries;
+}
 bool StatGitHub(const Location &location, FileEntry &entry, const TransferControl &control) {
   if (location.path == "/") {
-    ListGitHub(location, control); // An inaccessible repository is not an empty root.
+    const auto suffix = GitHubRowSuffix();
+    std::string tree;
+    Tree(location, "HEAD", control, &tree); // An inaccessible repository is not an empty root.
+    CheckGitHubRow(tree + suffix);
     entry = {};
     entry.path = location.URL();
     entry.directory = true;
+    entry.providerIdentity = tree + suffix;
     return true;
   }
   const auto url = location.URL();

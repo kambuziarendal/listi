@@ -33,7 +33,7 @@ enum class ComparePlan {
   UncheckedContent,
   Review
 };
-enum class ComparePlanScope { NotLocal, Local, ZipToLocal, FtpToLocal, Overlapping };
+enum class ComparePlanScope { NotLocal, Local, ZipToLocal, FtpToLocal, GitHubToLocal, Overlapping };
 struct ComparedFolder {
   std::string path, canonical;
   dev_t device = -1;
@@ -66,6 +66,7 @@ struct CompareResult {
   bool rightToLeft = false;
   bool ftpRowsValidated = false; // Both visible inventories were read and rechecked.
   bool CanCopy() const { return HasCopyPlan() && (complete || ftpRowsValidated); }
+  bool HasPlan() const { return HasCopyPlan() || planScope == ComparePlanScope::GitHubToLocal; }
   bool HasCopyPlan() const {
     return planScope == ComparePlanScope::Local || planScope == ComparePlanScope::ZipToLocal ||
            planScope == ComparePlanScope::FtpToLocal;

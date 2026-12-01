@@ -967,6 +967,19 @@ select the desired candidates, review the paths and confirm. Each download is
 staged and checked against its planned bytes before exclusive local publication.
 Changed or incomplete downloads and occupied names are not accepted as copies.
 The server is never modified.
+
+With a GitHub repository folder in one panel and a local folder in the other,
+open **View > Compare folders...**. GitHub is the source whichever side it
+is on. **Compare names and sizes** shows missing local files and folders,
+local-only entries to keep and conflicts; use **Show matching entries** to
+see equal-size files marked unchecked. **Compare with SHA-256** reads the
+listed Git blobs and local file contents to verify equal-size pairs. Links
+and submodules are not followed. The scan walks the selected default-branch
+tree and rechecks its revision and the local inventory before confirming the
+results. A failed or truncated listing is not an empty folder.
+This plan never copies or deletes. Public repos need no login; private ones
+use the current GitHub access. Logging out closes GitHub comparisons.
+
 An open local .zip archive (including an internal folder) can be the source
 for a local destination. Choose the direction from the ZIP panel, compare,
 select missing regular files and review **Confirm copy**. The archive is
