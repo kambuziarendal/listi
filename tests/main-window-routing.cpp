@@ -1491,7 +1491,12 @@ int main(int argc, char **argv) {
     assert(accept->Invoke() == B_OK);
     waitFor([&] {
       std::string current = jobHistory->Text();
-      return accepted.seen && current.find("destination changed", previousJobs.size()) != std::string::npos;
+      if (!accepted.seen || current.size() <= previousJobs.size())
+        return false;
+      // Recent activity puts new notices above the existing history.
+      const size_t newBytes = current.size() - previousJobs.size();
+      return current.compare(newBytes, previousJobs.size(), previousJobs) == 0 &&
+             current.find("destination changed") < newBytes;
     });
     assert(window->RemoveFilter(&accepted));
     waitFor([&] { return !pane->IsScanning(); });
