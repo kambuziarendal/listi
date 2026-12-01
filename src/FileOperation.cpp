@@ -1159,6 +1159,8 @@ struct Runner {
             unsigned depth = 0) {
     Outcome(src, dst);
     const size_t before = mutations;
+    struct stat retrySource{};
+    const auto requested = dst;
     bool folder = false;
     auto recordPartial = [&] {
       if (before == mutations)
@@ -1174,7 +1176,7 @@ struct Runner {
       for (;;) {
         KeptMatch kept;
         try {
-          complete = CopyEntry(src, dst, depth, folder, kept, retryConflict);
+          complete = CopyEntry(src, dst, depth, folder, kept, retryConflict, retrySource);
           break;
         } catch (const StaleKeepBoth &) {
           // No destination was published. Never reinterpret vanished files
@@ -1196,11 +1198,20 @@ struct Runner {
     } catch (const std::runtime_error &error) {
       recordPartial();
       Problem(src, error.what());
+      if (h.report && S_ISREG(retrySource.st_mode) && requested == dst &&
+          Outcome(src).status == "failed" && before == mutations) {
+        NodeIdentity parent = guardedJob->expectedDestination;
+        if (depth && !copyDirectories.empty()) {
+          const auto &dir = copyDirectories.back().target;
+          parent = {int32_t(dir.st_dev), int64_t(dir.st_ino)};
+        }
+        h.report->RecordRetry(src, dst, retrySource, parent);
+      }
       throw;
     }
   }
   bool CopyEntry(const std::string &src, std::string &dst, unsigned depth,
-                 bool &folder, KeptMatch &kept, bool retryConflict) {
+                 bool &folder, KeptMatch &kept, bool retryConflict, struct stat &retrySource) {
     Check();
     if (depth > 64)
       throw std::runtime_error("Folder tree exceeds the safe copy depth");
@@ -1210,6 +1221,8 @@ struct Runner {
       Fail(src);
     if (comparedFile && (!S_ISREG(st.st_mode) || !SameEntry(*comparedFile, st)))
       throw std::runtime_error(src + ": source changed since comparison");
+    if (h.report && PlainCopy() && S_ISREG(st.st_mode))
+      retrySource = st;
     folder = S_ISDIR(st.st_mode);
     if (h.fileSize && S_ISREG(st.st_mode))
       h.fileSize(src, st.st_size);
@@ -1624,11 +1637,13 @@ struct Runner {
         detail += std::string("Kept both by rule: ") + LabelsFor(kept->rule).matched + ".";
       }
     } catch (const RemovableCopyInterrupted &) {
+      retrySource = {};
       recovery.NoteFailure(false);
       // The mount may still answer cached lookups or hang on cleanup. Never
       // remove a similarly named stage by path on a reconnected disk.
       throw;
     } catch (...) {
+      if (published) retrySource = {};
       bool cancelled = false;
       try { throw; }
       catch (const Cancelled &) { cancelled = true; }
@@ -1636,6 +1651,7 @@ struct Runner {
         try {
           CheckRemovableFailure(error);
         } catch (const RemovableCopyInterrupted &) {
+          retrySource = {};
           recovery.NoteFailure(false);
           throw;
         }
@@ -1660,14 +1676,17 @@ struct Runner {
             FlushDestination(parentDirectory, parentIdentity.st_dev, true);
             recovery.Retire();
           } catch (const RemovableCopyInterrupted &error) {
+            retrySource = {};
             AddError(tmp + ": " + error.what() +
                                     " Staging recovery record retained.");
             throw;
           } catch (const std::exception &error) {
+            retrySource = {};
             AddError(tmp + ": " + error.what() +
                                     " Staging recovery record retained.");
           }
         } else {
+          retrySource = {};
           AddError(tmp + ": temporary name retained for manual inspection.");
         }
       }

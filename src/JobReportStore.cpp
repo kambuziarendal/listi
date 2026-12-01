@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "JobReportStore.h"
 #include "FileOperation.h"
+#include "FileRevisionKey.h"
+#include <stdexcept>
 
 #include <sqlite3.h>
 #include <algorithm>
@@ -85,8 +87,11 @@ struct JobReportStore::State {
   ~State() { sqlite3_close_v2(db); }
 };
 
+JobReportStore::JobReportStore(std::string destination, NodeIdentity folder, std::unique_ptr<State> storage)
+    : copyDestination(std::move(destination)), copyFolder(folder), state(std::move(storage)) {}
+
 JobReportStore::JobReportStore(std::string destination, NodeIdentity folder)
-    : copyDestination(std::move(destination)), copyFolder(folder), state(std::make_unique<State>()) {
+    : JobReportStore(std::move(destination), folder, std::make_unique<State>()) {
   auto &s = *state;
   // Empty filename is SQLite's private temporary database, removed on close.
   // Set the temp store and cache explicitly; the history's page cache is small.
@@ -98,6 +103,7 @@ JobReportStore::JobReportStore(std::string destination, NodeIdentity folder)
           "PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF;"
           "CREATE TABLE entries(id INTEGER PRIMARY KEY, lookup TEXT UNIQUE, src TEXT NOT NULL,"
           " dst TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL, digest TEXT NOT NULL, revision TEXT NOT NULL);"
+          "CREATE TABLE retry(src TEXT PRIMARY KEY, dst TEXT NOT NULL, revision TEXT NOT NULL, dev INTEGER, node INTEGER);"
           "CREATE TABLE errors(id INTEGER PRIMARY KEY, message TEXT NOT NULL);",
           nullptr, nullptr, nullptr) != SQLITE_OK ||
       !s.write.Prepare(s.db,
@@ -169,6 +175,86 @@ void JobReportStore::AddError(const std::string &message) {
   if (s.recentErrors.size() == kEmergencyRows)
     s.recentErrors.erase(s.recentErrors.begin());
   s.recentErrors.push_back(message);
+}
+
+void JobReportStore::RecordRetry(const std::string &source, const std::string &destination,
+                                 const struct stat &revision, NodeIdentity parent) {
+  auto &s = *state;
+  Statement insert;
+  if (s.incomplete || parent.device < 0 || !S_ISREG(revision.st_mode))
+    return;
+  // A repeated/ambiguous claim to the same source is not a retry authority.
+  if (!insert.Prepare(s.db, "INSERT INTO retry VALUES(?,?,?,?,?) ON CONFLICT(src) DO UPDATE SET revision=''")
+      || !Bind(insert.stmt, 1, source) || !Bind(insert.stmt, 2, destination)
+      || !Bind(insert.stmt, 3, FileRevisionKey(revision))
+      || sqlite3_bind_int64(insert.stmt, 4, parent.device) != SQLITE_OK
+      || sqlite3_bind_int64(insert.stmt, 5, parent.inode) != SQLITE_OK
+      || sqlite3_step(insert.stmt) != SQLITE_DONE)
+    s.incomplete = true;
+}
+
+JobReportStore::RetryWitness JobReportStore::RetryFor(const EntryOutcome &row) const {
+  auto &s = *state;
+  std::lock_guard<std::mutex> guard(s.lock);
+  Statement query;
+  if (row.status != "failed" || s.incomplete ||
+      !query.Prepare(s.db, "SELECT revision,dev,node FROM retry WHERE src=? AND dst=?") ||
+      !Bind(query.stmt, 1, row.source) || !Bind(query.stmt, 2, row.destination) ||
+      sqlite3_step(query.stmt) != SQLITE_ROW)
+    return {};
+  return {String(query.stmt, 0), {sqlite3_column_int(query.stmt, 1), sqlite3_column_int64(query.stmt, 2)}};
+}
+
+namespace {
+struct ConnectionHandle {
+  sqlite3 *db = nullptr;
+  ~ConnectionHandle() { sqlite3_close_v2(db); }
+};
+}
+void JobReportStore::SaveSnapshot(const std::string &path, const std::string &title,
+                                  const std::string &summary) {
+  ConnectionHandle output;
+  if (Incomplete() || sqlite3_open_v2(path.c_str(), &output.db,
+      SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nullptr) != SQLITE_OK)
+    throw std::runtime_error("Cannot open saved copy report.");
+  auto *backup = sqlite3_backup_init(output.db, "main", state->db, "main");
+  if (!backup)
+    throw std::runtime_error("Cannot start saving copy details.");
+  const auto copied = sqlite3_backup_step(backup, -1);
+  const auto finished = sqlite3_backup_finish(backup);
+  if (copied != SQLITE_DONE || finished != SQLITE_OK ||
+      sqlite3_exec(output.db, "PRAGMA synchronous=FULL; CREATE TABLE report(title,summary,folder,dev,node);",
+                   nullptr, nullptr, nullptr) != SQLITE_OK)
+    throw std::runtime_error("Could not save complete copy details.");
+  Statement header;
+  if (!header.Prepare(output.db, "INSERT INTO report VALUES(?,?,?,?,?)")
+      || !Bind(header.stmt, 1, title) || !Bind(header.stmt, 2, summary)
+      || !Bind(header.stmt, 3, copyDestination)
+      || sqlite3_bind_int(header.stmt, 4, copyFolder.device) != SQLITE_OK
+      || sqlite3_bind_int64(header.stmt, 5, copyFolder.inode) != SQLITE_OK
+      || sqlite3_step(header.stmt) != SQLITE_DONE)
+    throw std::runtime_error("Could not finish saved copy report.");
+}
+
+std::shared_ptr<JobReportStore> JobReportStore::OpenSnapshot(const std::string &path,
+                                               std::string &title, std::string &summary) {
+  ConnectionHandle input;
+  Statement header;
+  if (sqlite3_open_v2(path.c_str(), &input.db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW,
+                      nullptr) != SQLITE_OK ||
+      !header.Prepare(input.db, "SELECT title,summary,folder,dev,node,(SELECT count(*) FROM entries),"
+                                "(SELECT count(*) FROM errors) FROM report") ||
+      sqlite3_step(header.stmt) != SQLITE_ROW)
+    throw std::runtime_error("Saved copy report could not be read: " + path);
+  title = String(header.stmt, 0);
+  summary = String(header.stmt, 1);
+  NodeIdentity folder{sqlite3_column_int(header.stmt, 3), sqlite3_column_int64(header.stmt, 4)};
+  auto s = std::make_unique<State>();
+  s->db = input.db;
+  input.db = nullptr;
+  s->outcomes = sqlite3_column_int64(header.stmt, 5);
+  s->errors = s->storedErrors = sqlite3_column_int64(header.stmt, 6);
+  return std::shared_ptr<JobReportStore>(new JobReportStore(String(header.stmt, 2), folder, std::move(s)));
 }
 
 void JobReportStore::Seal() {

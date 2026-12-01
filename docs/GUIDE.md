@@ -455,9 +455,26 @@ activity** lists messages newest first with local timestamps. Dismissing the
 newest notice does not dismiss older errors or remove them from the log. A
 specific job shows its source and destination paths where available. Large
 reports have multiple pages, with errors first.
-Listi keeps temporary reports for the newest 24 finished jobs in this window.
-They are not saved across sessions. **Clear finished** releases the reports
-without cancelling jobs or removing recovery records.
+The current window keeps the newest 24 finished jobs. In addition, Listi saves
+the newest 24 finished local copy reports in your user settings
+(`Listi_copy_reports/`). These include paths and outcomes, not file contents.
+After restarting, open **Operations > Details**, click **Saved copies** and
+choose a timestamped job in the **Job** menu. This only reads the reports; it
+does not open the recorded source files or start a job. **Clear finished**
+clears the window’s list; it does not remove saved copies or recovery records.
+
+For a partially failed local copy, choose **Preview retry…**. The preview
+checks failed entries on the current report page. If necessary, cancel the
+preview and use **Next** to inspect another page. A regular file is eligible
+only with a recorded source revision, the original destination folders and
+a still-unused target name. Changed, unverified, copied, skipped, partial and
+unprocessed entries are not retried. Old or incomplete details do not grant
+permission to copy. Select one eligible file and choose **Confirm retry**;
+**Cancel** queues nothing. The worker checks the source revision and folder
+identities again and creates the final name exclusively. A retry records a
+separate copy job; it does not edit the original report. Source revisions use
+filesystem identity, size, modification and change times; they are not content
+hashes or a snapshot of lost source data.
 **Listi → Review interrupted operations…** shows recorded paths without touching
 the affected volumes. Choose **Check local paths** for an optional identity
 check. You can close the review while a check is pending. It never resumes

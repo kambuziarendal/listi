@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "support/CopyReportSettings.h"
 #include "ApplicationServices.h"
 #include "Common.h"
 #include "MainWindow.h"
@@ -25,11 +26,10 @@
 namespace fs = std::filesystem;
 using namespace Listi;
 static fs::path folder;
-extern "C" BString __real__Z12SettingsPathPKc(const char *);
 extern "C" BString __wrap__Z12SettingsPathPKc(const char *name) {
   if (!strcmp(name, "Listi_search_history"))
     return (folder / "history").c_str();
-  return __real__Z12SettingsPathPKc(name);
+  return AuditSettingsPath(name);
 }
 
 int main(int argc, char **argv) {

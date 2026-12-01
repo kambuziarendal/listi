@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <GroupView.h>
+#include "OperationQueue.h"
+#include "CopyReportHistory.h"
 #include <map>
 #include <string>
 class OperationQueue;
 class BPopUpMenu;
 class BMenuItem;
 class BButton;
+class BMenuField;
 class BTextView;
 
 namespace Listi {
@@ -34,6 +37,15 @@ private:
   void SetState(int64 id, const char *state, bool waiting);
   void Display();
   void ClearFinished();
+  void LoadSaved();
+  void PreviewRetry();
+  std::shared_ptr<const OperationQueue::JobReport> Report(int64);
+  std::map<int64, std::shared_ptr<const OperationQueue::JobReport>> saved;
+  std::vector<Listi::CopyRetry> candidates;
+  int64 nextSavedId = -1, previewSerial = 0;
+  BButton *loadSaved, *previewRetry, *confirmRetry, *cancelRetry;
+  BMenuField *retryField;
+  BPopUpMenu *retryNames;
   void PrependActivity(const std::string &line);
   OperationQueue *queue;
   BPopUpMenu *jobs;

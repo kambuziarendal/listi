@@ -7,7 +7,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
-namespace Listi { enum class CopyRule; }
+namespace Listi { enum class CopyRule; struct CopyRetry; }
 class BView;
 class BGroupView;
 class BMessageRunner;
@@ -17,6 +17,7 @@ public:
   explicit OperationQueue(BMessenger main);
   ~OperationQueue();
   int64 Enqueue(const Listi::Job &);
+  int64 EnqueueRetry(const Listi::CopyRetry &);
   bool CanUndoBulkRename();
   int64 EnqueueBulkRenameUndo();
   void SetCompact(bool);
@@ -41,6 +42,7 @@ public:
   struct JobReport {
     std::string summary;
     std::shared_ptr<const Listi::JobReportStore> details;
+    std::string savedPath;
   };
   static constexpr size_t kFinishedReportLimit = 24;
   // The newest finished reports by job ID, until cleared or the window closes.
@@ -61,8 +63,9 @@ private:
   struct QueuedJob {
     int64 operation = 0;
     Listi::Job job;
+    std::optional<struct stat> retryRevision;
   };
-  int64 EnqueueLocked(const Listi::Job &);
+  int64 EnqueueLocked(const Listi::Job &, std::optional<struct stat> retry = {});
   void Loop();
   void Publish(const BMessage &);
   void Finish(BMessage &, std::shared_ptr<Listi::JobReportStore>);

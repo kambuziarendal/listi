@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
 #include "CopyRulePreview.h"
+#include "CopyReportHistory.h"
+#include "ComparedCopyJob.h"
 #include "UnavailableVolume.h"
 #include "JobResultsView.h"
 #include "ArchivePasswords.h"
@@ -913,13 +915,19 @@ int64 OperationQueue::EnqueueBulkRenameUndo() {
     return 0;
   return EnqueueLocked(*lastBulkRename);
 }
-int64 OperationQueue::EnqueueLocked(const Listi::Job &j) {
+int64 OperationQueue::EnqueueRetry(const Listi::CopyRetry &plan) {
+  auto revision = plan.Check(true);
+  auto job = plan.Prepare(revision);
+  std::lock_guard<std::mutex> lock(mutex);
+  return EnqueueLocked(job, revision);
+}
+int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct stat> retry) {
   const int64 operation = ++operationSerial;
   // Publish acceptance under the same lock as insertion so a fast worker or
   // a cancellation can never present the terminal event before the job exists.
   BMessage accepted(kJobAccepted);
   accepted.AddInt64("operation", operation);
-  std::string title = Verb(j.action);
+  std::string title = retry ? "Retry copy" : Verb(j.action);
   const auto leaf =
       Listi::Leaf(j.sources.empty() ? j.destination : j.sources.front());
   if (!leaf.empty()) {
@@ -929,7 +937,7 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j) {
   }
   accepted.AddString("title", title.c_str());
   events.push_back(accepted);
-  jobs.push_back({operation, j});
+  jobs.push_back({operation, j, retry});
   count++;
   changed.notify_all();
   return operation;
@@ -1026,8 +1034,23 @@ void OperationQueue::Finish(
       done.FindString("retainedDestination", &destination) == B_OK)
     reportSummary += std::string("\nComplete copy retained at: ") + destination +
                      "\nSource left intact: " + source;
+  std::string savedPath;
+  if (done.HasString("saveCopyTitle")) {
+    try {
+      std::string warning;
+      savedPath = Listi::SaveCopyReport(*details, done.GetString("saveCopyTitle", ""), reportSummary, warning);
+      if (!warning.empty()) {
+        reportSummary += "\n" + warning;
+        done.AddString("error", warning.c_str());
+      }
+    } catch (const std::exception &error) {
+      const std::string notice = std::string("Copy report not confirmed saved: ") + error.what();
+      reportSummary += "\n" + notice;
+      done.AddString("error", notice.c_str());
+    }
+  }
   auto report = std::make_shared<JobReport>(
-      JobReport{std::move(reportSummary), std::move(details)});
+      JobReport{std::move(reportSummary), std::move(details), std::move(savedPath)});
   {
     std::lock_guard<std::mutex> lock(mutex);
     reports.emplace(done.GetInt64("operation", 0), std::move(report));
@@ -1362,7 +1385,9 @@ void OperationQueue::Loop() {
       main.SendMessage(&file, (BHandler *)nullptr, 500000);
     };
     Listi::Result result;
-    if (unavailable.empty())
+    if (unavailable.empty() && queued.retryRevision)
+      result = Listi::RunComparedCopy(job, hooks, *queued.retryRevision);
+    else if (unavailable.empty())
       result = Listi::Run(job, hooks);
     else
       result.errors.push_back(unavailable);
@@ -1434,6 +1459,14 @@ void OperationQueue::Loop() {
     if (details.Incomplete())
       summary << ". Job report storage unavailable; some details may be missing.";
     done.AddString("result", summary);
+    if (hooks.captureReceipt && !job.sources.empty() &&
+        std::all_of(job.sources.begin(), job.sources.end(), [](const auto &p) {
+          return !p.empty() && p.front() == '/';
+        })) {
+      const auto label = std::string(queued.retryRevision ? "Retry copy: " : "Copy: ") +
+                         Listi::Leaf(job.sources.front());
+      done.AddString("saveCopyTitle", Listi::TimestampedActivity(label).c_str());
+    }
     if (result.NeedsRecoveryAttention())
       done.AddBool("seriousResult", true);
     if (!result.interruptedCopyFolder.empty())

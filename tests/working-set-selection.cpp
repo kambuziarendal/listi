@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "support/CopyReportSettings.h"
 #include "ApplicationServices.h"
 #include "CommandPalette.h"
 #include "MainWindow.h"
@@ -35,10 +36,9 @@
 namespace fs = std::filesystem;
 using namespace Listi;
 static std::string privateStore;
-extern "C" BString __real__Z12SettingsPathPKc(const char *);
 extern "C" BString __wrap__Z12SettingsPathPKc(const char *name) {
   if (!strcmp(name, "Listi_working_sets")) return privateStore.c_str();
-  return __real__Z12SettingsPathPKc(name);
+  return AuditSettingsPath(name);
 }
 
 template<class Condition>

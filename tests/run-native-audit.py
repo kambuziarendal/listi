@@ -19,7 +19,7 @@ SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
 REQUIRED = """
 file-operation-faults trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
-operation-queue copy-receipt job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
+operation-queue copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
 archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare compare-selected-copy duplicate-review checksum-manifest-core file-parts-core
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
@@ -367,12 +367,17 @@ def run():
                       SRC / "VirtualLocation.cpp", SRC / "Sha256.cpp",
                       SRC / "FolderCompare.cpp",
                       SRC / "RecoveryInventory.cpp", SRC / "MessageStore.cpp"]
+        wraps = list(WRAPS.get(name, []))
+        has_settings = any(path.name == "ApplicationServices.o" for path in inputs)
+        if has_settings and "_Z12SettingsPathPKc" not in wraps:
+            inputs = [*inputs, ROOT / "tests/support/CopyReportSettings.cpp"]
+            wraps.append("_Z12SettingsPathPKc")
         binary = OUTPUT / name
         subprocess.run([
             *compiler, *shlex.split(config["flags"]), ROOT / "tests" / f"{name}.cpp",
             *inputs, *shlex.split(config["libraries"]),
             *(["-lgame"] if name == "folder-peek" else []),
-            *(f"-Wl,--wrap={symbol}" for symbol in WRAPS.get(name, [])),
+            *(f"-Wl,--wrap={symbol}" for symbol in wraps),
             "-o", binary,
         ], cwd=SRC, check=True)
         if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")

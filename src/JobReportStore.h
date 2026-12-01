@@ -33,6 +33,14 @@ public:
   EntryOutcome FindOutcome(const std::string &source);
   void WriteOutcome(const EntryOutcome &entry, bool update);
   void AddError(const std::string &message);
+  // Only a definite failure before publication may acquire a retry witness.
+  void RecordRetry(const std::string &source, const std::string &destination,
+                   const struct stat &revision, NodeIdentity parent);
+  struct RetryWitness { std::string revision; NodeIdentity parent; };
+  RetryWitness RetryFor(const EntryOutcome &) const;
+  void SaveSnapshot(const std::string &path, const std::string &title, const std::string &summary);
+  static std::shared_ptr<JobReportStore> OpenSnapshot(const std::string &path,
+                                                       std::string &title, std::string &summary);
   void Seal();
   bool Incomplete() const;
   size_t OutcomeCount() const;
@@ -41,6 +49,7 @@ public:
 
 private:
   struct State;
+  JobReportStore(std::string, NodeIdentity, std::unique_ptr<State>);
   std::unique_ptr<State> state;
 };
 } // namespace Listi
