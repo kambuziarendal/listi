@@ -3,6 +3,8 @@
 #include "ColumnRows.h"
 #include "PropertiesWindow.h"
 #include "FileProperties.h"
+#include "FolderSize.h"
+#include "PathList.h"
 #include "ThemeTextView.h"
 #include "Utf8Prefix.h"
 #include <Button.h>
@@ -12,6 +14,7 @@
 #include <algorithm>
 #include "AdaptiveColumnList.h"
 #include <ColumnTypes.h>
+#include <GroupView.h>
 #include <LayoutBuilder.h>
 #include <MenuField.h>
 #include <MenuItem.h>
@@ -30,6 +33,8 @@ using namespace Listi;
 constexpr uint32 kRefresh = 'prrf', kEdit = 'pred', kNew = 'prnw',
                  kSave = 'prsv', kRemove = 'prrm', kDiscard = 'prdc',
                  kPermissions = 'prpm', kFinished = 'prdn', kCanQuit = 'prcq';
+constexpr uint32 kMeasureSize = 'prsz', kSizeFinished = 'prsf',
+                 kSizeOmissions = 'prso';
 std::mutex windowsMutex;
 std::vector<BMessenger> propertyWindows;
 struct AttributeRow : BRow {
@@ -55,6 +60,11 @@ struct Delivery {
   std::string error;
   bool changed = false;
 };
+struct SizeDelivery {
+  std::atomic_bool cancelled{false};
+  std::mutex mutex;
+  FolderSizeResult result;
+};
 class PropertiesWindow : public BWindow {
   std::shared_ptr<PropertySession> session;
   std::shared_ptr<Delivery> delivery = std::make_shared<Delivery>();
@@ -70,6 +80,12 @@ class PropertiesWindow : public BWindow {
   BMenuField *typeField;
   BButton *save, *remove, *discard, *edit, *create, *refresh, *apply;
   BButton *showColumn, *index;
+  BGroupView *sizeGroup;
+  BButton *measureSize, *showOmissions;
+  ThemeTextView *omittedPaths;
+  BView *omissionScroll;
+  BStringView *sizeTotal, *sizeExclusions;
+  std::shared_ptr<SizeDelivery> sizeScan;
   bool busy = false, creating = false, confirmRemove = false;
   bool stale = false, retainPermissions = false;
   std::string originalName, originalValue, cleanPermissions;
@@ -106,7 +122,98 @@ class PropertiesWindow : public BWindow {
     line->SetTruncation(B_TRUNCATE_MIDDLE);
     return line;
   }
+  void SizeStatus(const std::string &total, const std::string &exclusions = {},
+                  const std::string &omissions = {}) {
+    sizeTotal->SetText(total.c_str());
+    sizeTotal->SetToolTip(total.c_str());
+    sizeExclusions->SetText(exclusions.c_str());
+    sizeExclusions->SetToolTip(exclusions.empty() ? nullptr : exclusions.c_str());
+    omittedPaths->SetText(omissions.c_str());
+    if (!omissionScroll->IsHidden(omissionScroll))
+      omissionScroll->Hide();
+    showOmissions->SetLabel("Show omissions");
+    showOmissions->SetEnabled(!omissions.empty());
+  }
+  void ToggleSizeOmissions() {
+    if (omittedPaths->TextLength() == 0)
+      return;
+    if (omissionScroll->IsHidden(omissionScroll)) {
+      omissionScroll->Show();
+      showOmissions->SetLabel("Hide omissions");
+    } else {
+      omissionScroll->Hide();
+      showOmissions->SetLabel("Show omissions");
+    }
+  }
+  void SizeControls() {
+    const bool folder = S_ISDIR(snapshot.stat.st_mode);
+    if (folder && sizeGroup->IsHidden(sizeGroup))
+      sizeGroup->Show();
+    else if (!folder && !sizeGroup->IsHidden(sizeGroup))
+      sizeGroup->Hide();
+    measureSize->SetLabel(sizeScan ? "Cancel scan" : "Calculate folder size");
+    measureSize->SetEnabled(sizeScan ? !sizeScan->cancelled.load()
+                                     : folder && !busy && !stale);
+  }
+  void MeasureSize() {
+    if (sizeScan) {
+      sizeScan->cancelled.store(true);
+      SizeStatus("Cancelling folder-size scan...");
+      SizeControls();
+      return;
+    }
+    if (busy || stale || !S_ISDIR(snapshot.stat.st_mode))
+      return;
+    auto holder = std::make_shared<SizeDelivery>();
+    BMessenger target(this);
+    try {
+      std::thread([holder, target, originalPath = path, expected = snapshot.stat] {
+        FolderSizeResult result;
+        try {
+          result = MeasureFolderSize(originalPath, expected, holder->cancelled);
+        } catch (const std::exception &error) {
+          result.errors = 1;
+          result.omissions.push_back({originalPath, error.what()});
+        }
+        {
+          std::lock_guard<std::mutex> lock(holder->mutex);
+          holder->result = std::move(result);
+        }
+        target.SendMessage(kSizeFinished);
+      }).detach();
+      sizeScan = std::move(holder);
+      SizeStatus("Scanning folder...");
+    } catch (const std::system_error &error) {
+      SizeStatus("Could not start the folder-size scan.", error.what());
+    }
+    SizeControls();
+  }
+  void SizeFinished() {
+    if (!sizeScan)
+      return;
+    auto holder = std::move(sizeScan);
+    std::lock_guard<std::mutex> lock(holder->mutex);
+    const auto &result = holder->result;
+    std::ostringstream total, exclusions, omissions;
+    total << (result.Partial() ? "Partial: " : "") << result.bytes
+          << " logical bytes in " << result.files
+          << (result.files == 1 ? " regular file" : " regular files");
+    if (result.cancelled)
+      total << " (cancelled)";
+    exclusions << "Skipped: " << result.duplicateLinks << " duplicate hard links, "
+               << result.symlinks << " symbolic links, " << result.special
+               << " special entries, " << result.otherVolumes << " other-volume entries, "
+               << result.errors << " errors detected";
+    if (result.omissionsLimited)
+      omissions << "Only the first " << result.omissions.size()
+                << " distinct omissions are listed.\n";
+    for (const auto &omission : result.omissions)
+      omissions << DisplayPathBytes(omission.path) << ": " << omission.reason << '\n';
+    SizeStatus(total.str(), exclusions.str(), omissions.str());
+    SizeControls();
+  }
   void Controls() {
+    SizeControls();
     const bool ready = !busy && !stale;
     bool writable = (editing && editing->editable) || creating;
     name->SetEnabled(ready && creating);
@@ -219,6 +326,29 @@ public:
     details->MakeSelectable(true);
     details->SetExplicitMinSize(BSize(0, 62));
     details->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 72));
+    sizeGroup = new BGroupView(B_VERTICAL, 2);
+    measureSize = new BButton("Calculate folder size", new BMessage(kMeasureSize));
+    sizeTotal = Line("folder size total", "Counts file content, not disk space.");
+    sizeExclusions = Line("folder size exclusions", "");
+    showOmissions = new BButton("Show omissions", new BMessage(kSizeOmissions));
+    showOmissions->SetEnabled(false);
+    omittedPaths = new ThemeTextView("folder size omissions",
+                                     B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
+    omittedPaths->MakeEditable(false);
+    omittedPaths->MakeSelectable(true);
+    omittedPaths->SetWordWrap(true);
+    omissionScroll =
+        new Listi::AdaptiveScrollView("folder size omission list", omittedPaths, false);
+    omissionScroll->SetExplicitMinSize(BSize(0, 70));
+    omissionScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 96));
+    BLayoutBuilder::Group<>(sizeGroup)
+        .AddGroup(B_HORIZONTAL, 8)
+        .Add(measureSize)
+        .Add(sizeTotal)
+        .Add(showOmissions)
+        .End()
+        .Add(sizeExclusions)
+        .Add(omissionScroll);
     permissions = new BTextControl("property permissions",
                                    "Permissions (octal):", "", nullptr);
     apply = new BButton("Apply permissions", new BMessage(kPermissions));
@@ -269,6 +399,7 @@ public:
         .SetInsets(10)
         .Add(location)
         .Add(details)
+        .Add(sizeGroup)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(permissions)
         .Add(apply)
@@ -296,6 +427,7 @@ public:
         .Add(close)
         .End()
         .Add(status);
+    omissionScroll->Hide();
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     {
@@ -308,6 +440,8 @@ public:
     PostMessage(kRefresh);
   }
   ~PropertiesWindow() override {
+    if (sizeScan)
+      sizeScan->cancelled.store(true);
     std::lock_guard<std::mutex> lock(windowsMutex);
     propertyWindows.erase(std::remove(propertyWindows.begin(),
                                       propertyWindows.end(), BMessenger(this)),
@@ -326,6 +460,15 @@ public:
   }
   void MessageReceived(BMessage *message) override {
     switch (message->what) {
+    case kMeasureSize:
+      MeasureSize();
+      break;
+    case kSizeFinished:
+      SizeFinished();
+      break;
+    case kSizeOmissions:
+      ToggleSizeOmissions();
+      break;
     case kCanQuit: {
       bool allowed = QuitRequested();
       if (!allowed)

@@ -606,6 +606,16 @@ editor's limits remain read-only; this is not a MIME editor or bulk attribute to
 Detected concurrent changes block editing, but checks cannot lock out all other
 programs or guarantee power-loss atomicity.
 
+For a local folder, click **Calculate folder size** to count logical bytes in
+regular files below it. Hard links to the same file count once. Symbolic links
+and special entries are skipped; mounted volumes on other devices are not
+scanned. This is not allocated disk space, and does not include attributes or
+directory metadata. **Cancel scan** stops after the current filesystem call and
+keeps the partial total. An omitted volume, a read error or a detected change
+also leaves a partial total. **Show omissions** lists affected paths and
+reasons, with a notice if the list is limited. The scan does not write data
+and is not a filesystem snapshot.
+
 ![Local Properties lists typed BFS attributes for the photograph, including Media:Width and its photo credit](screenshots/properties.png)
 
 *Inspect the stored attribute value and type before editing or adding a Details column.*
