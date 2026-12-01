@@ -105,6 +105,7 @@ class WorkspaceEditor : public BWindow {
   WorkspaceLayout layout;
   WorkspaceProfiles profiles;
   BListView *available, *actions, *profileList;
+  BStringView *bankHint;
   BButton *add, *remove, *earlier, *later;
   BButton *loadProfile, *updateProfile, *renameProfile, *removeProfile;
   BMenuField *panelArrangement, *bankZone, *commandZone, *previewZone;
@@ -149,10 +150,12 @@ class WorkspaceEditor : public BWindow {
 
   void UpdateActionButtons() {
     int32 index = actions->CurrentSelection();
-    add->SetEnabled(available->CurrentSelection() >= 0);
-    remove->SetEnabled(index >= 0);
-    earlier->SetEnabled(index > 0);
-    later->SetEnabled(index >= 0 && index + 1 < actions->CountItems());
+    const bool legacy = !layout.toolbars.customized;
+    bankHint->SetText(legacy ? "Default file actions" : "Named toolbars are active. Edit their buttons on the Toolbars tab.");
+    add->SetEnabled(legacy && available->CurrentSelection() >= 0);
+    remove->SetEnabled(legacy && index >= 0);
+    earlier->SetEnabled(legacy && index > 0);
+    later->SetEnabled(legacy && index >= 0 && index + 1 < actions->CountItems());
   }
 
   void RefreshActions(int32 selected = -1, int32 remaining = -1) {
@@ -214,7 +217,9 @@ class WorkspaceEditor : public BWindow {
     SetChoice(leftSidebar, static_cast<int32>(layout.smidjaSidebar[0]));
     SetChoice(rightSidebar, static_cast<int32>(layout.smidjaSidebar[1]));
     showBank->SetValue(layout.buttons ? B_CONTROL_ON : B_CONTROL_OFF);
-    fullBank->SetEnabled(layout.buttons);
+    fullBank->SetEnabled(!layout.toolbars.customized && layout.buttons);
+    bankZone->SetEnabled(!layout.toolbars.customized);
+    adaptive->SetEnabled(!layout.toolbars.customized);
     fullBank->SetValue(layout.fullActionButtons ? B_CONTROL_ON : B_CONTROL_OFF);
     showCommand->SetValue(layout.command ? B_CONTROL_ON : B_CONTROL_OFF);
     adaptive->SetValue(layout.adaptive ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -363,9 +368,11 @@ class WorkspaceEditor : public BWindow {
                         new BMessage(kActionLater));
 
     fullBank = new BCheckBox("full action buttons", "Use full action buttons", nullptr);
+    bankHint = new BStringView("action bank origin", "");
     auto page = new BGroupView("Action buttons", B_VERTICAL);
     BLayoutBuilder::Group<>(page, B_VERTICAL, 8)
         .SetInsets(B_USE_WINDOW_SPACING)
+        .Add(bankHint)
         .Add(fullBank)
         .AddGroup(B_HORIZONTAL, 8)
         .AddGroup(B_VERTICAL, 5)
@@ -586,6 +593,10 @@ public:
         ReadModules();
         if(message->what!='tbsl' && message->what!='tbit')previousLayout=layout;
         barEditor->Change(message->what,message->GetInt32("index",0));
+        UpdateActionButtons();
+        fullBank->SetEnabled(!layout.toolbars.customized && layout.buttons);
+        bankZone->SetEnabled(!layout.toolbars.customized);
+        adaptive->SetEnabled(!layout.toolbars.customized);
         status->SetText("Toolbar draft. Save to apply, Cancel to discard.");
       } catch(const std::exception &e){status->SetText(e.what());}
       break;
@@ -616,7 +627,7 @@ public:
       actionPath->SetText("");
       break;
     case kShowBankChanged:
-      fullBank->SetEnabled(showBank->Value() == B_CONTROL_ON);
+      fullBank->SetEnabled(!layout.toolbars.customized && showBank->Value() == B_CONTROL_ON);
       break;
     case kActionSelection:
       UpdateActionButtons();
@@ -625,7 +636,7 @@ public:
     case kRemoveAction:
     case kActionEarlier:
     case kActionLater:
-      EditActions(message->what);
+      if (!layout.toolbars.customized) EditActions(message->what);
       break;
     case kProfileSelection:
       UpdateProfileButtons();
