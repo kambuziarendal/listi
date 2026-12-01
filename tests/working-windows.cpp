@@ -149,11 +149,28 @@ public:
 void CheckMoveToWindow() {
   Preferences prefs;
   prefs.workspace = Workspace::einn;
-  auto *source = CreateMainWindow(prefs, {}, {}, false, {}, false);
-  auto *target = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  // Do not time the transfer against an unrelated scan of the user's home.
+  char folder[] = "/tmp/listi-window-transfer-XXXXXX";
+  Check(mkdtemp(folder) != nullptr, "create isolated starting folder for both windows");
+  BrowserRequest start;
+  start.path = folder;
+  auto *source = CreateMainWindow(prefs, {}, {}, false, {}, false, start);
+  auto *target = CreateMainWindow(prefs, {}, {}, false, {}, false, start);
   BMessenger from(source), to(target);
   source->Show();
   target->Show();
+  for (auto browser : {from, to}) {
+    Check(With(browser, [&](BWindow &window) {
+      auto *second = static_cast<PanelTools *>(window.FindView("second panel tools"));
+      second->Files().Navigate(folder);
+      return true;
+    }), "both panes start in the disposable fixture");
+    Check(Wait([&] { return With(browser, [&](BWindow &window) {
+      auto *first = static_cast<PanelTools *>(window.FindView("first panel tools"));
+      auto *second = static_cast<PanelTools *>(window.FindView("second panel tools"));
+      return !first->Files().IsScanning() && !second->Files().IsScanning();
+    }); }), "initial folder scans completed before moving the tab");
+  }
   int64 id = 0;
   Check(With(from, [&](BWindow &w) {
     auto &bar = static_cast<PanelTools *>(w.FindView("first panel tools"))->FolderBar();
@@ -179,6 +196,7 @@ void CheckMoveToWindow() {
   Check(Wait([&] { return !from.IsValid(); }), "source window closes independently");
   to.SendMessage(B_QUIT_REQUESTED);
   Check(Wait([&] { return !to.IsValid(); }), "destination window closes");
+  Check(rmdir(folder) == 0, "remove isolated window-transfer fixture");
 }
 
 void CheckContextDetach() {
