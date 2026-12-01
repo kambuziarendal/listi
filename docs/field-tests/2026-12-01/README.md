@@ -4,8 +4,8 @@ The maintainer ran these tests in Listi on a physical x86_64 PC. The system
 reported Haiku nightly **hrev60507**; an early About screenshot identified
 Listi **0.38.0-9168**. The later round used fixtures supplied for private
 build **0.38.0-9171**. The screenshots below do not show the installed package
-revision or digest. These are observations from the machine, not emulator
-results or a claim that a later fix passed on hardware.
+revision or digest. The original observations and the later revision 9172
+retest are recorded separately below. Neither is an emulator result.
 
 ## Moving a text file to FAT32 and back
 
@@ -62,3 +62,36 @@ with that file. The screenshot shows a decoded frame, not playback over time.
 `Listi-0.38.0-9171-x86_64.hpkg`, SHA-256
 `aa8c3114d8a3649e26ccc5543e1ce65dd5649d6b9afccff3b448c129f5715106`.
 This identifies the supplied package, not a checksum measured on the tester's PC.
+
+## Physical retest with the revision 9172 field package
+
+These are the maintainer's observations on the physical machine after
+receiving `Listi-0.38.0-9172-x86_64.hpkg`. The supplied HPKG's SHA-256 was
+`4c3803f9c46f3da85f8433d1d20ef78a54ac3152107ea92a07cfd325d3b5d884`;
+the screenshots do not independently identify the installed binary.
+
+- **Move to FAT32:** At 03:16:33, job #1 reported creating a file. At
+  03:17:37, Move #2 showed `TESTstyle.txt → /LISTITES.T/TESTstyle.txt`
+  with **0 moved, 1 copied instead, 0 skipped, 0 errors**. Listi said the
+  original stayed in place. No independent comparison of bytes or attributes
+  was reported for this physical run.
+- **Opening a file:** At 03:19:50, Listi reported “Could not open
+  application: File is mistakenly marked as executable”. This was a later
+  open error, not the outcome of Move #2. The message did not identify the
+  file or volume. It does not establish which file permissions were set on
+  the physical machine. The detached Operations window did not come to
+  the front, unlike the tester's earlier stacked case.
+  [Screenshot: detached Operations and the timestamped receipts](9172-detached-operations.jpg).
+- **Archive guidance:** Opening `Tekst ÆØÅ.txt` inside
+  `Listi-filtest-4950.zip` displayed both names and instructed the tester to
+  copy the member to a local folder, then open the copy. This guidance
+  appeared at the top of the **file window**, with **Open operations** and
+  **Dismiss notice**; the tester had seen other notifications in
+  **Operations**. The wording worked, but the tester wanted one consistent
+  place to look for notifications. [Screenshot: archive guidance in the file
+  window](9172-archive-guidance.jpg).
+- **Video and image thumbnails: passed on hardware.** The tester confirmed
+  that both the test video and the image had thumbnails in the folder grid.
+  This is a direct report, not a new screenshot or a playback test. It
+  closes the earlier generic-video-icon observation for the tested file,
+  not for every format or codec.
