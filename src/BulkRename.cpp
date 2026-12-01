@@ -2,6 +2,7 @@
 #include "BulkRename.h"
 #include "JobSnapshot.h"
 #include "NamedEntry.h"
+#include "RenameDate.h"
 #include <deque>
 #include <map>
 #include <set>
@@ -15,21 +16,6 @@ bool SameNode(const struct stat &st, const NodeIdentity &identity) {
          st.st_ino == static_cast<ino_t>(identity.inode);
 }
 
-bool InspectSource(const Job &job, const std::string &source) {
-  const auto before = Leaf(source);
-  const auto original = job.expectedSources.find(source);
-  struct stat st;
-  if (before.empty() || before == "." || before == ".." ||
-      Join(job.destinationFolder, before) != source ||
-      original == job.expectedSources.end() || lstat(source.c_str(), &st) ||
-      !SameNode(st, original->second))
-    throw std::runtime_error("The selected entry changed or is unavailable.");
-  if (S_ISDIR(st.st_mode) &&
-      st.st_dev != static_cast<dev_t>(job.expectedDestination.device))
-    throw std::runtime_error("Mounted volumes cannot be renamed.");
-  return S_ISDIR(st.st_mode);
-}
-
 void InspectFolder(const Job &job) {
   struct stat st;
   if ((job.action != Action::BulkRename && job.action != Action::UndoBulkRename) ||
@@ -40,11 +26,11 @@ void InspectFolder(const Job &job) {
     throw std::runtime_error("The selected folder changed or is unavailable.");
 }
 
-std::string NewName(const std::string &leaf, bool folder,
+std::string NewName(const std::string &leaf, const struct stat &source,
                     const BulkRenameOptions &options, size_t index) {
   std::string stem = leaf, extension;
   const auto dot = leaf.find_last_of('.');
-  if (!folder && dot != std::string::npos && dot > 0 && dot + 1 < leaf.size()) {
+  if (!S_ISDIR(source.st_mode) && dot != std::string::npos && dot > 0 && dot + 1 < leaf.size()) {
     stem = leaf.substr(0, dot);
     extension = leaf.substr(dot);
   }
@@ -61,6 +47,11 @@ std::string NewName(const std::string &leaf, bool folder,
     if (number.size() < options.digits)
       number.insert(0, options.digits - number.size(), '0');
     number.insert(0, " ");
+  }
+  if (options.expandDate) {
+    const auto date = S_ISREG(source.st_mode) ? LocalCalendarDate(source.st_mtime) : "";
+    return ExpandRenameDate(options.prefix, date) + stem +
+           ExpandRenameDate(options.suffix, date) + number + extension;
   }
   return options.prefix + stem + options.suffix + number + extension;
 }
@@ -134,7 +125,7 @@ Job FreezeBulkRename(const std::string &folder,
   FreezeLocalJob(job, folder);
   InspectFolder(job);
   for (const auto &source : selection)
-    InspectSource(job, source);
+    InspectRenameSource(job, source);
   return job;
 }
 
@@ -155,10 +146,10 @@ BulkRenamePreview PreviewBulkRename(const Job &job,
     const auto &source = job.sources[i];
     BulkRenameRow row{Leaf(source), "", ""};
     try {
-      const auto folder = InspectSource(job, source);
+      const auto metadata = InspectRenameSource(job, source);
       const auto override = options.overrides.find(source);
       row.after = override == options.overrides.end()
-                      ? NewName(row.before, folder, options, i)
+                      ? NewName(row.before, metadata, options, i)
                       : override->second;
       preview.job.bulkNames.emplace(source, row.after);
     } catch (const std::runtime_error &error) {

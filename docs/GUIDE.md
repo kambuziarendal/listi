@@ -596,7 +596,15 @@ and the process creation mask allow.
 ### Rename one file or folder
 
 Select one local file or folder and choose **Files > Rename**. Enter a new
-name in the same folder. If that name is already taken, Listi refuses the
+name in the same folder. For a regular local file, turn on **Expand {mtime} in
+name** and enter, for example, `{mtime}-notes.txt`. **New name** shows the
+exact result, such as `2024-02-29-notes.txt`, using the file's modification
+date in local time, not the photo capture date. **Rename** submits that name;
+**Cancel** writes nothing. With expansion off, `{mtime}` is literal text. An
+unavailable date cannot be expanded, and if the date has changed when you
+confirm, refresh and preview again.
+
+If the chosen name is already taken, Listi refuses the
 rename without offering to replace the other entry. This uses ordinary Haiku
 behaviour: Haiku checks whether the name is free, then performs the rename in
 a separate step. If another program creates that exact name between the two
@@ -608,7 +616,13 @@ though you never chose Replace.
 Select two or more entries in one local
 folder and choose **Files > Bulk rename...**. Enter a prefix, suffix, case-sensitive replacement or sequence number, then
 choose **Update preview** to compare current and proposed names.
-Rules preserve extensions. For a swap, select each row, type its complete new
+Rules preserve extensions. To date several proposals, turn on **Expand {mtime}
+in prefix and suffix**, enter `{mtime}-` as the prefix, then update the
+preview. Each regular file uses its own local modification date. A row without
+the required file date is blocked. Original filenames, replacement text and
+individual **Set name** overrides stay literal.
+
+For a swap, select each row, type its complete new
 name and click **Set name**. The preview permits a name another selected row
 will release, but rejects duplicate outputs and occupied, unrelated names.
 In beta the preview does not change any files. Applying or undoing a batch is

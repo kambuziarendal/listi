@@ -3,7 +3,7 @@
 #include "NameFilter.h"
 #include "VirtualFile.h"
 #include <algorithm>
-#include <ctime>
+#include "RenameDate.h"
 #include "NamePattern.h"
 #include <limits>
 #include <stdexcept>
@@ -239,14 +239,9 @@ std::string SelectionSummary::ModifiedDateRange() const {
     return {};
   if (!dated)
     return "modified date unknown";
-  auto date = [](int64_t seconds) -> std::string {
-    const time_t value = static_cast<time_t>(seconds);
-    struct tm local {};
-    char text[32];
-    if (static_cast<int64_t>(value) != seconds || !localtime_r(&value, &local) ||
-        !strftime(text, sizeof(text), "%Y-%m-%d", &local))
-      return "unknown";
-    return text;
+  auto date = [](int64_t seconds) {
+    auto text = Listi::LocalCalendarDate(seconds);
+    return text.empty() ? "unknown" : text;
   };
   const auto first = date(oldestModified);
   const auto last = date(newestModified);

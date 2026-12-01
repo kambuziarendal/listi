@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "InlineAction.h"
 #include "NamedEntry.h"
+#include "RenameDate.h"
+#include "JobSnapshot.h"
+#include <CheckBox.h>
 #include "MainWindow.h"
 #include "AdaptiveScrollView.h"
 #include <StringView.h>
@@ -18,7 +21,7 @@
 #include <utility>
 namespace {
 constexpr uint32 kAccept = 'iacc', kAlternate = 'ialt', kCancel = 'iccl',
-                 kClosed = 'ican', kThird = 'i3rd';
+                 kClosed = 'ican', kThird = 'i3rd', kDatePreview = 'irdp';
 }
 InlineAction::InlineAction(BMessenger receiver, std::function<void()> beforeOpen)
     : BGroupView(B_VERTICAL, 5), target(receiver),
@@ -36,6 +39,8 @@ void InlineAction::Close() {
   Hide();
   name = nullptr;
   nameHint = nullptr;
+  expandDate = nullptr;
+  datePreview = nullptr;
   options = nullptr;
   result.MakeEmpty();
   // Destroy connection password controls immediately, not on the next prompt.
@@ -99,6 +104,19 @@ bool InlineAction::Ask(const char *text, const char *button,
     nameHint->SetTruncation(B_TRUNCATE_END);
     AddChild(nameHint);
   }
+  if (name && result.HasString("renameDate")) {
+    expandDate = new BCheckBox("expand rename date",
+        "Expand {mtime} in name (file modification date, YYYY-MM-DD)",
+        new BMessage(Event(kDatePreview)));
+    AddChild(expandDate);
+    expandDate->SetTarget(this);
+    name->SetModificationMessage(new BMessage(Event(kDatePreview)));
+    datePreview = new BStringView("date name preview", "");
+    datePreview->SetExplicitMinSize(BSize(200, B_SIZE_UNSET));
+    datePreview->SetTruncation(B_TRUNCATE_MIDDLE);
+    AddChild(datePreview);
+    UpdateDatePreview();
+  }
   if (!choices.empty()) {
     options = new BPopUpMenu("Output formats");
     for (const auto &choice : choices)
@@ -151,7 +169,27 @@ bool InlineAction::Connect(BMessenger pane) {
   Show();
   return true;
 }
+std::string InlineAction::ProposedName() const {
+  return expandDate && expandDate->Value() == B_CONTROL_ON
+      ? Listi::ExpandRenameDate(name->Text(), result.GetString("renameDate", ""))
+      : name->Text();
+}
+void InlineAction::UpdateDatePreview() {
+  std::string hint;
+  try {
+    hint = "New name: " + ProposedName();
+  } catch (const std::runtime_error &error) {
+    hint = error.what();
+  }
+  datePreview->SetText(hint.c_str());
+  datePreview->SetToolTip(hint.c_str());
+}
 void InlineAction::MessageReceived(BMessage *message) {
+  if (message->what == kDatePreview) {
+    if (datePreview && message->GetInt64("question", -1) == serial)
+      UpdateDatePreview();
+    return;
+  }
   if (message->what != kAccept && message->what != kAlternate &&
       message->what != kThird && message->what != kCancel) {
     BGroupView::MessageReceived(message);
@@ -163,6 +201,19 @@ void InlineAction::MessageReceived(BMessage *message) {
   if (message->what != kCancel) {
     if (name) {
       std::string value = name->Text();
+      if (expandDate && expandDate->Value() == B_CONTROL_ON) {
+        try {
+          value = ProposedName();
+          if (value != name->Text()) {
+            Listi::ValidateNewEntryName(result.GetString("destinationFolder", ""), value);
+            Listi::RequireJobField(accepted.AddBool("usedRenameDate", true));
+          }
+        } catch (const std::exception &error) {
+          datePreview->SetText(error.what());
+          datePreview->SetToolTip(error.what());
+          return;
+        }
+      }
       if (nameHint) {
         try {
           Listi::ValidateNewEntryName(result.GetString("newEntryIn", ""),

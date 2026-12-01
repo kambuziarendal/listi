@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: MIT
+#include "Common.h"
+#include "MainWindow.h"
+#include "PanelTools.h"
+#include "Pane.h"
+#include <Application.h>
+#include <Button.h>
+#include <CheckBox.h>
+#include <ColumnTypes.h>
+#include <MenuBar.h>
+#include <MenuItem.h>
+#include <StringView.h>
+#include <TextControl.h>
+#include <Window.h>
+#include <cassert>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <utime.h>
+
+namespace fs = std::filesystem;
+namespace {
+void SetDate(const fs::path &file, int year, int month, int day) {
+  struct tm local {};
+  local.tm_year = year - 1900;
+  local.tm_mon = month - 1;
+  local.tm_mday = day;
+  local.tm_hour = 12;
+  local.tm_isdst = -1;
+  utimbuf times {};
+  times.actime = times.modtime = mktime(&local);
+  assert(times.modtime != -1 && utime(file.c_str(), &times) == 0);
+}
+std::string Read(const fs::path &file) {
+  std::ifstream stream(file, std::ios::binary);
+  assert(stream);
+  return {std::istreambuf_iterator<char>(stream), {}};
+}
+// The caller holds the window lock. Let its looper deliver real control events.
+template <class F> void Wait(BWindow &window, const char *step, F ready) {
+  for (int i = 0; i < 500; ++i) {
+    if (ready()) return;
+    window.Unlock();
+    snooze(20000);
+    assert(window.Lock());
+  }
+  fprintf(stderr, "Timed out: %s\n", step);
+  for (const char *key : {"question", "history", "status"})
+    if (auto view = dynamic_cast<BTextView *>(window.FindView(key)))
+      fprintf(stderr, "%s: %s\n", key, view->Text());
+  abort();
+}
+template <class T> T *Control(BWindow &window, const char *name) {
+  auto control = dynamic_cast<T *>(window.FindView(name));
+  if (!control || control->IsHidden()) fprintf(stderr, "Missing visible control: %s / %s\n", window.Title(), name);
+  assert(control && !control->IsHidden());
+  return control;
+}
+BButton *FindButton(BView &view, const char *label) {
+  auto button = dynamic_cast<BButton *>(&view);
+  if (button && !button->IsHidden() && !strcmp(button->Label(), label)) return button;
+  for (int i = 0; i < view.CountChildren(); ++i)
+    if (auto found = FindButton(*view.ChildAt(i), label)) return found;
+  return nullptr;
+}
+void Click(BWindow &window, const char *label) {
+  BButton *button = nullptr;
+  if (auto question = window.FindView("question"))
+    button = FindButton(*question->Parent(), label);
+  else
+    for (int i = 0; i < window.CountChildren() && !button; ++i)
+      button = FindButton(*window.ChildAt(i), label);
+  if (!button) fprintf(stderr, "Missing button: %s / %s\n", window.Title(), label);
+  assert(button && button->IsEnabled() && button->Invoke() == B_OK);
+}
+void EnableDate(BWindow &window) {
+  auto check = Control<BCheckBox>(window, "expand rename date");
+  assert(check->Value() == B_CONTROL_OFF);
+  check->SetValue(B_CONTROL_ON);
+  assert(check->Invoke() == B_OK);
+}
+}
+
+int main() {
+  setvbuf(stdout, nullptr, _IOLBF, 0);
+  BApplication app("application/x-vnd.Listi-RenameDateTest");
+  char pattern[] = "/boot/home/Listi-rename-date-XXXXXX";
+  assert(mkdtemp(pattern));
+  const fs::path folder(pattern);
+  const std::string payload("r\0s", 3);
+  const auto first = folder / "alpha.txt", second = folder / "beta.txt";
+  std::ofstream(first, std::ios::binary) << payload;
+  std::ofstream(second) << "beta bytes";
+  SetDate(first, 2004, 2, 29);
+  SetDate(second, 2019, 12, 31);
+
+  Preferences prefs;
+  prefs.workspace = Workspace::tviskipt;
+  BrowserRequest request;
+  request.path = pattern;
+  auto browser = CreateMainWindow(prefs, {}, {}, false, {}, false, request);
+  browser->Show();
+  assert(browser->Lock());
+  auto &pane = Control<Listi::PanelTools>(*browser, "first panel tools")->Files();
+  auto open = [&](uint32 action, const char *match, size_t count) {
+    // A queued job completion and the directory monitor can both reload the
+    // pane. Select only after the listing has stayed ready through its debounce.
+    int64 revision = -1;
+    bigtime_t stableSince = system_time();
+    Wait(*browser, "settled directory before selection", [&] {
+      if (pane.IsScanning() || pane.SelectionRevision() != revision) {
+        revision = pane.SelectionRevision();
+        stableSince = system_time();
+      }
+      return revision >= 0 && system_time() - stableSince > 350000;
+    });
+    Wait(*browser, "select current local entries", [&] {
+      if (pane.IsScanning() || folder != pane.Path()) return false;
+      pane.Activate();
+      return pane.MatchPattern(match, true) == count && pane.Selected().size() == count;
+    });
+    fprintf(stderr, "invoke 0x%08x at %s scanning=%d selection:", unsigned(action), pane.Path(), pane.IsScanning());
+    for (const auto &path : pane.Selected()) fprintf(stderr, " [%s]", path.c_str());
+    fprintf(stderr, "\n");
+    auto item = Control<BMenuBar>(*browser, "menu")->FindItem(action);
+    assert(item && item->IsEnabled() && static_cast<BInvoker *>(item)->Invoke() == B_OK);
+  };
+  open(kBulkRename, "*.txt", 2);
+  BWindow *batch = nullptr;
+  Wait(*browser, "Files > Bulk rename", [&] {
+    for (int i = 0; i < app.CountWindows(); ++i) {
+      auto w = app.WindowAt(i);
+      if (w && !strcmp(w->Title(), "Listi: Bulk rename")) batch = w;
+    }
+    return batch != nullptr;
+  });
+  assert(batch->Lock());
+  auto prefix = Control<BTextControl>(*batch, "Prefix:");
+  prefix->SetText("{mtime}-");
+  EnableDate(*batch);
+  Click(*batch, "Update preview");
+  Wait(*batch, "two dated preview rows", [&] {
+    auto list = Control<BColumnListView>(*batch, "rename preview");
+    std::map<std::string, std::string> names;
+    for (int i = 0; i < list->CountRows(); ++i) {
+      auto row = list->RowAt(i);
+      names[static_cast<BStringField *>(row->GetField(0))->String()] =
+          static_cast<BStringField *>(row->GetField(1))->String();
+    }
+    return names["alpha.txt"] == "2004-02-29-alpha.txt" && names["beta.txt"] == "2019-12-31-beta.txt";
+  });
+  Click(*batch, "Close");
+  batch->Unlock();
+  assert(Read(first) == payload && Read(second) == "beta bytes");
+  puts("PASS Files > Bulk rename: 2004-02-29-alpha.txt and 2019-12-31-beta.txt; closing leaves originals");
+
+  auto prepare = [&](const char *name, const char *expected) {
+    open(kRename, name, 1);
+    Wait(*browser, "Files > Rename", [&] { return browser->FindView("expand rename date"); });
+    auto prompt = browser->FindView("question")->Parent();
+    BTextControl *field = nullptr;
+    for (int i = 0; i < prompt->CountChildren() && !field; ++i)
+      field = dynamic_cast<BTextControl *>(prompt->ChildAt(i));
+    assert(field && !field->IsHidden());
+    assert(!strcmp(field->Text(), name));
+    field->SetText(("{mtime}-" + std::string(name)).c_str());
+    EnableDate(*browser);
+    Wait(*browser, "expanded inline preview", [&] {
+      return Control<BStringView>(*browser, "date name preview")->Text() == std::string("New name: ") + expected;
+    });
+  };
+  const char *dated = "2004-02-29-alpha.txt";
+  prepare("alpha.txt", dated);
+  Click(*browser, "Cancel");
+  Wait(*browser, "cancel", [&] { return !browser->FindView("question"); });
+  assert(!fs::exists(folder / dated) && Read(first) == payload);
+  puts("PASS Cancel after dated preview: source unchanged, no destination");
+
+  prepare("alpha.txt", dated);
+  std::ofstream(folder / dated) << "other writer";
+  Click(*browser, "Rename");
+  Wait(*browser, "occupied name refused", [&] {
+    auto hint = Control<BStringView>(*browser, "date name preview");
+    return strstr(hint->Text(), "already exists") != nullptr;
+  });
+  assert(Read(folder / dated) == "other writer" && Read(first) == payload);
+  puts("PASS destination occupied after preview: refused, both byte sequences intact");
+  Click(*browser, "Cancel");
+  Wait(*browser, "cancel conflict", [&] { return !browser->FindView("question"); });
+  assert(fs::remove(folder / dated));
+
+  prepare("alpha.txt", dated);
+  SetDate(first, 2004, 3, 1);
+  Click(*browser, "Rename");
+  Wait(*browser, "stale date refused", [&] {
+    auto history = dynamic_cast<BTextView *>(browser->FindView("history"));
+    return history && strstr(history->Text(), "File modification date changed");
+  });
+  assert(!fs::exists(folder / dated) && Read(first) == payload);
+  SetDate(first, 2004, 2, 29);
+  puts("PASS modification date changed after preview: no stale name submitted");
+
+  auto confirm = [&](const char *name, const char *expected, const std::string &bytes) {
+    prepare(name, expected);
+    Click(*browser, "Rename");
+    Wait(*browser, "confirmed name on disk", [&] { return fs::exists(folder / expected); });
+    assert(!fs::exists(folder / name) && Read(folder / expected) == bytes);
+    printf("PASS confirmed %s -> %s; exact source bytes retained\n", name, expected);
+  };
+  confirm("alpha.txt", dated, payload);
+  confirm("beta.txt", "2019-12-31-beta.txt", "beta bytes");
+  browser->Quit();
+  fs::remove_all(folder);
+}

@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+class BCheckBox;
 class BTextControl;
 class BStringView;
 class BPopUpMenu;
@@ -31,6 +32,10 @@ private:
   BMessage result;
   BTextControl *name = nullptr;
   BStringView *nameHint = nullptr;
+  BCheckBox *expandDate = nullptr;
+  BStringView *datePreview = nullptr;
+  std::string ProposedName() const;
+  void UpdateDatePreview();
   BPopUpMenu *options = nullptr;
   bool pending = false;
   int64 serial = 0;

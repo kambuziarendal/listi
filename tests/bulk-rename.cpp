@@ -174,6 +174,23 @@ int main() {
     Check(Exists(a) && Exists(b) && Exists(c),
           "preview does not modify files, folders or symlinks");
 
+    BulkRenameOptions dates;
+    dates.prefix = "{mtime}-";
+    dates.suffix = "-{mtime}";
+    Check(PreviewBulkRename(batch, dates).rows[1].after == "{mtime}-find find-{mtime}.txt",
+          "date syntax stays literal unless enabled");
+    dates.expandDate = true;
+    auto dated = PreviewBulkRename(batch, dates);
+    Check(dated.blocked == 2 && dated.rows[1].error.empty() &&
+              dated.rows[0].error.find("date unavailable") != std::string::npos &&
+              dated.rows[2].error.find("date unavailable") != std::string::npos,
+          "a folder and dangling link cannot supply the required regular-file date");
+    dates.overrides[b] = "{mtime}-manual";
+    dates.overrides[c] = ".link";
+    dated = PreviewBulkRename(batch, dates);
+    Check(dated.HasValidChanges() && dated.rows[0].after == "{mtime}-manual",
+          "per-row overrides are exact names, even with a date token");
+
     BulkRenameOptions wideNumber;
     wideNumber.number = true;
     wideNumber.start = std::numeric_limits<unsigned>::max();

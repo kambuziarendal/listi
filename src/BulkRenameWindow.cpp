@@ -38,7 +38,7 @@ class BulkRenameWindow : public BWindow {
   BTextControl *rowName;
   BButton *setName, *resetName, *apply;
   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
-  BCheckBox *number;
+  BCheckBox *number, *expandDate;
   BColumnListView *rows;
   BStringView *status;
   int32 editedRow = -1;
@@ -56,6 +56,7 @@ class BulkRenameWindow : public BWindow {
     options.replacement = replacement->Text();
     options.prefix = prefix->Text();
     options.suffix = suffix->Text();
+    options.expandDate = expandDate->Value() == B_CONTROL_ON;
     options.number = number->Value() == B_CONTROL_ON;
     options.overrides = overrides;
     if (options.number) {
@@ -74,6 +75,7 @@ class BulkRenameWindow : public BWindow {
              current.suffix == previewOptions.suffix &&
              current.search == previewOptions.search &&
              current.replacement == previewOptions.replacement &&
+             current.expandDate == previewOptions.expandDate &&
              current.number == previewOptions.number &&
              current.start == previewOptions.start &&
              current.digits == previewOptions.digits &&
@@ -162,6 +164,9 @@ public:
     digits = Field("Minimum digits:", "1");
     start->SetEnabled(false);
     digits->SetEnabled(false);
+    expandDate = new BCheckBox("expand rename date",
+        "Expand {mtime} in prefix and suffix (file modification date, YYYY-MM-DD)",
+        new BMessage(kOptionsChanged));
     number = new BCheckBox("Add number", new BMessage(kOptionsChanged));
     rows = new Listi::AdaptiveColumnList("rename preview", B_WILL_DRAW | B_NAVIGABLE,
                                B_FANCY_BORDER);
@@ -200,6 +205,7 @@ public:
             .Add(start)
             .Add(digits)
         .End()
+        .Add(expandDate)
         .Add(new BStringView(
             "rename hint",
             "Replacements are case-sensitive. File extensions are kept."))

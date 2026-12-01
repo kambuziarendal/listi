@@ -17,6 +17,7 @@
 #include "VirtualFile.h"
 #include "Trash.h"
 #include "ReadWorker.h"
+#include "RenameDate.h"
 #include <cerrno>
 #include <sys/stat.h>
 #include <exception>
@@ -186,9 +187,14 @@ void FileOperationFlow::AskEntryName(const Job &job, const Job *inspectedArchive
   if (file || localFolder)
     RequireJobField(accepted.AddString("newEntryIn", job.destination.c_str()));
   std::string name = file ? "New file" : "New folder";
-  if (rename)
+  if (rename) {
     name = LocationLeaf(job.sources.front());
-  else if (localFolder)
+    if (!IsVirtual(job.destination) && !IsVirtual(job.sources.front())) {
+      const auto st = InspectRenameSource(job, job.sources.front());
+      if (S_ISREG(st.st_mode))
+        RequireJobField(accepted.AddString("renameDate", LocalCalendarDate(st.st_mtime).c_str()));
+    }
+  } else if (localFolder)
     name = SuggestNewFolderName(job.destination);
   const auto question = rename ? "Rename: " + job.sources.front() : "Create in: " + job.destination;
   AskInline(question.c_str(), rename ? "Rename" : file ? "Create file" : "Create folder",
@@ -461,6 +467,11 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
           DecodeSubmittedJob(message, {Action::Rename, Action::MakeDirectory, Action::MakeFile});
       if (!job)
         break;
+      if (message.GetBool("usedRenameDate", false)) {
+        const auto st = InspectRenameSource(*job, job->sources.at(0));
+        if (LocalCalendarDate(st.st_mtime) != message.GetString("renameDate", ""))
+          throw std::runtime_error("File modification date changed. Refresh and preview the name again.");
+      }
       job->destination =
           ChildLocation(job->destination, message.GetString("name", ""));
       if (ParseLocation(job->destination).Archive()) {
