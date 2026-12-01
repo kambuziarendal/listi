@@ -1036,8 +1036,11 @@ The other pane and saved workspace profiles are unchanged.
 To identify music without usable tags, right-click one or more local MP3 or
 FLAC files, or one album folder, and choose **Recognize music…**. An album
 lookup uses its directly contained tracks, not subfolders (up to 256 tracks).
-Enter your own AcoustID application key and choose **Look up** to start.
-Python 3 and Chromaprint's `fpcalc` are needed only for online recognition.
+Register your own [AcoustID application](https://acoustid.org/new-application)
+and enter its key in the dialog. A personal user key is optional; keys stay
+in memory until Listi quits. Choose **Look up** to start. Online recognition
+requires Python 3 and the **chromaprint** package (provides `fpcalc`); neither
+is needed to read tags already present in your files.
 Listi sends an acoustic fingerprint and duration to AcoustID, not audio files
 or filenames; release details come from MusicBrainz. Cancel to discard the
 lookup, or inspect the available recordings and editions and apply your
