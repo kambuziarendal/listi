@@ -300,12 +300,25 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   `Photo.JPG` and `photo.jpg`). **Details** shows both sources and their
   intended target paths. Rename or reselect the sources, or use another
   destination. The same names in different target folders do not collide.
-  This check does not predict Unicode case mappings, short names, or rejected
-  characters. A name already on the destination still uses the ordinary
-  conflict choices. Neither check reserves a name or tests free space;
-  normal copy-time checks still apply.
-  Listi checks the mounted FAT volume's readable disk geometry, not its label.
-  If FAT32 cannot be confirmed, the ordinary copy and error handling apply.
+- Listi also stops before writing when a selected or nested entry has a
+  name that Haiku's FAT driver rejects: `"`, `*`, `:`, `<`, `>`, `?`, `\`,
+  `|`, ASCII control bytes (including DEL), only dots and spaces, or a leading
+  dot with no other dot (for example, `.profile`, but not `.profile.old`).
+  It checks reserved short names such as `CON`, `prn.txt`, `COM0` and `LPT9.X`:
+  the bases CON, PRN, AUX, NUL, COM0–9 and LPT0–9, optionally followed by a
+  one-to-three-character extension of ASCII letters, digits or underscores.
+  It does not reject longer names merely for starting with one of those bases.
+  For a symbolic link, only its own name is checked; the target is not followed.
+  **Details** shows the source, intended destination and reason. Rename or
+  reselect the source, or choose another destination.
+
+These checks use the mounted FAT volume's readable disk geometry, not its
+label. They do not predict other generated short names, Unicode conversion or
+all spelling changes: for example, the driver can accept a trailing space or
+dot but store the name without it. A clean check does not reserve space or
+names; ordinary conflict and copy-time checks still apply. If FAT32 cannot be
+confirmed, Listi uses ordinary copy handling.
+
 - A regular copy to FAT can ask **Copy without attributes**: the file bytes can
   be copied, but the FAT volume cannot store the Haiku attributes on the source.
   Consent applies only to this copy job on that volume; the original retains

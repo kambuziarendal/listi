@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "DisplayPathBytes.h"
 #include "FileSearch.h"
 #include <vector>
 
@@ -12,5 +13,4 @@ struct PathListResult {
 };
 PathListResult ReadPathList(const SearchHit &list, const std::string &folder,
                             PathListFormat format, const std::function<bool()> &cancelled);
-std::string DisplayPathBytes(const std::string &path);
 }

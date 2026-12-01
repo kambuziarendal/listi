@@ -9,19 +9,6 @@
 #include <unistd.h>
 
 namespace Listi {
-std::string DisplayPathBytes(const std::string &path) {
-  std::string result;
-  for (char c : path) {
-    switch (c) {
-    case '\n': result += "\\n"; break;
-    case '\r': result += "\\r"; break;
-    case '\t': result += "\\t"; break;
-    case '\\': result += "\\\\"; break;
-    default: result += c;
-    }
-  }
-  return result;
-}
 
 namespace {
 void ResolveEntry(const std::string &prefix, const std::string &entry, PathListResult &result) {

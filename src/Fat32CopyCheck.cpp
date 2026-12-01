@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "Fat32CopyCheck.h"
+#include "DisplayPathBytes.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <cstdio>
 #include <dirent.h>
 #include <fcntl.h>
 #include <memory>
@@ -43,6 +45,46 @@ bool Fat32Geometry(const uint8_t *boot, const fs_info &volume) {
       uint32_t(volume.block_size) == sector * perCluster && volume.total_blocks == off_t(clusters);
 }
 
+// Haiku FAT's create, mkdir and rename use is_filename_legal and reject
+// reserved *generated short names*. A long name starting with CON, for
+// example, can receive CON~1 and must not be rejected by a prefix check.
+std::string RejectedNameReason(const std::string &leaf) {
+  for (unsigned char c : leaf) {
+    if (c < 32 || c == 127) {
+      char reason[64];
+      snprintf(reason, sizeof(reason), "ASCII control byte 0x%02x is not allowed", unsigned(c));
+      return reason;
+    }
+    if (strchr("\\:*?\"<>|", c))
+      return "character '" + DisplayPathBytes(std::string(1, char(c))) + "' is not allowed";
+  }
+  if (leaf.find_first_not_of(" .") == leaf.npos)
+    return "the name contains only dots and spaces";
+  if (leaf.rfind('.') == 0)
+    return "a leading dot with no other dot is not allowed";
+
+  // Limit the short-name check to a bare base or an extension that fits
+  // unchanged. Do not guess which numbered 8.3 alias the driver will choose.
+  const auto dot = leaf.find('.');
+  if (dot != leaf.npos) {
+    if (leaf.size() == dot + 1 || leaf.size() - dot - 1 > 3) return {};
+    for (size_t i = dot + 1; i < leaf.size(); ++i) {
+      char c = leaf[i];
+      if (!(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') &&
+          !(c >= '0' && c <= '9') && c != '_') return {};
+    }
+  }
+  auto base = leaf.substr(0, dot);
+  if (base.size() != 3 && base.size() != 4) return {};
+  for (char &c : base)
+    if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+  if (base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" ||
+      (base.size() == 4 && (base.compare(0, 3, "COM") == 0 || base.compare(0, 3, "LPT") == 0) &&
+       base[3] >= '0' && base[3] <= '9'))
+    return "reserved short-name base '" + base + "'";
+  return {};
+}
+
 using Directory = std::unique_ptr<DIR, decltype(&closedir)>;
 using Identity = std::pair<dev_t, ino_t>;
 // Only siblings compete for a destination name. A nested map lives just for
@@ -55,8 +97,7 @@ struct Scan {
   std::vector<Identity> ancestors;
 
   void ClaimName(SiblingNames &siblings, bool root, const std::string &path,
-                 const std::string &target) {
-    const auto leaf = Leaf(path);
+                 const std::string &target, const std::string &leaf) {
     auto folded = leaf;
     for (char &c : folded)
       if (c >= 'A' && c <= 'Z') c += 'a' - 'A'; // No Unicode or locale inference.
@@ -67,8 +108,8 @@ struct Scan {
     const auto firstSource = root ? prior->second : path.substr(0, path.size() - leaf.size()) + firstLeaf;
     const auto firstTarget = target.substr(0, target.size() - leaf.size()) + firstLeaf;
     problem(path, target, "incompatible",
-            "FAT32 name collision: " + firstSource + " → " + firstTarget + " and " + path +
-            " → " + target + " differ only by ASCII case at the destination. "
+            "FAT32 name collision: " + DisplayPathBytes(firstSource) + " → " + DisplayPathBytes(firstTarget) +
+            " and " + DisplayPathBytes(path) + " → " + DisplayPathBytes(target) + " differ only by ASCII case at the destination. "
             "Reselect or rename one source, or choose another destination.");
   }
 
@@ -77,7 +118,7 @@ struct Scan {
              const NodeIdentity *selected = nullptr) {
     checkpoint();
     auto incomplete = [&](const std::string &reason) {
-      problem(path, target, "not checked", path + ": FAT32 compatibility check incomplete: " + reason +
+      problem(path, target, "not checked", DisplayPathBytes(path) + ": FAT32 compatibility check incomplete: " + reason +
           ". No files copied; check the source and reselect.");
     };
     struct stat entry;
@@ -88,8 +129,15 @@ struct Scan {
     }
     if (selected && (entry.st_dev != selected->device || entry.st_ino != selected->inode))
       return; // The worker will reject the stale selected identity independently.
-    if (!S_ISREG(entry.st_mode) && !S_ISDIR(entry.st_mode)) return; // No link traversal.
-    ClaimName(siblings, parent == AT_FDCWD, path, target);
+    const auto leaf = Leaf(path);
+    const auto reason = RejectedNameReason(leaf);
+    if (!reason.empty()) {
+      problem(path, target, "incompatible", "Haiku FAT32 rejects this name: " + DisplayPathBytes(path) +
+              " → " + DisplayPathBytes(target) + ": " + reason +
+              ". Rename or reselect the source, or choose another destination.");
+    }
+    if (!S_ISREG(entry.st_mode) && !S_ISDIR(entry.st_mode)) return; // Check the name, never follow a link.
+    if (reason.empty()) ClaimName(siblings, parent == AT_FDCWD, path, target, leaf);
     if (S_ISREG(entry.st_mode)) {
       if (entry.st_size > kFat32FileLimit)
         problem(path, target, "incompatible", Fat32SizeProblem(path, entry.st_size));
@@ -153,7 +201,7 @@ bool ConfirmFat32(const fs_info &volume, const NodeIdentity &backing) {
 }
 
 std::string Fat32SizeProblem(const std::string &source, off_t size) {
-  return source + " (" + std::to_string(size) + " bytes): FAT32 file maximum 4,294,967,295 bytes "
+  return DisplayPathBytes(source) + " (" + std::to_string(size) + " bytes): FAT32 file maximum 4,294,967,295 bytes "
       "(4 GiB minus 1 byte). Reselect without this file or choose another destination.";
 }
 void CheckFat32CopySelection(const Job &job, dev_t volume, const std::function<void()> &checkpoint,

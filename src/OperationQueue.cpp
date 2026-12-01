@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
+#include "DisplayPathBytes.h"
 #include "CopyRulePreview.h"
 #include "CopyReportHistory.h"
 #include "ComparedCopyJob.h"
@@ -582,8 +583,9 @@ public:
       // Progress uses a different messenger from questions. An earlier file's
       // delayed update must not change the path the user is deciding about.
       if (const char *path = m->GetString("path", nullptr); path && !choicesVisible) {
-        file->SetText(path);
-        file->SetToolTip(path);
+        const auto displayPath = Listi::DisplayPathBytes(path);
+        file->SetText(displayPath.c_str());
+        file->SetToolTip(displayPath.c_str());
       }
       int64 total, bytes;
       if (m->FindInt64("total", &total) == B_OK) {
@@ -931,7 +933,7 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   const bool creation = j.action == Listi::Action::CreateArchive;
   const auto leaf = Listi::Leaf(creation || j.sources.empty() ? j.destination : j.sources.front());
   if (!leaf.empty()) {
-    title += ": " + leaf;
+    title += ": " + Listi::DisplayPathBytes(leaf);
     if (j.sources.size() > 1 && !creation)
       title += " (+" + std::to_string(j.sources.size() - 1) + ")";
   }
@@ -1312,7 +1314,7 @@ void OperationQueue::Loop() {
       if (job.sources.size() > 1)
         title << int32(job.sources.size()) << " selected items";
       else
-        title << Listi::LocationLeaf(job.sources.empty() ? job.destination : job.sources.front()).c_str();
+        title << Listi::DisplayPathBytes(Listi::LocationLeaf(job.sources.empty() ? job.destination : job.sources.front())).c_str();
     }
     BMessage start(kJobUpdate);
     start.AddInt64("operation", operation);
@@ -1416,7 +1418,7 @@ void OperationQueue::Loop() {
         failedSource = path;
       ++failedFiles;
       const auto line = std::string(Verb(job.action)) + " #" + std::to_string(operation) +
-                        " on " + Listi::LocationLeaf(path) + ": " + error;
+                        " on " + Listi::DisplayPathBytes(Listi::LocationLeaf(path)) + ": " + error;
       file.AddString("error", ftpDownload ? "FTP download failed. See Operations > Details." : line.c_str());
       file.AddInt32("state", 3);
       main.SendMessage(&file, (BHandler *)nullptr, 500000);
@@ -1505,7 +1507,7 @@ void OperationQueue::Loop() {
           return !p.empty() && p.front() == '/';
         })) {
       const auto label = std::string(queued.retryRevision ? "Retry copy: " : "Copy: ") +
-                         Listi::Leaf(job.sources.front());
+                         Listi::DisplayPathBytes(Listi::Leaf(job.sources.front()));
       done.AddString("saveCopyTitle", Listi::TimestampedActivity(label).c_str());
     }
     if (result.NeedsRecoveryAttention())

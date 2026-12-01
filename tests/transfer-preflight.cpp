@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
 #include "Fat32CopyCheck.h"
+#include "DisplayPathBytes.h"
 #include "TransferCommand.h"
 #include <Application.h>
 #include <LayoutBuilder.h>
@@ -101,6 +102,51 @@ void Fat32CaseAliases(const fs::path &base) {
               reported(tree / "COVER", out / "tree/COVER", tree / "cover", out / "tree/cover") &&
               !fs::exists(out / "tree"), "wrong root or nested FAT32 alias report");
   puts("PASS FAT32 name check: both source/target paths, file/folder alias, distinct parents and no Unicode folding");
+}
+void Fat32RejectedNames(const fs::path &base) {
+  const auto source = base / "source", folder = source / "set", out = base / "out";
+  fs::create_directories(folder / "folder?name");
+  fs::create_directory(out);
+  std::ofstream(source / "earlier") << "valid";
+  std::ofstream(source / "bad:name") << "root";
+  std::set<std::string> expected{(source / "bad:name").string(), (folder / "folder?name").string()};
+  // Both a selected dangling link and a nested link have names to check.
+  // A valid directory link must not pull its unrelated target into the scan.
+  fs::create_directory(base / "outside");
+  std::ofstream(base / "outside" / "not:in-selection") << "outside";
+  fs::create_symlink(base / "missing", source / "bad:link");
+  fs::create_directory_symlink(base / "outside", folder / "nested|link");
+  fs::create_directory_symlink(base / "outside", folder / "valid-link");
+  expected.insert((source / "bad:link").string());
+  expected.insert((folder / "nested|link").string());
+  auto badFile = [&](const std::string &leaf) {
+    const auto path = folder / leaf;
+    Require(bool(std::ofstream(path) << "nested"), "cannot create test source");
+    expected.insert(path.string());
+  };
+  for (int byte = 1; byte < 32; ++byte) badFile("x" + std::string(1, char(byte)) + "z");
+  badFile("long.extended\x7f");
+  for (char c : std::string("\\:*?\"<>|")) badFile("a" + std::string(1, c) + "b");
+  for (auto leaf : {".profile", "...", ". ", "PRN", "coN.txt", "LPT0.ini", "COM9", "AUX.A_1"})
+    badFile(leaf);
+  for (auto leaf : {".profile.old", "..name", "CON.longextension", "CON..txt", "CON.a+b", "COM10",
+                    "trailing.", "space ", "file[,;+=]", "Nóté"})
+    Require(bool(std::ofstream(folder / leaf) << "valid"), "cannot create near-miss source");
+  struct stat target;
+  Require(stat(out.c_str(), &target) == 0, "cannot inspect test destination");
+  const Job job{Action::Copy, {(source / "earlier").string(), (source / "bad:name").string(),
+                              (source / "bad:link").string(), folder.string()}, out.string()};
+  std::set<std::string> reported;
+  CheckFat32CopySelection(job, target.st_dev, [] {},
+      [&](const auto &path, const auto &dst, const std::string &status, const std::string &detail) {
+        Require(status == "incompatible" && detail.find("Haiku FAT32 rejects this name: ") == 0 &&
+                    detail.find(DisplayPathBytes(path) + " → " + DisplayPathBytes(dst)) != detail.npos &&
+                    std::none_of(detail.begin(), detail.end(), [](unsigned char c) { return c < 32 || c == 127; }),
+                "expected a reason with exact escaped source and destination");
+        reported.insert(path);
+      });
+  Require(reported == expected && fs::is_empty(out), "wrong rejected names or unexpected destination write");
+  puts("PASS FAT32 selected and nested rejected names, including link entries without following targets; escaped paths and valid lookalikes");
 }
 class TransferWindow : public BWindow {
 public:
@@ -254,6 +300,7 @@ int main() {
     Fixture fixture;
     Fat32Boundaries(fixture.root / "fat32");
     Fat32CaseAliases(fixture.root / "fat32-names");
+    Fat32RejectedNames(fixture.root / "fat32-rejected");
     scanPaused = create_sem(0, "preflight paused");
     resumeScan = create_sem(0, "resume preflight");
     auto window = new TransferWindow;

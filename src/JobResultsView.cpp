@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "AdaptiveScrollView.h"
 #include "JobResultsView.h"
+#include "DisplayPathBytes.h"
 #include "ChecksumManifestWindow.h"
 #include "OperationQueue.h"
 #include "ThemeTextView.h"
@@ -132,7 +133,7 @@ void JobResultsView::Finished(const BMessage &event) {
   std::string log = id ? "#" + std::to_string(id) + " " : "";
   if (const char *source = event.GetString("onlyFailedFile", nullptr);
       source && !event.GetBool("ftpDownloadReport", false))
-    log += Listi::LocationLeaf(source) + ": ";
+    log += Listi::DisplayPathBytes(Listi::LocationLeaf(source)) + ": ";
   log += event.GetString("result", "");
   if (const char *transfer = event.GetString("transferResult", nullptr))
     log += std::string("\n") + transfer;
@@ -218,9 +219,9 @@ void JobResultsView::Display() {
     for (const auto &error : details.errors)
       page += "\nError: " + error + "\n";
     for (const auto &e : details.outcomes) {
-      page += "\n" + Listi::OutcomeLabel(e.status) + ": " + e.source;
+      page += "\n" + Listi::OutcomeLabel(e.status) + ": " + Listi::DisplayPathBytes(e.source);
       if (!e.destination.empty())
-        page += "\n  Destination: " + e.destination;
+        page += "\n  Destination: " + Listi::DisplayPathBytes(e.destination);
       if (!e.detail.empty())
         page += "\n  " + e.detail;
       page += "\n";
