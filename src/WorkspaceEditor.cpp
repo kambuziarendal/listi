@@ -8,6 +8,8 @@
 #include <FilePanel.h>
 #include <Path.h>
 #include "OpenWith.h"
+#include "SelectionLibrary.h"
+#include "ToolbarEditor.h"
 #include <CheckBox.h>
 #include <GroupView.h>
 #include <LayoutBuilder.h>
@@ -25,6 +27,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <optional>
 #include <stdexcept>
 #include <initializer_list>
 #include <string>
@@ -105,10 +108,41 @@ class WorkspaceEditor : public BWindow {
   BButton *add, *remove, *earlier, *later;
   BButton *loadProfile, *updateProfile, *renameProfile, *removeProfile;
   BMenuField *panelArrangement, *bankZone, *commandZone, *previewZone;
+  BMenuField *modeChoice, *sizeChoice;
+  BCheckBox *showInspector;
   BMenuField *treeZone, *filterZone, *leftSidebar, *rightSidebar;
   BCheckBox *showBank, *showCommand, *adaptive, *fullBank;
   BTextControl *profileName, *actionName, *actionPath;
   BMessage originalAction;
+  std::vector<BMessage> library;
+  int activeAction=-1;
+  BMenuField *actionChoice;
+  ToolbarEditor *barEditor=nullptr;
+  std::optional<WorkspaceLayout> previousLayout;
+  void StoreAction() {
+    BMessage empty;
+    auto action=Listi::ConfigureSelectionAction(actionName->Text(),actionPath->Text(),
+                                                activeAction<0?empty:library.at(activeAction));
+    if(action.IsEmpty()) {
+      if(activeAction>=0)library.erase(library.begin()+activeAction);
+      activeAction=-1;
+    } else if(activeAction<0) {
+      if(library.size()>=64)throw std::runtime_error("Maximum 64 user actions.");
+      activeAction=library.size();library.push_back(action);
+    } else library[activeAction]=action;
+  }
+  void ShowAction() {
+    auto menu=actionChoice->Menu();
+    while(auto old=menu->RemoveItem(int32(0)))delete old;
+    for(size_t i=0;i<library.size();++i){
+      auto msg=new BMessage('uasl');msg->AddInt64("id",library[i].GetInt64("id",0));
+      auto choice=new BMenuItem(library[i].GetString("label",""),msg);menu->AddItem(choice);
+      if(int(i)==activeAction)choice->SetMarked(true);
+    }
+    actionName->SetText(activeAction<0?"":library[activeAction].GetString("label",""));
+    actionPath->SetText(activeAction<0?"":library[activeAction].GetString("path",""));
+    if(barEditor)barEditor->Reload();
+  }
   std::unique_ptr<BFilePanel> appPicker;
   BStringView *workspaceLabel, *status;
   std::vector<int32> availableActions;
@@ -168,6 +202,9 @@ class WorkspaceEditor : public BWindow {
 
   void ShowModules() {
     // All placement fields are retained independently of their visibility.
+    SetChoice(modeChoice,int(layout.workspace));
+    SetChoice(sizeChoice,0);
+    showInspector->SetValue(layout.Preview());
     SetChoice(panelArrangement, layout.panelsStacked ? 1 : 0);
     SetChoice(bankZone, layout.bankTop ? 1 : 0);
     SetChoice(commandZone, layout.commandTop ? 1 : 0);
@@ -184,6 +221,15 @@ class WorkspaceEditor : public BWindow {
   }
 
   void ReadModules() {
+    layout.workspace=Workspace(SelectedChoice(modeChoice));
+    layout.SetPreview(showInspector->Value()==B_CONTROL_ON);
+    const int ratio=SelectedChoice(sizeChoice);
+    if(ratio>0){
+      const float first=ratio==1?0.5f:ratio==2?0.67f:0.33f;
+      const float panels=1-layout.splitWeights[2];
+      layout.splitWeights[0]=panels*first;
+      layout.splitWeights[1]=panels*(1-first);
+    }
     layout.panelsStacked = SelectedChoice(panelArrangement) == 1;
     layout.bankTop = SelectedChoice(bankZone) == 1;
     layout.commandTop = SelectedChoice(commandZone) == 1;
@@ -218,6 +264,7 @@ class WorkspaceEditor : public BWindow {
   void ShowLayout() {
     RefreshActions();
     ShowModules();
+    if(barEditor)barEditor->Reload();
     workspaceLabel->SetText(WorkspaceMenuLabel(layout.workspace));
   }
 
@@ -274,7 +321,8 @@ class WorkspaceEditor : public BWindow {
     ReadModules();
     BMessage apply(kApplyWorkspaceEditor), savedLayout, savedProfiles;
     try {
-      auto action = Listi::ConfigureSelectionAction(actionName->Text(), actionPath->Text(), originalAction);
+      StoreAction();
+      auto action = SaveSelectionLibrary(library);
       if (!action.HasSameData(originalAction)) {
         if (apply.AddMessage("originalAction", &originalAction) != B_OK ||
             apply.AddMessage("selectionAction", &action) != B_OK)
@@ -346,6 +394,9 @@ class WorkspaceEditor : public BWindow {
   }
 
   BGroupView *ModulePage() {
+    modeChoice=Choice("Workspace:",{"Tvískipt","Einn","Askr","Smiðja"});
+    sizeChoice=Choice("Panel proportions:",{"Keep current sizes","Equal panels","Wider first panel","Wider second panel"});
+    showInspector=new BCheckBox("show inspector","Show inspector",nullptr);
     showBank = new BCheckBox("show action buttons", "Show action buttons",
                              new BMessage(kShowBankChanged));
     showCommand = new BCheckBox("Show command field", nullptr);
@@ -384,11 +435,12 @@ class WorkspaceEditor : public BWindow {
                        .AddGroup(B_HORIZONTAL, 15)
                        .Add(showBank)
                        .Add(showCommand)
+                       .Add(showInspector)
                        .AddGlue()
                        .End()
                        .AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING);
     int32 row = 0;
-    for (auto field : {panelArrangement, bankZone, commandZone, previewZone,
+    for (auto field : {modeChoice, sizeChoice, panelArrangement, bankZone, commandZone, previewZone,
                        treeZone, filterZone, leftSidebar, rightSidebar}) {
       choices.Add(field->CreateLabelLayoutItem(), 0, row)
           .Add(field->CreateMenuBarLayoutItem(), 1, row);
@@ -455,14 +507,21 @@ public:
     tabs->AddTab(ModulePage());
     tabs->AddTab(ProfilePage());
     originalAction = prefs.selectionAction;
+    library=SelectionLibrary(originalAction);
+    activeAction=library.empty()?-1:0;
+    actionChoice=new BMenuField("saved actions","Saved action:",new BPopUpMenu("actions"));
     auto userPage = new BGroupView("Selection action", B_VERTICAL);
     actionName = new BTextControl("action name", "Button name:", originalAction.GetString("label", ""), nullptr);
     actionPath = new BTextControl("action path", "Application:", originalAction.GetString("path", ""), nullptr);
     BLayoutBuilder::Group<>(userPage, B_VERTICAL, 8).SetInsets(B_USE_WINDOW_SPACING)
-        .Add(actionName).Add(actionPath)
+        .Add(actionChoice).Add(actionName).Add(actionPath)
         .Add(new BButton("choose application", "Choose application…", new BMessage('uapk')))
+        .Add(new BButton("new selection action","New action",new BMessage('uane')))
+        .Add(new BButton("keep selection action","Keep in draft",new BMessage('uake')))
         .Add(new BButton("remove selection action", "Remove action", new BMessage('uarm'))).AddGlue();
     tabs->AddTab(userPage);
+    barEditor=new ToolbarEditor(layout,library);tabs->AddTab(barEditor);
+    ShowAction();
     workspaceLabel = new BStringView("draft workspace",
                                      WorkspaceMenuLabel(layout.workspace));
     status = new BStringView("workspace status", "");
@@ -477,6 +536,7 @@ public:
         .Add(status)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(reset)
+        .Add(new BButton("undo layout", "Undo layout change",new BMessage('tbun')))
         .AddGlue()
         .Add(new BButton("cancel workspace", "Cancel",
                          new BMessage(B_QUIT_REQUESTED)))
@@ -505,6 +565,29 @@ public:
       return;
     }
     switch (message->what) {
+    case 'uane': case 'uake': case 'uasl':
+      try {
+        StoreAction();
+        if(message->what=='uane') activeAction=-1;
+        if(message->what=='uasl') {
+          const auto id=message->GetInt64("id",0);
+          for(size_t i=0;i<library.size();++i)if(library[i].GetInt64("id",0)==id)activeAction=i;
+        }
+        ShowAction();
+        status->SetText("Draft only. Save to apply changes.");
+      } catch(const std::exception &e){status->SetText(e.what());}
+      break;
+    case 'tbun':
+      if(previousLayout){std::swap(layout,*previousLayout);ShowLayout();}
+      break;
+    case 'tbsl': case 'tbit': case 'tbne': case 'tbup': case 'tbrm': case 'tbpr':
+    case 'tbnx': case 'tbad': case 'tblb': case 'tbdl': case 'tbmv': case 'tbip': case 'tbin':
+      try {
+        if(message->what!='tbsl' && message->what!='tbit')previousLayout=layout;
+        barEditor->Change(message->what,message->GetInt32("index",0));
+        status->SetText("Toolbar draft. Save to apply, Cancel to discard.");
+      } catch(const std::exception &e){status->SetText(e.what());}
+      break;
     case 'uapk': {
       if (!appPicker) {
         BMessenger owner(this);
@@ -526,6 +609,8 @@ public:
       break;
     }
     case 'uarm':
+      if(activeAction>=0)library.erase(library.begin()+activeAction);
+      activeAction=-1;ShowAction();
       actionName->SetText("");
       actionPath->SetText("");
       break;
@@ -552,6 +637,7 @@ public:
       EditProfiles(message->what);
       break;
     case kReset:
+      ReadModules();previousLayout=layout;
       layout = WorkspaceLayout();
       ShowLayout();
       status->SetText("Default layout restored in draft. Profiles unchanged.");
