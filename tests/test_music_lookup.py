@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import time
@@ -115,6 +116,27 @@ class Lookup(unittest.TestCase):
                 music.recognize(self.request, lambda p: (30, "local"),
                                 lambda *a: {"status":"error","error":{"message":reason}})
             self.assertNotIn("dummy-secret", str(error.exception))
+
+    def test_main_writes_literal_utf8(self):
+        path = Path(self.paths[0]).with_name("🎼.wav")
+        path.write_bytes(b"synthetic fixture")
+        title = "Finale 𝄞"
+        request = dict(self.request, paths=[str(path)])
+        service_reply = {"status": "ok", "results": [{"recordings": [
+            {"id": mbid(1), "title": title}]}]}
+        output = io.BytesIO()
+        with patch.object(music.sys, "stdin", io.StringIO(json.dumps(request))), \
+             patch.object(music.sys, "stdout", io.TextIOWrapper(output, encoding="ascii")) as stream, \
+             patch.object(music.threading, "Thread"), patch.object(music.signal, "signal"), \
+             patch.object(music.subprocess, "Popen") as decoder, \
+             patch.object(music.Services, "request", return_value=service_reply):
+            decoder.return_value.communicate.return_value = (b'{"duration":30,"fingerprint":"local"}', None)
+            decoder.return_value.returncode = 0
+            music.main()
+            raw = stream.buffer.getvalue()
+        self.assertIn(str(path).encode("utf-8"), raw)
+        self.assertIn(title.encode("utf-8"), raw)
+        self.assertEqual(json.loads(raw)["tracks"][0]["matches"][0]["title"], title)
 
     def test_error_contract(self):
         request=dict(self.request,paths=["relative"])

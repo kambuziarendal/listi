@@ -208,7 +208,11 @@ def main():
         reply = {"status": "error", "message": "Could not access a selected local file."}
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
         reply = {"status": "error", "message": "Invalid request or unrecognized service response."}
-    print(json.dumps(reply, ensure_ascii=True))
+    try:
+        output = json.dumps(reply, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        output = b'{"status":"error","message":"Invalid Unicode in path or lookup response."}'
+    sys.stdout.buffer.write(output + b"\n")
 
 
 if __name__ == "__main__":
