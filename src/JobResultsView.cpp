@@ -3,6 +3,7 @@
 #include "JobResultsView.h"
 #include "OperationQueue.h"
 #include "ThemeTextView.h"
+#include "VirtualFile.h"
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <MenuField.h>
@@ -10,6 +11,7 @@
 #include <PopUpMenu.h>
 #include <ScrollView.h>
 #include <algorithm>
+#include <ctime>
 
 namespace {
 constexpr uint32 kSelectReport = 'jslr', kPreviousPage = 'jprp',
@@ -19,6 +21,15 @@ constexpr size_t kPageSize = Listi::JobReportStore::kPageSize;
 constexpr size_t kActivityBytes = 65536;
 
 
+}
+
+std::string Listi::TimestampedActivity(const std::string &line) {
+  const time_t now = std::time(nullptr);
+  struct tm local;
+  char timestamp[24] = "Time unavailable";
+  if (localtime_r(&now, &local))
+    std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", &local);
+  return std::string(timestamp) + "  " + line;
 }
 
 JobResultsView::JobResultsView(OperationQueue *owner)
@@ -107,6 +118,8 @@ void JobResultsView::Finished(const BMessage &event) {
                                               : "Review",
            false);
   std::string log = id ? "#" + std::to_string(id) + " " : "";
+  if (const char *source = event.GetString("onlyFailedFile", nullptr))
+    log += Listi::LocationLeaf(source) + ": ";
   log += event.GetString("result", "");
   if (const char *transfer = event.GetString("transferResult", nullptr))
     log += std::string("\n") + transfer;
@@ -132,21 +145,21 @@ void JobResultsView::Finished(const BMessage &event) {
     delete it->second.item;
     it = rows.erase(it);
   }
-  AppendActivity(log);
+  PrependActivity(Listi::TimestampedActivity(log));
 }
-void JobResultsView::ShowFileError(const std::string &line) {
+void JobResultsView::ShowNotice(const std::string &line) {
   selected = 0;
   first = 0;
   jobs->ItemAt(0)->SetMarked(true);
-  AppendActivity(line);
+  PrependActivity(line);
 }
-void JobResultsView::AppendActivity(const std::string &line) {
-  activity += line + "\n";
+void JobResultsView::PrependActivity(const std::string &line) {
+  activity.insert(0, line + "\n");
   if (activity.size() > kActivityBytes) {
-    size_t start = activity.size() - kActivityBytes;
-    while (start < activity.size() && (uint8(activity[start]) & 0xc0) == 0x80)
-      ++start;
-    activity.erase(0, start);
+    size_t end = kActivityBytes;
+    while ((uint8(activity[end]) & 0xc0) == 0x80)
+      --end;
+    activity.resize(end);
   }
   if (!selected)
     Display();
@@ -157,7 +170,7 @@ void JobResultsView::Display() {
   cancelWaiting->SetEnabled(false);
   if (!selected) {
     text->SetText(activity.c_str());
-    text->Select(text->TextLength(), text->TextLength());
+    text->Select(0, 0);
     text->ScrollToSelection();
     return;
   }

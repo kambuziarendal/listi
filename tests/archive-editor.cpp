@@ -111,7 +111,7 @@ void EditFromRefreshedPane(const std::string &url, const std::string &savedArchi
     window->Lock();
   }
   check(pane->LocationValid() && pane->MatchPattern("edit.txt", true) == 1 &&
-            pane->HandleOpenCommand(kEditExternally, "/boot/system/bin/true", {}, {}),
+            pane->HandleOpenCommand(kEditExternally, "/boot/system/bin/true", {}),
         "open external editor from newly selected archive row");
   window->Unlock();
   std::string work;

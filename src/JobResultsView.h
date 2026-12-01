@@ -9,6 +9,10 @@ class BMenuItem;
 class BButton;
 class BTextView;
 
+namespace Listi {
+std::string TimestampedActivity(const std::string &line);
+}
+
 // UI selection is independent of the job currently using the worker.
 class JobResultsView : public BGroupView {
 public:
@@ -16,7 +20,7 @@ public:
   void Accepted(int64 id, const char *title);
   void Started(int64 id);
   void Finished(const BMessage &event);
-  void ShowFileError(const std::string &line);
+  void ShowNotice(const std::string &line);
   void AttachedToWindow() override;
   void MessageReceived(BMessage *) override;
 
@@ -30,7 +34,7 @@ private:
   void SetState(int64 id, const char *state, bool waiting);
   void Display();
   void ClearFinished();
-  void AppendActivity(const std::string &line);
+  void PrependActivity(const std::string &line);
   OperationQueue *queue;
   BPopUpMenu *jobs;
   BButton *previous, *next, *cancelWaiting, *clear;

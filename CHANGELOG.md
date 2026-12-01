@@ -2,9 +2,16 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
 
-## Unreleased
+## 0.38.0-50 (alpha candidate)
 
-The [closed BFS test candidate](docs/VERIFICATION.md#closed-bfs-test-candidate) is a private build of revision 49. The public download remains revision 37.
+- Moving a BFS file to FAT verifies the final copy before moving the original to Trash. If attributes cannot be preserved, choose Copy without attributes to retain the original or Cancel move. Unsupported Trash messages explain the copy alternative.
+- Ordinary successful moves stay in the background. Errors and decisions remain visible; the Operations log lists timestamped notices newest first without duplicating errors. Read and write failures retain the affected paths and report what was delivered.
+- Opening a local HPKG uses the configured system association. An HPKG inside an archive can be viewed with HaikuDepot; for an ordinary archive member, Listi explains how to open a local copy without extracting it automatically.
+- In Einn, CLI position controls no longer offer unavailable layouts. Thumbnails can show a still frame for a local video when a suitable decoder is installed.
+
+## Previously incorporated in revision 49
+
+The [revision 49 release](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49) contains the [qualified BFS package](docs/VERIFICATION.md#closed-bfs-test-candidate).
 
 - Folder comparison keeps the physical left and right folders in the same order, including paths and result details, whichever panel has focus.
 - Refresh rereads the saved history count for the current folder without navigating away.

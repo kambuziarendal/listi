@@ -114,7 +114,7 @@ void Pane::SelectByPattern(const BMessage &request, InlineAction &prompt,
 }
 
 bool Pane::HandleOpenCommand(
-    uint32 action, const BString &editor, const BMessenger &service,
+    uint32 action, const BString &editor,
     const std::function<void(const std::string &)> &openPreview) {
   const char *missingSelection;
   switch (action) {
@@ -182,12 +182,13 @@ bool Pane::HandleOpenCommand(
       }
     } else {
       BMessage open(kOpenPaths);
-      open.AddMessenger("origin", BMessenger(Window()));
       open.AddString("path", path.c_str());
       open.AddString("mode", externalEdit ? "edit" : "system");
+      if (!externalEdit && !entries.archiveVersion.empty())
+        open.AddString("archiveVersion", entries.archiveVersion.c_str());
       if (externalEdit)
         open.AddString("application", editor);
-      service.SendMessage(&open);
+      Window()->PostMessage(&open);
     }
   }
   return true;

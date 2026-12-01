@@ -51,6 +51,7 @@ public:
   void SetTabLabel(const std::string &label);
   std::string DisplayTitle() const;
   void SetPlacement(bool floating, int64 generation);
+  void SetPositionVisible(bool visible);
   void SetDockSide(TerminalSide side);
 
 private:
@@ -58,6 +59,7 @@ private:
   std::string startFolder, tabLabel;
   int64 sessionId = 0;
   int64 placement = 0;
+  bool positionVisible = true;
   bool floating = false;
   TerminalSide dockSide = TerminalSide::Below;
   BGroupLayout *header;

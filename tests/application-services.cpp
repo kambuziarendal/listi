@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ApplicationServices.h"
+#include "PackageOpen.h"
+#include <fstream>
 #include "Common.h"
 #include "SavedSearches.h"
 #include <Application.h>
@@ -61,9 +63,55 @@ private:
   BMessage last;
 };
 
+static void CheckPackageOpen() {
+  using namespace Listi;
+  const std::string archive = Join(settings, "bundle.ar");
+  const std::string bytes = "!<arch>\n"
+      "Test.HPKG/      0           0     0     100755  4         `\nhpkg";
+  std::ofstream(archive, std::ios::binary) << bytes;
+  const auto root = OpenArchive(archive);
+  assert(!root.empty());
+  std::string version;
+  ListArchiveView(ParseLocation(root), {}, version);
+  const auto member = ChildLocation(root, "Test.HPKG");
+  assert(IsPackageDocument(member) && !IsPackageDocument(archive));
+  assert(!IsPackageDocument("sftp://host/Test.hpkg"));
+  const auto local = Join(settings, "local.hpkg");
+  assert(IsPackageDocument(local));
+
+  std::string staged;
+  OpenArchivedPackage(member, version, [&](const std::string &file) { staged = file; });
+  struct stat info;
+  assert(Leaf(staged) == "Test.HPKG" && !stat(staged.c_str(), &info));
+  assert(S_ISREG(info.st_mode) && (info.st_mode & 0777) == 0600);
+  const auto folder = ParentLocation(staged);
+  assert(!stat(folder.c_str(), &info) && (info.st_mode & 0777) == 0700);
+  std::string contents;
+  std::ifstream(staged, std::ios::binary) >> contents;
+  assert(contents == "hpkg");
+  assert(unlink(staged.c_str()) == 0 && rmdir(folder.c_str()) == 0);
+
+  try {
+    OpenArchivedPackage(member, version, [&](const std::string &file) {
+      staged = file;
+      throw std::runtime_error("viewer unavailable");
+    });
+    assert(false);
+  } catch (const std::runtime_error &e) {
+    assert(std::string(e.what()) == "viewer unavailable");
+    assert(access(ParentLocation(staged).c_str(), F_OK) != 0 && errno == ENOENT);
+  }
+  try {
+    OpenArchivedPackage(member, version + "stale", [](const std::string &) { assert(false); });
+    assert(false);
+  } catch (const std::runtime_error &) {}
+  assert(unlink(archive.c_str()) == 0);
+}
+
 int main() {
   assert(mkdtemp(settings));
   BApplication app("application/x-vnd.Listi-ApplicationServicesTest");
+  CheckPackageOpen();
   auto *notices = new Receiver;
   auto *pane = new Receiver;
   notices->Run();
@@ -71,15 +119,45 @@ int main() {
   auto *worker = CreateApplicationServices(BMessenger(notices), false);
   worker->Run();
 
-  // Editing a virtual entry must not launch an editor, or fetch the file.
+  // Ordinary native opening must not copy or launch an archive entry.
   BMessage open(kOpenPaths);
-  open.AddString("mode", "edit");
-  open.AddString("path", "archive:///synthetic.zip/entry");
+  open.AddString("path", "archive:///Arkiv%20%C3%A6%C3%B8%C3%A5.zip!/tekst%20%C3%A6%C3%B8%C3%A5");
+  open.AddMessenger("origin", BMessenger(pane));
+  open.AddInt64("openRequest", 42);
   assert(worker->PostMessage(&open) == B_OK);
-  const auto notice = notices->Next();
-  assert(notice.what == kServiceError);
-  assert(std::string(notice.GetString("error", "")).find("Copy this entry locally") !=
-         std::string::npos);
+  const auto guidance = pane->Next();
+  const char *archiveNotice =
+      "\"tekst æøå\" is inside \"Arkiv æøå.zip\". Copy the file to a local folder, then open the copy.";
+  assert(guidance.what == kOpenGuidance && guidance.GetInt64("openRequest", 0) == 42);
+  assert(std::string(guidance.GetString("text", "")) == archiveNotice);
+
+  // A missing origin still returns the actionable notice through the service fallback.
+  open.RemoveName("origin");
+  assert(worker->PostMessage(&open) == B_OK);
+  const auto fallback = notices->Next();
+  assert(fallback.what == kServiceError &&
+         std::string(fallback.GetString("error", "")) == archiveNotice);
+
+  BMessage remote(kOpenPaths);
+  remote.AddString("mode", "edit");
+  remote.AddString("path", "sftp://example.invalid/entry.txt");
+  assert(worker->PostMessage(&remote) == B_OK);
+  const auto network = notices->Next();
+  assert(network.what == kServiceError &&
+         std::string(network.GetString("error", "")).find("Remote edits are not uploaded automatically.") !=
+             std::string::npos);
+
+  // Both UI entry points must reach the verified archive-package opener.
+  for (const char *mode : {"open", "system"}) {
+    BMessage package(kOpenPaths);
+    package.AddString("mode", mode);
+    package.AddString("path", "archive:///synthetic.ar!/test.hpkg");
+    assert(worker->PostMessage(&package) == B_OK);
+    auto rejected = notices->Next();
+    assert(rejected.what == kServiceError);
+    assert(std::string(rejected.GetString("error", "")) ==
+           "Reload the archive and select the package again.");
+  }
 
   // Even a rejected image probe answers the requesting pane with its token.
   BMessage probe(kImageDropProbe);
@@ -126,6 +204,9 @@ int main() {
     assert(result.HasString("error") && !result.HasMessage("snapshot"));
     assert(unlink(SettingsPath(kind == kSavePlaces ? "Lister_places" : "Lister_searches").String()) == 0);
   }
+  // Verified package copies may leave an empty recovery inventory.
+  const auto inventory = Listi::Join(settings, "Listi-recovery");
+  assert(rmdir(inventory.c_str()) == 0 || errno == ENOENT);
   assert(rmdir(settings) == 0);
 
   const auto stop = [](BLooper *looper) {

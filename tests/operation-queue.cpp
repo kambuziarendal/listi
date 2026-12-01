@@ -27,6 +27,7 @@
 #include <set>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <private/interface/WindowStack.h>
 using namespace Listi;
 std::atomic<int> failedWakes{0};
 std::atomic<int> rootDirectoryOpens{0};
@@ -106,8 +107,10 @@ int main(){
  auto *operationsView = window->FindView("operations");
  window->queue->SetSeparateWindow(true);
  auto *popup = operationsView ? operationsView->Window() : nullptr;
- if (!popup || popup == window || !popup->Lock())
+ if (!popup || popup == window || !popup->Lock()) {
+   window->Unlock();
    return 2;
+ }
  check(popup->IsHidden() && !window->FindView("operations"),
        "separate presentation starts hidden and leaves no integrated duplicate");
  check(popup->Look() == B_TITLED_WINDOW_LOOK && popup->Feel() == B_NORMAL_WINDOW_FEEL &&
@@ -132,16 +135,20 @@ int main(){
    successful &= ids[i] > 0 && finished(ids[i], 1000 + i, true, false, false);
  check(successful && std::set<int64>(ids.begin(), ids.end()).size() == ids.size(),
        "enqueue IDs remain unique and independent of tags at completion");
- if (!popup->Lock())
+ if (!popup->Lock()) {
+   window->Unlock();
    return 2;
+ }
  auto *compactTitle = dynamic_cast<BStringView *>(popup->FindView("operation"));
  auto *compactPath = dynamic_cast<BStringView *>(popup->FindView("current-file"));
  auto *compactSummary = dynamic_cast<BStringView *>(popup->FindView("summary"));
  check(compactTitle && std::string(compactTitle->Text()).find("Copied item19 to ") == 0 &&
            compactPath && compactPath->IsHidden() && compactSummary && compactSummary->IsHidden(),
        "ordinary success is one concise line with the destination");
- check(!popup->IsHidden() && !window->FindView("operations"),
-       "operation activity opens the separate presentation automatically");
+ check(!popup->IsHidden() && !popup->IsActive() && !window->FindView("operations") &&
+           !(popup->Flags() & (B_AVOID_FRONT | B_AVOID_FOCUS)),
+       "ordinary work opens the separate window in the background and leaves it focusable");
+ window->queue->Show();
  check(popup->SendBehind(window) == B_OK, "operations can be sent behind its browser");
  popup->Minimize(true);
  BMessage progressEvent(kJobUpdate);
@@ -158,6 +165,66 @@ int main(){
  popup->Lock();
  check(!popup->IsHidden() && popup->FindView("operation") == compactTitle,
        "Operations reopens the same report after closing the popup");
+ // Exercise app_server stacking rather than simulating a stack flag.
+ BWindowStack stack(window);
+ check(stack.AddWindow(popup) == B_OK && stack.HasWindow(popup), "fixture stacks operations with its owner");
+ popup->Unlock();
+ window->Activate();
+ window->Unlock();
+ check(wait([&] { return window->IsActive(); }), "browser tab is in front before attention");
+ Result fatCopy;
+ fatCopy.completed = 1;
+ fatCopy.copyLimitations = true;
+ check(!fatCopy.NeedsRecoveryAttention(), "successful copy with filesystem limitations is informational");
+ BMessage fatDone(kJobDone);
+ fatDone.AddString("result", "Copy: 1 completed, 0 skipped, 0 errors. Metadata or filesystem limitations: see Details. Safely eject removable disks.");
+ fatDone.AddBool("complete", true);
+ fatDone.AddBool("seriousResult", fatCopy.NeedsRecoveryAttention());
+ window->Lock();
+ window->queue->PresentEvent(fatDone);
+ auto *attention = window->FindView("operation attention");
+ check(attention && attention->IsHidden() && window->IsFront(),
+       "routine FAT copy leaves the operations tab behind with no error banner");
+ Result ordinaryMove;
+ ordinaryMove.completed = 1;
+ ordinaryMove.recoverableMoves = 1;
+ BMessage moveDone(kJobDone);
+ moveDone.AddString("result", "Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.");
+ moveDone.AddBool("complete", true);
+ moveDone.AddBool("seriousResult", ordinaryMove.NeedsRecoveryAttention());
+ window->queue->PresentEvent(moveDone);
+ check(!ordinaryMove.NeedsRecoveryAttention() && attention && attention->IsHidden() && window->IsFront(),
+       "completed cross-volume move with the original in Trash does not raise an error or select the operations tab");
+ ordinaryMove.unconfirmedDeletions = 1;
+ check(ordinaryMove.NeedsRecoveryAttention(), "a recoverable move does not mask an unconfirmed deletion");
+ window->Unlock();
+ fatCopy.partialCopies = 1;
+ check(fatCopy.NeedsRecoveryAttention(), "a partial copy still requires attention");
+ BMessage stackedError(kFileErrorSelected);
+ stackedError.AddInt64("operation", ids.back());
+ stackedError.AddString("error", "Stacked transfer failed");
+ window->Lock();
+ window->queue->PresentEvent(stackedError);
+ window->Unlock();
+ check(wait([&] { return popup->IsActive(); }), "new error selects the real operations tab");
+ window->Lock();
+ window->Activate();
+ window->Unlock();
+ check(wait([&] { return window->IsActive(); }), "user returns to the browser tab");
+ window->Lock();
+ window->queue->PresentEvent(stackedError);
+ popup->Lock();
+ auto *ack = dynamic_cast<BButton *>(popup->FindView("dismiss operation error"));
+ check(ack && ack->Message(), "dismiss control has a bound message");
+ if (ack && ack->Message()) {
+   BMessage acknowledgement(*ack->Message());
+   operationsView->MessageReceived(&acknowledgement);
+ }
+ check(window->queue->ErrorDismissed(ids.back()), "dismissal acknowledges the stacked error");
+ window->queue->PresentEvent(stackedError);
+ popup->Sync();
+ check(window->IsFront(), "duplicate and dismissed errors do not reselect the operations tab");
+ check(stack.RemoveWindow(popup) == B_OK, "fixture unstacks operations");
  popup->Unlock();
  window->queue->SetSeparateWindow(false);
  check(window->FindView("operations") == operationsView,
@@ -219,8 +286,10 @@ int main(){
        "active conflict and native controls carry the enqueue ID");
  window->queue->SetSeparateWindow(true);
  popup = operationsView->Window();
- if (!popup || popup == window || !popup->Lock())
+ if (!popup || popup == window || !popup->Lock()) {
+   window->Unlock();
    return 2;
+ }
  popup->DispatchMessage(&closePopup, popup);
  auto *skip = dynamic_cast<BButton *>(popup->FindView("Skip"));
  BLooper *recipient = nullptr;
@@ -269,8 +338,10 @@ int main(){
                               cancelWaiting->Message()->GetInt64("operation", 0) == pending; }),
        "a waiting job can be selected by its accepted ID in the job picker");
  window->Lock();
- if (!cancelWaiting || !clearReports || !nextPage || !historyView)
+ if (!cancelWaiting || !clearReports || !nextPage || !historyView) {
+   window->Unlock();
    return 2;
+ }
  cancelWaiting->Invoke();
  window->Unlock();
  check(wait([&] { return finished(pending, 102, false, true, true); }) &&
@@ -365,8 +436,10 @@ int main(){
  window->Lock();
  window->queue->SetSeparateWindow(true);
  popup = operationsView->Window();
- if (!popup || popup == window || !popup->Lock())
+ if (!popup || popup == window || !popup->Lock()) {
+   window->Unlock();
    return 2;
+ }
  popup->Minimize(true);
  popup->Unlock();
  window->Unlock();
@@ -375,15 +448,11 @@ int main(){
    return 2;
  window->Lock();
  const auto request = window->conflicts.back().GetInt64("request", 0);
- window->Unlock();
- check(wait([&] {
-         if (!popup->Lock())
-           return false;
-         bool front = !popup->IsMinimized() && popup->IsActive();
-         popup->Unlock();
-         return front;
-       }), "an overwrite decision restores and activates the operations window");
- window->Lock();
+ auto *mirror = dynamic_cast<BTextView *>(window->FindView("operation attention text"));
+ check(mirror && !mirror->IsHidden() &&
+           std::string(mirror->Text()).find(window->conflicts.back().GetString("path", "")) != std::string::npos &&
+           window->FindView("open operation details") && popup->IsMinimized(),
+       "unstacked decision shows its path and Operations action in its owner without activation");
  window->queue->SetSeparateWindow(false);
  window->Unlock();
  check(window->queue->Answer(Decision::Skip, request) &&
@@ -406,20 +475,26 @@ int main(){
  check(wait([&] { return reportText().find("Copy:") != std::string::npos; }),
        "recent activity can be reopened");
  window->Lock();
- auto *notice = dynamic_cast<BStringView *>(window->FindView("operation error"));
+ auto *notice = dynamic_cast<BTextView *>(window->FindView("operation error"));
  auto *dismiss = notice ? dynamic_cast<BButton *>(notice->NextSibling()) : nullptr;
  BMessage error(kFileErrorSelected);
  error.AddString("error", "Unread transfer error");
  window->FindView("operations")->MessageReceived(&error);
  window->queue->PresentEvent(retained);
  check(notice && !notice->Parent()->IsHidden() &&
-           std::string(notice->Text()) == "Error: Unread transfer error (+1)" && dismiss,
-       "later completion keeps unread transfer error visible");
+           std::string(notice->Text()).find(destination) != std::string::npos && dismiss,
+       "the newest held-copy notice appears first");
+ auto acknowledge = [&] {
+   if (dismiss && notice && !notice->Parent()->IsHidden()) {
+     BMessage acknowledgement(*dismiss->Message());
+     window->FindView("operations")->MessageReceived(&acknowledgement);
+   }
+ };
  if (dismiss) {
-   window->FindView("operations")->MessageReceived(dismiss->Message());
-   check(std::string(notice->Text()).find(destination) != std::string::npos,
-         "next unread notice identifies the retained copy");
-   window->FindView("operations")->MessageReceived(dismiss->Message());
+   acknowledge();
+   check(std::string(notice->Text()).find("Error: Unread transfer error") != std::string::npos,
+         "older unread transfer error remains after acknowledging the newest notice");
+   acknowledge();
    check(notice && notice->Parent()->IsHidden(), "acknowledgment hides read error");
  }
  const std::string history = historyView ? historyView->Text() : "";
@@ -549,9 +624,8 @@ int main(){
 
  window->Lock();
  auto *progressView = window->FindView("operations");
- BMessage dismissMessage('jder');
  for (int i = 0; i < 24; ++i)
-   progressView->MessageReceived(&dismissMessage);
+   acknowledge();
  auto reportFileError = [&](const char *path) {
    BMessage error(kFileErrorSelected);
    error.AddInt64("operation", 9001);
@@ -561,9 +635,9 @@ int main(){
  };
  reportFileError("first file");
  reportFileError("second file");
- progressView->MessageReceived(&dismissMessage);
- check(window->queue->ErrorDismissed(9001, "first file") &&
-           !window->queue->ErrorDismissed(9001, "second file") &&
+ acknowledge();
+ check(window->queue->ErrorDismissed(9001, "second file") &&
+           !window->queue->ErrorDismissed(9001, "first file") &&
            !window->queue->ErrorDismissed(9001),
        "acknowledging one file before completion does not acknowledge the rest of the operation");
  BMessage failure(kJobDone);
@@ -572,8 +646,8 @@ int main(){
  progressView->MessageReceived(&failure);
  check(std::string(compactTitle->Text()) == "Needs attention",
        "a multi-file failure remains visible after one early acknowledgement");
- progressView->MessageReceived(&dismissMessage);
- progressView->MessageReceived(&dismissMessage);
+ acknowledge();
+ acknowledge();
  check(std::string(compactTitle->Text()) == "Failure acknowledged",
        "dismissing the final alert clears Needs attention without reporting success");
  window->Unlock();

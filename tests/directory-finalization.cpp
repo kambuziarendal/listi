@@ -357,7 +357,11 @@ int main() try {
     Pass(
         result.cancelled && !result.completed && fs::exists(sourceFile) &&
             !fs::exists(destination / sourceFile.filename()) &&
-            journalRetained() == fail && result.errors.empty() == !fail,
+            journalRetained() == fail && result.errors.empty() == !fail &&
+            (fail ? fs::path(result.firstUnconfirmedStage).parent_path() == destination &&
+                    fs::path(result.firstUnconfirmedStage).filename().string().rfind(".listi-copy-", 0) == 0 &&
+                    result.errors.front().find(result.firstUnconfirmedStage) != std::string::npos
+                  : result.firstUnconfirmedStage.empty()),
         fail
             ? "cancelled staging removal cannot retire journal after failed parent flush"
             : "successful cancelled-stage parent flush retires recovery journal");

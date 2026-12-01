@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
 REQUIRED = """
-file-operation-faults trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
-operation-queue removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
+file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
+operation-queue job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
 archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
@@ -36,6 +36,7 @@ audit-io theme-text connection-defaults ssh-key-format folder-history folder-his
 """.split()
 
 WRAPS = {
+    "fat-move-choice": ["fs_stat_attr", "fs_read_attr", "pread"],
     "archive-replacement": ["write"],
     "sevenzip-backend": ["dlopen"],
     "archive-editor": ["_ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi"],
@@ -52,13 +53,14 @@ WRAPS = {
     "folder-history": ["write", "fstat", "real_time_clock_usecs", "_ZNK8BMessage11FindMessageEPKciPS_"],
     "main-window-routing": ["_ZN5Listi19ReadHistorySettingsEv"],
     "working-windows": ["stat", "_ZN10BPopUpMenu2GoE6BPointbbb"],
-    "removable-copy": ["fsync", "write", "read"],
+    "removable-copy": ["fsync", "write", "read", "close"],
     "directory-finalization": ["fsync", "fs_stat_dev"],
     "tar-edit-ownership": ["fchown"],
     "archive-move-faults": ["openat", "fsync"],
     "archive-editor-faults": ['openat', 'fsync', 'fs_stat_dev'],
     "archive-local-move-faults": ["openat"],
-    "file-operation-faults": ['lstat', 'fs_stat_dev', 'openat', 'write', 'renameat', 'stat', 'close', 'fsync', '_ZN5BNode10RemoveAttrEPKc'],
+    "publication-receipt": ["openat", "fstat", "write"],
+    "file-operation-faults": ['unlinkat', 'lstat', 'fs_stat_dev', 'openat', 'write', 'renameat', 'stat', 'close', 'fsync', '_ZN5BNode10RemoveAttrEPKc'],
     "trash-metadata": ["_ZNK5BNode8ReadAttrEPKcjlPvm", "_ZN5BNode9WriteAttrEPKcjlPKvm",
                        "_ZN6BEntry6MoveToEP10BDirectoryPKcb"],
     "recovery-inventory": ["lstat", "access"],
@@ -72,8 +74,11 @@ WRAPS = {
     "terminal-delivery": ["_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl",
                           "_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_"],
     "application-services": ['fsync', '_Z14find_directory15directory_whichP5BPathbP7BVolume'],
+    "mounted-transfer-io": ["fs_stat_dev", "openat", "lstat", "fstat", "fsync", "read"],
+    "scanner-media-loss": ["fs_stat_dev", "opendir", "fstatat", "readdir", "stat", "realpath"],
     "directory-delivery": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', 'fstatat', 'opendir', 'readdir', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl'],
     "operation-queue": ['_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
+    "job-error-activity": ["time"],
     "flat-view": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
     "shelf-collections-window": ["_ZN5Listi22ResolveShelfReferencesERSt6vectorINS_10ShelfEntryESaIS1_EE"],
     "folder-compare": ['opendir'],
@@ -114,6 +119,37 @@ def run_hardlink_case(binary, name, seed):
         mountpoint.rmdir()
         image.unlink()
         scratch.rmdir()
+
+
+def run_mounted_io_case(binary, name):
+    # Mocks inject returned errors into app calls only. Both filesystems stay
+    # healthy; never operate on a caller-supplied disk.
+    scratch = Path(tempfile.mkdtemp(prefix="listi-mounted-io-"))
+    image, mountpoint = scratch / "media.bfs", scratch / "volume"
+    mountpoint.mkdir()
+    with image.open("xb") as stream:
+        stream.truncate(16 * 1024 * 1024)
+    subprocess.run(["mkfs", "-q", "-t", "bfs", image, "ListiIOQA"], check=True)
+    registration = subprocess.check_output(["diskimage", "register", image], text=True)
+    try:
+        device = re.search(r'"(/dev/disk/virtual/files/[0-9]+/raw)"', registration)
+        if not device:
+            raise RuntimeError(f"Cannot identify file device for {image}: {registration}")
+        subprocess.run(["mount", "-t", "bfs", device[1], mountpoint], check=True)
+        try:
+            cases = [["row"], ["readdir"]] if name == "scanner-media-loss" else [[]]
+            for args in cases:
+                subprocess.run([binary, *args], cwd=ROOT, check=True, timeout=90,
+                               env={**os.environ, "LISTI_TEST_MOUNT_ROOT": str(mountpoint)})
+        finally:
+            subprocess.run(["unmount", mountpoint], check=True)
+    finally:
+        if os.path.ismount(mountpoint):
+            raise RuntimeError(f"Scratch media still mounted: {mountpoint}")
+        subprocess.run(["diskimage", "unregister", image], check=True)
+    mountpoint.rmdir()
+    image.unlink()
+    scratch.rmdir()
 
 
 def run_disk_actions(binary):
@@ -371,6 +407,8 @@ def run():
         if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")
                 and os.getenv("LISTI_QUALIFICATION_LINK_IMAGE")):
             run_hardlink_case(binary, name, os.environ["LISTI_QUALIFICATION_LINK_IMAGE"])
+        elif name in ("scanner-media-loss", "mounted-transfer-io"):
+            run_mounted_io_case(binary, name)
         elif name == "disk-actions" and not os.environ.get("LISTI_TEST_DISK_DEVICE"):
             run_disk_actions(binary)
         elif name == "tar-edit-ownership":

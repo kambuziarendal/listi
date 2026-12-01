@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "FileOperation.h"
+#include "FilesystemError.h"
+#include "EmptyAttribute.h"
+#include "MountedVolumeScope.h"
 #include "TransferCommand.h"
 #include "UnavailableVolume.h"
 #include "JobReportStore.h"
@@ -22,6 +25,7 @@
 #include <Directory.h>
 #include <Entry.h>
 #include <Node.h>
+#include <MimeType.h>
 #include <Path.h>
 #include <Volume.h>
 #include <algorithm>
@@ -30,6 +34,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <errno.h>
+#include <exception>
 #include <fcntl.h>
 #include <fs_attr.h>
 #include <fs_info.h>
@@ -66,18 +71,21 @@ using Dir = std::unique_ptr<DIR, decltype(&closedir)>;
 std::string Canonical(const std::string &p) {
   char out[PATH_MAX];
   if (!realpath(p.c_str(), out))
-    throw std::runtime_error(p + ": " + strerror(errno));
+    throw FilesystemError(p, errno);
   return out;
 }
-class FilesystemError : public std::runtime_error {
-public:
-  FilesystemError(const std::string &path, int error)
-      : std::runtime_error(path + ": " + strerror(error)), path(path), error(error) {}
-  const std::string path;
-  const int error;
-};
-void Fail(const std::string &p) {
-  throw FilesystemError(p, errno);
+void Fail(const std::string &p, dev_t device = -1, const char *detail = nullptr) {
+  const int error = errno;
+  throw FilesystemError(p, error, device, detail ? p + ": " + detail : p);
+}
+void CheckHardError(const std::string &path, int error, dev_t device = -1) {
+  if (IsRemovableIOError(error))
+    throw FilesystemError(path, error, device);
+}
+bool Within(const std::string &path, const std::string &root) {
+  return !root.empty() && (path == root ||
+      (path.size() > root.size() && path.compare(0, root.size(), root) == 0 &&
+       path[root.size()] == '/'));
 }
 dirent *NextEntry(DIR *directory, const std::string &path) {
   errno = 0;
@@ -106,12 +114,18 @@ struct Runner {
   struct BackingDevice {
     std::string path, mount, folder;
     NodeIdentity node;
-    bool removable = false, ntfs = false, fat = false, attributes = false;
-    bool writableExt = false;
+    bool watchable = false, removable = false, ntfs = false, fat = false, attributes = false;
+    bool extSource = false, localBfs = false;
+    bool writableExt = false, readOnlyExfat = false, userland = false, fuseExfat = false;
   };
   std::map<dev_t, BackingDevice> backingDevices;
   std::string interruptedFolder;
+  bool alreadySuspended = false;
   void CheckDevice(dev_t volume, const std::string &folder) {
+    if (InterruptedVolumes().ContainsDevice(volume) || InterruptedVolumes().Contains(folder)) {
+      alreadySuspended = true;
+      throw RemovableCopyInterrupted(folder + ": " + kUnavailableVolumeText, folder);
+    }
     auto it = backingDevices.find(volume);
     if (it == backingDevices.end()) {
       fs_info info{};
@@ -122,29 +136,32 @@ struct Runner {
       backing.ntfs = strcasecmp(info.fsh_name, "ntfs") == 0;
       backing.fat = strcasecmp(info.fsh_name, "fat") == 0;
       backing.attributes = (info.flags & B_FS_HAS_ATTR) != 0;
+      backing.userland = strcasecmp(info.fsh_name, "userlandfs") == 0;
+      backing.fuseExfat = backing.userland &&
+          !strcmp(info.volume_name, "fuse-exfat Volume") && !backing.attributes;
+      backing.readOnlyExfat = (info.flags & B_FS_IS_READONLY) &&
+          strcasecmp(info.fsh_name, "exfat") == 0;
       backing.writableExt = !(info.flags & B_FS_IS_READONLY) &&
           (!strcasecmp(info.fsh_name, "ext2") ||
            !strcasecmp(info.fsh_name, "ext3") ||
            !strcasecmp(info.fsh_name, "ext4"));
+      backing.extSource = !strcasecmp(info.fsh_name, "ext2") ||
+          !strcasecmp(info.fsh_name, "ext3") || !strcasecmp(info.fsh_name, "ext4") ||
+          !strcmp(info.fsh_name, "ext_priv5");
+      backing.localBfs = !strcmp(info.fsh_name, "bfs") && !(info.flags & B_FS_IS_SHARED);
       if (strncmp(info.device_name, "/dev/disk/", 10) == 0) {
         backing.path = info.device_name;
         backing.removable = (info.flags & B_FS_IS_REMOVABLE) ||
                             backing.path.rfind("/dev/disk/usb/", 0) == 0;
       }
-      if (backing.removable) {
-        BVolume disk(volume);
-        BDirectory root;
-        BEntry entry;
-        BPath path;
-        if (disk.GetRootDirectory(&root) == B_OK &&
-            root.GetEntry(&entry) == B_OK && entry.GetPath(&path) == B_OK)
-          backing.mount = path.Path();
-      }
+      backing.watchable = IsWatchableVolume(info);
+      if (backing.watchable)
+        backing.mount = CaptureMountRoot(volume);
       it = backingDevices.emplace(volume, std::move(backing)).first;
     }
     auto &backing = it->second;
     if (backing.path.empty())
-      return; // Not a disk-backed filesystem.
+      return; // No independently addressable device was supplied by this mount.
     // A disconnected BFS volume can still report successful stat and fsync
     // calls against cached files. Check the backing device in devfs instead.
     struct stat st;
@@ -157,7 +174,7 @@ struct Runner {
       if (backing.removable) {
         interruptedFolder = backing.mount.empty() ? folder : backing.mount;
         InterruptedVolumes().Block(interruptedFolder, volume);
-        throw RemovableCopyInterrupted(message);
+        throw RemovableCopyInterrupted(message, interruptedFolder);
       }
       throw std::runtime_error(message);
     }
@@ -165,19 +182,40 @@ struct Runner {
   }
   void CheckRemovableFailure(const std::runtime_error &failure) {
     const auto *error = dynamic_cast<const FilesystemError *>(&failure);
-    for (const auto &[volume, backing] : backingDevices) {
-      if (!backing.removable)
-        continue;
-      const auto &folder = backing.mount.empty() ? backing.folder : backing.mount;
-      if (error && IsRemovableIOError(error->error) &&
-          (error->path == folder ||
-           error->path.compare(0, folder.size() + 1, folder + "/") == 0)) {
-        InterruptedVolumes().Block(folder, volume);
-        throw RemovableCopyInterrupted(error->what(), folder);
+    if (error) {
+      if (!IsRemovableIOError(error->error))
+        return;
+      // Prefer the actual descriptor's volume. For pathname-only errors use
+      // the most specific previously captured scope, never stat the failed path.
+      auto owner = backingDevices.end();
+      if (error->device >= 0) {
+        owner = backingDevices.find(error->device);
+      } else {
+        size_t longest = 0;
+        for (auto it = backingDevices.begin(); it != backingDevices.end(); ++it) {
+          const auto &scope = it->second;
+          for (const auto *root : {&scope.mount, &scope.folder}) {
+            if (root->size() > longest && Within(error->path, *root)) {
+              owner = it;
+              longest = root->size();
+            }
+          }
+        }
       }
-      // Some filesystem wrappers report an ordinary runtime_error. Check
-      // devfs, not the mount that may still answer stale cached metadata.
-      CheckDevice(volume, folder);
+      if (owner != backingDevices.end() && owner->second.watchable) {
+        const auto &root = owner->second.mount;
+        // If mount-root capture failed, only the known failing endpoint and
+        // its actual volume ID are evidence, not its parent or a devfs guess.
+        const auto &affected = root.empty() ? error->path : root;
+        InterruptedVolumes().Block(affected, owner->first);
+        result.interruptedCopyFolder = affected;
+        throw RemovableCopyInterrupted(error->what(), affected);
+      }
+      return;
+    }
+    for (const auto &[volume, backing] : backingDevices) {
+      if (backing.removable)
+        CheckDevice(volume, backing.mount.empty() ? backing.folder : backing.mount);
     }
   }
   void CheckDestinationDevice(dev_t volume) {
@@ -186,6 +224,10 @@ struct Runner {
   bool PlainCopy() const {
     return guardedJob->action == Action::Copy && !deferCompletion &&
            !guardedJob->copyForArchiveMove && !h.privateStaging;
+  }
+  bool ExtToBfsCopy(dev_t source, dev_t destination) const {
+    return PlainCopy() && backingDevices.at(source).extSource &&
+        backingDevices.at(destination).localBfs;
   }
   bool FatCopy(dev_t volume) const {
     return PlainCopy() && backingDevices.at(volume).fat;
@@ -212,7 +254,7 @@ struct Runner {
     return flushed;
   }
   void CheckSourceDevice(dev_t volume) {
-    CheckDevice(volume, ParentLocation(guardedSource));
+    CheckDevice(volume, guardedSource);
   }
   size_t mutations = 0;
   std::optional<EntryOutcome> pendingOutcome;
@@ -221,6 +263,11 @@ struct Runner {
       h.report->WriteOutcome(*pendingOutcome, true);
       pendingOutcome.reset();
     }
+  }
+  std::string UnconfirmedStage(const std::string &stage) {
+    if (result.firstUnconfirmedStage.empty())
+      result.firstUnconfirmedStage = stage;
+    return "Temporary file may remain: " + stage;
   }
   void AddError(const std::string &error) {
     if (h.report)
@@ -250,7 +297,15 @@ struct Runner {
     auto &row = Outcome(src);
     if (row.status == "unprocessed")
       row.status = "failed";
-    row.detail = error;
+    // A partial operation may already identify an affected final name
+    // and recovery stage. Preserve that evidence as the error unwinds
+    // through both the per-entry and per-selection report paths.
+    const bool recoveryDetail = row.status == "partial" ||
+        row.status == "published-flush-failed" || row.status == "published-recovery-pending";
+    if (!recoveryDetail || row.detail.empty())
+      row.detail = error;
+    else if (row.detail.find(error) == std::string::npos)
+      row.detail += " " + error;
   }
   void Removed(const std::string &src) {
     Outcome(src).status = deferCompletion ? "moved" : "completed";
@@ -281,12 +336,28 @@ struct Runner {
   void GuardTransferSelection(const Job &job) {
     if (job.action != Action::Copy && job.action != Action::Move)
       return;
+    if (InterruptedVolumes().ContainsResolved(job.destination))
+      throw RemovableCopyInterrupted(job.destination + ": " + kUnavailableVolumeText, job.destination);
+    if (job.expectedDestination.device >= 0)
+      CheckDestinationDevice(job.expectedDestination.device);
+    else {
+      struct stat destination;
+      if (stat(job.destination.c_str(), &destination))
+        Fail(job.destination);
+      CheckDestinationDevice(destination.st_dev);
+    }
     std::vector<std::string> available;
     const bool mixedPaste = !job.siblingPasteSources.empty();
     auto protect = [&](const std::string &path, const NodeIdentity *frozen) {
+      if (InterruptedVolumes().ContainsResolved(path))
+        throw RemovableCopyInterrupted(path + ": " + kUnavailableVolumeText, path);
+      if (frozen)
+        CheckDevice(frozen->device, path);
       Check();
       struct stat st;
       if (lstat(path.c_str(), &st) == 0) {
+        if (!frozen)
+          CheckDevice(st.st_dev, path);
         if (mixedPaste && (!frozen || st.st_dev != frozen->device || st.st_ino != frozen->inode))
           throw std::runtime_error("The clipboard selection changed: " + path);
         selectedTransferRoots.emplace(st.st_dev, st.st_ino);
@@ -320,7 +391,9 @@ struct Runner {
   void GuardDirectories() const {
     for (const auto &directory : copyDirectories) {
       struct stat now;
-      if (lstat(directory.destination.c_str(), &now) || !S_ISDIR(now.st_mode) ||
+      if (lstat(directory.destination.c_str(), &now))
+        Fail(directory.destination, directory.target.st_dev);
+      if (!S_ISDIR(now.st_mode) ||
           Key(now) != Key(directory.target))
         throw std::runtime_error(directory.destination + ": destination folder changed during copy");
     }
@@ -328,8 +401,11 @@ struct Runner {
   void GuardSourceDirectories() {
     for (const auto &directory : copyDirectories) {
       struct stat now;
-      if (lstat(directory.source.c_str(), &now) == 0 && SameEntry(directory.original, now))
+      if (lstat(directory.source.c_str(), &now)) {
+        CheckHardError(directory.source, errno, directory.original.st_dev);
+      } else if (SameEntry(directory.original, now)) {
         continue;
+      }
       const auto reason = directory.source + ": source folder changed during copy";
       // Only the innermost new folder can have received its final mode.
       // Restrict that same open inode, never a replacement or a merge target.
@@ -354,10 +430,14 @@ struct Runner {
     struct stat st;
     if (!guardedJob->expectedSources.empty()) {
       auto expected = guardedJob->expectedSources.find(guardedSource);
-      if (expected == guardedJob->expectedSources.end() ||
-          lstat(guardedSource.c_str(), &st) ||
-          st.st_dev != expected->second.device ||
-          st.st_ino != expected->second.inode)
+      bool matches = false;
+      if (expected != guardedJob->expectedSources.end()) {
+        if (lstat(guardedSource.c_str(), &st))
+          CheckHardError(guardedSource, errno, expected->second.device);
+        else
+          matches = st.st_dev == expected->second.device && st.st_ino == expected->second.inode;
+      }
+      if (!matches)
         throw std::runtime_error(guardedSource +
                                  ": selected source changed; left untouched");
     }
@@ -365,16 +445,110 @@ struct Runner {
     const auto &path = guardedJob->destinationFolder.empty()
                            ? guardedJob->destination
                            : guardedJob->destinationFolder;
-    if (destination.device >= 0 &&
-        (stat(path.c_str(), &st) || !S_ISDIR(st.st_mode) ||
-         st.st_dev != destination.device || st.st_ino != destination.inode))
-      throw std::runtime_error(
-          "Selected destination changed; operation stopped.");
+    if (destination.device >= 0) {
+      bool matches = false;
+      if (stat(path.c_str(), &st))
+        CheckHardError(path, errno, destination.device);
+      else
+        matches = S_ISDIR(st.st_mode) && st.st_dev == destination.device && st.st_ino == destination.inode;
+      if (!matches)
+        throw std::runtime_error("Selected destination changed; operation stopped.");
+    }
     if (guardedJob->checkDestinationWindow)
       guardedJob->checkDestinationWindow();
   }
 
   bool deferCompletion = false, recoverableMove = false;
+  // Per selected root, never inherited by another item in a mixed Move.
+  bool fatFileMove = false, copyInstead = false;
+  std::string sourceMime;
+  void OfferFatCopy(const std::string &src, const std::string &dst, const char *attribute) {
+    if (!h.confirmFatMoveCopy)
+      throw std::runtime_error(src + ": FAT cannot preserve " + attribute + ". Original retained.");
+    if (!h.confirmFatMoveCopy(src, dst, attribute))
+      throw Cancelled();
+    Check();
+    CheckDestinationDevice(guardedJob->expectedDestination.device);
+    Guard();
+    copyInstead = true;
+  }
+  bool FinalMimeMatches(int fd, const std::string &dst, dev_t device) {
+    attr_info info{};
+    if (fs_stat_attr(fd, "BEOS:TYPE", &info)) {
+      if (errno == B_UNSUPPORTED || errno == B_ENTRY_NOT_FOUND || errno == B_NAME_NOT_FOUND ||
+          errno == ENOENT || errno == ENODATA || errno == ENOATTR ||
+          errno == EOPNOTSUPP || errno == ENOTSUP)
+        return false;
+      Fail(dst, device, "cannot verify final BEOS:TYPE");
+    }
+    if (info.type != B_MIME_STRING_TYPE || info.size != off_t(sourceMime.size()))
+      return false;
+    char bytes[B_MIME_TYPE_LENGTH];
+    const auto n = fs_read_attr(fd, "BEOS:TYPE", info.type, 0, bytes, info.size);
+    if (n < 0) Fail(dst, device, "cannot read final BEOS:TYPE");
+    if (n != info.size)
+      throw std::runtime_error(dst + ": incomplete final BEOS:TYPE read; original retained.");
+    return !memcmp(bytes, sourceMime.data(), n);
+  }
+  bool ProbeFatName(const PinnedDirectory &parent, const std::string &stage,
+                    const std::string &destination, dev_t device) {
+    // Never reserve, unlink or otherwise disturb a user-visible final name
+    // just to probe it. A filename-derived type (including 8.3 alias effects)
+    // is only provisional here; VerifyCopy checks the real delivered inode.
+    const int outer = parent.Descriptor();
+    const auto directory = Leaf(stage) + ".probe";
+    const auto leaf = Leaf(destination);
+    const auto path = stage + ".probe";
+    parent.Verify();
+    if (mkdirat(outer, directory.c_str(), 0700)) Fail(path, device);
+    bool matches = false;
+    std::exception_ptr readFailure;
+    try {
+      FD dir(openat(outer, directory.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+      struct stat folder, current;
+      if (dir.n < 0 || fstat(dir.n, &folder) ||
+          fstatat(outer, directory.c_str(), &current, AT_SYMLINK_NOFOLLOW))
+        Fail(path, device);
+      if (folder.st_dev != device || Key(folder) != Key(current))
+        throw std::runtime_error(path + ": probe folder changed; inspect before retry.");
+      // Nothing private is stored here: only an empty file named like the proposed output.
+      const auto probe = Join(path, leaf);
+      FD file(openat(dir.n, leaf.c_str(), O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600));
+      if (file.n < 0) {
+        const int error = errno;
+        if (IsRemovableIOError(error) || error == EEXIST) throw FilesystemError(probe, error, device);
+        readFailure = std::make_exception_ptr(FilesystemError(probe, error, device));
+      } else {
+        struct stat owned;
+        if (fstat(file.n, &owned)) Fail(probe, device);
+        try {
+          matches = FinalMimeMatches(file.n, probe, device);
+        } catch (const std::runtime_error &failure) {
+          const auto *error = dynamic_cast<const FilesystemError *>(&failure);
+          if (error && IsRemovableIOError(error->error)) throw;
+          readFailure = std::current_exception();
+        }
+        if (close(std::exchange(file.n, -1))) Fail(probe, device);
+        if (fstatat(dir.n, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW)) Fail(probe, device);
+        if (!SameEntry(owned, current))
+          throw std::runtime_error(probe + ": probe file changed; left untouched.");
+        if (unlinkat(dir.n, leaf.c_str(), 0)) Fail(probe, device);
+      }
+      parent.Verify();
+      if (fstatat(outer, directory.c_str(), &current, AT_SYMLINK_NOFOLLOW)) Fail(path, device);
+      if (Key(folder) != Key(current)) throw std::runtime_error(path + ": probe folder changed.");
+      if (unlinkat(outer, directory.c_str(), AT_REMOVEDIR)) Fail(path, device);
+    } catch (...) {
+      UnconfirmedStage(path);
+      if (readFailure) {
+        try { std::rethrow_exception(readFailure); }
+        catch (const std::exception &original) { AddError(original.what()); }
+      }
+      throw;
+    }
+    if (readFailure) std::rethrow_exception(readFailure);
+    return matches;
+  }
   // A same-volume merge or replacement can end in unlink, unlike Copy or
   // a cross-volume move that keeps the intact original in its volume's Trash.
   bool UnlinksMoveSource() const { return deferCompletion && !recoverableMove; }
@@ -387,11 +561,13 @@ struct Runner {
     struct stat current;
     if (fstat(fd, &current) ||
         (!SameOwner(source, current) && fchown(fd, source.st_uid, source.st_gid)))
-      Fail(path + ": cannot preserve move ownership");
+      Fail(path, -1, "cannot preserve move ownership");
   }
   void VerifyMoveMetadata(const struct stat &source, const struct stat &target,
                           const std::string &path) {
-    if (!UnlinksMoveSource() && !(deferCompletion && S_ISDIR(source.st_mode)))
+    const auto backing = backingDevices.find(target.st_dev);
+    const bool ntfsMove = deferCompletion && backing != backingDevices.end() && backing->second.ntfs;
+    if (!ntfsMove && !UnlinksMoveSource() && !(deferCompletion && S_ISDIR(source.st_mode)))
       return;
     if (!SameOwner(source, target))
       throw std::runtime_error(path + ": move ownership differs; source retained");
@@ -408,21 +584,15 @@ struct Runner {
     struct stat committed;
   };
   std::map<std::string, CopiedEntry> copied;
-  bool SamePublishedMode(const struct stat &staged, const struct stat &published) const {
-    // Haiku FAT derives execute bits from the filename. Renaming a regular
-    // .tmp stage to .png changes 0755 to 0644 on the very same open inode.
-    mode_t differing = staged.st_mode ^ published.st_mode;
-    if (S_ISREG(staged.st_mode) && FatCopy(staged.st_dev))
-      differing &= ~(S_IXUSR | S_IXGRP | S_IXOTH);
-    return differing == 0;
-  }
   void Done(const std::string &src, const std::string &dst,
             const struct stat &expected) {
     ++mutations;
     CheckDestinationDevice(expected.st_dev);
     struct stat committed;
-    if (lstat(dst.c_str(), &committed) || expected.st_dev != committed.st_dev ||
-        expected.st_ino != committed.st_ino || !SamePublishedMode(expected, committed) ||
+    if (lstat(dst.c_str(), &committed))
+      Fail(dst, expected.st_dev);
+    if (expected.st_dev != committed.st_dev ||
+        expected.st_ino != committed.st_ino || expected.st_mode != committed.st_mode ||
         expected.st_size != committed.st_size ||
         expected.st_mtim.tv_sec != committed.st_mtim.tv_sec ||
         expected.st_mtim.tv_nsec != committed.st_mtim.tv_nsec)
@@ -443,9 +613,7 @@ struct Runner {
     if (h.progress)
       h.progress(p, n);
   }
-  bool NtfsAttributesUnavailable(int fd, dev_t volume, const std::string &path) {
-    if (!NtfsCopy(volume) || backingDevices.at(volume).attributes)
-      return false;
+  bool AttributeDirectoryUnsupported(int fd, const std::string &path) {
     // BNode collapses open_attr_dir failures into B_FILE_ERROR. Probe the
     // opened inode to distinguish missing support from a genuine failure.
     DIR *directory = fs_fopen_attr_dir(fd);
@@ -458,6 +626,10 @@ struct Runner {
       Fail(path);
     return false;
   }
+  bool NtfsAttributesUnavailable(int fd, dev_t volume, const std::string &path) {
+    return NtfsCopy(volume) && !backingDevices.at(volume).attributes &&
+        AttributeDirectoryUnsupported(fd, path);
+  }
   void CopyNotice(const std::string &src, const char *notice) {
     auto &detail = Outcome(src).detail;
     if (!detail.empty())
@@ -467,7 +639,8 @@ struct Runner {
   }
   void Attributes(const std::string &src, const std::string &dst,
                   bool verifyMerge = false, int destinationFD = -1,
-                  dev_t destinationVolume = -1, BNode *pinnedSource = nullptr) {
+                  dev_t destinationVolume = -1, BNode *pinnedSource = nullptr,
+                  bool restoreEmptyOnNewBfs = false) {
     const bool destinationAttributesUnavailable = destinationFD >= 0 &&
         destinationVolume >= 0 &&
         NtfsAttributesUnavailable(destinationFD, destinationVolume, dst);
@@ -483,6 +656,9 @@ struct Runner {
     if (destinationFD < 0)
       to.SetTo(dst.c_str());
     char name[B_ATTR_NAME_LENGTH];
+    CheckHardError(src, from.InitCheck());
+    if (destinationFD < 0)
+      CheckHardError(dst, to.InitCheck(), destinationVolume);
     if (from.InitCheck() != B_OK || (destinationFD < 0 && to.InitCheck() != B_OK))
       throw std::runtime_error("Could not open copy metadata");
     status_t status;
@@ -492,6 +668,33 @@ struct Runner {
     bool wroteAttribute = false;
     while ((status = from.GetNextAttrName(name)) == B_OK) {
       Check();
+      if (fatFileMove && src == guardedSource) {
+        if (copyInstead) continue;
+        // The only attribute that legacy FAT exposes is filename-derived MIME.
+        // Store the exact typed bytes to compare on the final name, not .tmp.
+        if (!strcmp(name, "BEOS:TYPE")) {
+          attr_info info{};
+          auto rc = from.GetAttrInfo(name, &info);
+          if (rc != B_OK) throw FilesystemError(src, rc);
+          if (info.type == B_MIME_STRING_TYPE && info.size > 0 && info.size <= B_MIME_TYPE_LENGTH) {
+            sourceMime.resize(info.size);
+            const auto n = from.ReadAttr(name, info.type, 0, sourceMime.data(), info.size);
+            if (n < 0) throw FilesystemError(src, n);
+            if (n != info.size) throw std::runtime_error(src + ": incomplete source BEOS:TYPE read.");
+            continue;
+          }
+        }
+        OfferFatCopy(src, Outcome(src).destination, name);
+        continue;
+      }
+      // FAT may synthesize BEOS:TYPE from a filename, even accepting a
+      // write without storing the value. A Move cannot use Copy's waiver.
+      if (recoverableMove && destinationVolume >= 0) {
+        const auto &target = backingDevices.at(destinationVolume);
+        if (target.fat && !target.attributes)
+          throw std::runtime_error(src + ": FAT cannot store the source attribute " + name +
+              ". Original retained. Use Copy to explicitly omit Haiku attributes.");
+      }
       if (fatVolume >= 0) {
         if (!approvedFatVolumes.count(fatVolume)) {
           if (!h.confirmFatCopy)
@@ -510,16 +713,26 @@ struct Runner {
         continue;
       }
       attr_info info;
-      if (from.GetAttrInfo(name, &info) != B_OK)
+      if (const auto rc = from.GetAttrInfo(name, &info); rc != B_OK) {
+        CheckHardError(src, rc);
         throw std::runtime_error(src + ": attribute changed during copy");
+      }
       if (verifyMerge) {
         attr_info target;
-        if (to.GetAttrInfo(name, &target) != B_OK ||
-            target.type != info.type || target.size != info.size)
+        const auto rc = to.GetAttrInfo(name, &target);
+        CheckHardError(dst, rc, destinationVolume);
+        if (rc != B_OK || target.type != info.type || target.size != info.size)
           throw std::runtime_error(dst + ": folder merge would lose source attribute " +
                                    name + "; source retained");
         if (info.size == 0)
           continue;
+      } else if (info.size == 0 && restoreEmptyOnNewBfs) {
+        const auto rc = RestoreNewEmptyAttribute(destinationFD, name, info.type);
+        if (rc != B_OK)
+          throw FilesystemError(dst, rc, destinationVolume,
+              dst + ": cannot preserve empty attribute " + name);
+        wroteAttribute = true;
+        continue;
       } else if (info.size == 0 && !allowExtOmission) {
         throw std::runtime_error(
             src + ": zero-length attribute cannot be preserved: " + name);
@@ -529,11 +742,15 @@ struct Runner {
         const ssize_t n = info.size == 0 ? 0 :
             from.ReadAttr(name, info.type, pos, buf.data(),
                           std::min<off_t>(buf.size(), info.size - pos));
+        if (n < 0)
+          CheckHardError(src, n);
         if (info.size != 0 && n <= 0)
           throw std::runtime_error(src + ": could not read attribute " + name);
         if (verifyMerge) {
-          if (to.ReadAttr(name, info.type, pos, existing.data(), n) != n ||
-              memcmp(existing.data(), buf.data(), n) != 0)
+          const auto read = to.ReadAttr(name, info.type, pos, existing.data(), n);
+          if (read < 0)
+            CheckHardError(dst, read, destinationVolume);
+          if (read != n || memcmp(existing.data(), buf.data(), n) != 0)
             throw std::runtime_error(dst + ": folder merge would change attribute " +
                                      name + "; source retained");
         } else {
@@ -550,6 +767,8 @@ struct Runner {
             CopyNotice(src, "Haiku cannot write attributes on this EXT destination; source attributes were not copied.");
             return;
           }
+          if (written < 0)
+            CheckHardError(dst, writeError, destinationVolume);
           if (written != n)
             throw std::runtime_error(dst + ": could not preserve attribute " + name +
                                      (written < 0 ? ": " + std::string(strerror(writeError))
@@ -562,6 +781,7 @@ struct Runner {
         pos += n;
       } while (pos < info.size);
     }
+    CheckHardError(src, status);
     if (status != B_ENTRY_NOT_FOUND)
       throw std::runtime_error(src + ": could not enumerate attributes");
     if (omitted)
@@ -571,17 +791,83 @@ struct Runner {
   }
   bool OrdinaryAttributes(const std::string &src, const std::string &dst,
                           int in, int out, dev_t sourceVolume, dev_t targetVolume) {
+    const auto &source = backingDevices.at(sourceVolume);
+    // Recent stock FAT has no attribute hooks; older FAT modules synthesize
+    // attributes. Only an explicit unsupported reply on this inode proves absence.
+    if (PlainCopy() && source.fat && !source.attributes &&
+        AttributeDirectoryUnsupported(in, src)) {
+      CopyNotice(src, "This FAT driver does not expose source attributes.");
+      return true;
+    }
+    if (PlainCopy() && (source.readOnlyExfat || source.userland) && !source.attributes &&
+        AttributeDirectoryUnsupported(in, src)) {
+      CopyNotice(src, "Haiku does not expose attributes on this source; copied with the permissions reported by the driver.");
+      return true;
+    }
     if (NtfsAttributesUnavailable(in, sourceVolume, src)) {
       CopyNotice(src, "Haiku does not expose source attributes or Windows permissions on this NTFS driver; used destination creation permissions.");
       return false;
     }
-    Attributes(src, dst, false, out, targetVolume);
+    Attributes(src, dst, false, out, targetVolume, nullptr, ExtToBfsCopy(sourceVolume, targetVolume));
     return true;
+  }
+  static bool PrivateAccess(mode_t mode) {
+    const mode_t publicAccess = S_ISDIR(mode) ? 0055 : 0044;
+    return (mode & publicAccess) != publicAccess;
+  }
+  void RequireNtfsPermissions(const PinnedDirectory &parent, dev_t device,
+                              const struct stat &source, const std::string &path) {
+    if (!backingDevices.at(device).ntfs || (!deferCompletion && !PrivateAccess(source.st_mode)))
+      return;
+    // LNP1: the NTFS driver enforces the permissions it reports using DACLs.
+    // Legacy drivers can report synthetic mode bits even for a broad Windows ACL.
+    constexpr unsigned long kNtfsAclV1 = 0x4c4e5031;
+    if (ioctl(parent.Descriptor(), kNtfsAclV1, nullptr, 0) == 0)
+      return;
+    if (errno != B_DEV_INVALID_IOCTL && errno != ENOTTY && errno != B_UNSUPPORTED &&
+        errno != EINVAL)
+      Fail(path, device, "cannot query NTFS permission support");
+    throw std::runtime_error(path + ": NTFS driver cannot confirm on-disk permissions; source retained.");
+  }
+  void CheckCreationAccess(int fd, const struct stat &created, const struct stat &source,
+                           const std::string &path, bool existing = false) {
+    // A FUSE driver can synthesize mode bits, even after a successful chmod.
+    // Do not populate a file or directory that exposes private source data.
+    const auto &volume = backingDevices.at(created.st_dev);
+    if (volume.ntfs && (deferCompletion || PrivateAccess(source.st_mode))) {
+      // Only modify our new inode, never an existing merge directory. Match
+      // principals before exposing content, even when mode bits already match.
+      if (!SameOwner(created, source) &&
+          (existing || fchown(fd, source.st_uid, source.st_gid)))
+        throw std::runtime_error(path + ": NTFS cannot preserve source ownership; no data written here.");
+      if (!existing) {
+        // Test representability while the entry is empty; keep a private
+        // staging mode until the normal finalization step opens permissions.
+        const mode_t desired = source.st_mode & 07777;
+        if ((created.st_mode & 07777) != desired && fchmod(fd, desired))
+          Fail(path, created.st_dev, "NTFS cannot preserve source permissions");
+        struct stat checked;
+        if (fstat(fd, &checked) || !SameOwner(source, checked) ||
+            (checked.st_mode & 07777) != desired)
+          throw std::runtime_error(path + ": NTFS permission readback differs; no data written here.");
+        const mode_t staging = desired & created.st_mode & 0777;
+        if (staging != desired && fchmod(fd, staging))
+          Fail(path, created.st_dev, "cannot restrict NTFS staging permissions");
+        return;
+      }
+    }
+    if (!(volume.userland || (volume.ntfs && (deferCompletion || PrivateAccess(source.st_mode)))) ||
+        !(created.st_mode & ~source.st_mode & 0777))
+      return;
+    struct stat effective;
+    if (existing || fchmod(fd, source.st_mode & 0777) || fstat(fd, &effective) ||
+        (effective.st_mode & ~source.st_mode & 0777))
+      throw std::runtime_error(path + ": destination cannot enforce the source access permissions; no data written here.");
   }
   bool SetCopyMode(int fd, mode_t mode, dev_t volume, const std::string &path) {
     if (!fchmod(fd, mode & 07777))
       return true;
-    if (errno == B_UNSUPPORTED && NtfsCopy(volume))
+    if (errno == B_UNSUPPORTED && NtfsCopy(volume) && !PrivateAccess(mode))
       return false;
     Fail(path);
     return false;
@@ -785,6 +1071,39 @@ struct Runner {
         Outcome(guardedSource).status = "partial";
       throw std::runtime_error(error);
     }
+    if (fatFileMove && (copyInstead || !sourceMime.empty())) {
+      FD input(open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+      if (input.n < 0) Fail(source, original.st_dev);
+      FD target(open(copy.destination.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+      if (target.n < 0) Fail(copy.destination, now.st_dev);
+      struct stat pinned;
+      if (fstat(input.n, &pinned) || !SameEntry(pinned, original))
+        throw std::runtime_error(source + ": source changed before verification.");
+      if (fstat(target.n, &pinned) || !SameEntry(pinned, now))
+        throw std::runtime_error(copy.destination + ": destination changed before verification.");
+      auto checkpoint = [&](size_t) {
+        Check();
+        CheckSourceDevice(original.st_dev);
+        CheckDestinationDevice(now.st_dev);
+      };
+      try {
+        VerifyDeliveredBytes(std::exchange(input.n, -1), std::exchange(target.n, -1),
+                             original.st_size, checkpoint);
+      } catch (const RemovableCopyInterrupted &error) {
+        if (!error.folder.empty()) throw;
+        const auto &scope = backingDevices.at(now.st_dev);
+        if (!scope.watchable || error.endpoint == TransferEndpoint::Source)
+          throw std::runtime_error(error.what());
+        throw RemovableCopyInterrupted(error.what(), scope.mount.empty() ? ParentLocation(copy.destination) : scope.mount);
+      }
+      target.n = open(copy.destination.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+      if (target.n < 0) Fail(copy.destination, now.st_dev);
+      if (fstat(target.n, &pinned) || !SameEntry(pinned, now) ||
+          (!copyInstead && !FinalMimeMatches(target.n, copy.destination, now.st_dev)))
+        throw std::runtime_error(copy.destination + ": final file or MIME changed; original retained.");
+      if (lstat(source.c_str(), &pinned) || !SameEntry(pinned, original))
+        throw std::runtime_error(source + ": source changed during verification.");
+    }
     VerifyMoveMetadata(original, now, copy.destination);
   }
   void VerifyCopiedTree(const std::string &root, const Snapshot &before) {
@@ -908,7 +1227,7 @@ struct Runner {
     }
   }
   void CopyBytes(int input, int output, const std::string &src,
-                 const std::string &dst, bool reportProgress) {
+                 const std::string &dst, bool reportProgress, dev_t inputDevice, dev_t outputDevice) {
     std::vector<char> buffer(131072);
     for (;;) {
       Check();
@@ -918,14 +1237,14 @@ struct Runner {
       if (count < 0) {
         if (errno == EINTR)
           continue;
-        Fail(src);
+        Fail(src, inputDevice);
       }
       for (ssize_t offset = 0; offset < count;) {
         const auto written = WriteStaging(output, buffer.data() + offset, count - offset);
         if (written < 0 && errno == EINTR)
           continue;
         if (written <= 0)
-          throw FilesystemError(dst, written == 0 ? EIO : errno);
+          throw FilesystemError(dst, written == 0 ? EIO : errno, outputDevice);
         offset += written;
       }
       if (reportProgress)
@@ -966,12 +1285,12 @@ struct Runner {
     if (renameInPlace && status == B_FILE_EXISTS)
       throw std::runtime_error(dst + ": already exists; not replaced");
     if (status != B_OK)
-      throw std::runtime_error(dst + ": " + strerror(status));
+      throw FilesystemError(dst, status, selected.st_dev);
   }
   struct stat PublishNewFile(const std::string &src, const std::string &dst,
                              const std::string &tmp, PinnedDirectory &parentDirectory,
                              FD &input, BNode &metadata, const struct stat &staged,
-                             bool &published, bool ntfsTarget) {
+                             bool &published, bool ntfsPlainCopy, dev_t sourceVolume) {
     const int parent = parentDirectory.Descriptor();
     const auto leaf = Leaf(tmp);
     // BFS does not support hard links, and BEntry::MoveTo(false) checks
@@ -979,7 +1298,9 @@ struct Runner {
     // and never reopen it by name for writing. Keep the verified stage
     // and publishing journal until the new inode has been flushed.
     struct stat opened;
-    if (input.n < 0 || fstat(input.n, &opened) || !SameEntry(opened, staged))
+    if (input.n >= 0 && fstat(input.n, &opened))
+      Fail(tmp, staged.st_dev);
+    if (input.n < 0 || !SameEntry(opened, staged))
       throw std::runtime_error(tmp + ": staging changed before publication");
     if (!StagingSpaceAvailable(parent, staged.st_size))
       Fail(dst);
@@ -992,24 +1313,28 @@ struct Runner {
         throw std::runtime_error(dst + ": new destination already exists; no file was replaced");
       Fail(dst);
     }
+    // O_EXCL created a visible name. Record the mutation before even
+    // asking for its identity: that first fstat can fail, too.
     published = true;
-    struct stat reserved;
-    if (fstat(final.n, &reserved))
-      Fail(dst);
-    publishedFiles.emplace(Key(reserved), src);
     ++mutations;
     Outcome(src, dst).status = "partial";
     const auto stagingDetail = Outcome(src).detail;
     Outcome(src).detail = "Publication incomplete; inspect the new file and recovery stage.";
+    struct stat reserved;
+    if (fstat(final.n, &reserved))
+      Fail(dst, staged.st_dev);
+    publishedFiles.emplace(Key(reserved), src);
+    CheckCreationAccess(final.n, reserved, staged, dst);
     FD verify(dup(final.n));
     if (verify.n < 0)
       Fail(dst);
     SetMoveOwner(final.n, staged, dst);
     if (metadata.InitCheck() == B_OK)
-      Attributes(tmp, dst, false, final.n, staged.st_dev, &metadata);
+      Attributes(tmp, dst, false, final.n, staged.st_dev, &metadata,
+                 ExtToBfsCopy(sourceVolume, staged.st_dev));
     const auto &backing = backingDevices.at(staged.st_dev);
     if (backing.removable) {
-      const auto permissions = ntfsTarget ? StagingPermissions::PreserveIfSupported
+      const auto permissions = ntfsPlainCopy && !PrivateAccess(staged.st_mode) ? StagingPermissions::PreserveIfSupported
                                           : StagingPermissions::Preserve;
       try {
         WriteRemovableStagingFile(std::exchange(input.n, -1),
@@ -1017,45 +1342,76 @@ struct Runner {
                                   [&](size_t) {
                                     Check();
                                     CheckDestinationDevice(staged.st_dev);
-                                  }, true, permissions, ntfsTarget);
+                                  }, true, permissions, backing.ntfs);
       } catch (const RemovableCopyInterrupted &) {
         throw RemovableCopyInterrupted(dst + ": publication interrupted; "
-            "inspect the incomplete file and recovery stage.",
+            "inspect the incomplete file. " + UnconfirmedStage(tmp),
             backing.mount.empty() ? ParentLocation(dst) : backing.mount);
       }
     } else {
-      CopyBytes(input.n, final.n, tmp, dst, false);
+      CopyBytes(input.n, final.n, tmp, dst, false, staged.st_dev, staged.st_dev);
       GuardSourceDirectories();
       SetCopyMode(final.n, staged.st_mode, staged.st_dev, dst);
-      SyncCopiedFile(final.n, staged, dst, ntfsTarget);
+      SyncCopiedFile(final.n, staged, dst, backing.ntfs);
       if (close(std::exchange(final.n, -1)))
         Fail(dst);
     }
+    mode_t expectedMode = staged.st_mode;
+    if (backing.fat && (PlainCopy() || recoverableMove)) {
+      // FAT derives execute bits from the filename, not from fchmod. Use
+      // those observed on the exclusively created final file, not its .tmp stage.
+      constexpr mode_t execute = S_IXUSR | S_IXGRP | S_IXOTH;
+      expectedMode = (expectedMode & ~execute) | (reserved.st_mode & execute);
+    }
     struct stat finalStat;
-    if (fstat(verify.n, &finalStat) || finalStat.st_size != staged.st_size ||
-        !SamePublishedMode(staged, finalStat) ||
+    if (fstat(verify.n, &finalStat) ||
+        fstatat(parent, Leaf(dst).c_str(), &opened, AT_SYMLINK_NOFOLLOW))
+      Fail(dst, staged.st_dev);
+    if (finalStat.st_size != staged.st_size ||
+        finalStat.st_mode != expectedMode ||
         finalStat.st_mtim.tv_sec != staged.st_mtim.tv_sec ||
         finalStat.st_mtim.tv_nsec != staged.st_mtim.tv_nsec ||
-        fstatat(parent, Leaf(dst).c_str(), &opened, AT_SYMLINK_NOFOLLOW) ||
         !SameEntry(opened, finalStat))
       throw std::runtime_error(dst + ": published file changed");
     VerifyMoveMetadata(staged, finalStat, dst);
-    if (fstatat(parent, leaf.c_str(), &opened, AT_SYMLINK_NOFOLLOW) ||
-        !SameEntry(opened, staged))
+    // Some userspace drivers cannot retire an unlinked inode safely while
+    // descriptors still reference it. Finish all stage reads before unlink.
+    if (backing.userland) {
+      metadata.Unset();
+      if (input.n >= 0 && close(std::exchange(input.n, -1)))
+        Fail(tmp);
+    }
+    if (fstatat(parent, leaf.c_str(), &opened, AT_SYMLINK_NOFOLLOW))
+      Fail(tmp, staged.st_dev);
+    if (!SameEntry(opened, staged))
       throw std::runtime_error(tmp + ": staging changed during publication");
     try {
-      FlushDestination(parentDirectory, staged.st_dev, false, ntfsTarget);
+      FlushDestination(parentDirectory, staged.st_dev, false, ntfsPlainCopy);
     } catch (...) {
       auto &row = Outcome(src, dst);
       row.status = "published-flush-failed";
-      row.detail = "File published, but its directory durability could not be confirmed.";
-      throw;
+      row.detail = "File published, but its directory durability could not be confirmed. " +
+                   UnconfirmedStage(tmp);
+      try { throw; }
+      catch (const RemovableCopyInterrupted &error) {
+        throw RemovableCopyInterrupted(row.detail + ". " + error.what(), error.folder);
+      } catch (const FilesystemError &error) {
+        CheckRemovableFailure(error);
+        throw std::runtime_error(row.detail + ". " + error.what());
+      } catch (const std::runtime_error &error) {
+        throw std::runtime_error(row.detail + ". " + error.what());
+      } catch (const Cancelled &) {
+        AddError(row.detail);
+        throw;
+      }
     }
     Outcome(src).detail = stagingDetail;
     if (unlinkat(parent, leaf.c_str(), 0)) {
+      const int error = errno;
       ++mutations;
       Outcome(src, dst).status = "published-recovery-pending";
-      Fail(tmp);
+      UnconfirmedStage(tmp);
+      throw FilesystemError(tmp, error);
     }
     return finalStat;
   }
@@ -1117,6 +1473,17 @@ struct Runner {
       h.checkOverwrite(dst, before);
     if (existed && selectedTransferRoots.count(Key(before)))
       throw std::runtime_error(dst + ": destination is a selected source; left untouched");
+    if ((st.st_mode & 0044) != 0044) {
+      struct stat parent;
+      if (stat(ParentLocation(dst).c_str(), &parent))
+        Fail(dst);
+      CheckDestinationDevice(parent.st_dev);
+      // This driver supplies mount-wide access bits, not per-entry ACLs.
+      // Private data requires per-entry enforcement; refuse before creating
+      // a directory, temporary file, or reserved final name.
+      if (backingDevices.at(parent.st_dev).fuseExfat)
+        throw std::runtime_error(src + ": this exFAT driver cannot store private per-entry permissions; source retained.");
+    }
     if (S_ISDIR(st.st_mode)) {
       if (existed && !S_ISDIR(before.st_mode))
         throw std::runtime_error(
@@ -1127,12 +1494,31 @@ struct Runner {
         Fail(parentPath);
       PinnedDirectory parent(parentPath, parentIdentity.st_dev,
                              parentIdentity.st_ino, true);
+      CheckDestinationDevice(parentIdentity.st_dev);
+      RequireNtfsPermissions(parent, parentIdentity.st_dev, st, dst);
       if (existed) {
         const auto reason = DirectoryConflict(before, src, dst, parent);
         if (!reason.empty()) {
           if (!ChooseSeparate(src, dst, st, before, reason))
             return false;
           existed = false; // Exclusive mkdir below also guards the proposed name.
+        }
+      }
+      if (ExtToBfsCopy(st.st_dev, parentIdentity.st_dev)) {
+        // Reject unreadable metadata (including an unrepresentable native ACL)
+        // before publishing children. A merge never writes the existing folder's attributes.
+        if (existed) {
+          Attributes(src, dst, true);
+        } else {
+          BNode node(src.c_str());
+          char name[B_ATTR_NAME_LENGTH];
+          status_t status = node.InitCheck();
+          if (status != B_OK)
+            throw FilesystemError(src, status, st.st_dev);
+          while ((status = node.GetNextAttrName(name)) == B_OK)
+            Check();
+          if (status != B_ENTRY_NOT_FOUND)
+            throw FilesystemError(src, status, st.st_dev, src + ": could not enumerate attributes");
         }
       }
       // Merge directories, but never traverse destination symbolic links.
@@ -1148,6 +1534,16 @@ struct Runner {
       PinnedDirectory directory(dst, before.st_dev, before.st_ino);
       CheckDestinationDevice(before.st_dev);
       CheckDestinationDevice(parentIdentity.st_dev);
+      try {
+        CheckCreationAccess(directory.Descriptor(), before, st, dst, existed);
+      } catch (const std::runtime_error &) {
+        if (!existed) {
+          auto &row = Outcome(src, dst);
+          row.status = "partial";
+          row.detail = "Created an empty destination folder; no source content was written.";
+        }
+        throw;
+      }
       const bool ntfsDirectory = NtfsCopy(before.st_dev);
       const bool ntfsParent = NtfsCopy(parentIdentity.st_dev);
       directoryClaims.emplace(Key(before), src);
@@ -1266,6 +1662,8 @@ struct Runner {
     }
     if (keepBoth)
       Outcome(src, dst);
+    CheckDestinationDevice(parentIdentity.st_dev);
+    RequireNtfsPermissions(parentDirectory, parentIdentity.st_dev, st, dst);
     Guard();
     const int parent = parentDirectory.Descriptor();
     // Keep staging on the target volume without extending a possibly
@@ -1294,36 +1692,58 @@ struct Runner {
       } else {
         out.n = openat(parent, leaf.c_str(),
                        O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (out.n < 0 && recoverableMove && backingDevices.at(parentIdentity.st_dev).fat) {
+          const int createError = errno;
+          fs_info info{};
+          if ((createError == EROFS || createError == B_NOT_ALLOWED || createError == EACCES) &&
+              fs_stat_dev(parentIdentity.st_dev, &info) == 0 && (info.flags & B_FS_IS_READONLY))
+            throw std::runtime_error(parentPath + ": destination volume is mounted read-only. Original retained.");
+          errno = createError;
+        }
         if (out.n < 0 || fstat(out.n, &stagingIdentity))
           Fail(tmp);
       }
       bound = true;
       recovery.Advance(RecoveryPhase::Writing, &stagingIdentity);
       CheckDestinationDevice(stagingIdentity.st_dev);
+      if (out.n >= 0)
+        CheckCreationAccess(out.n, stagingIdentity, st, tmp);
       if (publishNewFile) {
         // Keep an independent read descriptor before copying source permissions
         // onto the stage; those permissions may prevent a later open.
         stagedInput.n = openat(parent, leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         struct stat pinned;
-        if (stagedInput.n < 0 || fstat(stagedInput.n, &pinned) ||
-            pinned.st_dev != stagingIdentity.st_dev || pinned.st_ino != stagingIdentity.st_ino)
+        if (stagedInput.n < 0 || fstat(stagedInput.n, &pinned))
+          Fail(tmp, stagingIdentity.st_dev);
+        if (pinned.st_dev != stagingIdentity.st_dev || pinned.st_ino != stagingIdentity.st_ino)
           throw std::runtime_error(tmp + ": could not pin staging file");
         // FAT only synthesizes attributes from the stage's temporary name.
-        if (!FatCopy(pinned.st_dev) &&
-            !NtfsAttributesUnavailable(stagedInput.n, pinned.st_dev, tmp) &&
-            (stagedMetadata.SetTo(tmp.c_str()) != B_OK ||
-             stagedMetadata.GetStat(&pinned) != B_OK ||
-             pinned.st_dev != stagingIdentity.st_dev || pinned.st_ino != stagingIdentity.st_ino))
-          throw std::runtime_error(tmp + ": could not pin staging attributes");
+        const auto &stageVolume = backingDevices.at(pinned.st_dev);
+        const bool probeStage = (PlainCopy() && stageVolume.userland) ||
+            (recoverableMove && (stageVolume.userland || stageVolume.ntfs || stageVolume.fat));
+        const bool stageHasNoAttributes = probeStage && !stageVolume.attributes &&
+            AttributeDirectoryUnsupported(stagedInput.n, tmp);
+        const bool syntheticFatStage = recoverableMove && stageVolume.fat && !stageVolume.attributes;
+        if (!syntheticFatStage && !stageHasNoAttributes && !FatCopy(pinned.st_dev) &&
+            !NtfsAttributesUnavailable(stagedInput.n, pinned.st_dev, tmp)) {
+          auto status = stagedMetadata.SetTo(tmp.c_str());
+          if (status == B_OK)
+            status = stagedMetadata.GetStat(&pinned);
+          CheckHardError(tmp, status, stagingIdentity.st_dev);
+          if (status != B_OK || pinned.st_dev != stagingIdentity.st_dev ||
+              pinned.st_ino != stagingIdentity.st_ino)
+            throw std::runtime_error(tmp + ": could not pin staging attributes");
+        }
       }
-      const bool ntfsTarget = S_ISREG(st.st_mode) && NtfsCopy(stagingIdentity.st_dev);
+      const bool ntfsStage = backingDevices.at(stagingIdentity.st_dev).ntfs;
+      const bool ntfsPlainCopy = S_ISREG(st.st_mode) && PlainCopy() && ntfsStage;
       if (deferCompletion || guardedJob->copyForArchiveMove)
         RequireSameMoveVolume(guardedJob->expectedDestination.device,
                               stagingIdentity.st_dev);
       if (S_ISLNK(st.st_mode)) {
         if (UnlinksMoveSource() && !SameOwner(st, stagingIdentity) &&
             fchownat(parent, leaf.c_str(), st.st_uid, st.st_gid, AT_SYMLINK_NOFOLLOW))
-          Fail(tmp + ": cannot preserve move link ownership");
+          Fail(tmp, stagingIdentity.st_dev, "cannot preserve move link ownership");
         // BNode opens the link itself, including a dangling link.
         Attributes(src, tmp, false, -1, stagingIdentity.st_dev);
         struct timespec times[2] = {st.st_atim, st.st_mtim};
@@ -1334,7 +1754,9 @@ struct Runner {
         if (in.n < 0)
           Fail(src);
         struct stat opened;
-        if (fstat(in.n, &opened) || !S_ISREG(opened.st_mode) ||
+        if (fstat(in.n, &opened))
+          Fail(src, st.st_dev);
+        if (!S_ISREG(opened.st_mode) ||
             !SameEntry(opened, st))
           throw std::runtime_error(src + ": source changed before copying");
         auto copyAttributes = [&] {
@@ -1368,34 +1790,43 @@ struct Runner {
           auto permissions = StagingPermissions::Preserve;
           if (!useSourceMode)
             permissions = StagingPermissions::KeepCreationMode;
-          else if (ntfsTarget)
+          else if (ntfsPlainCopy && !PrivateAccess(st.st_mode))
             permissions = StagingPermissions::PreserveIfSupported;
           bool modeSet;
           try {
             modeSet = WriteRemovableStagingFile(
                 std::exchange(in.n, -1), std::exchange(out.n, -1), st,
-                checkpoint, true, permissions, ntfsTarget);
-          } catch (const RemovableCopyInterrupted &) {
-            // A checkpoint identifies its endpoint. A failed read/write or
-            // unresolved syscall does not, so suspend each removable endpoint.
-            if (!InterruptedVolumes().Contains(interruptedFolder)) {
-              if (removableSource)
-                InterruptedVolumes().Block(interruptedFolder, st.st_dev);
-              const auto &target = backingDevices.at(stagingIdentity.st_dev);
-              if (target.removable)
-                InterruptedVolumes().Block(
-                    target.mount.empty() ? guardedJob->destination : target.mount,
-                    stagingIdentity.st_dev);
-            }
-            throw;
+                checkpoint, true, permissions, ntfsStage);
+          } catch (const RemovableCopyInterrupted &failure) {
+            if (!failure.folder.empty())
+              throw; // The devfs checkpoint already identified its endpoint.
+            const bool pending = failure.endpoint == TransferEndpoint::Unknown;
+            std::string affected;
+            auto suspend = [&](dev_t device, const std::string &path, TransferEndpoint side) {
+              const auto &volume = backingDevices.at(device);
+              if (!volume.watchable || (!pending && failure.endpoint != side &&
+                                         failure.endpoint != TransferEndpoint::Both))
+                return;
+              const auto &root = volume.mount.empty() ? path : volume.mount;
+              InterruptedVolumes().Block(root, device);
+              if (affected.empty())
+                affected = root;
+            };
+            suspend(st.st_dev, src, TransferEndpoint::Source);
+            suspend(stagingIdentity.st_dev, tmp, TransferEndpoint::Destination);
+            if (affected.empty())
+              throw std::runtime_error(failure.what()); // Failure on an independent local disk.
+            throw RemovableCopyInterrupted(failure.what(), affected);
           }
           interruptedFolder.clear();
           if (!modeSet)
             PermissionNotice(src);
         } else {
-          CopyBytes(in.n, out.n, src, dst, true);
+          CopyBytes(in.n, out.n, src, tmp, true, st.st_dev, stagingIdentity.st_dev);
           struct stat after;
-          if (fstat(in.n, &after) || !SameEntry(after, st))
+          if (fstat(in.n, &after))
+            Fail(src, st.st_dev);
+          if (!SameEntry(after, st))
             throw std::runtime_error(src + ": source changed while copying");
           SetMoveOwner(out.n, st, tmp);
           const bool useSourceMode = copyAttributes();
@@ -1403,16 +1834,19 @@ struct Runner {
           if (useSourceMode && !SetCopyMode(out.n, st.st_mode, stagingIdentity.st_dev, tmp))
             PermissionNotice(src);
           CheckDestinationDevice(stagingIdentity.st_dev);
-          SyncCopiedFile(out.n, st, tmp, ntfsTarget);
+          SyncCopiedFile(out.n, st, tmp, ntfsStage);
         }
       }
       Check();
       struct stat current;
-      if (lstat(src.c_str(), &current) || !SameEntry(current, st))
+      if (lstat(src.c_str(), &current))
+        Fail(src, st.st_dev);
+      if (!SameEntry(current, st))
         throw std::runtime_error(src + ": source changed before commit");
       struct stat staged;
-      if (fstatat(parent, leaf.c_str(), &staged, AT_SYMLINK_NOFOLLOW) ||
-          staged.st_dev != stagingIdentity.st_dev ||
+      if (fstatat(parent, leaf.c_str(), &staged, AT_SYMLINK_NOFOLLOW))
+        Fail(tmp, stagingIdentity.st_dev);
+      if (staged.st_dev != stagingIdentity.st_dev ||
           staged.st_ino != stagingIdentity.st_ino)
         throw std::runtime_error(tmp + ": staging file changed");
       VerifyMoveMetadata(st, staged, tmp);
@@ -1422,20 +1856,33 @@ struct Runner {
         Fail(tmp);
       CheckDestinationDevice(stagingIdentity.st_dev);
       struct stat namedParent;
-      if (lstat(parentPath.c_str(), &namedParent) ||
-          namedParent.st_dev != parentIdentity.st_dev ||
+      if (lstat(parentPath.c_str(), &namedParent))
+        Fail(parentPath, parentIdentity.st_dev);
+      if (namedParent.st_dev != parentIdentity.st_dev ||
           namedParent.st_ino != parentIdentity.st_ino)
         throw std::runtime_error(parentPath + ": destination folder changed");
+      if (fatFileMove && !sourceMime.empty() && !copyInstead &&
+          !ProbeFatName(parentDirectory, tmp, dst, stagingIdentity.st_dev))
+        OfferFatCopy(src, dst, "BEOS:TYPE");
       recovery.PrepareCopyPublication();
       Guard();
       struct stat currentTarget;
-      if (fstatat(parent, leaf.c_str(), &currentTarget, AT_SYMLINK_NOFOLLOW) ||
-          currentTarget.st_dev != stagingIdentity.st_dev ||
+      if (fstatat(parent, leaf.c_str(), &currentTarget, AT_SYMLINK_NOFOLLOW))
+        Fail(tmp, stagingIdentity.st_dev);
+      if (currentTarget.st_dev != stagingIdentity.st_dev ||
           currentTarget.st_ino != stagingIdentity.st_ino)
         throw std::runtime_error(tmp + ": staging identity changed before publication");
       if (publishNewFile) {
-        staged = PublishNewFile(src, dst, tmp, parentDirectory, stagedInput,
-                                stagedMetadata, staged, published, ntfsTarget);
+        try {
+          staged = PublishNewFile(src, dst, tmp, parentDirectory, stagedInput,
+                                  stagedMetadata, staged, published, ntfsPlainCopy, st.st_dev);
+        } catch (...) {
+          auto &row = Outcome(src);
+          if (published && row.status == "partial")
+            row.detail = "The new destination may be incomplete: " + dst + ". " +
+                         UnconfirmedStage(tmp);
+          throw;  // Keep the original I/O or cancellation classification.
+        }
       } else {
         CommitUnusedName(tmp, dst, staged, parentDirectory);
       }
@@ -1444,7 +1891,7 @@ struct Runner {
       bool flushed = false;
       try {
         flushed = FlushDestination(parentDirectory, stagingIdentity.st_dev,
-                                   false, ntfsTarget);
+                                   false, ntfsPlainCopy);
       } catch (const RemovableCopyInterrupted &) {
         ++mutations;
         Outcome(src, dst).status = "published-flush-failed";
@@ -1458,6 +1905,7 @@ struct Runner {
       } catch (const std::runtime_error &error) {
         ++mutations;
         Outcome(src, dst).status = "published-flush-failed";
+        CheckRemovableFailure(error);
         throw std::runtime_error(dst + ": published, but its parent directory "
                                  "was not flushed. " + error.what());
       }
@@ -1476,10 +1924,12 @@ struct Runner {
         throw std::runtime_error(dst + ": published, but recovery bookkeeping failed: " + error.what());
       }
       Done(src, dst, staged);
-    } catch (const RemovableCopyInterrupted &) {
+    } catch (const RemovableCopyInterrupted &error) {
       recovery.NoteFailure(false);
       // The mount may still answer cached lookups or hang on cleanup. Never
       // remove a similarly named stage by path on a reconnected disk.
+      if (bound && !published)
+        throw RemovableCopyInterrupted(UnconfirmedStage(tmp) + ". " + error.what(), error.folder);
       throw;
     } catch (...) {
       bool cancelled = false;
@@ -1488,17 +1938,35 @@ struct Runner {
       catch (const std::runtime_error &error) {
         try {
           CheckRemovableFailure(error);
-        } catch (const RemovableCopyInterrupted &) {
+        } catch (const RemovableCopyInterrupted &lost) {
           recovery.NoteFailure(false);
+          if (bound && !published)
+            throw RemovableCopyInterrupted(UnconfirmedStage(tmp) + ". " + lost.what(), lost.folder);
           throw;
         }
       } catch (...) {}
       recovery.NoteFailure(cancelled);
       const auto device = backingDevices.find(stagingIdentity.st_dev);
-      if (device != backingDevices.end() && device->second.removable)
-        CheckDestinationDevice(stagingIdentity.st_dev);
+      if (device != backingDevices.end() && device->second.removable) {
+        try {
+          CheckDestinationDevice(stagingIdentity.st_dev);
+        } catch (const RemovableCopyInterrupted &lost) {
+          if (bound && !published)
+            throw RemovableCopyInterrupted(UnconfirmedStage(tmp) + ". " + lost.what(), lost.folder);
+          throw;
+        }
+      }
       struct stat current;
       if (!published) {
+        // Release every descriptor owned by this transfer before attempting
+        // to unlink an unpublished userspace-filesystem stage.
+        if (device != backingDevices.end() && device->second.userland) {
+          stagedMetadata.Unset();
+          for (FD *descriptor : {&out, &stagedInput}) {
+            if (descriptor->n >= 0 && close(std::exchange(descriptor->n, -1)))
+              AddError(tmp + ": closing staging descriptor failed: " + strerror(errno));
+          }
+        }
         bool absent = false;
         if (!fstatat(parent, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW)) {
           absent = bound && current.st_dev == stagingIdentity.st_dev &&
@@ -1508,20 +1976,25 @@ struct Runner {
           absent = errno == ENOENT;
         }
         if (absent) {
+          bool removalFlushed = false;
           try {
             CheckDestinationDevice(parentIdentity.st_dev);
             FlushDestination(parentDirectory, parentIdentity.st_dev, true);
+            removalFlushed = true;
             recovery.Retire();
           } catch (const RemovableCopyInterrupted &error) {
-            AddError(tmp + ": " + error.what() +
-                                    " Staging recovery record retained.");
+            if (bound)
+              throw RemovableCopyInterrupted(UnconfirmedStage(tmp) + ". " + error.what(), error.folder);
             throw;
           } catch (const std::exception &error) {
-            AddError(tmp + ": " + error.what() +
-                                    " Staging recovery record retained.");
+            const auto context = !removalFlushed && bound ? UnconfirmedStage(tmp) : tmp;
+            AddError(context + ": " + error.what() +
+                     (removalFlushed ? "" : " Staging recovery record retained."));
           }
+        } else if (bound) {
+          AddError(UnconfirmedStage(tmp) + ". Cleanup could not verify or remove the original entry.");
         } else {
-          AddError(tmp + ": temporary name retained for manual inspection.");
+          AddError(tmp + ": temporary entry ownership unverified; left untouched.");
         }
       }
       throw;
@@ -1554,6 +2027,7 @@ struct Runner {
       const std::string message = destination + ": name change already applied; check the "
                                   "destination before retrying. " + error.what();
       Outcome(source).detail = message;
+      CheckRemovableFailure(error);
       throw std::runtime_error(message);
     }
   }
@@ -1584,7 +2058,13 @@ struct Runner {
         target = Join(job.destination, named ? job.entryName : Leaf(source));
       Outcome(source, target);
     }
-    GuardTransferSelection(job);
+    try {
+      GuardTransferSelection(job);
+    } catch (const FilesystemError &error) {
+      CheckRemovableFailure(error);
+      throw;
+    }
+
     if (job.action == Action::Rename) {
       const auto leaf = Leaf(job.destination);
       ValidateEntryLeaf(leaf);
@@ -1634,7 +2114,8 @@ struct Runner {
     for (auto &source : job.sources) {
       Check();
       copied.clear();
-      recoverableMove = false;
+      recoverableMove = fatFileMove = copyInstead = false;
+      sourceMime.clear();
       interruptedFolder.clear();
       deferCompletion = job.action == Action::Move;
       try {
@@ -1758,6 +2239,9 @@ struct Runner {
         if (recoverableMove) {
           CheckSourceDevice(sourceStat.st_dev);
           CheckDestinationDevice(job.expectedDestination.device);
+          const auto &target = backingDevices.at(job.expectedDestination.device);
+          fatFileMove = S_ISREG(sourceStat.st_mode) && !h.privateStaging && !job.copyForArchiveMove &&
+              backingDevices.at(sourceStat.st_dev).localBfs && target.fat && !target.attributes;
           CheckTrashSource(source);
         }
         if (job.action == Action::Move && !recoverableMove &&
@@ -1780,6 +2264,15 @@ struct Runner {
             Outcome(entry.first, destination + entry.first.substr(source.size()));
         }
         if (Copy(source, destination)) {
+          if (copyInstead) {
+            VerifyCopiedTree(source, beforeMove);
+            auto &row = Outcome(source, destination);
+            row.status = "source-retained";
+            CopyNotice(source, "Copied without Haiku attributes by request. Original retained at its source.");
+            ++result.copiedInsteadOfMoved;
+            if (h.fileDone) h.fileDone(source, destination);
+            continue; // Not a completed Move: do not clear cut state or retire this source.
+          }
           if (job.action == Action::Move) {
             Guard();
             bool removedAny = false;
@@ -1802,8 +2295,11 @@ struct Runner {
               h.fileDone(entry.first, entry.second.destination);
         }
       } catch (const RemovableCopyInterrupted &e) {
-        result.interruptedCopyFolder = e.folder.empty() ? interruptedFolder : e.folder;
-        if (!InterruptedVolumes().Contains(result.interruptedCopyFolder)) {
+        // An earlier failure already registered its scope. A frozen ID
+        // alone is not evidence that its old pathname still belongs to it.
+        if (!alreadySuspended)
+          result.interruptedCopyFolder = e.folder.empty() ? interruptedFolder : e.folder;
+        if (!alreadySuspended && !InterruptedVolumes().Contains(result.interruptedCopyFolder)) {
           for (const auto &[device, backing] : backingDevices)
             if (backing.removable && !backing.mount.empty() &&
                 backing.mount == result.interruptedCopyFolder)

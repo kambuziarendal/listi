@@ -18,6 +18,7 @@
 #include <Window.h>
 #include <algorithm>
 #include <set>
+#include <string_view>
 namespace {
 constexpr uint32 kThumbnail = 'thum', kThumbnailReady = 'thrd';
 class ThumbnailLoader : public Listi::ReadWorker {
@@ -38,10 +39,15 @@ public:
     int64 serial = m->GetInt64("serial", -1);
     Listi::TransferControl c;
     c.proceed = [&] { return generation->load() == serial; };
-    BBitmap *bitmap = nullptr;
+    std::unique_ptr<BBitmap> bitmap;
     try {
       c.Check();
-      bitmap = LoadPreviewBitmap(m->GetString("path", ""), c, 128);
+      const char *path = m->GetString("path", "");
+      if (m->GetBool("video", false))
+        bitmap = LoadLocalVideoThumbnail(path, c, 128);
+      else
+        bitmap.reset(LoadPreviewBitmap(path, c, 128));
+      c.Check();
     } catch (const Listi::Cancelled &) {
       return;
     } catch (const std::exception &) {
@@ -49,7 +55,7 @@ public:
     BMessage done(kThumbnailReady);
     done.AddString("path", m->GetString("path", ""));
     done.AddInt64("serial", serial);
-    auto reply = replies->Put(bitmap);
+    auto reply = replies->Put(bitmap.release());
     done.AddInt64("bitmap", reply);
     terminal->Deliver(done, *generation, [&] {
       return target.SendMessage(&done, (BHandler *)nullptr, 50000);
@@ -475,12 +481,14 @@ public:
           std::transform(lower.begin(), lower.end(), lower.begin(),
                          [](unsigned char c) { return std::tolower(c); });
           auto dot = lower.find_last_of('.');
-          auto ext = dot == std::string::npos ? "" : lower.substr(dot);
-          if (ext == ".jpg" || ext == ".jpeg" || ext == ".png" ||
-              ext == ".gif" || ext == ".bmp" || ext == ".webp" ||
-              ext == ".tiff" || ext == ".tif" || ext == ".avif" ||
-              ext == ".heif" || ext == ".svg" || ext == ".ico" ||
-              ext == ".tga") {
+          const auto ext = dot == std::string::npos ? std::string_view{}
+                                                    : std::string_view(lower).substr(dot + 1);
+          const bool video = Inspector::IsVideoExtension(ext) && !Listi::IsVirtual(row->path);
+          if (ext == "jpg" || ext == "jpeg" || ext == "png" ||
+              ext == "gif" || ext == "bmp" || ext == "webp" ||
+              ext == "tiff" || ext == "tif" || ext == "avif" ||
+              ext == "heif" || ext == "svg" || ext == "ico" ||
+              ext == "tga" || video) {
             if (pending.size() >= 64) {
               // A completion may belong to a cell no longer on screen.
               // Retry the current viewport when the queue has room again.
@@ -494,6 +502,7 @@ public:
               BMessage job(kThumbnail);
               job.AddString("path", row->path.c_str());
               job.AddInt64("serial", generation->load());
+              job.AddBool("video", video);
               if (loader->PostMessage(&job) == B_OK)
                 pending.insert(row->path);
               else
