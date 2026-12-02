@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
+#include "PlaybackPolicy.h"
 #include "FolderPlayer.h"
 #include "DisplayPathBytes.h"
 #include "MusicRecognitionStore.h"
 #include "MusicTags.h"
 #include "PaneModel.h"
-#include "SpokenPlayback.h"
+#include "FolderMedia.h"
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <MessageRunner.h>
@@ -19,7 +20,7 @@
 namespace Listi {
 namespace {
 constexpr uint32 previous = 'fmpr', toggle = 'fmtg', next = 'fmnx', tick = 'fmtk',
-                 seek = 'fmsk', detach = 'fmdt', closePlayer = 'fmcl';
+                 pictureToggle = 'fmvi', seek = 'fmsk', detach = 'fmdt', closePlayer = 'fmcl';
 
 class Marquee : public BView {
 public:
@@ -31,7 +32,7 @@ public:
   void Update(const std::string& name) {
     const float width = StringWidth(name.c_str());
     if (name != text || width <= Bounds().Width()) offset = 0;
-    else if ((offset += 4) > width + 20) offset = 0;
+    else if ((offset += 1) > width + 20) offset = 0;
     text = name;
     ScrollTo(offset, 0);
     Invalidate();
@@ -46,11 +47,38 @@ private:
   float offset = 0;
 };
 
+class PictureView : public BView {
+public:
+  PictureView() : BView("video picture", B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE) {
+    SetExplicitMinSize(BSize(96, 72));
+    SetExplicitMaxSize(BSize(192, 108));
+    SetViewColor(0, 0, 0);
+    Hide();
+  }
+  void Present(std::shared_ptr<BBitmap> frame) {
+    if (picture == frame) return;
+    picture = std::move(frame);
+    Invalidate();
+  }
+  void Draw(BRect) override {
+    if (!picture) return;
+    const auto src = picture->Bounds();
+    const auto area = Bounds();
+    const auto scale = std::min((area.Width()+1)/(src.Width()+1), (area.Height()+1)/(src.Height()+1));
+    BRect dest(0, 0, (src.Width()+1)*scale-1, (src.Height()+1)*scale-1);
+    dest.OffsetTo((area.Width()-dest.Width())/2, (area.Height()-dest.Height())/2);
+    DrawBitmap(picture.get(), src, dest);
+  }
+private:
+  std::shared_ptr<BBitmap> picture;
+};
+
 class Controls : public BGroupView {
 public:
   Marquee* title = new Marquee;
   BSlider* slider = new BSlider("position", nullptr, new BMessage(seek), 0, 1000, B_HORIZONTAL);
-  BButton *back, *pause, *forward;
+  PictureView* image = new PictureView;
+  BButton *back, *pause, *forward, *video;
   Controls(BHandler* target, bool floating) : BGroupView("folder controls", B_HORIZONTAL, 4) {
     auto button = [&](const char* label, uint32 action) {
       auto* b = new BButton(label, label, new BMessage(action));
@@ -59,7 +87,7 @@ public:
     };
     slider->SetTarget(target);
     BLayoutBuilder::Group<>(this).SetInsets(4)
-      .Add(title).Add(back = button("Previous", previous)).Add(pause = button("Play", toggle))
+      .Add(image).Add(video = button("Picture", pictureToggle)).Add(title).Add(back = button("Previous", previous)).Add(pause = button("Play", toggle))
       .Add(slider).Add(forward = button("Next", next))
       .Add(button(floating ? "Attach" : "Detach", detach)).Add(button("Close", closePlayer));
   }
@@ -79,6 +107,7 @@ public:
   Player() : BGroupView("folder player", B_HORIZONTAL, 0) { Hide(); }
   ~Player() override { CloseFloating(); }
   void Play(const std::string& folder, const std::vector<PaneEntry*>& rows, const std::string& selected) {
+    if (!embeddedPlaybackEnabled) return;
     CloseFloating();
     audio.reset();
     tracks.clear();
@@ -86,7 +115,7 @@ public:
     auto parent = std::filesystem::path(folder).lexically_normal();
     if (!parent.has_filename() && parent != parent.root_path()) parent = parent.parent_path();
     for (const auto* row : rows) {
-      if (!row || row->parent || row->directory || !IsMusicFilename(row->name) ||
+      if (!row || row->parent || row->directory || (!IsMusicFilename(row->name) && !FolderVideoFilename(row->name)) ||
           std::filesystem::path(row->path).parent_path() != parent)
         continue;
       struct stat st{};
@@ -101,13 +130,13 @@ public:
     }
     if (IsHidden(this)) Show();
     BMessage pulse(tick);
-    timer = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, 150000);
+    timer = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, 33333);
     Start();
     Refresh();
   }
   void MessageReceived(BMessage* msg) override {
     if (!timer) { BGroupView::MessageReceived(msg); return; }
-    switch (msg->what) {
+    switch (embeddedPlaybackEnabled ? msg->what : closePlayer) {
       case previous: if (index > 0) { --index; Start(); } break;
       case next: Advance(); break;
       case toggle:
@@ -120,6 +149,7 @@ public:
           Start(std::min(audio->DurationMs()-1, audio->DurationMs()*value/1000), paused);
         }
         break;
+      case pictureToggle: showPicture = !showPicture; break;
       case detach:
         if (floating) { CloseFloating(); Show(); }
         else {
@@ -135,9 +165,14 @@ public:
         timer.reset();
         audio.reset();
         tracks.clear();
+        dock->image->Present(nullptr);
         if (!IsHidden(this)) Hide();
         return;
       case tick:
+        if (audio) {
+          try { audio->UpdatePicture(); }
+          catch (const std::exception& e) { Stop(e.what()); }
+        }
         if (audio && (!SameSpokenFile(tracks[index]) || audio->Failed()))
           Stop("File changed or could not be decoded");
         else if ((audio && audio->Ended() && !paused) || skip) Advance();
@@ -149,11 +184,11 @@ public:
 private:
   std::vector<SpokenPart> tracks;
   size_t index = 0;
-  bool paused = false, skip = false;
+  bool paused = false, skip = false, showPicture = true;
   Controls *dock = nullptr, *external = nullptr;
   Floating* floating = nullptr;
   std::string status;
-  std::unique_ptr<SpokenPlayback> audio;
+  std::unique_ptr<FolderMedia> audio;
   std::unique_ptr<BMessageRunner> timer;
   void CloseFloating() {
     if (floating && floating->Lock()) floating->Quit();
@@ -166,10 +201,10 @@ private:
     status = message;
   }
   void Start(int64_t position = 0, bool keepPaused = false) {
-    Stop("No visible music files");
+    Stop("No visible media files");
     if (tracks.empty()) return;
     try {
-      audio = std::make_unique<SpokenPlayback>(tracks[index], position, 0, keepPaused);
+      audio = std::make_unique<FolderMedia>(tracks[index], position, keepPaused);
       paused = keepPaused;
       status.clear();
     } catch (const AudioOutputError& e) {
@@ -188,6 +223,15 @@ private:
     BAutolock lock(floating ? static_cast<BLooper*>(floating) : Looper());
     if (!lock.IsLocked()) return;
     auto* controls = floating ? external : dock;
+    const bool hasVideo = audio && audio->HasVideo();
+    if (hasVideo == controls->video->IsHidden(controls->video)) {
+      if (hasVideo) controls->video->Show(); else controls->video->Hide();
+    }
+    const bool visible = hasVideo && showPicture;
+    if (visible == controls->image->IsHidden(controls->image)) {
+      if (visible) controls->image->Show(); else controls->image->Hide();
+    }
+    controls->image->Present(visible ? audio->Picture() : nullptr);
     auto name = tracks.empty() ? "" : DisplayPathBytes(tracks[index].title);
     controls->title->Update(status.empty() ? name : status + (name.empty() ? "" : ": " + name));
     controls->pause->SetLabel(audio && !paused ? "Pause" : "Play");

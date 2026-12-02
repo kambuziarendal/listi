@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PlaybackPolicy.h"
 #include "SftpCopyTest.h"
 #include "ReadWorker.h"
 #include "ApplicationServices.h"
@@ -146,6 +147,7 @@ public:
     } catch (const std::exception &e) {
       settingsError = e.what();
     }
+    Listi::embeddedPlaybackEnabled = prefs.embeddedPlayback;
     services = CreateApplicationServices(BMessenger(this), settingsError.empty());
     services->Run();
     std::string placesError;
@@ -315,6 +317,7 @@ public:
     if (m->what == kSharedPreferences || m->what == kSavePreferences) {
       if (m->what == kSharedPreferences) {
         prefs.ApplyShared(*m);
+        Listi::embeddedPlaybackEnabled = prefs.embeddedPlayback;
         Broadcast(m);
       } else {
         // Only the primary window supplies layout. Its copy of global fields

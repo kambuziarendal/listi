@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PlaybackPolicy.h"
 #include "SpokenWindow.h"
 #include "SpokenLibrary.h"
 #include "SpokenPlayback.h"
@@ -116,7 +117,7 @@ class SpokenWindow final : public BWindow {
   }
   void Controls() {
     const bool selected = partIndex >= 0;
-    play->SetEnabled(selected && !playback);
+    play->SetEnabled(embeddedPlaybackEnabled && selected && !playback);
     pause->SetEnabled(bool(playback));
     save->SetEnabled(selected && !playback);
     toggle->SetEnabled(selected && !playback);
@@ -153,6 +154,7 @@ class SpokenWindow final : public BWindow {
     return ms;
   }
   void Start(int64_t ms) {
+    if (!embeddedPlaybackEnabled) return;
     const auto& parts = Group().parts;
     size_t last = partIndex;
     while (last+1 < parts.size() && parts[last+1].path == Part().path) ++last;
@@ -188,6 +190,11 @@ class SpokenWindow final : public BWindow {
     if (store && !podcasts) Save(ListeningStatus::InProgress, pos);
   }
   void Tick() {
+    if (!embeddedPlaybackEnabled && playback) {
+      Stop(true);
+      Status("Built-in playback is disabled.");
+    }
+    play->SetEnabled(embeddedPlaybackEnabled && partIndex >= 0 && !playback);
     if (!playback || playback->Preparing()) return;
     if (playback->Failed()) {
       Stop(true);
@@ -361,7 +368,7 @@ public:
         case kGroup: SelectGroup(groups->CurrentSelection()); break;
         case kPart: if (groupIndex >= 0) SelectPart(parts->CurrentSelection()); break;
         case kTick: Tick(); break;
-        case kPlay: if (!playback && partIndex >= 0) Start(EnteredTime(true)); break;
+        case kPlay: if (embeddedPlaybackEnabled && !playback && partIndex >= 0) Start(EnteredTime(true)); break;
         case kPause:
           if (playback) { Stop(true); Status(podcasts ? "Paused." : "Paused. Bookmark saved."); }
           break;

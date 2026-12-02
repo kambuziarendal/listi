@@ -18,6 +18,13 @@ int main() {
   check(!live.commanderKeys && !other.commanderKeys,
         "new and older settings both leave Commander shortcuts off");
   check(!live.copyCompletionSound && !other.copyCompletionSound, "new and legacy preferences are silent");
+  auto disabled = other;
+  disabled.embeddedPlayback = false;
+  Preferences restored;
+  restored.Load(disabled.Save());
+  check(other.embeddedPlayback && !restored.embeddedPlayback, "built-in playback opt-out survives reopen");
+  restored.ApplyShared(other.SharedChanges(&disabled));
+  check(restored.embeddedPlayback, "built-in playback can be enabled again");
   Preferences audible = other;
   audible.copyCompletionSound = true;
   other.ApplyShared(audible.SharedChanges(&other));
