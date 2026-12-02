@@ -31,7 +31,7 @@ live-search query-builder search-history path-list path-list-menu search-results
 inspector-content inspector-document inspector-editor inspector-photo
 terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window shelf shelf-collections
 shelf-collections-window named-entry file-properties file-comment attribute-columns
-attribute-columns-ui album-model music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
+attribute-columns-ui album-model album-edition music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
 audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-window
 """.split()
 
@@ -88,6 +88,7 @@ WRAPS = {
     "music-attribute-write": ["_Z12SettingsPathPKc"],
     "music-recognition-store": ["_Z12SettingsPathPKc"],
     "album-model": ["_Z12SettingsPathPKc"],
+    "album-edition": ["_ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE"],
     "music-columns": ["_Z12SettingsPathPKc"],
     "attribute-columns-ui": ["_ZN5Listi15PropertySession4ReadEv", "_ZN5BNode9WriteAttrEPKcjlPKvm"],
     "folder-peek": ["opendir"],
