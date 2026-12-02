@@ -680,6 +680,12 @@ parent folders and raw transport messages; URL-like names may be withheld.
 An explicit **Save copy receipt…** can still verify recorded, safely named
 regular-file deliveries against the local files.
 
+If you cancel halfway through downloading the second of three files, the first
+can be **Copied**, the second **Cancelled** and the third **Not processed**.
+To continue, inspect the destination and start a new panel copy of the missing
+files. If an unfamiliar file now occupies a target name, choose **Skip** to
+keep it and continue with the other files.
+
 For a partially failed local copy, choose **Preview retry…**. The preview
 checks failed entries on the current report page. If necessary, cancel the
 preview and use **Next** to inspect another page. A regular file is eligible
@@ -1473,6 +1479,14 @@ folders already created. Public repos need no login; private ones use the
 current GitHub access. Logging out closes GitHub comparisons and prevents
 further publication. An interrupted write cleans up its own incomplete output
 when the local target still identifies that file. The repository is never modified.
+
+To see what is missing locally from an uncompressed **.tar**, open the TAR in
+one panel and the local folder in the other. Choose **Compare folders** and
+set the direction **from the TAR to the local folder**. After a complete
+comparison, **Missing here:** labels show absent files and folders. Enter an
+existing local subfolder to see its missing children. The labels disappear
+when the names appear locally or the archive is replaced. This preview offers
+no copy or delete action. Compressed TARs do not supply these labels.
 
 An open local .zip archive (including an internal folder) can be the source
 for a local destination. Choose the direction from the ZIP panel and compare.

@@ -398,6 +398,26 @@ int main() {
               (result.errors.empty() ? "not completed" : result.errors.front()));
         continue;
       }
+      if (format.id == "tar") {
+        // Fixture names and nonempty member data contain nonzero bytes. Find
+        // the first whole block of the original TAR's trailing zero padding.
+        std::ifstream stream(job.destination, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(stream)), {});
+        const auto last = bytes.find_last_not_of(char(0));
+        const auto end = (last / 512 + 1) * 512;
+        check(last != std::string::npos && bytes.size() >= end + 1024,
+              "plain TAR fixture includes both end marker blocks");
+        const auto path = root + "/malformed.tar";
+        for (const auto &tail : {std::string(), std::string(512, 0),
+                                 std::string(1024, 0) + bytes}) {
+          put(path, bytes.substr(0, end) + tail);
+          CompareRequest request{"archive://" + EncodePath(path) + "!/", r};
+          request.collectGhosts = true;
+          const auto bad = CompareFolders(request);
+          check(!bad.complete && !bad.ghosts && !bad.CanCopy(),
+                "incomplete or concatenated TAR never publishes a partial inventory");
+        }
+      }
       auto diff = CompareFolders({native, OpenArchive(job.destination), true});
       check(diff.complete && diff.different == 0 && diff.verified == 1 &&
                 state(diff, member, CompareState::Verified),

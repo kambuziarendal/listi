@@ -115,12 +115,12 @@ bool AddReadmeNote(BMessage &done, int directory, const std::string &folder,
   }
 }
 
-constexpr uint32 kCheckGhostZip = 'zcgh';
+constexpr uint32 kCheckGhostArchive = 'acgh';
 
 // All source checks run on the directory reader, not the window thread. The
 // node watch notices edits promptly; the lightweight path check also catches
-// an ancestor being moved or access lost without an event on the ZIP inode.
-struct ZipGhostWatch {
+// an ancestor being moved or access lost without an event on the archive inode.
+struct ArchiveGhostWatch {
   Listi::GhostSnapshot plan;
   int64 serial;
   BMessenger reader;
@@ -128,21 +128,22 @@ struct ZipGhostWatch {
   bool watching;
   BMessageRunner check;
 
-  ZipGhostWatch(Listi::GhostSnapshot snapshot, int64 generation, BMessenger target)
+  ArchiveGhostWatch(Listi::GhostSnapshot snapshot, int64 generation, BMessenger target)
       : plan(std::move(snapshot)), serial(generation), reader(target),
-        node{plan->zip->files.front().device, plan->zip->files.front().inode},
+        node{plan->archive->files.front().device,
+             plan->archive->files.front().inode},
         watching(watch_node(&node, B_WATCH_NAME | B_WATCH_STAT | B_WATCH_INTERIM_STAT, reader) == B_OK),
-        check(reader, BMessage(kCheckGhostZip), 1000000) {}
-  ~ZipGhostWatch() {
+        check(reader, BMessage(kCheckGhostArchive), 1000000) {}
+  ~ArchiveGhostWatch() {
     if (watching) watch_node(&node, B_STOP_WATCHING, reader);
   }
   bool Current() const {
-    const auto &source = plan->zip->files.front();
+    const auto &source = plan->archive->files.front();
     const auto &volumes = Listi::InterruptedVolumes();
     if (check.InitCheck() != B_OK || volumes.ContainsDevice(source.device) ||
         volumes.ContainsResolved(source.path) || access(source.path.c_str(), R_OK) != 0) return false;
     try {
-      plan->zip->Verify();
+      plan->archive->Verify();
       return true;
     } catch (const std::runtime_error &) {
       return false;
@@ -158,21 +159,21 @@ class Scanner : public Listi::ReadWorker {
   std::shared_ptr<DirectoryWatch> watch;
   std::shared_ptr<Listi::GhostFeed> ghosts;
 
-  std::unique_ptr<ZipGhostWatch> zipWatch;
-  bool CheckGhostZip() {
-    if (!zipWatch) return false;
-    if (generation->load() != zipWatch->serial || ghosts->Read().second != zipWatch->plan) {
-      zipWatch.reset();
+  std::unique_ptr<ArchiveGhostWatch> archiveWatch;
+  bool CheckGhostArchive() {
+    if (!archiveWatch) return false;
+    if (generation->load() != archiveWatch->serial || ghosts->Read().second != archiveWatch->plan) {
+      archiveWatch.reset();
       return false;
     }
-    if (zipWatch->Current()) return true;
+    if (archiveWatch->Current()) return true;
     // Only revoke the snapshot that failed, never a newer dialog's result.
-    if (ghosts->Revoke(zipWatch->plan)) {
+    if (ghosts->Revoke(archiveWatch->plan)) {
       BMessage clear(kGhostPlanChanged);
-      clear.AddInt64("serial", zipWatch->serial);
-      Send(clear, zipWatch->serial);
+      clear.AddInt64("serial", archiveWatch->serial);
+      Send(clear, archiveWatch->serial);
     }
-    zipWatch.reset();
+    archiveWatch.reset();
     return false;
   }
 
@@ -184,12 +185,12 @@ class Scanner : public Listi::ReadWorker {
     if (!plan || !plan->Current() || version != request.GetInt64("version", -1) || generation->load() != serial) return;
     const auto found = plan->folders.find(path);
     if (found == plan->folders.end()) return;
-    if (plan->zip) {
-      if (!zipWatch || zipWatch->serial != serial || zipWatch->plan != plan) {
-        zipWatch.reset();
-        zipWatch = std::make_unique<ZipGhostWatch>(plan, serial, BMessenger(this));
+    if (plan->archive) {
+      if (!archiveWatch || archiveWatch->serial != serial || archiveWatch->plan != plan) {
+        archiveWatch.reset();
+        archiveWatch = std::make_unique<ArchiveGhostWatch>(plan, serial, BMessenger(this));
       }
-      if (!CheckGhostZip()) return;
+      if (!CheckGhostArchive()) return;
     }
     const auto &folder = found->second;
     const auto &volumes = Listi::InterruptedVolumes();
@@ -216,7 +217,7 @@ class Scanner : public Listi::ReadWorker {
         ++displayed;
       }
       dir.Verify();
-      if (plan->Current() && (!plan->zip || CheckGhostZip())) Send(reply, serial);
+      if (plan->Current() && (!plan->archive || CheckGhostArchive())) Send(reply, serial);
     } catch (const std::runtime_error &) {
       // A replaced/inaccessible folder receives no placeholders.
     }
@@ -248,8 +249,8 @@ public:
           std::shared_ptr<Listi::GhostFeed> feed)
       : ReadWorker("directory reader"), target(t), generation(g), delivery(d), watch(w), ghosts(std::move(feed)) {}
   void MessageReceived(BMessage *m) override {
-    if (m->what == kCheckGhostZip || m->what == B_NODE_MONITOR) {
-      CheckGhostZip();
+    if (m->what == kCheckGhostArchive || m->what == B_NODE_MONITOR) {
+      CheckGhostArchive();
       return;
     }
     if (m->what == kReadComparisonGhosts) {
