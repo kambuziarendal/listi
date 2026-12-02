@@ -273,8 +273,18 @@ def move_selection_history(root, browser):
     for command, location, absent in (("Undo move: 2 files", source, target),
                                       ("Redo move: 2 files", target, source)):
         item = ("of", "MenuItem", command, "of", "Menu", "Files", "of", "MenuBar", *window)
-        wait_for(lambda: hey("get", "Enabled", *item) == "true", command + " is available")
-        menu(browser, command)
+        # A scripted MenuItem lookup does not open the menu. Listi binds the
+        # current history step in MenusBeginning, just before displaying it.
+        bar = ("View", "menu", *window)
+        hey("let", *bar, "do", "_MDN", "with", "be:view_where=BPoint(5,5)")
+        try:
+            wait_for(lambda: hey("get", "Enabled", *item) == "true", command + " is available")
+            menu(browser, command)
+        finally:
+            # Scripted invocation does not end native menu tracking. Select a
+            # top-level menu with Right, then Space to finish tracking it.
+            for key in ("\x1d", " "):
+                hey("let", *bar, "do", "_KYD", "with", "bytes=" + key)
         verify(location, absent, "installed " + command + " moved both files in one step")
     print("PASS installed hey selection, grouped file Undo/Redo, identities, bytes and unrelated file")
 
