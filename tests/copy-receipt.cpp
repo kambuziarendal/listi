@@ -99,6 +99,10 @@ int main() {
       if (picker()->IsHidden()) {
         BMessage show(kShowJobs);
         browser->MessageReceived(&show);
+        auto *details = dynamic_cast<BButton *>(browser->FindView("operation details"));
+        assert(details && !details->IsHidden() && picker()->IsHidden());
+        assert(details->Invoke() == B_OK);
+        return false;
       }
       auto item = picker()->Menu()->ItemAt(1);
       if (!item || std::string(item->Label()).find(partial ? "(Review)" : "(Done)") == std::string::npos)

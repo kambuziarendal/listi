@@ -25,7 +25,6 @@ public:
   void SetCompact(bool);
   void SetSeparateWindow(bool);
   void Show();
-  void Toggle();
   void Collapse();
   void ErrorInfo(const char *, int64 operation = 0, const char *path = "");
   void OpenGuidance(const char *, int64 request);

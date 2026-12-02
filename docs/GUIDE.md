@@ -260,7 +260,9 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   has its own progress bar. Waiting bars stay empty; an active transfer with
   an unknown total shows the bytes reported so far instead of a percentage.
   **Hide queue** folds the rows away but leaves the job counts visible.
-  Finished jobs appear in **Recent activity**.
+  Conflict questions and their answer buttons stay visible even with the queue folded.
+  Use **Show details** for full paths, conflict previews, repeat choices and
+  finished jobs in **Recent activity**.
 - At a local Copy file conflict, choose **Preview identical files…** to
   inspect the pending source and destination pairs, including files in folders
   that can merge. Only **Verified identical** matches the proposed skip rule:

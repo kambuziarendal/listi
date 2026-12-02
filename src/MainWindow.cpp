@@ -1637,7 +1637,7 @@ public:
       }
       break;
     case kShowJobs:
-      queue.Toggle();
+      queue.Show();
       break;
     case kReviewRecovery:
       if (queue.Busy())

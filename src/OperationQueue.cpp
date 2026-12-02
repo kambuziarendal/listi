@@ -175,7 +175,7 @@ class ProgressView : public BView {
     row->second->SetTo(fraction, state.c_str());
   }
 
-  void RefreshQueue() {
+  void RefreshQueue(bool namesChanged = false) {
     using Item = std::pair<int64, std::shared_ptr<const OperationQueue::RowNames>>;
     std::vector<Item> items;
     size_t waiting;
@@ -196,7 +196,8 @@ class ProgressView : public BView {
     for (size_t i = 0; i < items.size(); ++i) {
       const auto &[id, names] = items[i];
       live.insert(id);
-      if (!rowBars.count(id)) {
+      const bool added = !rowBars.count(id);
+      if (added) {
         const auto key = "queue progress " + std::to_string(id);
         auto *progress = new BStatusBar(key.c_str());
         progress->SetMaxValue(100);
@@ -205,12 +206,14 @@ class ProgressView : public BView {
         auto *name = new BStringView("job selection", names->brief.c_str());
         name->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
         name->SetTruncation(B_TRUNCATE_END);
-        auto *group = new BGroupView(B_VERTICAL, 1);
+        auto *group = new BGroupView(B_HORIZONTAL, 8);
+        progress->SetExplicitMinSize(BSize(140, B_SIZE_UNSET));
         group->AddChild(name);
         group->AddChild(progress);
         queueRows->AddChild(group);
         rowBars.emplace(id, progress);
       }
+      if (!added && !namesChanged) continue;
       auto *name = static_cast<BStringView *>(rowBars.at(id)->Parent()->ChildAt(0));
       const auto &text = expanded ? names->full : names->brief;
       name->SetText(text.substr(0, Listi::Utf8PrefixBytes(text, 180)).c_str());
@@ -255,7 +258,7 @@ class ProgressView : public BView {
 
   std::string AttentionText() const {
     if (choicesVisible)
-      return std::string(summary->Text()) + " " + file->Text();
+      return summary->Text();
     // Native-open guidance already has a dedicated banner in the browser.
     return unreadNotices.empty() || unreadNotices.front().openRequest
                ? "" : errorText->Text();
@@ -347,7 +350,7 @@ public:
     file->SetTruncation(B_TRUNCATE_MIDDLE);
     summary = new BStringView("summary", "Ready");
     summary->SetExplicitMinSize(BSize(180, B_SIZE_UNSET));
-    summary->SetTruncation(B_TRUNCATE_END);
+    summary->SetTruncation(B_TRUNCATE_MIDDLE);
     title->SetExplicitMinSize(BSize(140, B_SIZE_UNSET));
     title->SetTruncation(B_TRUNCATE_END);
     bar = new BStatusBar("progress");
@@ -457,9 +460,9 @@ public:
       if (auto button = dynamic_cast<BButton *>(choices->ChildAt(i)))
         button->SetTarget(this);
   }
-  bool compact = false, visible = true;
+  bool compact = false, visible = true, overviewRequested = false;
   void UpdateVisibility() {
-    const bool show = !compact || expanded || choicesVisible || activeOperation ||
+    const bool show = !compact || overviewRequested || expanded || choicesVisible || activeOperation ||
                       owner->Busy() || hasCompletion || !unreadNotices.empty();
     if (visible == show)
       return;
@@ -485,7 +488,7 @@ public:
       details->Hide();
     detailsButton->SetLabel(show ? "Hide details" : "Show details");
     if (!show) repeat->SetValue(B_CONTROL_OFF);
-    RefreshQueue();
+    RefreshQueue(true);
     UpdateVisibility();
   }
   void Toggle() { Expand(!expanded); }
@@ -494,6 +497,7 @@ public:
     return owner->Busy() || lastStarted || expanded || !unreadNotices.empty();
   }
   void Dismiss() {
+    overviewRequested = false;
     if (choicesVisible) {
       owner->Answer(Listi::Decision::Abort, conflictRequest);
       ShowChoices(false);
@@ -678,7 +682,7 @@ public:
       const char *conflictPath = m->GetString("path", "");
       const auto leaf = Listi::DisplayPathBytes(Listi::LocationLeaf(conflictPath));
       const auto question = ftp ? "Upload " + leaf + " under a server-chosen name?"
-          : fat ? "Copy " + leaf + " without Haiku attributes?"
+          : fat ? std::string("Omit Haiku attributes for this job on this FAT volume?")
           : leaf + " already exists. What should Listi do?";
       summary->SetText(question.c_str());
       summary->SetToolTip(question.c_str());
@@ -793,12 +797,12 @@ public:
         Listi::SetViewVisible(pause, false);
         Listi::SetViewVisible(cancelButton, false);
         const char *transfer = m->GetString("transferResult", "");
-        hasCompletion = *transfer != '\0';
-        if (hasCompletion) {
+        hasCompletion = true;
+        if (*transfer) {
           file->SetText(transfer);
           file->SetToolTip(transfer);
         }
-        Listi::SetViewVisible(file, hasCompletion && !compactResult);
+        Listi::SetViewVisible(file, *transfer && !compactResult);
         Listi::SetViewVisible(bar, false);
       }
       if (activeDone && compactResult) {
@@ -806,7 +810,9 @@ public:
         title->SetToolTip(m->GetString("transferResult", compactResult));
         Listi::SetViewVisible(summary, false);
       } else if (!activeOperation && !owner->Busy() && !compactResult) {
-        const char *label = !m->HasString("issue") ? "Queue finished" :
+        hasCompletion = true;
+        const char *label = !m->HasString("issue") ? m->GetString("briefResult",
+            m->GetBool("cancelled", false) ? "Job cancelled" : "Queue finished") :
                             dismissed ? "Failure acknowledged" : "Needs attention";
         title->SetText(label);
         title->SetToolTip(label);
@@ -997,18 +1003,13 @@ void OperationQueue::Show() {
   std::optional<BAutolock> lock;
   if (popup && !lock.emplace(popup).IsLocked())
     return;
+  view->overviewRequested = !popup;
   view->UpdateVisibility();
   if (popup) {
     if (popup->IsHidden())
       popup->Show();
     popup->Activate();
   }
-}
-void OperationQueue::Toggle() {
-  if (popup)
-    Show();
-  else
-    view->Toggle();
 }
 void OperationQueue::Collapse() {
   if (!popup) {
@@ -1763,6 +1764,10 @@ void OperationQueue::Loop() {
     summary << Verb(job.action) << ": " << result.completed << " completed, "
             << result.skipped << " skipped, " << int32(details.ErrorCount())
             << " errors";
+    BString brief(Verb(job.action));
+    if (result.cancelled) brief << " cancelled";
+    brief << ": " << result.completed << " completed, " << result.skipped << " skipped";
+    done.AddString("briefResult", brief);
     if (result.partialCopies == 1)
       summary << ". 1 folder partially copied.";
     else if (result.partialCopies > 1)
@@ -1825,7 +1830,7 @@ void OperationQueue::Loop() {
           if (result.completed == 1 && Listi::ParseLocation(entry.second).Ftp())
             compact = "Uploaded as " + Listi::LocationLeaf(entry.second);
           else
-            compact += " to " + target;
+            compact += " to " + Listi::DisplayPathBytes(Listi::LocationLeaf(target));
           done.AddString("compactResult", compact.c_str());
         }
       }

@@ -307,7 +307,7 @@ int main(){
            oldPause.GetInt64("operation", 0) == active &&
            oldCancel.GetInt64("operation", 0) == active &&
            oldCancelAll.GetInt64("operation", 0) == active &&
-           conflictText.find("Destination exists") != std::string::npos,
+           conflictText.find("item0 already exists") != std::string::npos,
        "active conflict and native controls carry the enqueue ID");
  window->queue->SetSeparateWindow(true);
  popup = operationsView->Window();
@@ -517,6 +517,7 @@ int main(){
  check(wait([&] {
          return !window->queue->Busy() &&
                 queuedCount("0 running · 0 waiting") &&
+                !compactTitle->IsHidden() && strstr(compactTitle->Text(), "cancel") &&
                 finished(batchActive, 201, false, true, false) &&
                 finished(tagged, 202, false, true, true) &&
                 finished(untagged, 0, false, true, true);
@@ -540,15 +541,17 @@ int main(){
  const auto request = window->conflicts.back().GetInt64("request", 0);
  auto *mirror = dynamic_cast<BTextView *>(window->FindView("operation attention text"));
  check(mirror && !mirror->IsHidden() &&
-           std::string(mirror->Text()).find(window->conflicts.back().GetString("path", "")) != std::string::npos &&
+           std::string(mirror->Text()) == summary->Text() &&
+           std::string(mirror->Text()).find("item0") != std::string::npos &&
            window->FindView("open operation details") && popup->IsMinimized(),
-       "unstacked decision shows its path and Operations action in its owner without activation");
+       "unstacked decision shows its question and Operations action in its owner without activation");
  window->queue->SetSeparateWindow(false);
  window->Unlock();
  check(window->queue->Answer(Decision::Skip, request) &&
            !window->queue->Answer(Decision::Replace, request),
        "new conflict accepts exactly one answer after cancellation");
- check(wait([&] { return finished(fresh, 301, false, false, false); }),
+ check(wait([&] { return finished(fresh, 301, false, false, false) && !compactTitle->IsHidden() &&
+                         strstr(compactTitle->Text(), "1 skipped"); }),
        "fresh skipped job reaches terminal state");
 
  const auto source = root + "/in/item0";
@@ -788,6 +791,8 @@ int main(){
      return event.GetInt64("operation", 0) == id && (!flag || event.GetBool(flag, false));
    });
  };
+ check(wait([&] {return detailButton->Invoke() == B_OK;}) &&
+       wait([&] {return historyView->IsHidden();}), "details can be hidden independently");
  // All submissions, including direct queue jobs, ask about the exact file.
  // Ordinary Replace/Keep Both and an answer for an old request are not consent.
  for (const std::string scheme : {"ftp", "ftps"}) {
@@ -799,7 +804,8 @@ int main(){
    const auto question = window->conflicts.back();
    const auto ticket = question.GetInt64("request", 0);
    auto *unique = window->FindView("Server name (keep both)");
-   check(unique && !unique->IsHidden() && !window->FindView("Use requested name") &&
+   check(unique && !unique->IsHidden() && !skip->IsHidden() && !summary->IsHidden() &&
+             questionPath->IsHidden() && historyView->IsHidden() && !window->FindView("Use requested name") &&
              question.GetString("path", "") == ChildLocation(destination, "item0") &&
              !window->queue->Answer(Decision::Replace, ticket) &&
              !window->queue->Answer(Decision::KeepBoth, ticket) &&
@@ -856,6 +862,10 @@ int main(){
  if (!waitForQuestion(ruleId, "copyRulePreview")) return 2;
  rename((previewOut + "/first").c_str(), (previewOut + "/old").c_str());
  std::ofstream(previewOut + "/first") << "same before replacement";
+ window->Lock();
+ if (!detailButton || detailButton->Invoke() != B_OK) return 2;
+ window->Unlock();
+ if (!wait([&] {return !historyView->IsHidden();})) return 2;
  window->Lock();
  auto *showRule = dynamic_cast<BButton *>(window->FindView("preview identical conflicts"));
  if (!showRule || showRule->IsHidden() || showRule->Invoke() != B_OK) return 2;
