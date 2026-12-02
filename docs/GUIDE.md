@@ -1848,6 +1848,8 @@ Month or Year, then choose a date and a filename to see its image. The calendar
 reads this folder only. It uses the JPEG EXIF capture date, not the file's
 modification time; images without a valid capture date appear under **Unknown**.
 
+### Folder player
+
 **Play from this folder…** (View) opens a small player below the active local
 file pane. Double-click still opens audio or video in its default Haiku application.
 The player starts with the selected media file, or the first visible one,
@@ -1863,3 +1865,29 @@ Turn off **Settings → Workflow → Allow built-in audio and video playback**
 to stop the player and disable playback in Listi, including Inspector clips
 and **Play from time** in spoken views. External opening, reading metadata
 and manually saving bookmarks remain available.
+
+### Organize media
+
+Choose **Files → Organize media…** in a local folder, including a mixed one.
+Preview all media, just movies, or just series. Nothing changes until **Apply**.
+
+- **Group by BFS attribute** shows files grouped by `Listi:MediaGroup`.
+  Apply adds only missing string attributes; existing values and unrelated
+  attributes stay intact. No file changes name or location.
+- **Collect into folders** shows each old name and proposed target. For example,
+  `Island.S02E03.mp4` and `Island.S02E03.nb-NO.srt` go into
+  `Island - Season 02/` as `Island - S02E03.mp4` and
+  `Island - S02E03.nb-NO.srt`. A movie needs an explicit trailing year;
+  MP3 naming needs artist, album, track and title. Only exact-stem SRT, VTT
+  and ASS files, optionally with a language suffix, follow a unique video.
+  Unknown files, directories and links are not collected.
+
+Collect makes exclusive copies and keeps the confirmed originals in Haiku
+Trash. Allow space for the copies. An occupied target or stale preview is
+not permission to replace anything. After a partial result, inspect the
+reported destinations and Trash before previewing again.
+
+**Files → Find subtitles…** on one local video lets you edit its title before
+searching OpenSubtitles via DuckDuckGo in your browser. Only the edited title
+is sent. Choose a subtitle on the website; Listi does not upload your file or
+path, download subtitles automatically, or require an API key.
