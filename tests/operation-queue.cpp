@@ -354,7 +354,7 @@ int main(){
    auto *a = rowBar(active), *b = rowBar(pending), *c = rowBar(following);
    auto *rows = window->FindView("live queue rows");
    if (!queuedCount("1 running · 2 waiting") || !rows || !a || !b || !c) return false;
-   return !a->IsHidden() && rows->ChildAt(0) == a->Parent() &&
+   return !a->IsHidden() && strstr(a->Text(), "Waiting for decision") && rows->ChildAt(0) == a->Parent() &&
           rows->ChildAt(1) == b->Parent() && rows->ChildAt(2) == c->Parent() &&
           b->CurrentValue() == 0 && c->CurrentValue() == 0 &&
           std::string(b->Text()) == "Waiting" && std::string(c->Text()) == "Waiting";
@@ -490,17 +490,20 @@ int main(){
  window->queue->PresentEvent(estimate);
  transferred.ReplaceInt64("bytes", 110);
  window->queue->PresentEvent(transferred);
- check(progress && progress->CurrentValue() > 0 &&
+ check(batchRow && batchRow->CurrentValue() == 99 && strstr(batchRow->Text(), "99%") &&
+           progress && progress->CurrentValue() > 0 &&
            progress->CurrentValue() < progress->MaxValue(),
        "transferring all estimated bytes does not imply the job committed");
  BMessage pauseBatch(*pause->Message());
  BMessage cancelBatch(*cancelAll->Message());
  window->FindView("operations")->MessageReceived(&pauseBatch);
+ check(batchRow && strstr(batchRow->Text(), "Paused"), "active row reports pause");
  window->FindView("operations")->MessageReceived(&cancelBatch);
  check(!window->queue->Cancel(batchActive), "Cancel all rejects a repeat");
  window->Unlock();
  check(wait([&] {
          return !window->queue->Busy() &&
+                queuedCount("0 running · 0 waiting") &&
                 finished(batchActive, 201, false, true, false) &&
                 finished(tagged, 202, false, true, true) &&
                 finished(untagged, 0, false, true, true);

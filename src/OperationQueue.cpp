@@ -156,9 +156,15 @@ class ProgressView : public BView {
     auto row = rowBars.find(activeOperation);
     if (row == rowBars.end() || rowOperation != activeOperation) return;
     std::string state = "Running";
+    {
+      std::lock_guard<std::mutex> lock(owner->mutex);
+      if (owner->cancel) state = "Cancelling";
+      else if (owner->paused) state = "Paused";
+      else if (choicesVisible) state = "Waiting for decision";
+    }
     float fraction = 0;
     if (rowTotal > 0) {
-      fraction = float(std::min(100.0, 100.0 * double(rowBytes) / double(rowTotal)));
+      fraction = float(std::min(99.0, 100.0 * double(rowBytes) / double(rowTotal)));
       state += " · " + std::to_string(int(fraction)) + "%";
     }
     if (rowBytes > 0) {
@@ -183,7 +189,6 @@ class ProgressView : public BView {
     std::string heading = std::string(rowOperation ? "1 running" : "0 running")
                           + " · " + std::to_string(waiting) + " waiting";
     queueHeading->SetText(heading.c_str());
-    Listi::SetViewVisible(queueHeading, !items.empty());
     Listi::SetViewVisible(fold, !items.empty());
     Listi::SetViewVisible(queueScroll, !folded && !items.empty());
 
@@ -312,6 +317,7 @@ class ProgressView : public BView {
     if (show == choicesVisible)
       return;
     choicesVisible = show;
+    UpdateRunningBar();
     if (!show) {
       for (auto line : comparison) Listi::SetViewVisible(line, false);
       Listi::SetViewVisible(previewChoice, false);
@@ -406,7 +412,7 @@ public:
     errorRow->AddChild(errorText);
     errorRow->AddChild(dismissError);
     errorRow->Hide();
-    queueHeading = new BStringView("queue count", "");
+    queueHeading = new BStringView("queue count", "0 running · 0 waiting");
     queueHeading->SetFont(be_bold_font);
     queueRows = new BGroupView("live queue rows", B_VERTICAL, 4);
     queueScroll = new Listi::ScrollableForm(queueRows);
@@ -417,7 +423,6 @@ public:
     fold->Hide();
     processed = new BStringView("processed bytes", "");
     processed->Hide();
-    queueHeading->Hide();
     queueScroll->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
         .SetInsets(8, 4, 8, 6)
@@ -575,6 +580,7 @@ public:
       const auto operation = m->GetInt64("operation", 0);
       if (operation == activeOperation && owner->Pause(operation))
         pause->SetLabel(!strcmp(pause->Label(), "Pause") ? "Resume" : "Pause");
+      UpdateRunningBar();
       break;
     }
     case kAbort:
@@ -591,6 +597,7 @@ public:
       if (m->what == kCancelAll)
         cancelAllButton->SetEnabled(false);
       ShowChoices(false);
+      UpdateRunningBar();
       summary->SetText("Cancelling. Finishing the current safe step...");
       break;
     }
