@@ -256,6 +256,11 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   it. For a new file, allow space for both the staging file and the final copy.
   During publication the **new** name may be visible before all bytes arrive.
   If interrupted, consult the job report before using the new file.
+- The live queue lists the active job and the jobs waiting behind it. Each job
+  has its own progress bar. Waiting bars stay empty; an active transfer with
+  an unknown total shows the bytes reported so far instead of a percentage.
+  **Hide queue** folds the rows away but leaves the job counts visible.
+  Finished jobs appear in **Recent activity**.
 - At a local Copy file conflict, choose **Preview identical files…** to
   inspect the pending source and destination pairs, including files in folders
   that can merge. Only **Verified identical** matches the proposed skip rule:
