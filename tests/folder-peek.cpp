@@ -39,6 +39,7 @@ int main() {
   fs::path root(temp);
   for (int i = 0; i < 80; ++i)
     fs::create_directory(root / ("row-" + std::to_string(i)));
+  fs::copy_file("tests/inspector-still.png", root / "row-64" / "cover.png");
   auto target = root / "row-65";
   fs::create_directory(target / "child");
   assert(std::ofstream(target / "child" / "not-immediate") << "nested");
@@ -102,24 +103,26 @@ int main() {
     event.AddInt32("be:key_repeat", repeat);
     assert(window->PostMessage(&event, focus) == B_OK);
   };
-  auto popups = [&](const char *wanted) {
+  auto popups = [&](const char *wanted, bool wantCover = false) {
     int count = 0;
     for (int i = 0; i < app.CountWindows(); ++i) {
       auto *popup = app.WindowAt(i);
       if (popup && !strcmp(popup->Title(), "Listi: Folder peek")) {
         assert(popup->Lock());
         auto contents = dynamic_cast<BTextView *>(popup->FindView("peek contents"));
-        if (!wanted || (contents && !strcmp(contents->Text(), wanted))) ++count;
+        auto *art = popup->FindView("peek cover");
+        if (!wanted || (contents && !strcmp(contents->Text(), wanted) && art &&
+                        !art->IsHidden(art) == wantCover)) ++count;
         popup->Unlock();
       }
     }
     return count;
   };
-  auto exercise = [&](const char *name, const char *expected) {
+  auto exercise = [&](const char *name, const char *expected, bool cover = false) {
     const auto scroll = pointAt(name);
     assert(scroll.y > 0);
     key(B_KEY_DOWN);
-    wait(expected, [&] { return popups(expected) == 1; });
+    wait(expected, [&] { return popups(expected, cover) == 1; });
     key(B_KEY_DOWN, 1);
     key(B_KEY_DOWN, 2);
     window->Unlock();
@@ -132,6 +135,7 @@ int main() {
     assert(window->CurrentFocus() == focus && pane.Selected() == selection &&
            surface->Bounds().LeftTop() == scroll && pane.Path() == root.string());
   };
+  exercise("row-64", "cover.png\n", true);
   exercise("row-65", "child/\nvisible\n");
   exercise("row-66", "Empty folder.");
   exercise("row-68", "Folder unavailable or changed.");

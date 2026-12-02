@@ -445,6 +445,17 @@ choices.
 
 With the file list focused, point at a local folder and hold **F3** to peek at up to 12 immediate entries. Release F3 to dismiss the preview without navigating, selecting the folder or moving the list. Folder links are not followed.
 
+Peek shows a small album cover beside that same list when it finds usable local
+artwork. It checks cover, folder and front images before embedded MP3 or FLAC
+art, including tracks in numbered disc folders. For a quick preview it
+examines at most 512 entries, eight sidecar candidates and eight audio files.
+If the album window explicitly fetched an edition cover earlier in this Listi
+session, Peek can reuse the last such image for the same folder only when all
+its local tracks still match the same saved release. Otherwise it shows just
+the list. F3 never looks up artwork online, changes a folder icon or writes to
+the files.
+
+
 Enable **Commander shortcuts (F5 to F8)** in **Listi > Settings… > Workflow**.
 In the focused file list, F5 copies to the other panel, F6 moves to the other
 panel, F7 opens the new-folder prompt, and F8 opens the normal **Move to

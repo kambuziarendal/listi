@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "Album.h"
+#include "AlbumArtwork.h"
+#include "VirtualFile.h"
+#include <Bitmap.h>
 
 #include <Application.h>
 #include <Node.h>
@@ -101,6 +104,59 @@ static void CheckEditionComparison() {
   local.resize(1);
   assert(CompareAlbumEdition(local, edition) == "All listed edition tracks are present locally.");
   puts("PASS exact release, disc/position and occurrence IDs; uncertain inputs never imply absence");
+}
+
+static void CheckPeekArtwork() {
+  const auto folder = settings / "peek album";
+  fs::create_directories(folder / "CD2");
+  const std::string release = "b4bc2329-431d-4e10-a4c7-72d40da88348";
+  const std::string other = "1d256d50-780c-4180-b47d-6bdca17b968b";
+  const auto png = ReadFile("tests/inspector-still.png");
+  const std::vector<uint8_t> bytes(png.begin(), png.end());
+  std::vector<MusicChoice> choices;
+  for (int i = 1; i <= 12; ++i) {
+    const fs::path path = (i < 7 ? folder : folder / "CD2") / (std::to_string(i) + ".mp3");
+    std::ofstream(path) << "track " << i;
+    struct stat file;
+    assert(!lstat(path.c_str(), &file));
+    choices.push_back({{path.string(), MusicFileStamp(file)}, {"Artist", "Track", "Album", i},
+                       {release, "", 0, 0}});
+  }
+  SaveRecognizedMusic(choices);
+  const auto album = ReadAlbum(folder.string());
+  assert(album.tracks.size() == 12 && !album.coverCandidate);
+  struct stat directory;
+  assert(!lstat(folder.c_str(), &directory));
+  bool edition = true;
+  auto read = [&] {
+    return ReadPeekCover(folder.string(), directory.st_dev, directory.st_ino, {}, edition);
+  };
+  assert(!read() && !edition); // Recognition alone must never supply or fetch an image.
+  RememberEditionCover(folder.string(), release, album.tracks, album.embeddedCoverCandidate, bytes);
+  assert(read() && edition); // Larger than the peek's eight embedded-art probes.
+  const auto cover = folder / "COVER.PNG";
+  std::ofstream(cover, std::ios::binary) << png;
+  assert(read() && !edition); // Local wins even with a valid cached edition image.
+  fs::remove(cover);
+  std::ofstream newTrack(folder / "new.mp3");
+  newTrack.close();
+  assert(!read() && !edition);
+  fs::remove(folder / "new.mp3");
+  assert(read() && edition);
+  auto changed = choices.front();
+  changed.edition.releaseId = other;
+  SaveRecognizedMusic({changed});
+  assert(!read() && !edition);
+  SaveRecognizedMusic({choices.front()});
+  assert(read() && edition);
+  std::ofstream(choices.front().source.path, std::ios::app) << "changed";
+  assert(!read() && !edition);
+  fs::rename(folder, settings / "previous folder");
+  fs::create_directory(folder);
+  bool rejected = false;
+  try { read(); } catch (const std::runtime_error &) { rejected = true; }
+  assert(rejected);
+  puts("PASS offline peek: 12-track edition fallback, preferred sidecar, unknown file, changed release, changed source and replacement directory");
 }
 
 int main() {
@@ -205,6 +261,7 @@ int main() {
     unrepresentable = true;
   }
   assert(unrepresentable && !fs::exists(stale));
+  CheckPeekArtwork();
   fs::remove_all(settings);
   puts("PASS local album artist, disc number gaps, unknown fields and cover checks");
   puts("PASS album metadata precedence, missing metadata, track order, selection export, no-clobber and stale source");
