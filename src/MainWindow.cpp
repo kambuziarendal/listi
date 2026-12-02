@@ -1037,6 +1037,10 @@ public:
       item->SetEnabled(revision >= 0);
     }
     menu->SetTabDestinations(WindowId(), split->Source(), bar.ActiveId(), filePage);
+    const auto &other = *panes[1 - split->Source()];
+    menu->FindItem(kCheckCopy)->SetEnabled(!prefs.SinglePane() && split->AllowsCommand(kCheckCopy) &&
+        pane.SelectionRevision() >= 0 && pane.LastSelectionSummary().selected && path[0] == '/' &&
+        other.LocationValid() && !other.IsScanning() && other.Path()[0] == '/');
     menu->FindItem(kDeferCopy)->SetEnabled(!prefs.SinglePane() && split->AllowsCommand(kDeferCopy) &&
         menu->FindItem(kCopy)->IsEnabled());
     menu->FindItem(kCopyToWindow)->SetEnabled(filePage || flat);
@@ -1438,7 +1442,7 @@ public:
     }
     // The last completed scan can explicitly invalidate the location, e.g.
     // after USB removal. Do not synchronously probe that stale mount on retry.
-    const bool panelTransfer = m->what == kDeferCopy || m->what == kCopy || m->what == kMove;
+    const bool panelTransfer = m->what == kCheckCopy || m->what == kDeferCopy || m->what == kCopy || m->what == kMove;
     const bool writesHere = m->what == kClipboardPaste || m->what == kClipboardSaveText ||
                            m->what == kClipboardSaveImage || m->what == kMkdir || m->what == kNewFile;
     const Pane &destination = *panes[panelTransfer ? 1 - source : source];

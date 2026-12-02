@@ -302,6 +302,11 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 - Existing folders can merge. A folder with a different on-disk spelling is
   not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.
+- **Files → Check before copying…** checks the local selection against the folder
+  in the other panel without copying anything. Open **Show details** for names
+  and reasons. Existing names are checked at the top level; on confirmed FAT32,
+  Listi also applies the copy worker’s name and file-size checks. This is a
+  snapshot, not a reservation. Use the ordinary Copy command when ready.
 - Before choosing **Files → Copy to other panel**, look for **Rough copy time**
   beside the copy command or in the transfer direction line. It uses the selected
   files’ listed sizes and the most recent measured copy to that mounted volume.
