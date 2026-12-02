@@ -88,7 +88,7 @@ private:
                       const std::string *fatDestination = nullptr,
                       bool skipOnly = false, bool ftpName = false);
   void RefreshAttention(bool separate);
-  BGroupView *dock, *attentionRow;
+  BGroupView *dock, *attentionRow, *attentionBadge;
   class WrappedLabel *attentionText;
   class ProgressView *view;
   class OperationWindow *popup = nullptr;

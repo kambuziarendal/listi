@@ -45,6 +45,7 @@
 #include <sys/stat.h>
 namespace {
 constexpr uint32 kRefreshAttention = 'jatt';
+constexpr uint32 kDecisionResolved = 'jdre';
 constexpr uint32 kOperationInfo = 'join';
 constexpr uint32 kDismissOperationInfo = 'joix';
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp', kAwaitReconnect = 'awrc',
@@ -82,6 +83,26 @@ public:
       Window()->SetKeyMenuBar(previous);
   }
 };
+
+BGroupView *DecisionBadge(const char *name) {
+  // Haiku has no warning color role. Its amber tab and matching text color
+  // follow the user's palette; the boxed exclamation also works without color.
+  auto *badge = new BGroupView(name, B_HORIZONTAL, 5);
+  badge->SetViewUIColor(B_WINDOW_TAB_COLOR);
+  auto *box = new BGroupView(B_HORIZONTAL, 0);
+  box->SetViewUIColor(B_WINDOW_TEXT_COLOR);
+  auto *mark = new BStringView("decision marker", "!");
+  mark->SetFont(be_bold_font);
+  mark->SetAlignment(B_ALIGN_CENTER);
+  mark->SetExplicitSize(BSize(mark->PreferredSize().height, B_SIZE_UNSET));
+  mark->SetHighUIColor(B_WINDOW_TAB_COLOR);
+  box->AddChild(mark);
+  auto *label = new BStringView("decision title", "Action required");
+  label->SetFont(be_bold_font);
+  label->SetHighUIColor(B_WINDOW_TEXT_COLOR);
+  BLayoutBuilder::Group<>(badge).SetInsets(2, 1, 6, 1).Add(box).Add(label);
+  return badge;
+}
 
 void RequireAvailableEndpoints(const Listi::Job &job, bool resolveLinks = false) {
   const auto requireAvailable = [resolveLinks](const std::string &path) {
@@ -161,7 +182,7 @@ const char *Verb(Listi::Action a) {
 } // namespace
 class ProgressView : public BView {
   OperationQueue *owner;
-  BStringView *title, *file, *summary;
+  BStringView *title, *file, *question;
   BStringView *queueHeading, *processed;
   BGroupView *queueRows;
   BView *queueScroll;
@@ -281,7 +302,7 @@ class ProgressView : public BView {
 
   std::string AttentionText() const {
     if (choicesVisible)
-      return summary->Text();
+      return question->Text();
     // Native-open guidance already has a dedicated banner in the browser.
     return unreadNotices.empty() || unreadNotices.front().openRequest
                ? "" : errorText->Text();
@@ -322,7 +343,7 @@ class ProgressView : public BView {
                              ++attentionSerial, openRequest});
     ShowNewestNotice();
   }
-  BGroupView *choices;
+  BGroupView *decisionPanel, *choices;
   BCheckBox *repeat;
   BMenuBar *sizeRules;
   BButton *previewChoice, *previewNewer, *replaceChoice, *skipChoice, *keepChoice, *abortChoice, *ftpServerChoice;
@@ -330,6 +351,7 @@ class ProgressView : public BView {
     auto message = new BMessage(kAnswer);
     message->AddInt32("decision", int(decision));
     button = new BButton(label, label, message);
+    button->SetViewUIColor(B_TOOL_TIP_BACKGROUND_COLOR);
     choices->GroupLayout()->AddView(button, 0.0f);
   }
   BStringView *comparison[3];
@@ -346,19 +368,17 @@ class ProgressView : public BView {
       return;
     choicesVisible = show;
     Listi::SetViewVisible(cancelButton, activeOperation && !show);
-    Listi::SetViewVisible(summary, show);
+    Listi::SetViewVisible(decisionPanel, show);
     UpdateRunningBar();
     if (!show) {
+      question->SetText("");
+      question->SetToolTip("");
       Listi::SetViewVisible(repeat, false);
       for (auto line : comparison) Listi::SetViewVisible(line, false);
       Listi::SetViewVisible(previewChoice, false);
       Listi::SetViewVisible(previewNewer, false);
       Listi::SetViewVisible(sizeRules, false);
     }
-    if (show)
-      choices->Show();
-    else
-      choices->Hide();
   }
   JobResultsView *results;
 
@@ -372,9 +392,11 @@ public:
     file->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     file->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     file->SetTruncation(B_TRUNCATE_MIDDLE);
-    summary = new BStringView("summary", "Ready");
-    summary->SetExplicitMinSize(BSize(180, B_SIZE_UNSET));
-    summary->SetTruncation(B_TRUNCATE_MIDDLE);
+    question = new BStringView("summary", "");
+    question->SetExplicitMinSize(BSize(180, B_SIZE_UNSET));
+    question->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    question->SetTruncation(B_TRUNCATE_MIDDLE);
+    question->SetHighUIColor(B_TOOL_TIP_TEXT_COLOR);
     title->SetExplicitMinSize(BSize(140, B_SIZE_UNSET));
     title->SetTruncation(B_TRUNCATE_END);
     bar = new BStatusBar("progress");
@@ -392,7 +414,8 @@ public:
     cancelAllButton->SetEnabled(false);
     file->Hide();
     bar->Hide();
-    choices = new BGroupView(B_HORIZONTAL, 6);
+    choices = new BGroupView("decision choices", B_HORIZONTAL, 6);
+    choices->SetViewUIColor(B_TOOL_TIP_BACKGROUND_COLOR);
     previewChoice = new BButton("preview identical conflicts", "Preview identical files…", new BMessage(kPreviewIdentical));
     previewNewer = new BButton("preview newer destinations", "Preview newer destinations…", new BMessage(kPreviewNewer));
     sizeRules = new ConflictSizeMenuBar();
@@ -410,9 +433,17 @@ public:
     AddChoice(replaceChoice, "Replace", Listi::Decision::Replace);
     AddChoice(abortChoice, "Abort", Listi::Decision::Abort);
     BLayoutBuilder::Group<>(choices).AddGlue();
+    decisionPanel = new BGroupView("operation decision", B_VERTICAL, 3);
+    decisionPanel->SetViewUIColor(B_TOOL_TIP_BACKGROUND_COLOR);
+    BLayoutBuilder::Group<>(decisionPanel)
+        .SetInsets(5, 3, 5, 3)
+        .AddGroup(B_HORIZONTAL, 6)
+          .Add(DecisionBadge("decision badge"), 0).Add(question)
+        .End()
+        .Add(choices);
+    decisionPanel->Hide();
     repeat = new BCheckBox("repeat-conflict", "Repeat Replace or Skip for remaining conflicts", nullptr);
     repeat->Hide();
-    choices->Hide();
     cancelButton->SetToolTip("Stops this job. Completed work is kept.");
     cancelAllButton->SetToolTip(
         "Stops the current and waiting jobs. Completed work is kept.");
@@ -465,10 +496,8 @@ public:
         .AddGlue().Add(fold, 0).Add(detailsButton, 0).End()
         .Add(queueScroll)
         .Add(title)
-        .Add(summary)
-        .Add(choices)
+        .Add(decisionPanel)
         .Add(details);
-    summary->Hide();
     title->Hide();
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
   }
@@ -630,7 +659,6 @@ public:
         cancelAllButton->SetEnabled(false);
       ShowChoices(false);
       UpdateRunningBar();
-      summary->SetText("Cancelling. Finishing the current safe step...");
       break;
     }
     case kPreviewSize:
@@ -658,6 +686,11 @@ public:
         ShowChoices(false);
       break;
     }
+    case kDecisionResolved:
+      if (m->GetInt64("operation", 0) == activeOperation &&
+          m->GetInt64("request", -1) == conflictRequest)
+        ShowChoices(false);
+      break;
     case kConflict: {
       if (!activeOperation || cancelling ||
           m->GetInt64("operation", 0) != activeOperation)
@@ -707,11 +740,11 @@ public:
         bindRequest(item);
       const char *conflictPath = m->GetString("path", "");
       const auto leaf = Listi::DisplayPathBytes(Listi::LocationLeaf(conflictPath));
-      const auto question = ftp ? "Upload " + leaf + " under a server-chosen name?"
+      const auto prompt = ftp ? "Upload " + leaf + " under a server-chosen name?"
           : fat ? std::string("Omit Haiku attributes for this job on this FAT volume?")
           : leaf + " already exists. What should Listi do?";
-      summary->SetText(question.c_str());
-      summary->SetToolTip(question.c_str());
+      question->SetText(prompt.c_str());
+      question->SetToolTip(prompt.c_str());
       file->SetText(conflictPath);
       file->SetToolTip(conflictPath);
       ShowChoices(true);
@@ -751,8 +784,6 @@ public:
         bar->Reset();
         bar->SetMaxValue(1);
         pause->SetLabel("Pause");
-        Listi::SetViewVisible(summary, false);
-        summary->SetText("Working. You can keep browsing.");
       }
       if (!activeOperation || operation != activeOperation)
         break;
@@ -807,11 +838,8 @@ public:
         lastFinished = std::max(lastFinished, operation);
       }
       const bool activeDone = activeOperation && operation == activeOperation;
-      if (activeDone) {
-        if (m->GetBool("complete", false))
-          bar->Update(bar->MaxValue() - bar->CurrentValue());
-        summary->SetText(s);
-      }
+      if (activeDone && m->GetBool("complete", false))
+        bar->Update(bar->MaxValue() - bar->CurrentValue());
       results->Finished(*m);
       if (activeDone) {
         Listi::SetViewVisible(processed, false);
@@ -834,7 +862,6 @@ public:
       if (activeDone && compactResult) {
         title->SetText(compactResult);
         title->SetToolTip(m->GetString("transferResult", compactResult));
-        Listi::SetViewVisible(summary, false);
       } else if (!activeOperation && !owner->Busy() && !compactResult) {
         hasCompletion = true;
         const char *label = !m->HasString("issue") ? m->GetString("briefResult",
@@ -958,10 +985,11 @@ OperationQueue::OperationQueue(BMessenger m)
     : dock(new OperationsDock(*this)), view(new ProgressView(this)), main(m) {
   dock->GroupLayout()->AddView(view);
   attentionRow = new BGroupView("operation attention", B_HORIZONTAL, 8);
+  attentionBadge = DecisionBadge("attention badge");
+  attentionBadge->Hide();
   attentionText = new WrappedLabel("operation attention text", "");
   auto *open = new BButton("open operation details", "Open operations", new BMessage(kShowJobs));
-  attentionRow->AddChild(attentionText);
-  attentionRow->AddChild(open);
+  BLayoutBuilder::Group<>(attentionRow).Add(attentionBadge, 0).Add(attentionText).Add(open, 0);
   open->SetTarget(main);
   dock->AddChild(attentionRow);
   attentionRow->Hide();
@@ -1367,6 +1395,7 @@ void OperationQueue::PresentEvent(BMessage &event) {
 
 void OperationQueue::RefreshAttention(bool separate) {
   const auto text = separate ? view->AttentionText() : std::string();
+  Listi::SetViewVisible(attentionBadge, separate && view->WaitingForDecision());
   attentionText->SetMessage(text.c_str());
   Listi::SetViewVisible(attentionRow, !text.empty());
 }
@@ -1509,8 +1538,16 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
   rulePreview.reset();
   canPreview = false;
   awaitingAnswer = false;
-  return cancel || stopping ? Listi::Decision::Abort
-                            : static_cast<Listi::Decision>(answer);
+  const auto decision = cancel || stopping ? Listi::Decision::Abort
+                                           : static_cast<Listi::Decision>(answer);
+  l.unlock();
+  // An external answer or cancellation can leave the job paused before any
+  // further progress. Retire only this question, not a later one.
+  BMessage resolved(kDecisionResolved);
+  resolved.AddInt64("operation", operation);
+  resolved.AddInt64("request", request);
+  Publish(resolved);
+  return decision;
 }
 // The worker probes mounts and hashes files without holding the queue or UI lock.
 void OperationQueue::CheckDeferred() {

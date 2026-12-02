@@ -150,9 +150,12 @@ int main(){
  auto *compactTitle = dynamic_cast<BStringView *>(popup->FindView("operation"));
  auto *compactPath = dynamic_cast<BStringView *>(popup->FindView("current-file"));
  auto *compactSummary = dynamic_cast<BStringView *>(popup->FindView("summary"));
+ auto *decisionPanel = popup->FindView("operation decision");
  check(compactTitle && std::string(compactTitle->Text()).find("Copied item19 to ") == 0 &&
            compactPath && compactPath->IsHidden() && compactSummary && compactSummary->IsHidden(),
        "ordinary success is one concise line with the destination");
+ check(decisionPanel && decisionPanel->IsHidden() && compactSummary && !*compactSummary->Text(),
+       "normal completion has no warning panel or question");
  check(!popup->IsHidden() && !popup->IsActive() && !window->FindView("operations") &&
            !(popup->Flags() & (B_AVOID_FRONT | B_AVOID_FOCUS)),
        "ordinary work opens the separate window in the background and leaves it focusable");
@@ -200,6 +203,7 @@ int main(){
  window->Lock();
  window->queue->PresentEvent(fatDone);
  auto *attention = window->FindView("operation attention");
+ auto *mirrorBadge = window->FindView("attention badge");
  check(attention && attention->IsHidden() && window->IsFront(),
        "routine FAT copy leaves the operations tab behind with no error banner");
  Result ordinaryMove;
@@ -222,6 +226,8 @@ int main(){
  stackedError.AddString("error", "Stacked transfer failed");
  window->Lock();
  window->queue->PresentEvent(stackedError);
+ check(attention && !attention->IsHidden() && mirrorBadge && mirrorBadge->IsHidden(),
+       "a reported error has a notice, not an outstanding decision badge");
  window->Unlock();
  check(wait([&] { return popup->IsActive(); }), "new error selects the real operations tab");
  window->Lock();
@@ -272,11 +278,26 @@ int main(){
  auto cancelJob = dynamic_cast<BButton *>(window->FindView("cancel-job"));
  auto cancelAll = dynamic_cast<BButton *>(window->FindView("cancel-all"));
  auto summary = dynamic_cast<BStringView *>(window->FindView("summary"));
- if (!pause || !cancelJob || !cancelAll || !summary) {
+ if (!pause || !cancelJob || !cancelAll || !summary || !decisionPanel) {
    window->Quit();
    clean(root);
    return 2;
  }
+ auto *badge = decisionPanel->FindView("decision badge");
+ auto *mark = dynamic_cast<BStringView *>(decisionPanel->FindView("decision marker"));
+ auto *decisionTitle = dynamic_cast<BStringView *>(decisionPanel->FindView("decision title"));
+ BFont headingFont;
+ if (decisionTitle) decisionTitle->GetFont(&headingFont);
+ check(badge && badge->ViewUIColor() == B_WINDOW_TAB_COLOR && mark &&
+           std::string(mark->Text()) == "!" && mark->ViewUIColor() == B_WINDOW_TEXT_COLOR &&
+           mark->HighUIColor() == B_WINDOW_TAB_COLOR && decisionTitle &&
+           std::string(decisionTitle->Text()) == "Action required" &&
+           headingFont.Face() == be_bold_font->Face() &&
+           decisionTitle->HighUIColor() == B_WINDOW_TEXT_COLOR &&
+           decisionPanel->ViewUIColor() == B_TOOL_TIP_BACKGROUND_COLOR &&
+           summary->HighUIColor() == B_TOOL_TIP_TEXT_COLOR &&
+           decisionPanel->FindView("summary") == summary && decisionPanel->FindView("Abort"),
+       "the decision groups a contrasting theme-bound badge, bold title, question and answers");
  auto *repeat = dynamic_cast<BCheckBox *>(window->FindView("repeat-conflict"));
  check(repeat && repeat->Value() == B_CONTROL_OFF &&
            window->FindView("Replace") && window->FindView("Skip") && window->FindView("Keep both") &&
@@ -387,6 +408,7 @@ int main(){
      return v->ConvertToScreen(v->Bounds());
    };
    const auto first = frame("Keep both"), second = frame("Skip"), last = frame("Abort");
+   const auto panel = frame("operation decision"), heading = frame("decision badge"), prompt = frame("summary");
    const auto header = frame("queue count"), pauseFrame = frame("pause");
    const auto foldFrame = frame("queue fold"), detail = frame("operation details");
    const auto gap = [](BRect left, BRect right) { return right.left - left.right - 1; };
@@ -396,7 +418,9 @@ int main(){
              << ": answer gaps " << gap(first, second) << ", " << gap(second, last)
              << "; view controls gap " << gap(foldFrame, detail) << std::endl;
    return close(first, second) && close(second, last) && first.top == last.top &&
-          first.left == frame("summary").left && first.top > frame("summary").bottom &&
+          panel.Contains(heading) && panel.Contains(prompt) && panel.Contains(first) && panel.Contains(last) &&
+          first.left == heading.left && close(heading, prompt) && first.top > heading.bottom &&
+          first.top > prompt.bottom && prompt.Width() >= summary->StringWidth(summary->Text()) &&
           pauseFrame.top == foldFrame.top && close(header, pauseFrame) && close(foldFrame, detail) &&
           detail.right <= compactWindow->Frame().right;
  };
@@ -409,7 +433,9 @@ int main(){
  window->queue->SetSeparateWindow(false);
  window->Unlock();
  check(wait(foldQueue) && wait([&] { return rowBar(active) && rowBar(active)->IsHidden() &&
-       queuedCount("1 running · 2 waiting") && !skip->IsHidden() && !summary->IsHidden(); }), "fold hides rows but not the live count");
+       queuedCount("1 running · 2 waiting") && !decisionPanel->IsHidden() && mark && !mark->IsHidden() &&
+       decisionTitle && !decisionTitle->IsHidden() && !skip->IsHidden() && !summary->IsHidden() &&
+       window->FindView("history")->IsHidden(); }), "folded queue and hidden details leave the live decision actionable");
  window->Lock();
  if (!detailButton || detailButton->Invoke() != B_OK) return 2;
  window->Unlock();
@@ -489,6 +515,8 @@ int main(){
  check(!pause->IsHidden() && std::string(pause->Label()) == "Pause", "paused job resumes during a decision");
  window->FindView("operations")->MessageReceived(&oldPause);
  window->FindView("operations")->MessageReceived(&oldCancel);
+ check(decisionPanel->IsHidden() && !*summary->Text(),
+       "cancelling a decision clears its warning immediately");
  check(!window->queue->CancelOperation(active) &&
            !window->queue->Answer(Decision::Replace,
                               oldConflict.GetInt64("request", 0)),
@@ -584,18 +612,23 @@ int main(){
  const auto request = window->conflicts.back().GetInt64("request", 0);
  auto *mirror = dynamic_cast<BTextView *>(window->FindView("operation attention text"));
  check(mirror && !mirror->IsHidden() &&
+           mirrorBadge && !mirrorBadge->IsHidden() && mirrorBadge->ViewUIColor() == B_WINDOW_TAB_COLOR &&
            std::string(mirror->Text()) == summary->Text() &&
            std::string(mirror->Text()).find("item0") != std::string::npos &&
            window->FindView("open operation details") && popup->IsMinimized(),
        "unstacked decision shows its question and Operations action in its owner without activation");
- window->queue->SetSeparateWindow(false);
  window->Unlock();
  check(window->queue->Answer(Decision::Skip, request) &&
            !window->queue->Answer(Decision::Replace, request),
        "new conflict accepts exactly one answer after cancellation");
- check(wait([&] { return finished(fresh, 301, false, false, false) && !compactTitle->IsHidden() &&
-                         strstr(compactTitle->Text(), "1 skipped"); }),
-       "fresh skipped job reaches terminal state");
+ check(wait([&] { return finished(fresh, 301, false, false, false) && mirrorBadge && mirror &&
+                         mirrorBadge->IsHidden() && mirror->IsHidden(); }),
+       "answering clears the detached decision from its browser as well");
+ window->Lock();
+ window->queue->SetSeparateWindow(false);
+ check(!compactTitle->IsHidden() && strstr(compactTitle->Text(), "1 skipped") &&
+           decisionPanel->IsHidden(), "fresh skipped job reaches a neutral terminal state");
+ window->Unlock();
 
  const auto source = root + "/in/item0";
  const auto destination = root + "/out/item0";
@@ -841,23 +874,50 @@ int main(){
  for (const std::string scheme : {"ftp", "ftps"}) {
    const auto destination = scheme + "://127.0.0.1:1/";
    SetConnection(destination, {});
-   const auto id = window->queue->Enqueue({Action::Copy, {root + "/in/item0"}, destination});
+   const auto id = window->queue->Enqueue({Action::Copy, {root + "/in/item0", root + "/in/item1"}, destination});
    if (!id || !waitForQuestion(id, "ftpName")) return 2;
    window->Lock();
    const auto question = window->conflicts.back();
    const auto ticket = question.GetInt64("request", 0);
-   auto *unique = window->FindView("Server name (keep both)");
-   check(unique && !unique->IsHidden() && !skip->IsHidden() && !summary->IsHidden() &&
+   auto *unique = decisionPanel->FindView("Server name (keep both)");
+   check(unique && !unique->IsHidden() && !skip->IsHidden() && !decisionPanel->IsHidden() &&
+             std::string(summary->Text()) == "Upload item0 under a server-chosen name?" &&
+             replace->IsHidden() && keep->IsHidden() && cancelJob->IsHidden() &&
              questionPath->IsHidden() && historyView->IsHidden() && !window->FindView("Use requested name") &&
              question.GetString("path", "") == ChildLocation(destination, "item0") &&
              !window->queue->Answer(Decision::Replace, ticket) &&
              !window->queue->Answer(Decision::KeepBoth, ticket) &&
              !window->queue->Answer(Decision::FtpServerName, ticket - 1),
          "FTP naming choice is bound to the exact destination and current question");
+   BMessage pauseUpload(*pause->Message()), firstSkip(*skip->Message());
+   operationsView->MessageReceived(&pauseUpload);
    window->Unlock();
-   check(window->queue->Answer(Decision::Skip, ticket) &&
-             wait([&] { return window->queue->Report(id) != nullptr; }),
-         "FTP Skip dismisses this file without any network access");
+   check(window->queue->Answer(Decision::Skip, ticket) && wait([&] {
+     auto *row = rowBar(id);
+     return row && strstr(row->Text(), "Paused") && !cancelJob->IsHidden() &&
+            decisionPanel->IsHidden() && !*summary->Text() && !window->queue->Report(id);
+   }), "an answered question clears while the upload is still paused");
+
+   window->Lock();
+   operationsView->MessageReceived(&pauseUpload);
+   window->Unlock();
+   if (!wait([&] { return window->conflicts.back().GetInt64("request", 0) > ticket; })) return 2;
+   window->Lock();
+   const auto &next = window->conflicts.back();
+   operationsView->MessageReceived(&firstSkip);
+   check(next.GetInt64("operation", 0) == id && next.GetString("path", "") == ChildLocation(destination, "item1") &&
+             !decisionPanel->IsHidden() && std::string(summary->Text()) == "Upload item1 under a server-chosen name?" &&
+             skip->Message()->GetInt64("request", -1) == next.GetInt64("request", 0),
+         "the next naming decision shows the new file and ignores an answer for the old one");
+   BMessage nextSkip(*skip->Message());
+   operationsView->MessageReceived(&nextSkip);
+   auto *running = rowBar(id);
+   check(running && strstr(running->Text(), "Running") && !cancelJob->IsHidden() &&
+             decisionPanel->IsHidden() && !*summary->Text(),
+         "the decision button restores neutral running controls immediately");
+   window->Unlock();
+   check(wait([&] { return finished(id, 0, false, false, false) && decisionPanel->IsHidden(); }),
+         "skipped uploads finish without a warning or network access");
  }
 
  const auto renameSource = root + "/in/ui-source", renameTarget = root + "/in/ui-target";
