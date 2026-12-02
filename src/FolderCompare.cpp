@@ -439,13 +439,27 @@ CompareResult CompareFolders(const CompareRequest &r,
     Need(r.entryLimit > 0 && !r.left.empty() && !r.right.empty(),
          "Choose two folders to compare.");
     auto leftGuard = ArchiveGuard(r.left), rightGuard = ArchiveGuard(r.right);
+    const auto &version = result.rightToLeft ? rightGuard : leftGuard;
+    std::optional<ArchiveVolumes> tar;
+    if (r.collectGhosts && source.Archive() && destination.Local() && source.archive.size() > 4 &&
+        !strcasecmp(source.archive.c_str() + source.archive.size() - 4, ".tar")) {
+      auto captured = FindArchiveVolumes(source.archive);
+      Need(captured.kind == ArchiveVolumes::Single && captured.files.size() == 1 &&
+               captured.Fingerprint() == version,
+           "The TAR changed during comparison. Run it again.");
+      auto probe = control;
+      probe.archiveVersion = &version;
+      if (LibarchiveIsCompletePlainTar(source.archive, probe)) {
+        tar = std::move(captured);
+        control.archiveVersion = &version;
+      }
+    }
     auto left = Scan(r.left, r.entryLimit, control),
          right = Scan(r.right, r.entryLimit, control);
     if (result.planScope == ComparePlanScope::Local &&
         (ContainsNestedRoot(left, right.at("").native) ||
          ContainsNestedRoot(right, left.at("").native)))
       result.planScope = ComparePlanScope::Overlapping;
-    const auto &version = result.rightToLeft ? rightGuard : leftGuard;
     if (source.Archive() && destination.Local() && source.archive.size() > 4 &&
         !strcasecmp(source.archive.c_str() + source.archive.size() - 4, ".zip")) {
       auto probe = control;
@@ -455,7 +469,7 @@ CompareResult CompareFolders(const CompareRequest &r,
         result.planScope = ComparePlanScope::ZipToLocal;
       }
     }
-    if (result.HasPlan()) {
+    if (result.HasPlan() || tar) {
       auto freeze = [](const Item &root) {
         if (!root.local) return ComparedFolder{root.entry.path, root.entry.path};
         char canonical[PATH_MAX];
@@ -642,7 +656,7 @@ CompareResult CompareFolders(const CompareRequest &r,
     const bool ftpGhosts = ftp && ftpCandidatesChecked && ftp->Current() &&
         std::none_of(result.entries.begin(), result.entries.end(), [](const auto &e){ return e.state == CompareState::Error; });
     if (r.collectGhosts && (ftpGhosts || (result.complete &&
-        (result.planScope == ComparePlanScope::Local || zipGhosts || gitGhosts)))) {
+        (result.planScope == ComparePlanScope::Local || zipGhosts || gitGhosts || tar)))) {
       auto ghosts = std::make_shared<CompareGhosts>();
       const auto &target = result.rightToLeft ? left : right;
       const auto &sourceTree = result.rightToLeft ? right : left;
@@ -665,6 +679,7 @@ CompareResult CompareFolders(const CompareRequest &r,
         const auto &item = sourceTree.at(entry.relative);
         if (ftpGhosts && (!item.fromMlsd || item.entry.link)) continue;
         const auto &file = item.entry;
+        if (tar && (file.link || (!file.directory && !file.sizeKnown))) continue;
         auto &names = ghosts->folders.try_emplace(folder, MissingInFolder{
             parent->second.native.st_dev, parent->second.native.st_ino, {}}).first->second.names;
         names.push_back(file.name + (file.directory && !file.link ? "/" : ""));
@@ -680,7 +695,11 @@ CompareResult CompareFolders(const CompareRequest &r,
           Need(zip.kind == ArchiveVolumes::Single && zip.files.size() == 1 &&
                    zip.Fingerprint() == result.zipVersion,
                "The ZIP changed before its missing entries could be displayed. Compare again.");
-          ghosts->zip = std::move(zip);
+          ghosts->archive = std::move(zip);
+        }
+        if (tar) {
+          tar->Verify();
+          ghosts->archive = std::move(tar);
         }
         result.ghosts = std::move(ghosts);
       }
