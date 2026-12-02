@@ -1631,3 +1631,8 @@ Saved search criteria written since 0.30 use a newer store format: 0.29 and olde
 cannot read it. Those versions preserve the file and disable saved-search changes;
 upgrading restores access. Do not replace the store with a stale backup merely
 to make an older version read it.
+
+In a local picture folder, choose **View → Photo calendar…**. Group by Day,
+Month or Year, then choose a date and a filename to see its image. The calendar
+reads this folder only. It uses the JPEG EXIF capture date, not the file's
+modification time; images without a valid capture date appear under **Unknown**.

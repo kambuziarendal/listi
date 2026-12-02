@@ -72,6 +72,7 @@ enum : uint32 {
   kRemoveArchive = 'arrm',
   kCopyToWindow = 'cpwi',
   kCheckCopy = 'ckcp',
+  kPhotoCalendar = 'phcl',
   kCopy = 'copy',
   kDeferCopy = 'dfcp',
   kMove = 'move',

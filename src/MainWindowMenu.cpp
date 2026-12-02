@@ -233,6 +233,7 @@ void MainWindowMenu::AddListiMenu() {
   AddCommand(terminalMenu, "Detached Listi CLI", Listi::kShowFloatingTerminal, 'T', B_SHIFT_KEY);
   AddCommand(terminalMenu, "External terminal window", Listi::kTerminalWindow);
   view->AddItem(terminalMenu);
+  AddCommand(view, "Photo calendar…", kPhotoCalendar);
   AddCommand(view, "Operations", kShowJobs, 'O');
   AddCommand(view, "Review interrupted operations…", kReviewRecovery);
   AddCommand(view, "Show Shelf", Listi::kShowShelf);

@@ -9,6 +9,7 @@
 #include <Invoker.h>
 #include <sys/utsname.h>
 #include "MainWindow.h"
+#include "PhotoCalendar.h"
 #include <DiskDeviceRoster.h>
 #include "GitHubAccount.h"
 #include "GitHubEpoch.h"
@@ -1026,6 +1027,7 @@ public:
     const bool flat = page == PanelPage::Flat;
     const auto &bar = split->Panel(split->Source()).FolderBar();
     const bool filePage = page == PanelPage::Files;
+    menu->FindItem(kPhotoCalendar)->SetEnabled(filePage && pane.LocationValid() && !pane.IsSearchList() && path[0] == '/');
     for (uint32 preset : {kMusicColumns, kMailColumns}) {
       auto *item = menu->FindItem(preset);
       const int64 revision = filePage ? pane.ColumnPresetRevision(preset) : -1;
@@ -1639,6 +1641,10 @@ public:
           p->MessageReceived(&done);
         shelf.Refresh();
       }
+      break;
+    case kPhotoCalendar:
+      if (panel.Current() == PanelPage::Files && pane.LocationValid() && !pane.IsSearchList() && pane.Path()[0] == '/')
+        Listi::OpenPhotoCalendar(this, pane.Path());
       break;
     case kShowJobs:
       queue.Show();
