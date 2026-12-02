@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "FileProperties.h"
 #include "Utf8Prefix.h"
+#include "PlainUtf8.h"
 #include <Entry.h>
 #include <File.h>
 #include <FindDirectory.h>
@@ -70,44 +71,6 @@ bool Decode(const std::vector<uint8> &bytes, std::string &out) {
     out = std::to_string(value);
   return true;
 }
-bool ValidText(const std::string &text) {
-  // Reject malformed UTF-8 and invisible control characters, except text layout.
-  for (size_t i = 0; i < text.size();) {
-    uint8 c = text[i++];
-    if (c < 0x80) {
-      if ((c < 32 && c != '\n' && c != '\r' && c != '\t') || c == 127)
-        return false;
-      continue;
-    }
-    unsigned count;
-    uint32 code, min;
-    if (c >= 0xc2 && c <= 0xdf) {
-      count = 1;
-      code = c & 31;
-      min = 0x80;
-    } else if (c >= 0xe0 && c <= 0xef) {
-      count = 2;
-      code = c & 15;
-      min = 0x800;
-    } else if (c >= 0xf0 && c <= 0xf4) {
-      count = 3;
-      code = c & 7;
-      min = 0x10000;
-    } else
-      return false;
-    if (i + count > text.size())
-      return false;
-    while (count--) {
-      uint8 next = text[i++];
-      if ((next & 0xc0) != 0x80)
-        return false;
-      code = (code << 6) | (next & 63);
-    }
-    if (code < min || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
-      return false;
-  }
-  return true;
-}
 bool Text(FileAttribute &a) {
   switch (a.type) {
   case B_STRING_TYPE: {
@@ -120,7 +83,7 @@ bool Text(FileAttribute &a) {
       return false;
     std::string decoded(reinterpret_cast<const char *>(a.bytes.data()),
                         a.bytes.size() - 1);
-    if (!ValidText(decoded))
+    if (!ValidPlainUtf8(decoded))
       return false;
     a.text = std::move(decoded);
     return true;
@@ -177,7 +140,7 @@ std::string AttributeTypeName(type_code type) {
   }
 }
 std::vector<uint8> EncodeAttribute(type_code type, const std::string &text) {
-  if (text.size() > MaxText || !ValidText(text))
+  if (text.size() > MaxText || !ValidPlainUtf8(text))
     throw std::runtime_error(
         "Value exceeds 4096 bytes or is not valid plain UTF-8 text.");
   if (type == B_STRING_TYPE) {
@@ -492,7 +455,7 @@ PropertySnapshot PropertySession::Read() {
   return result;
 }
 void ValidateAttributeName(const std::string &name) {
-  if (name.empty() || name.size() >= B_ATTR_NAME_LENGTH || !ValidText(name) ||
+  if (name.empty() || name.size() >= B_ATTR_NAME_LENGTH || !ValidPlainUtf8(name) ||
       name.find_first_of("\n\r\t") != std::string::npos || Reserved(name))
     throw std::runtime_error(
         "Choose an ordinary attribute name. Native system attributes are read-only here.");

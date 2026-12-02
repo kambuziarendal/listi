@@ -1007,6 +1007,21 @@ unavailable values sort before numbers, which sort before text. Numbers sort
 by value; numeric-looking strings remain text. Long values are previews, not
 editors.
 
+Open a local music folder and choose **View → Album view…**. The window
+groups MP3 and FLAC tracks by album and disc, then orders them by track
+number. It also reads immediate disc folders such as `CD1` or `Disc 2`.
+It uses accepted recognition choices, stored Haiku fields and local tags;
+it never looks up an album online or changes a track. Local cover artwork,
+year and playing time are shown when available. An untagged track keeps its
+filename, and an incomplete album total is labelled as known time.
+
+Click a track, then Command-click to select other, nonadjacent tracks.
+**Export Selected Tracks…** writes a UTF-8 M3U8 playlist with those tracks
+in display order, not click order. Its absolute paths still work if you move
+the playlist, but not if you move the music. Pick a new filename: cancelling
+writes nothing, and even confirming replacement cannot overwrite an existing
+file. A changed track or a path that cannot fit on a UTF-8 line is rejected.
+
 Two **View** commands offer columns suited to the current local Details
 panel. Neither applies automatically:
 

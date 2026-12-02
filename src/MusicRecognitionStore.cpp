@@ -13,20 +13,20 @@
 #include <stdexcept>
 
 namespace Listi {
-namespace {
-using Choices = std::map<std::string, MusicChoice>;
-constexpr size_t MaxTracks = 256;
-std::mutex storeLock;
-Choices cache;
-bool loaded = false;
-
-std::string Stamp(const struct stat& file)
+std::string MusicFileStamp(const struct stat& file)
 {
   return std::to_string(file.st_dev) + ":" + std::to_string(file.st_ino) + ":" +
     std::to_string(file.st_size) + ":" + std::to_string(file.st_ctim.tv_sec) + ":" +
     std::to_string(file.st_ctim.tv_nsec) + ":" + std::to_string(file.st_mtim.tv_sec) +
     ":" + std::to_string(file.st_mtim.tv_nsec);
 }
+
+namespace {
+using Choices = std::map<std::string, MusicChoice>;
+constexpr size_t MaxTracks = 256;
+std::mutex storeLock;
+Choices cache;
+bool loaded = false;
 
 std::string StorePath() { return SettingsPath("Listi_music_recognition").String(); }
 
@@ -70,7 +70,7 @@ std::vector<MusicSource> ExpandMusicSelection(const std::vector<std::string>& pa
     RequireTrack(path, file);
     if (tracks.size() >= MaxTracks) throw std::runtime_error("An album lookup supports up to 256 tracks.");
     if (!seen.insert(path).second) throw std::runtime_error("A track is selected more than once.");
-    tracks.push_back({path, Stamp(file)});
+    tracks.push_back({path, MusicFileStamp(file)});
   };
   for (const auto& path : paths) {
     check();
@@ -98,7 +98,7 @@ std::vector<MusicSource> ExpandMusicSelection(const std::vector<std::string>& pa
       if (S_ISREG(item.st_mode)) add(child, item);
     }
     struct stat after;
-    if (lstat(path.c_str(), &after) || Stamp(after) != Stamp(file))
+    if (lstat(path.c_str(), &after) || MusicFileStamp(after) != MusicFileStamp(file))
       throw std::runtime_error("The album folder changed. Select it again.");
     std::sort(tracks.begin(), tracks.end(), [](const MusicSource& a, const MusicSource& b) {
       return a.path < b.path;
@@ -113,7 +113,7 @@ MusicTags RecognizedMusicTags(const std::string& path, const struct stat& file)
   std::lock_guard<std::mutex> guard(storeLock);
   try { Load(); } catch (const std::exception&) { return {}; }
   const auto entry = cache.find(path);
-  if (entry != cache.end() && entry->second.source.stamp == Stamp(file))
+  if (entry != cache.end() && entry->second.source.stamp == MusicFileStamp(file))
     return entry->second.tags;
   return {};
 }
@@ -127,7 +127,7 @@ void SaveRecognizedMusic(const std::vector<MusicChoice>& choices)
   for (const auto& choice : choices) {
     const auto& path = choice.source.path;
     struct stat file;
-    if (lstat(path.c_str(), &file) || !S_ISREG(file.st_mode) || Stamp(file) != choice.source.stamp)
+    if (lstat(path.c_str(), &file) || !S_ISREG(file.st_mode) || MusicFileStamp(file) != choice.source.stamp)
       throw std::runtime_error("A track changed during recognition. Nothing was applied.");
     updated[path] = choice;
   }

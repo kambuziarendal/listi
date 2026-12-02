@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: MIT
+#include "AlbumWindow.h"
+#include "Album.h"
+#include "DisplayPathBytes.h"
+#include "ExclusiveFileOutput.h"
+#include "InspectorContent.h"
+#include "VirtualFile.h"
+
+#include <Bitmap.h>
+#include <Button.h>
+#include <FilePanel.h>
+#include <LayoutBuilder.h>
+#include <ListView.h>
+#include <Path.h>
+#include <ScrollView.h>
+#include <StringItem.h>
+#include <StringView.h>
+#include <View.h>
+#include <Window.h>
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <thread>
+#include <utility>
+
+namespace Listi {
+namespace {
+constexpr uint32 kLoad = 'ablo', kLoaded = 'abld', kSelection = 'absl',
+                 kExport = 'abex', kSave = 'absv';
+
+std::string Text(const std::string &value, const char *fallback) {
+  return value.empty() ? fallback : DisplayPathBytes(value);
+}
+
+std::string Time(int64_t durationMs) {
+  const auto seconds = durationMs / 1000;
+  const auto minutes = seconds / 60;
+  return std::to_string(minutes) + ":" + (seconds % 60 < 10 ? "0" : "") +
+         std::to_string(seconds % 60);
+}
+
+std::string AlbumHeading(const std::vector<AlbumTrack> &tracks, size_t begin,
+                         size_t end) {
+  const auto &first = tracks[begin].tags;
+  const auto &artist = first.albumArtist.empty() ? first.artist : first.albumArtist;
+  bool variousArtists = false, variousYears = false;
+  bool missingTime = false, timeOverflow = false;
+  int64_t durationMs = 0;
+  for (size_t i = begin; i < end; ++i) {
+    const auto &tags = tracks[i].tags;
+    variousArtists |= artist != (tags.albumArtist.empty() ? tags.artist : tags.albumArtist);
+    variousYears |= first.year != tags.year;
+    missingTime |= tags.durationMs <= 0;
+    if (tags.durationMs > 0) {
+      if (tags.durationMs > std::numeric_limits<int64_t>::max() - durationMs)
+        timeOverflow = true;
+      else
+        durationMs += tags.durationMs;
+    }
+  }
+  const std::string year = first.year > 0 ? std::to_string(first.year) : "Unknown year";
+  std::string duration = "Unknown duration";
+  if (timeOverflow)
+    duration = "Total duration out of range";
+  else if (durationMs > 0)
+    duration = Time(durationMs) + (missingTime ? " known time" : " total");
+  return Text(first.album, "Unknown album") + "  /  " +
+         (variousArtists ? "Various artists" : Text(artist, "Unknown artist")) + "  /  " +
+         (variousYears ? "Year varies" : year) + "  /  " + duration;
+}
+
+std::string TrackLabel(const AlbumTrack &track) {
+  const auto &tags = track.tags;
+  const auto &path = track.source.path;
+  const std::string name = path.substr(path.find_last_of('/') + 1);
+  const std::string number = tags.track > 0 ? std::to_string(tags.track) : "?";
+  const std::string time = tags.durationMs > 0 ? Time(tags.durationMs) : "Unknown time";
+  const std::string year = tags.year > 0 ? std::to_string(tags.year) : "Unknown year";
+  const std::string title = DisplayPathBytes(tags.title.empty() ? name : tags.title);
+  return "      " + number + ". " + title + "  /  " +
+         Text(tags.artist, "Unknown artist") + "  /  " + year + "  /  " +
+         track.format + "  /  " + time;
+}
+
+class CoverView : public BView {
+  std::unique_ptr<BBitmap> image;
+
+public:
+  CoverView() : BView("album cover", B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE) {
+    SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+    SetExplicitMinSize(BSize(144, 144));
+    SetExplicitMaxSize(BSize(144, 144));
+    SetToolTip("Local album artwork");
+  }
+  void SetCover(std::unique_ptr<BBitmap> value) {
+    image = std::move(value);
+    Invalidate();
+  }
+  void Draw(BRect) override {
+    if (!image)
+      return;
+    const BRect area = Bounds(), source = image->Bounds();
+    const float width = source.Width() + 1, height = source.Height() + 1;
+    const float scale = std::min((area.Width() + 1) / width, (area.Height() + 1) / height);
+    BRect target(0, 0, width * scale - 1, height * scale - 1);
+    target.OffsetBy((area.Width() - target.Width()) / 2, (area.Height() - target.Height()) / 2);
+    DrawBitmap(image.get(), target);
+  }
+};
+
+std::unique_ptr<BBitmap> LoadCover(const Album &album) {
+  if (album.cover.empty() || album.cover.size() > Inspector::ComparisonImageLimit)
+    return nullptr;
+  try {
+    return Inspector::DecodeComparisonImage(
+        {reinterpret_cast<const char *>(album.cover.data()), album.cover.size()}, {});
+  } catch (const std::exception &) {
+    // Invalid optional artwork must not prevent browsing the album.
+    return nullptr;
+  }
+}
+
+struct LoadedAlbum {
+  std::mutex lock;
+  Album album;
+  std::unique_ptr<BBitmap> cover;
+  std::string error;
+};
+
+class TrackItem : public BStringItem {
+public:
+  const size_t index;
+  TrackItem(const AlbumTrack &track, size_t i)
+      : BStringItem(TrackLabel(track).c_str()), index(i) {}
+};
+
+class AlbumWindow : public BWindow {
+  const std::string folder;
+  std::shared_ptr<LoadedAlbum> loaded = std::make_shared<LoadedAlbum>();
+  std::vector<AlbumTrack> tracks;
+  CoverView *cover;
+  BListView *rows;
+  BStringView *status;
+  BButton *exportButton;
+  std::unique_ptr<BFilePanel> picker;
+  int64 pickerSerial = 0;
+  std::vector<AlbumTrack> pending;
+
+  void Status(const std::string &text) {
+    status->SetText(text.c_str());
+    status->SetToolTip(text.c_str());
+  }
+
+  void Load() {
+    try {
+      std::thread([result = loaded, source = folder, target = BMessenger(this)] {
+        {
+          std::lock_guard<std::mutex> guard(result->lock);
+          try {
+            result->album = ReadAlbum(source);
+            result->cover = LoadCover(result->album);
+          } catch (const std::exception &error) {
+            result->error = error.what();
+          }
+        }
+        target.SendMessage(kLoaded);
+      }).detach();
+    } catch (const std::exception &error) {
+      Status(std::string("Could not read album: ") + error.what());
+    }
+  }
+
+  void AddHeading(const std::string &text) {
+    auto item = std::make_unique<BStringItem>(text.c_str());
+    item->SetEnabled(false);
+    if (rows->AddItem(item.get()))
+      item.release();
+  }
+
+  void Render() {
+    auto result = std::move(loaded);
+    if (!result)
+      return;
+    std::lock_guard<std::mutex> guard(result->lock);
+    if (!result->error.empty()) {
+      Status("Could not read album: " + result->error);
+      return;
+    }
+    tracks = std::move(result->album.tracks);
+    if (tracks.empty()) {
+      Status("No local MP3 or FLAC tracks were found.");
+      return;
+    }
+    if (result->cover) {
+      cover->SetCover(std::move(result->cover));
+      cover->Show();
+    }
+    size_t end = 0;
+    int32 previousDisc = -1;
+    for (size_t i = 0; i < tracks.size(); ++i) {
+      const auto &track = tracks[i];
+      if (i == end) {
+        end = i + 1;
+        while (end < tracks.size() && tracks[end].tags.album == track.tags.album)
+          ++end;
+        AddHeading(AlbumHeading(tracks, i, end));
+        previousDisc = -1;
+      }
+      if (track.tags.disc != previousDisc) {
+        AddHeading(track.tags.disc > 0 ? "  Disc " + std::to_string(track.tags.disc) :
+                                         "  Disc unknown");
+        previousDisc = track.tags.disc;
+      }
+      auto row = std::make_unique<TrackItem>(track, i);
+      if (rows->AddItem(row.get()))
+        row.release();
+    }
+    Status(std::to_string(tracks.size()) + " tracks. Select tracks to export a playlist.");
+    rows->MakeFocus();
+  }
+
+  void PickDestination() {
+    if (!pending.empty())
+      return;
+    for (int32 i = 0; i < rows->CountItems(); ++i) {
+      auto *track = dynamic_cast<TrackItem *>(rows->ItemAt(i));
+      if (track && track->IsSelected())
+        pending.push_back(tracks[track->index]);
+    }
+    if (pending.empty())
+      return;
+    BMessenger target(this);
+    BMessage save(kSave);
+    save.AddInt64("album picker", ++pickerSerial);
+    picker = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false, &save);
+    picker->SetPanelDirectory(folder.c_str());
+    picker->SetSaveText("album.m3u8");
+    exportButton->SetEnabled(false);
+    Status(std::to_string(pending.size()) + " selected. Choose where to save the playlist.");
+    picker->Show();
+  }
+
+  void Save(const BMessage &message) {
+    auto selection = std::move(pending);
+    pending.clear();
+    exportButton->SetEnabled(rows->CurrentSelection() >= 0);
+    try {
+      entry_ref directory;
+      const char *leaf;
+      if (message.FindRef("directory", &directory) != B_OK ||
+          message.FindString("name", &leaf) != B_OK)
+        throw std::runtime_error("The save dialog did not provide a destination.");
+      BPath destination(&directory);
+      if (destination.InitCheck() != B_OK || destination.Append(leaf) != B_OK)
+        throw std::runtime_error("The destination folder is no longer available.");
+      ExportAlbumPlaylist(selection, destination.Path());
+      Status("Playlist saved.");
+    } catch (const OutputNotConfirmed &error) {
+      Status(std::string("Playlist save not confirmed: ") + error.what());
+    } catch (const std::exception &error) {
+      Status(std::string("Playlist not saved: ") + error.what());
+    }
+  }
+
+public:
+  explicit AlbumWindow(const std::string &path)
+      : BWindow(BRect(0, 0, 840, 490), "Listi: Album", B_TITLED_WINDOW,
+                B_AUTO_UPDATE_SIZE_LIMITS), folder(path) {
+    auto *location = new BStringView("album folder", DisplayPathBytes(folder).c_str());
+    location->SetTruncation(B_TRUNCATE_MIDDLE);
+    location->SetToolTip(DisplayPathBytes(folder).c_str());
+    cover = new CoverView;
+    rows = new BListView("album tracks", B_MULTIPLE_SELECTION_LIST);
+    rows->SetSelectionMessage(new BMessage(kSelection));
+    auto *scroll = new BScrollView("album track list", rows, 0, true, true);
+    scroll->SetExplicitMinSize(BSize(340, 180));
+    status = new BStringView("album status", "Reading local album…");
+    status->SetTruncation(B_TRUNCATE_END);
+    exportButton = new BButton("album export", "Export Selected Tracks…", new BMessage(kExport));
+    exportButton->SetEnabled(false);
+    auto *close = new BButton("album close", "Close", new BMessage(B_QUIT_REQUESTED));
+    BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
+        .SetInsets(B_USE_WINDOW_INSETS)
+        .Add(location)
+        .AddGroup(B_HORIZONTAL, 10)
+          .AddGroup(B_VERTICAL).Add(cover).AddGlue().End()
+          .Add(scroll)
+        .End()
+        .Add(status)
+        .AddGroup(B_HORIZONTAL, 8).AddGlue().Add(close).Add(exportButton).End();
+    rows->SetTarget(this);
+    cover->Hide();
+    AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
+    CenterOnScreen();
+    PostMessage(kLoad);
+  }
+
+  ~AlbumWindow() override {
+    while (rows->CountItems())
+      delete rows->RemoveItem(rows->CountItems() - 1);
+  }
+
+  void MessageReceived(BMessage *message) override {
+    switch (message->what) {
+    case kLoad:
+      Load();
+      return;
+    case kLoaded:
+      Render();
+      return;
+    case kSelection:
+      exportButton->SetEnabled(pending.empty() && rows->CurrentSelection() >= 0);
+      return;
+    case kExport:
+      try {
+        PickDestination();
+      } catch (const std::exception &error) {
+        pending.clear();
+        exportButton->SetEnabled(rows->CurrentSelection() >= 0);
+        Status(std::string("Could not open the save dialog: ") + error.what());
+      }
+      return;
+    case kSave:
+      if (!pending.empty() && message->GetInt64("album picker", -1) == pickerSerial)
+        Save(*message);
+      return;
+    case B_CANCEL:
+      // A native save panel also sends B_CANCEL when it hides after a successful
+      // save request. Only a live, matching selection represents cancellation.
+      if (!pending.empty() && message->GetInt64("album picker", -1) == pickerSerial) {
+        pending.clear();
+        exportButton->SetEnabled(rows->CurrentSelection() >= 0);
+        Status("Playlist export cancelled.");
+      }
+      return;
+    default:
+      BWindow::MessageReceived(message);
+    }
+  }
+};
+}
+
+void OpenAlbumWindow(const std::string &folder) {
+  (new AlbumWindow(folder))->Show();
+}
+}

@@ -13,9 +13,10 @@ namespace Listi {
 namespace {
 using Byte = unsigned char;
 constexpr size_t kMaxText = 16 * 1024;
+constexpr size_t kMaxCover = 8 * 1024 * 1024;
 constexpr unsigned kMaxFields = 1024;
 
-// Read only selected text. Cover images, padding and audio are skipped by offset.
+// Skip unneeded metadata, padding and audio by offset.
 struct Section {
   int fd;
   off_t pos, end;
@@ -57,6 +58,13 @@ uint32_t Number(const Byte *p, unsigned length, bool syncsafe = false) {
     value = (value << (syncsafe ? 7 : 8)) | p[i];
   }
   return value;
+}
+
+bool ReadBE(Section &section, uint32_t &value) {
+  Byte bytes[4];
+  if (!section.Read(bytes, sizeof(bytes))) return false;
+  value = Number(bytes, 4);
+  return true;
 }
 
 void AppendUTF8(std::string &s, unsigned cp) {
@@ -116,21 +124,34 @@ std::string DecodeText(std::string_view bytes, Byte encoding) {
   return out;
 }
 
+template<typename Integer>
+Integer PositiveNumber(std::string_view number) {
+  Integer value = 0;
+  if (number.empty()) return 0;
+  const auto *end = number.data() + number.size();
+  const auto parsed = std::from_chars(number.data(), end, value);
+  return parsed.ec == std::errc() && parsed.ptr == end && value > 0 ? value : 0;
+}
+
 void SetText(MusicTags &tags, std::string_view field, std::string value) {
+  const std::string_view number(value);
   if (field == "ARTIST" && tags.artist.empty()) tags.artist = std::move(value);
   else if (field == "TITLE" && tags.title.empty()) tags.title = std::move(value);
   else if (field == "ALBUM" && tags.album.empty()) tags.album = std::move(value);
-  else if (field == "TRACKNUMBER" && !tags.track) {
-    std::string_view number(value);
-    number = number.substr(0, number.find('/'));
-    int32_t n = 0;
-    auto parsed = std::from_chars(number.data(), number.data() + number.size(), n);
-    if (parsed.ec == std::errc() && parsed.ptr == number.data() + number.size() && n > 0)
-      tags.track = n;
-  }
+  else if (field == "TRACKNUMBER" && !tags.track)
+    tags.track = PositiveNumber<int32_t>(number.substr(0, number.find('/')));
+  else if (field == "DISCNUMBER" && !tags.disc)
+    tags.disc = PositiveNumber<int32_t>(number.substr(0, number.find('/')));
+  else if ((field == "DATE" || field == "YEAR") && !tags.year &&
+           number.size() >= 4 && (number.size() == 4 || number[4] == '-'))
+    tags.year = PositiveNumber<int32_t>(number.substr(0, 4));
+  else if (field == "LENGTH" && !tags.durationMs)
+    tags.durationMs = PositiveNumber<int64_t>(number);
+  else if ((field == "ALBUMARTIST" || field == "ALBUM ARTIST") && tags.albumArtist.empty())
+    tags.albumArtist = std::move(value);
 }
 
-void VorbisComments(Section block, MusicTags &tags) {
+void VorbisComments(Section block, MusicTags &tags, bool album) {
   uint32_t size, count;
   if (!block.ReadLE(size) || !block.Skip(size) || !block.ReadLE(count)) return;
   for (unsigned i = 0; i < std::min(count, kMaxFields); ++i) {
@@ -139,16 +160,18 @@ void VorbisComments(Section block, MusicTags &tags) {
       block.Skip(size);
       continue;
     }
-    char prefix[12];
-    const auto prefixSize = std::min<size_t>(sizeof(prefix), size);
+    char prefix[13];
+    const auto prefixSize = std::min<size_t>(album ? sizeof(prefix) : 12, size);
     if (!block.Read(prefix, prefixSize)) return;
     std::string_view candidate(prefix, prefixSize);
     const size_t split = candidate.find('=');
     std::string key(candidate.substr(0, split));
     for (auto &c : key)
       if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
-    if (split == std::string::npos ||
-        (key != "ARTIST" && key != "TITLE" && key != "ALBUM" && key != "TRACKNUMBER")) {
+    const bool common = key == "ARTIST" || key == "TITLE" || key == "ALBUM" || key == "TRACKNUMBER";
+    const bool albumField = album && (key == "ALBUMARTIST" || key == "ALBUM ARTIST" ||
+                                     key == "DATE" || key == "YEAR" || key == "DISCNUMBER");
+    if (split == std::string::npos || !(common || albumField)) {
       block.Skip(size - prefixSize);
       continue;
     }
@@ -160,25 +183,65 @@ void VorbisComments(Section block, MusicTags &tags) {
   }
 }
 
-void FLAC(Section input, MusicTags &tags) {
+constexpr unsigned kFrontCover = 3;
+
+bool ImageMime(std::string_view mime) {
+  return mime.size() > 6 && mime.substr(0, 6) == "image/";
+}
+
+void StreamInfo(Section block, MusicTags &tags) {
+  Byte info[34];
+  if (block.end - block.pos != off_t(sizeof(info)) || !block.Read(info, sizeof(info))) return;
+  const auto rate = Number(info + 10, 3) >> 4;
+  const auto samples = (uint64_t(info[13] & 0x0f) << 32) | Number(info + 14, 4);
+  if (rate && samples) tags.durationMs = samples * 1000 / rate;
+}
+
+void FlacPicture(Section block, MusicTags &tags, bool &frontCover) {
+  uint32_t type, size;
+  char mime[64];
+  if (!ReadBE(block, type) || (!tags.cover.empty() && type != kFrontCover) ||
+      !ReadBE(block, size) || size > sizeof(mime) || !block.Read(mime, size) ||
+      !ImageMime({mime, size})) return;
+  // Skip the description and the dimensions, depth and palette count.
+  if (!ReadBE(block, size) || !block.Skip(size) || !block.Skip(16) ||
+      !ReadBE(block, size) || !size || size > kMaxCover ||
+      size != uint64_t(block.end - block.pos)) return;
+  std::vector<uint8_t> cover(size);
+  if (!block.Read(cover.data(), size)) return;
+  tags.cover = std::move(cover);
+  frontCover = type == kFrontCover;
+}
+
+void FLAC(Section input, MusicTags &tags, bool album) {
+  bool frontCover = false;
   for (unsigned i = 0; i < kMaxFields; ++i) {
     Byte header[4];
     if (!input.Read(header, 4)) return;
     auto start = input.pos;
     if (!input.Skip(Number(header + 1, 3))) return;
-    if ((header[0] & 0x7f) == 4) {
-      VorbisComments({input.fd, start, input.pos}, tags);
-      return;
+    Section block{input.fd, start, input.pos};
+    const auto type = header[0] & 0x7f;
+    if (type == 4) {
+      VorbisComments(block, tags, album);
+      if (!album) return;
     }
+    if (album && i == 0 && type == 0) StreamInfo(block, tags);
+    if (album && type == 6 && !frontCover) FlacPicture(block, tags, frontCover);
     if (header[0] & 0x80) return;
   }
 }
 
-std::string_view FrameField(std::string_view id) {
+std::string_view FrameField(std::string_view id, bool album) {
   if (id == "TIT2" || id == "TT2") return "TITLE";
   if (id == "TPE1" || id == "TP1") return "ARTIST";
   if (id == "TALB" || id == "TAL") return "ALBUM";
   if (id == "TRCK" || id == "TRK") return "TRACKNUMBER";
+  if (!album) return {};
+  if (id == "TPOS" || id == "TPA") return "DISCNUMBER";
+  if (id == "TDRC" || id == "TYER" || id == "TYE") return "DATE";
+  if (id == "TLEN" || id == "TLE") return "LENGTH";
+  if (id == "TPE2" || id == "TP2") return "ALBUMARTIST";
   return {};
 }
 
@@ -191,7 +254,36 @@ void RemoveUnsynchronization(std::string &data) {
   data.resize(used);
 }
 
-void ID3v2(Section input, MusicTags &tags) {
+void ID3Picture(std::string_view data, unsigned version, MusicTags &tags, bool &frontCover) {
+  if (data.size() < 2 || Byte(data[0]) > 3) return;
+  const auto encoding = Byte(data[0]);
+  data.remove_prefix(1);
+  if (version == 2) {
+    const auto format = data.substr(0, 3);
+    if (format != "JPG" && format != "PNG" && format != "GIF" && format != "BMP") return;
+    data.remove_prefix(3);
+  } else {
+    const auto split = data.find('\0');
+    if (split == std::string_view::npos || !ImageMime(data.substr(0, split))) return;
+    data.remove_prefix(split + 1);
+  }
+  if (data.empty()) return;
+  const auto type = Byte(data[0]);
+  if (!tags.cover.empty() && type != kFrontCover) return;
+  data.remove_prefix(1);
+  const size_t unit = encoding == 1 || encoding == 2 ? 2 : 1;
+  // UTF-16 descriptions use a two-byte terminator aligned to a code unit.
+  for (size_t i = 0; i + unit < data.size() && i < kMaxText; i += unit) {
+    if (data[i] || (unit == 2 && data[i + 1])) continue;
+    data.remove_prefix(i + unit);
+    if (data.size() > kMaxCover) return;
+    tags.cover.assign(data.begin(), data.end());
+    frontCover = type == kFrontCover;
+    return;
+  }
+}
+
+void ID3v2(Section input, MusicTags &tags, bool album) {
   Byte header[10];
   if (!input.Read(header, 10) || memcmp(header, "ID3", 3)) return;
   unsigned version = header[3], flags = header[5];
@@ -216,13 +308,19 @@ void ID3v2(Section input, MusicTags &tags) {
     if (!input.Skip(version == 4 ? size - 4 : size)) return;
   }
   unsigned idSize = version == 2 ? 3 : 4;
+  bool frontCover = false;
+  // Do not repeatedly allocate and decode large malformed or non-front frames.
+  size_t pictureBudget = 2 * (kMaxCover + kMaxText);
   for (unsigned i = 0; i < kMaxFields; ++i) {
     if (!input.Read(header, version == 2 ? 6 : 10) || !header[0]) return;
     size = Number(header + idSize, idSize, version == 4);
     off_t start = input.pos;
     if (!input.Skip(size)) return;
-    auto field = FrameField({reinterpret_cast<char *>(header), idSize});
-    if (field.empty() || size < 2 || size > kMaxText) continue;
+    const std::string_view id(reinterpret_cast<char *>(header), idSize);
+    const auto field = FrameField(id, album);
+    const bool picture = album && !frontCover && (id == "APIC" || id == "PIC");
+    if (size < 2 || (picture ? size > kMaxCover + kMaxText || size > pictureBudget
+                             : field.empty() || size > kMaxText)) continue;
     Byte format = version == 2 ? 0 : header[9];
     if ((version == 3 && format) || (version == 4 && (format & ~0x03))) continue;
     Section payload{input.fd, start, input.pos, input.memory};
@@ -231,11 +329,16 @@ void ID3v2(Section input, MusicTags &tags) {
     if (data.empty() || !payload.Read(data.data(), data.size())) continue;
     if (version == 4 && ((format & 2) || (flags & 0x80)))
       RemoveUnsynchronization(data);
-    SetText(tags, field, DecodeText(std::string_view(data).substr(1), Byte(data[0])));
+    if (picture) {
+      pictureBudget -= size;
+      ID3Picture(data, version, tags, frontCover);
+    } else {
+      SetText(tags, field, DecodeText(std::string_view(data).substr(1), Byte(data[0])));
+    }
   }
 }
 
-void ID3v1(Section input, MusicTags &tags) {
+void ID3v1(Section input, MusicTags &tags, bool album) {
   if (input.end < 128) return;
   input.pos = input.end - 128;
   char data[128];
@@ -249,6 +352,26 @@ void ID3v1(Section input, MusicTags &tags) {
   SetText(tags, "ARTIST", text(33));
   SetText(tags, "ALBUM", text(63));
   if (!tags.track && !data[125]) tags.track = Byte(data[126]);
+  if (album) SetText(tags, "YEAR", std::string(data + 93, 4));
+}
+
+MusicTags ReadTags(const std::string &path, const struct stat &expected, bool album) {
+  if (!S_ISREG(expected.st_mode)) return {};
+  ArchiveJobChecks::FD source(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+  struct stat snapshot;
+  auto current = [&] { return source.n >= 0 && fstat(source.n, &snapshot) == 0 &&
+                              ArchiveJobChecks::Unchanged(expected, snapshot); };
+  if (!current()) return {};
+  Section input{source.n, 0, snapshot.st_size};
+  MusicTags tags;
+  char magic[4];
+  if (input.Read(magic, 4) && !memcmp(magic, "fLaC", 4)) FLAC(input, tags, album);
+  else {
+    input.pos = 0;
+    ID3v2(input, tags, album);
+    ID3v1(input, tags, album);
+  }
+  return current() ? tags : MusicTags{};
 }
 }
 
@@ -260,21 +383,10 @@ bool IsMusicFilename(const std::string &path) {
 }
 
 MusicTags ReadMusicTags(const std::string &path, const struct stat &expected) {
-  if (!S_ISREG(expected.st_mode)) return {};
-  ArchiveJobChecks::FD source(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
-  struct stat snapshot;
-  auto current = [&] { return source.n >= 0 && fstat(source.n, &snapshot) == 0 &&
-                              ArchiveJobChecks::Unchanged(expected, snapshot); };
-  if (!current()) return {};
-  Section input{source.n, 0, snapshot.st_size};
-  MusicTags tags;
-  char magic[4];
-  if (input.Read(magic, 4) && !memcmp(magic, "fLaC", 4)) FLAC(input, tags);
-  else {
-    input.pos = 0;
-    ID3v2(input, tags);
-    ID3v1(input, tags);
-  }
-  return current() ? tags : MusicTags{};
+  return ReadTags(path, expected, false);
+}
+
+MusicTags ReadAlbumTags(const std::string &path, const struct stat &expected) {
+  return ReadTags(path, expected, true);
 }
 }

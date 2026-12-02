@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT
+#include "Album.h"
+
+#include <Application.h>
+#include <Node.h>
+#include <String.h>
+#include <algorithm>
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <unistd.h>
+
+namespace fs = std::filesystem;
+using namespace Listi;
+
+static fs::path settings;
+extern "C" BString __wrap__Z12SettingsPathPKc(const char *name) {
+  return (settings / name).c_str();
+}
+
+static std::string ReadFile(const fs::path &path) {
+  std::ifstream input(path, std::ios::binary);
+  assert(input);
+  return {std::istreambuf_iterator<char>(input), {}};
+}
+
+static void WriteAttr(BNode &file, const char *name, const char *value) {
+  const BString data(value);
+  assert(file.WriteAttrString(name, &data) == B_OK);
+}
+
+int main() {
+  char scratch[] = "/tmp/listi-album-model-XXXXXX";
+  assert(mkdtemp(scratch));
+  settings = fs::canonical(scratch);
+  BApplication app("application/x-vnd.Listi-AlbumModelTest");
+  const auto folder = settings / "album";
+  assert(fs::create_directory(folder));
+  const auto first = folder / "Zulu Åsen.mp3";
+  const auto middle = folder / "Middle.flac";
+  const auto last = folder / "Alpha Blå.mp3";
+  const auto unknown = folder / "Missing.mp3";
+  for (const auto &file : {first, middle, last, unknown})
+    std::ofstream(file) << "synthetic audio";
+  fs::create_symlink(first, folder / "ignored.mp3");
+
+  for (const auto &file : {first, middle}) {
+    const bool firstTrack = file == first;
+    BNode node(file.c_str());
+    assert(node.InitCheck() == B_OK);
+    WriteAttr(node, "Media:Title", firstTrack ? "BFS title" : "BFS second");
+    WriteAttr(node, "Audio:Album", firstTrack ? "Other album" : "Release");
+    const int32 track = firstTrack ? 9 : 2;
+    assert(node.WriteAttr("Audio:Track", B_INT32_TYPE, 0, &track, sizeof(track)) == sizeof(track));
+  }
+
+  const auto store = settings / "Listi_music_recognition";
+  const auto before = ReadAlbum(folder.string());
+  assert(before.tracks.size() == 4 && !fs::exists(store));
+  const auto prior = std::find_if(before.tracks.begin(), before.tracks.end(), [&](const auto &track) {
+    return track.source.path == first.string();
+  });
+  assert(prior != before.tracks.end() && prior->tags.title == "BFS title" &&
+         prior->tags.album == "Other album" && prior->tags.track == 9);
+  const auto sources = ExpandMusicSelection({first.string(), last.string()});
+  SaveRecognizedMusic({{sources[0], {"Accepted artist", "Accepted title", "Release", 1}},
+                       {sources[1], {"Accepted artist", "Third", "Release", 3}}});
+  const std::string savedChoices = ReadFile(store);
+  const auto album = ReadAlbum(folder.string());
+  assert(album.tracks.size() == 4 && album.cover.empty());
+  const auto position = [&](const fs::path &path) {
+    const auto item = std::find_if(album.tracks.begin(), album.tracks.end(), [&](const auto &track) {
+      return track.source.path == path.string();
+    });
+    assert(item != album.tracks.end());
+    return item;
+  };
+  const auto a = position(first), b = position(middle), c = position(last), d = position(unknown);
+  assert(a < b && b < c && c < d);
+  assert(a->tags.title == "Accepted title" && a->tags.album == "Release" && a->tags.track == 1);
+  assert(a->tags.artist == "Accepted artist" && a->format == "MP3");
+  assert(b->tags.title == "BFS second" && b->tags.album == "Release" && b->tags.track == 2 &&
+         b->format == "FLAC");
+  assert(d->tags.title.empty() && d->tags.artist.empty() && d->tags.album.empty() &&
+         !d->tags.track && !d->tags.disc && !d->tags.year && !d->tags.durationMs);
+
+  const auto playlist = settings / "selected.m3u8";
+  const std::vector<AlbumTrack> selected{*a, *c};
+  ExportAlbumPlaylist(selected, playlist.string());
+  const auto contents = ReadFile(playlist);
+  assert(contents == "#EXTM3U\n" + first.string() + "\n" + last.string() + "\n");
+
+  bool collision = false;
+  try {
+    ExportAlbumPlaylist({*b}, playlist.string());
+  } catch (const std::runtime_error &) {
+    collision = true;
+  }
+  assert(collision && ReadFile(playlist) == contents);
+
+  // Replace the last selected track at the same name after reading the album.
+  fs::rename(last, settings / "old.mp3");
+  std::ofstream(last) << "synthetic audio";
+  const auto stale = settings / "stale.m3u8";
+  bool changed = false;
+  try {
+    ExportAlbumPlaylist(selected, stale.string());
+  } catch (const std::runtime_error &) {
+    changed = true;
+  }
+  assert(changed && !fs::exists(stale));
+  assert(ReadFile(playlist) == contents && ReadFile(store) == savedChoices);
+  assert(ReadFile(first) == "synthetic audio" && ReadFile(settings / "old.mp3") == "synthetic audio");
+
+  fs::remove_all(settings);
+  puts("PASS album metadata precedence, missing metadata, track order, selection export, no-clobber and stale source");
+}

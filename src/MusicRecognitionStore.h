@@ -8,6 +8,8 @@
 #include <vector>
 
 namespace Listi {
+std::string MusicFileStamp(const struct stat& file);
+
 struct MusicSource {
   std::string path;
   std::string stamp;
