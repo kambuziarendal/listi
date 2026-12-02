@@ -64,6 +64,22 @@ int main() {
     assert(refused());
   }
   assert(found && !details.incomplete && !report->Incomplete());
+  // Simulate ambiguous publication and an older snapshot with no entry evidence.
+  for (bool hasRows : {false, true}) {
+    JobReportStore simulated(target.string(), id);
+    if (hasRows) {
+      simulated.WriteOutcome({"item", "target", "published-flush-failed", "Directory flush failed."}, true);
+      simulated.WriteOutcome({"other", "", "unprocessed", ""}, true);
+    }
+    const auto path = root / (hasRows ? "uncertain.sqlite" : "empty.sqlite");
+    std::ofstream(path).close();
+    simulated.SaveSnapshot(path.string(), "Copy", "100% complete");
+    auto reopened = JobReportStore::OpenSnapshot(path.string(), title, summary);
+    const auto &counts = reopened->CopyOutcomeSummary();
+    assert(counts.find(hasRows ? "0 confirmed copied, 0 skipped, 0 failed, 2 unconfirmed" :
+                              "outcomes not confirmed") != std::string::npos);
+  }
+  puts("PASS simulated uncertain publication, unprocessed entry and empty historical snapshot never confirm delivery");
   report.reset();
   fs::remove_all(root);
   puts("PASS reopened nested-file failure; occupied, replaced-parent and changed-source retries refused");

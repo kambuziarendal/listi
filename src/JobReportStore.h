@@ -68,6 +68,7 @@ public:
   static std::shared_ptr<JobReportStore> OpenSnapshot(const std::string &path,
                                                        std::string &title, std::string &summary);
   void Seal();
+  const std::string &CopyOutcomeSummary() const;
   bool Incomplete() const;
   size_t OutcomeCount() const;
   size_t ErrorCount() const;
