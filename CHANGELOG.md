@@ -8,6 +8,7 @@ The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain 
 - Mark local BFS folders as Music, Podcast, Audiobook, Ebook, Video, Movies or Series. Movie and series hints are optional. Preview organizing loose media by tags or into folders with matching subtitles before applying changes.
 - Download a selected subtitle from Wikimedia Commons or Internet Archive directly beside a local video. Search by title, choose the edition and language, then save without replacing an existing subtitle. You can also supply your own SRT, VTT or ASS file.
 - Optionally show the active keyboard shortcut after a mouse command. The hint disappears without taking focus. It is off by default, including on upgrades.
+- On a writable EXT volume, a newly created file may store only whole-second modification times. A plain copy verifies the delivered bytes and reports that limitation instead of reporting an unchanged file as replaced. Move checks are unchanged.
 - Browse a selection of photos in display order, review photos by capture date, and update a file's board status from Details. Copy details show per-destination speed; an optional sound marks completion of a copy job.
 
 ## [0.38.0-51 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51)
