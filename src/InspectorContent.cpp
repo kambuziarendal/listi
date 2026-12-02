@@ -404,11 +404,6 @@ bool IsVideoExtension(std::string_view ext) {
                        "ogv", "ogg", "wmv", "flv", "m2ts", "3gp", "y4m"});
 }
 
-bool IsVideoExtension(std::string_view ext) {
-  return IsOneOf(ext, {"mp4", "m4v", "mov", "mkv", "avi", "webm", "mpg", "mpeg",
-                       "ogv", "ogg", "wmv", "flv", "m2ts", "3gp", "y4m"});
-}
-
 Kind Identify(const std::string &leaf, Input &input) {
   auto dot = leaf.rfind('.');
   std::string ext = dot == std::string::npos ? "" : leaf.substr(dot + 1);
