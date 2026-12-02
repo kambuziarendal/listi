@@ -1,6 +1,6 @@
 # Listi reliability hardening
 
-This report covers the revision 10 baseline and its pinned successors. For current test commands and newer results, see [qualification gates](CI.md) and [verification](VERIFICATION.md).
+This historical report covers the revision 10 baseline and its pinned successors. For current test commands and newer results, see [qualification gates](CI.md) and [verification](VERIFICATION.md).
 
 ## Baseline and scope
 

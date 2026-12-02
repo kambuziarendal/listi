@@ -4,17 +4,23 @@ Listi is alpha software that works directly on files. Tests provide evidence for
 specific cases, not proof that every filesystem, server or archive variant is
 safe. Use disposable fixtures and independent backups.
 
-## 0.38.1-1 public alpha
+## 0.38.2-1 alpha qualification
 
-The [release record](https://github.com/kambuziarendal/listi/releases/tag/v0.38.1-1) identifies the exact source, the x86_64 HPKG and its SHA-256. The [workflow guide](GUIDE.md) covers the folder player, EPUB reading and subtitle downloads in this version.
+For the published x86_64 HPKG, use the tagged entry in [GitHub Releases](https://github.com/kambuziarendal/listi/releases) to identify its source, SHA-256 and completed checks. A private review build, a source test or an older installed package does not qualify the final binary. The last public alpha before this version was [0.38.0-51](#0380-51-public-alpha).
 
-Release qualification runs the [required native suites](../tests/run-native-audit.py) on Haiku R1/beta6 x86_64 in QEMU. The installed app is checked separately: its self-tests, independent windows, panel copy with source and destination readback, and turning EPUB pages in Inspector. The [download-dialog regression](../tests/subtitle-download-window.cpp) covers provider selection, explicit save, occupied names and changed files. In a separate live check, the dialog saved Norwegian captions from Wikimedia Commons and Spanish captions from Internet Archive for *Sintel*. Both files contained 26 timed cues; the local video was unchanged. Neither subtitle coverage for other films nor physical USB removal is established by these tests.
+The following checks exercise the new workflows; they are not a pass record:
+
+- For file history, exercise a two-file move, Undo and Redo as one job. Check both names and bytes, typed BFS attributes, the unrelated target file and the behaviour with an occupied name. See [file history checks](#bulk-rename-and-undo). The [installed multiwindow test](https://github.com/kambuziarendal/listi/blob/haiku-native/tests/multiwindow-installed.py) gets both selected paths through `hey`, invokes the actual Files menu commands and checks the result against the installed app.
+- Run `folder-compare` and `compare-selected-copy` on Haiku. A complete plain local TAR on either side may show **Missing here** in the local folder, but must not offer a copy. Creating a local file replaces its marker; replacing the TAR must withdraw the stale markers without modifying either side.
+- Run `copy-receipt`, `copy-report-history` and `operation-queue`. Reopen an interrupted **FTP download** under **Saved copies**: distinguish **Copied**, **Cancelled** and **Not processed**. Reading the report must not contact the server or retry. Start a new panel copy for missing items and use **Skip** to preserve an occupied target. Separately, **Preview retry…** for a failed **local** Copy must offer only eligible files. A changed source, replaced destination folder or occupied name must prevent the retry.
+
+Separate live subtitle checks for *Sintel* saved Norwegian captions from Wikimedia Commons and Spanish captions from Internet Archive, with 26 timed cues in each file and the local video unchanged. The [download-dialog regression](https://github.com/kambuziarendal/listi/blob/haiku-native/tests/subtitle-download-window.cpp) covers provider selection, explicit save, occupied names and changed files. Neither result establishes availability for other titles. The [physical FAT/USB incident](#physical-usb-field-report-0380-30-2026-11-25) remains a separate beta limitation.
 
 ## 0.38.0-51 public alpha
 
 The [revision 51 prerelease](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51) was built from [5e5effa](https://github.com/kambuziarendal/listi/commit/5e5effaf7083bb05cd18c63af5feebb808ca7011). The x86_64 HPKG is 4,456,546 bytes; SHA-256: `96d0fd1e9d0e1715808bf1ca60972fbcdb17b9cffda2fbb27158e1de62e20085`.
 
-All 103 required native suites passed on Haiku R1/beta6 x86_64 in QEMU, followed by 62 self-checks in the installed package. Installed checks included two-panel file transfers, opening ordinary text on a mounted FAT image, independent browser windows, selectable operation reports and decoder-backed video thumbnails. These were virtual disks, not physical USB disconnect tests. The folder player and EPUB reader are separate development work, not features of this HPKG.
+All 103 required native suites passed on Haiku R1/beta6 x86_64 in QEMU, followed by 62 self-checks in the installed package. Installed checks included two-panel file transfers, opening ordinary text on a mounted FAT image, independent browser windows, selectable operation reports and decoder-backed video thumbnails. These were virtual disks, not physical USB disconnect tests. The folder player and EPUB reader were separate development work at the time, not features of this HPKG.
 
 <a id="closed-bfs-test-candidate"></a>
 
@@ -51,10 +57,10 @@ None of these checks tested a physical USB disconnect. See the [hardware finding
 
 ## What the evidence covers
 
-The [December 1 physical Haiku field report](field-tests/2026-12-01/README.md)
+The [December 1 physical Haiku field report](https://github.com/kambuziarendal/listi/blob/haiku-native/docs/field-tests/2026-12-01/README.md)
 records FAT32 transfer receipts, window focus, archive guidance and an initially
 missing video thumbnail. In [the revision 9172 field
-retest](field-tests/2026-12-01/README.md#physical-retest-with-the-revision-9172-field-package),
+retest](https://github.com/kambuziarendal/listi/blob/haiku-native/docs/field-tests/2026-12-01/README.md#physical-retest-with-the-revision-9172-field-package),
 the tester confirmed both video and image thumbnails; notification placement
 remained inconsistent. These are hardware observations, not VM qualification
 of a public package.
@@ -235,8 +241,8 @@ save. The archive jobs tests cover cancelling format inspection before a picker
 or name dialog opens, and rejecting a changed archive on submission.
 
 Full package qualification builds a disposable ext2 image with real hard links
-on the Linux host. The Haiku runner mounts private copies for the archive alias
-and Trash tests. The gate requires receipts for both pairs, the outside third
+on the Linux host. The Haiku runner mounts private copies for the archive alias,
+Trash and Inspector hard-link tests. The gate requires receipts for both pairs, the outside third
 link, and the *observed* presence or absence of the Tracker attribute. An ext2
 test with no such attribute is not evidence that it was written there: genuine
 Tracker restore-path strings are checked separately on the native Trash volume.
@@ -369,8 +375,8 @@ prevent the test user from writing.
 
 Exercise edits, manual overrides, swaps and chains from Files > Bulk rename.
 Preview and Close must not write. Apply a valid plan, read back the actual
-names, bytes and typed BFS attributes, then use Files > Undo file action
-and repeat the readback. Keep an unrelated file in the folder throughout.
+names, bytes and typed BFS attributes, then choose the **Undo bulk rename**
+entry in **Files** and repeat the readback. Keep an unrelated file in the folder throughout.
 Check a stale source and a target occupied after preview; neither may be
 silently renamed or overwritten. Cancel at a partial stage and interrupt a
 separate disposable test process; inspect the reported per-file outcome and
@@ -488,7 +494,7 @@ export without compilation. It does not configure hosted CI. Run
 `make audit-sanitize fuzz-parsers` separately on a POSIX host with ASan/UBSan
 support for the portable transfer fault suite and seeded URL/digest tests.
 
- Save the complete native log and
+Save the complete native log and
 process status. For an exported tree, pair the log with the exported commit
 and a verified file manifest, since Git metadata is not included. The runner
 reports the source revision when available, executable digest, compiler,

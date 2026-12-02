@@ -7,7 +7,7 @@ hardware passed. Keep the outcome for each separate lane.
 ## Portable (Linux)
 
 In a clean checkout with Git, Bash, Python 3, Make and a C++17 compiler with
-ASan/UBSan and SQLite development headers and library, run `bash ci/portable.sh BASE`, replacing BASE with the commit on
+ASan/UBSan and SQLite, libarchive and Expat development packages, run `bash ci/portable.sh BASE`, replacing BASE with the commit on
 which the change is based. This checks changed-line whitespace, Python syntax,
 the native test inventory, deliberate runner failures, the F12 history tests, the POSIX transfer
 fault suite and seeded parser/digest tests. It also runs the offline Python
@@ -15,7 +15,10 @@ music tests. Install FFmpeg (with AAC, MP3, Vorbis and Opus encoders) and
 Chromaprint's `fpcalc` to include the real encoded-file and fingerprint checks;
 missing tools are reported as skips. On GitHub a PR tests the merge SHA
 against its base SHA. Logs record the checkout SHA, not just a branch name.
-For changed C++ lines also see the clang-format review in CONTRIBUTING.md.
+The hosted workflow budgets up to 60 minutes for package installation and a
+separate 15 minutes for the test step. A provisioning failure is not a test
+pass; inspect `portable-provision.log` separately from `portable.log`.
+For changed C++ lines also see the [contributing guide](../CONTRIBUTING.md).
 
 The gate-contract check runs the actual native runner with a tiny substitute
 build tree on Linux. It asserts that a positive control exits zero, a compiler
@@ -26,7 +29,7 @@ explicitly classified as special/optional.
 
 ## Native (Haiku x86_64 in a disposable overlay)
 
-Use a clean checkout, Python 3, QEMU, OpenSSH and e2fsprogs on a disposable Linux host.
+Use a clean checkout, Python 3, QEMU, OpenSSH, zstd, e2fsprogs and dosfstools on a disposable Linux host.
 Never use an unreviewed checkout on a persistent workstation or runner: the
 orchestration scripts themselves run on the host. The public CI workflow uses
 GitHub-hosted throwaway runners only, never a persistent self-hosted runner,
@@ -72,8 +75,10 @@ This exports committed source, compares the source-file SHA-256 manifest in
 the guest, builds and runs the full native audit with its built-in self-test,
 rejects explicit skipped cases, builds a new HPKG, installs it *in the overlay*,
 compares both installed package and executable byte-for-byte with the build,
-reruns the installed self-test, and runs normal installed startup and relaunch
-through the multiwindow test (including detach and closing the last window).
+checks that Listi supports Folder without becoming its default handler, compares
+the packaged release and safety documents, and reruns the installed self-test.
+The installed multiwindow test covers startup and relaunch, a window's
+`hey` selection, a grouped file Undo/Redo, detach and closing the last window.
 Keep source.txt (host, QEMU, commit and source archive digest), source.sha256,
 verify.log, audit.log, installed.log, installed-multiwindow.log, the tested HPKG
 and result.txt. The wrapper requires one
@@ -85,7 +90,9 @@ the command in an appropriate process-group timeout (e.g. GNU timeout 150m).
 Focused or preflight-only runs are not accepted for package qualification.
 Package qualification generates a prelinked ext2 image without mounting it on the
 host. The native runner mounts a fresh copy for each of `archive-copy-inputs`
-and `file-operation-faults`. Their logs must show that both archive aliases
+and `file-operation-faults`, and for the shared-file Inspector document and editor
+checks. A separate disposable FAT32 image is used by `fat-move-choice`. The
+archive and file-operation logs must show that both archive aliases
 were tested and that refusing Trash for two linked names preserved the third.
 The test records whether the Tracker string actually exists on the three-link
 inode, separately from checking its value on the normal Trash volume. An absent

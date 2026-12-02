@@ -1,6 +1,6 @@
 # Workflow guide
 
-This guide covers [Listi 0.38.1-1 for Haiku](https://github.com/kambuziarendal/listi/releases/tag/v0.38.1-1). If you still use 0.38.0-51, consult its [versioned guide](https://github.com/kambuziarendal/listi/blob/v0.38.0-51/docs/GUIDE.md). Finish the write and unmount before removing a FAT drive. [Physical USB incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
+This guide covers **Listi 0.38.2-1 for Haiku**. For the earlier public alpha, see the [0.38.0-51 guide](https://github.com/kambuziarendal/listi/blob/v0.38.0-51/docs/GUIDE.md). Finish the write and unmount before removing a FAT drive. [Physical USB incident and field limit](VERIFICATION.md#physical-usb-disconnect-during-copy).
 
 **Start with a task**
 
@@ -10,7 +10,8 @@ This guide covers [Listi 0.38.1-1 for Haiku](https://github.com/kambuziarendal/l
 - [Find files across folders](#filtering-and-search) · [Collect originals on the Shelf](#navigation-selection-and-native-tools)
 - [Preview or edit a file](#inspect-and-edit-a-file) · [Work inside an archive](#archives) · [Connect to a server](#network-locations)
 - [Save and restore a folder version](#manual-folder-history) · [Set up automatic history](#automatic-folder-history-optional)
-- Private review build: [Read a panel selection from a script](#read-a-file-selection-with-haiku-hey) · [Undo or redo a file action](#undo-and-redo-file-actions)
+- [Read an interrupted FTP download report](#read-an-interrupted-ftp-download-report) · [Undo or redo a file action](#undo-and-redo-file-actions)
+- [Read a panel selection with hey](#read-a-file-selection-with-haiku-hey) · [Complete scripting guide](../README.md#scripting-listi-with-hey)
 
 For a shorter introduction, see the [feature tour](FEATURES.md). The [screenshot notes](screenshots/CREDITS.md) identify the builds shown; some controls differ between versions.
 
@@ -407,7 +408,7 @@ The action is a private preference shared across windows, not part of an importe
 
 ### Read a file selection with Haiku hey
 
-In the private review build, Listi publishes `suite/vnd.Kambuzi-Lister` on each browser window. In a
+Listi publishes `suite/vnd.Kambuzi-Lister` on each browser window. In a
 two-panel window, Source means the active file panel and Destination means the
 opposite panel. Count with `count SourceSelection`; use `get SourceSelection 0`
 for the first selected row in display order. Use `DestinationSelection` the same
@@ -415,7 +416,7 @@ way. Each call reads the current selection, not a saved snapshot. Virtual rows
 count, but cannot be retrieved as local filenames. An unavailable panel, an
 unfinished scan, an out-of-range index or a replaced file is an error.
 
-To discover the commands, use `hey application/x-vnd.Kambuzi-Lister getsuites of Window 0` with a browser window open.
+See [Scripting Listi with hey](../README.md#scripting-listi-with-hey) for the full command guide and examples. To discover the commands, use `hey application/x-vnd.Kambuzi-Lister getsuites of Window 0` with a browser window open.
 
 This shell example opens a folder in window 0, explicitly selects all visible
 entries and passes the first selected local path to Haiku's `ls` as one argument:
@@ -706,7 +707,9 @@ Reports are historical: they do not reopen the archive, check today's output,
 prompt for a password, offer a receipt or retry the job. The report retains
 archive, member and destination names, not passwords, staged paths or tool output.
 
-For an ordinary FTP panel download, choose **FTP download** in that menu.
+### Read an interrupted FTP download report
+
+In **Operations > Details > Saved copies**, choose the ordinary **FTP download** in the **Job** menu.
 Each selected item has a number, a filename and its intended local target
 where safe to retain. Read **Copied**, **Skipped**, **Failed**, **Cancelled**,
 **Not processed** and any unconfirmed publication separately. A published file
@@ -724,6 +727,8 @@ To continue, inspect the destination and start a new panel copy of the missing
 files. If an unfamiliar file now occupies a target name, choose **Skip** to
 keep it and continue with the other files.
 
+### Retry a failed local copy
+
 For a partially failed local copy, choose **Preview retry…**. The preview
 checks failed entries on the current report page. If necessary, cancel the
 preview and use **Next** to inspect another page. A regular file is eligible
@@ -736,6 +741,9 @@ identities again and creates the final name exclusively. A retry records a
 separate copy job; it does not edit the original report. Source revisions use
 filesystem identity, size, modification and change times; they are not content
 hashes or a snapshot of lost source data.
+
+### Recovery and transfer limits
+
 **Listi → Review interrupted operations…** shows recorded paths without touching
 the affected volumes. Choose **Check local paths** for an optional identity
 check. You can close the review while a check is pending. It never resumes
@@ -1550,7 +1558,7 @@ when the local target still identifies that file. The repository is never modifi
 
 To see what is missing locally from an uncompressed **.tar**, open the TAR in
 one panel and the local folder in the other. Choose **Compare folders** and
-set the direction **from the TAR to the local folder**. After a complete
+set the direction **from the TAR to the local folder**, whichever panel contains the TAR. After a complete
 comparison, **Missing here:** labels show absent files and folders. Enter an
 existing local subfolder to see its missing children. The labels disappear
 when the names appear locally or the archive is replaced. This preview offers

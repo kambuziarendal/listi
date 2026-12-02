@@ -16,8 +16,7 @@ Its interface uses Haiku controls, system colours, MIME icons and Layout Kit.
   the running program. See [navigation and selection](GUIDE.md#navigation-selection-and-native-tools).
 - **Optional by design.** Useful defaults come first. Advanced views, inspectors,
   rules and integrations should be opt-in rather than required for ordinary
-  browsing. The 0.35.0 alpha uses fixed module positions and an
-  ordered bank of existing actions. Profiles contain layout state, not paths,
+  browsing. Workspace layout profiles contain layout state, not paths,
   credentials, selections, running jobs or pending confirmations. Configurability must not
   disable safety checks or hide operation targets.
 - **Folder versions, not snapshots.** Local BFS history reuses objects for unchanged file bytes. Browsing a saved manifest is read-only. The optional Deskbar helper runs bounded checks outside the file manager; restoring publishes a new copy rather than rolling back a live directory. See the [history guide](GUIDE.md#manual-folder-history).
@@ -29,7 +28,10 @@ Its interface uses Haiku controls, system colours, MIME icons and Layout Kit.
 - Panels use asynchronous directory scanning and node monitoring. Scan
   generations distinguish current results from obsolete replies.
 - `OperationQueue` runs file work on a worker thread and communicates with the
-  native progress interface. The filesystem engine does not manipulate widgets.
+  native progress interface. A window's [Undo/Redo history](GUIDE.md#undo-and-redo-file-actions)
+  records the verified inverse of eligible completed file actions, not commands
+  to replay after a restart. Saved copy reports and SHA-256 receipts do not
+  authorize a rename or move. The filesystem engine does not manipulate widgets.
 - Regular copies use temporary sibling files. Symlinks are copied as links rather
   than followed recursively. Moves check source identities before cleanup;
   concurrent external changes and partial moves remain important limitations.
@@ -91,7 +93,9 @@ package ID are `listi`.
 | Smiðja | `smidja` | 3 |
 
 The native `Workspace` scripting property returns the display name. Scripts
-comparing that value must account for the 0.31.1 rename.
+comparing that value must account for the 0.31.1 rename. The
+[native scripting guide](../README.md#scripting-listi-with-hey) shows how to
+address a window and read a panel's selected paths.
 
 Existing numeric workspace values and legacy settings aliases are retained.
 Unknown workspace values fall back to Tvískipt. Compatibility-only identifiers
@@ -101,7 +105,7 @@ aliases. No manual settings migration is required by the rename.
 
 ## Future architecture
 
-Listi currently targets Haiku. Portable core extraction and additional platform
-adapters are future work, not shipped components. Tracker coexistence remains
+Listi targets Haiku. Some non-UI code is tested on portable runners; those
+checks are not a port of the file manager to another operating system. Tracker coexistence remains
 the default; replacing the desktop is outside the current scope. See the
 [roadmap](ROADMAP.md).
