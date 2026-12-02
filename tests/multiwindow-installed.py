@@ -4,6 +4,7 @@ from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 import argparse
+import os
 import subprocess
 import tempfile
 import time
@@ -160,6 +161,56 @@ def selection_properties(browser, other, folder):
     assert hey("get", "Busy", "of", "Window", browser) == "false"
 
 
+def move_selection_history(root, browser):
+    source = root / "History source"
+    target = root / "History destination"
+    source.mkdir()
+    target.mkdir()
+    payloads = {"two words.txt": b"first\x00file", "second.txt": b"other\nbytes"}
+    identities = {}
+    for name, payload in payloads.items():
+        entry = source / name
+        entry.write_bytes(payload)
+        identities[name] = entry.stat()
+    guard = target / "unrelated.txt"
+    guard.write_bytes(b"leave me here")
+    guard_stat = guard.stat()
+    window = ("of", "Window", browser)
+
+    def browse(folder):
+        hey("set", "SourcePath", *window, "to", folder)
+        wait_for(lambda: hey("get", "SourcePath", *window) == str(folder)
+                 and hey("get", "PathReady", *window) == "true",
+                 f"installed file history: opened {folder.name}")
+
+    def verify(location, absent, label):
+        wait_for(lambda: all((location / name).is_file() and not (absent / name).exists()
+                             for name in payloads) and hey("get", "Busy", *window) == "false",
+                 label)
+        for name, payload in payloads.items():
+            entry = location / name
+            assert os.path.samestat(identities[name], entry.stat()) and entry.read_bytes() == payload
+        assert os.path.samestat(guard_stat, guard.stat()) and guard.read_bytes() == b"leave me here"
+
+    browse(source)
+    menu(browser, "All", "Select")
+    wait_for(lambda: hey("count", "SourceSelection", *window) == "2",
+             "installed hey reports two selected files")
+    assert {hey("get", "SourceSelection", i, *window) for i in range(2)} == {
+        str(source / name) for name in payloads}
+    menu(browser, "Cut")
+    browse(target)
+    menu(browser, "Paste into active folder")
+    verify(target, source, "installed Cut and Paste moved the selected group")
+    for command, location, absent in (("Undo file action", source, target),
+                                      ("Redo file action", target, source)):
+        item = ("of", "MenuItem", command, "of", "Menu", "Files", "of", "MenuBar", *window)
+        wait_for(lambda: hey("get", "Enabled", *item) == "true", command + " is available")
+        menu(browser, command)
+        verify(location, absent, "installed " + command + " moved both files in one step")
+    print("PASS installed hey selection, grouped file Undo/Redo, identities, bytes and unrelated file")
+
+
 def run(root, cleanup, entries_only=False, selection_only=False):
     def launch(*args, cwd=None):
         process = subprocess.Popen([APP, *map(str, args)], cwd=cwd, stdin=subprocess.DEVNULL,
@@ -202,6 +253,7 @@ def run(root, cleanup, entries_only=False, selection_only=False):
         menu(browser, "Quit Listi")
         assert app.wait(timeout=10) == 0
         return
+    move_selection_history(root, browser)
     hey("set", "SourcePath", "of", "Window", browser, "to", first)
     paths(first)
     helper = Path(__file__).resolve().parents[1] / "build/native-audit-tests/file-clipboard"
