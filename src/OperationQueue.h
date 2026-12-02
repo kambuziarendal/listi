@@ -34,7 +34,7 @@ public:
   void Start();
   // Critical state is retained until the owning UI consumes it. Notifications are
   // only wakeups; a lost message must not strand a clipboard lease.
-  std::vector<BMessage> TakeEvents();
+  std::vector<BMessage> TakeEvents(bool copyCompletionSound = false);
   void PresentEvent(BMessage &);
   bool Busy() const { return count.load() > 0; }
   bool Pause(int64 operation);

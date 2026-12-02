@@ -17,6 +17,15 @@ int main() {
   other.Load(BMessage());
   check(!live.commanderKeys && !other.commanderKeys,
         "new and older settings both leave Commander shortcuts off");
+  check(!live.copyCompletionSound && !other.copyCompletionSound, "new and legacy preferences are silent");
+  Preferences audible = other;
+  audible.copyCompletionSound = true;
+  other.ApplyShared(audible.SharedChanges(&other));
+  Preferences reopenedSound;
+  reopenedSound.Load(other.Save());
+  check(reopenedSound.copyCompletionSound, "copy completion sound survives reopening");
+  other.ApplyShared(live.SharedChanges(&audible));
+  check(!other.copyCompletionSound, "disabling copy sound propagates");
   auto commander = other;
   commander.commanderKeys = true;
   other.ApplyShared(commander.SharedChanges(&other));
