@@ -25,7 +25,7 @@ void Check(bool ok, const char *reason) {
 }
 
 template<class Predicate>
-void Wait(BWindow &window, const char *reason, Predicate ready) {
+void Wait(BWindow &window, const std::string &reason, Predicate ready) {
   for (int attempt = 0; attempt < 400; ++attempt) {
     { BAutolock lock(&window); if (ready()) return; }
     snooze(25000);
@@ -83,13 +83,20 @@ bool PreviewPixels(ImagePreview &preview, Swatch expected) {
 
 void Visible(BWindow &window, const fs::path &file, size_t number, size_t total, Swatch swatch) {
   const bool missing = swatch == Swatch::Background;
-  Wait(window, "wrong inline file or selection position", [&] {
+  std::string detail = "Quick view did not open for " + file.string();
+  Wait(window, detail, [&] {
     auto *view = window.FindView("selection quick view");
     if (!view || view->IsHidden()) return false;
     auto *preview = dynamic_cast<ImagePreview *>(view->FindView("inspector"));
     auto *position = dynamic_cast<BStringView *>(view->FindView("selection position"));
     const auto text = std::to_string(number) + " of " + std::to_string(total) + ": " +
         file.filename().string() + (missing ? " (unavailable)" : "");
+    if (preview && position) {
+      const BPoint center = preview->ConvertToScreen(BPoint(preview->Bounds().Width()/2, preview->Bounds().Height()/2));
+      detail = "Expected " + text + "; saw " + position->Text() + " / " + preview->File() +
+          ", center " + std::to_string(int(center.x)) + "," + std::to_string(int(center.y)) +
+          (window.IsActive() ? " (active)" : " (inactive)");
+    }
     return preview && position && position->Text() == text &&
         preview->File() == (missing ? "" : file.string()) &&
         static_cast<BButton *>(view->FindView("previous selected"))->IsEnabled() == (number > 1) &&
