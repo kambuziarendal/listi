@@ -12,7 +12,10 @@
 #include "UnavailableVolume.h"
 #include "JobResultsView.h"
 #include "AdaptiveScrollView.h"
-#include "ThemeTextView.h"
+#include "ScrollableForm.h"
+#include "Utf8Prefix.h"
+#include <StringForSize.h>
+#include <map>
 #include "ArchivePasswords.h"
 #include "ArchiveBackend.h"
 #include "VirtualFile.h"
@@ -27,6 +30,7 @@
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <GroupView.h>
+#include <GroupLayout.h>
 #include <LayoutBuilder.h>
 #include <StatusBar.h>
 #include <StringView.h>
@@ -141,29 +145,87 @@ class ProgressView : public BView {
   OperationQueue *owner;
   BStringView *title, *file, *summary;
   BStringView *queueHeading, *processed;
-  ThemeTextView *queueNames;
+  BGroupView *queueRows;
   BView *queueScroll;
+  BButton *fold;
+  bool folded = false;
+  int64 rowOperation = 0, rowTotal = 0, rowBytes = 0;
+  std::map<int64, BStatusBar *> rowBars;
+
+  void UpdateRunningBar() {
+    auto row = rowBars.find(activeOperation);
+    if (row == rowBars.end() || rowOperation != activeOperation) return;
+    std::string state = "Running";
+    float fraction = 0;
+    if (rowTotal > 0) {
+      fraction = float(std::min(100.0, 100.0 * double(rowBytes) / double(rowTotal)));
+      state += " · " + std::to_string(int(fraction)) + "%";
+    }
+    if (rowBytes > 0) {
+      char formatted[64];
+      state += " · ";
+      state += string_for_size(rowBytes, formatted, sizeof(formatted));
+    }
+    row->second->SetTo(fraction, state.c_str());
+  }
 
   void RefreshQueue() {
-    std::string running, waiting;
-    size_t count;
+    using Item = std::pair<int64, std::shared_ptr<const std::string>>;
+    std::vector<Item> items;
+    size_t waiting;
     {
       std::lock_guard<std::mutex> lock(owner->mutex);
-      running = owner->runningName;
-      count = owner->jobs.size();
-      size_t position = 0;
-      for (const auto &job : owner->jobs) {
-        if (position) waiting += '\n';
-        waiting += std::to_string(++position) + ". " + job.displayName;
+      rowOperation = owner->runningOperation;
+      if (rowOperation) items.emplace_back(rowOperation, owner->runningName);
+      waiting = owner->jobs.size();
+      for (const auto &job : owner->jobs) items.emplace_back(job.operation, job.displayName);
+    }
+    std::string heading = std::string(rowOperation ? "1 running" : "0 running")
+                          + " · " + std::to_string(waiting) + " waiting";
+    queueHeading->SetText(heading.c_str());
+    Listi::SetViewVisible(queueHeading, !items.empty());
+    Listi::SetViewVisible(fold, !items.empty());
+    Listi::SetViewVisible(queueScroll, !folded && !items.empty());
+
+    std::set<int64> live;
+    for (size_t i = 0; i < items.size(); ++i) {
+      const auto &[id, names] = items[i];
+      live.insert(id);
+      if (!rowBars.count(id)) {
+        const auto key = "queue progress " + std::to_string(id);
+        auto *progress = new BStatusBar(key.c_str());
+        progress->SetMaxValue(100);
+        progress->SetBarHeight(5);
+        progress->SetTo(0, id == rowOperation ? "Running" : "Waiting");
+        auto label = names->substr(0, Listi::Utf8PrefixBytes(*names, 180));
+        if (label.size() < names->size()) label += "…";
+        auto *name = new BStringView("job selection", label.c_str());
+        name->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
+        name->SetTruncation(B_TRUNCATE_END);
+        name->SetToolTip(names->c_str());
+        auto *group = new BGroupView(B_VERTICAL, 1);
+        group->AddChild(name);
+        group->AddChild(progress);
+        queueRows->AddChild(group);
+        rowBars.emplace(id, progress);
       }
     }
-    const std::string heading = "Queued (" + std::to_string(count) + ")";
-    queueHeading->SetText(heading.c_str());
-    if (!running.empty()) running = "Running now: " + running;
-    auto text = running + (running.empty() || waiting.empty() ? "" : "\n") + waiting;
-    if (text != queueNames->Text()) queueNames->SetText(text.c_str());
-    Listi::SetViewVisible(queueHeading, !text.empty());
-    Listi::SetViewVisible(queueScroll, !text.empty());
+    for (auto it = rowBars.begin(); it != rowBars.end();) {
+      if (live.count(it->first)) { ++it; continue; }
+      auto *group = it->second->Parent();
+      group->RemoveSelf();
+      delete group;
+      it = rowBars.erase(it);
+    }
+    // Deferred jobs can be bypassed. Keep the active row first in that case.
+    if (rowOperation) {
+      auto *group = rowBars.at(rowOperation)->Parent();
+      if (queueRows->ChildAt(0) != group) {
+        group->RemoveSelf();
+        queueRows->GroupLayout()->AddView(int32(0), group);
+      }
+    }
+    UpdateRunningBar();
   }
   BStatusBar *bar;
   BButton *pause, *cancelButton, *cancelAllButton;
@@ -346,12 +408,13 @@ public:
     errorRow->Hide();
     queueHeading = new BStringView("queue count", "");
     queueHeading->SetFont(be_bold_font);
-    queueNames = new ThemeTextView("queue names", B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
-    queueNames->MakeEditable(false);
-    queueNames->SetWordWrap(false);
-    queueScroll = new Listi::AdaptiveScrollView("queue order", queueNames, true);
-    queueScroll->SetExplicitMinSize(BSize(180, 76));
-    queueScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 100));
+    queueRows = new BGroupView("live queue rows", B_VERTICAL, 4);
+    queueScroll = new Listi::ScrollableForm(queueRows);
+    queueScroll->SetName("queue order");
+    queueScroll->SetExplicitMinSize(BSize(180, 100));
+    queueScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 140));
+    fold = new BButton("queue fold", "Hide queue", new BMessage('jqfd'));
+    fold->Hide();
     processed = new BStringView("processed bytes", "");
     processed->Hide();
     queueHeading->Hide();
@@ -370,12 +433,13 @@ public:
         .Add(file)
         .Add(processed)
         .Add(bar)
-        .Add(queueHeading)
+        .AddGroup(B_HORIZONTAL, 6).Add(queueHeading).AddGlue().Add(fold).End()
         .Add(queueScroll)
         .Add(details);
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
   }
   void AttachedToWindow() override {
+    fold->SetTarget(this);
     previewChoice->SetTarget(this);
     previewNewer->SetTarget(this);
     sizeRules->SubmenuAt(0)->SetTargetForItems(this);
@@ -436,6 +500,11 @@ public:
   void MessageReceived(BMessage *m) override {
     const bool wasWaiting = choicesVisible;
     switch (m->what) {
+    case 'jqfd':
+      folded = !folded;
+      fold->SetLabel(folded ? "Show queue" : "Hide queue");
+      RefreshQueue();
+      break;
     case kShowJobs:
       Toggle();
       break;
@@ -637,6 +706,7 @@ public:
         Listi::SetViewVisible(file, true);
         Listi::SetViewVisible(bar, false);
         Listi::SetViewVisible(processed, false);
+        rowTotal = rowBytes = 0;
         hasByteEstimate = false;
         bar->Reset();
         bar->SetMaxValue(1);
@@ -659,12 +729,14 @@ public:
       }
       int64 total, bytes;
       if (m->FindInt64("total", &total) == B_OK) {
+        rowTotal = total;
         hasByteEstimate = total > 0;
         Listi::SetViewVisible(bar, hasByteEstimate);
         bar->SetMaxValue(float(std::max<int64>(1, total)));
       }
       if (m->FindInt64("bytes", &bytes) == B_OK) {
         // Bytes can reach the estimate before publication or source cleanup.
+        rowBytes = std::max<int64>(0, bytes);
         const float progress = std::min(float(bytes), 0.99f * bar->MaxValue());
         if (hasByteEstimate)
           bar->Update(progress - bar->CurrentValue());
@@ -677,6 +749,7 @@ public:
         else if (!choicesVisible)
           file->SetToolTip(BString(file->Text()) << "\n" << s);
       }
+      UpdateRunningBar();
       break;
     }
     case kJobDone: {
@@ -1036,7 +1109,6 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   accepted.AddString("title", title.c_str());
   if (deferred) accepted.AddBool("deferred", true);
   events.push_back(accepted);
-  jobs.push_back({operation, j, retry, std::move(deferred)});
   std::string names = retry ? "Retry copy" : Verb(j.action);
   if (deferred) names += " (on reconnect)";
   if (j.sources.empty()) names += ": " + Listi::DisplayPathBytes(Listi::LocationLeaf(j.destination));
@@ -1044,7 +1116,8 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
     names += i ? ", " : ": ";
     names += Listi::DisplayPathBytes(Listi::LocationLeaf(j.sources[i]));
   }
-  jobs.back().displayName = std::move(names);
+  jobs.push_back({operation, j, retry, std::move(deferred)});
+  jobs.back().displayName = std::make_shared<const std::string>(std::move(names));
   count++;
   changed.notify_all();
   return operation;
@@ -1660,7 +1733,7 @@ void OperationQueue::Loop() {
         lastBulkRename.reset();
       result.bulkRenameUndo.reset();
       runningOperation = 0;
-      runningName.clear();
+      runningName.reset();
       --count;
     }
     if (job.archivePasswordToken)

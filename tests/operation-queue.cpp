@@ -24,6 +24,7 @@
 #include <Entry.h>
 #include <Path.h>
 #include <atomic>
+#include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
@@ -338,21 +339,28 @@ int main(){
    removed.sources.push_back(root + "/in/pending" + std::to_string(i));
  const auto pending = window->queue->Enqueue(removed);
  const auto following = window->queue->Enqueue(job(20, 103));
- auto queueText = [&]() -> std::string {
-   auto *names = dynamic_cast<BTextView *>(window->FindView("queue names"));
-   return names && !names->IsHidden() ? names->Text() : "";
+ auto rowBar = [&](int64 id) {
+   return dynamic_cast<BStatusBar *>(window->FindView(("queue progress " + std::to_string(id)).c_str()));
  };
  auto queuedCount = [&](const char *expected) {
    auto *label = dynamic_cast<BStringView *>(window->FindView("queue count"));
    return label && !label->IsHidden() && std::string(label->Text()) == expected;
  };
+ auto foldQueue = [&] {
+   auto *button = dynamic_cast<BButton *>(window->FindView("queue fold"));
+   return button && button->Invoke() == B_OK;
+ };
  check(wait([&] {
-   const auto text = queueText();
-   const auto lastMember = text.find("pending50");
-   const auto second = text.find("\n2. Copy: item20");
-   return queuedCount("Queued (2)") && text.find("Running now: Copy: item0\n1. Create archive:") == 0 &&
-          lastMember != text.npos && second != text.npos && lastMember < second;
- }), "live queue shows two ordered jobs and all members of a single multi-selection");
+   auto *a = rowBar(active), *b = rowBar(pending), *c = rowBar(following);
+   auto *rows = window->FindView("live queue rows");
+   if (!queuedCount("1 running · 2 waiting") || !rows || !a || !b || !c) return false;
+   return !a->IsHidden() && rows->ChildAt(0) == a->Parent() &&
+          rows->ChildAt(1) == b->Parent() && rows->ChildAt(2) == c->Parent() &&
+          b->CurrentValue() == 0 && c->CurrentValue() == 0 &&
+          std::string(b->Text()) == "Waiting" && std::string(c->Text()) == "Waiting";
+ }), "active and both waiting jobs have visible ordered individual progress bars");
+ check(wait(foldQueue) && wait([&] { return rowBar(active) && rowBar(active)->IsHidden() &&
+       queuedCount("1 running · 2 waiting"); }), "fold hides rows but not the live count");
  window->Lock();
  auto picker = dynamic_cast<BMenuField *>(window->FindView("job-picker"));
  auto historyView = dynamic_cast<BTextView *>(window->FindView("history"));
@@ -388,9 +396,11 @@ int main(){
            passwordDiscarded(removed.archivePasswordToken),
        "Cancel selected retains the waiting job's identity and releases its password");
  check(wait([&] {
-   return queuedCount("Queued (1)") &&
-          queueText() == "Running now: Copy: item0\n1. Copy: item20";
+   return queuedCount("1 running · 1 waiting") && !rowBar(pending) &&
+          rowBar(following) && rowBar(following)->IsHidden();
  }), "cancelling the waiting selection removes just that job from the live queue");
+ check(wait(foldQueue) && wait([&] { return rowBar(following) && !rowBar(following)->IsHidden(); }),
+       "reopening shows the updated waiting row");
  auto pendingReport = window->queue->Report(pending);
  const auto finalPage = pendingReport ? pendingReport->details->Page(50, 50)
                                       : Listi::ReportPage{};
@@ -467,7 +477,18 @@ int main(){
  window->queue->PresentEvent(estimate);
  BMessage transferred(kJobUpdate);
  transferred.AddInt64("operation", batchActive);
- transferred.AddInt64("bytes", 110);
+ transferred.AddInt64("bytes", 40);
+ window->queue->PresentEvent(transferred);
+ auto *batchRow = rowBar(batchActive);
+ check(batchRow && batchRow->CurrentValue() == 40 && strstr(batchRow->Text(), "40%"),
+       "next active job shows its own measured progress");
+ estimate.ReplaceInt64("total", 0);
+ window->queue->PresentEvent(estimate);
+ check(batchRow && batchRow->CurrentValue() == 0 && !strchr(batchRow->Text(), '%') &&
+       strstr(batchRow->Text(), "40"), "unknown total displays activity and bytes but not a percent");
+ estimate.ReplaceInt64("total", 100);
+ window->queue->PresentEvent(estimate);
+ transferred.ReplaceInt64("bytes", 110);
  window->queue->PresentEvent(transferred);
  check(progress && progress->CurrentValue() > 0 &&
            progress->CurrentValue() < progress->MaxValue(),

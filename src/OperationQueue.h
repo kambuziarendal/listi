@@ -69,7 +69,7 @@ private:
     std::shared_ptr<Listi::DeferredCopy> deferred;
     bool ready = false;
     std::string preparationError;
-    std::string displayName;
+    std::shared_ptr<const std::string> displayName;
   };
   int64 EnqueueLocked(const Listi::Job &, std::optional<struct stat> retry = {},
                       std::shared_ptr<Listi::DeferredCopy> deferred = {});
@@ -105,7 +105,7 @@ private:
   int answer = -1;
   int64 conflictSerial = 0, operationSerial = 0;
   int64 runningOperation = 0;
-  std::string runningName;
+  std::shared_ptr<const std::string> runningName;
   bool allowKeepBoth = false, askingFat = false, askingFtpName = false, separateOnly = false;
   bool awaitingAnswer = false;
 };
