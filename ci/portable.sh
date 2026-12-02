@@ -17,6 +17,12 @@ for name in filter(None, files):
     ast.parse(Path(name).read_bytes(), filename=name)
 PY
 PYTHONDONTWRITEBYTECODE=1 python3 prototypes/f12/test_history.py
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py' -v
+if command -v ffmpeg >/dev/null; then
+  python3 tests/audio-metadata-real.py
+else
+  echo "SKIP real audio metadata tests: ffmpeg unavailable"
+fi
 python3 ci/native-inventory.py
 python3 ci/test-native-gate.py
 bash ci/test-public-fixtures.sh
