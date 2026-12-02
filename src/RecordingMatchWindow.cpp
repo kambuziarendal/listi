@@ -64,8 +64,19 @@ std::vector<Print> Decode(const std::vector<MusicSource>& missing, const std::at
 
 std::string Compare(const std::vector<std::string>& paths, const std::atomic<bool>& cancelled) {
   const auto sources = ExpandMusicSelection(paths, [&] { return cancelled.load(); });
-  if (sources.size() < 2)
-    return "Select at least two tracks, including both MP3 and FLAC.";
+  std::vector<std::string> names;
+  std::vector<bool> flac;
+  for (const auto& source : sources) {
+    const auto path = std::filesystem::path(source.path);
+    auto name = path.filename().string();
+    for (char& c : name)
+      if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = '?';
+    names.push_back(std::move(name));
+    flac.push_back(strcasecmp(path.extension().c_str(), ".flac") == 0);
+  }
+  const auto flacCount = std::count(flac.begin(), flac.end(), true);
+  if (!flacCount || size_t(flacCount) == sources.size())
+    return "Select both FLAC and MP3 tracks to compare across formats.";
   std::vector<Print> prints(sources.size());
   std::vector<MusicSource> missing;
   std::vector<size_t> indices;
@@ -87,15 +98,8 @@ std::string Compare(const std::vector<std::string>& paths, const std::atomic<boo
       prints[indices[j]] = std::move(decoded[j]);
   }
 
-  size_t matches = 0;
+  size_t matches = 0, compared = 0;
   std::string pairs, skipped;
-  std::vector<std::string> names;
-  std::vector<bool> flac;
-  for (const auto& source : sources) {
-    auto path = std::filesystem::path(source.path);
-    names.emplace_back(path.filename());
-    flac.push_back(strcasecmp(path.extension().c_str(), ".flac") == 0);
-  }
   for (size_t i = 0; i < sources.size(); ++i) {
     if (cancelled) throw std::runtime_error("Cancelled.");
     if (!prints[i]) {
@@ -103,7 +107,9 @@ std::string Compare(const std::vector<std::string>& paths, const std::atomic<boo
       continue;
     }
     for (size_t j = i + 1; j < sources.size(); ++j) {
-      if (flac[i] != flac[j] && prints[j] && PossibleRecordingMatch(*prints[i], *prints[j])) {
+      if (flac[i] == flac[j] || !prints[j]) continue;
+      ++compared;
+      if (PossibleRecordingMatch(*prints[i], *prints[j])) {
         ++matches;
         if (matches <= 100)
           pairs += names[i] + "  ↔  " + names[j] + "\n";
@@ -129,6 +135,7 @@ std::string Compare(const std::vector<std::string>& paths, const std::atomic<boo
   std::string text = matches ? "Possible recordings of the same performance: " +
                                std::to_string(matches) + "\n" + pairs :
                                "No possible cross-format recording matches found.\n";
+  if (!compared) text = "No cross-format pair had two usable fingerprints.\n";
   if (matches > 100) text += "(First 100 pairs shown.)\n";
   if (!skipped.empty()) text += "\nFingerprint unavailable or insufficient:\n" + skipped;
   text += "\nCompared locally. Fingerprints reused: " + std::to_string(sources.size() - missing.size()) +

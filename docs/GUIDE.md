@@ -1107,6 +1107,17 @@ attribute slots with custom columns. Select the preset again to remove it.
 Leaving the folder or choosing a new custom attribute removes the preset.
 The other pane and saved workspace profiles are unchanged.
 
+To compare local recordings without a network lookup, right-click selected FLAC
+and MP3 tracks, or one folder containing both, and choose **Find possible
+recording matches…**. Listi compares the tracks directly inside the folder
+(up to 256). It reuses fingerprints from earlier comparisons while the files
+are unchanged and Listi is running. For other files this action runs local
+Chromaprint (`fpcalc`) through Python 3. It samples up to the first two
+minutes and checks duration. Short, repetitive or unreadable audio may have
+no usable fingerprint; those tracks are listed separately. A pair is a
+possible recording of the same performance, not proof of byte equality.
+The results offer no delete action and do not change the files.
+
 To identify music without usable tags, right-click one or more local MP3 or
 FLAC files, or one album folder, and choose **Recognize music…**. An album
 lookup uses its directly contained tracks, not subfolders (up to 256 tracks).
