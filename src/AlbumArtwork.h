@@ -26,7 +26,8 @@ std::vector<uint8_t> ReadCoverFile(const std::string &path, const struct stat &f
                                    const TransferControl &control);
 std::unique_ptr<BBitmap> DecodeCover(const std::vector<uint8_t> &bytes, const TransferControl &control);
 void RememberEditionCover(const std::string &folder, const std::string &release,
-                          const std::vector<AlbumTrack> &tracks, std::vector<uint8_t> bytes);
+                          const std::vector<AlbumTrack> &tracks, bool embeddedCoverCandidate,
+                          std::vector<uint8_t> bytes);
 std::unique_ptr<BBitmap> ReadPeekCover(const std::string &folder, dev_t device, ino_t inode,
-                                      const TransferControl &control);
+                                      const TransferControl &control, bool &fromEdition);
 }

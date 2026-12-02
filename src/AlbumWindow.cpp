@@ -112,6 +112,7 @@ struct EditionJob {
   std::string comparison, coverStatus, error;
   std::unique_ptr<BBitmap> cover;
   bool requestedCover = false;
+  bool embeddedCoverCandidate = false;
   std::vector<uint8_t> coverBytes;
 };
 
@@ -327,7 +328,9 @@ class AlbumWindow : public BWindow {
             if (work->cancel) return;
             if (reply.releaseId != id) throw std::runtime_error("Unexpected release ID.");
             // Check membership, file revisions and accepted edition again after I/O.
-            work->verified = ReadAlbum(source).tracks;
+            auto album = ReadAlbum(source);
+            work->verified = std::move(album.tracks);
+            work->embeddedCoverCandidate = album.embeddedCoverCandidate;
             work->comparison = CompareAlbumEdition(work->verified, reply);
             if (work->requestedCover) {
               work->cover = DecodeCover(reply.cover, {});
@@ -368,7 +371,8 @@ class AlbumWindow : public BWindow {
     std::string report = work->comparison;
     if (work->requestedCover) {
       if (work->cover) {
-        RememberEditionCover(folder, releaseId, tracks, std::move(work->coverBytes));
+        RememberEditionCover(folder, releaseId, tracks, work->embeddedCoverCandidate,
+                             std::move(work->coverBytes));
         editionArt = std::move(work->cover);
         SetCover(editionArt.get(), "Edition cover: Cover Art Archive");
       }

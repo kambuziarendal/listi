@@ -2,7 +2,9 @@
 #include "FolderPeek.h"
 #include "AlbumArtwork.h"
 #include "VirtualFile.h"
+#include <Application.h>
 #include <Bitmap.h>
+#include <filesystem>
 #include <mutex>
 #include "FolderDropTarget.h"
 #include "DirectoryScanner.h"
@@ -28,6 +30,7 @@ constexpr uint32 kCoverReady = 'pkcv';
 struct PeekArt {
   std::mutex lock;
   std::unique_ptr<BBitmap> bitmap;
+  bool fromEdition = false;
 };
 
 class ArtworkReader : public ReadWorker {
@@ -46,11 +49,13 @@ public:
     TransferControl control;
     control.proceed = [this] { return generation->load() == 1; };
     try {
-      auto image = ReadPeekCover(path, expected.device, expected.inode, control);
+      bool fromEdition;
+      auto image = ReadPeekCover(path, expected.device, expected.inode, control, fromEdition);
       if (!image || !control.proceed()) return;
       {
         std::lock_guard<std::mutex> lock(art->lock);
         art->bitmap = std::move(image);
+        art->fromEdition = fromEdition;
       }
       BMessage ready(kCoverReady);
       target.SendMessage(&ready, (BHandler *)nullptr, 0);
@@ -66,6 +71,7 @@ class PeekWindow : public BWindow {
   const std::string path;
   std::shared_ptr<PeekArt> art = std::make_shared<PeekArt>();
   ReadWorker *artReader = nullptr;
+  bool editionChanged = false;
   NodeIdentity expected;
   ReadWorker *reader = nullptr;
   std::shared_ptr<std::atomic<int64>> generation = std::make_shared<std::atomic<int64>>(1);
@@ -94,6 +100,7 @@ public:
     BLayoutBuilder::Group<>(this, B_VERTICAL, 4).SetInsets(8).Add(title)
         .AddGroup(B_HORIZONTAL, 6).Add(cover).Add(contents).End();
     cover->Hide();
+    StartWatching(BMessenger(be_app), kMusicRecognitionApplied);
     reader = CreateDirectoryScanner(BMessenger(this), generation, delivery);
     BMessage scan(kScan), check(kCheckDelivery);
     scan.AddInt64("serial", 1);
@@ -140,9 +147,17 @@ public:
       }
     } else if (m->what == kCoverReady) {
       std::lock_guard<std::mutex> lock(art->lock);
-      if (art->bitmap) {
+      if (art->bitmap && !(art->fromEdition && editionChanged)) {
         cover->SetCover(art->bitmap.get());
         cover->Show();
+      }
+    } else if (m->what == B_OBSERVER_NOTICE_CHANGE &&
+               m->GetInt32(B_OBSERVE_WHAT_CHANGE, 0) == kMusicRecognitionApplied) {
+      const std::filesystem::path changed(m->GetString("folder", ""));
+      if (changed == path || changed.parent_path() == path) {
+        editionChanged = true;
+        std::lock_guard<std::mutex> lock(art->lock);
+        if (art->fromEdition && !cover->IsHidden(cover)) cover->Hide();
       }
     } else if (m->what == kCheckDelivery) {
       if (delivery->failedSerial.load() == 1) Finish("Folder unavailable.");

@@ -14,6 +14,7 @@ struct Album {
   std::vector<AlbumTrack> tracks;
   std::vector<uint8_t> cover;
   bool coverCandidate = false;
+  bool embeddedCoverCandidate = false;
 };
 
 Album ReadAlbum(const std::string &folder);

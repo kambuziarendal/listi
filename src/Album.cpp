@@ -115,6 +115,7 @@ void ReadFolder(const fs::path &folder, int disc, Album &album) {
     if (IsMusicFilename(name)) {
       bool pictureSeen;
       auto track = ReadTrack(path.string(), st, disc, pictureSeen);
+      album.embeddedCoverCandidate |= pictureSeen;
       album.coverCandidate |= pictureSeen;
       if (album.cover.empty()) album.cover.swap(track.tags.cover);
       std::vector<uint8_t>().swap(track.tags.cover);

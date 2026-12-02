@@ -187,6 +187,19 @@ MusicEditionSelection RecognizedMusicEdition(const std::string& path, const stru
   return choice ? choice->edition : MusicEditionSelection{};
 }
 
+bool MusicSourcesUseRelease(const std::vector<MusicSource>& sources, const std::string& release)
+{
+  if (release.empty() || sources.empty()) return false;
+  std::lock_guard<std::mutex> guard(storeLock);
+  Load();
+  for (const auto& source : sources) {
+    const auto found = cache.find(source.path);
+    if (found == cache.end() || found->second.source.stamp != source.stamp ||
+        found->second.edition.releaseId != release) return false;
+  }
+  return true;
+}
+
 void SaveRecognizedMusic(const std::vector<MusicChoice>& choices)
 {
   if (choices.empty()) throw std::runtime_error("No music choices to apply.");

@@ -33,6 +33,8 @@ std::vector<MusicSource> ExpandMusicSelection(const std::vector<std::string>& pa
     const std::function<bool()>& cancelled = {});
 MusicEditionSelection RecognizedMusicEdition(const std::string& path, const struct stat& file);
 MusicTags RecognizedMusicTags(const std::string& path, const struct stat& file);
+// One private-store snapshot; all expected revisions must still select this release.
+bool MusicSourcesUseRelease(const std::vector<MusicSource>& sources, const std::string& release);
 void SaveRecognizedMusic(const std::vector<MusicChoice>& choices);
 // Do not write stale or superseded choices. Advance the private choice only to
 // the revision returned by the verified metadata writer, never a later revision.

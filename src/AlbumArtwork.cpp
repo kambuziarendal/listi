@@ -87,6 +87,9 @@ namespace {
 // The last explicitly fetched, usable image only. No network client or persistent cache.
 struct EditionArt {
   std::string folder, release;
+  dev_t device;
+  ino_t inode;
+  bool embeddedCoverCandidate;
   std::map<std::string, std::string> stamps;
   std::vector<uint8_t> bytes;
 };
@@ -139,10 +142,16 @@ bool Unchanged(const Candidate &item) {
 }
 
 void RememberEditionCover(const std::string &folder, const std::string &release,
-                          const std::vector<AlbumTrack> &tracks, std::vector<uint8_t> bytes) {
+                          const std::vector<AlbumTrack> &tracks, bool embeddedCoverCandidate,
+                          std::vector<uint8_t> bytes) {
   if (bytes.empty() || release.empty() || tracks.empty() || tracks.size() > kEntryLimit) return;
   auto art = std::make_shared<EditionArt>();
+  struct stat root;
+  if (lstat(folder.c_str(), &root) || !S_ISDIR(root.st_mode)) return;
   art->folder = folder;
+  art->device = root.st_dev;
+  art->inode = root.st_ino;
+  art->embeddedCoverCandidate = embeddedCoverCandidate;
   art->release = release;
   art->bytes = std::move(bytes);
   for (const auto &track : tracks) {
@@ -154,10 +163,13 @@ void RememberEditionCover(const std::string &folder, const std::string &release,
 }
 
 std::unique_ptr<BBitmap> ReadPeekCover(const std::string &folder, dev_t device, ino_t inode,
-                                      const TransferControl &control) {
+                                      const TransferControl &control, bool &fromEdition) {
+  fromEdition = false;
   fs_info info;
   if (fs_stat_dev(device, &info) != B_OK || (info.flags & B_FS_IS_SHARED)) return nullptr;
   PinnedDirectory root(folder, device, inode);
+  struct stat original;
+  if (fstat(root.Descriptor(), &original)) return nullptr;
   Probe scan{control, device};
   scan.Scan(folder, inode, true);
   std::sort(scan.covers.begin(), scan.covers.end(), [](const Candidate &a, const Candidate &b) {
@@ -188,19 +200,30 @@ std::unique_ptr<BBitmap> ReadPeekCover(const std::string &folder, dev_t device, 
   }
   // Unknown local artwork, incomplete enumeration, a changed file or a mixed
   // release cannot establish that our earlier edition preview belongs here.
-  if (!scan.complete || scan.audio.size() > kPictureProbes || scan.covers.size() > kPictureProbes)
+  if (!scan.complete || scan.covers.size() > kPictureProbes)
     return nullptr;
   std::shared_ptr<const EditionArt> art;
   { std::lock_guard<std::mutex> lock(cacheLock); art = cached; }
-  if (!art || art->folder != folder || art->stamps.size() != scan.audio.size()) return nullptr;
+  if (!art || art->folder != folder || art->device != device || art->inode != inode ||
+      art->stamps.size() != scan.audio.size() ||
+      (scan.audio.size() > kPictureProbes && art->embeddedCoverCandidate)) return nullptr;
+  auto image = DecodeCover(art->bytes, control);
+  if (!image) return nullptr;
+  std::vector<MusicSource> sources;
+
   for (const auto &item : scan.audio) {
     control.Check();
     auto saved = art->stamps.find(item.path.string());
-    if (saved == art->stamps.end() || saved->second != MusicFileStamp(item.file) || !Unchanged(item) ||
-        RecognizedMusicEdition(item.path.string(), item.file).releaseId != art->release)
+    if (saved == art->stamps.end() || saved->second != MusicFileStamp(item.file) || !Unchanged(item))
       return nullptr;
+    sources.push_back({saved->first, saved->second});
   }
+  for (const auto &dir : scan.directories)
+    if (!Unchanged(dir)) return nullptr;
+  if (!Unchanged({folder, original, 0}) || !MusicSourcesUseRelease(sources, art->release))
+    return nullptr;
   root.Verify("peek folder");
-  return DecodeCover(art->bytes, control);
+  fromEdition = true;
+  return image;
 }
 }
