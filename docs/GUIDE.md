@@ -1496,6 +1496,11 @@ Downloads cannot replace an existing local file. Uploads cannot replace an exist
 none of the supported providers can atomically replace only the specific file
 you selected. Upload under a different name instead.
 
+You can also paste a server link into either panel’s path field and press **Enter**.
+For example, `ssh://user@host:2222/folder` opens that folder over SFTP, not a shell.
+SMB, FTP and FTPS links work the same way. A compatible session opens directly;
+otherwise Listi asks for credentials. Enter passwords in the dialog, not in the link.
+
 For SFTP, open **Connect** and enter the address and username. Under **Advanced**,
 **SSH private key** defaults to the first readable `id_ed25519`, `id_ecdsa` or
 `id_rsa` in Haiku’s `~/config/settings/ssh/` directory, then `~/.ssh/`. For a custom login key, enter

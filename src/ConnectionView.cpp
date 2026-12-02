@@ -196,7 +196,7 @@ public:
       error->SetMessage(scheme == "ftp" ? "FTP sends credentials without encryption."
                                         : "Credentials are kept only for this session.");
     }
-    auto *settings = new BButton("Advanced", new BMessage(kAdvanced));
+    auto *settings = new BButton("Advanced", "Advanced", new BMessage(kAdvanced));
     if (link && domain->IsHidden(domain) && key->IsHidden(key)) settings->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
         .Add(url)
@@ -209,8 +209,8 @@ public:
         .AddGroup(B_HORIZONTAL, 8)
         .Add(settings)
         .AddGlue()
-        .Add(new BButton("Cancel", new BMessage(kCancelConnect)))
-        .Add(new BButton("Connect", new BMessage(kConnect)))
+        .Add(new BButton("Cancel", "Cancel", new BMessage(kCancelConnect)))
+        .Add(new BButton("Connect", "Connect", new BMessage(kConnect)))
         .End();
   }
   void AttachedToWindow() override {
