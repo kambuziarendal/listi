@@ -5,6 +5,8 @@ from contextlib import ExitStack
 from pathlib import Path
 import argparse
 import os
+import re
+import shlex
 import subprocess
 import tempfile
 import time
@@ -121,6 +123,37 @@ def named_entries(root, browser):
     assert source.read_text() == "link fixture"
 
 
+def installed_scripting_examples(browser, folder, expected):
+    guide = Path("/boot/system/documentation/packages/listi/docs/SCRIPTING.md").read_text()
+    assert guide.splitlines()[0] == "# Scripting Listi with hey"
+    discover, navigate, collect = re.findall(r"^```sh\n(.*?)^```$", guide, re.M | re.S)
+    destination = folder.parent / "script destination"
+    destination.mkdir()
+    def fixture_path(example, assignment, path):
+        assert example.splitlines().count(assignment) == 1
+        return example.replace(assignment + "\n",
+                               assignment.split("=")[0] + "=" + shlex.quote(str(path)) + "\n")
+    discover = fixture_path(discover, "wanted=/boot/home", folder)
+    navigate = fixture_path(navigate, "folder=/boot/home/Music", destination)
+    # Check the window picked by the documented discovery loop, not window 0.
+    discover += '\n[ "$w" = "$TEST_WINDOW" ] || exit 1\n'
+    receipt = folder.parent / "scripting-ls.args"
+    env = dict(os.environ, TEST_WINDOW=str(browser), TEST_RECEIPT=str(receipt))
+    # Record the complete argument vector, including options, then run the real ls.
+    intercept = 'ls() { printf "%s\\0" "$@" >> "$TEST_RECEIPT" && command ls "$@"; }\n'
+    result = subprocess.check_output(["sh", "-c", intercept + discover + collect],
+                                     env=env, timeout=30)
+    assert b"suite/vnd.Kambuzi-Lister" in result
+    opts, mode, *paths, terminator = receipt.read_bytes().split(b"\0")
+    assert (opts, mode, terminator) == (b"-ld", b"--", b"") and sorted(paths) == expected
+    # Navigation clears the selection; exercise it after the three-file recipe.
+    result = subprocess.check_output(["sh", "-c", discover + navigate], env=env, timeout=30)
+    assert b"Selected rows: 0" in result.splitlines()
+    assert hey("get", "SourcePath", "of", "Window", browser) == str(destination)
+    print("PASS installed SCRIPTING.md: window discovery, navigation and three exact ls arguments",
+          flush=True)
+
+
 def selection_properties(browser, other, folder):
     pane = ("of", "Window", browser)
     bar = ("MenuBar", *pane)
@@ -201,6 +234,8 @@ def selection_properties(browser, other, folder):
     refused("get", "SourceSelection", 3, *pane)
     refused("get", "SourceSelection", *pane)
     refused("set", "SourceSelection", 0, *pane, "to", "bad")
+    installed_scripting_examples(browser, folder, left)
+    assert selected(other, "SourceSelection") == separate
     archive = folder.parent / "selection.zip"
     with zipfile.ZipFile(archive, "w") as container:
         container.writestr("member.txt", "archive only")
