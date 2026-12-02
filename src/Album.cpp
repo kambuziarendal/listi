@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Album.h"
+#include "AlbumArtwork.h"
 #include "DirectoryFinalization.h"
 #include "DisplayPathBytes.h"
 #include "ExclusiveFileOutput.h"
@@ -37,17 +38,6 @@ Integer Number(std::string_view text) {
   Integer n = 0;
   const auto result = std::from_chars(text.data(), text.data() + text.size(), n);
   return result.ec == std::errc{} && result.ptr == text.data() + text.size() && n > 0 ? n : 0;
-}
-
-int DiscFolder(const std::string &name) {
-  for (const std::string_view prefix : {"cd", "disc", "disk"}) {
-    if (strncasecmp(name.c_str(), prefix.data(), prefix.size())) continue;
-    std::string_view suffix(name);
-    suffix.remove_prefix(prefix.size());
-    while (!suffix.empty() && suffix.front() == ' ') suffix.remove_prefix(1);
-    return Number(suffix);
-  }
-  return 0;
 }
 
 int64_t MediaDuration(const std::string &path) {
@@ -104,14 +94,6 @@ AlbumTrack ReadTrack(const std::string &path, const struct stat &st, int disc, b
   return track;
 }
 
-int CoverPriority(const std::string &name) {
-  const char *names[] = {"cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png",
-                         "front.jpg", "front.png"};
-  for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
-    if (!strcasecmp(name.c_str(), names[i])) return int(i);
-  return 99;
-}
-
 void ReadFolder(const fs::path &folder, int disc, Album &album) {
   struct stat root;
   fs_info info;
@@ -128,7 +110,7 @@ void ReadFolder(const fs::path &folder, int disc, Album &album) {
     struct stat st;
     if (lstat(path.c_str(), &st)) throw std::runtime_error("Album folder changed. Reopen it.");
     if (st.st_dev != root.st_dev) continue;
-    if (S_ISDIR(st.st_mode) && !disc && DiscFolder(name)) discs.push_back(path);
+    if (S_ISDIR(st.st_mode) && !disc && AlbumDiscFolder(name)) discs.push_back(path);
     if (!S_ISREG(st.st_mode)) continue;
     if (IsMusicFilename(name)) {
       bool pictureSeen;
@@ -137,22 +119,19 @@ void ReadFolder(const fs::path &folder, int disc, Album &album) {
       if (album.cover.empty()) album.cover.swap(track.tags.cover);
       std::vector<uint8_t>().swap(track.tags.cover);
       album.tracks.push_back(std::move(track));
-    } else if (!disc && CoverPriority(name) < priority) {
+    } else if (!disc && AlbumCoverPriority(name) < priority) {
       album.coverCandidate = true;
-      priority = CoverPriority(name);
+      priority = AlbumCoverPriority(name);
       artwork = path;
     }
   }
   std::sort(discs.begin(), discs.end());
-  for (const auto &sub : discs) ReadFolder(sub, DiscFolder(sub.filename().string()), album);
+  for (const auto &sub : discs) ReadFolder(sub, AlbumDiscFolder(sub.filename().string()), album);
   struct stat image;
   if (!artwork.empty() && lstat(artwork.c_str(), &image) == 0 && S_ISREG(image.st_mode)
       && image.st_size > 0 && uint64_t(image.st_size) <= Inspector::ComparisonImageLimit) {
-    std::vector<uint8_t> bytes;
     try {
-      ReadLocalPrefix(artwork.string(), image, size_t(image.st_size),
-          [&](const char *data, size_t n) { bytes.insert(bytes.end(), data, data + n); }, {});
-      album.cover = std::move(bytes);
+      album.cover = ReadCoverFile(artwork.string(), image, {});
     } catch (const std::runtime_error &) { /* Optional artwork disappeared while reading. */ }
   }
   pinned.Verify("album folder");

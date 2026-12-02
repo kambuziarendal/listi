@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "FolderPeek.h"
+#include "AlbumArtwork.h"
+#include "VirtualFile.h"
+#include <Bitmap.h>
+#include <mutex>
 #include "FolderDropTarget.h"
 #include "DirectoryScanner.h"
 #include "FileDetails.h"
@@ -19,8 +23,49 @@
 namespace Listi {
 namespace {
 constexpr uint32 kCheckDelivery = 'pkck';
+constexpr uint32 kCoverReady = 'pkcv';
+
+struct PeekArt {
+  std::mutex lock;
+  std::unique_ptr<BBitmap> bitmap;
+};
+
+class ArtworkReader : public ReadWorker {
+  const std::string path;
+  const NodeIdentity expected;
+  const BMessenger target;
+  std::shared_ptr<std::atomic<int64>> generation;
+  std::shared_ptr<PeekArt> art;
+public:
+  ArtworkReader(const std::string &path, NodeIdentity expected, BMessenger target,
+                std::shared_ptr<std::atomic<int64>> generation, std::shared_ptr<PeekArt> art)
+      : ReadWorker("peek artwork"), path(path), expected(expected), target(target),
+        generation(std::move(generation)), art(std::move(art)) {}
+  void MessageReceived(BMessage *message) override {
+    if (message->what != kScan) return ReadWorker::MessageReceived(message);
+    TransferControl control;
+    control.proceed = [this] { return generation->load() == 1; };
+    try {
+      auto image = ReadPeekCover(path, expected.device, expected.inode, control);
+      if (!image || !control.proceed()) return;
+      {
+        std::lock_guard<std::mutex> lock(art->lock);
+        art->bitmap = std::move(image);
+      }
+      BMessage ready(kCoverReady);
+      target.SendMessage(&ready, (BHandler *)nullptr, 0);
+    } catch (const std::exception &) {
+      // Read errors, folder replacement and cancellation all leave a plain listing.
+    }
+  }
+};
+
 class PeekWindow : public BWindow {
   BTextView *contents;
+  CoverView *cover;
+  const std::string path;
+  std::shared_ptr<PeekArt> art = std::make_shared<PeekArt>();
+  ReadWorker *artReader = nullptr;
   NodeIdentity expected;
   ReadWorker *reader = nullptr;
   std::shared_ptr<std::atomic<int64>> generation = std::make_shared<std::atomic<int64>>(1);
@@ -32,7 +77,7 @@ public:
   PeekWindow(BWindow &owner, BPoint screen, const PaneEntry &entry)
       : BWindow(BRect(0, 0, 380, 300), "Listi: Folder peek", B_BORDERED_WINDOW_LOOK,
                 B_FLOATING_SUBSET_WINDOW_FEEL, B_AVOID_FOCUS | B_NOT_MOVABLE | B_NOT_RESIZABLE),
-        expected{int32(entry.device), entry.node} {
+        path(entry.path), expected{int32(entry.device), entry.node} {
     AddToSubset(&owner);
     const auto frame = BScreen(&owner).Frame();
     MoveTo(std::clamp(screen.x + 16, frame.left, std::max(frame.left, frame.right - Bounds().Width())),
@@ -44,7 +89,11 @@ public:
     contents->MakeSelectable(false);
     contents->SetWordWrap(false);
     contents->SetText("Reading folder…");
-    BLayoutBuilder::Group<>(this, B_VERTICAL, 4).SetInsets(8).Add(title).Add(contents);
+    cover = new CoverView("peek cover", 88);
+    cover->SetToolTip("Album artwork");
+    BLayoutBuilder::Group<>(this, B_VERTICAL, 4).SetInsets(8).Add(title)
+        .AddGroup(B_HORIZONTAL, 6).Add(cover).Add(contents).End();
+    cover->Hide();
     reader = CreateDirectoryScanner(BMessenger(this), generation, delivery);
     BMessage scan(kScan), check(kCheckDelivery);
     scan.AddInt64("serial", 1);
@@ -58,6 +107,7 @@ public:
   ~PeekWindow() {
     ++*generation;
     RetireReadWorker(reader);
+    RetireReadWorker(artReader);
   }
   void Finish(const std::string &text) {
     timer.reset();
@@ -84,6 +134,16 @@ public:
       if (m->GetBool("limited", false)) text += "More entries…\n";
       if (m->HasString("inspectionWarning")) text += "Some entries could not be read.";
       Finish(text.empty() ? "Empty folder." : text);
+      if (!artReader && !names.empty()) {
+        artReader = new ArtworkReader(path, expected, BMessenger(this), generation, art);
+        if (StartReadWorker(artReader)) artReader->PostMessage(kScan);
+      }
+    } else if (m->what == kCoverReady) {
+      std::lock_guard<std::mutex> lock(art->lock);
+      if (art->bitmap) {
+        cover->SetCover(art->bitmap.get());
+        cover->Show();
+      }
     } else if (m->what == kCheckDelivery) {
       if (delivery->failedSerial.load() == 1) Finish("Folder unavailable.");
     } else {

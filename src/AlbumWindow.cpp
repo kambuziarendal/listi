@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "AlbumWindow.h"
 #include "Album.h"
+#include "AlbumArtwork.h"
 #include "AdaptiveScrollView.h"
 #include "Common.h"
 #include "MusicRecognitionWindow.h"
@@ -97,45 +98,6 @@ std::string TrackLabel(const AlbumTrack &track) {
          track.format + "  /  " + time;
 }
 
-class CoverView : public BView {
-  const BBitmap *image = nullptr;
-
-public:
-  CoverView() : BView("album cover", B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE) {
-    SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
-    SetExplicitMinSize(BSize(144, 144));
-    SetExplicitMaxSize(BSize(144, 144));
-    SetExplicitAlignment(BAlignment(B_ALIGN_LEFT, B_ALIGN_TOP));
-    SetToolTip("Local album artwork");
-  }
-  void SetCover(const BBitmap *value) {
-    image = value;
-    Invalidate();
-  }
-  void Draw(BRect) override {
-    if (!image)
-      return;
-    const BRect area = Bounds(), source = image->Bounds();
-    const float width = source.Width() + 1, height = source.Height() + 1;
-    const float scale = std::min((area.Width() + 1) / width, (area.Height() + 1) / height);
-    BRect target(0, 0, width * scale - 1, height * scale - 1);
-    target.OffsetBy((area.Width() - target.Width()) / 2, (area.Height() - target.Height()) / 2);
-    DrawBitmap(image, target);
-  }
-};
-
-std::unique_ptr<BBitmap> LoadCover(const std::vector<uint8_t> &bytes) {
-  if (bytes.empty() || bytes.size() > Inspector::ComparisonImageLimit)
-    return nullptr;
-  try {
-    return Inspector::DecodeComparisonImage(
-        {reinterpret_cast<const char *>(bytes.data()), bytes.size()}, {});
-  } catch (const std::exception &) {
-    // Invalid optional artwork must not prevent browsing the album.
-    return nullptr;
-  }
-}
-
 struct LoadedAlbum {
   std::mutex lock;
   Album album;
@@ -150,6 +112,7 @@ struct EditionJob {
   std::string comparison, coverStatus, error;
   std::unique_ptr<BBitmap> cover;
   bool requestedCover = false;
+  std::vector<uint8_t> coverBytes;
 };
 
 bool SameEditionInputs(const std::vector<AlbumTrack> &left, const std::vector<AlbumTrack> &right) {
@@ -254,7 +217,7 @@ class AlbumWindow : public BWindow {
           std::lock_guard<std::mutex> guard(result->lock);
           try {
             result->album = ReadAlbum(source);
-            result->cover = LoadCover(result->album.cover);
+            result->cover = DecodeCover(result->album.cover, {});
           } catch (const std::exception &error) {
             result->error = error.what();
           }
@@ -360,16 +323,17 @@ class AlbumWindow : public BWindow {
         {
           std::lock_guard<std::mutex> guard(work->lock);
           try {
-            const auto reply = LookupAlbumEdition(id, work->requestedCover, work->cancel);
+            auto reply = LookupAlbumEdition(id, work->requestedCover, work->cancel);
             if (work->cancel) return;
             if (reply.releaseId != id) throw std::runtime_error("Unexpected release ID.");
             // Check membership, file revisions and accepted edition again after I/O.
             work->verified = ReadAlbum(source).tracks;
             work->comparison = CompareAlbumEdition(work->verified, reply);
             if (work->requestedCover) {
-              work->cover = LoadCover(reply.cover);
+              work->cover = DecodeCover(reply.cover, {});
               work->coverStatus = !reply.cover.empty() && !work->cover ?
                   "Edition cover could not be displayed." : reply.coverStatus;
+              if (work->cover) work->coverBytes = std::move(reply.cover);
             }
           } catch (const std::exception &error) { work->error = error.what(); }
         }
@@ -404,6 +368,7 @@ class AlbumWindow : public BWindow {
     std::string report = work->comparison;
     if (work->requestedCover) {
       if (work->cover) {
+        RememberEditionCover(folder, releaseId, tracks, std::move(work->coverBytes));
         editionArt = std::move(work->cover);
         SetCover(editionArt.get(), "Edition cover: Cover Art Archive");
       }
