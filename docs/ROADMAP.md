@@ -2,7 +2,7 @@
 
 Listi is a native Haiku file manager for people who work with a selection, a source and a destination. A single folder window should still be useful without configuring a workspace. The [feature tour](FEATURES.md) and [guide](GUIDE.md) describe the application; the directions below are not a release schedule.
 
-## In the 0.38.2-1 alpha candidate
+## In the 0.38.2-1 alpha
 
 - **Follow up on an interrupted copy.** Open **Operations > Details > Saved copies** to distinguish files delivered, cancelled and not processed. Reading the report does not restart the job. A new panel copy goes through normal conflict handling. **Preview retry…** is narrower: one eligible failed local regular file, with its recorded revision and destination parents still valid and the destination name unused. A [SHA-256 copy receipt](GUIDE.md#save-a-copy-receipt) is a separate export of verified deliveries, not a list of work to replay.
 - **Compare a plain TAR with a local folder.** Put the archive on either side and choose the direction **from the TAR to the folder**. Only a complete comparison supplies read-only **Missing here:** rows. A new local entry or replaced archive invalidates the corresponding labels. TAR supplies no copy plan; local folders, ZIP and supported server sources have their own [comparison rules](GUIDE.md#folder-comparison). No comparison infers a deletion.

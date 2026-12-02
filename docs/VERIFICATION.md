@@ -6,9 +6,11 @@ safe. Use disposable fixtures and independent backups.
 
 ## 0.38.2-1 alpha qualification
 
-For the published x86_64 HPKG, use the tagged entry in [GitHub Releases](https://github.com/kambuziarendal/listi/releases) to identify its source, SHA-256 and completed checks. A private review build, a source test or an older installed package does not qualify the final binary. The last public alpha before this version was [0.38.0-51](#0380-51-public-alpha).
+For the published x86_64 HPKG, use the [0.38.2-1 release record](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1) to identify its source, SHA-256 and completed checks. A private review build, a source test or an older installed package does not qualify the final binary. The last public alpha before this version was [0.38.0-51](#0380-51-public-alpha).
 
 The following checks exercise the new workflows; they are not a pass record:
+
+- Run the three examples in the installed [scripting guide](SCRIPTING.md) against two windows. Verify which window answered, the resulting folder after navigation, and the exact argument bytes passed to `ls` for filenames with spaces, quotes and newlines.
 
 - For file history, exercise a two-file move, Undo and Redo as one job. Check both names and bytes, typed BFS attributes, the unrelated target file and the behaviour with an occupied name. See [file history checks](#bulk-rename-and-undo). The [installed multiwindow test](https://github.com/kambuziarendal/listi/blob/haiku-native/tests/multiwindow-installed.py) gets both selected paths through `hey`, invokes the actual Files menu commands and checks the result against the installed app.
 - Run `folder-compare` and `compare-selected-copy` on Haiku. A complete plain local TAR on either side may show **Missing here** in the local folder, but must not offer a copy. Creating a local file replaces its marker; replacing the TAR must withdraw the stale markers without modifying either side.

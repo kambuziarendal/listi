@@ -79,8 +79,12 @@ checks that Listi supports Folder without becoming its default handler, compares
 the packaged release and safety documents, and reruns the installed self-test.
 The installed multiwindow test covers startup and relaunch, a window's
 `hey` selection, a grouped file Undo/Redo, detach and closing the last window.
+The installed selection test reads all three shell recipes from the packaged
+[scripting guide](SCRIPTING.md). It discovers one of two windows, navigates,
+and passes three local paths as separate arguments to the real `ls`, including
+a filename with a trailing newline.
 Keep source.txt (host, QEMU, commit and source archive digest), source.sha256,
-verify.log, audit.log, installed.log, installed-multiwindow.log, the tested HPKG
+verify.log, audit.log, installed.log, installed-multiwindow.log, installed-selection.log, the tested HPKG
 and result.txt. The wrapper requires one
 completion per selected program, rejects failed/skipped receipts and checks the
 built and installed self-test counts against the PASS lines (at least 58 each).

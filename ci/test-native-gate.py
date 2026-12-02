@@ -17,12 +17,24 @@ def check_receipt_contract():
     receipts = runpy.run_path(str(ROOT / "ci/qualification_receipts.py"))
     validate = receipts["validate_full_audit"]
     multiwindow = receipts["validate_installed_multiwindow"]
-    installed = ["TEST installed multiwindow", "PASS closing the last browser exits Listi",
-                 "PASS installed multiwindow"]
+    start, end = "TEST installed multiwindow", "PASS installed multiwindow"
+    grouped_move = "PASS installed hey selection, grouped file Undo/Redo, identities, bytes and unrelated file"
+    close_window = "PASS closing the last browser exits Listi"
+    installed = [start, grouped_move, close_window, end]
     multiwindow(installed)
-    for lines in ([], installed[1:], installed[:-1], installed[::2]):
+    scripting = "PASS installed SCRIPTING.md: window discovery, navigation and three exact ls arguments"
+    selection = [start, scripting, end]
+    multiwindow(selection, selection_only=True)
+    invalid = [
+        ([], False), (installed[1:], False), (installed[:-1], False),
+        ([start, close_window, end], False), ([start, grouped_move, end], False),
+        (installed, True), (selection, False),
+        ([start, scripting, scripting, end], True),
+        ([start, "SKIP script examples", scripting, end], True),
+    ]
+    for lines, selection_only in invalid:
         try:
-            multiwindow(lines)
+            multiwindow(lines, selection_only=selection_only)
         except RuntimeError:
             pass
         else:

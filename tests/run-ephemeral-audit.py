@@ -291,14 +291,7 @@ echo "TEST installed Listi --self-test"
         selection_log = output / "installed-selection.log"
         run_guest_phase(ssh, "cd ~/listi-ephemeral && python3 -u tests/multiwindow-installed.py --selection-only",
                         selection_log, timeout=240)
-        lines = selection_log.read_text().splitlines()
-        receipts["reject_incomplete"](lines)
-        markers = ("TEST installed multiwindow",
-                   "PASS installed SCRIPTING.md: window discovery, navigation and three exact ls arguments",
-                   "PASS installed multiwindow")
-        if (not lines or lines[0] != markers[0] or lines[-1] != markers[-1] or
-                any(lines.count(marker) != 1 for marker in markers)):
-            raise RuntimeError("Missing or incomplete installed scripting receipts")
+        receipts["validate_installed_multiwindow"](selection_log.read_text().splitlines(), selection_only=True)
     if args.extended_fixture:
         # Host dependencies are opt-in. Nothing here uses a production service.
         helper = Path(__file__).resolve().parents[1] / "ci/run-extended.py"
