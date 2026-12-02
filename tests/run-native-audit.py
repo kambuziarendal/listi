@@ -31,7 +31,7 @@ live-search query-builder search-history path-list path-list-menu search-results
 inspector-content inspector-document inspector-editor inspector-photo
 terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window shelf shelf-collections
 shelf-collections-window named-entry file-properties file-comment attribute-columns
-attribute-columns-ui board-status-details board-status-names album-model album-edition spoken-library spoken-playback-seek recording-match music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
+attribute-columns-ui board-status-details board-status-names album-model album-edition spoken-library folder-playback spoken-playback-seek recording-match music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
 audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-window
 """.split()
 

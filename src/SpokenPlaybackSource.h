@@ -16,6 +16,7 @@ public:
   bool NeedsPreroll() const { return discardFrames != 0; }
   void Prepare(const std::atomic<bool>& cancelled);
   size_t Render(void* buffer, size_t count);
+  int64_t DurationMs() const { return endMs; }
   int64_t PositionMs() const;
   std::atomic<bool> ended{false}, failed{false};
 private:
