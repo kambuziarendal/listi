@@ -28,7 +28,7 @@ The next suggested development increments focus on file handling:
 
 1. **Interrupted copies.** The [pre-copy check and job reports](https://github.com/kambuziarendal/listi/blob/d5a09b3cf1d8001705e8f4e6fa3123f505471979/docs/GUIDE.md#panels-and-jobs) exist. Extend the disk and server interruption cases: compare the report with what actually arrived, which originals remain, and what can safely be retried.
 2. **One-way folder updates.** Extend [folder comparison](https://github.com/kambuziarendal/listi/blob/d5a09b3cf1d8001705e8f4e6fa3123f505471979/docs/GUIDE.md#folder-comparison) one archive or server case at a time. A missing name is a suggestion to inspect or copy, never an instruction to delete.
-3. **Batch BFS tags.** Start with a selection of search results. Preview each old value and proposed new value; after applying, report what actually changed. This is separate from an individual folder's media label.
+3. **Batch BFS tags in a file panel.** [Find files already previews and applies typed attributes](https://github.com/kambuziarendal/listi/blob/e60ff765f715919f392cc721f072c38977146dee/docs/GUIDE.md#filtering-and-search) to selected search results. The [native test](https://github.com/kambuziarendal/listi/blob/e60ff765f715919f392cc721f072c38977146dee/tests/search-results-view.cpp) checks partial writes, independently reads back BFS attributes and verifies file bytes. The proposed next step is to reuse that preview for files selected directly in an ordinary panel.
 
 ## Alpha development: trustworthy file operations
 
