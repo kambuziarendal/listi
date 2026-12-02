@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Album.h"
+#include "AudioMetadata.h"
 #include "AlbumArtwork.h"
 #include "DirectoryFinalization.h"
 #include "DisplayPathBytes.h"
@@ -17,6 +18,7 @@
 #include <charconv>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <cstring>
 #include <stdexcept>
@@ -43,10 +45,12 @@ Integer Number(std::string_view text) {
 int64_t MediaDuration(const std::string &path) {
   Inspector::Input stream(path);
   // Only probe local audio streams. A playlist renamed to .mp3 is not media to open.
-  unsigned char header[4];
+  unsigned char header[12];
   if (stream.ReadAt(0, header, sizeof(header)) != sizeof(header)) return 0;
-  const bool mp3 = !memcmp(header, "ID3", 3) || (header[0] == 0xff && (header[1] & 0xe0) == 0xe0);
-  if (!mp3 && memcmp(header, "fLaC", 4)) return 0;
+  const bool mpeg = !memcmp(header, "ID3", 3) || (header[0] == 0xff && (header[1] & 0xe0) == 0xe0);
+  const bool wave = !memcmp(header, "RIFF", 4) && !memcmp(header + 8, "WAVE", 4);
+  if (!mpeg && !wave && memcmp(header, "fLaC", 4) && memcmp(header, "OggS", 4) &&
+      memcmp(header + 4, "ftyp", 4)) return 0;
   BMediaFile file(&stream);
   if (file.InitCheck() != B_OK) return 0;
   for (int32 i = 0; i < std::min<int32>(file.CountTracks(), 128); ++i) {
@@ -62,12 +66,24 @@ int64_t MediaDuration(const std::string &path) {
   return 0;
 }
 
-AlbumTrack ReadTrack(const std::string &path, const struct stat &st, int disc, bool &pictureSeen) {
+std::optional<AlbumTrack> ReadTrack(const std::string &path, const struct stat &st, int disc, bool &pictureSeen) {
   AlbumTrack track;
   track.source = {path, MusicFileStamp(st)};
-  track.format = !strcasecmp(fs::path(path).extension().c_str(), ".flac") ? "FLAC" : "MP3";
   auto &tags = track.tags;
-  tags = ReadAlbumTags(path, st, pictureSeen);
+  const bool extended = IsExtendedAudioFilename(path);
+  if (extended) {
+    auto metadata = ReadAudioMetadata(path, st, true);
+    if (!metadata.valid) {
+      CheckSource(track.source);
+      return std::nullopt;
+    }
+    tags = std::move(metadata.tags);
+    pictureSeen = metadata.pictureSeen;
+    track.format = std::move(metadata.format);
+  } else {
+    track.format = !strcasecmp(fs::path(path).extension().c_str(), ".flac") ? "FLAC" : "MP3";
+    tags = ReadAlbumTags(path, st, pictureSeen);
+  }
   const auto chosen = RecognizedMusicTags(path, st);
   track.edition = RecognizedMusicEdition(path, st);
   BNode node(path.c_str());
@@ -115,11 +131,12 @@ void ReadFolder(const fs::path &folder, int disc, Album &album) {
     if (IsMusicFilename(name)) {
       bool pictureSeen;
       auto track = ReadTrack(path.string(), st, disc, pictureSeen);
+      if (!track) continue;
       album.embeddedCoverCandidate |= pictureSeen;
       album.coverCandidate |= pictureSeen;
-      if (album.cover.empty()) album.cover.swap(track.tags.cover);
-      std::vector<uint8_t>().swap(track.tags.cover);
-      album.tracks.push_back(std::move(track));
+      if (album.cover.empty()) album.cover.swap(track->tags.cover);
+      std::vector<uint8_t>().swap(track->tags.cover);
+      album.tracks.push_back(std::move(*track));
     } else if (!disc && AlbumCoverPriority(name) < priority) {
       album.coverCandidate = true;
       priority = AlbumCoverPriority(name);

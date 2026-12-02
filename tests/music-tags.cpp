@@ -104,7 +104,7 @@ int main(int argc, char **argv) {
   t = Read(mp3);
   assert(t.title == "Første" && t.artist == "Jørns" && t.track == 13);
   t = Read(mp3, true);
-  assert(t.year == 1999 && !t.disc && !t.durationMs && t.cover.empty());
+  assert(t.date == "1999" && t.year == 1999 && !t.disc && !t.durationMs && t.cover.empty());
 
   const auto back = "\xff\xd8\xff\xd9"s;
   const auto front = "\x89PNG\r\n\x1a\n"s;
@@ -118,7 +118,7 @@ int main(int argc, char **argv) {
       Frame(4, "TPE2", "\x03" "Diverse artister"s) + Frame(4, "TLEN", "\x03" "345678"s);
   Write(mp3, ID3(4, albumFrames, 0x80) + v1);
   t = Read(mp3, true);
-  assert(t.year == 2025 && t.disc == 2 && t.albumArtist == "Diverse artister" &&
+  assert(t.date == "2025-11-08" && t.year == 2025 && t.disc == 2 && t.albumArtist == "Diverse artister" &&
          t.durationMs == 345678 && t.cover == std::vector<uint8_t>(front.begin(), front.end()));
   t = Read(mp3);
   assert(!t.year && !t.disc && !t.durationMs && t.cover.empty() && t.albumArtist.empty());
@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
               Block(4, comments) + Block(6, badLength) + Block(6, large) +
               Block(0x86, Picture(3, "image/png", front)));
   t = Read(flac, true);
-  assert(t.title == "Ås" && t.track == 5 && t.year == 2022 && t.disc == 2 &&
+  assert(t.title == "Ås" && t.track == 5 && t.date == "2022-06" && t.year == 2022 && t.disc == 2 &&
          t.albumArtist == "Samling" && t.durationMs == 61500 &&
          t.cover == std::vector<uint8_t>(front.begin(), front.end()));
   t = Read(flac);

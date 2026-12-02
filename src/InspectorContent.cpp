@@ -391,10 +391,11 @@ Kind Identify(const std::string &leaf, Input &input) {
   if (IsOneOf(ext, {"png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff",
                     "svg", "heic", "avif", "ico", "tga", "ppm", "pgm", "pbm"}))
     return Kind::Image;
-  if (IsOneOf(ext, {"mp3", "wav", "flac", "aac", "aif", "aiff", "m4a", "oga",
+  if (IsOneOf(ext, {"mp3", "wav", "flac", "aac", "aif", "aiff", "m4a", "m4b", "oga",
                     "opus", "au", "wma"}))
     return Kind::Audio;
-  if (IsVideoExtension(ext))
+  // The .ogg container may carry Vorbis, Opus or video; inspect its tracks below.
+  if (ext != "ogg" && IsVideoExtension(ext))
     return Kind::Video;
   if (IsOneOf(ext, {"md", "markdown", "mdown", "mkd"}))
     return Kind::Markdown;

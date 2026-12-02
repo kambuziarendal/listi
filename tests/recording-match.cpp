@@ -26,7 +26,8 @@ extern "C" Listi::MusicLookupReply __wrap__ZN5Listi14RunMusicLookupERKSsS1_S1_RK
     if (json.size() > 1) json += ',';
     if (std::string(name) == "D.mp3") { json += "{}"; continue; }
     const bool other = std::string(name) == "C.flac" || (name[0] == 'B' && decodes == 3);
-    json += "{\"duration\":24.0,\"words\":[";
+    json += std::string("{\"format\":\"") + (name[0] == 'B' ? "MP3" : "FLAC") +
+            "\",\"duration\":24.0,\"words\":[";
     for (uint32_t i = 0; i < 64; ++i) {
       if (i) json += ',';
       const uint32_t original = i * 2654435761u;
@@ -65,6 +66,9 @@ int main() {
   const std::vector<std::string> folder{dir.string()};
   for (const auto* name : {"A.flac", "B.mp3", "C.flac", "D.mp3"})
     std::ofstream(dir / name) << "synthetic test file";
+  const auto coldFlac = Compare(app, {(dir / "A.flac").string(), (dir / "C.flac").string()});
+  assert(coldFlac.find("at least two different audio formats") != std::string::npos);
+  assert(decodes == 0);
   const auto first = Compare(app, folder);
   assert(first.find("same performance: 1") != std::string::npos);
   assert(first.find("A.flac  ↔  B.mp3") != std::string::npos);
@@ -82,7 +86,7 @@ int main() {
   assert(changed.find("reused: 2") != std::string::npos && decodes == 3);
 
   const auto sameFormat = Compare(app, {(dir / "A.flac").string(), (dir / "C.flac").string()});
-  assert(sameFormat.find("Select both FLAC and MP3") != std::string::npos && decodes == 3);
+  assert(sameFormat.find("at least two different audio formats") != std::string::npos && decodes == 3);
   const auto unavailable = Compare(app, {(dir / "A.flac").string(), (dir / "D.mp3").string()});
   assert(unavailable.find("No cross-format pair had two usable fingerprints") != std::string::npos);
   fs::remove_all(dir);

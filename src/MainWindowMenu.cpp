@@ -9,6 +9,7 @@
 #include "PathListPanel.h"
 #include "FolderTabs.h"
 #include "AlbumWindow.h"
+#include "SpokenCommands.h"
 #include "FolderHistory.h"
 #include "AutomaticHistory.h"
 #include "MainWindow.h"
@@ -197,6 +198,8 @@ void MainWindowMenu::AddViewMenu() {
   fileView->AddItem(new BMenuItem("Use workspace default", resetView));
   viewMenu->AddItem(fileView);
   AddCommand(viewMenu, "Album view…", Listi::kAlbumView);
+  AddCommand(viewMenu, "Audiobooks…", Listi::kAudiobooksView);
+  AddCommand(viewMenu, "Podcasts…", Listi::kPodcastsView);
   AddCommand(viewMenu, "Music columns (Artist, Title, Album, Track)", kMusicColumns)->SetEnabled(false);
   AddCommand(viewMenu, "Mail columns (Sender, Subject, Date)", kMailColumns)->SetEnabled(false);
   bankToggle = AddCommand(viewMenu, "Show function buttons", kToggleBank);

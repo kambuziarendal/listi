@@ -42,7 +42,7 @@ std::string StoredField(BNode &node, const char *key, bool track) {
 std::string MusicName(const std::string &path, const struct stat &source,
                       const std::string &pattern) {
   if (!S_ISREG(source.st_mode) || !IsMusicFilename(path))
-    throw std::runtime_error("Rename from tags needs a regular MP3 or FLAC file.");
+    throw std::runtime_error("Rename from tags needs a supported local music file.");
   BNode node(path.c_str());
   struct stat observed;
   if (node.GetStat(&observed) != B_OK || Stamp(observed) != Stamp(source))
