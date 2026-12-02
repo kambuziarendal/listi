@@ -2,20 +2,24 @@
 
 Listi is a native Haiku file manager for people who work with selections and a source and destination. A single folder window should still be useful without configuring a workspace. See the [feature tour](FEATURES.md) for what works today and the [changelog](../CHANGELOG.md) for what shipped. The directions below are not a release schedule.
 
-## Before beta: trustworthy file operations
+## Build and test during alpha
+
+There is no locked beta candidate. We build features in small increments, test them on Haiku, and merge alpha-ready changes. A public alpha is an installable package qualified from one exact build. The [development milestone index](https://github.com/kambuziarendal/listi/blob/docs/reviewed-roadmap-5415/docs/ROADMAP.md#in-development) distinguishes tested work from proposals. A broader stress and regression pass comes when we choose a future beta cutoff, not before each development increment.
+
+## Trustworthy file operations
 
 - **Ordinary local rename: verified on Haiku R1/beta6 (BFS, QEMU).** A file or populated folder can be renamed through the normal UI. Native tests also checked that contents and BFS attributes survive and that an occupied name is refused without offering Replace. We accept [Haiku’s check-then-rename race](GUIDE.md#rename-one-file-or-folder) for a single local rename, not for batch operations.
 - **Interrupt a transfer without losing track of the originals.** Keep the browser usable when a device stops responding. Distinguish a cancellation request from a stopped write, report files already delivered, and leave enough information to inspect both sides before retrying. A physical FAT USB disconnect during a write has caused a kernel panic. Do not repeat that test. See the [USB incident record](VERIFICATION.md#physical-usb-disconnect-during-copy).
 - **Check metadata as well as file bytes.** Exercise moves between archives, filesystems and server folders that represent names, ownership, attributes or timestamps differently. If the destination cannot preserve required information, retain the source and explain what happened.
 - **Measure browsing under load.** Compare navigation and cancellation with Tracker on the same Haiku hardware, and measure trees of small files separately from large copies. The existing [folder refresh measurements](VERIFICATION.md#folder-refresh-measurements-0380-development) are from a VM, not a hardware comparison.
-- **Revision 49 published as a BFS-tested alpha.** See the [tested artifact and its limits](VERIFICATION.md#0380-49-public-alpha). Public beta remains on hold pending the physical FAT/USB issue. For subsequent candidates: Keep portable checks, native Haiku tests and installed-package tests distinct. Record which package, hardware or VM and filesystem were actually exercised; do not infer support for a different server or device. See [qualification gates](CI.md).
+- **Publish test evidence with each alpha.** See [revision 51 and its limits](VERIFICATION.md#0380-51-public-alpha). Keep portable checks, native Haiku tests and installed-package tests distinct. Record which package, hardware or VM and filesystem were actually exercised; do not infer support for a different server or device. See [qualification gates](CI.md).
 
-## Operations withheld in beta
+## Current limits in the packaged alpha
 
 - **Bulk rename on Haiku:** Keep the preview; applying or undoing a batch is unavailable, even as an opt-in. The old worker had a separate failure mode without a competing rename: it had to append and flush recovery intent before each forward and rollback step. If the journal stops accepting writes after the first rename, rollback can fail before attempting to restore that name, leaving a partially renamed group for manual review. A warning about concurrent renames does not cover this outcome. Separately, an exclusive create reserves only the initial entry; another writer can replace that entry before the later rename. Temporary names for cycles do not remove this race. Qualify interruption and recovery, and verify on each supported filesystem that a competing file survives both forward renames and rollback. Check BFS attributes, indexes and node-monitor notifications before enabling writes.
 - **FTP and FTPS writes:** Keep these connections read-only. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option. Revisit uploads only for adapters with a documented conditional publication operation, tested with concurrent writers.
 
-## Candidates after beta 1
+## Ideas for later increments
 
 The first two ideas are the priorities for discussion. None of these is a commitment for the beta.
 
@@ -29,7 +33,7 @@ The first two ideas are the priorities for discussion. None of these is a commit
 | Reach an action without searching menus | Use the active panel's menus, buttons and shortcuts | Find actions, folders and working sets in one keyboard palette. |
 | Review duplicate files | Compare folder contents; the Duplicate command makes a copy | Group files in chosen locations by size, verify their contents, then show candidates with their metadata. Review is not permission to delete. |
 
-## Post-beta feature plan
+## Further feature work
 
 These are proposed increments, not beta requirements. Start each increment by checking the current implementation and guide: extend the existing comparison, search-result panel, Shelf, Inspector and job queue rather than creating a second version. Ship and verify each tool independently.
 

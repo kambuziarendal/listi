@@ -4,6 +4,12 @@ Listi is alpha software that works directly on files. Tests provide evidence for
 specific cases, not proof that every filesystem, server or archive variant is
 safe. Use disposable fixtures and independent backups.
 
+## 0.38.0-51 public alpha
+
+The [revision 51 prerelease](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51) was built from [5e5effa](https://github.com/kambuziarendal/listi/commit/5e5effaf7083bb05cd18c63af5feebb808ca7011). The x86_64 HPKG is 4,456,546 bytes; SHA-256: `96d0fd1e9d0e1715808bf1ca60972fbcdb17b9cffda2fbb27158e1de62e20085`.
+
+All 103 required native suites passed on Haiku R1/beta6 x86_64 in QEMU, followed by 62 self-checks in the installed package. Installed checks included two-panel file transfers, opening ordinary text on a mounted FAT image, independent browser windows, selectable operation reports and decoder-backed video thumbnails. These were virtual disks, not physical USB disconnect tests. The folder player and EPUB reader are separate development work, not features of this HPKG.
+
 <a id="closed-bfs-test-candidate"></a>
 
 ## 0.38.0-50 public alpha
