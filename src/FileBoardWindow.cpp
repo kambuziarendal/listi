@@ -95,7 +95,6 @@ public:
   void Connect(AdaptiveScrollView *scrollView, BStringView *statusView) {
     scroll = scrollView;
     notice = statusView;
-    Refresh();
   }
 
   BSize ContentSize(float) const {
@@ -368,8 +367,10 @@ public:
     scroll->SetExplicitMinSize(BSize(390, 180));
     auto path = new BStringView("file board folder", folder.c_str());
     path->SetTruncation(B_TRUNCATE_MIDDLE);
+    path->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     auto notice = new BStringView("file board status", "");
     notice->SetTruncation(B_TRUNCATE_END);
+    notice->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     auto refresh =
         new BButton("refresh file board", "Refresh", new BMessage(kRefresh));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
@@ -377,8 +378,12 @@ public:
         .AddGroup(B_HORIZONTAL, 8).Add(path, 1).Add(refresh).End()
         .Add(scroll, 1)
         .Add(notice);
+    GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
+    AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     board->Connect(scroll, notice);
+    // Enumerate on the board looper, not on the file browser that opened it.
+    PostMessage(kRefresh);
   }
 
   void MessageReceived(BMessage *message) override {

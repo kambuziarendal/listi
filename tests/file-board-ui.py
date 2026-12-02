@@ -36,7 +36,7 @@ def contents(folder):
     result = {}
     for path in sorted(folder.iterdir()):
         st = path.lstat()
-        result[path.name] = (st.st_dev, st.st_ino, st.st_mode, st.st_size,
+        result[path.name] = (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns,
                              hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file()
                              and not path.is_symlink() else None)
     return result
@@ -49,13 +49,20 @@ def window(folder):
 def open_board(folder):
     wait(lambda: window(folder) is not None and
          hey("get", "PathReady", "of", "Window", window(folder)) == "true", "active local folder")
-    menu(window(folder), "File board…", "View")
+    # "View" is also a hey scripting specifier: resolve the named menu by
+    # its displayed label rather than passing that ambiguous word as a name.
+    bar = ["MenuBar", "of", "Window", window(folder)]
+    index = next(i for i in range(int(hey("count", "MenuItem", "of", *bar)))
+                 if hey("get", "Label", "of", "MenuItem", i, "of", *bar) == "View")
+    item = ["MenuItem", "File board…", "of", "Menu", index, "of", *bar]
+    assert hey("get", "Enabled", "of", *item) == "true"
+    hey("do", *item)
     wait(lambda: hey("get", "Text", "of", "View", "file board folder", "of",
                      "Window", "File Board") == str(folder), "View opened board for the right folder")
 
 
 def close_board():
-    hey("do", "Quit", "of", "Window", "File Board")
+    hey("let", "Window", "File Board", "do", "_QRQ")
 
     def closed():
         try:
@@ -66,10 +73,13 @@ def close_board():
     wait(closed, "board closed")
 
 
-def gesture(card, source, target):
-    # The frame lets an external pointer driver find the foreground board.
+def board_frame():
     raw = run("hey", support["SIGNATURE"], "get", "Frame", "of", "Window", "File Board").decode()
-    rect = re.search(r"BRect\(([^)]+)\)", raw).group(1)
+    return re.search(r"BRect\(([^)]+)\)", raw).group(1)
+
+
+def gesture(card, source, target):
+    rect = board_frame()
     print(f"DRAG {card} | {source} | {target} | {rect}", flush=True)
     if input().strip() != "":
         raise RuntimeError("Expected Enter after the drag")
@@ -92,20 +102,31 @@ def writable_case(folder):
     other.write_bytes(b"not a board status")
     run("addattr", "-t", "int32", STATUS, "3", other)
     original = contents(folder)
+    def attribute_rows():
+        return {name: (kind.strip(), int(size), run("catattr", "-r", name, invoice))
+                for kind, size, name in re.findall(r'^ *(.+?) +(\d+) +"([^"]+)" *$',
+                    run("listattr", invoice).decode(), re.MULTILINE)}
+
+    initial_attributes = attribute_rows()
     untouched = {p.name: run("listattr", "-l", p) for p in (other, receipt)}
 
     def check(expected):
         assert contents(folder) == original and attribute(invoice) == expected
-        assert run("catattr", "-r", "BoardTest:Marker", invoice) == b"untouched\0"
+        attrs = attribute_rows()
+        if expected is not None:
+            assert attrs.pop(STATUS) == ("Text", len(expected), expected)
+        assert attrs == initial_attributes and attrs["BoardTest:Marker"][2] == b"untouched\0"
         assert {p.name: run("listattr", "-l", p) for p in (other, receipt)} == untouched
         assert (folder / "Alias").readlink() == invoice
         print("PASS independent readback:", invoice, expected, original["Invoice"], flush=True)
 
     open_board(folder)
     check(None)
+    frame = board_frame()
     gesture("Invoice", "Draft", "In review")
     wait(lambda: attribute(invoice) == b"In review\0", "stored In review")
     check(b"In review\0")
+    assert board_frame() == frame, "Saving status resized the board"
     close_board()
     open_board(folder)
     gesture("Invoice", "In review", "Done")
@@ -145,6 +166,9 @@ def readonly_case(root, browser):
         run("mount", "-ro", device, mountpoint)
         mounted = True
         original = contents(folder)
+        denied = sp.run(["addattr", STATUS, "Done", brief], capture_output=True)
+        assert denied.returncode != 0 and attribute(brief) == b"In review\0"
+        print("PASS independent BFS write refusal:", denied.stderr.decode().strip(), flush=True)
         hey("set", "SourcePath", "of", "Window", window(browser), "to", folder)
         open_board(folder)
         gesture("Brief", "In review", "Done")
