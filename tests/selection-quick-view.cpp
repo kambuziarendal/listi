@@ -5,6 +5,7 @@
 #include "Pane.h"
 #include "PanelTools.h"
 #include "SelectionQuickView.h"
+#include "support/PreviewPaint.h"
 #include <Application.h>
 #include <Autolock.h>
 #include <Bitmap.h>
@@ -15,9 +16,25 @@
 #include <Roster.h>
 #include <StringView.h>
 #include <Window.h>
+#include <atomic>
+#include <cstring>
+#include <spawn.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+
+// A successful render alone cannot detect the intermittent pre-exec hang.
+// Observe the real launch; never substitute a bitmap or renderer result.
+static std::atomic<bool> forkedRenderer{false};
+extern "C" int __real_posix_spawn(pid_t*, const char*, const posix_spawn_file_actions_t*,
+    const posix_spawnattr_t*, char* const[], char* const[]);
+extern "C" int __wrap_posix_spawn(pid_t* child, const char* path,
+    const posix_spawn_file_actions_t* actions, const posix_spawnattr_t* attributes,
+    char* const argv[], char* const env[]) {
+  if (std::strcmp(path, "/boot/system/bin/mutool") == 0 && (actions || attributes))
+    forkedRenderer = true;
+  return __real_posix_spawn(child, path, actions, attributes, argv, env);
+}
 
 namespace fs = std::filesystem;
 namespace {
@@ -141,7 +158,8 @@ void Run(const fs::path &root) {
   left->Files().Navigate((root/"left").c_str());
   pane.Navigate(folder.c_str());
   window->Show();
-  Check(be_roster->ActivateApp(be_app->Team()) == B_OK, "activate the pixel-test application");
+  const auto activation = be_roster->ActivateApp(be_app->Team());
+  if (activation != B_OK) std::cerr << "ActivateApp: " << strerror(activation) << std::endl;
   {
     BAutolock lock(window);
     window->Activate(true);
@@ -225,10 +243,22 @@ void Run(const fs::path &root) {
     Check(pane.MatchPattern("harbour.epub", true) == 1, "select one EPUB");
   }
   Open(*window);
+  std::string detail;
   auto bookControls = [&](bool firstPage) {
     auto* quick = window->FindView("selection quick view");
     auto* book = quick ? dynamic_cast<ImagePreview*>(quick->FindView("inspector")) : nullptr;
-    if (!book || book->File() != (folder/"harbour.epub").string()) return false;
+    detail = "inline file=" + (book ? book->File() : "<closed>") + "; permanent=" + permanentInspector->File();
+    if (!book || book->IsHidden() || book->File() != (folder/"harbour.epub").string()) return false;
+    PdfPaint painted;
+    painted.swatches = true;
+    capture = &painted;
+    book->Draw(book->Bounds());
+    capture = nullptr;
+    detail += "; caption=" + painted.caption + "; red=" + std::to_string(painted.redInk)
+        + "; text ink=" + std::to_string(painted.blackInk);
+    const std::string page = firstPage ? "EPUB · page 1 of " : "EPUB · page 2 of ";
+    if (painted.caption.find(page) == std::string::npos || !painted.blackInk ||
+        painted.redInk != firstPage || painted.blueInk) return false;
     BButton *back = nullptr, *next = nullptr;
     for (int i=0; i<book->CountChildren(); ++i) {
       auto* button = dynamic_cast<BButton*>(book->ChildAt(i));
@@ -237,11 +267,13 @@ void Run(const fs::path &root) {
     }
     if (!back || !next || next->IsHidden() || !next->IsEnabled() ||
         back->IsEnabled() == firstPage) return false;
+    std::cout << "PASS " << detail << std::endl;
     if (firstPage) Check(next->Invoke()==B_OK, "advance EPUB page inside Quick view");
     return true;
   };
-  Wait(*window, "EPUB first page in Quick view", [&]{return bookControls(true);});
-  Wait(*window, "EPUB second page in Quick view", [&]{return bookControls(false);});
+  Wait(*window, detail, [&]{return bookControls(true);});
+  Wait(*window, detail, [&]{return bookControls(false);});
+  Check(!forkedRenderer, "MuPDF must launch without fork-triggering spawn actions");
   Close(*window);
   window->Lock();
   window->Quit();

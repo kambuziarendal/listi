@@ -19,6 +19,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <filesystem>
+#include <optional>
 #include <signal.h>
 #include <spawn.h>
 #include <string_view>
@@ -532,15 +533,24 @@ std::string ReadText(Input &input, bool &truncated, size_t limit, LineEndings *e
 static void RunRenderer(const char* const* args, int pdfPage, const Listi::TransferControl& control) {
   pid_t child;
   control.Check();
-  PdfDiagnostics diagnostics;
+  // Only Poppler needs stderr (to distinguish the last page from errors).
+  // With no file actions Haiku launches MuPDF directly via load_image;
+  // a dup2 action instead forks the multithreaded GUI before exec.
+  std::optional<PdfDiagnostics> diagnostics;
   posix_spawn_file_actions_t actions;
-  if (posix_spawn_file_actions_init(&actions) != 0)
-    throw std::runtime_error("Cannot prepare page renderer");
-  int result = posix_spawn_file_actions_adddup2(&actions, diagnostics.Writer(), STDERR_FILENO);
-  if (result == 0)
-    result = posix_spawn(&child, args[0], &actions, nullptr,
-                         const_cast<char *const *>(args), environ);
-  posix_spawn_file_actions_destroy(&actions);
+  if (pdfPage) {
+    diagnostics.emplace();
+    if (posix_spawn_file_actions_init(&actions) != 0)
+      throw std::runtime_error("Cannot prepare page renderer");
+    if (posix_spawn_file_actions_adddup2(&actions, diagnostics->Writer(), STDERR_FILENO) != 0) {
+      posix_spawn_file_actions_destroy(&actions);
+      throw std::runtime_error("Cannot redirect PDF renderer diagnostics");
+    }
+  }
+  int result = posix_spawn(&child, args[0], pdfPage ? &actions : nullptr, nullptr,
+                           const_cast<char *const *>(args), environ);
+  if (pdfPage)
+    posix_spawn_file_actions_destroy(&actions);
   if (result != 0)
     throw std::runtime_error(std::string("Page renderer unavailable: ") + args[0]);
   try {
@@ -551,7 +561,7 @@ static void RunRenderer(const char* const* args, int pdfPage, const Listi::Trans
       if (done == child) {
         child = -1;
         if (pdfPage && WIFEXITED(status) && WEXITSTATUS(status) == 99) {
-          if (int last = diagnostics.LastPage(pdfPage))
+          if (int last = diagnostics->LastPage(pdfPage))
             throw PdfEndOfDocument(last);
         }
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)

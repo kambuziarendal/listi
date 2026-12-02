@@ -80,6 +80,8 @@ WRAPS = {
     "message-store-faults": ["mkstemp", "write", "close", "fsync", "renameat"],
     "inspector-content": ["_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_",
                           "_ZN5BView10DrawStringEPKc6BPointP16escapement_delta"],
+    "selection-quick-view": ["posix_spawn", "_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_",
+                          "_ZN5BView10DrawStringEPKc6BPointP16escapement_delta"],
     "inspector-document": ['fsync'],
     "clipboard-text-file": ['write', 'close', 'fsync'],
     "archive-move-scaling": ['lstat', 'realpath'],
