@@ -1,17 +1,17 @@
 name listi
-version 0.38.2~review1-1
+version 0.38.2-1
 architecture x86_64
 summary "Native Haiku file manager with four workspaces"
-description "Two resizable panels with folder trees, icons and previews, local archive browsing, SMB/SFTP/FTP connections, background file operations and inline conflict handling. Private review build for Haiku x86_64. Workspaces: Einn, Askr, Tvískipt and Smiðja. Data loss is possible; use at your own risk. Inspired by Directory Opus 5 workflows; independently implemented with Haiku BeAPI."
+description "Browse one folder or keep a source and destination side by side. Compare folders and TAR archives, copy files in the background and inspect the results. Script individual file windows with Haiku hey and undo supported local moves and renames. This x86_64 alpha is for testing on copies of your files. Independently implemented with the Haiku BeAPI and inspired by Directory Opus."
 packager "Kambuzi EDB"
 vendor "Kambuzi EDB"
 copyrights { "2026 Kambuzi EDB" }
 licenses { "MIT" "LGPL-2.1" }
 provides {
- listi = 0.38.2~review1
- lister = 0.38.2~review1
- app:listi = 0.38.2~review1
- app:lister = 0.38.2~review1
+ listi = 0.38.2
+ lister = 0.38.2
+ app:listi = 0.38.2
+ app:lister = 0.38.2
 }
 requires {
  haiku >= r1~beta6
