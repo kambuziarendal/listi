@@ -25,6 +25,8 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
+#include <tuple>
 
 namespace fs = std::filesystem;
 using Inventory = std::map<std::string, std::string>;
@@ -448,6 +450,24 @@ int main() {
     Wait(dialog, "start read-only TAR comparison", [&] {
       return button(fromRight ? "compare by hash" : "compare by size")->Invoke() == B_OK;
     });
+    // DisplayedRows also includes the navigation row. Compare the entire
+    // inventory, including duplicates, independently of the current sort.
+    auto hasLocalRows = [&](bool arrived) {
+      using Row = std::tuple<std::string, std::string, bool>;
+      std::multiset<Row> expectedRows{{"..", local.parent_path().string(), true},
+                                     {"existing", (local / "existing").string(), false}};
+      if (arrived)
+        expectedRows.emplace("appears", (local / "appears").string(), false);
+      std::multiset<Row> actual;
+      for (const auto *row : localPane.DisplayedRows())
+        actual.emplace(row->name, row->path, row->parent);
+      if (actual != expectedRows) return false;
+      for (const auto &[name, path, parent] : actual)
+        printf("TAR target %s, %s arrival: name=%s path=%s parent=%d\n",
+               fromRight ? "left" : "right", arrived ? "after" : "before",
+               name.c_str(), path.c_str(), int(parent));
+      return true;
+    };
     Wait(window, "plain TAR labels appear only on the local panel", [&] {
       auto *rows = missing(localPane);
       if (rows->CountItems() != 2 || rows->IsHidden()) return false;
@@ -459,9 +479,7 @@ int main() {
       rows->KeyDown(" ", 1);
       assert(rows->CurrentSelection() == -1 && rows->Invoke() == B_NOT_ALLOWED);
       assert(localPane.Selected() == selection);
-      const auto real = localPane.DisplayedRows();
-      assert(real.size() == 1 && real.front()->path == (local / "existing").string());
-      return true;
+      return hasLocalRows(false);
     });
     Wait(dialog, "TAR comparison cannot copy a selected missing member", [&] {
       if (FolderCompareBusy() || !table()->CountRows()) return false;
@@ -478,10 +496,7 @@ int main() {
     Wait(window, "local arrival replaces only its corresponding TAR label", [&] {
       auto *rows = missing(localPane);
       if (rows->CountItems() != 1 || label(*rows, 0) != "Missing here: stale") return false;
-      const auto real = localPane.DisplayedRows();
-      return real.size() == 2 && std::any_of(real.begin(), real.end(), [&](const auto *row) {
-        return row->path == (local / "appears").string();
-      });
+      return hasLocalRows(true);
     });
     const auto held = root / (fromRight ? "held-right.tar" : "held-left.tar");
     fs::rename(tar.destination, held);
