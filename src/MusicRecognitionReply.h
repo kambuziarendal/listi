@@ -11,6 +11,7 @@ struct MusicRecording {
 };
 struct MusicRelease {
   std::string id, title, artist, year, country;
+  std::vector<MusicEditionSelection> editions;
   std::vector<MusicTags> tracks; // In input order, independent of service order.
 };
 struct MusicResults {

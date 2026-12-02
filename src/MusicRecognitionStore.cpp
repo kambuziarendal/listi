@@ -13,6 +13,22 @@
 #include <stdexcept>
 
 namespace Listi {
+std::string CanonicalMusicBrainzId(const std::string &id)
+{
+  if (id.size() != 36) return {};
+  std::string result = id;
+  for (size_t i = 0; i < result.size(); ++i) {
+    char &c = result[i];
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (c != '-') return {};
+    } else {
+      if (c >= 'A' && c <= 'F') c += 'a' - 'A';
+      if (!(c >= 'a' && c <= 'f') && !(c >= '0' && c <= '9')) return {};
+    }
+  }
+  return result;
+}
+
 std::string MusicFileStamp(const struct stat& file)
 {
   return std::to_string(file.st_dev) + ":" + std::to_string(file.st_ino) + ":" +
@@ -45,7 +61,15 @@ void Load()
         row.FindString("artist", &artist) != B_OK || row.FindString("title", &title) != B_OK ||
         row.FindString("album", &album) != B_OK || row.FindInt32("track", &track) != B_OK)
       throw std::runtime_error("Invalid saved music choice.");
-    entries[path] = {{path, stamp}, {artist, title, album, track}};
+    MusicEditionSelection edition;
+    edition.releaseId = CanonicalMusicBrainzId(row.GetString("release_id", ""));
+    if (!edition.releaseId.empty()) {
+      const auto id = CanonicalMusicBrainzId(row.GetString("release_track_id", ""));
+      const int disc = row.GetInt32("disc", 0), position = row.GetInt32("position", 0);
+      if (!id.empty() && disc > 0 && position > 0)
+        edition = {edition.releaseId, id, disc, position};
+    }
+    entries[path] = {{path, stamp}, {artist, title, album, track}, std::move(edition)};
   }
   cache.swap(entries);
   loaded = true;
@@ -56,6 +80,13 @@ void Persist(Choices &updated) {
   for (const auto& entry : updated) {
     const auto& choice = entry.second;
     BMessage row;
+    const auto &edition = choice.edition;
+    if (!edition.releaseId.empty() && row.AddString("release_id", edition.releaseId.c_str()) != B_OK)
+      throw std::runtime_error("Could not save the chosen music edition.");
+    if (!edition.trackId.empty() &&
+        (row.AddString("release_track_id", edition.trackId.c_str()) != B_OK ||
+         row.AddInt32("disc", edition.disc) != B_OK || row.AddInt32("position", edition.position) != B_OK))
+      throw std::runtime_error("Could not save the chosen edition track.");
     if (row.AddString("path", choice.source.path.c_str()) != B_OK ||
         row.AddString("stamp", choice.source.stamp.c_str()) != B_OK ||
         row.AddString("artist", choice.tags.artist.c_str()) != B_OK ||
@@ -130,14 +161,30 @@ std::vector<MusicSource> ExpandMusicSelection(const std::vector<std::string>& pa
   return tracks;
 }
 
+namespace {
+// Caller holds storeLock while inspecting the cache entry.
+const MusicChoice *CurrentChoice(const std::string &path, const struct stat &file)
+{
+  try { Load(); } catch (const std::exception&) { return nullptr; }
+  const auto entry = cache.find(path);
+  if (entry != cache.end() && entry->second.source.stamp == MusicFileStamp(file))
+    return &entry->second;
+  return nullptr;
+}
+}
+
 MusicTags RecognizedMusicTags(const std::string& path, const struct stat& file)
 {
   std::lock_guard<std::mutex> guard(storeLock);
-  try { Load(); } catch (const std::exception&) { return {}; }
-  const auto entry = cache.find(path);
-  if (entry != cache.end() && entry->second.source.stamp == MusicFileStamp(file))
-    return entry->second.tags;
-  return {};
+  const auto* choice = CurrentChoice(path, file);
+  return choice ? choice->tags : MusicTags{};
+}
+
+MusicEditionSelection RecognizedMusicEdition(const std::string& path, const struct stat& file)
+{
+  std::lock_guard<std::mutex> guard(storeLock);
+  const auto* choice = CurrentChoice(path, file);
+  return choice ? choice->edition : MusicEditionSelection{};
 }
 
 void SaveRecognizedMusic(const std::vector<MusicChoice>& choices)

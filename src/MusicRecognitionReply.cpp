@@ -112,10 +112,11 @@ MusicResults ReadMusicReply(std::vector<MusicSource> sources, const MusicLookupR
   Each(root, "releases", [&](const BMessage& row) {
     MusicRelease release{row.GetString("id", ""), row.GetString("title", ""),
                          row.GetString("artist", ""), row.GetString("year", ""),
-                         row.GetString("country", ""), {}};
+                         row.GetString("country", ""), {}, {}};
     if (release.id.empty() || !editions.insert(release.id).second)
       BadReply();
     release.tracks.resize(result.sources.size());
+    release.editions.resize(result.sources.size());
     seen.clear();
     Each(row, "tracks", [&](const BMessage& track) {
       const size_t i = trackIndex(track);
@@ -126,6 +127,13 @@ MusicResults ReadMusicReply(std::vector<MusicSource> sources, const MusicLookupR
       tags.track = static_cast<int32_t>(number);
       tags.album = release.title;
       release.tracks[i] = std::move(tags);
+      auto& edition = release.editions[i];
+      edition.releaseId = CanonicalMusicBrainzId(release.id);
+      const auto id = CanonicalMusicBrainzId(track.GetString("track_id", ""));
+      const auto disc = track.GetDouble("disc", 0), position = track.GetDouble("position", 0);
+      auto positive = [](double n) { return n >= 1 && n <= INT32_MAX && std::floor(n) == n; };
+      if (!edition.releaseId.empty() && !id.empty() && positive(disc) && positive(position))
+        edition = {edition.releaseId, id, int(disc), int(position)};
     });
     if (seen.size() != result.sources.size())
       BadReply();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "MusicRecognitionWindow.h"
 #include "MusicAttributeWindow.h"
+#include "MusicHelperPath.h"
 #include "Common.h"
 #include "MusicRecognitionReply.h"
 #include <Application.h>
@@ -34,20 +35,6 @@ enum : uint32 {
 std::mutex keyLock;
 std::string sessionClient, sessionUser; // Never saved to settings or the media.
 
-std::string HelperPath() {
-  app_info info;
-  BPath path;
-  if (!be_app || be_app->GetAppInfo(&info) != B_OK || BEntry(&info.ref, true).GetPath(&path) != B_OK)
-    throw std::runtime_error("Could not locate Listi's installed music helper.");
-  const auto directory = std::filesystem::path(path.Path()).parent_path();
-  const auto installed = directory.parent_path() / "lib/listi/listi-music-lookup.py";
-  if (access(installed.c_str(), R_OK) == 0)
-    return installed;
-  if (directory.filename().string().rfind("objects.", 0) == 0 && directory.parent_path().filename() == "src")
-    return directory.parent_path().parent_path() / "tools/listi-music-lookup.py";
-  return installed;
-}
-
 struct Lookup {
   std::atomic<bool> cancelled{false};
   std::mutex lock;
@@ -58,7 +45,7 @@ struct Lookup {
     try {
       auto sources = ExpandMusicSelection(paths, [&] { return cancelled.load(); });
       const auto request = MusicRequest(sources, client, user);
-      const auto reply = RunMusicLookup("/boot/system/bin/python3", HelperPath(), request, cancelled);
+      const auto reply = RunMusicLookup("/boot/system/bin/python3", MusicHelperPath("listi-music-lookup.py"), request, cancelled);
       auto ready = std::make_unique<MusicResults>(ReadMusicReply(std::move(sources), reply));
       std::lock_guard<std::mutex> guard(lock);
       results = std::move(ready);
@@ -369,9 +356,15 @@ private:
     if (saving || attempt || !result || !apply->IsEnabled()) return;
     RememberRecording();
     std::vector<MusicChoice> choices;
-    for (size_t i = 0; i < chosen.size(); ++i)
-      if (const auto* tags = Choice(i))
-        choices.push_back({result->sources[i], *tags});
+    const int32 release = releaseList->CurrentSelection();
+    for (size_t i = 0; i < chosen.size(); ++i) {
+      if (const auto* tags = Choice(i)) {
+        MusicChoice choice{result->sources[i], *tags};
+        if (release > 0)
+          choice.edition = result->releases[release - 1].editions[i];
+        choices.push_back(std::move(choice));
+      }
+    }
     if (choices.empty()) return;
     saving = true;
     apply->SetEnabled(false);
