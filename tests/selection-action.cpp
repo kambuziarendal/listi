@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ApplicationServices.h"
 #include "Common.h"
+#include "FileOperation.h"
 #include "MainWindow.h"
 #include "OpenWith.h"
 #include "SelectionLibrary.h"
@@ -123,10 +124,19 @@ static void Exercise(bool restart, bool named) {
     pane=side?&right:&left;
     target=side?&left:&right;
     left.Navigate((dir/"left").c_str()); right.Navigate((dir/"right").c_str());
+    if (named) {
+      Listi::Job unconfirmed;
+      bool refused = false;
+      try { target->BindTransferDestination(unconfirmed); }
+      catch (const std::runtime_error&) { refused = true; }
+      Check(target->IsScanning() && refused && unconfirmed.expectedDestination.device < 0,
+            "navigation cannot bind the destination before its first confirmed scan");
+    }
   }
   Wait("selected panel ready",[&]{
     BAutolock lock(win);
-    return !pane->IsScanning() && pane->LocationValid() && source==pane->Path();
+    return !pane->IsScanning() && pane->LocationValid() && source==pane->Path() &&
+           !target->IsScanning() && target->LocationValid() && other==target->Path();
   });
   const auto receipts=dir/"receipt";
   const auto before=Read(receipts);
@@ -198,13 +208,10 @@ static void Exercise(bool restart, bool named) {
     // and can clear a second selection before the toolbar invocation dispatches.
     Wait("completed transfer receipt and both post-job listings", [&] {
       BAutolock lock(win);
-      return activity().find("Copy: transfer-only.bin · completed") != std::string::npos &&
-             pane->SelectionRevision()>=0 && target->SelectionRevision()>=0 &&
-             source==pane->Path() && other==target->Path() &&
-             target->MatchPattern("transfer-only.bin",false)==1;
-    }, diagnose);
-    {
-      BAutolock lock(win);
+      if (activity().find("Copy: transfer-only.bin · completed") == std::string::npos ||
+          pane->SelectionRevision()<0 || target->SelectionRevision()<0 ||
+          source!=pane->Path() || other!=target->Path() ||
+          target->MatchPattern("transfer-only.bin",false)!=1) return false;
       const auto conflict=source/"ignored.bin";
       struct stat st{};
       Check(pane->IsSource() && pane->MatchPattern("ignored.bin",true)==1 &&
@@ -217,7 +224,16 @@ static void Exercise(bool restart, bool named) {
       auto *copy=dynamic_cast<BButton*>(win->FindView("Transfer"));
       Check(copy && !copy->IsHidden() && copy->IsEnabled() && copy->Invoke()==B_OK,
             "start conflicting copy with the visible enabled toolbar button");
-    }
+      // The click is queued on this locked window. Start the same rescan as a
+      // pending directory notification before dispatch; no timing assumptions.
+      target->Reload();
+      Check(target->IsScanning() && !target->LocationValid(),
+            "destination listing is refreshing before copy dispatch");
+      const auto [device, inode] = target->FolderIdentity();
+      std::cout << "Queued Transfer during destination refresh: " << target->Path()
+                << " device=" << device << " inode=" << inode << std::endl;
+      return true;
+    }, diagnose);
     int64 request = -1;
     Wait("real ignored.bin copy paused with an enabled Skip decision",[&] {
       BAutolock lock(win);
@@ -261,7 +277,9 @@ static void Exercise(bool restart, bool named) {
       return skipButton() && skipButton()->IsHidden() &&
              activity().find("Copy: ignored.bin · 1 skipped")!=std::string::npos;
     }, diagnose);
-    Check(Read(dir/"right"/"ignored.bin")=="rightignored.bin","original destination retained");
+    Check(Read(source/"ignored.bin")=="leftignored.bin" && Read(other/"ignored.bin")=="rightignored.bin",
+          "Skip retains distinct original source and destination bytes");
+    std::cout << "PASS conflict request " << request << " skipped once; both originals unchanged" << std::endl;
   }
   if (restart) {
     const auto accepted=Read(receipts);

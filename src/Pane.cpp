@@ -837,9 +837,12 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   if (!scanner && !IsSearchList())
     StartDirectoryReader();
   receivedRows = {};
+  // Refreshing the rows does not change the confirmed destination directory.
+  // Keep its identity for transfer preflight, never for a new or failed visit.
+  if (!(refresh && sameDirectory && locationValid && path[0] == '/'))
+    folderIdentity = {-1, -1};
   scanning = true;
   locationValid = false;
-  folderIdentity = {-1, -1};
   sidebar->UpdateLocation();
   refreshPending = false;
   serial++;

@@ -24,8 +24,10 @@ void Pane::BindTransferDestination(Listi::Job &job) const {
   job.destination = Path();
   if (!job.destination.empty() && job.destination.front() == '/') {
     const auto [device, node] = FolderIdentity();
-    if (!LocationValid() || device < 0 || node < 0 || IsSearchList())
+    if ((!LocationValid() && !IsScanning()) || device < 0 || node < 0 || IsSearchList())
       throw std::runtime_error("Wait for the destination folder to load, or reload it.");
+    if (Listi::InterruptedVolumes().ContainsDevice(device))
+      throw std::runtime_error(Listi::kUnavailableVolumeText);
     job.expectedDestination = {int32_t(device), node};
   } else {
     entries.BindArchiveView(job, job.destination);

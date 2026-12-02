@@ -207,6 +207,10 @@ void LocalDestinationCases(BWindow *window, WorkspaceSplit &split, BrowserReplie
         if (replace) {
           fs::rename(shown, held);
           fs::create_directory(shown);
+          if (route == PanelMove) {
+            destination.Reload();
+            Check(destination.IsScanning(), "replacement is not yet a confirmed destination");
+          }
         }
         BMessage move(paste ? kClipboardPaste : kMove);
         window->MessageReceived(&move);
