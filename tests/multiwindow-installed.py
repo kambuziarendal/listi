@@ -168,9 +168,13 @@ def move_selection_history(root, browser):
     target.mkdir()
     payloads = {"two words.txt": b"first\x00file", "second.txt": b"other\nbytes"}
     identities = {}
-    for name, payload in payloads.items():
+    attribute = "Listi:ReviewMarker"
+    markers = {}
+    for number, (name, payload) in enumerate(payloads.items(), start=1):
         entry = source / name
         entry.write_bytes(payload)
+        subprocess.run(["addattr", "-t", "int32", attribute, str(number), entry], check=True)
+        markers[name] = subprocess.check_output(["catattr", "-r", attribute, entry])
         identities[name] = entry.stat()
     guard = target / "unrelated.txt"
     guard.write_bytes(b"leave me here")
@@ -183,13 +187,18 @@ def move_selection_history(root, browser):
                  and hey("get", "PathReady", *window) == "true",
                  f"installed file history: opened {folder.name}")
 
-    def verify(location, absent, label):
+    def verify(location, absent, label, original_move=False):
         wait_for(lambda: all((location / name).is_file() and not (absent / name).exists()
                              for name in payloads) and hey("get", "Busy", *window) == "false",
                  label)
         for name, payload in payloads.items():
             entry = location / name
-            assert os.path.samestat(identities[name], entry.stat()) and entry.read_bytes() == payload
+            if original_move:
+                assert os.path.samestat(identities[name], entry.stat())
+            # BFS may republish a regular file under an exclusively reserved
+            # name during replay. Its bytes and attributes must still match.
+            assert entry.read_bytes() == payload
+            assert subprocess.check_output(["catattr", "-r", attribute, entry]) == markers[name]
         assert os.path.samestat(guard_stat, guard.stat()) and guard.read_bytes() == b"leave me here"
 
     browse(source)
@@ -201,7 +210,7 @@ def move_selection_history(root, browser):
     menu(browser, "Cut")
     browse(target)
     menu(browser, "Paste into active folder")
-    verify(target, source, "installed Cut and Paste moved the selected group")
+    verify(target, source, "installed Cut and Paste moved the selected group", original_move=True)
     for command, location, absent in (("Undo file action", source, target),
                                       ("Redo file action", target, source)):
         item = ("of", "MenuItem", command, "of", "Menu", "Files", "of", "MenuBar", *window)
