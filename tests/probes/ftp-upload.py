@@ -155,6 +155,9 @@ def run_suite(client, directory, cert, key, tls):
         assert all(p.read_bytes() == payload for p in folder.iterdir())
         assert set(commands) == {"STOU"}
         print(f"PASS {scheme} two simultaneous unique uploads retain both copies", flush=True)
+        payload = b""
+        source.write_bytes(payload)
+        run("empty", occupied=True, succeeds=True)
     finally:
         server.close_all()
         thread.join(2)

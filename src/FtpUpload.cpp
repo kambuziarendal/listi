@@ -96,6 +96,11 @@ public:
       if (shutdown(socket, SHUT_WR)) throw std::runtime_error("Cannot finish the FTP data connection.");
       return;
     }
+    // Attach the CONNECT_ONLY handle to its data connection even when the
+    // source produced no writes. A zero-byte send does not alter the payload.
+    size_t sent = 0;
+    const auto activated = LIBCALL(Curl(), curl_easy_send)(curl, "", 0, &sent);
+    if (activated != CURLE_AGAIN) RequireCurl(activated);
     curl_tlssessioninfo *info = nullptr;
     RequireCurl(LIBCALL(Curl(), curl_easy_getinfo)(curl, CURLINFO_TLS_SSL_PTR, &info));
     if (!info || info->backend != CURLSSLBACKEND_OPENSSL || !info->internals)
