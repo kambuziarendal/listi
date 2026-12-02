@@ -3,9 +3,8 @@
 Open the local library folder in a pane and choose **View > Audiobooks…** or
 **View > Podcasts…**. Both views scan that folder and its subfolders without
 following symbolic links or crossing into mounted volumes. Network volumes are
-not supported. Choose the folder for the kind of listening you
-want: Listi does not guess a genre or subscribe to online feeds. No F-key is
-required.
+not supported. The menu choice determines how Listi groups the files; it does
+not guess their genre or subscribe to online feeds.
 
 ## Books
 
