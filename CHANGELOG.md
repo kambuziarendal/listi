@@ -2,7 +2,7 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
 
-## 0.38.0-51 (tested development build)
+## [0.38.0-51 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51)
 
 - The owning browser shows one current action notice. Operations keeps selectable, newest-first receipts with timestamps and full details; failed rows name the recorded cause, and partial transfers begin with the actual counts.
 - If Haiku treats an ordinary text document as an executable and refuses to launch it, Listi can hand the confirmed text to its assigned document application. If the assignment is missing or the file changes, Listi reports the problem rather than opening a different file. Archive guidance and real executable launching are separate paths.

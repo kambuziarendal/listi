@@ -11,15 +11,19 @@ The [tested milestone index](https://github.com/kambuziarendal/listi/blob/docs/r
 - **E-books.** The Ebook folder label is for EPUB reading; Audiobook is a distinct listening label. Inspector and Quick view render EPUB pages locally with Previous and Next.
 - **Upload to servers.** The two-pane Copy workflow supports local regular files to FTP and implicit FTPS under server-assigned names. For an exact name, use SFTP on a server that supports non-replacing publication. See [network locations](GUIDE.md#network-locations) for the limits.
 
-## Before beta: trustworthy file operations
+## Build and test during alpha
+
+There is no locked beta candidate. We build features in small increments, test them on Haiku, and merge alpha-ready changes. A public alpha is an installable package qualified from one exact build. The [development milestone index](https://github.com/kambuziarendal/listi/blob/docs/reviewed-roadmap-5415/docs/ROADMAP.md#in-development) distinguishes tested work from proposals. A broader stress and regression pass comes when we choose a future beta cutoff, not before each development increment.
+
+## Trustworthy file operations
 
 - **Ordinary local rename: verified on Haiku R1/beta6 (BFS, QEMU).** A file or populated folder can be renamed through the normal UI. Native tests also checked that contents and BFS attributes survive and that an occupied name is refused without offering Replace. We accept [Haiku’s check-then-rename race](GUIDE.md#rename-one-file-or-folder) for a single local rename, not for batch operations.
 - **Interrupt a transfer without losing track of the originals.** Keep the browser usable when a device stops responding. Distinguish a cancellation request from a stopped write, report files already delivered, and leave enough information to inspect both sides before retrying. A physical FAT USB disconnect during a write has caused a kernel panic. Do not repeat that test. See the [USB incident record](VERIFICATION.md#physical-usb-disconnect-during-copy).
 - **Check metadata as well as file bytes.** Exercise moves between archives, filesystems and server folders that represent names, ownership, attributes or timestamps differently. If the destination cannot preserve required information, retain the source and explain what happened.
 - **Measure browsing under load.** Compare navigation and cancellation with Tracker on the same Haiku hardware, and measure trees of small files separately from large copies. The existing [folder refresh measurements](VERIFICATION.md#folder-refresh-measurements-0380-development) are from a VM, not a hardware comparison.
-- **Revision 49 published as a BFS-tested alpha.** See the [tested artifact and its limits](VERIFICATION.md#0380-49-public-alpha). Public beta remains on hold pending the physical FAT/USB issue. For subsequent candidates: Keep portable checks, native Haiku tests and installed-package tests distinct. Record which package, hardware or VM and filesystem were actually exercised; do not infer support for a different server or device. See [qualification gates](CI.md).
+- **Publish test evidence with each alpha.** See [revision 51 and its limits](VERIFICATION.md#0380-51-public-alpha). Keep portable checks, native Haiku tests and installed-package tests distinct. Record which package, hardware or VM and filesystem were actually exercised; do not infer support for a different server or device. See [qualification gates](CI.md).
 
-## Operations withheld in beta
+## Current limits in the packaged alpha
 
 - **Bulk rename beyond regular files:** [Apply and Undo for ordinary local files](GUIDE.md#bulk-rename) must not be generalized to directories or special entries by replacing a reserved destination with a blind rename. Support additional entry types only where publication and recovery can preserve unrelated entries.
 - **FTP and FTPS replacement or rename:** The upload path asks the server to create a new file with STOU; it does not rename a staged file over a chosen name. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option.
@@ -55,7 +59,7 @@ On this branch, [Details and the file board](GUIDE.md#file-board) use the same `
 
 **Temporary folder sharing comes last.** Let the user explicitly share a folder for download on the local network. Preview what is included, offer a time-limited one-use link and let the user stop sharing. Ordinary browsing never starts a server.
 
-## Candidates after beta 1
+## Ideas for later increments
 
 For the existing folder and selection workflows, the first two ideas remain the priorities for discussion. None of these is a commitment for the beta.
 
@@ -69,7 +73,7 @@ For the existing folder and selection workflows, the first two ideas remain the 
 | Reach an action without searching menus | Use the active panel's menus, buttons and shortcuts | Find actions, folders and working sets in one keyboard palette. |
 | Review duplicate files | Review local regular files by verified SHA-256 contents, exact filename or byte length across chosen folders; name and size matches do not compare contents | Extend read-only matching to further columns or metadata, without treating matches as permission to delete. |
 
-## Post-beta feature plan
+## Further feature work
 
 These are proposed increments, not beta requirements. Start each increment by checking the current implementation and guide: extend the existing comparison, search-result panel, Shelf, Inspector and job queue rather than creating a second version. Ship and verify each tool independently.
 

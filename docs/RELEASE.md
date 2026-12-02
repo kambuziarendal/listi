@@ -2,7 +2,7 @@
 
 A merged change is available in source, not necessarily as a download. [GitHub releases](https://github.com/kambuziarendal/listi/releases) lists published packages; the [verification notes](VERIFICATION.md) also cover test packages that were not released.
 
-The public alpha follows the newest application package that has passed this procedure and is ready for wider testing. The [0.38.0-49 record](VERIFICATION.md#0380-49-public-alpha) shows the source, binary digest, installed tests and limits for one such promotion. A rebuild with the same version number is not the same artifact.
+The public alpha follows the newest application package that has passed this procedure and is ready for wider testing. The [0.38.0-51 record](VERIFICATION.md#0380-51-public-alpha) shows the source, binary digest, installed tests and limits for one such promotion. A rebuild with the same version number is not the same artifact.
 
 Use this procedure to qualify a specific binary:
 

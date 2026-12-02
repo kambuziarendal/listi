@@ -4,7 +4,7 @@ Pick a task below to see how it works on Haiku. If you're new to Listi, start wi
 
 [Download the public alpha](../README.md#install) · [Detailed workflow guide](GUIDE.md) · [Release history](../CHANGELOG.md)
 
-This tour describes the **[0.38.0-50 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-50)**. Try it with two folders of copied files on BFS. The original tour screenshots show revision 23; the [workflow guide](GUIDE.md) also has revision 49 screenshots. [Screenshot notes](screenshots/CREDITS.md) · [What was tested](VERIFICATION.md#0380-50-public-alpha)
+This tour describes the **[0.38.0-51 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51)**. Try it with two folders of copied files on BFS. The original tour screenshots show revision 23; the [workflow guide](GUIDE.md) also has revision 49 screenshots. [Screenshot notes](screenshots/CREDITS.md) · [What was tested](VERIFICATION.md#0380-51-public-alpha)
 
 [Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Restore versions](#go-back-to-an-earlier-version) · [Preview and edit](#look-inside-a-file) · [Organise](#organise-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
 
