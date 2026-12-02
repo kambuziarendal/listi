@@ -7,9 +7,11 @@
 #include "SelectionQuickView.h"
 #include <Application.h>
 #include <Autolock.h>
+#include <Bitmap.h>
 #include <Button.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
+#include <Screen.h>
 #include <StringView.h>
 #include <Window.h>
 #include <filesystem>
@@ -54,7 +56,32 @@ void Open(BWindow &window) {
   Check(static_cast<BInvoker *>(item)->Invoke() == B_OK, "invoke View menu");
 }
 
-void Visible(BWindow &window, const fs::path &file, size_t number, size_t total, bool missing = false) {
+enum class Swatch { Red, Blue, Background };
+
+bool PreviewPixels(ImagePreview &preview, Swatch expected) {
+  auto middle = preview.ConvertToScreen(BPoint(preview.Bounds().Width()/2, preview.Bounds().Height()/2));
+  BRect sample(middle.x-2, middle.y-2, middle.x+2, middle.y+2);
+  BBitmap *raw = nullptr;
+  if (BScreen(preview.Window()).GetBitmap(&raw, false, &sample) != B_OK || !raw)
+    return false;
+  std::unique_ptr<BBitmap> bitmap(raw);
+  const auto background = ui_color(B_PANEL_BACKGROUND_COLOR);
+  const auto *bits = static_cast<const uint8 *>(bitmap->Bits());
+  for (int y = 0; y <= bitmap->Bounds().IntegerHeight(); ++y) {
+    for (int x = 0; x <= bitmap->Bounds().IntegerWidth(); ++x) {
+      const auto *pixel = bits + y*bitmap->BytesPerRow() + 4*x;
+      if (expected == Swatch::Red && !(pixel[2] > 190 && pixel[1] < 60 && pixel[0] < 60)) return false;
+      if (expected == Swatch::Blue && !(pixel[0] > 185 && pixel[1] < 60 && pixel[2] < 60)) return false;
+      if (expected == Swatch::Background &&
+          (pixel[2] != background.red || pixel[1] != background.green || pixel[0] != background.blue))
+        return false;
+    }
+  }
+  return true;
+}
+
+void Visible(BWindow &window, const fs::path &file, size_t number, size_t total, Swatch swatch) {
+  const bool missing = swatch == Swatch::Background;
   Wait(window, "wrong inline file or selection position", [&] {
     auto *view = window.FindView("selection quick view");
     if (!view || view->IsHidden()) return false;
@@ -65,8 +92,12 @@ void Visible(BWindow &window, const fs::path &file, size_t number, size_t total,
     return preview && position && position->Text() == text &&
         preview->File() == (missing ? "" : file.string()) &&
         static_cast<BButton *>(view->FindView("previous selected"))->IsEnabled() == (number > 1) &&
-        static_cast<BButton *>(view->FindView("next selected"))->IsEnabled() == (number < total);
+        static_cast<BButton *>(view->FindView("next selected"))->IsEnabled() == (number < total) &&
+        PreviewPixels(*preview, swatch);
   });
+  std::cout << "PASS inline preview: " << file.filename() << " ("
+            << (missing ? "background" : swatch == Swatch::Red ? "red" : "blue")
+            << " pixels)" << std::endl;
 }
 
 void Close(BWindow &window) {
@@ -81,7 +112,7 @@ void Run(const fs::path &root) {
   fs::create_directory(root/"right");
   const auto folder = root/"right";
   for (int i = 1; i <= 6; ++i) {
-    fs::copy_file(i % 2 ? "tests/photo-calendar/red.jpg" : "tests/photo-calendar/blue.jpg",
+    fs::copy_file(i % 2 ? "tests/photo-calendar/blue.jpg" : "tests/photo-calendar/red.jpg",
                   folder/("pick" + std::to_string(i) + ".jpg"));
   }
   // Unselected names sort between selected items. Extra rows give us real scroll.
@@ -128,15 +159,15 @@ void Run(const fs::path &root) {
     Check(permanentInspector && !permanentInspector->IsHidden(), "permanent Inspector visible");
   }
   Open(*window);
-  Visible(*window, selected[0], 1, 6);
+  Visible(*window, selected[0], 1, 6, Swatch::Red);
   Key(*window, B_LEFT_ARROW);
   for (size_t i = 1; i < 6; ++i) {
     Key(*window, B_RIGHT_ARROW);
-    Visible(*window, selected[i], i+1, 6);
+    Visible(*window, selected[i], i+1, 6, i % 2 ? Swatch::Blue : Swatch::Red);
   }
   Key(*window, B_RIGHT_ARROW);
   Key(*window, B_LEFT_ARROW);
-  Visible(*window, selected[4], 5, 6);
+  Visible(*window, selected[4], 5, 6, Swatch::Red);
   Close(*window);
   {
     BAutolock lock(window);
@@ -155,11 +186,11 @@ void Run(const fs::path &root) {
     Check(pane.MatchPattern("pick3.jpg", true) == 1, "single-file selection");
   }
   Open(*window);
-  Visible(*window, folder/"pick3.jpg", 1, 1);
+  Visible(*window, folder/"pick3.jpg", 1, 1, Swatch::Blue);
   // Retain the original inode while placing a different file at the same path.
   fs::rename(folder/"pick3.jpg", root/"original.jpg");
-  fs::copy_file("tests/photo-calendar/blue.jpg", folder/"pick3.jpg");
-  Visible(*window, folder/"pick3.jpg", 1, 1, true);
+  fs::copy_file("tests/photo-calendar/red.jpg", folder/"pick3.jpg");
+  Visible(*window, folder/"pick3.jpg", 1, 1, Swatch::Background);
   Close(*window);
   window->Lock();
   window->Quit();
