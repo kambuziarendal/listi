@@ -27,6 +27,11 @@ book and restores its part and time. **Play from time** resumes there through
 Haiku's installed decoder and audio output. A replaced or missing bookmarked
 file is not silently treated as the original.
 
+Ogg files can have sparse seek points. Listi locates the selected time before
+sending audio to the output. When the decoder cannot supply a usable encoded
+packet timestamp it counts frames from the beginning in the background. You
+can pause or close the view while it is finding the position.
+
 While Listi plays, the position advances with the audio frames sent to the
 output, so timing has audio-buffer precision. It saves about every 15 seconds,
 on pause, when leaving the part, and when closing the view. Playback advances

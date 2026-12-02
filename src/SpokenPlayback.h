@@ -8,9 +8,10 @@ namespace Listi {
 // progress files: decoded frames and bookmark state are managed separately.
 class SpokenPlayback {
 public:
-  SpokenPlayback(const SpokenPart& part, int64_t ms);
+  SpokenPlayback(const SpokenPart& part, int64_t ms, int64_t fileEndMs);
   ~SpokenPlayback();
   int64_t PositionMs() const;
+  bool Preparing() const;
   bool Ended() const;
   bool Failed() const;
 private:

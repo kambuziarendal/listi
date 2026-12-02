@@ -71,6 +71,7 @@ class SpokenWindow final : public BWindow {
   std::unique_ptr<SpokenPlayback> playback;
   std::unique_ptr<BMessageRunner> timer;
   bigtime_t lastCheckpoint = 0;
+  bool showingPreroll = false;
 
   void Status(const std::string& message) {
     status->SetText(message.c_str());
@@ -152,11 +153,19 @@ class SpokenWindow final : public BWindow {
     return ms;
   }
   void Start(int64_t ms) {
-    auto player = std::make_unique<SpokenPlayback>(Part(), ms);
+    const auto& parts = Group().parts;
+    size_t last = partIndex;
+    while (last+1 < parts.size() && parts[last+1].path == Part().path) ++last;
+    auto player = std::make_unique<SpokenPlayback>(Part(), ms, parts[last].endMs);
     if (!podcasts) Save(ListeningStatus::InProgress, ms);
     playback = std::move(player);
     lastCheckpoint = system_time();
     Controls();
+    showingPreroll = playback->Preparing();
+    if (showingPreroll) Status("Finding the saved position… Use Pause to stop.");
+    else PlayingStatus();
+  }
+  void PlayingStatus() {
     Status(podcasts ? "Playing. The episode is marked played at the end." :
                        "Playing. Bookmarks update while listening and on pause.");
   }
@@ -179,12 +188,13 @@ class SpokenWindow final : public BWindow {
     if (store && !podcasts) Save(ListeningStatus::InProgress, pos);
   }
   void Tick() {
-    if (!playback) return;
+    if (!playback || playback->Preparing()) return;
     if (playback->Failed()) {
       Stop(true);
       Status("Playback stopped: the decoder could not continue.");
       return;
     }
+    if (showingPreroll) { showingPreroll = false; PlayingStatus(); }
     const auto ms = playback->PositionMs();
     LocatePlayback(ms);
     if (playback->Ended()) {
