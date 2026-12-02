@@ -48,12 +48,19 @@ size_t SpokenPlaybackSource::Render(void* dst, size_t count) {
   size_t copied = 0;
   while (count >= frameBytes && !ended && !failed) {
     if (offset == available && !NextPacket()) break;
-    const auto bytes = std::min(count - count%frameBytes, available - offset);
+    size_t frames = std::min(count, available - offset) / frameBytes;
+    if (framesRemaining >= 0 && frames > static_cast<uint64_t>(framesRemaining))
+      frames = static_cast<size_t>(framesRemaining);
+    const auto bytes = frames * frameBytes;
     std::memcpy(data + copied, packet.data() + offset, bytes);
     offset += bytes;
     copied += bytes;
     count -= bytes;
-    playedFrames += bytes / frameBytes;
+    playedFrames += frames;
+    if (framesRemaining >= 0) {
+      framesRemaining -= frames;
+      if (!framesRemaining) ended = true;
+    }
   }
   return copied;
 }
@@ -138,6 +145,8 @@ media_raw_audio_format SpokenPlaybackSource::Open(const SpokenPart& part, int64_
   startMs = ms;
   char magic[4];
   const bool ogg = input.ReadAt(0, magic, sizeof(magic)) == sizeof(magic) && !memcmp(magic, "OggS", 4);
+  AudioMetadata oggInfo;
+  if (ogg) oggInfo = ReadAudioMetadata(part.path, st);
   if (ms > 0 && ogg) {
     // Haiku's Ogg extractor can report the requested time while supplying
     // PCM from an earlier page. Count decoded frames instead of trusting it.
@@ -145,7 +154,7 @@ media_raw_audio_format SpokenPlaybackSource::Open(const SpokenPart& part, int64_
     // Short jumps are cheap and sample exact when decoded from the start.
     // Do not decode hours of audio just to resume a long chapter.
     if (ms >= 30000) {
-      const auto kind = ReadAudioMetadata(part.path, st).format;
+      const auto& kind = oggInfo.format;
       if (kind == "Ogg Vorbis" || kind == "Ogg Opus") {
         if (!SeekOggPage(*track, ms * 1000, kind == "Ogg Vorbis", anchor)) {
           audio = OpenTrack();
@@ -161,6 +170,16 @@ media_raw_audio_format SpokenPlaybackSource::Open(const SpokenPart& part, int64_
       throw std::runtime_error("The decoder could not seek to that listening position.");
     if (actual < ms*1000) discardFrames = std::llround((ms*1000 - actual)*rate/1000000);
     else startMs = actual/1000;
+  }
+  // The decoder may return padding beyond the final Ogg granule, then an
+  // error instead of EOF. Stop at the sample boundary, not a rounded GUI time.
+  if (oggInfo.playableFrames > 0 && oggInfo.playableRate == rate) {
+    const auto startFrame = std::llround(ms * rate / 1000.0);
+    if (startFrame >= oggInfo.playableFrames)
+      throw std::runtime_error("Choose a position before the end of the file.");
+    framesRemaining = oggInfo.playableFrames - startFrame;
+  } else {
+    framesRemaining = -1;
   }
   endMs = fileEndMs > 0 ? fileEndMs : track->Duration() / 1000;
   return audio;

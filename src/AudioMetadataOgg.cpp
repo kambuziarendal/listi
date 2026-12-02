@@ -161,8 +161,11 @@ void Duration(Region file, uint32_t serial, uint32_t rate, uint32_t preSkip,
     if (length != tail.size() - p)
       continue;
     const uint64_t granule = (uint64_t(LE(h + 10)) << 32) | LE(h + 6);
-    if (granule > preSkip && granule <= uint64_t(INT64_MAX))
+    if (granule > preSkip && granule <= uint64_t(INT64_MAX)) {
+      info.playableFrames = granule - preSkip;
+      info.playableRate = rate;
       info.tags.durationMs = Milliseconds(granule - preSkip, rate);
+    }
     return;
   }
 }

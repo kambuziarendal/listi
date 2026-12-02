@@ -44,6 +44,10 @@ static void Check(const SpokenPart& part, int64_t duration, int64_t mark) {
   assert(!resumed.failed && std::abs(resumed.PositionMs() - duration) < 60);
   const size_t offset = std::llround(mark * double(format.frame_rate) / 1000) * channels;
   if (mark < 30000) {
+    // This 24 s Vorbis fixture has exactly 529200 playable mono frames. A
+    // Media Kit buffer can include another 336 frames of encoder padding.
+    if (duration == 24000 && channels == 1 && format.frame_rate == 22050)
+      assert(baseline.size() == 529200);
     assert(baseline.size() == offset + resumedAudio.size());
     assert(std::equal(resumedAudio.begin(), resumedAudio.end(), baseline.begin() + offset));
     printf("PASS sample-exact Ogg resume at %lld ms\n", static_cast<long long>(mark));

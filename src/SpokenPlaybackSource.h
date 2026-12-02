@@ -27,6 +27,7 @@ private:
   std::vector<uint8_t> packet;
   size_t offset = 0, available = 0, frameBytes = 0;
   int64_t discardFrames = 0, startMs = 0, endMs = 0;
+  int64_t framesRemaining = -1;
   double rate = 0;
   std::atomic<int64_t> playedFrames{0};
 };
