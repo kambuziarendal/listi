@@ -24,7 +24,14 @@ Listi is a native Haiku file manager for people who work with selections and a s
 
 These are product priorities, not new conditions for public beta. The first prototype is the file board; the first deliverable on the music branch is album view with playlist export.
 
+**Before and after a copy.** Among the new proposals, these two improvements take priority over additional views:
+
+1. **Before:** if a check finds a problem, show a short count and let the user inspect the affected files and reasons. Reuse the FAT32 and filename checks. Do not scan remote trees while the user is selecting files. A different size does not prove a partial copy, and a preview does not reserve a destination name.
+2. **After:** use the existing job reports to answer “Which files arrived?” Distinguish confirmed copies, skipped entries, failures and outcomes that could not be confirmed. Keep names, paths and diagnostics available on demand rather than showing a second log by default. Offer Undo only for a specific operation that can still be safely reversed.
+
 **File board.** In one local BFS folder, show files as cards under Draft, In review and Done. Drag a card to change its status attribute, not its path. Reopening the folder should show the card in its new column at the same file location. Try this before expanding to Shelf collections, search results or grouping by another attribute such as project or client.
+
+In Details view, reuse the board's status attribute rather than creating a second label system. Show its text as well as any optional colour. Start with explicit editing on one writable BFS file; ordinary clicks still select.
 
 **Music, in delivery order:**
 
@@ -33,12 +40,14 @@ These are product priorities, not new conditions for public beta. The first prot
 3. **Album health and artwork.** Show gaps in local numbering, inconsistent album-artist names and absent artwork. Report a track as missing from a release only against the chosen edition's track list. Prefer local artwork; offer a Cover Art Archive lookup for that edition. Show the cover in album view and Folder Peek; setting a folder icon is a separate choice.
 4. **Find likely recordings across formats.** Compare acoustic fingerprints when available or calculate them on request. Label FLAC/MP3 matches as possible recordings of the same performance, not byte-identical duplicates or candidates for automatic deletion.
 
+**Browse a selection in Quick view (after beta).** Start here before adding file-family operations. With six images selected, let the arrows step through just those six in displayed order. Escape returns to the same focus, scroll position and selection. Keep Space for selecting files; video scrubbing is not required for the first increment.
+
 **Photos and related files, in order:**
 
 1. **Photo calendar.** Browse by EXIF capture day, month or year. Keep unknown capture dates in a separate group rather than substituting file modification time.
-2. **File families, starting with RAW/JPEG pairs.** Show RAW, JPEG and XMP companions as a collapsible group. Reveal every member and let the user confirm or break the association. Extend later to video/subtitles, SVG/PNG exports and audio/CUE/artwork. Grouping alone does not select companions for move or deletion; any future family operation must show the filenames first and report partial results.
+2. **File families, starting with RAW/JPEG pairs (after beta).** Show RAW, JPEG and XMP companions as a collapsible group. Reveal every member and let the user confirm or break the association. Extend later to video/subtitles, SVG/PNG exports and audio/CUE/artwork. Offer copying the group explicitly. Grouping alone does not select companions for move, rename or deletion; any family operation must show the filenames first and report partial results.
 
-**Copy feedback.** An optional Haiku system sound once per completed copy job is a small independent improvement; a failure sound can be considered separately. Build on existing [per-volume estimates](GUIDE.md) with a graph of measured transfer rate over time for each destination disk. Label what was measured: job throughput alone does not identify the bottleneck.
+**Copy feedback.** An optional Haiku system sound once per completed copy job is a small independent improvement; a failure sound can be considered separately. Build on existing [per-volume estimates](GUIDE.md) with measured transfer speed; keep a per-destination graph in Details. Job throughput alone does not identify the bottleneck. Per-destination throttling is a separate idea, not a prerequisite.
 
 **Temporary folder sharing comes last.** Let the user explicitly share a folder for download on the local network. Preview what is included, offer a time-limited one-use link and let the user stop sharing. Ordinary browsing never starts a server.
 
