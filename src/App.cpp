@@ -331,7 +331,7 @@ public:
       BMessenger(services).SendMessage(&saved);
       return;
     }
-    if (m->what == 'isav' || m->what == Listi::kSearchHistoryChanged) {
+    if (m->what == 'isav' || m->what == Listi::kSearchHistoryChanged || m->what == kMusicRecognitionApplied) {
       SendNotices(m->what, m);
       return;
     }

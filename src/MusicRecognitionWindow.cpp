@@ -385,6 +385,7 @@ private:
           BMessage notice(kMusicRecognitionApplied);
           notice.AddString("folder", folder.c_str());
           target.SendMessage(&notice);
+          if (be_app) be_app->PostMessage(&notice);
         }
       } catch (const std::exception& problem) {
         completed.AddString("error", problem.what());
