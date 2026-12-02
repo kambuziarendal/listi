@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
+#include <map>
+#include <set>
 #include <cstring>
 #include <stdexcept>
 #include <strings.h>
@@ -77,6 +79,7 @@ AlbumTrack ReadTrack(const std::string &path, const struct stat &st, int disc, b
   auto &tags = track.tags;
   tags = ReadAlbumTags(path, st, pictureSeen);
   const auto chosen = RecognizedMusicTags(path, st);
+  track.edition = RecognizedMusicEdition(path, st);
   BNode node(path.c_str());
   auto field = [&](std::string &tag, const std::string &accepted, const char *key) {
     if (!accepted.empty()) tag = accepted;
@@ -216,6 +219,64 @@ std::string DiscNumberingStatus(const std::vector<AlbumTrack> &tracks, size_t be
   std::string text = gaps.empty() ? "No gaps between local numbers" : "Local number gaps: " + gaps;
   if (unknown) text += "; unnumbered: " + std::to_string(unknown);
   return text;
+}
+
+std::string AlbumReleaseId(const std::vector<AlbumTrack> &tracks, bool &mixed) {
+  mixed = false;
+  std::string id;
+  for (const auto &track : tracks) {
+    const auto &current = track.edition.releaseId;
+    if (current.empty()) continue;
+    if (!id.empty() && current != id) {
+      mixed = true;
+      return {};
+    }
+    id = current;
+  }
+  return id;
+}
+
+std::string CompareAlbumEdition(const std::vector<AlbumTrack> &local,
+                                const AlbumEditionReply &reply) {
+  bool mixed;
+  const auto release = AlbumReleaseId(local, mixed);
+  if (release.empty() || release != reply.releaseId)
+    return "Not compared: no single matching release ID.";
+  if (!reply.complete || reply.tracks.empty())
+    return "Not compared: " + (reply.listStatus.empty() ? "edition track list incomplete." :
+                                                         reply.listStatus);
+
+  // A recording may occur twice on one release. Only a specific, unique
+  // release-track ID at the accepted disc and position establishes presence.
+  std::map<std::string, const EditionTrack *> entries;
+  std::set<std::pair<int, int>> positions;
+  for (const auto &entry : reply.tracks) {
+    if (entry.id.empty() || entry.disc < 1 || entry.position < 1 ||
+        !entries.emplace(entry.id, &entry).second ||
+        !positions.emplace(entry.disc, entry.position).second)
+      return "Not compared: ambiguous edition track list.";
+  }
+  std::set<std::string> present;
+  for (const auto &item : local) {
+    const auto &choice = item.edition;
+    const auto found = entries.find(choice.trackId);
+    if (choice.releaseId != release || found == entries.end() ||
+        found->second->disc != choice.disc || found->second->position != choice.position ||
+        !present.insert(choice.trackId).second)
+      return "Not compared: one or more local files have no unique match to this edition.";
+  }
+  std::string report;
+  int disc = 0;
+  for (const auto &entry : reply.tracks) {
+    if (present.count(entry.id)) continue;
+    if (entry.disc != disc) {
+      disc = entry.disc;
+      if (!report.empty()) report += "\n";
+      report += "Disc " + std::to_string(disc) + " missing locally:";
+    }
+    report += "\n  " + std::to_string(entry.position) + ". " + DisplayPathBytes(entry.title);
+  }
+  return report.empty() ? "All listed edition tracks are present locally." : report;
 }
 
 void ExportAlbumPlaylist(const std::vector<AlbumTrack> &selected, const std::string &destination) {

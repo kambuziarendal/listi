@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "MusicRecognitionStore.h"
+#include "AlbumEdition.h"
 
 namespace Listi {
 struct AlbumTrack {
   MusicSource source;
   MusicTags tags;
   std::string format;
+  MusicEditionSelection edition{};
 };
 struct Album {
   std::vector<AlbumTrack> tracks;
@@ -18,5 +20,9 @@ Album ReadAlbum(const std::string &folder);
 // These ranges are one album or disc group in ReadAlbum's display order.
 std::string AlbumArtistStatus(const std::vector<AlbumTrack> &tracks, size_t begin, size_t end);
 std::string DiscNumberingStatus(const std::vector<AlbumTrack> &tracks, size_t begin, size_t end);
+// A single saved release can be known even when some local files have no match.
+std::string AlbumReleaseId(const std::vector<AlbumTrack> &tracks, bool &mixed);
+std::string CompareAlbumEdition(const std::vector<AlbumTrack> &local,
+                                const AlbumEditionReply &reply);
 void ExportAlbumPlaylist(const std::vector<AlbumTrack> &selected, const std::string &destination);
 }

@@ -1024,11 +1024,11 @@ Open a local music folder and choose **View → Album view…**. The window
 groups MP3 and FLAC tracks by album and disc, then orders them by track
 number. It also reads immediate disc folders such as `CD1` or `Disc 2`.
 It uses accepted recognition choices, stored Haiku fields and local tags;
-it never looks up an album online or changes a track. Local cover artwork,
+opening the window never looks up an album online or changes a track. Local cover artwork,
 year and playing time are shown when available. An untagged track keeps its
 filename, and an incomplete album total is labelled as known time.
 
-The album window checks only the files in this folder and its disc folders:
+The local checks use only the files in this folder and its disc folders:
 
 - Each named album compares its **album artist** tags, not the performers of
   individual songs. Two different known values are shown as inconsistent.
@@ -1042,6 +1042,26 @@ The album window checks only the files in this folder and its disc folders:
   file at its root or embedded artwork from the tracks. “Not found” means
   the local reader found none; “could not display” means it found a cover
   candidate but no usable image. The check does not fetch, write or set artwork.
+
+**Compare edition** is a separate online check. First use **Choose edition…**
+(or **Recognize music…** in the file browser), look up the local recordings,
+select the exact release and click **Use selection**. The album window shows
+its MusicBrainz release ID, not the release group. A title alone, an individual
+recording choice or an older saved choice without an ID does not identify an
+edition. If the folder mixes accepted releases, choose one before comparing.
+
+Click **Compare edition** to request the selected release’s track list.
+Missing entries are grouped by disc. Listi needs a complete edition list and
+a unique release-track match for every local file; uncertain matches and
+service errors do not count as missing tracks. To compare another edition,
+use **Choose edition…** again; accepting it clears the previous result.
+Local numbering checks remain available offline.
+
+Local artwork is shown first. **Look up cover…** explicitly requests the
+selected release’s Cover Art Archive image as well as its track list. A
+returned image is a temporary preview; nothing is written to the music,
+its attributes or the folder icon. Changing the accepted edition restores
+the local view and does not trigger a network request.
 
 Click a track, then Command-click to select other, nonadjacent tracks.
 **Export Selected Tracks…** writes a UTF-8 M3U8 playlist with those tracks

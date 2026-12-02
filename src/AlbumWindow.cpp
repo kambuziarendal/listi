@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 #include "AlbumWindow.h"
 #include "Album.h"
+#include "AdaptiveScrollView.h"
+#include "Common.h"
+#include "MusicRecognitionWindow.h"
+#include "ThemeTextView.h"
 #include "DisplayPathBytes.h"
 #include "ExclusiveFileOutput.h"
 #include "InspectorContent.h"
 #include "VirtualFile.h"
 
+#include <Application.h>
 #include <Bitmap.h>
 #include <Button.h>
 #include <FilePanel.h>
@@ -19,6 +24,7 @@
 #include <Window.h>
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -29,7 +35,8 @@
 namespace Listi {
 namespace {
 constexpr uint32 kLoad = 'ablo', kLoaded = 'abld', kSelection = 'absl',
-                 kExport = 'abex', kSave = 'absv';
+                 kExport = 'abex', kSave = 'absv', kChooseEdition = 'abce',
+                 kCompare = 'abcm', kEditionCover = 'abec', kCompared = 'abcp';
 
 std::string Text(const std::string &value, const char *fallback) {
   return value.empty() ? fallback : DisplayPathBytes(value);
@@ -91,7 +98,7 @@ std::string TrackLabel(const AlbumTrack &track) {
 }
 
 class CoverView : public BView {
-  std::unique_ptr<BBitmap> image;
+  const BBitmap *image = nullptr;
 
 public:
   CoverView() : BView("album cover", B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE) {
@@ -101,8 +108,8 @@ public:
     SetExplicitAlignment(BAlignment(B_ALIGN_LEFT, B_ALIGN_TOP));
     SetToolTip("Local album artwork");
   }
-  void SetCover(std::unique_ptr<BBitmap> value) {
-    image = std::move(value);
+  void SetCover(const BBitmap *value) {
+    image = value;
     Invalidate();
   }
   void Draw(BRect) override {
@@ -113,16 +120,16 @@ public:
     const float scale = std::min((area.Width() + 1) / width, (area.Height() + 1) / height);
     BRect target(0, 0, width * scale - 1, height * scale - 1);
     target.OffsetBy((area.Width() - target.Width()) / 2, (area.Height() - target.Height()) / 2);
-    DrawBitmap(image.get(), target);
+    DrawBitmap(image, target);
   }
 };
 
-std::unique_ptr<BBitmap> LoadCover(const Album &album) {
-  if (album.cover.empty() || album.cover.size() > Inspector::ComparisonImageLimit)
+std::unique_ptr<BBitmap> LoadCover(const std::vector<uint8_t> &bytes) {
+  if (bytes.empty() || bytes.size() > Inspector::ComparisonImageLimit)
     return nullptr;
   try {
     return Inspector::DecodeComparisonImage(
-        {reinterpret_cast<const char *>(album.cover.data()), album.cover.size()}, {});
+        {reinterpret_cast<const char *>(bytes.data()), bytes.size()}, {});
   } catch (const std::exception &) {
     // Invalid optional artwork must not prevent browsing the album.
     return nullptr;
@@ -135,6 +142,27 @@ struct LoadedAlbum {
   std::unique_ptr<BBitmap> cover;
   std::string error;
 };
+
+struct EditionJob {
+  std::atomic<bool> cancel{false};
+  std::mutex lock;
+  std::vector<AlbumTrack> verified;
+  std::string comparison, coverStatus, error;
+  std::unique_ptr<BBitmap> cover;
+  bool requestedCover = false;
+};
+
+bool SameEditionInputs(const std::vector<AlbumTrack> &left, const std::vector<AlbumTrack> &right) {
+  if (left.size() != right.size()) return false;
+  for (size_t i = 0; i < left.size(); ++i) {
+    const auto &a = left[i], &b = right[i];
+    if (a.source.path != b.source.path || a.source.stamp != b.source.stamp ||
+        a.edition.releaseId != b.edition.releaseId || a.edition.trackId != b.edition.trackId ||
+        a.edition.disc != b.edition.disc || a.edition.position != b.edition.position)
+      return false;
+  }
+  return true;
+}
 
 // Headings are excluded from selection, but they are content, not disabled commands.
 class HeadingItem : public BStringItem {
@@ -157,7 +185,15 @@ public:
 
 class AlbumWindow : public BWindow {
   const std::string folder;
-  std::shared_ptr<LoadedAlbum> loaded = std::make_shared<LoadedAlbum>();
+  std::shared_ptr<LoadedAlbum> loaded;
+  int64 loadSerial = 0, lookupSerial = 0;
+  std::shared_ptr<EditionJob> job;
+  std::string releaseId, localCoverStatus;
+  std::unique_ptr<BBitmap> localArt, editionArt;
+  BButton *choose, *compare, *lookupCover;
+  BStringView *editionStatus;
+  ThemeTextView *editionResult;
+  BScrollView *editionScroll;
   std::vector<AlbumTrack> tracks;
   CoverView *cover;
   BStringView *coverStatus;
@@ -173,19 +209,53 @@ class AlbumWindow : public BWindow {
     status->SetToolTip(text.c_str());
   }
 
+  void SetCover(const BBitmap *bitmap, const std::string &description) {
+    cover->SetCover(bitmap);
+    coverStatus->SetText(description.c_str());
+    cover->SetToolTip(description.c_str());
+    if (bitmap && cover->IsHidden()) cover->Show();
+    if (!bitmap && !cover->IsHidden()) cover->Hide();
+  }
+
+  void SetReport(const std::string &report) {
+    editionResult->SetText(report.c_str());
+    editionResult->ScrollToOffset(0);
+    if (!report.empty() && editionScroll->IsHidden()) editionScroll->Show();
+    if (report.empty() && !editionScroll->IsHidden()) editionScroll->Hide();
+  }
+
   void Load() {
+    if (job) job->cancel = true;
+    job.reset();
+    releaseId.clear();
+    choose->SetEnabled(false);
+    compare->SetEnabled(false);
+    lookupCover->SetEnabled(false);
+    editionStatus->SetText("Reading accepted edition…");
+    SetReport("");
+    SetCover(nullptr, "");
+    localArt.reset();
+    editionArt.reset();
+    while (rows->CountItems()) delete rows->RemoveItem(rows->CountItems() - 1);
+    tracks.clear();
+    exportButton->SetEnabled(false);
+    Status("Reading local album…");
     try {
-      std::thread([result = loaded, source = folder, target = BMessenger(this)] {
+      loaded = std::make_shared<LoadedAlbum>();
+      std::thread([result = loaded, source = folder, serial = ++loadSerial,
+                   target = BMessenger(this)] {
         {
           std::lock_guard<std::mutex> guard(result->lock);
           try {
             result->album = ReadAlbum(source);
-            result->cover = LoadCover(result->album);
+            result->cover = LoadCover(result->album.cover);
           } catch (const std::exception &error) {
             result->error = error.what();
           }
         }
-        target.SendMessage(kLoaded);
+        BMessage finished(kLoaded);
+        finished.AddInt64("serial", serial);
+        target.SendMessage(&finished);
       }).detach();
     } catch (const std::exception &error) {
       Status(std::string("Could not read album: ") + error.what());
@@ -204,22 +274,29 @@ class AlbumWindow : public BWindow {
       return;
     std::lock_guard<std::mutex> guard(result->lock);
     if (!result->error.empty()) {
+      editionStatus->SetText("");
       Status("Could not read album: " + result->error);
       return;
     }
     tracks = std::move(result->album.tracks);
     if (tracks.empty()) {
+      editionStatus->SetText("");
       Status("No local MP3 or FLAC tracks were found.");
       return;
     }
-    if (result->cover) {
-      coverStatus->SetText("Local cover: found");
-      cover->SetCover(std::move(result->cover));
-      cover->Show();
-    } else {
-      coverStatus->SetText(result->album.coverCandidate ? "Local cover: could not display" :
-                                                        "Local cover: not found");
-    }
+    localArt = std::move(result->cover);
+    localCoverStatus = localArt ? "Local cover: found" : result->album.coverCandidate ?
+        "Local cover: could not display" : "Local cover: not found";
+    SetCover(localArt.get(), localCoverStatus);
+    bool mixed;
+    releaseId = AlbumReleaseId(tracks, mixed);
+    const std::string edition = mixed ? "Different editions accepted for these files" :
+        releaseId.empty() ? "No MusicBrainz edition accepted" : "Edition: " + releaseId;
+    editionStatus->SetText(edition.c_str());
+    editionStatus->SetToolTip(edition.c_str());
+    choose->SetEnabled(tracks.size() <= 256);
+    compare->SetEnabled(!releaseId.empty());
+    lookupCover->SetEnabled(!releaseId.empty());
     size_t end = 0;
     size_t discEnd = 0;
     for (size_t i = 0; i < tracks.size(); ++i) {
@@ -246,6 +323,82 @@ class AlbumWindow : public BWindow {
     Status(std::to_string(tracks.size()) + (tracks.size() == 1 ? " track." : " tracks.") +
            " Select tracks to export a playlist.");
     rows->MakeFocus();
+  }
+
+  void ChooseEdition() {
+    if (tracks.empty() || !choose->IsEnabled()) return;
+    std::vector<std::string> paths;
+    for (const auto &track : tracks) paths.push_back(track.source.path);
+    try { OpenMusicRecognitionWindow(BMessenger(this), std::move(paths)); }
+    catch (const std::exception &error) { SetReport(error.what()); }
+  }
+
+  void Lookup(bool requestCover) {
+    if (job || releaseId.empty()) return;
+    SetCover(localArt.get(), localCoverStatus);
+    editionArt.reset();
+    SetReport(requestCover ? "Looking up this edition and its Cover Art Archive image…"
+                           : "Reading this edition’s MusicBrainz track list…");
+    compare->SetEnabled(false);
+    lookupCover->SetEnabled(false);
+    try {
+      job = std::make_shared<EditionJob>();
+      job->requestedCover = requestCover;
+      std::thread([work = job, id = releaseId, source = folder, serial = ++lookupSerial,
+                   target = BMessenger(this)] {
+        {
+          std::lock_guard<std::mutex> guard(work->lock);
+          try {
+            const auto reply = LookupAlbumEdition(id, work->requestedCover, work->cancel);
+            if (work->cancel) return;
+            if (reply.releaseId != id) throw std::runtime_error("Unexpected release ID.");
+            // Check membership, file revisions and accepted edition again after I/O.
+            work->verified = ReadAlbum(source).tracks;
+            work->comparison = CompareAlbumEdition(work->verified, reply);
+            if (work->requestedCover) {
+              work->cover = LoadCover(reply.cover);
+              work->coverStatus = !reply.cover.empty() && !work->cover ?
+                  "Edition cover could not be displayed." : reply.coverStatus;
+            }
+          } catch (const std::exception &error) { work->error = error.what(); }
+        }
+        if (!work->cancel) {
+          BMessage finished(kCompared);
+          finished.AddInt64("serial", serial);
+          target.SendMessage(&finished);
+        }
+      }).detach();
+    } catch (const std::exception &error) {
+      job.reset();
+      SetReport(error.what());
+      compare->SetEnabled(true);
+      lookupCover->SetEnabled(true);
+    }
+  }
+
+  void FinishComparison() {
+    auto work = std::move(job);
+    if (!work) return;
+    std::lock_guard<std::mutex> guard(work->lock);
+    compare->SetEnabled(true);
+    lookupCover->SetEnabled(true);
+    if (!work->error.empty()) {
+      SetReport("Edition lookup not confirmed: " + work->error);
+      return;
+    }
+    if (!SameEditionInputs(tracks, work->verified)) {
+      Load();
+      return;
+    }
+    std::string report = work->comparison;
+    if (work->requestedCover) {
+      if (work->cover) {
+        editionArt = std::move(work->cover);
+        SetCover(editionArt.get(), "Edition cover: Cover Art Archive");
+      }
+      if (!work->coverStatus.empty()) report += "\n" + work->coverStatus;
+    }
+    SetReport(report);
   }
 
   void PickDestination() {
@@ -308,6 +461,22 @@ public:
     status = new BStringView("album status", "Reading local album…");
     status->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     status->SetTruncation(B_TRUNCATE_END);
+    editionStatus = new BStringView("album edition status", "");
+    editionStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    editionStatus->SetTruncation(B_TRUNCATE_MIDDLE);
+    choose = new BButton("album choose edition", "Choose edition…", new BMessage(kChooseEdition));
+    compare = new BButton("album compare edition", "Compare edition", new BMessage(kCompare));
+    lookupCover = new BButton("album edition cover", "Look up cover…", new BMessage(kEditionCover));
+    choose->SetToolTip("Choose a MusicBrainz release using music recognition (up to 256 files).");
+    lookupCover->SetToolTip("Look up this release in Cover Art Archive. Do not save the image.");
+    for (auto *button : {choose, compare, lookupCover}) button->SetEnabled(false);
+    editionResult = new ThemeTextView("album edition result", B_DOCUMENT_BACKGROUND_COLOR,
+                                      B_DOCUMENT_TEXT_COLOR);
+    editionResult->MakeEditable(false);
+    editionResult->SetWordWrap(true);
+    editionScroll = new AdaptiveScrollView("edition comparison", editionResult, false);
+    editionScroll->SetExplicitMinSize(BSize(0, 80));
+    editionScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 160));
     exportButton = new BButton("album export", "Export Selected Tracks…", new BMessage(kExport));
     exportButton->SetEnabled(false);
     auto *close = new BButton("album close", "Close", new BMessage(B_QUIT_REQUESTED));
@@ -318,11 +487,17 @@ public:
           .Add(cover)
           .Add(scroll)
         .End()
+        .AddGroup(B_HORIZONTAL, 6)
+          .Add(editionStatus).AddGlue().Add(choose).Add(compare).Add(lookupCover)
+        .End()
+        .Add(editionScroll)
         .Add(status)
         .AddGroup(B_HORIZONTAL, 8).AddGlue().Add(close).Add(exportButton).End();
     GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     rows->SetTarget(this);
     cover->Hide();
+    editionScroll->Hide();
+    StartWatching(BMessenger(be_app), kMusicRecognitionApplied);
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     ResizeTo(840, 490);
     CenterOnScreen();
@@ -330,6 +505,7 @@ public:
   }
 
   ~AlbumWindow() override {
+    if (job) job->cancel = true;
     while (rows->CountItems())
       delete rows->RemoveItem(rows->CountItems() - 1);
   }
@@ -340,7 +516,23 @@ public:
       Load();
       return;
     case kLoaded:
-      Render();
+      if (message->GetInt64("serial", -1) == loadSerial) Render();
+      return;
+    case B_OBSERVER_NOTICE_CHANGE:
+      if (message->GetInt32(B_OBSERVE_WHAT_CHANGE, 0) == kMusicRecognitionApplied) {
+        const std::filesystem::path changed(message->GetString("folder", ""));
+        if (changed == folder || changed.parent_path() == folder) PostMessage(kLoad);
+      }
+      return;
+    case kChooseEdition:
+      ChooseEdition();
+      return;
+    case kCompare:
+    case kEditionCover:
+      Lookup(message->what == kEditionCover);
+      return;
+    case kCompared:
+      if (message->GetInt64("serial", -1) == lookupSerial) FinishComparison();
       return;
     case kSelection:
       exportButton->SetEnabled(pending.empty() && rows->CurrentSelection() >= 0);

@@ -67,7 +67,44 @@ static void CheckLocalHealth() {
   assert(AlbumArtistStatus(tracks, 0, 1) == "Album artist: not compared (album unknown)");
 }
 
+static void CheckEditionComparison() {
+  AlbumEditionReply edition;
+  edition.releaseId = "edition-a";
+  edition.complete = true;
+  edition.tracks = {{"a1", "Intro", 1, 1}, {"a2", "One", 1, 2},
+                    {"a3", "Two", 2, 1}, {"a4", "Intro", 2, 2}};
+  std::vector<AlbumTrack> local(2);
+  local[0].edition = {"edition-a", "a1", 1, 1};
+  local[1].edition = {"edition-a", "a3", 2, 1};
+  assert(CompareAlbumEdition(local, edition) ==
+         "Disc 1 missing locally:\n  2. One\nDisc 2 missing locally:\n  2. Intro");
+  auto expectUncertain = [&] {
+    assert(CompareAlbumEdition(local, edition).find("Not compared:") == 0);
+  };
+  edition.complete = false;
+  expectUncertain();
+  edition.complete = true;
+  edition.releaseId = "edition-b";
+  expectUncertain();
+  edition.releaseId = "edition-a";
+  local[1].edition.releaseId = "edition-b";
+  expectUncertain();
+  local[1].edition = {};
+  expectUncertain();
+  local[1].edition = local[0].edition;
+  expectUncertain();
+  local[1].edition = {"edition-a", "a3", 1, 2};
+  expectUncertain();
+  local[1].edition = {"edition-a", "a3", 2, 1};
+  edition.tracks.resize(1);
+  expectUncertain();
+  local.resize(1);
+  assert(CompareAlbumEdition(local, edition) == "All listed edition tracks are present locally.");
+  puts("PASS exact release, disc/position and occurrence IDs; uncertain inputs never imply absence");
+}
+
 int main() {
+  CheckEditionComparison();
   CheckLocalHealth();
   char scratch[] = "/tmp/listi-album-model-XXXXXX";
   assert(mkdtemp(scratch));
