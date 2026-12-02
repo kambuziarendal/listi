@@ -434,7 +434,11 @@ int main() {
     rows->SelectionChanged();
     auto field = Control<BTextControl>(*batch, "row-name");
     Wait(*batch, "selected source in row editor", [&] {
-      return field->IsEnabled() && !strcmp(field->Text(), source);
+      // In a swap the previous row already proposes this source's name.
+      // Use rules becomes disabled only once this unedited row is bound.
+      return rows->CurrentSelection() == selected && field->IsEnabled() &&
+             !strcmp(field->Text(), source) &&
+             !Control<BButton>(*batch, "reset-row-name")->IsEnabled();
     });
     field->SetText(newName);
     Click(*batch, "Set name");
@@ -516,14 +520,18 @@ int main() {
   const auto changedDate = folder / "mtime-change.txt";
   FileContents changed{"same source bytes", 79, LocalNoon(2001, 9, 17)};
   WriteFixture(changedDate, changed);
-  batch = openBatch("mtime-change.txt", 1);
+  const auto peer = folder / "mtime-peer.txt";
+  const FileContents peerContents{"unchanged peer", 80, LocalNoon(2002, 5, 1)};
+  WriteFixture(peer, peerContents);
+  batch = openBatch("mtime-*.txt", 2);
   rows = Control<BColumnListView>(*batch, "rename preview");
   Control<BTextControl>(*batch, "Prefix:")->SetText("{mtime}-");
   EnableDate(*batch);
   Click(*batch, "Update preview");
   const char *oldDateTarget = "2001-09-17-mtime-change.txt";
   Wait(*batch, "mtime-change batch ready", [&] {
-    return rows->CountRows() == 1 && rowMatches("mtime-change.txt", oldDateTarget, "Valid name") &&
+    return rows->CountRows() == 2 && rowMatches("mtime-change.txt", oldDateTarget, "Valid name") &&
+           rowMatches("mtime-peer.txt", "2002-05-01-mtime-peer.txt", "Valid name") &&
            Control<BButton>(*batch, "apply-rename")->IsEnabled();
   });
   changed.modified = LocalNoon(2006, 4, 17);
@@ -531,6 +539,8 @@ int main() {
   closeBatch(*batch, "Apply rename");
   waitForResult("Bulk rename: 0 completed", true);
   VerifyFile(changedDate, changed);
+  VerifyFile(peer, peerContents);
+  assert(!fs::exists(folder / "2002-05-01-mtime-peer.txt"));
   assert(!fs::exists(folder / oldDateTarget) && !fs::exists(folder / "2006-04-17-mtime-change.txt"));
   puts("PASS modification date changed after bulk preview: no stale name was applied");
 
@@ -545,11 +555,16 @@ int main() {
   graphPrefix("stale-");
   const auto stale = folder / "graph-c";
   const auto displaced = folder / "external-original";
+  const auto originalNode = FileStat(stale);
   fs::rename(stale, displaced);
   const FileContents replacement{"replacement", 88, 1000600000};
   WriteFixture(stale, replacement);
+  const auto replacementNode = FileStat(stale);
   closeBatch(*batch, "Apply rename");
   waitForResult("Bulk rename: 0 completed", true);
+  const auto displacedNode = FileStat(displaced), retainedNode = FileStat(stale);
+  assert(displacedNode.st_dev == originalNode.st_dev && displacedNode.st_ino == originalNode.st_ino);
+  assert(retainedNode.st_dev == replacementNode.st_dev && retainedNode.st_ino == replacementNode.st_ino);
   VerifyFile(displaced, originals.at("graph-c"));
   for (const auto &[name, contents] : originals) {
     VerifyFile(folder / name, name == "graph-c" ? replacement : contents);
@@ -557,6 +572,17 @@ int main() {
   }
   VerifyFile(late, occupant);
   puts("PASS source replaced after preview: queued Apply leaves the replacement, displaced original, and other rows intact");
+  // Open the latest refusal using the same notice a user sees. History
+  // displays the selected job, not a running log of every notification.
+  auto *details = Control<BButton>(*browser, "open operation details");
+  assert(details->IsEnabled() && details->Invoke() == B_OK);
+  Wait(*browser, "selected failed bulk job receipt", [&] {
+    auto *history = dynamic_cast<BTextView *>(browser->FindView("history"));
+    return history && !history->IsHidden() &&
+           strstr(history->Text(), "Bulk rename: 0 completed, 0 skipped, 1 errors") &&
+           strstr(history->Text(), "The selected entry changed or is unavailable.");
+  });
+  puts("PASS opened job receipt identifies the failed bulk rename and its source-identity refusal");
   browser->Quit();
   fs::remove_all(folder);
 }
