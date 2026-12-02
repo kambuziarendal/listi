@@ -12,7 +12,8 @@
 #include <Window.h>
 #include <StringView.h>
 #include <StatusBar.h>
-#include <MenuField.h>
+#include <ListView.h>
+#include <StringItem.h>
 #include <MenuItem.h>
 #include <Menu.h>
 #include <TextView.h>
@@ -216,11 +217,11 @@ int main(){
  window->Lock();
  window->queue->PresentEvent(stackedError);
  popup->Lock();
- auto *ack = dynamic_cast<BButton *>(popup->FindView("dismiss operation error"));
+ auto *ack = dynamic_cast<BButton *>(window->FindView("dismiss action notice"));
  check(ack && ack->Message(), "dismiss control has a bound message");
  if (ack && ack->Message()) {
    BMessage acknowledgement(*ack->Message());
-   operationsView->MessageReceived(&acknowledgement);
+   window->queue->PresentEvent(acknowledgement);
  }
  check(window->queue->ErrorDismissed(ids.back()), "dismissal acknowledges the stacked error");
  window->queue->PresentEvent(stackedError);
@@ -317,7 +318,9 @@ int main(){
  const auto pending = window->queue->Enqueue(removed);
  const auto following = window->queue->Enqueue(job(20, 103));
  window->Lock();
- auto picker = dynamic_cast<BMenuField *>(window->FindView("job-picker"));
+ auto *activeRows = dynamic_cast<BListView *>(window->FindView("active jobs"));
+ auto *recentRows =
+     dynamic_cast<BListView *>(window->FindView("recent events"));
  auto historyView = dynamic_cast<BTextView *>(window->FindView("history"));
  auto cancelWaiting = dynamic_cast<BButton *>(window->FindView("cancel-waiting"));
  auto nextPage = dynamic_cast<BButton *>(window->FindView("next-results"));
@@ -325,13 +328,21 @@ int main(){
  window->Unlock();
  // Called under the window lock. Use the same messages as keyboard or mouse input.
  auto select = [&](int64 id) {
-   if (!picker)
+   if (!activeRows || !recentRows)
      return false;
-   for (int32 i = 0; i < picker->Menu()->CountItems(); ++i) {
-     auto item = picker->Menu()->ItemAt(i);
-     if (item->Message() && item->Message()->GetInt64("operation", 0) == id)
-       return item->Messenger().SendMessage(item->Message()) == B_OK;
+   if (!id && recentRows->CountItems()) {
+     recentRows->Select(0);
+     return true;
    }
+   for (auto *list : {activeRows, recentRows})
+     for (int32 i = 0; i < list->CountItems(); ++i) {
+       auto item = static_cast<BStringItem *>(list->ItemAt(i));
+       if (std::string(item->Text()).find("#" + std::to_string(id) + " ") !=
+           std::string::npos) {
+         list->Select(i);
+         return true;
+       }
+     }
    return false;
  };
  auto reportText = [&] { return std::string(historyView ? historyView->Text() : ""); };
@@ -477,19 +488,23 @@ int main(){
  check(wait([&] { return reportText().find("Copy:") != std::string::npos; }),
        "recent activity can be reopened");
  window->Lock();
- auto *notice = dynamic_cast<BTextView *>(window->FindView("operation error"));
- auto *dismiss = notice ? dynamic_cast<BButton *>(notice->NextSibling()) : nullptr;
+ auto *notice =
+     dynamic_cast<BTextView *>(window->FindView("operation attention text"));
+ auto *dismiss =
+     notice ? dynamic_cast<BButton *>(window->FindView("dismiss action notice"))
+            : nullptr;
  BMessage error(kFileErrorSelected);
  error.AddString("error", "Unread transfer error");
- window->FindView("operations")->MessageReceived(&error);
+ window->queue->PresentEvent(error);
  window->queue->PresentEvent(retained);
- check(notice && !notice->Parent()->IsHidden() &&
-           std::string(notice->Text()).find(destination) != std::string::npos && dismiss,
+ check(notice &&
+           std::string(notice->Text()).find(destination) != std::string::npos &&
+           dismiss,
        "the newest held-copy notice appears first");
  auto acknowledge = [&] {
-   if (dismiss && notice && !notice->Parent()->IsHidden()) {
+   if (dismiss && notice) {
      BMessage acknowledgement(*dismiss->Message());
-     window->FindView("operations")->MessageReceived(&acknowledgement);
+     window->queue->PresentEvent(acknowledgement);
    }
  };
  if (dismiss) {
@@ -497,9 +512,19 @@ int main(){
    check(std::string(notice->Text()).find("Error: Unread transfer error") != std::string::npos,
          "older unread transfer error remains after acknowledging the newest notice");
    acknowledge();
-   check(notice && notice->Parent()->IsHidden(), "acknowledgment hides read error");
+   check(notice && std::string(notice->Text()).find("Unread transfer error") ==
+                       std::string::npos,
+         "acknowledgment does not acknowledge any older notices");
  }
- const std::string history = historyView ? historyView->Text() : "";
+ select(0);
+ window->Unlock();
+ check(wait([&] {
+         return reportText().find("Complete copy kept at:") !=
+                std::string::npos;
+       }),
+       "retained copy can be opened as a single selectable outcome");
+ window->Lock();
+ const std::string history = reportText();
  check(history.find("0 errors. Cancelled") != std::string::npos &&
            history.find("Complete copy kept at: " + destination) !=
                std::string::npos &&
@@ -625,15 +650,15 @@ int main(){
        "a new job cannot be queued against the blocked volume");
 
  window->Lock();
- auto *progressView = window->FindView("operations");
  for (int i = 0; i < 24; ++i)
    acknowledge();
  auto reportFileError = [&](const char *path) {
-   BMessage error(kFileErrorSelected);
+   BMessage error(kFileProgress);
+   error.AddInt32("state", 3);
    error.AddInt64("operation", 9001);
    error.AddString("path", path);
    error.AddString("error", path);
-   progressView->MessageReceived(&error);
+   window->queue->PresentEvent(error);
  };
  reportFileError("first file");
  reportFileError("second file");
@@ -645,7 +670,7 @@ int main(){
  BMessage failure(kJobDone);
  failure.AddInt64("operation", 9001);
  failure.AddString("issue", "Multiple files failed");
- progressView->MessageReceived(&failure);
+ window->queue->PresentEvent(failure);
  check(std::string(compactTitle->Text()) == "Needs attention",
        "a multi-file failure remains visible after one early acknowledgement");
  acknowledge();
@@ -681,6 +706,31 @@ int main(){
            bytes(root + "/out/conflict") == "first" && bytes(root + "/out/conflict (2)") == "second" &&
            access(firstSource.c_str(), F_OK) != 0 && access(secondSource.c_str(), F_OK) != 0,
        "Keep both transfers both source payloads to separate recoverable names");
+
+ // A real mixed result must not turn one failure into a claim that nothing was copied.
+ const std::string regular = root + "/in/partial-good",
+                   fifo = root + "/in/partial-pipe";
+ std::ofstream(regular) << "published";
+ check(mkfifo(fifo.c_str(), 0600) == 0,
+       "partial receipt fixture creates its special file");
+ Job mixed{Action::Copy, {regular, fifo}, root + "/out"};
+ FreezeLocalJob(mixed, mixed.destination);
+ const auto mixedId = window->queue->Enqueue(mixed);
+ check(
+     wait([&] {
+       for (const auto &event : window->completed)
+         if (event.GetInt64("operation", 0) == mixedId) {
+           const std::string row = event.GetString("caption", "");
+           return row.find("1 copied, 1 error: special files are not copied") !=
+                      std::string::npos &&
+                  row.find("partial-pipe") != std::string::npos &&
+                  row.find(root) == std::string::npos;
+         }
+       return false;
+     }) &&
+         bytes(root + "/out/partial-good") == "published" &&
+         access((root + "/out/partial-pipe").c_str(), F_OK) != 0,
+     "partial receipt leads with the published count, records the specific reason and matches both destinations");
 
  // Even direct submissions that bypass the panel must not offer a write override.
  for (const std::string scheme : {"ftp", "ftps"}) {

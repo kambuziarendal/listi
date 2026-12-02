@@ -1161,8 +1161,9 @@ int main(int argc, char **argv) {
   assert(stat(elsewhere.c_str(), &alternateFolder) == 0);
   assert(displayedFolder.st_dev == alternateFolder.st_dev &&
          displayedFolder.st_ino != alternateFolder.st_ino);
-  auto *jobHistory = dynamic_cast<BTextView *>(window->FindView("history"));
-  assert(jobHistory);
+  auto *recentEvents = dynamic_cast<BListView *>(window->FindView("recent events"));
+  auto *attention = dynamic_cast<BTextView *>(window->FindView("operation attention text"));
+  assert(recentEvents && attention);
   // Exercise the same selection, inline prompt and queue as the Rename action.
   for (const bool directory : {false, true}) {
     const std::string oldLeaf = directory ? "ui-folder" : "ui-file";
@@ -1220,18 +1221,14 @@ int main(int argc, char **argv) {
     send(test.command);
     auto *accept = promptButton(test.button);
     assert(accept);
-    const std::string previousJobs = jobHistory->Text();
+    const int32 previousEvents = recentEvents->CountItems();
     FixtureFolderIdentity accepted(test.acceptance, "destinationNode",
                                    displayedFolder.st_ino, alternateFolder.st_ino);
     window->AddFilter(&accepted);
     assert(accept->Invoke() == B_OK);
     waitFor([&] {
-      const std::string current = jobHistory->Text();
-      if (!accepted.seen || current.size() <= previousJobs.size())
-        return false;
-      const auto added = current.size() - previousJobs.size();
-      return current.compare(added, previousJobs.size(), previousJobs) == 0 &&
-             current.find("destination changed") < added;
+      return accepted.seen && recentEvents->CountItems() > previousEvents &&
+             std::string(attention->Text()).find("destination changed") != std::string::npos;
     });
     assert(window->RemoveFilter(&accepted));
     waitFor([&] { return !pane->IsScanning(); });

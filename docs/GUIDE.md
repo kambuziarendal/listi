@@ -213,7 +213,7 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   terminal, starting in the active local folder. For example, `pwd` prints
   that folder’s path. The shell stays open after the command finishes.
   Showing the field does not start a shell or run anything.
-- **Operations:** file jobs appear at the bottom of the browser by default. To make progress, errors and conflict prompts easier to see, choose the separate window in Settings. You can stack, tile or minimize it. When a job needs your decision, the window comes forward. The same job controls are available in either location: pause/resume,
+- **Operations:** file jobs appear at the bottom of the browser by default. To make progress, errors and conflict prompts easier to see, choose the separate window in Settings. You can stack, tile or minimize it. A decision appears at the top of its browser. Choose **Review decision** to answer it. A stacked Operations tab may come forward; a detached window does not take focus. The same job controls are available in either location: pause/resume,
   cancel, skip a conflict or choose **Keep both** when offered. For a local copy
   or move onto an existing regular file, Keep both gives the incoming file a
   separate numbered name. Listi does not move the existing file aside to replace
@@ -385,15 +385,14 @@ selected: type e.g. `Notes.md` and press Enter, or keep
 contents when opened and never replaces an existing file. Pasting in an
 editable text field still inserts text into that field.
 
-Open **Operations > Details** and choose a job by
-number to review its result, even after another job has started. **Recent
-activity** lists messages newest first with local timestamps. Dismissing the
+If Haiku rejects a local document as mistakenly executable, ordinary double-click checks the file type and bytes. For a confirmed text document, Listi sends the original file to its assigned application, including a preference inherited from the Haiku text type. It does not change file permissions or associations. For an unrecognized file or unavailable handler, choose **Files > Open with...** to pick an application explicitly.
+
+Open **Operations** to see pending decisions, active and queued jobs, and **Recent activity**. Select a row to read its details. A job keeps one row, even if it asked a question or more than one file failed. An unrelated file opening gets its own row. Recent activity is newest first, with local time in the list and the full timestamp in the receipt. Dismissing the
 newest notice does not dismiss older errors or remove them from the log. A
 specific job shows its source and destination paths where available. Large
 reports have multiple pages, with errors first.
 Listi keeps temporary reports for the newest 24 finished jobs in this window.
-They are not saved across sessions. **Clear finished** releases the reports
-without cancelling jobs or removing recovery records.
+They are not saved across sessions. **Clear finished** keeps receipts with unread notices. It does not cancel jobs or remove recovery records.
 **Listi → Review interrupted operations…** shows recorded paths without touching
 the affected volumes. Choose **Check local paths** for an optional identity
 check. You can close the review while a check is pending. It never resumes
