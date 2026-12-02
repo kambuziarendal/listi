@@ -155,7 +155,14 @@ public:
           ? (std::to_string(index.datesByName.size()) + (index.datesByName.size() == 1 ? " image" : " images")).c_str() : index.notice.c_str());
       Regroup();
       break;
-    case kPeriod: prefix = msg->GetInt32("length", 10); Regroup(); break;
+    case kPeriod: {
+      const size_t length = msg->GetInt32("length", 10);
+      if (length != prefix) {
+        prefix = length;
+        Regroup();
+      }
+      break;
+    }
     case kGroup: Group(); break;
     case kSelect: ShowPhoto(); break;
     default: BWindow::MessageReceived(msg);

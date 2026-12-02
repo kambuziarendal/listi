@@ -11,6 +11,7 @@
 #include <MenuBar.h>
 #include <MenuField.h>
 #include <MenuItem.h>
+#include <Messenger.h>
 #include <Screen.h>
 #include <StringItem.h>
 #include <StringView.h>
@@ -142,6 +143,25 @@ void Run(BApplication &app, const fs::path &root) {
   };
   groups("Day",{{"2024-02-28",{"b.jpg"}},{"2024-02-29",{"a.jpg"}},{"2024-03-01",{"c.jpg"}},
                 {"2025-02-28",{"d.jpg"}},{"Unknown",{"bad.jpg","none.jpg"}}});
+  // The last day and photo are selected. Re-choosing the already active
+  // menu item must not send the browser back to the first date or photo.
+  calendar->Lock();
+  auto *day = period->Menu()->FindItem("Day");
+  Require(day && static_cast<BInvoker *>(day)->Invoke() == B_OK, "could not reselect Day");
+  calendar->Unlock();
+  BMessage title(B_GET_PROPERTY), reply;
+  title.AddSpecifier("Title");
+  // Wait for the window looper to have handled the menu message, not just
+  // for the existing list of dates (which looks identical before and after).
+  Require(BMessenger(calendar).SendMessage(&title, &reply, 1000000, 3000000) == B_OK &&
+          reply.GetString("result", "") == std::string("Photo calendar"), "calendar message barrier");
+  calendar->Lock();
+  const bool kept = dates->CurrentSelection() >= 0 && files->CurrentSelection() >= 0 &&
+                    Label(dates, dates->CurrentSelection()) == "Unknown" &&
+                    Label(files, files->CurrentSelection()) == "none.jpg";
+  calendar->Unlock();
+  Require(kept, "reselecting Day changed the displayed photo");
+  puts("PASS reselecting Day retains the selected date and photo");
   groups("Month",{{"2024-02",{"a.jpg","b.jpg"}},{"2024-03",{"c.jpg"}},{"2025-02",{"d.jpg"}},
                   {"Unknown",{"bad.jpg","none.jpg"}}});
   groups("Year",{{"2024",{"a.jpg","b.jpg","c.jpg"}},{"2025",{"d.jpg"}},{"Unknown",{"bad.jpg","none.jpg"}}});
