@@ -4,6 +4,12 @@ Listi is alpha software that works directly on files. Tests provide evidence for
 specific cases, not proof that every filesystem, server or archive variant is
 safe. Use disposable fixtures and independent backups.
 
+## 0.38.1-1 public alpha
+
+The [release record](https://github.com/kambuziarendal/listi/releases/tag/v0.38.1-1) identifies the exact source, the x86_64 HPKG and its SHA-256. The [workflow guide](GUIDE.md) covers the folder player, EPUB reading and subtitle downloads in this version.
+
+Release qualification runs the [required native suites](../tests/run-native-audit.py) on Haiku R1/beta6 x86_64 in QEMU. The installed app is checked separately: its self-tests, independent windows, panel copy with source and destination readback, and turning EPUB pages in Inspector. The [download-dialog regression](../tests/subtitle-download-window.cpp) covers provider selection, explicit save, occupied names and changed files. In a separate live check, the dialog saved Norwegian captions from Wikimedia Commons and Spanish captions from Internet Archive for *Sintel*. Both files contained 26 timed cues; the local video was unchanged. Neither subtitle coverage for other films nor physical USB removal is established by these tests.
+
 ## 0.38.0-51 public alpha
 
 The [revision 51 prerelease](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51) was built from [5e5effa](https://github.com/kambuziarendal/listi/commit/5e5effaf7083bb05cd18c63af5feebb808ca7011). The x86_64 HPKG is 4,456,546 bytes; SHA-256: `96d0fd1e9d0e1715808bf1ca60972fbcdb17b9cffda2fbb27158e1de62e20085`.

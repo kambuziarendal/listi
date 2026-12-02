@@ -1,6 +1,6 @@
 # Workflow guide
 
-This guide describes the 0.38.1 development source. For the currently published 0.38.0-51 alpha, see its [versioned guide](https://github.com/kambuziarendal/listi/blob/v0.38.0-51/docs/GUIDE.md). Finish the write and unmount before removing a FAT drive. [Physical USB incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
+This guide covers [Listi 0.38.1-1 for Haiku](https://github.com/kambuziarendal/listi/releases/tag/v0.38.1-1). If you still use 0.38.0-51, consult its [versioned guide](https://github.com/kambuziarendal/listi/blob/v0.38.0-51/docs/GUIDE.md). Finish the write and unmount before removing a FAT drive. [Physical USB incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
 
 **Start with a task**
 

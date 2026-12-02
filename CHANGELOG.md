@@ -2,7 +2,7 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
 
-## 0.38.1-1 (alpha development)
+## [0.38.1-1 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.1-1)
 
 - Play visible audio and video from a local folder with an optional detachable player. Double-click still uses the preferred Haiku application. Audiobook and Podcast views remember listening positions; EPUB books open as pages in Inspector and Quick view.
 - Mark local BFS folders as Music, Podcast, Audiobook, Ebook, Video, Movies or Series. Movie and series hints are optional. Preview organizing loose media by tags or into folders with matching subtitles before applying changes.

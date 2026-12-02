@@ -2,16 +2,22 @@
 
 Listi is a native Haiku file manager for people who work with selections and a source and destination. A single folder window should still be useful without configuring a workspace. See the [feature tour](FEATURES.md) for what works today and the [changelog](../CHANGELOG.md) for what shipped. The directions below are not a release schedule.
 
-## In development
+## In the 0.38.1-1 alpha
 
-The [tested milestone index](https://github.com/kambuziarendal/listi/blob/docs/reviewed-roadmap-5415/docs/ROADMAP.md#in-development) links each published working branch to its guide and regression tests. It is separate from a beta release.
+The [0.38.1-1 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.1-1) includes the workflows below. The [tested milestone index](https://github.com/kambuziarendal/listi/blob/docs/reviewed-roadmap-5415/docs/ROADMAP.md#in-development) links each published working branch to its guide and regression tests. It is separate from a beta release.
 
 - **Local music and spoken audio.** Folder playback: an optional, detachable audio/video player for visible files in a local pane, independent of Album, M3U export and spoken bookmarks. This branch reads music tags without BFS attributes; AcoustID/MusicBrainz recognition is an explicit action, not a side effect of browsing. [Audiobooks and podcasts](SPOKEN.md) use local files and keep playback progress outside the media files.
-- **Explicit media folder labels (development branch).** [Label an audio-only or video-only local BFS folder](GUIDE.md#label-a-local-media-folder) from Files. General Video, Movies and Series are separate choices. Local filename hints can be dismissed or turned off; browsing never assigns a label or starts an organizer. This is separate from player and library format support.
+- **Explicit media folder labels.** [Label an audio-only or video-only local BFS folder](GUIDE.md#label-a-local-media-folder) from Files. General Video, Movies and Series are separate choices. Local filename hints can be dismissed or turned off; browsing never assigns a label or starts an organizer. This is separate from player and library format support.
 - **E-books.** The Ebook folder label is for EPUB reading; Audiobook is a distinct listening label. Inspector and Quick view render EPUB pages locally with Previous and Next.
 - **Subtitles.** [Download subtitles](GUIDE.md#organize-media) retrieves a chosen caption track from Wikimedia Commons or Internet Archive; it does not open a search engine. Local SRT, VTT and ASS files work independently of both services.
 - **Shortcut hints.** In Settings → Workflow, optionally show a command's keyboard shortcut briefly after using the mouse. The hint does not take focus. New and upgraded installations leave it off unless it was enabled.
 - **Upload to servers.** The two-pane Copy workflow supports local regular files to FTP and implicit FTPS under server-assigned names. For an exact name, use SFTP on a server that supports non-replacing publication. See [network locations](GUIDE.md#network-locations) for the limits.
+
+### Next file-management work
+
+1. **Interrupted copies:** compare each named outcome with the files actually delivered and the originals retained. An explicit retry must not replace an unrelated file.
+2. **One-way folder comparison:** extend one supported archive or server case at a time. A missing name is never an instruction to delete anything.
+3. **Batch BFS attributes:** [Search already previews and applies typed values](GUIDE.md#filtering-and-search), with an outcome for each result. The next useful step is to reuse that preview for a selection made directly in a file panel.
 
 ## Build and test during alpha
 
@@ -50,7 +56,7 @@ On this branch, [Details and the file board](GUIDE.md#file-board) use the same `
 3. **Album health and artwork.** Show gaps in local numbering, inconsistent album-artist names and absent artwork. Report a track as missing from a release only against the chosen edition's track list. Prefer local artwork; offer a Cover Art Archive lookup for that edition. Show the cover in album view and Folder Peek; setting a folder icon is a separate choice.
 4. **Find likely recordings across formats.** Compare acoustic fingerprints when available or calculate them on request. Label FLAC/MP3 matches as possible recordings of the same performance, not byte-identical duplicates or candidates for automatic deletion.
 
-**Browse a selection in Quick view (development branch).** Choose **View → Browse selection in Quick view…** to step through only the selected files in displayed order. Escape returns to the same focus, scroll position and selection. Space remains a selection key. File-family operations are a separate increment.
+**Browse a selection in Quick view.** Choose **View → Browse selection in Quick view…** to step through only the selected files in displayed order. Escape returns to the same focus, scroll position and selection. Space remains a selection key. File-family operations are a separate increment.
 
 **Photos and related files, in order:**
 

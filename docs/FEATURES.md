@@ -4,7 +4,7 @@ Pick a task below to see how it works on Haiku. If you're new to Listi, start wi
 
 [Download the public alpha](../README.md#install) · [Detailed workflow guide](GUIDE.md) · [Release history](../CHANGELOG.md)
 
-The screenshots trace the workflows in the **[0.38.0-51 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51)**. Try it with two folders of copied files on BFS. The original tour screenshots show revision 23; the [workflow guide](GUIDE.md) also has revision 49 screenshots. [Screenshot notes](screenshots/CREDITS.md) · [What was tested](VERIFICATION.md#0380-51-public-alpha)
+These workflows are available in the **[0.38.1-1 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.1-1)**. For folder playback, EPUB pages and direct subtitle downloads, see the [workflow guide](GUIDE.md). Try it with two folders of copied files on BFS. The original tour screenshots show revision 23; the [workflow guide](GUIDE.md) also has revision 49 screenshots. [Screenshot notes](screenshots/CREDITS.md) · [What was tested](VERIFICATION.md#0381-1-public-alpha)
 
 [Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Restore versions](#go-back-to-an-earlier-version) · [Preview and edit](#look-inside-a-file) · [Organise](#organise-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
 
