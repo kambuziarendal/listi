@@ -4,8 +4,8 @@ Listi is a native Haiku file manager for people who work with selections and a s
 
 ## In development
 
-- **Recognize music.** Show artist, song title, album and track number from local FLAC and MP3 tags, even when the files have no Haiku attributes. An optional context-menu action will identify selected tracks or an album folder using AcoustID and MusicBrainz. Opening a folder will not contact either service. When a recording appears on several releases, the user chooses which one to display. Recognition will not rewrite the files.
-- **Write to FTP and SFTP servers.** Add uploads to FTP and FTPS in the normal two-pane Copy workflow. SFTP already has a write path; verify the same workflow there and fix any gaps. Test the remote bytes, filename conflicts and interrupted uploads on disposable servers. Do not silently overwrite an existing file or present a partial upload as complete.
+- **Local music and spoken audio.** This branch reads music tags without BFS attributes; AcoustID/MusicBrainz recognition is an explicit action, not a side effect of browsing. [Audiobooks and podcasts](SPOKEN.md) use local files and keep playback progress outside the media files.
+- **Upload to servers.** The two-pane Copy workflow supports local regular files to FTP and implicit FTPS under server-assigned names. For an exact name, use SFTP on a server that supports non-replacing publication. See [network locations](GUIDE.md#network-locations) for the limits.
 
 ## Before beta: trustworthy file operations
 
@@ -18,7 +18,7 @@ Listi is a native Haiku file manager for people who work with selections and a s
 ## Operations withheld in beta
 
 - **Bulk rename beyond regular files:** [Apply and Undo for ordinary local files](GUIDE.md#bulk-rename) must not be generalized to directories or special entries by replacing a reserved destination with a blind rename. Support additional entry types only where publication and recovery can preserve unrelated entries.
-- **FTP and FTPS writes in the current build:** These connections are read-only. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option. The upload work above must distinguish ordinary FTP guarantees from server-specific behavior and exercise concurrent writers.
+- **FTP and FTPS replacement or rename:** The upload path asks the server to create a new file with STOU; it does not rename a staged file over a chosen name. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option.
 
 ## Selected feature priorities
 
@@ -31,7 +31,7 @@ These are product priorities, not new conditions for public beta. The first prot
 
 **File board.** In one local BFS folder, show files as cards under Draft, In review and Done. Drag a card to change its status attribute, not its path. Reopening the folder should show the card in its new column at the same file location. Try this before expanding to Shelf collections, search results or grouping by another attribute such as project or client.
 
-In Details view, reuse the board's status attribute rather than creating a second label system. Show its text as well as any optional colour. Start with explicit editing on one writable BFS file; ordinary clicks still select.
+On this branch, [Details and the file board](GUIDE.md#file-board) use the same `Listi:Status` attribute. An ordinary click selects; the context menu changes the status of one writable local BFS file.
 
 **Music, in delivery order:**
 
@@ -40,7 +40,7 @@ In Details view, reuse the board's status attribute rather than creating a secon
 3. **Album health and artwork.** Show gaps in local numbering, inconsistent album-artist names and absent artwork. Report a track as missing from a release only against the chosen edition's track list. Prefer local artwork; offer a Cover Art Archive lookup for that edition. Show the cover in album view and Folder Peek; setting a folder icon is a separate choice.
 4. **Find likely recordings across formats.** Compare acoustic fingerprints when available or calculate them on request. Label FLAC/MP3 matches as possible recordings of the same performance, not byte-identical duplicates or candidates for automatic deletion.
 
-**Browse a selection in Quick view (after beta).** Start here before adding file-family operations. With six images selected, let the arrows step through just those six in displayed order. Escape returns to the same focus, scroll position and selection. Keep Space for selecting files; video scrubbing is not required for the first increment.
+**Browse a selection in Quick view (development branch).** Choose **View → Browse selection in Quick view…** to step through only the selected files in displayed order. Escape returns to the same focus, scroll position and selection. Space remains a selection key. File-family operations are a separate increment.
 
 **Photos and related files, in order:**
 
