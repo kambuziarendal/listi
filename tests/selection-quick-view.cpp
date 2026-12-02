@@ -38,6 +38,8 @@ void Key(BWindow &window, char key) {
   char bytes[] = {key, 0};
   BMessage down(B_KEY_DOWN);
   down.AddString("bytes", bytes);
+  down.AddInt8("byte", key);
+  down.AddInt32("key", 0);
   down.AddInt32("raw_char", key);
   down.AddInt32("modifiers", 0);
   Check(window.PostMessage(&down, window.CurrentFocus()) == B_OK, "post key");
