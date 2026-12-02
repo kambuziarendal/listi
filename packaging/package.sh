@@ -30,6 +30,10 @@ cp "$1" "$stage/apps/Listi"
     fi
 )
 mkdir -p "$stage/lib/listi"
+private_headers="$(finddir B_SYSTEM_DEVELOP_DIRECTORY)/headers/private"
+"${CXX:-g++}" -std=c++17 -Wall -Wextra -Wno-multichar \
+    -isystem "$private_headers/app" \
+    packaging/RefreshFolderRegistration.cpp -o "$stage/lib/listi/RefreshFolderRegistration" -lbe
 cp "${1%/*}/ListiHistory" "$stage/lib/listi/ListiHistory"
 cp tools/listi-music-lookup.py tools/listi-album-edition.py tools/listi-recording-match.py tools/listi_audio_format.py "$stage/lib/listi/"
 mkdir -p "$stage/boot/post-install"

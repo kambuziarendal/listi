@@ -3,4 +3,6 @@
 # packaged definition. Fill missing app metadata; never force replacements.
 set -eu
 script=$(readlink -f "$0")
-exec /bin/mimeset --apps "${script%/boot/post-install/*}/apps/Listi"
+root=${script%/boot/post-install/*}
+/bin/mimeset --apps "$root/apps/Listi"
+exec "$root/lib/listi/RefreshFolderRegistration"

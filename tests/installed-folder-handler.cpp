@@ -35,13 +35,20 @@ int main(int argc, char** argv)
         fprintf(stderr, "Cannot read the preferred folder application: %s\n", strerror(status));
         return 1;
     }
+    // Build the registrar's reverse index before pkgman activates the HPKG.
+    // GetPreferredApp alone does not exercise the warm-index install path.
+    BMessage apps;
+    status = folder.GetSupportingApps(&apps);
+    if (status != B_OK) {
+        fprintf(stderr, "Cannot read Folder supporting applications: %s\n", strerror(status));
+        return 1;
+    }
     if (argc == 1) {
         puts(preferred);
         return 0;
     }
     if (strcmp(argv[1], "--expect-unlisted") == 0) {
-        BMessage apps;
-        if (folder.GetSupportingApps(&apps) != B_OK || Contains(apps, "applications", kListi))
+        if (Contains(apps, "applications", kListi))
             return 1;
         puts("PASS old Listi is absent from Folder supporting apps");
         return 0;
@@ -62,8 +69,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    BMessage apps;
-    if (folder.GetSupportingApps(&apps) != B_OK || !Contains(apps, "applications", kListi)) {
+    if (!Contains(apps, "applications", kListi)) {
         fputs("Folder does not list Listi among its supporting applications\n", stderr);
         return 1;
     }
