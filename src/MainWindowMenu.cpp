@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "ShortcutHintInput.h"
 #include "MainWindowMenu.h"
 #include "MediaFolderKindWindow.h"
 #include "MediaOrganizer.h"
@@ -28,7 +29,7 @@
 namespace {
 BMenuItem *AddCommand(BMenu *menu, const char *label, uint32 action,
                       char shortcut = 0, uint32 modifiers = 0) {
-  auto *item = new BMenuItem(label, new BMessage(action), shortcut, modifiers);
+  auto *item = new Listi::ShortcutMenuItem(label, new BMessage(action), shortcut, modifiers);
   menu->AddItem(item);
   return item;
 }
@@ -39,14 +40,14 @@ MainWindowMenu::MainWindowMenu() : BMenuBar("menu") {
   AddSelectMenu();
   AddViewMenu();
   AddListiMenu();
-  auto *windows = new BMenu("Window");
+  auto *windows = new Listi::ShortcutMenu<BMenu>("Window");
   AddCommand(windows, "Name window…", Listi::kNameWindow);
   AddCommand(windows, "Use folder name", Listi::kUseFolderName);
   windows->AddSeparatorItem();
   AddCommand(windows, "Save working set…", Listi::kSaveWorkingSet);
   AddCommand(windows, "Open working set…", Listi::kOpenWorkingSet);
   AddCommand(windows, "Open windows…", Listi::kOpenWindowOverview);
-  auto *tabs = new BMenu("Folder tabs");
+  auto *tabs = new Listi::ShortcutMenu<BMenu>("Folder tabs");
   AddCommand(tabs, "New tab here or in selected folder", Listi::kTabNew);
   AddCommand(tabs, "Duplicate tab", Listi::kTabDuplicate);
   AddCommand(tabs, "Previous tab", Listi::kTabPrevious);
@@ -55,7 +56,7 @@ MainWindowMenu::MainWindowMenu() : BMenuBar("menu") {
   AddCommand(tabs, "Move tab left", Listi::kTabLeft);
   AddCommand(tabs, "Move tab right", Listi::kTabRight);
   AddCommand(windows, "Detach tab to Einn window", Listi::kTabDetach);
-  tabDestinations = new BMenu("Move tab to window");
+  tabDestinations = new Listi::ShortcutMenu<BMenu>("Move tab to window");
   windows->AddItem(tabDestinations);
   AddCommand(tabs, "Close tab", Listi::kTabClose);
   AddCommand(tabs, "Reopen closed tab", Listi::kTabReopen);
@@ -63,7 +64,7 @@ MainWindowMenu::MainWindowMenu() : BMenuBar("menu") {
   AddCommand(tabs, "Always show folder tabs", Listi::kTabAlways);
   windows->AddItem(tabs);
   AddItem(windows);
-  auto *help = new BMenu("Help");
+  auto *help = new Listi::ShortcutMenu<BMenu>("Help");
   AddCommand(help, "About Listi…", kAboutListi);
   AddCommand(help, "Layout introduction…", Listi::kShowLayoutGuide);
   AddItem(help);
@@ -87,14 +88,14 @@ void MainWindowMenu::SetTabDestinations(int64 sourceWindow, int side, int64 tab,
 }
 
 void MainWindowMenu::AddFilesMenu() {
-  auto files = new BMenu("Files");
+  auto files = new Listi::ShortcutMenu<BMenu>("Files");
   AddCommand(files, "New window", kNewBrowser, 'N', B_SHIFT_KEY);
   AddCommand(files, "Open in new window", kSelectedBrowser);
   files->AddSeparatorItem();
   AddCommand(files, "Copy", kClipboardCopy, 'C');
   AddCommand(files, "Cut", kClipboardCut, 'X');
   AddCommand(files, "Paste into active folder", kClipboardPaste, 'V');
-  auto clipboard = new BMenu("Save clipboard as");
+  auto clipboard = new Listi::ShortcutMenu<BMenu>("Save clipboard as");
   saveClipboardTextItem = AddCommand(clipboard, "Save clipboard text as file...", kClipboardSaveText);
   saveClipboardImageItem = AddCommand(clipboard, "Save clipboard image as PNG...", kClipboardSaveImage);
   files->AddItem(clipboard);
@@ -124,11 +125,11 @@ void MainWindowMenu::AddFilesMenu() {
   AddCommand(files, "Open with...", kOpenWith, 'O', B_SHIFT_KEY);
   AddCommand(files, "Open with system application", kOpenSystem);
   AddCommand(files, "Add to Shelf", Listi::kAddToShelf, 'Y', B_SHIFT_KEY);
-  auto more = new BMenu("More file actions");
+  auto more = new Listi::ShortcutMenu<BMenu>("More file actions");
   AddCommand(more, "Duplicate...", kDuplicate, 'D', B_SHIFT_KEY);
   AddCommand(more, "Create symbolic link...", kCreateLink, 'L', B_SHIFT_KEY);
   files->AddItem(more);
-  auto archives = new BMenu("Archives");
+  auto archives = new Listi::ShortcutMenu<BMenu>("Archives");
   AddCommand(archives, "Create archive...", kCreateArchive, 'B', B_SHIFT_KEY);
   AddCommand(archives, "Extract to folder...", kExtractArchive, 'E', B_SHIFT_KEY);
   AddCommand(archives, "Resume archive edits...", kResumeArchiveEdits);
@@ -153,7 +154,7 @@ void MainWindowMenu::AddFilesMenu() {
 }
 
 void MainWindowMenu::AddSelectMenu() {
-  auto select = new BMenu("Select");
+  auto select = new Listi::ShortcutMenu<BMenu>("Select");
   AddCommand(select, "All", kAll, 'A');
   AddCommand(select, "None", kNone, 'A', B_SHIFT_KEY);
   AddCommand(select, "Invert", kInvert, 'I');
@@ -163,9 +164,9 @@ void MainWindowMenu::AddSelectMenu() {
 }
 
 void MainWindowMenu::AddViewMenu() {
-  auto viewMenu = new BMenu("View");
+  auto viewMenu = new Listi::ShortcutMenu<BMenu>("View");
   AddCommand(viewMenu, "Command palette…", Listi::kCommandPalette, 'K', B_SHIFT_KEY);
-  auto workspace = new BMenu("Workspace");
+  auto workspace = new Listi::ShortcutMenu<BMenu>("Workspace");
   auto einnMessage = new BMessage(kWorkspace);
   einnMessage->AddInt32("workspace", int32(Workspace::einn));
   auto askrMessage = new BMessage(kWorkspace);
@@ -194,7 +195,7 @@ void MainWindowMenu::AddViewMenu() {
   AddCommand(viewMenu, "Browse selection in Quick view…", Listi::kBrowseSelection);
   treeToggle = AddCommand(viewMenu, "Folder tree", kToggleTree);
   viewMenu->AddSeparatorItem();
-  fileView = new BMenu("Active pane view");
+  fileView = new Listi::ShortcutMenu<BMenu>("Active pane view");
   for (int32 i = 0; i < ViewModeCount; ++i) {
     auto choice = new BMessage(kGridMode);
     choice->AddInt32("mode", i);
@@ -214,13 +215,13 @@ void MainWindowMenu::AddViewMenu() {
   AddCommand(viewMenu, "Mail columns (Sender, Subject, Date)", kMailColumns)->SetEnabled(false);
   bankToggle = AddCommand(viewMenu, "Show function buttons", kToggleBank);
   fullBankToggle = AddCommand(viewMenu, "Full action buttons", kToggleFullBank);
-  compactActions = new BMenu("Function actions");
+  compactActions = new Listi::ShortcutMenu<BMenu>("Function actions");
   viewMenu->AddItem(compactActions);
   AddItem(viewMenu);
 }
 
 void MainWindowMenu::AddListiMenu() {
-  auto view = new BMenu("Listi");
+  auto view = new Listi::ShortcutMenu<BMenu>("Listi");
   AddCommand(view, "Switch panel", kSwitch, 'S');
   AddCommand(view, "Same folder in other panel", kSame, 'S', B_SHIFT_KEY);
   AddCommand(view, "Sign in to GitHub…", Listi::kGitHubAccount);
@@ -233,12 +234,12 @@ void MainWindowMenu::AddListiMenu() {
   AddCommand(view, "Import selected line-separated path list…", Listi::kImportLineList);
   AddCommand(view, "Import selected NUL path list…", Listi::kImportPathList);
   AddCommand(view, "Compare folders...", kCompareFolders);
-  auto terminalMenu = new BMenu("Terminal here");
+  auto terminalMenu = new Listi::ShortcutMenu<BMenu>("Terminal here");
   AddCommand(terminalMenu, "Active lister", kTerminal, 'T');
   AddCommand(terminalMenu, "Left CLI", Listi::kLeftCLI);
   AddCommand(terminalMenu, "Right CLI", Listi::kRightCLI);
   terminalMenu->AddSeparatorItem();
-  auto dockMenu = new BMenu("Dock position");
+  auto dockMenu = new Listi::ShortcutMenu<BMenu>("Dock position");
   AddCommand(dockMenu, "Below file panels", Listi::kTerminalBelow);
   AddCommand(dockMenu, "Right of file panels", Listi::kTerminalBeside);
   AddCommand(dockMenu, "Above file panels", Listi::kTerminalAbove);

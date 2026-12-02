@@ -7,7 +7,7 @@ struct ContextAction {
   uint32 what = 0;
   bool folder = false;
   int value = 0;
-  bool ascending = true;
+  bool ascending = true, mouseChoice = false;
 };
 struct ContextMenuOptions {
   bool folder = false, history = false;

@@ -18,6 +18,16 @@ int main() {
   check(!live.commanderKeys && !other.commanderKeys,
         "new and older settings both leave Commander shortcuts off");
   check(!live.copyCompletionSound && !other.copyCompletionSound, "new and legacy preferences are silent");
+  check(!live.shortcutHints && !other.shortcutHints, "new and legacy settings leave shortcut hints off");
+  Preferences hints = live;
+  hints.shortcutHints = true;
+  other.ApplyShared(hints.SharedChanges(&live));
+  Preferences reopenedHints;
+  reopenedHints.Load(other.Save());
+  check(reopenedHints.shortcutHints, "shortcut hints survive reopening");
+  other.ApplyShared(live.SharedChanges(&hints));
+  reopenedHints.Load(other.Save());
+  check(!reopenedHints.shortcutHints, "turning shortcut hints off survives reopening");
   auto disabled = other;
   disabled.embeddedPlayback = false;
   Preferences playbackPrefs;

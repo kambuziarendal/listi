@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "ShortcutHintInput.h"
 #include "WorkspaceToolbar.h"
 
 #include "Common.h"
@@ -152,7 +153,7 @@ void WorkspaceToolbar::BuildNamedBars() {
         command.AddMessage("configured",&*found);
         if(label.empty()) label=found->GetString("label","");
       }
-      auto button=new BButton(label.c_str(),label.c_str(),new BMessage(command));
+      auto button=new ShortcutButton(label.c_str(),label.c_str(),new BMessage(command));
       if(command.what==kCopy || command.what==kMove) {
         transfers.emplace_back(button,command.what);
         button->SetEnabled(!arrow.empty());
