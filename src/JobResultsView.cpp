@@ -13,6 +13,8 @@
 #include <MenuItem.h>
 #include <PopUpMenu.h>
 #include <ScrollView.h>
+#include <StringView.h>
+#include <cstdio>
 #include <algorithm>
 #include <ctime>
 
@@ -27,6 +29,39 @@ constexpr size_t kActivityBytes = 65536;
 
 
 }
+
+// A column is one measured interval, oldest on the left. Keep the scale in
+// the adjacent reading, including when the view is shorter than the label.
+class CopyRateGraph : public BView {
+public:
+  CopyRateGraph() : BView("copy rate graph", B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE) {
+    SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+    SetExplicitMinSize(BSize(90, 22));
+    SetExplicitPreferredSize(BSize(130, 22));
+    SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 22));
+    SetToolTip("Recent measured intervals, oldest to newest. Column height is relative to peak.");
+  }
+  void SetHistory(const Listi::CopyRateHistory &samples) {
+    history = samples;
+    Invalidate();
+  }
+  void Draw(BRect) override {
+    const BRect area = Bounds().InsetByCopy(1, 1);
+    SetHighUIColor(B_CONTROL_BORDER_COLOR);
+    StrokeLine(area.LeftBottom(), area.RightBottom());
+    if (!history.count) return;
+    const auto peak = *std::max_element(history.values.begin(), history.values.begin() + history.count);
+    const float width = (area.Width() + 1) / Listi::CopyRateHistory::Capacity;
+    SetHighUIColor(B_STATUS_BAR_COLOR);
+    for (size_t i = 0; i < history.count; ++i) {
+      const float left = area.left + i * width;
+      const float height = peak > 0 ? area.Height() * history.values[i] / peak : 0;
+      FillRect(BRect(left, area.bottom - height, left + width - 1, area.bottom));
+    }
+  }
+private:
+  Listi::CopyRateHistory history;
+};
 
 std::string Listi::TimestampedActivity(const std::string &line) {
   const time_t now = std::time(nullptr);
@@ -71,6 +106,16 @@ JobResultsView::JobResultsView(OperationQueue *owner)
   auto scroll = new Listi::AdaptiveScrollView("history-scroll", text, false);
   scroll->SetExplicitMinSize(BSize(260, 85));
   scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 135));
+  ratePanel = new BGroupView(B_VERTICAL, 1);
+  destinationLabel = new BStringView("copy rate destination", "");
+  destinationLabel->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
+  destinationLabel->SetExplicitPreferredSize(BSize(180, B_SIZE_UNSET));
+  destinationLabel->SetTruncation(B_TRUNCATE_MIDDLE);
+  rateLabel = new BStringView("copy rate reading", "");
+  rateGraph = new CopyRateGraph();
+  BLayoutBuilder::Group<>(ratePanel)
+      .Add(destinationLabel)
+      .AddGroup(B_HORIZONTAL, 6).Add(rateLabel).Add(rateGraph).End();
   BLayoutBuilder::Group<>(this, B_VERTICAL, 3)
       .AddGroup(B_HORIZONTAL, 4)
       .Add(field)
@@ -83,7 +128,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
       .Add(loadSaved).Add(receipt).Add(previewRetry).Add(retryField)
       .Add(confirmRetry).Add(cancelRetry).AddGlue()
       .End()
-      .Add(scroll);
+      .Add(ratePanel).Add(scroll);
   Display();
 }
 void JobResultsView::AttachedToWindow() {
@@ -92,7 +137,7 @@ void JobResultsView::AttachedToWindow() {
   for (auto button : {previous, next, cancelWaiting, clear, receipt, loadSaved, previewRetry, cancelRetry, confirmRetry})
     button->SetTarget(this);
 }
-void JobResultsView::Accepted(int64 id, const char *title, bool deferred) {
+void JobResultsView::Accepted(int64 id, const char *title, bool deferred, const char *destination) {
   if (rows.count(id))
     return;
   auto msg = new BMessage(kSelectReport);
@@ -101,7 +146,7 @@ void JobResultsView::Accepted(int64 id, const char *title, bool deferred) {
   jobs->AddItem(item, 1);
   item->SetTarget(this);
   rows.emplace(id,
-               Row{item, "#" + std::to_string(id) + " " + title, true, false});
+               Row{item, "#" + std::to_string(id) + " " + title, true, false, destination, {}});
   if (deferred) {
     selected = id;
     first = 0;
@@ -127,6 +172,7 @@ bool JobResultsView::Unfinished(int64 id) const {
 void JobResultsView::Started(int64 id) { SetState(id, "Running", false); }
 
 void JobResultsView::Finished(const BMessage &event) {
+  UpdateRate(event.GetInt64("operation", 0), event);
   const int64 id = event.GetInt64("operation", 0);
   auto found = rows.find(id);
   if (found != rows.end()) {
@@ -190,7 +236,47 @@ std::shared_ptr<const OperationQueue::JobReport> JobResultsView::Report(int64 id
   auto found = saved.find(id);
   return found == saved.end() ? queue->Report(id) : found->second;
 }
+void JobResultsView::UpdateRate(int64 id, const BMessage &event) {
+  const auto row = rows.find(id);
+  if (row == rows.end() || row->second.finished) return;
+  const char *destination = event.GetString("rateDestination", nullptr);
+  if (destination) row->second.rateDestination = destination;
+  double sample;
+  if (event.FindDouble("copyRate", 0, &sample) == B_OK) {
+    auto &rates = row->second.rates;
+    rates.count = 0;
+    for (int32 i = 0; i < int32(Listi::CopyRateHistory::Capacity) &&
+         event.FindDouble("copyRate", i, &sample) == B_OK; ++i)
+      rates.Append(sample);
+  } else if (!destination) return;
+  if (selected == id) DisplayRate();
+}
+
+void JobResultsView::DisplayRate() {
+  const auto row = rows.find(selected);
+  const bool visible = row != rows.end() && !row->second.rateDestination.empty();
+  Listi::SetViewVisible(ratePanel, visible);
+  if (!visible) return;
+  const auto destination = "Copy speed to: " + Listi::DisplayPathBytes(row->second.rateDestination);
+  destinationLabel->SetText(destination.c_str());
+  destinationLabel->SetToolTip(destination.c_str());
+  const auto &rates = row->second.rates;
+  Listi::SetViewVisible(rateGraph, rates.count != 0);
+  if (!rates.count) {
+    rateLabel->SetText("No transfer measured");
+    return;
+  }
+  constexpr double mib = 1024.0 * 1024.0;
+  const auto peak = *std::max_element(rates.values.begin(), rates.values.begin() + rates.count);
+  char label[128];
+  std::snprintf(label, sizeof(label), "Last %.3g MiB/s · peak %.3g MiB/s",
+                rates.values[rates.count - 1] / mib, peak / mib);
+  rateLabel->SetText(label);
+  rateGraph->SetHistory(rates);
+}
+
 void JobResultsView::Display() {
+  DisplayRate();
   ++previewSerial;
   candidates.clear();
   Listi::SetViewVisible(retryField, false);
@@ -300,7 +386,7 @@ void JobResultsView::LoadSaved() {
       auto item = new BMenuItem(title.c_str(), message);
       jobs->AddItem(item, 1);
       item->SetTarget(this);
-      rows.emplace(id, Row{item, title, false, true});
+      rows.emplace(id, Row{item, title, false, true, {}, {}});
       saved.emplace(id, std::make_shared<OperationQueue::JobReport>(
           OperationQueue::JobReport{summary, std::move(details), *it}));
       clear->SetEnabled(true);

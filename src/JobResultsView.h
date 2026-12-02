@@ -3,6 +3,7 @@
 #include <GroupView.h>
 #include "OperationQueue.h"
 #include "CopyReportHistory.h"
+#include "CopyRate.h"
 #include <map>
 #include <string>
 class OperationQueue;
@@ -11,6 +12,8 @@ class BMenuItem;
 class BButton;
 class BMenuField;
 class BTextView;
+class BStringView;
+class CopyRateGraph;
 
 namespace Listi {
 std::string TimestampedActivity(const std::string &line);
@@ -20,7 +23,8 @@ std::string TimestampedActivity(const std::string &line);
 class JobResultsView : public BGroupView {
 public:
   explicit JobResultsView(OperationQueue *);
-  void Accepted(int64 id, const char *title, bool deferred = false);
+  void Accepted(int64 id, const char *title, bool deferred = false, const char *destination = "");
+  void UpdateRate(int64 id, const BMessage &);
   void Started(int64 id);
   bool Unfinished(int64 id) const;
   void AwaitReconnect(int64 id) { SetState(id, "Waiting for reconnect", true); }
@@ -35,9 +39,15 @@ private:
     std::string title;
     bool waiting;
     bool finished;
+    std::string rateDestination;
+    Listi::CopyRateHistory rates;
   };
   void SetState(int64 id, const char *state, bool waiting);
   void Display();
+  void DisplayRate();
+  BGroupView *ratePanel;
+  BStringView *destinationLabel, *rateLabel;
+  CopyRateGraph *rateGraph;
   void ClearFinished();
   void LoadSaved();
   void PreviewRetry();
