@@ -12,6 +12,7 @@
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <Screen.h>
+#include <Roster.h>
 #include <StringView.h>
 #include <Window.h>
 #include <filesystem>
@@ -140,6 +141,12 @@ void Run(const fs::path &root) {
   left->Files().Navigate((root/"left").c_str());
   pane.Navigate(folder.c_str());
   window->Show();
+  Check(be_roster->ActivateApp(be_app->Team()) == B_OK, "activate the pixel-test application");
+  {
+    BAutolock lock(window);
+    window->Activate(true);
+  }
+  Wait(*window, "foreground window for screen readback", [&]{ return window->IsActive(); });
   Wait(*window, "complete file listings", [&]{
     return pane.LocationValid() && left->Files().LocationValid() && !pane.IsScanning() &&
         !left->Files().IsScanning() && pane.DisplayedRows().size() >= 106;
