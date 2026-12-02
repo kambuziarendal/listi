@@ -1210,6 +1210,15 @@ If Haiku recognizes every file as audio, choose **Music**, **Podcast** or
 The choice is about the folder, not the genre of its tracks. An audio-only
 MP4 counts as audio if the installed reader recognizes its tracks.
 
+For a folder of EPUB books, choose **Ebook** instead of **Audiobook**.
+Listi checks the EPUB ZIP, package and reading order, not the filename or
+title. Recognition needs the local libarchive and Expat readers. Encrypted
+books, archives over 256 MiB and unsupported packages are not offered. A folder mixing
+an EPUB with a spoken recording cannot take either book label. Nothing is
+marked automatically. To read a book, reopen the folder type command,
+select a title and choose **Open in Inspector**. **Audiobook** opens the
+listening library instead. Neither choice changes normal file double-clicks.
+
 **Video** is a general label, including for personal recordings. Choose
 **Movies** or **Series** only if you want that meaning. These two choices
 also allow companions matched to a video's name, such as `Title.en.srt`

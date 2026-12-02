@@ -400,6 +400,8 @@ def run():
             import runpy
             script = "run.py" if name == "media-folder-kind" else "run-hints.py"
             runpy.run_path(str(ROOT / "tests/media-folder-kind" / script))["run"](binary, ROOT)
+            if name == "media-folder-kind":
+                runpy.run_path(str(ROOT / "tests/ebook-kind/native-cases.py"))["run"](binary, ROOT)
         elif name == "folder-peek":
             with tempfile.TemporaryDirectory(prefix="listi-commander-") as tmp:
                 settings = Path(tmp) / "settings"
