@@ -26,6 +26,7 @@
 #include <PopUpMenu.h>
 #include "LayoutIntroduction.h"
 #include "FolderHistory.h"
+#include "FileBoardWindow.h"
 #include "AutomaticHistory.h"
 #include "HistorySettings.h"
 #include "HistoryPaneHint.h"
@@ -1036,6 +1037,8 @@ public:
       item->SetMarked(revision >= 0 && preset == pane.ActiveColumnPreset());
       item->SetEnabled(revision >= 0);
     }
+    menu->FindItem(kFileBoard)->SetEnabled(filePage && pane.LocationValid() &&
+        !pane.IsSearchList() && path[0] == '/');
     menu->SetTabDestinations(WindowId(), split->Source(), bar.ActiveId(), filePage);
     menu->FindItem(kDeferCopy)->SetEnabled(!prefs.SinglePane() && split->AllowsCommand(kDeferCopy) &&
         menu->FindItem(kCopy)->IsEnabled());
@@ -1306,6 +1309,22 @@ public:
     if (m->what == Listi::kAutomaticHistorySettings) {
       if (Listi::LaunchHistoryHelper(true) != B_OK)
         PostMainWindowNotice("Could not open automatic history. Install the complete Listi package.");
+      return;
+    }
+    if (m->what == kFileBoard) {
+      if (PromptBlocksCommand()) return;
+      const int side = split->Source();
+      const auto &pane = *panes[side];
+      if (split->Panel(side).Current() != PanelPage::Files || !pane.LocationValid() ||
+          pane.IsSearchList() || pane.Path()[0] != '/') {
+        PostMainWindowNotice("Open a local BFS folder to use the file board.");
+        return;
+      }
+      try {
+        Listi::OpenFileBoard(pane.Path());
+      } catch (const std::exception &error) {
+        PostMainWindowNotice(error.what());
+      }
       return;
     }
     if (m->what == Listi::kOpenSavedFolderHistory) {

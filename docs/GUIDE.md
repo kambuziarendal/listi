@@ -1506,6 +1506,20 @@ while it waits for the agent. If the agent times out after 20 seconds, Listi
 can still try a password you supplied if the server accepts that method.
 Choosing Cancel stops the attempt without trying the password.
 
+## File board
+
+Open a local BFS folder and choose **View → File board…**. The board shows
+the files directly in that folder; it does not follow links or open subfolders.
+Files without a status start in **Draft**. Drag a card to **In review** or
+**Done**, or drag it back to an earlier column. A file with an unreadable or
+unrecognized status is left out and counted in the notice. **Refresh** rereads
+the folder if another program changes it.
+
+The board stores the column on the file itself in the string attribute
+`Listi:Status`. It does not move, rename or rewrite the file. Close the board
+and open it again to see the saved status. If a status cannot be saved, the
+board reports the problem rather than showing a successful move.
+
 ## Manual folder history
 
 Open a local BFS folder, then choose **Files → Folder history…**. The window
