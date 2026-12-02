@@ -154,10 +154,21 @@ static void CheckToolPlacement(BWindow *window) {
   auto *bottom = window->FindView("bottom workspace tools");
   auto *bank = window->FindView("workspace action buttons");
   auto *transfer = window->FindView("panel transfer target");
-  assert(top && bottom && bank && transfer && transfer->Parent() == top &&
-         bottom->CountChildren() == 2);
-  auto *command = dynamic_cast<BTextControl *>(bottom->ChildAt(1));
+  assert(top && bottom && bank && transfer && transfer->Parent() == top && bank->Parent() == bottom);
+  BTextControl *command = nullptr;
+  for (int32 i = 0; auto *child = bottom->ChildAt(i); ++i) {
+    auto *field = dynamic_cast<BTextControl *>(child);
+    if (field && field->Label() && std::string(field->Label()) == "Command:") command = field;
+  }
   assert(command);
+  // A dock also owns optional selection actions and custom toolbar containers;
+  // they must occupy no visible space in this default layout.
+  auto checkDock = [&](BView *dock) {
+    for (int32 i = 0; auto *child = dock->ChildAt(i); ++i) {
+      if (child != bank && child != transfer && child != command)
+        assert(child->IsHidden(child));
+    }
+  };
   command->SetText("echo retained draft");
   for (bool above : {true, false}) {
     WorkspaceLayout layout;
@@ -172,8 +183,9 @@ static void CheckToolPlacement(BWindow *window) {
     window->MessageReceived(&apply);
     auto *target = above ? top : bottom;
     auto *empty = above ? bottom : top;
-    assert(target->CountChildren() == (above ? 3 : 2) &&
-           empty->CountChildren() == (above ? 0 : 1));
+    checkDock(target);
+    checkDock(empty);
+    assert(transfer->Parent() == top && bank->Parent() != empty && command->Parent() != empty);
     assert(target->GetLayout()->ItemAt(0)->View() == bank && bank->Parent() == target &&
            command->Parent() == target);
     assert(std::string(command->Text()) == "echo retained draft");
