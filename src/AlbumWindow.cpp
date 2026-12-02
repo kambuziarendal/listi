@@ -93,6 +93,7 @@ public:
     SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
     SetExplicitMinSize(BSize(144, 144));
     SetExplicitMaxSize(BSize(144, 144));
+    SetExplicitAlignment(BAlignment(B_ALIGN_LEFT, B_ALIGN_TOP));
     SetToolTip("Local album artwork");
   }
   void SetCover(std::unique_ptr<BBitmap> value) {
@@ -300,7 +301,7 @@ public:
         .SetInsets(B_USE_WINDOW_INSETS)
         .Add(location)
         .AddGroup(B_HORIZONTAL, 10)
-          .AddGroup(B_VERTICAL).Add(cover).AddGlue().End()
+          .Add(cover)
           .Add(scroll)
         .End()
         .Add(status)
