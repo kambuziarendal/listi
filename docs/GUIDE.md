@@ -10,6 +10,7 @@ This guide covers [Listi 0.38.1-1 for Haiku](https://github.com/kambuziarendal/l
 - [Find files across folders](#filtering-and-search) · [Collect originals on the Shelf](#navigation-selection-and-native-tools)
 - [Preview or edit a file](#inspect-and-edit-a-file) · [Work inside an archive](#archives) · [Connect to a server](#network-locations)
 - [Save and restore a folder version](#manual-folder-history) · [Set up automatic history](#automatic-folder-history-optional)
+- Private review build: [Read a panel selection from a script](#read-a-file-selection-with-haiku-hey) · [Undo or redo a file action](#undo-and-redo-file-actions)
 
 For a shorter introduction, see the [feature tour](FEATURES.md). The [screenshot notes](screenshots/CREDITS.md) identify the builds shown; some controls differ between versions.
 
@@ -403,6 +404,43 @@ The application receives the active panel’s selected files in display order as
 file references, not shell text. This does not change file associations. Edit
 the same fields to rename or retarget it; **Remove action → Save** removes it.
 The action is a private preference shared across windows, not part of an imported layout.
+
+### Read a file selection with Haiku hey
+
+In the private review build, Listi publishes `suite/vnd.Kambuzi-Lister` on each browser window. In a
+two-panel window, Source means the active file panel and Destination means the
+opposite panel. Count with `count SourceSelection`; use `get SourceSelection 0`
+for the first selected row in display order. Use `DestinationSelection` the same
+way. Each call reads the current selection, not a saved snapshot. Virtual rows
+count, but cannot be retrieved as local filenames. An unavailable panel, an
+unfinished scan, an out-of-range index or a replaced file is an error.
+
+To discover the commands, use `hey application/x-vnd.Kambuzi-Lister getsuites of Window 0` with a browser window open.
+
+This shell example opens a folder in window 0, explicitly selects all visible
+entries and passes the first selected local path to Haiku's `ls` as one argument:
+
+```sh
+app=application/x-vnd.Kambuzi-Lister
+w=0
+folder=/boot/home/Music
+hey "$app" set SourcePath of Window "$w" to "$folder" || exit 1
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    ready=$(hey -o "$app" get PathReady of Window "$w") || exit 1
+    [ "$ready" = true ] && break
+    sleep 1
+done
+[ "$ready" = true ] || exit 1
+[ "$(hey -o "$app" get SourcePath of Window "$w")" = "$folder" ] || exit 1
+hey "$app" do MenuItem All of Menu Select of MenuBar of Window "$w" || exit 1
+n=$(hey -o "$app" count SourceSelection of Window "$w") || exit 1
+[ "$n" -gt 0 ] || exit 0
+# Keep any newlines belonging to the filename. Remove only our sentinel
+# and the one newline printed by hey -o.
+record=$(hey -o "$app" get SourceSelection 0 of Window "$w" && printf .) || exit 1
+path=${record%?}
+ls -ld -- "${path%?}"
+```
 
 ### Custom workspaces
 
@@ -1945,38 +1983,3 @@ existing file. The VTT includes the source and any supplied credits or rights in
 A missing license is not a grant of reuse rights. See [Internet Archive’s terms](https://archive.org/about/terms.php).
 Only the public lookup fields and track selection are sent, never the local video, its name,
 path or hash. Neither source covers every film or cut; check sync in your player.
-
-### Read a file selection with Haiku hey
-
-Listi publishes `suite/vnd.Kambuzi-Lister` on each browser window. In a
-two-panel window, Source means the active file panel and Destination means the
-opposite panel. Count with `count SourceSelection`; use `get SourceSelection 0`
-for the first selected row in display order. Use `DestinationSelection` the same
-way. Each call reads the current selection, not a saved snapshot. Virtual rows
-count, but cannot be retrieved as local filenames. An unavailable panel, an
-unfinished scan, an out-of-range index or a replaced file is an error.
-
-This shell example opens a folder in window 0, explicitly selects all visible
-entries and passes the first selected local path to Haiku's `ls` as one argument:
-
-```sh
-app=application/x-vnd.Kambuzi-Lister
-w=0
-folder=/boot/home/Music
-hey "$app" set SourcePath of Window "$w" to "$folder" || exit 1
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    ready=$(hey -o "$app" get PathReady of Window "$w") || exit 1
-    [ "$ready" = true ] && break
-    sleep 1
-done
-[ "$ready" = true ] || exit 1
-[ "$(hey -o "$app" get SourcePath of Window "$w")" = "$folder" ] || exit 1
-hey "$app" do MenuItem All of Menu Select of MenuBar of Window "$w" || exit 1
-n=$(hey -o "$app" count SourceSelection of Window "$w") || exit 1
-[ "$n" -gt 0 ] || exit 0
-# Keep any newlines belonging to the filename. Remove only our sentinel
-# and the one newline printed by hey -o.
-record=$(hey -o "$app" get SourceSelection 0 of Window "$w" && printf .) || exit 1
-path=${record%?}
-ls -ld -- "${path%?}"
-```
