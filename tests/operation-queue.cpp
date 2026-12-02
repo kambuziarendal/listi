@@ -354,6 +354,8 @@ int main(){
    auto *a = rowBar(active), *b = rowBar(pending), *c = rowBar(following);
    auto *rows = window->FindView("live queue rows");
    if (!queuedCount("1 running · 2 waiting") || !rows || !a || !b || !c) return false;
+   auto *viewport = rows->Parent();
+   if (!viewport->ConvertToScreen(viewport->Bounds()).Contains(c->ConvertToScreen(c->Bounds()))) return false;
    return !a->IsHidden() && strstr(a->Text(), "Waiting for decision") && rows->ChildAt(0) == a->Parent() &&
           rows->ChildAt(1) == b->Parent() && rows->ChildAt(2) == c->Parent() &&
           b->CurrentValue() == 0 && c->CurrentValue() == 0 &&

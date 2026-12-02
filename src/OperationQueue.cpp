@@ -51,6 +51,24 @@ constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp', kAwaitReconnect = '
                  kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
                  kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
 
+// Show up to three complete job rows before the viewport needs scrolling.
+class QueueScroll : public Listi::ScrollableForm {
+public:
+  explicit QueueScroll(BGroupView *rows) : ScrollableForm(rows), rows(rows) {}
+  BSize MinSize() override {
+    auto size = ScrollableForm::MinSize();
+    auto *row = rows->ChildAt(0);
+    if (row) {
+      const int32 count = std::min<int32>(3, rows->CountChildren());
+      size.height = std::max(size.height, count * (row->MinSize().height + 1)
+          + (count - 1) * rows->GroupLayout()->Spacing());
+    }
+    return size;
+  }
+private:
+  BGroupView *rows;
+};
+
 class ConflictSizeMenuBar : public BMenuBar {
 public:
   ConflictSizeMenuBar() : BMenuBar("preview size menu") {}
@@ -235,6 +253,7 @@ class ProgressView : public BView {
       }
     }
     Listi::SetViewVisible(title, (folded && rowOperation) || (!rowOperation && hasCompletion));
+    queueScroll->InvalidateLayout();
     UpdateRunningBar();
   }
   BStatusBar *bar;
@@ -425,9 +444,9 @@ public:
     queueHeading = new BStringView("queue count", "0 running · 0 waiting");
     queueHeading->SetFont(be_bold_font);
     queueRows = new BGroupView("live queue rows", B_VERTICAL, 4);
-    queueScroll = new Listi::ScrollableForm(queueRows);
+    queueScroll = new QueueScroll(queueRows);
     queueScroll->SetName("queue order");
-    queueScroll->SetExplicitMinSize(BSize(180, 100));
+
     queueScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 140));
     fold = new BButton("queue fold", "Hide queue", new BMessage('jqfd'));
     fold->Hide();
