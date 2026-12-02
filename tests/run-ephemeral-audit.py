@@ -107,6 +107,8 @@ def boot(args, key, overlay, output, scratch, provision=False):
     prefix = "provision-" if provision else ""
     command = [args.qemu, "-machine", f"pc,accel={args.accel}", "-m", "2048",
                "-smp", str(args.jobs), "-display", "none", "-monitor", "none",
+               "-audiodev", "driver=none,id=audit-audio", "-device", "intel-hda",
+               "-device", "hda-duplex,audiodev=audit-audio",
                "-drive", f"file={overlay},format=qcow2,if=ide",
                "-netdev", f"{network},hostfwd=tcp:127.0.0.1:{port}-:22",
                "-device", "e1000,netdev=n0,romfile=",
@@ -188,6 +190,8 @@ def audit(args, output, ssh, archive):
                            stdin=data, check=True)
         remote += '; export LISTI_QUALIFICATION_FAT_IMAGE="$PWD/build/qualification-fat.img"'
     if not args.preflight:
+        remote += ("; mkdir -p build; g++ ci/keep-audit-display.cpp -lbe -o build/keep-audit-display"
+                   "; build/keep-audit-display")
         remote += "; " + shlex.join(["make", f"-j{args.jobs}", "audit",
                                      "TESTS=" + " ".join(args.tests)])
     with (output / "audit.log").open("wb") as log:
