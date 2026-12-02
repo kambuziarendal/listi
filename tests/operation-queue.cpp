@@ -1218,10 +1218,10 @@ int main(){
    FreezeLocalJob(request, request.destination);
    return awaitSoundJob(window->queue->Enqueue(request));
  };
- const auto one = root + "/in/song-A", two = root + "/in/song-B";
- std::ofstream(one) << "A";
- std::ofstream(two) << "B";
- check(runSoundJob(Action::Copy, {one, two}) && completionBeeps == 1 &&
+ const auto songA = root + "/in/song-A", songB = root + "/in/song-B";
+ std::ofstream(songA) << "A";
+ std::ofstream(songB) << "B";
+ check(runSoundJob(Action::Copy, {songA, songB}) && completionBeeps == 1 &&
        bytes(root + "/out/song-A") == "A" && bytes(root + "/out/song-B") == "B",
        "two real files, one completion beep; missing audio output does not fail the copy");
  const auto moving = root + "/in/move-only";
