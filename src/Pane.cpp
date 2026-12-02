@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "BoardStatus.h"
 #include "Pane.h"
 #include "UnavailableVolume.h"
 #include "HistoryPaneHint.h"
@@ -704,6 +705,10 @@ void Pane::ConfigureDetails(BMessage *scan) {
       if (std::find(attributeColumns.begin(), attributeColumns.end(), field.key) == attributeColumns.end())
         fields.push_back(field);
 
+  if (LocationMode() == 0 && path[0] == '/' && !Listi::IsVirtual(path.String()) &&
+      std::find(attributeColumns.begin(), attributeColumns.end(), Listi::kBoardStatus) == attributeColumns.end())
+    fields.push_back({Listi::kBoardStatus, "Board status", B_STRING_TYPE});
+
   std::vector<std::string> titles;
   for (const auto &field : fields) {
     if (scan) {
@@ -745,7 +750,6 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     if (path != request.c_str())
       workingSetView = -1;
   }
-  const bool wasQuery = IsSearchList();
   queryRevision = 0;
   Listi::RetireReadWorker(queryWorker);
   queryRows.clear();
@@ -803,8 +807,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     ClearRows();
     hasQuerySnapshot = false;
   }
-  if (IsSearchList() != wasQuery || restore || leavePreset)
-    ConfigureDetails();
+  ConfigureDetails();
   SetDisplayMode(LocationMode());
   navigationFailed = false;
   SetStatus("Reading directory...");

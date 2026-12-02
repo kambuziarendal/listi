@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "BoardStatus.h"
 #include "DirectoryScanner.h"
 #include "DirectoryFinalization.h"
 #include "InspectorContent.h"
@@ -24,9 +25,26 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <fs_info.h>
+#include <fs_attr.h>
 #include <map>
 #include <sys/stat.h>
 namespace {
+// Only the board's exact, terminated BFS strings identify a lane.
+int ReadBoardLane(BNode &node) {
+  attr_info info;
+  const auto result = node.GetAttrInfo(Listi::kBoardStatus, &info);
+  if (result == B_ENTRY_NOT_FOUND)
+    return 0;
+  char bytes[sizeof("In review")];
+  if (result != B_OK || info.type != B_STRING_TYPE || info.size <= 0 ||
+      info.size > off_t(sizeof(bytes)) ||
+      node.ReadAttr(Listi::kBoardStatus, info.type, 0, bytes, info.size) != info.size)
+    return -1;
+  if (bytes[info.size - 1] != 0)
+    return -1;
+  return Listi::NamedBoardLane(std::string_view(bytes, size_t(info.size - 1)));
+}
+
 void ReadLocalIcon(const entry_ref &ref, int32 pixels, BMessage &row) {
   BBitmap bitmap(BRect(0, 0, pixels - 1, pixels - 1), B_RGBA32);
   if (bitmap.InitCheck() == B_OK &&
@@ -306,6 +324,7 @@ public:
       if (++count == batchLimit)
         send();
     };
+    bool boardVolume = false;
     bool checkColumnPresets = false;
     int64 regularFiles = 0, audioFiles = 0, mailFiles = 0;
     std::string inspectionWarning;
@@ -389,12 +408,21 @@ public:
           }
           const char *key;
           for (int32 i = 0;
-               i < 4 && m->FindString("attribute", i, &key) == B_OK; ++i) {
+               i < 5 && m->FindString("attribute", i, &key) == B_OK; ++i) {
             type_code type = 0;
             uint32 expected = 0;
             m->FindUInt32("expectedType", i, &expected);
-            auto cell = same ? Listi::AttributeCell(node, key, &type, expected)
-                             : expected ? "" : "(unavailable)";
+            std::string cell;
+            if (!strcmp(key, Listi::kBoardStatus)) {
+              if (boardVolume && S_ISREG(st.st_mode)) {
+                const int lane = same ? ReadBoardLane(node) : -1;
+                cell = lane < 0 ? "Unrecognized" : Listi::kBoardLanes[lane];
+                type = B_STRING_TYPE;
+              }
+            } else {
+              cell = same ? Listi::AttributeCell(node, key, &type, expected)
+                          : expected ? "" : "(unavailable)";
+            }
             // Bound the BMessage batch even for large string attributes.
             if (cell.size() > Listi::AttributeColumnPreviewBytes) {
               cell.resize(Listi::Utf8PrefixBytes(cell, Listi::AttributeColumnPreviewBytes));
@@ -574,6 +602,7 @@ public:
             fs_info info;
             checkColumnPresets = m->GetBool("checkColumnPresets", false) && !fs_stat_dev(opened.st_dev, &info) &&
                          (info.flags & B_FS_HAS_ATTR) && !(info.flags & B_FS_IS_SHARED);
+            boardVolume = checkColumnPresets && !strcmp(info.fsh_name, "bfs");
             done.AddInt64("folderDevice", opened.st_dev);
             done.AddInt64("folderNode", opened.st_ino);
           }

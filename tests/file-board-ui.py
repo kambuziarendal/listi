@@ -144,6 +144,34 @@ def writable_case(folder):
     close_board()
 
 
+def details_case(folder):
+    """Interactive regression: actual Details rows, context menu and board drag."""
+    card = folder / "Article"
+    card.write_bytes(b"article")
+    other = folder / "Other"
+    other.write_bytes(b"control")
+    run("addattr", STATUS, "external", other)
+    original = contents(folder)
+    print("In Details verify Article = Draft and Other = Unrecognized. "
+          "Click Article once; press Enter without editing.", flush=True)
+    input()
+    assert attribute(card) is None
+    print("Select both files: Set board status must be unavailable. Select Other "
+          "alone: it must also be unavailable. Right-click Article alone and choose "
+          "Set board status > In review. Press Enter.", flush=True)
+    input()
+    wait(lambda: attribute(card) == b"In review\0", "Details saved the selected lane")
+    open_board(folder)
+    gesture("Article", "In review", "Done")
+    wait(lambda: attribute(card) == b"Done\0", "Board read Details and saved Done")
+    close_board()
+    print("Refresh Details. Is Article shown as Done and Other as Unrecognized? "
+          "Type yes only after checking both rows.", flush=True)
+    assert input() == "yes"
+    assert attribute(other) == b"external\0" and contents(folder) == original
+    print("PASS reciprocal Details/Board, independent BFS values and unchanged files")
+
+
 def readonly_case(root, browser):
     image, mountpoint = root / "readonly.bfs", root / "mount"
     mountpoint.mkdir()
@@ -198,8 +226,11 @@ def main(binary):
         folder.mkdir()
         app = sp.Popen([binary, "--new-window", folder])
         try:
-            writable_case(folder)
-            readonly_case(root, folder)
+            if "--details" in sys.argv[2:]:
+                details_case(folder)
+            else:
+                writable_case(folder)
+                readonly_case(root, folder)
             menu(window(folder), "Quit Listi")
             assert app.wait(timeout=15) == 0
         finally:

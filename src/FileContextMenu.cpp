@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "BoardStatus.h"
 #include "FileContextMenu.h"
 #include "Common.h"
 #include "FolderHistory.h"
@@ -109,6 +110,17 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
         kPreviewOtherPanel, single);
     add("Preview in window", kView, single);
     add("View as hex", kHexView, single && local);
+    if (options.boardLane >= 0) {
+      auto lanes = new BMenu("Set board status");
+      for (size_t i = 0; i < Listi::kBoardLanes.size(); ++i) {
+        auto message = new BMessage(Listi::kSetBoardStatus);
+        message->AddInt32("value", i);
+        auto item = new BMenuItem(Listi::kBoardLanes[i], message);
+        item->SetMarked(int(i) == options.boardLane);
+        lanes->AddItem(item);
+      }
+      menu.AddItem(lanes);
+    }
     add("Edit", kEdit, single && (local || options.archiveRemove));
     const std::string typeLabel =
         options.fileType.empty()

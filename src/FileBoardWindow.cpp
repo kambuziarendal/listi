@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "BoardStatus.h"
 #include "FileBoardWindow.h"
 #include "AdaptiveScrollView.h"
 #include "FileProperties.h"
@@ -25,8 +26,6 @@
 
 namespace Listi {
 namespace {
-constexpr auto kStatus = "Listi:Status";
-constexpr std::array<const char *, 3> kLanes{"Draft", "In review", "Done"};
 constexpr uint32 kRefresh = 'fbRf', kMoveCard = 'fbMv';
 
 struct Card {
@@ -34,7 +33,7 @@ struct Card {
   struct stat identity;
   std::optional<FileAttribute> status;
 };
-using Lanes = std::array<std::vector<Card>, kLanes.size()>;
+using Lanes = std::array<std::vector<Card>, kBoardLanes.size()>;
 
 std::string ChildPath(const std::string &folder, const std::string &name) {
   return folder + (folder.back() == '/' ? "" : "/") + name;
@@ -71,9 +70,9 @@ size_t LaneFor(const std::optional<FileAttribute> &status) {
   if (!status)
     return 0;
   if (status->type == B_STRING_TYPE && status->editable) {
-    const auto lane = std::find(kLanes.begin(), kLanes.end(), status->text);
-    if (lane != kLanes.end())
-      return lane - kLanes.begin();
+    const int lane = NamedBoardLane(status->text);
+    if (lane >= 0)
+      return size_t(lane);
   }
   throw std::runtime_error("Unrecognized Listi:Status.");
 }
@@ -140,7 +139,7 @@ public:
           std::string name = entry->d_name;
           PropertySession session(ChildPath(folder, name));
           bool regular = false;
-          auto status = session.Inspect(kStatus, file.st_dev, file.st_ino,
+          auto status = session.Inspect(kBoardStatus, file.st_dev, file.st_ino,
                                         &regular);
           const auto lane = LaneFor(status);
           if (!regular || file.st_dev != opened.st_dev)
@@ -186,7 +185,7 @@ public:
       SetHighUIColor(B_PANEL_BACKGROUND_COLOR);
       FillRect(header);
       SetHighUIColor(B_PANEL_TEXT_COLOR);
-      BString heading(kLanes[lane]);
+      BString heading(kBoardLanes[lane]);
       heading << " (" << int32(lanes[lane].size()) << ")";
       DrawLabel(heading, header, 10);
       SetHighUIColor(B_PANEL_BACKGROUND_COLOR);
@@ -340,12 +339,12 @@ private:
             "The folder was moved or replaced. Refresh the board.");
       PropertySession session(ChildPath(folder, card.name));
       bool regular = false;
-      session.Inspect(kStatus, card.identity.st_dev, card.identity.st_ino, &regular);
+      session.Inspect(kBoardStatus, card.identity.st_dev, card.identity.st_ino, &regular);
       if (!regular)
         throw std::runtime_error("The file was replaced. Refresh the board.");
-      session.Save(card.status ? &*card.status : nullptr, kStatus,
-                   B_STRING_TYPE, kLanes[lane]);
-      const std::string feedback = card.name + ": " + kLanes[lane];
+      session.Save(card.status ? &*card.status : nullptr, kBoardStatus,
+                   B_STRING_TYPE, kBoardLanes[lane]);
+      const std::string feedback = card.name + ": " + kBoardLanes[lane];
       if (Refresh())
         notice->SetText(feedback.c_str());
     } catch (const std::runtime_error &error) {

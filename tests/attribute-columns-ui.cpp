@@ -390,10 +390,10 @@ int main() {
           return !left->IsScanning() && left->CurrentView() == 0 &&
                  left->PaneOverride() == -1 && right->CurrentView() == 1 &&
                  List(*right, "files").CountColumns() == 3 &&
-                 list.CountColumns() == 4 &&
+                 list.CountColumns() == 5 &&
                  Values(list) ==
                      std::set<std::pair<std::string, std::string>>{
-                         {"alpha", ""}, {"(empty)", ""}, {"(missing)", ""}};
+                         {"alpha", "Draft"}, {"(empty)", "Draft"}, {"(missing)", "Draft"}};
         }),
         "Details shows stored, empty and absent values without changing the other pane");
 
@@ -421,7 +421,7 @@ int main() {
         Await([&] {
           WindowLock lock(browser);
           auto &list = List(*left, "files");
-          if (left->IsScanning() || list.CountColumns() != 5)
+          if (left->IsScanning() || list.CountColumns() != 6)
             return false;
           return Values(list) == std::set<std::pair<std::string, std::string>>{
                                      {"alpha", "-14"},

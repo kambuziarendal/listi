@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "BoardStatus.h"
 #include "PaneContextMenu.h"
 #include "FileClipboard.h"
 #include "FileContextMenu.h"
@@ -6,6 +7,10 @@
 #include "MainWindow.h"
 #include "Pane.h"
 #include "PropertiesWindow.h"
+#include "FileProperties.h"
+#include <fs_info.h>
+#include <unistd.h>
+#include <cstring>
 #include "SavedPlaces.h"
 #include "Shelf.h"
 #include "ShelfWindow.h"
@@ -105,6 +110,31 @@ PaneContextMenuResult RunPaneContextMenu(
       options.directory && selected.size() == 1 && placesWritable &&
       !places.Find(selected.front()) &&
       places.Items().size() < Listi::SavedPlaces::Limit;
+  std::optional<PropertySession> boardFile;
+  std::optional<FileAttribute> oldStatus;
+  if (!background && options.view == 0 && folderLocal && local && selected.size() == 1 &&
+      revision >= 0 && !options.directory) {
+    const auto ids = pane.SelectedLocalIdentities();
+    const auto found = ids.find(selected.front());
+    struct stat file;
+    fs_info volume;
+    if (found != ids.end() && !lstat(selected.front().c_str(), &file) &&
+        S_ISREG(file.st_mode) && (file.st_mode & 0222) && file.st_dev == folderBefore.st_dev &&
+        !fs_stat_dev(file.st_dev, &volume) && !strcmp(volume.fsh_name, "bfs") &&
+        !(volume.flags & (B_FS_IS_READONLY | B_FS_IS_SHARED)) &&
+        !access(selected.front().c_str(), W_OK)) {
+      try {
+        boardFile.emplace(selected.front());
+        oldStatus = boardFile->Inspect(kBoardStatus, found->second.device, found->second.inode);
+        if (!oldStatus)
+          options.boardLane = 0;
+        else if (oldStatus->editable && oldStatus->type == B_STRING_TYPE)
+          options.boardLane = NamedBoardLane(oldStatus->text);
+      } catch (const std::runtime_error &) {
+        boardFile.reset();
+      }
+    }
+  }
   const auto choice = ShowContextMenu(screen, options);
   const uint32 action = choice.what;
   if (!action)
@@ -113,6 +143,18 @@ PaneContextMenuResult RunPaneContextMenu(
       folder != pane.Path() || destination != other.Path())
     throw std::runtime_error(
         "The panel changed. Open the file menu again.");
+  if (action == kSetBoardStatus) {
+    if (!boardFile || options.boardLane < 0 || choice.value < 0 ||
+        size_t(choice.value) >= kBoardLanes.size() || revision != pane.SelectionRevision() ||
+        pane.CurrentView() != 0)
+      throw std::runtime_error("The status selection changed. Open the menu again.");
+    if (choice.value != options.boardLane) {
+      boardFile->Save(oldStatus ? &*oldStatus : nullptr, kBoardStatus,
+                      B_STRING_TYPE, kBoardLanes[choice.value]);
+      pane.Reload();
+    }
+    return {};
+  }
   if (action == kMountDisk || action == kUnmountDisk) {
     const auto *current = pane.SelectedDisk();
     if (revision < 0 || revision != pane.SelectionRevision() || !current ||

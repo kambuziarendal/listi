@@ -17,6 +17,7 @@ struct ContextMenuOptions {
   bool restoreSidebar = false, addShortcut = false;
   bool rememberView = false, addToShelf = false, singlePane = false;
   std::string fileType;
+  int boardLane = -1;
   PaneSort sort;
   int view = 0;
   uint32 diskAction = 0;
