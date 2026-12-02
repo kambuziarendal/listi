@@ -594,6 +594,19 @@ activity** lists messages newest first with local timestamps. Dismissing the
 newest notice does not dismiss older errors or remove them from the log. A
 specific job shows its source and destination paths where available. Large
 reports have multiple pages, with errors first.
+For a local **Copy** with a known destination, select its job number to see
+the destination folder and a graph of measured transfer rates in MiB/s.
+Read up to 24 intervals from oldest to newest. The label shows the last
+measurement and the peak in that graph. Rates count payload blocks written
+to the target, not an estimate of disk flush speed or a delivery receipt.
+Pauses and time spent answering questions do not count. While waiting or
+after cancellation, a previous reading remains a *last* measurement.
+A copy with no measured data shows
+no rate, not an estimated speed. Selecting another job switches the graph
+to that job; it does not pool copies to the same disk. The measurements
+describe this copy, not the maximum speed of the destination. They stay
+with the job in this window and are not added to saved copy reports.
+
 The current window keeps the newest 24 finished jobs. In addition, Listi saves
 the newest 24 reports of each kind in your user settings (`Listi_copy_reports/`):
 local copies, local moves, FTP-to-local downloads, local archive extractions and local archive creations.

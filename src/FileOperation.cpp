@@ -123,7 +123,7 @@ struct Runner {
     std::string path, mount, folder;
     NodeIdentity node;
     bool removable = false, ntfs = false, fat = false, attributes = false;
-    bool writableExt = false;
+    bool writableExt = false, shared = false;
   };
   std::map<dev_t, BackingDevice> backingDevices;
   std::string interruptedFolder;
@@ -135,6 +135,7 @@ struct Runner {
         throw std::runtime_error(folder + ": volume is no longer available.");
       BackingDevice backing;
       backing.folder = folder;
+      backing.shared = (info.flags & B_FS_IS_SHARED) != 0;
       backing.ntfs = strcasecmp(info.fsh_name, "ntfs") == 0;
       backing.fat = strcasecmp(info.fsh_name, "fat") == 0;
       backing.attributes = (info.flags & B_FS_HAS_ATTR) != 0;
@@ -1584,6 +1585,12 @@ struct Runner {
           return OrdinaryAttributes(src, tmp, in.n, out.n, st.st_dev,
                                     stagingIdentity.st_dev);
         };
+        auto beginPayload = [&] {
+          if (!h.beginCopyPayload) return;
+          const bool shared = backingDevices.at(st.st_dev).shared ||
+                              backingDevices.at(stagingIdentity.st_dev).shared;
+          h.beginCopyPayload(shared ? -1 : stagingIdentity.st_dev);
+        };
         const bool removableSource =
             backingDevices.at(st.st_dev).removable;
         if (removableSource || backingDevices.at(stagingIdentity.st_dev).removable) {
@@ -1615,6 +1622,7 @@ struct Runner {
             permissions = StagingPermissions::PreserveIfSupported;
           bool modeSet;
           try {
+            beginPayload();
             modeSet = WriteRemovableStagingFile(
                 std::exchange(in.n, -1), std::exchange(out.n, -1), st,
                 checkpoint, true, permissions, ntfsTarget, digest);
@@ -1636,6 +1644,7 @@ struct Runner {
           if (!modeSet)
             PermissionNotice(src);
         } else {
+          beginPayload();
           CopyBytes(in.n, out.n, src, dst, true, digest);
           struct stat after;
           if (fstat(in.n, &after) || !SameEntry(after, st)) {

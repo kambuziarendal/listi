@@ -138,6 +138,9 @@ struct Hooks {
   std::function<int64_t()> activeCopyClock;
   // One explicit naming decision for this exact FTP destination; never a generic Replace.
   std::function<Decision(const std::string &requested)> chooseFtpUploadName;
+  // Called immediately before copying a regular file payload, after pinning
+  // its staging mount. -1 excludes a shared endpoint from local telemetry.
+  std::function<void(int32_t)> beginCopyPayload;
 };
 enum class Publication { NotAttempted, Unknown, Published };
 struct UploadVerification {

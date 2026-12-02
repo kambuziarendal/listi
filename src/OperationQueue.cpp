@@ -8,6 +8,7 @@
 #include "DisplayPathBytes.h"
 #include "CopyRulePreview.h"
 #include "CopyTiming.h"
+#include "CopyRate.h"
 #include "CopyReportHistory.h"
 #include "ComparedCopyJob.h"
 #include "UnavailableVolume.h"
@@ -51,6 +52,19 @@ constexpr uint32 kDismissOperationInfo = 'joix';
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp', kAwaitReconnect = 'awrc',
                  kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
                  kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
+
+bool IsMeasuredCopy(const Listi::Job &job) {
+  return job.action == Listi::Action::Copy && !job.copyForArchiveMove &&
+      !job.adapterStage && job.expectedDestination.device >= 0 &&
+      !Listi::IsVirtual(job.destination) &&
+      std::none_of(job.sources.begin(), job.sources.end(),
+                   [](const auto &path) { return Listi::IsVirtual(path); });
+}
+
+void AddRates(BMessage &update, const Listi::CopyRateHistory &history) {
+  for (size_t i = 0; i < history.count; ++i)
+    update.AddDouble("copyRate", history.values[i]);
+}
 
 // Show up to three complete job rows before the viewport needs scrolling.
 class QueueScroll : public Listi::ScrollableForm {
@@ -723,7 +737,7 @@ public:
       break;
     case kJobAccepted:
       results->Accepted(m->GetInt64("operation", 0), m->GetString("title", ""),
-                        m->GetBool("deferred", false));
+                        m->GetBool("deferred", false), m->GetString("rateDestination", ""));
       break;
     case kJobUpdate: {
       const auto operation = m->GetInt64("operation", 0);
@@ -757,6 +771,7 @@ public:
       }
       if (!activeOperation || operation != activeOperation)
         break;
+      results->UpdateRate(operation, *m);
       if (const char *label = m->GetString("title", nullptr)) {
         title->SetText(label);
         title->SetToolTip(label);
@@ -1145,6 +1160,7 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   }
   if (Listi::JobReportStore::IsFtpToLocalCopy(j)) title = "FTP download";
   accepted.AddString("title", title.c_str());
+  if (IsMeasuredCopy(j)) accepted.AddString("rateDestination", j.destination.c_str());
   if (deferred) accepted.AddBool("deferred", true);
   events.push_back(accepted);
   std::string names = retry ? "Retry copy" : Verb(j.action);
@@ -1623,7 +1639,10 @@ void OperationQueue::Loop() {
       else
         title << Listi::DisplayPathBytes(Listi::LocationLeaf(job.sources.empty() ? job.destination : job.sources.front())).c_str();
     }
+    const bool localCopy = IsMeasuredCopy(job);
+    Listi::CopyRateSampler rate(job.expectedDestination.device);
     BMessage start(kJobUpdate);
+    if (localCopy) start.AddString("rateDestination", job.destination.c_str());
     start.AddInt64("operation", operation);
     start.AddString("title", title);
     if (!ftpDownload)
@@ -1650,12 +1669,12 @@ void OperationQueue::Loop() {
     Listi::Hooks hooks;
     hooks.captureReceipt = job.action == Listi::Action::Copy && !Listi::IsVirtual(job.destination);
     hooks.report = Listi::JobReportStore::ForJob(job, hooks.captureReceipt);
-    const bool localCopy = job.action == Listi::Action::Copy && !job.copyForArchiveMove &&
-        !job.adapterStage && job.expectedDestination.device >= 0 && !Listi::IsVirtual(job.destination) &&
-        std::none_of(job.sources.begin(), job.sources.end(), [](const auto &path) { return Listi::IsVirtual(path); });
     bigtime_t waiting = 0;
     if (localCopy) {
       hooks.activeCopyClock = [&waiting] { return system_time() - waiting; };
+      hooks.beginCopyPayload = [&](int32_t device) {
+        rate.BeginFile(device, hooks.activeCopyClock());
+      };
       hooks.proceed = [this, &waiting] { return Proceed(&waiting); };
     } else {
       hooks.proceed = [this] { return Proceed(); };
@@ -1688,6 +1707,9 @@ void OperationQueue::Loop() {
       fileBytes = 0;
     };
     hooks.progress = [&](auto &p, uint64_t n) {
+      // For ordinary local Copy, positive progress comes only after complete
+      // blocks are written to the staging file (including removable I/O).
+      if (localCopy && n) rate.Written(n, hooks.activeCopyClock());
       bytes += n;
       if (p != activePath) {
         activePath = p;
@@ -1702,6 +1724,7 @@ void OperationQueue::Loop() {
       m.AddInt64("operation", operation);
       if (!ftpDownload) m.AddString("path", p.c_str());
       m.AddInt64("bytes", bytes);
+      if (localCopy) AddRates(m, rate.History());
       display.SendMessage(&m, (BHandler *)nullptr, 500000);
       BMessage file(kFileProgress);
       file.AddInt64("operation", operation);
@@ -1791,6 +1814,10 @@ void OperationQueue::Loop() {
     if (job.archivePasswordToken)
       Listi::DiscardArchiveCreationPassword(job.archivePasswordToken);
     BMessage done(kJobDone);
+    if (localCopy) {
+      rate.Flush();
+      AddRates(done, rate.History());
+    }
     done.AddInt64("operation", operation);
     done.AddInt64("tag", job.tag);
     if (job.action == Listi::Action::Move ||
