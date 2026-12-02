@@ -6,6 +6,7 @@ import json
 import re
 import signal
 import sys
+import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -129,7 +130,8 @@ def track_list(release, document):
             track_id = identifier(row.get("id"))  # Release track MBID, not recording MBID.
             title, position = row.get("title"), row.get("position")
             if (not track_id or track_id in ids or not isinstance(title, str) or not title.strip()
-                    or not title.isprintable() or len(title.encode("utf-8")) > 512
+                    or any(not c.isprintable() and unicodedata.category(c) != "Zs" for c in title)
+                    or len(title.encode("utf-8")) > 512
                     or type(position) is not int
                     or not 1 <= position <= count or position in positions):
                 raise Unavailable(incomplete)

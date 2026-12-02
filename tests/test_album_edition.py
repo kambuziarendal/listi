@@ -69,6 +69,27 @@ class EditionTest(unittest.TestCase):
             with self.assertRaises(edition.Unavailable):
                 edition.track_list(uuid(1), data)
 
+    def test_single_line_titles_preserve_typographic_spaces(self):
+        disc = medium(1, 2)
+        query = {"release_id": uuid(1), "cover": False}
+        def fetch(release, _art):
+            return {"id": release, "media": [disc]}
+
+        for title in ("Symphonie n° 5", "Symphonie n°\u00a05", "Symphonie n°\u202f5",
+                      "第一楽章\u3000アレグロ"):
+            with self.subTest(title=title):
+                disc["tracks"][0]["title"] = title
+                result = edition.lookup(query, fetch)
+                self.assertTrue(result["complete"])
+                self.assertEqual(result["tracks"][0]["title"], title)
+        for title in ("\u00a0\u202f\u3000", "A\nB", "A\rB", "A\tB", "A\x00B", "A\u0085B",
+                      "A\u2028B", "A\u2029B", "A\u202eB"):
+            with self.subTest(title=title):
+                disc["tracks"][0]["title"] = title
+                result = edition.lookup(query, fetch)
+                self.assertFalse(result["complete"])
+                self.assertEqual(result["tracks"], [])
+
     def test_outcomes_are_independent(self):
         document = {"id": uuid(1), "media": [medium(1, 2)]}
         for only_cover in (True, False):
