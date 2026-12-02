@@ -680,6 +680,12 @@ parent folders and raw transport messages; URL-like names may be withheld.
 An explicit **Save copy receipt…** can still verify recorded, safely named
 regular-file deliveries against the local files.
 
+If you cancel halfway through downloading the second of three files, the first
+can be **Copied**, the second **Cancelled** and the third **Not processed**.
+To continue, inspect the destination and start a new panel copy of the missing
+files. If an unfamiliar file now occupies a target name, choose **Skip** to
+keep it and continue with the other files.
+
 For a partially failed local copy, choose **Preview retry…**. The preview
 checks failed entries on the current report page. If necessary, cancel the
 preview and use **Next** to inspect another page. A regular file is eligible

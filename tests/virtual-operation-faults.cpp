@@ -323,11 +323,19 @@ void ReadNetwork(const Location &l, const DataSink &sink, const TransferControl 
   auto &data = files.at(StoragePath(l.URL())).data;
   if (commitFailed)
     cleanupReadBytes += data.size();
+  size_t remaining = data.size();
   if (growSourceOnRead && l.URL() == "sftp://fixture/in/input") {
     std::string grown = data + "more data";
     sink(grown.data(), grown.size());
   } else {
-    sink(data.data(), data.size());
+    // Give FTP reads a real cancellation point between chunks.
+    while (l.Ftp() && remaining > 4096) {
+      sink(data.data() + (data.size() - remaining), 4096);
+      remaining -= 4096;
+      c.Tick(4096);
+      c.Check();
+    }
+    sink(data.data() + (data.size() - remaining), remaining);
   }
   if (l.URL() == tightenOnRead)
     files.at(l.URL()).permissions = 0600;
@@ -337,7 +345,7 @@ void ReadNetwork(const Location &l, const DataSink &sink, const TransferControl 
     data = "changed";
     files.at(l.URL()).nanoseconds = 654000000;
   }
-  c.Tick(data.size());
+  c.Tick(remaining);
 }
 void ReadSftpPrefix(const Location &l, const FileEntry &, size_t bytes, const DataSink &sink,
                     const TransferControl &c) {
@@ -439,6 +447,10 @@ int main() {
   auto check = [&](bool ok, const char *label) {
     ++checks; failures += !ok;
     std::cout << (ok ? "PASS " : "FAIL ") << label << '\n';
+  };
+  auto readBytes = [](const std::filesystem::path &path) {
+    std::ifstream input(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(input), {});
   };
   auto reset = [&] {
     peers.clear();
@@ -750,19 +762,15 @@ int main() {
     std::string title, savedSummary;
     const auto saved = JobReportStore::OpenSnapshot(snapshot, title, savedSummary);
     const auto page = saved->Page(0, 50);
-    auto read = [](const std::string &path) {
-      std::ifstream file(path, std::ios::binary);
-      return std::string(std::istreambuf_iterator<char>(file), {});
-    };
     check(result.cancelled && saved->IsFtpDownload() && savedSummary == summary &&
           page.outcomes.size() == 4 && page.outcomes[0].status == "copied" &&
           page.outcomes[0].source == "#1 résumé.bin" && page.outcomes[0].destination == localFile &&
           page.outcomes[1].status == "failed" && page.outcomes[1].source == "#2 [name withheld]" &&
           page.outcomes[2].status == "cancelled" && page.outcomes[3].status == "unprocessed" &&
           saved->RetryFor(page.outcomes[1]).revision.empty() &&
-          read(localFile) == "FTP payload" && read(occupied) == "original",
+          readBytes(localFile) == "FTP payload" && readBytes(occupied) == "original",
           "retained FTP results distinguish delivered, failed, interrupted and unstarted selected names");
-    const auto bytes = read(snapshot);
+    const auto bytes = readBytes(snapshot);
     check(bytes.find("Canary") == std::string::npos && bytes.find("ftp://") == std::string::npos &&
           bytes.find("Source read denied") == std::string::npos && bytes.find("fixture") == std::string::npos,
           "saved FTP SQLite pages contain no remote authority, sensitive URL fragments or raw errors");
@@ -776,10 +784,80 @@ int main() {
     check(interrupted.cancelled && uncertain.outcomes.size() == 1 &&
           uncertain.outcomes[0].status == "published-flush-failed" &&
           reporting.report->FtpSummary(true).find("1 not confirmed") != std::string::npos &&
-          read(localFile) == "uncertain",
+          readBytes(localFile) == "uncertain",
           "publication before cancellation is not turned into a clean failure or confirmed delivery");
     unlink(localFile.c_str());
     localPublish = LocalPublish::Unexpected;
+  }
+  {
+    reset();
+    const auto out = fixtureDirectory / "interrupted-ftp";
+    std::filesystem::create_directory(out);
+    const std::string parent = "ftp://fixture/in";
+    const auto first = ChildLocation(parent, "first"), second = ChildLocation(parent, "second"),
+               third = ChildLocation(parent, "third");
+    const std::string payload = std::string(4096, 'a') + std::string(4096, '\0');
+    files[first] = {"first delivery"};
+    files[second] = {payload};
+    files[third] = {"third delivery"};
+    const Job batch{Action::Copy, {first, second, third}, out.string()};
+    Hooks transfer = hooks;
+    transfer.report = JobReportStore::ForJob(batch, true);
+    size_t received = 0;
+    transfer.progress = [&](const std::string &path, uint64_t bytes) {
+      if (path == second && bytes) {
+        received += bytes;
+        cancelled = true;
+      }
+    };
+    localPublish = LocalPublish::Limited;
+    const auto stopped = RunVirtual(batch, transfer);
+    check(received == 4096 && stopped.cancelled && stopped.completed == 1 && done == 1 &&
+          readBytes(out / "first") == "first delivery" && !std::filesystem::exists(out / "second") &&
+          !std::filesystem::exists(out / "third"),
+          "cancelling halfway through FTP file two publishes only file one");
+
+    const auto snapshot = fixtureDirectory / "interrupted-ftp.sqlite";
+    { std::ofstream create(snapshot, std::ios::binary); }
+    transfer.report->Seal();
+    transfer.report->SaveSnapshot(snapshot.string(), "FTP download", transfer.report->FtpSummary(stopped.cancelled));
+    transfer.report.reset();
+    std::string title, summary;
+    const auto saved = JobReportStore::OpenSnapshot(snapshot.string(), title, summary);
+    const auto page = saved->Page(0, 4);
+    auto rowIs = [&](size_t index, const char *label, const char *leaf, const char *status) {
+      const auto &row = page.outcomes[index];
+      return row.source == label && row.destination == (out / leaf).string() && row.status == status;
+    };
+    check(!page.incomplete && !saved->CanPreviewRetry() && page.outcomes.size() == 3 &&
+          rowIs(0, "#1 first", "first", "copied") && rowIs(1, "#2 second", "second", "cancelled") &&
+          rowIs(2, "#3 third", "third", "unprocessed"),
+          "reopened FTP report identifies delivered, interrupted and untouched files in selection order");
+
+    // Between jobs another writer claims the interrupted file's final name.
+    { std::ofstream other(out / "second"); other << "another writer"; }
+    const Job remaining{Action::Copy, {second, third}, out.string()};
+    Hooks again;
+    unsigned questions = 0;
+    again.conflict = [&](const std::string &target) {
+      ++questions;
+      return target == (out / "second").string() ? Decision::Skip : Decision::Abort;
+    };
+    cancelled = false;
+    again.report = JobReportStore::ForJob(remaining, true);
+    const auto retried = RunVirtual(remaining, again);
+    const auto rows = again.report->Page(0, 3).outcomes;
+    check(!retried.cancelled && retried.completed == 1 && retried.skipped == 1 &&
+          !again.report->ErrorCount() && questions == 1 && rows.size() == 2 &&
+          rows[0].destination == (out / "second").string() && rows[0].status == "skipped" &&
+          rows[1].destination == (out / "third").string() && rows[1].status == "copied" &&
+          readBytes(out / "first") == "first delivery" && readBytes(out / "second") == "another writer" &&
+          readBytes(out / "third") == "third delivery" && files.at(first).data == "first delivery" &&
+          files.at(second).data == payload && files.at(third).data == "third delivery",
+          "fresh FTP copy skips a newly occupied name, delivers the remaining file and preserves all originals");
+    localPublish = LocalPublish::Unexpected;
+    std::filesystem::remove_all(out);
+    std::filesystem::remove(snapshot);
   }
   auto download = [&](LocalPublish publication, Decision decision, bool report,
                       bool privateStaging = false, const char *edit = nullptr, bool hasTime = true) {
@@ -966,10 +1044,6 @@ int main() {
   unlink((copiedFolder + "/nested/visible").c_str());
   rmdir((copiedFolder + "/nested").c_str());
   rmdir(copiedFolder.c_str());
-  auto readBytes = [](const std::string &path) {
-    std::ifstream input(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(input), {});
-  };
   for (bool existing : {false, true}) {
     for (bool lastChild : {false, true}) {
       reset();
