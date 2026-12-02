@@ -4,6 +4,9 @@
 #include "PanelTools.h"
 #include "SavedSearches.h"
 #include <Application.h>
+#include <MenuBar.h>
+#include <MenuItem.h>
+#include <MessageFilter.h>
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
 #include <TextView.h>
@@ -32,6 +35,17 @@ extern "C" DIR *__wrap_opendir(const char *path) {
   }
   return __real_opendir(path);
 }
+
+// A key reaching the focused handler was not claimed by a Listi window filter.
+class KeyWitness : public BMessageFilter {
+public:
+  int count = 0;
+  KeyWitness() : BMessageFilter(B_KEY_DOWN) {}
+  filter_result Filter(BMessage *, BHandler **) override {
+    ++count;
+    return B_SKIP_MESSAGE;
+  }
+};
 
 int main() {
   BApplication app("application/x-vnd.Listi-folder-peek-test");
@@ -142,6 +156,44 @@ int main() {
     }
     return count;
   };
+  auto downstream = [&](BWindow *owner, BView *view) {
+    auto witness = new KeyWitness;
+    view->AddFilter(witness);
+    int expected = 0;
+    for (int key = B_F1_KEY; key <= B_F12_KEY; ++key) {
+      for (int mask = 0; mask < 16; ++mask) {
+        BMessage event(B_KEY_DOWN);
+        event.AddInt32("key", key);
+        event.AddString("bytes", std::string(1, B_FUNCTION_KEY).c_str());
+        event.AddInt32("modifiers", (mask & 1 ? B_SHIFT_KEY : 0) | (mask & 2 ? B_CONTROL_KEY : 0) |
+                                     (mask & 4 ? B_OPTION_KEY : 0) | (mask & 8 ? B_COMMAND_KEY : 0));
+        assert(owner->PostMessage(&event, view) == B_OK);
+        ++expected;
+      }
+    }
+    owner->Unlock();
+    BMessage barrier(B_GET_SUPPORTED_SUITES), reply;
+    assert(BMessenger(owner).SendMessage(&barrier, &reply) == B_OK);
+    assert(owner->Lock());
+    assert(witness->count == expected && !popups(nullptr));
+    view->RemoveFilter(witness);
+    delete witness;
+  };
+  pointAt("row-65");
+  downstream(window, focus);
+  window->MenusBeginning();
+  auto *peekItem = dynamic_cast<BMenuBar *>(window->FindView("menu"))->FindItem(kPeekFolder);
+  assert(peekItem && peekItem->IsEnabled() && static_cast<BInvoker *>(peekItem)->Invoke() == B_OK);
+  wait("menu opens the selected folder, not the hovered folder", [&] { return popups("Empty folder.") == 1; });
+  for (int i = 0; i < app.CountWindows(); ++i) {
+    auto *popup = app.WindowAt(i);
+    if (popup && !strcmp(popup->Title(), "Listi: Folder peek")) popup->PostMessage(B_QUIT_REQUESTED);
+  }
+  wait("menu preview closed", [&] { return popups(nullptr) == 0; });
+  BMessage enable(kSharedPreferences);
+  enable.AddBool("commanderKeys", true);
+  window->MessageReceived(&enable);
+  pane.FocusList();
   auto exercise = [&](const char *name, const char *expected, bool cover = false) {
     const auto scroll = pointAt(name);
     assert(scroll.y > 0);
@@ -174,6 +226,21 @@ int main() {
   assert(window->CurrentFocus() == focus && pane.Selected() == selection &&
          surface->Bounds().LeftTop() == before && popups(nullptr) == 0);
   puts("PASS release closes the preview while its directory read is still blocked");
+  BMessage disable(kSharedPreferences);
+  disable.AddBool("commanderKeys", false);
+  window->MessageReceived(&disable);
+  downstream(window, focus);
+  Preferences restored;
+  prefs.ApplyShared(disable);
+  restored.Load(prefs.Save());
+  auto *reopened = CreateMainWindow(restored, {}, {}, false, {}, false, request);
+  reopened->Show();
+  assert(reopened->Lock());
+  auto &reopenedPane = static_cast<Listi::PanelTools *>(reopened->FindView("first panel tools"))->Files();
+  reopenedPane.FocusList();
+  downstream(reopened, reopened->CurrentFocus());
+  reopened->Quit();
+  puts("PASS F1-F12 and modifier combinations reach focus when default/off/reopened; menu peek independent of F3");
   set_mouse_position(int32(oldPointer.x), int32(oldPointer.y));
   window->Quit();
   std::string payload;

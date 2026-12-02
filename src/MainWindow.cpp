@@ -908,7 +908,7 @@ public:
     // Suspended tabs outlive the active panes' per-directory subscriptions.
     watch_node(nullptr, B_WATCH_MOUNT, BMessenger(this));
     queue.Start();
-    AddCommonFilter(Listi::CreateFolderPeekFilter());
+    AddCommonFilter(Listi::CreateFolderPeekFilter(prefs.commanderKeys));
     AddCommonFilter(new Listi::WindowKeyFilter(
         [this](uint32 action, BView *focus) {
           return RunCommanderAction(action, focus);
@@ -1027,6 +1027,7 @@ public:
     const bool flat = page == PanelPage::Flat;
     const auto &bar = split->Panel(split->Source()).FolderBar();
     const bool filePage = page == PanelPage::Files;
+    menu->FindItem(kPeekFolder)->SetEnabled(filePage && Listi::CanPeekSelectedFolder(pane));
     menu->FindItem(Listi::kAlbumView)->SetEnabled(filePage && pane.LocationValid() &&
         !pane.IsSearchList() && path[0] == '/');
     for (uint32 preset : {kMusicColumns, kMailColumns}) {
@@ -1647,6 +1648,9 @@ public:
           p->MessageReceived(&done);
         shelf.Refresh();
       }
+      break;
+    case kPeekFolder:
+      if (panel.Current() == PanelPage::Files) Listi::PeekSelectedFolder(*this, pane);
       break;
     case kShowJobs:
       queue.Toggle();

@@ -79,7 +79,7 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Natural-language BFS queries:** Find files → Query builder now interprets a limited local English phrase such as “images from last year over 5 MB”, with editable MIME family, threshold, modification dates and a read-only BFS preview.
 - **File archaeology:** Folder Properties now groups logical bytes by modification age in Show breakdown. Last-opened dates remain a separate idea, only where reliable. An unknown access date is not evidence that a file is unused.
 - **File comments:** Files > Properties now reads and edits the searchable `Media:Comment` attribute on regular BFS files. Tracker can show it as an image column. Listi preserves it on BFS copies; FAT copies omit it after confirmation.
-- **Folder peek:** Available in the browser: hold F3 over a local folder to preview its immediate entries without changing the selection, scroll position or keyboard focus.
+- **Folder peek:** Available in the browser: select a local folder and choose View > Peek inside folder… (or hold F3 over it with Commander enabled) to preview its immediate entries without changing the selection, scroll position or keyboard focus.
 - **Undo journal:** Record moves and renames. Offer reversal only when the original operation can still be safely undone without overwriting another entry.
 - **Dry-run mode:** Explore a global switch that shows what each action would do in a readable log without changing files.
 - **Find similar files:** Listi → Find similar files opens an editable draft from one local file’s stored MIME type, byte size and modification day. Artist-specific criteria remain a possible extension.

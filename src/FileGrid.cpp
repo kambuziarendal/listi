@@ -130,7 +130,7 @@ public:
                                   B_FULL_UPDATE_ON_RESIZE),
         pane(p), model(state),
         generation(std::make_shared<std::atomic<int64>>(0)) {
-    SetToolTip("Hold F3 over a local folder to peek inside.");
+    SetToolTip("Select a local folder and choose View > Peek inside folder…");
     // The scroll container owns geometry. Current viewport size must not
     // become a growing layout minimum when an unnecessary bar is reclaimed.
     SetExplicitMinSize(BSize(0, 0));

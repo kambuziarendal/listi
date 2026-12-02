@@ -93,9 +93,10 @@ class PeekWindow : public BWindow {
   ScanRows received;
   std::vector<std::string> names;
 public:
-  PeekWindow(BWindow &owner, BPoint screen, const PaneEntry &entry)
-      : BWindow(BRect(0, 0, 380, 300), "Listi: Folder peek", B_BORDERED_WINDOW_LOOK,
-                B_FLOATING_SUBSET_WINDOW_FEEL, B_AVOID_FOCUS | B_NOT_MOVABLE | B_NOT_RESIZABLE),
+  PeekWindow(BWindow &owner, BPoint screen, const PaneEntry &entry, bool transient = true)
+      : BWindow(BRect(0, 0, 380, 300), "Listi: Folder peek", transient ? B_BORDERED_WINDOW_LOOK : B_TITLED_WINDOW_LOOK,
+                transient ? B_FLOATING_SUBSET_WINDOW_FEEL : B_MODAL_SUBSET_WINDOW_FEEL,
+                transient ? B_AVOID_FOCUS | B_NOT_MOVABLE | B_NOT_RESIZABLE : B_CLOSE_ON_ESCAPE),
         path(entry.path), expected{int32(entry.device), entry.node} {
     AddToSubset(&owner);
     const auto frame = BScreen(&owner).Frame();
@@ -110,6 +111,7 @@ public:
     const float desiredY = putAbove ? screen.y - tipGap - height : screen.y + tipGap;
     MoveTo(std::clamp(screen.x + 16, frame.left, std::max(frame.left, frame.right - Bounds().Width())),
            std::clamp(desiredY, frame.top, std::max(frame.top, frame.bottom - height)));
+    if (!transient) CenterIn(owner.Frame());
     auto title = new BStringView("peek title", DisplayPathBytes(entry.path).c_str());
     title->SetTruncation(B_TRUNCATE_MIDDLE);
     title->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, title->PreferredSize().height));
@@ -188,17 +190,23 @@ public:
 };
 
 class PeekFilter : public BMessageFilter {
+  const bool &commanderKeys;
   BMessenger popup;
   void Close() {
     if (popup.IsValid()) popup.SendMessage(B_QUIT_REQUESTED);
     popup = {};
   }
 public:
-  PeekFilter() : BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE) {}
+  explicit PeekFilter(const bool &enabled)
+      : BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE), commanderKeys(enabled) {}
   ~PeekFilter() { Close(); }
   filter_result Filter(BMessage *m, BHandler **) override {
     if (m->what == B_WINDOW_ACTIVATED && !m->GetBool("active", true))
       Close();
+    if (!commanderKeys) {
+      if (popup.IsValid()) Close();
+      return B_DISPATCH_MESSAGE;
+    }
     if ((m->what != B_KEY_DOWN && m->what != B_KEY_UP) || m->GetInt32("key", 0) != B_F3_KEY)
       return B_DISPATCH_MESSAGE;
     if (m->what == B_KEY_UP) {
@@ -206,11 +214,12 @@ public:
       Close();
       return B_SKIP_MESSAGE;
     }
+    if (m->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_OPTION_KEY | B_CONTROL_KEY | B_SHIFT_KEY | B_MENU_KEY))
+      return B_DISPATCH_MESSAGE;
     if (popup.IsValid()) return B_SKIP_MESSAGE;
     auto *window = dynamic_cast<BWindow *>(Looper());
     auto *focus = window ? window->CurrentFocus() : nullptr;
-    if (!focus || m->GetInt32("be:key_repeat", 0) ||
-        (m->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_OPTION_KEY | B_CONTROL_KEY | B_SHIFT_KEY)))
+    if (!focus || m->GetInt32("be:key_repeat", 0))
       return B_DISPATCH_MESSAGE;
     Pane *keyboardPane = nullptr;
     for (auto *v = focus; v && !keyboardPane; v = v->Parent())
@@ -249,5 +258,14 @@ public:
   }
 };
 }
-BMessageFilter *CreateFolderPeekFilter() { return new PeekFilter; }
+bool CanPeekSelectedFolder(const Pane &pane) {
+  const auto *entry = pane.ExportModel().OnlySelected();
+  return pane.SelectionRevision() >= 0 && entry && entry->device >= 0 && entry->node >= 0 &&
+         !FolderDropTarget(pane.Path(), entry).empty();
+}
+void PeekSelectedFolder(BWindow &owner, const Pane &pane) {
+  if (CanPeekSelectedFolder(pane))
+    (new PeekWindow(owner, owner.Frame().LeftTop(), *pane.ExportModel().OnlySelected(), false))->Show();
+}
+BMessageFilter *CreateFolderPeekFilter(const bool &enabled) { return new PeekFilter(enabled); }
 }

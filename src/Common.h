@@ -123,6 +123,7 @@ enum : uint32 {
   kAbort = 'abor',
   kConflict = 'conf',
   kAnswer = 'answ',
+  kPeekFolder = 'pkfl',
   kShowJobs = 'jobs',
   kReviewRecovery = 'rvrc',
   kNameAccepted = 'name',

@@ -342,7 +342,7 @@ public:
     operationsPresentation->AddItem(new BMenuItem("Integrated", nullptr));
     operationsPresentation->AddItem(new BMenuItem("Separate window", nullptr));
     operationsPresentation->ItemAt(p.operationsInWindow ? 1 : 0)->SetMarked(true);
-    commanderKeys = new BCheckBox("commander keys", "Commander shortcuts (F5 to F8)",
+    commanderKeys = new BCheckBox("commander keys", "Commander shortcuts (F3, F5 to F8)",
                                   nullptr);
     commanderKeys->SetValue(p.commanderKeys);
     auto workflow = new BGroupView("Workflow", B_VERTICAL);
@@ -354,7 +354,7 @@ public:
                             operationsPresentation))
         .Add(commanderKeys)
         .Add(new WrappedLabel("commander keys help",
-                              "F5 Copy, F6 Move, F7 New folder, F8 Move to Trash."), 0)
+                              "Hold F3 over a folder to peek. F5 Copy, F6 Move, F7 New folder, F8 Move to Trash."), 0)
         .AddGlue();
     AddPage(workflow);
 

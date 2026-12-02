@@ -52,7 +52,7 @@ public:
         location(std::move(location)), pane(owner), model(model) {
     SetExplicitMinSize(BSize(0, 0));
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
-    SetToolTip("Hold F3 over a local folder to peek inside.");
+    SetToolTip("Select a local folder and choose View > Peek inside folder…");
     SetActive(false);
   }
 

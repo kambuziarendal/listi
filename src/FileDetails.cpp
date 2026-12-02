@@ -383,7 +383,7 @@ public:
     SetSelectionMode(B_MULTIPLE_SELECTION_LIST);
     SetSortColumn(name, false, true);
     SetInvocationMessage(new BMessage(kInvoke));
-    ScrollView()->SetToolTip("Hold F3 over a local folder to peek inside.");
+    ScrollView()->SetToolTip("Select a local folder and choose View > Peek inside folder…");
     press = new DetailsPress(this, pane, *model, typeSelect);
     ScrollView()->AddFilter(press);
     ScrollView()->AddFilter(new FolderHoverFilter(this, pane, name));
