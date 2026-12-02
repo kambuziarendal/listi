@@ -505,27 +505,36 @@ int main() {
     VerifyFile(folder / proposed, datedOriginals.at(name));
     assert(!fs::exists(folder / name));
   }
-  const auto changedDate = folder / "mtime-change.txt";
-  FileContents changed{"same source bytes", 79, 1000700000};
+  const auto stableDate = folder / "mtime-a-control.txt", changedDate = folder / "mtime-z-change.txt";
+  const FileContents stable{"unchanged control bytes", 80, datedOriginals.at(datedBeta).modified};
+  FileContents changed{"same source bytes", 79, datedOriginals.at(dated).modified};
+  WriteFixture(stableDate, stable);
   WriteFixture(changedDate, changed);
-  batch = openBatch("mtime-change.txt", 1);
+  batch = openBatch("mtime-*.txt", 2);
   rows = Control<BColumnListView>(*batch, "rename preview");
   Control<BTextControl>(*batch, "Prefix:")->SetText("{mtime}-");
   EnableDate(*batch);
   Click(*batch, "Update preview");
+  const char *stableTarget = "2019-12-31-mtime-a-control.txt";
+  const char *oldDateTarget = "2004-02-29-mtime-z-change.txt";
   Wait(*batch, "mtime-change batch ready", [&] {
-    return rows->CountRows() == 1 &&
+    return rows->CountRows() == 2 &&
+           rowMatches("mtime-a-control.txt", stableTarget, "Valid name") &&
+           rowMatches("mtime-z-change.txt", oldDateTarget, "Valid name") &&
            Control<BButton>(*batch, "apply-rename")->IsEnabled();
   });
-  const std::string oldDateTarget(
-      static_cast<BStringField *>(rows->RowAt(0)->GetField(1))->String());
   SetDate(changedDate, 2006, 4, 17);
   changed.modified = FileStat(changedDate).st_mtime;
   closeBatch(*batch, "Apply rename");
-  waitForResult("Bulk rename: 0 completed", true);
+  waitForResult("Bulk rename: 0 completed, 0 skipped, 1 errors");
+  const auto staleSourceError = "A selected entry changed after preview: " + changedDate.string();
+  auto history = dynamic_cast<BTextView *>(browser->FindView("history"));
+  assert(history && strstr(history->Text(), staleSourceError.c_str()));
+  VerifyFile(stableDate, stable);
   VerifyFile(changedDate, changed);
-  assert(!fs::exists(folder / oldDateTarget));
-  puts("PASS modification date changed after bulk preview: no stale name was applied");
+  assert(!fs::exists(folder / stableTarget) && !fs::exists(folder / oldDateTarget) &&
+         !fs::exists(folder / "2006-04-17-mtime-z-change.txt"));
+  puts("PASS one modification date changed after bulk preview: both originals preserved, neither renamed");
 
   // A failed batch must not replace the last successful Undo.
   undo(2);
