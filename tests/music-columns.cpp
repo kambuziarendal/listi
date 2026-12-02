@@ -127,16 +127,16 @@ int main() {
   w->Show();
 
   // Each wait returns with the window locked and the complete scan on screen.
-  auto ready = [&](const fs::path &folder, size_t columns) {
+  auto ready = [&](const fs::path &folder, size_t columnsWithoutBoard) {
     for (int i = 0; i < 500; ++i) {
       assert(w->Lock());
       if (left.LocationValid() && !left.IsScanning() && left.Path() == folder &&
-          right.LocationValid() && !right.IsScanning() && Rows(left).CountColumns() == int(columns))
+          right.LocationValid() && !right.IsScanning() && Rows(left).CountColumns() == int(columnsWithoutBoard + 1))
         return;
       w->Unlock();
       snooze(20000);
     }
-    fprintf(stderr, "Music column timeout: %s, %zu columns\n", folder.c_str(), columns);
+    fprintf(stderr, "Music column timeout: %s, %zu columns\n", folder.c_str(), columnsWithoutBoard + 1);
     abort();
   };
   auto menu = [&] {
@@ -146,7 +146,7 @@ int main() {
   };
   ready(music, 3);
   menu();
-  assert(item->IsEnabled() && !item->IsMarked() && Rows(right).CountColumns() == 3);
+  assert(item->IsEnabled() && !item->IsMarked() && Rows(right).CountColumns() == 4);
   // A native artist tag need not end in NUL. Choosing it in Properties first
   // must give the same text, including when the preset reuses its column.
   AddCustom(left, "Audio:Artist");
@@ -175,7 +175,7 @@ int main() {
   w->Unlock();
   ready(music, 8);
   menu();
-  assert(item->IsMarked() && Rows(right).CountColumns() == 3);
+  assert(item->IsMarked() && Rows(right).CountColumns() == 4);
   for (int i = 0; i < 4; ++i) {
     const char *names[] = {"Artist", "Title", "Album", "Track"};
     BString title;
@@ -205,7 +205,7 @@ int main() {
   w->Unlock();
   ready(music, 4);
   w->MessageReceived(&old);
-  assert(!left.IsScanning() && Rows(left).CountColumns() == 4);
+  assert(!left.IsScanning() && Rows(left).CountColumns() == 5);
   left.Navigate(mail.c_str());
   w->Unlock();
   ready(mail, 4);
@@ -231,14 +231,14 @@ int main() {
     assert(row && Cell(row, 4).empty() && Cell(row, 5).empty() && Cell(row, 6).empty());
     assert(dateColumn->CompareFields(row->GetField(6), early->GetField(6)) < 0);
   }
-  assert(Rows(right).CountColumns() == 3 && Rows(left).ColumnAt(3) == custom && custom->Width() == 205);
+  assert(Rows(right).CountColumns() == 4 && Rows(left).ColumnAt(3) == custom && custom->Width() == 205);
   left.Navigate(music.c_str());
   w->Unlock();
   ready(music, 4);
   menu();
   w->MessageReceived(&oldMail);
   assert(!mailItem->IsEnabled() && item->IsEnabled() && left.Sorting().column == 3 &&
-         !left.Sorting().ascending && !left.IsScanning() && Rows(left).CountColumns() == 4);
+         !left.Sorting().ascending && !left.IsScanning() && Rows(left).CountColumns() == 5);
   puts("PASS native and RFC822 mail suggestion, typed sender/subject, 32/64-bit TIME, blank invalid dates, signed chronological ordering, independent layouts");
   AddCustom(left, "User:Year");
   w->Unlock();
@@ -256,7 +256,7 @@ int main() {
   auto portableRow = Row(left, "legacy.mp3");
   assert(portableRow && Cell(portableRow, 5) == "Singer" && Cell(portableRow, 6) == "Haiku Title" &&
          Cell(portableRow, 7) == "LP1" && Cell(portableRow, 8) == "7");
-  assert(paneMusic->IsMarked() && Rows(left).ColumnAt(3) == custom && Rows(right).CountColumns() == 3);
+  assert(paneMusic->IsMarked() && Rows(left).ColumnAt(3) == custom && Rows(right).CountColumns() == 4);
   std::ifstream readback(untyped / "legacy.mp3", std::ios::binary);
   assert(std::string(std::istreambuf_iterator<char>(readback), {}) == id3);
   char titleBack[11];

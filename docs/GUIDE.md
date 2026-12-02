@@ -1654,6 +1654,11 @@ Choosing Cancel stops the attempt without trying the password.
 
 ## File board
 
+In Details, **Board status** shows the same status for local BFS files.
+A normal click still selects. To change one writable file, right-click its row
+and choose **Set board status → Draft, In review, or Done**. A missing status
+means Draft; unrecognized attributes are not overwritten by this menu.
+
 Open a local BFS folder and choose **View → File board…**. The board shows
 the files directly in that folder; it does not follow links or open subfolders.
 Files without a status start in **Draft**. Drag a card to **In review** or

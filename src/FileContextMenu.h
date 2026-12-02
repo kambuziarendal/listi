@@ -18,6 +18,7 @@ struct ContextMenuOptions {
   bool rememberView = false, addToShelf = false, singlePane = false;
   bool musicSelection = false, musicColumnsAvailable = false, musicColumnsShown = false;
   std::string fileType;
+  int boardLane = -1;
   PaneSort sort;
   int view = 0;
   uint32 diskAction = 0;
