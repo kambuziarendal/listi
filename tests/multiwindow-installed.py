@@ -122,36 +122,92 @@ def named_entries(root, browser):
 
 
 def selection_properties(browser, other, folder):
-    names = ("two words.txt", "line\nbreak\n", "quote' and $shell")
-    for name in names:
-        (folder / name).write_bytes(b"selection fixture")
-    hey("set", "SourcePath", "of", "Window", browser, "to", folder)
-    wait_for(lambda: hey("get", "PathReady", "of", "Window", browser) == "true",
-             "selection fixture scanned")
-    def count(prop, window):
-        return hey("count", prop, "of", "Window", window)
-    assert count("SourceSelection", browser) == "0"
-    menu(browser, "All", "Select")
-    wait_for(lambda: count("SourceSelection", browser) == "3", "three selected rows")
-    assert count("SourceSelection", other) == "0"
-    assert count("DestinationSelection", browser) == "0"
-    results = []
-    for i in range(3):
-        raw = subprocess.check_output(["hey", "-o", SIGNATURE, "get", "SourceSelection",
-                                       str(i), "of", "Window", str(browser)], timeout=4)
-        assert raw.endswith(b"\n")
-        results.append(raw[:-1])
-        # Exercise shell command substitution and the argument boundary too.
-        subprocess.run(["sh", "-c", 'record=$(hey -o "$1" get SourceSelection "$2" of Window "$3" && printf .) || exit 1; '
-                        'path=${record%?}; test "${path%?}" = "$4" && test -f "${path%?}"',
-                        "selection", SIGNATURE, str(i), str(browser), raw[:-1]], check=True, timeout=6)
-    assert sorted(results) == sorted(bytes(folder / name) for name in names)
-    for args in (("get", "SourceSelection", "3"), ("get", "SourceSelection"),
-                 ("set", "SourceSelection", "0")):
-        command = [*args, "of", "Window", str(browser)]
-        if args[0] == "set":
-            command += ["to", "bad"]
-        assert subprocess.run(["hey", "-o", SIGNATURE, *command], timeout=4).returncode != 0
+    pane = ("of", "Window", browser)
+    bar = ("MenuBar", *pane)
+    views = [i for i in range(int(hey("count", "MenuItem", "of", *bar)))
+             if hey("get", "Label", "of", "MenuItem", i, "of", *bar) == "View"]
+    assert len(views) == 1
+    menu(browser, "Tvískipt: side-by-side file panels", "Workspace", views[0])
+    wait_for(lambda: hey("get", "Workspace", *pane) == "Tvískipt", "two file panels")
+
+    def selected(window, prop):
+        address = ("of", "Window", str(window))
+        count = int(hey("count", prop, *address))
+        paths = []
+        for i in range(count):
+            raw = subprocess.check_output(["hey", "-o", SIGNATURE, "get", prop,
+                                           str(i), *address], timeout=4)
+            assert raw.endswith(b"\n")
+            paths.append(raw[:-1])
+        return sorted(paths)
+
+    def refused(*command):
+        reply = subprocess.run(["hey", "-o", SIGNATURE, *map(str, command)],
+                               capture_output=True, timeout=4)
+        # hey prints this on stdout only for a delivered Haiku error reply.
+        assert reply.returncode == 1 and reply.stdout.startswith(b"error 0x"), reply
+
+    def ready():
+        return hey("get", "PathReady", *pane) == "true"
+
+    def all_rows(window, n):
+        menu(window, "All", "Select")
+        wait_for(lambda: hey("count", "SourceSelection", "of", "Window", window) == str(n),
+                 "selected %d rows in window %d" % (n, window))
+
+    def files(directory, names):
+        for name in names:
+            (directory / name).write_bytes(b"selection fixture")
+        return sorted(bytes(directory / name) for name in names)
+
+    opposite = folder.parent / "opposite"
+    opposite.mkdir()
+    left = files(folder, ("two words.txt", "line\nbreak\n", "quote' and $shell"))
+    right = files(opposite, ("right one", "right two"))
+    separate = [bytes(folder.parent / "beta" / "other window")]
+    wait_for(lambda: hey("get", "PathReady", "of", "Window", other) == "true", "other window ready")
+    all_rows(other, 1)
+    hey("set", "DestinationPath", *pane, "to", opposite)
+    hey("set", "SourcePath", *pane, "to", folder)
+    wait_for(ready, "local fixtures scanned")
+    assert selected(browser, "SourceSelection") == []
+    all_rows(browser, 3)
+    menu(browser, "Switch panel", "Listi")
+    wait_for(lambda: hey("get", "SourcePath", *pane) == str(opposite), "opposite panel active")
+    all_rows(browser, 2)
+    assert selected(browser, "SourceSelection") == right
+    assert selected(browser, "DestinationSelection") == left
+    menu(browser, "Switch panel", "Listi")
+    wait_for(lambda: hey("get", "SourcePath", *pane) == str(folder), "original panel active")
+    assert selected(browser, "SourceSelection") == left
+    assert selected(browser, "DestinationSelection") == right
+    assert selected(other, "SourceSelection") == separate
+
+    # Run the documented shell, changing only the window and fixture folder.
+    # The ls probe checks the argument boundary, records the bytes, then runs ls.
+    guide = (Path(__file__).resolve().parents[1] / "docs/GUIDE.md").read_text()
+    section = guide.split("### Read a file selection with Haiku hey", 1)[1]
+    example = section.split("```sh\n", 1)[1].split("```", 1)[0]
+    example = example.replace("w=0\n", 'w=$1\n').replace("folder=/boot/home/Music\n", 'folder=$2\n')
+    record = folder.parent / "ls-argument"
+    probe = 'ls() { [ "$#" = 3 ] && [ "$1" = -ld ] && [ "$2" = -- ] || exit 1; ' \
+            'printf %s "$3" > "$receipt"; command ls "$@"; }; receipt=$3\n'
+    subprocess.run(["sh", "-c", probe + example, "guide", str(browser), folder, record],
+                   check=True, timeout=20)
+    first = subprocess.check_output(["hey", "-o", SIGNATURE, "get", "SourceSelection", "0",
+                                     "of", "Window", str(browser)], timeout=4)
+    assert record.read_bytes() in left and first == record.read_bytes() + b"\n"
+
+    refused("get", "SourceSelection", 3, *pane)
+    refused("get", "SourceSelection", *pane)
+    refused("set", "SourceSelection", 0, *pane, "to", "bad")
+    archive = folder.parent / "selection.zip"
+    with zipfile.ZipFile(archive, "w") as container:
+        container.writestr("member.txt", "archive only")
+    hey("set", "SourcePath", *pane, "to", "archive://" + str(archive) + "!/")
+    wait_for(ready, "local archive scanned")
+    all_rows(browser, 1)
+    refused("get", "SourceSelection", 0, *pane)
     suites = subprocess.check_output(["hey", SIGNATURE, "getsuites", "of", "Window",
                                      str(browser)], timeout=4)
     for prop in ("suite/vnd.Kambuzi-Lister", "Workspace", "SourcePath", "DestinationPath",
@@ -159,6 +215,9 @@ def selection_properties(browser, other, folder):
         assert prop.encode() in suites
     assert hey("get", "Workspace", "of", "Window", browser)
     assert hey("get", "Busy", "of", "Window", browser) == "false"
+    hey("set", "SourcePath", *pane, "to", folder / "missing")
+    wait_for(ready, "failed scan settled")
+    refused("count", "SourceSelection", *pane)
 
 
 def move_selection_history(root, browser):
@@ -241,18 +300,13 @@ def run(root, cleanup, entries_only=False, selection_only=False):
 
     paths(first)
     if selection_only:
+        (Path(second) / "other window").write_bytes(b"independent fixture")
         launch("--new-window", second)
         paths(first, second)
         folder = root / "selection"
         folder.mkdir()
         browser = index(first)
-        hey("set", "DestinationPath", "of", "Window", browser, "to", second)
-        assert hey("get", "DestinationPath", "of", "Window", browser) == second
         selection_properties(browser, index(second), folder)
-        hey("set", "SourcePath", "of", "Window", browser, "to", folder / "missing")
-        wait_for(lambda: hey("get", "PathReady", "of", "Window", browser) == "true", "failed scan settled")
-        assert subprocess.run(["hey", "-o", SIGNATURE, "count", "SourceSelection",
-                               "of", "Window", str(browser)], timeout=4).returncode != 0
         menu(browser, "Quit Listi")
         assert app.wait(timeout=10) == 0
         return
