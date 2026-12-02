@@ -2,6 +2,8 @@
 """Exercise the real runner's exit contract with a tiny POSIX-only build tree."""
 import os
 import runpy
+import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -80,9 +82,39 @@ def check_receipt_contract():
     print("PASS gate/hardlinks: both fixture receipts and explicit Tracker state required in their own cases")
 
 
+def check_phase_transport(directory):
+    wrap = runpy.run_path(str(ROOT / "tests/run-ephemeral-audit.py"))["guest_phase_command"]
+    # A pipe models the remote SSH channel: it reaches EOF only after all
+    # inherited writers close. A regular output file would hide the regression.
+    for status in (0, 23):
+        proceed = Path(directory) / f"finish-{status}"
+        release = Path(directory) / f"release-{status}"
+        command = f"""set -e
+printf 'started\n'
+while ! test -e {shlex.quote(str(proceed))}; do sleep .1; done
+(while test -d {shlex.quote(str(directory))} && ! test -e {shlex.quote(str(release))}; do sleep .1; done) &
+printf 'final diagnostic' >&2
+exit {status}
+"""
+        with subprocess.Popen(["bash", "-c", wrap(command)], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT) as proc:
+            try:
+                if not select.select([proc.stdout], [], [], 5)[0] or proc.stdout.readline() != b"started\n":
+                    raise RuntimeError("Phase log was not streamed before completion")
+                proceed.touch()
+                final, _ = proc.communicate(timeout=5)
+                if proc.returncode != status or final != b"final diagnostic":
+                    raise RuntimeError(f"Phase returned {proc.returncode} with final bytes {final!r}")
+            finally:
+                proceed.touch()
+                release.touch()
+        print(f"PASS transport: live stdout, final stderr and exit {status} with inherited writer")
+
+
 def main():
     check_receipt_contract()
     with tempfile.TemporaryDirectory(prefix="listi-gate-") as directory:
+        check_phase_transport(directory)
         root = Path(directory)
         src = root / "src"
         tests = root / "tests"

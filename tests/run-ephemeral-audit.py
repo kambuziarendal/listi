@@ -150,6 +150,51 @@ def ready(guest, ssh):
     raise RuntimeError("Guest did not answer SSH as Haiku within two minutes.")
 
 
+def guest_phase_command(command):
+    # Native applications can leave descendants holding their output handles.
+    # Only tail writes to SSH; the command and its descendants write to a file.
+    wrapper = """phase_log=$(mktemp) || exit $?
+phase_pid=
+log_pid=
+cleanup() {
+    if [ -n "$phase_pid" ]; then
+        kill "$phase_pid" 2>/dev/null || :
+    fi
+    if [ -n "$log_pid" ]; then
+        kill "$log_pid" 2>/dev/null || :
+    fi
+    rm -f -- "$phase_log"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+bash -c "$1" </dev/null >"$phase_log" 2>&1 &
+phase_pid=$!
+tail -n +1 -s 0.1 --pid="$phase_pid" -f -- "$phase_log" &
+log_pid=$!
+
+phase_status=0
+wait "$phase_pid" || phase_status=$?
+phase_pid=
+log_status=0
+wait "$log_pid" || log_status=$?
+log_pid=
+if [ "$phase_status" -ne 0 ]; then
+    exit "$phase_status"
+fi
+exit "$log_status"
+"""
+    return shlex.join(["bash", "-c", wrapper, "listi-guest-phase", command])
+
+
+def run_guest_phase(ssh, command, log_path, *, timeout=None):
+    with log_path.open("wb") as log:
+        subprocess.run([*ssh, guest_phase_command(command)], stdout=log,
+                       stderr=subprocess.STDOUT, check=True, timeout=timeout)
+
+
 def audit(args, output, ssh, archive):
     # Quote user-supplied test names for the remote shell. Makefile TESTS is
     # interpolated in a recipe, so admit only native fixture names here.
@@ -194,9 +239,7 @@ def audit(args, output, ssh, archive):
                    "; build/keep-audit-display")
         remote += "; " + shlex.join(["make", f"-j{args.jobs}", "audit",
                                      "TESTS=" + " ".join(args.tests)])
-    with (output / "audit.log").open("wb") as log:
-        subprocess.run([*ssh, remote], stdout=log, stderr=subprocess.STDOUT, check=True)
-
+    run_guest_phase(ssh, remote, output / "audit.log")
 
     if args.qualify_package:
         lines = (output / "audit.log").read_text().splitlines()
@@ -226,8 +269,7 @@ sha256sum "$1" "$active" /boot/system/apps/Listi
 echo "TEST installed Listi --self-test"
 /boot/system/apps/Listi --self-test
 """
-        with (output / "installed.log").open("wb") as log:
-            subprocess.run([*ssh, package], stdout=log, stderr=subprocess.STDOUT, check=True)
+        run_guest_phase(ssh, package, output / "installed.log")
         installed = (output / "installed.log").read_text().splitlines()
         marker = "TEST installed Listi --self-test"
         if installed.count(marker) != 1:
@@ -242,9 +284,8 @@ echo "TEST installed Listi --self-test"
         digest = hashlib.sha256((output / name).read_bytes()).hexdigest()
         if f"{digest}  {guest_path}" not in installed:
             raise RuntimeError("Exported package differs from the installed artifact")
-        with (output / "installed-multiwindow.log").open("wb") as log:
-            subprocess.run([*ssh, "cd ~/listi-ephemeral && python3 -u tests/multiwindow-installed.py"],
-                           stdout=log, stderr=subprocess.STDOUT, check=True, timeout=240)
+        run_guest_phase(ssh, "cd ~/listi-ephemeral && python3 -u tests/multiwindow-installed.py",
+                        output / "installed-multiwindow.log", timeout=240)
         multiwindow = (output / "installed-multiwindow.log").read_text().splitlines()
         receipts["validate_installed_multiwindow"](multiwindow)
     if args.extended_fixture:
@@ -256,5 +297,8 @@ echo "TEST installed Listi --self-test"
 if __name__ == "__main__":
     try:
         main()
+    except subprocess.CalledProcessError as error:
+        print(f"Ephemeral audit failed: {error}", file=sys.stderr)
+        raise SystemExit(error.returncode if error.returncode > 0 else 128 - error.returncode)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         raise SystemExit(f"Ephemeral audit failed: {error}") from error
