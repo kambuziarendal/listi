@@ -2,7 +2,6 @@
 """Offline release+CAA protocol tests; no network connection or music files."""
 import importlib.util
 import io
-import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -113,7 +112,8 @@ class EditionTest(unittest.TestCase):
 
         image = f"https://archive.org/download/mbid-{release}/cover.jpg"
         self.assertEqual(redirect(image).full_url, image)
-        for wrong in (image.replace("https:", "http:"), image.replace(release, uuid(2)),
+        self.assertEqual(redirect(image.replace("https:", "http:")).full_url, image)
+        for wrong in (image.replace("archive.org", "archive.org:80"), image.replace(release, uuid(2)),
                       image.replace("archive.org", "example.org"),
                       image.replace("archive.org", "user@archive.org")):
             with self.assertRaises(edition.Unavailable):

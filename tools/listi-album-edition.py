@@ -35,6 +35,11 @@ class ArtRedirect(HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         url = urlsplit(newurl)
+        # Some archive redirects advertise the legacy http spelling. Upgrade
+        # a permitted destination before issuing a request; never fetch HTTP.
+        if url.scheme == "http" and url.port is None:
+            url = url._replace(scheme="https")
+            newurl = url.geturl()
         if (not self.art or url.scheme != "https" or url.username is not None
                 or url.password is not None or url.port not in (None, 443)):
             raise Unavailable("Unexpected service redirect.")
