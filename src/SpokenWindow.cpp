@@ -10,6 +10,7 @@
 #include <ListView.h>
 #include <MessageRunner.h>
 #include <Messenger.h>
+#include <Screen.h>
 #include <StringItem.h>
 #include <StringView.h>
 #include <TextControl.h>
@@ -101,7 +102,7 @@ class SpokenWindow final : public BWindow {
     const auto mark = Mark(group.key);
     std::string state = BookState(mark.status);
     if (!mark.path.empty() && !SavedPartPresent(group, mark)) state = "Saved part unavailable";
-    return Safe(group.title) + "  /  " + author + "  /  " + state;
+    return state + "  /  " + Safe(group.title) + "  /  " + author;
   }
   std::string PartLabel(const SpokenPart& part) const {
     if (podcasts)
@@ -135,10 +136,11 @@ class SpokenWindow final : public BWindow {
   }
   void Present(int64_t ms) {
     const auto& part = Part();
-    const std::string label = Safe(Group().title) + "  /  " + Safe(part.title) +
+    const auto author = !podcasts && !Group().creator.empty() ? "  /  " + Safe(Group().creator) : "";
+    const std::string label = Safe(Group().title) + author + "  /  " + Safe(part.title) +
                               "  /  " + Safe(std::filesystem::path(part.path).filename());
     summary->SetText(label.c_str());
-    summary->SetToolTip(part.path.c_str());
+    summary->SetToolTip((label + "\n" + Safe(part.path)).c_str());
     timeField->SetText(SpokenTime(ms).c_str());
     Controls();
   }
@@ -318,6 +320,9 @@ public:
     if (mode) { save->Hide(); reset->Hide(); }
     groups->SetTarget(this); parts->SetTarget(this);
     Controls();
+    GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
+    const auto screen = BScreen(this).Frame();
+    ResizeTo(std::min(845.f, screen.Width() - 32), std::min(440.f, screen.Height() - 56));
     CenterOnScreen();
     BMessage pulse(kTick);
     timer = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, 500000);
