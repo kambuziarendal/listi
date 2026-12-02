@@ -27,7 +27,7 @@ namespace fs = std::filesystem;
 namespace {
 const char *publicTitle = "Sintel movie 4K.webm";
 const char *vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello.\n\n";
-std::atomic<int> finds{0}, gets{0}, archiveFinds{0}, archiveGets{0};
+std::atomic<int> finds{0}, commonsFetches{0}, archiveFinds{0}, archiveGets{0};
 const char *archiveVtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola.\n";
 std::atomic<bool> holdNext{false};
 sem_id fetching, resumeFetch, finished;
@@ -132,7 +132,7 @@ extern "C" std::vector<std::string> __wrap__ZN5Listi17FindCommonsTitlesERKSsS1_(
 extern "C" std::string __wrap__ZN5Listi15FetchCommonsVttERKSsS1_(
     const std::string &title, const std::string &language) {
   assert(title == publicTitle && (language == "en" || language == "nb"));
-  ++gets;
+  ++commonsFetches;
   if (holdNext.exchange(false)) {
     release_sem(fetching);
     assert(acquire_sem_etc(resumeFetch, 1, B_RELATIVE_TIMEOUT, 8000000) == B_OK);
@@ -191,7 +191,7 @@ int main() {
     assert(std::string(Control<BTextView>(*dialog, "subtitle destination").Text()) ==
            "Save as: " + english.string());
   }
-  assert(finds == 0 && gets == 0 && !fs::exists(english));
+  assert(finds == 0 && commonsFetches == 0 && !fs::exists(english));
   Enter(*dialog, "Sintel", "en");
   Click(*dialog, "subtitle find");
   Wait("public title results", [&] {
@@ -207,7 +207,7 @@ int main() {
   });
   Click(*dialog, "subtitle fetch");
   ReadyToSave(*dialog);
-  assert(finds == 1 && gets == 1 && !fs::exists(english));
+  assert(finds == 1 && commonsFetches == 1 && !fs::exists(english));
   Click(*dialog, "subtitle save");
   StatusContains(*dialog, "Subtitle saved");
   assert(Bytes(english) == vtt && Bytes(movie) == source && fs::last_write_time(movie) == mtime);
