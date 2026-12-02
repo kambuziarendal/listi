@@ -36,6 +36,8 @@ private:
 };
 
 bool IsVideoExtension(std::string_view);
+// Content only; incomplete track metadata cannot establish audio-only eligibility.
+Kind ProbeInstalledReaders(Input &, bool rejectIncompleteAudio = false);
 Kind Identify(const std::string &, Input &);
 constexpr size_t ComparisonImageLimit = 8 * 1024 * 1024;
 // Returns null for non-image data. Recognized but invalid images report an error.

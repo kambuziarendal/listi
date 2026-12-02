@@ -345,9 +345,11 @@ Kind MediaKind(media_type type) {
   return Kind::Unknown;
 }
 
+} // namespace
+
 // Probe formats, not decoded frames. Media extractors can recognise still
 // images as one-frame videos, so ask the installed image translators first.
-Kind ProbeInstalledReaders(Input &input) {
+Kind ProbeInstalledReaders(Input &input, bool rejectIncompleteAudio) {
   input.Seek(0, SEEK_SET);
   translator_info info{};
   auto *roster = BTranslatorRoster::Default();
@@ -360,24 +362,29 @@ Kind ProbeInstalledReaders(Input &input) {
   BMediaFile file(&input);
   Kind result = Kind::Unknown;
   if (file.InitCheck() == B_OK) {
-    const int32 count = std::min<int32>(file.CountTracks(), 128);
+    const int32 tracks = file.CountTracks();
+    bool incomplete = tracks > 128;
+    const int32 count = std::min<int32>(tracks, 128);
     for (int32 i = 0; i < count; ++i) {
       BMediaTrack *track = file.TrackAt(i);
-      if (!track)
+      if (!track) {
+        incomplete = true;
         continue;
+      }
       media_format format{};
-      const auto kind = track->EncodedFormat(&format) == B_OK
-                            ? MediaKind(format.type) : Kind::Unknown;
+      const status_t status = track->EncodedFormat(&format);
+      const auto kind = status == B_OK ? MediaKind(format.type) : Kind::Unknown;
       file.ReleaseTrack(track);
+      if (status != B_OK) incomplete = true;
       if (kind == Kind::Video)
         return kind;
       if (kind == Kind::Audio)
         result = kind;
     }
+    if (incomplete && rejectIncompleteAudio) return Kind::Unknown;
   }
   return result;
 }
-} // namespace
 
 bool IsVideoExtension(std::string_view ext) {
   return IsOneOf(ext, {"mp4", "m4v", "mov", "mkv", "avi", "webm", "mpg", "mpeg",
