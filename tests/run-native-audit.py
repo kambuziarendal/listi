@@ -36,6 +36,7 @@ audit-io theme-text connection-defaults ssh-key-format folder-history folder-his
 """.split()
 
 WRAPS = {
+    "folder-playback": ["_ZN5Listi22ClassifyLocalMediaFileERKSsRK4stat"],
     "media-folder-kind": ["_Z12SettingsPathPKc"],
     "media-folder-hints": ["_Z12SettingsPathPKc"],
     "board-status-details": ["_ZN10BPopUpMenu2GoE6BPointbbb"],

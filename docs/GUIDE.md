@@ -1862,7 +1862,10 @@ modification time; images without a valid capture date appear under **Unknown**.
 **Play from this folder…** (View) opens a small player below the active local
 file pane. Double-click still opens audio or video in its default Haiku application.
 The player starts with the selected media file, or the first visible one,
-and continues in the displayed order without entering subfolders. Use Play/Pause,
+and continues in the displayed order without entering subfolders. Only this
+explicit command checks the visible files for media tracks. A renamed file
+or a file without an extension can play; a misleading extension cannot turn
+audio into video or make an unreadable file playable. Use Play/Pause,
 Previous, Next or the position slider. Detach opens the same controls in a
 small window; Attach returns them without restarting. Close stops playback.
 No playlist, library or listening bookmark is saved.

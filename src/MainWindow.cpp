@@ -852,6 +852,7 @@ class MainWindow : public Listi::WorkingWindow {
     case kSharedPreferences: {
       const Preferences before = prefs;
       prefs.ApplyShared(*m);
+      if (!prefs.embeddedPlayback) Listi::StopFolderPlayback(folderPlayer);
       if (!before.selectionAction.HasSameData(prefs.selectionAction)) toolbar.SyncSelectionAction();
       BMessage changes = prefs.SharedChanges(&before);
       changes.RemoveName("separateWindows");
@@ -875,6 +876,7 @@ class MainWindow : public Listi::WorkingWindow {
         be_app->PostMessage(&delta);
       }
       prefs.ApplyDialog(*m);
+      if (!prefs.embeddedPlayback) Listi::StopFolderPlayback(folderPlayer);
       Apply();
       Save();
       break;
@@ -1359,9 +1361,10 @@ public:
       const auto &pane = *panes[side];
       if (split->Panel(side).Current() == PanelPage::Files && pane.LocationValid() &&
           !pane.IsSearchList() && pane.Path()[0] == '/') {
-        if (m->what == Listi::kFolderPlay)
-          Listi::PlayFolder(folderPlayer, pane.Path(), pane.DisplayedRows(), pane.SelectedPath());
-        else if (m->what == Listi::kAlbumView)
+        if (m->what == Listi::kFolderPlay) {
+          if (prefs.embeddedPlayback)
+            Listi::PlayFolder(folderPlayer, pane.Path(), pane.DisplayedRows(), pane.SelectedPath());
+        } else if (m->what == Listi::kAlbumView)
           Listi::OpenAlbumWindow(pane.Path());
         else
           Listi::OpenSpokenWindow(pane.Path(), m->what == Listi::kPodcastsView);
