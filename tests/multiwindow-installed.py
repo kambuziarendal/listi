@@ -270,8 +270,8 @@ def move_selection_history(root, browser):
     browse(target)
     menu(browser, "Paste into active folder")
     verify(target, source, "installed Cut and Paste moved the selected group", original_move=True)
-    for command, location, absent in (("Undo file action", source, target),
-                                      ("Redo file action", target, source)):
+    for command, location, absent in (("Undo move: 2 files", source, target),
+                                      ("Redo move: 2 files", target, source)):
         item = ("of", "MenuItem", command, "of", "Menu", "Files", "of", "MenuBar", *window)
         wait_for(lambda: hey("get", "Enabled", *item) == "true", command + " is available")
         menu(browser, command)
