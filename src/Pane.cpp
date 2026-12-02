@@ -94,6 +94,9 @@ public:
     if (message->what == B_KEY_DOWN) {
       const char *bytes = message->GetString("bytes", "");
       if (pathControl && bytes[0] == B_ENTER) {
+        // Reset the focus baseline: Enter must not also commit a local path on blur.
+        const BString entered(pathControl->Text());
+        pathControl->SetText(entered);
         BMessage navigate(kNavigate);
         navigate.AddString("path", pathControl->Text());
         navigate.AddBool("addressEntered", true);
@@ -109,6 +112,7 @@ public:
     return B_DISPATCH_MESSAGE;
   }
 };
+constexpr uint32 kAddressBlur = 'pabl';
 constexpr uint32 kExpireProgress = 'expr', kActivityFrame = 'actf',
                  kCheckScanDelivery = 'scdl', kColumnNavigate = 'mnav';
 constexpr int32 kRememberViewItem = FlatMode + 2;
@@ -127,7 +131,7 @@ Pane::Pane(int32 number, const Preferences &p,
   for (int i = 0; i < 6; i++)
     menu->AddItem(new BMenuItem(names[i], new BMessage(codes[i])));
   menu->AddSeparatorItem();
-  edit = new BTextControl("path", "", path, nullptr);
+  edit = new BTextControl("path", "", path, new BMessage(kAddressBlur));
   back = new BButton("back", "<", new BMessage(kBack));
   forward = new BButton("forward", ">", new BMessage(kForward));
   for (auto button : {back, forward}) {
@@ -1365,6 +1369,14 @@ void Pane::MessageReceived(BMessage *m) {
     reveal = hit;
     break;
   }
+  case kAddressBlur: {
+    const std::string text = edit->Text();
+    // Relative paths in a virtual pane also use a provider: require Enter there.
+    if (!text.empty() && (text.front() == '/' || (!Listi::IsVirtual(path.String()) &&
+        text.find("://") == std::string::npos)) && text != LocationLabel())
+      Navigate(text.c_str());
+    break;
+  }
   case kNavigate:
     if (m->HasInt64("serial") && m->GetInt64("serial", -1) != serial)
       break;
@@ -1375,9 +1387,10 @@ void Pane::MessageReceived(BMessage *m) {
         Listi::ServerLink link;
         if (Listi::ParseServerLink(m->GetString("path", ""), link)) {
           edit->SetText(LocationLabel().c_str());
-          if (Listi::HasCompatibleAccount(link))
+          if (Listi::HasCompatibleAccount(link)) {
             Navigate(link.location.c_str());
-          else
+            FocusList();
+          } else
             ShowServerConnection(Window(), BMessenger(this), link);
           break;
         }

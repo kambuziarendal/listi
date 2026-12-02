@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "Pane.h"
+#include "MainWindow.h"
+#include "PanelTools.h"
 #include "VirtualFile.h"
 #include <Application.h>
 #include <Button.h>
@@ -39,19 +41,23 @@ void Click(BWindow *w, const char *label) {
   Require(button && !button->IsHidden() && button->Invoke() == B_OK, label);
 }
 void Run(BApplication &app) {
-  auto *w = new BWindow(BRect(50, 70, 850, 460), "Pane link test", B_TITLED_WINDOW, 0);
-  auto *left = new Pane(0, Preferences{}), *right = new Pane(1, Preferences{});
-  BLayoutBuilder::Group<>(w, B_HORIZONTAL).Add(left).Add(right);
+  auto *w = CreateMainWindow(Preferences{}, {}, {}, false, {}, false);
+  BMessage layout(kWorkspace);
+  layout.AddInt32("workspace", int32(Workspace::tviskipt));
+  w->MessageReceived(&layout);
+  auto *other = &dynamic_cast<Listi::PanelTools *>(w->FindView("first panel tools"))->Files();
+  auto *pane = &dynamic_cast<Listi::PanelTools *>(w->FindView("second panel tools"))->Files();
+  const char *emailHost = std::getenv("LISTI_LINK_EMAIL_HOST");
+  if (emailHost) std::swap(other, pane); // Exercise the same routes from the other pane.
   w->Show();
   w->Lock();
-  left->Navigate("/boot/home");
-  right->Navigate("/boot");
+  other->Navigate("/boot/home");
+  pane->Navigate("/boot");
   w->Unlock();
-  Wait(w, "initial local folders", [&] { return !right->IsScanning() && !left->IsScanning() &&
-      std::string(right->Path()) == "/boot" && std::string(left->Path()) == "/boot/home"; });
+  Wait(w, "initial local folders", [&] { return !pane->IsScanning() && !other->IsScanning() &&
+      std::string(pane->Path()) == "/boot" && std::string(other->Path()) == "/boot/home"; });
   w->Lock();
-  const auto initialHistory = right->RecentFolders();
-  auto *field = dynamic_cast<BTextControl *>(right->FindView("path"));
+  auto *field = dynamic_cast<BTextControl *>(pane->FindView("path"));
   Require(field, "path field");
   w->Unlock();
   BClipboard clipboard("listi-pane-link-fixture");
@@ -65,7 +71,7 @@ void Run(BApplication &app) {
     field->MakeFocus();
     field->TextView()->SelectAll();
     field->TextView()->Paste(&clipboard);
-    Require(address == field->Text(), "paste into right pane address field");
+    Require(address == field->Text(), "paste into originating address field");
     w->Unlock();
   };
   auto enter = [&] {
@@ -73,6 +79,7 @@ void Run(BApplication &app) {
     BMessage key(B_KEY_DOWN);
     key.AddString("bytes", bytes);
     key.AddInt8("byte", B_ENTER);
+    key.AddInt32("raw_char", B_ENTER);
     key.AddInt32("modifiers", 0);
     Require(BMessenger(field->TextView()).SendMessage(&key) == B_OK, "address Enter");
   };
@@ -93,27 +100,49 @@ void Run(BApplication &app) {
     popup->Unlock();
     Wait(w, "popup cancelled", [&] { return !Popup(app); });
   };
+  paste("/boot/home");
+  w->Lock();
+  other->FocusList();
+  w->Unlock();
+  Wait(w, "local path submitted on blur", [&] {return !pane->IsScanning() &&
+      std::string(pane->Path()) == "/boot/home" && !pane->RecentFolders().empty() && pane->RecentFolders().front() == "/boot/home";});
+  paste("..");
+  enter();
+  Wait(w, "local Enter returns to /boot", [&] {return !pane->IsScanning() &&
+      std::string(pane->Path()) == "/boot" && !pane->RecentFolders().empty() && pane->RecentFolders().front() == "/boot";});
+  w->Lock();
+  const auto initialHistory = pane->RecentFolders();
+  w->Unlock();
+  std::cout << "PASS local path change on blur and Enter" << std::endl;
   const char *fixture = std::getenv("LISTI_LINK_FIXTURE");
   const std::string base = fixture ? std::string(fixture) + "/share/" : "/fixture/";
-  const std::string host = "127.0.0.1:35418";
+  const std::string host = emailHost ? emailHost : "127.0.0.1:35418";
+  const std::string login = emailHost ? "anne%40example.org" : "user";
+  const char *username = emailHost ? "anne@example.org" : "user";
   const auto a = "sftp://" + host + base + "a", b = "sftp://" + host + base + "b";
-  paste("sftp://user@" + host + base + "a");
+  paste("sftp://" + login + "@" + host + base + "a");
   w->Lock();
-  left->FocusList();
+  other->FocusList();
   w->Unlock();
   snooze(150000);
   w->Lock();
-  Require(!Popup(app) && !right->IsScanning() && std::string(right->Path()) == "/boot", "no navigation on blur");
+  Require(!Popup(app) && !pane->IsScanning() && std::string(pane->Path()) == "/boot", "no navigation on blur");
   field->MakeFocus();
   w->Unlock();
   enter();
-  cancel(dialog(a, "user"));
+  cancel(dialog(a, username));
   Wait(w, "cancel preserves both panes", [&] { return std::string(field->Text()) == "/boot" &&
-      std::string(left->Path()) == "/boot/home" && right->RecentFolders() == initialHistory; });
+      std::string(other->Path()) == "/boot/home" && pane->RecentFolders() == initialHistory; });
   paste("sftp://user:not-a-secret@" + host + "/");
   enter();
   Wait(w, "password URL rejected without navigation", [&] { return !Popup(app) &&
-      std::string(field->Text()) == "/boot" && right->RecentFolders() == initialHistory; });
+      std::string(field->Text()) == "/boot" && pane->RecentFolders() == initialHistory; });
+  for (const char *scheme : {"ssh", "sftp"}) {
+    paste(std::string(scheme) + "://anne%40example.org@[fe80::1%25Ether0]/Shared%20Files");
+    enter();
+    cancel(dialog("sftp://[fe80::1%25Ether0]/Shared%20Files", "anne@example.org"));
+  }
+  std::cout << "PASS SSH and SFTP prefill email-style account and scoped IPv6 (form only)" << std::endl;
   for (const char *scheme : {"smb", "ftp", "ftps"}) {
     const auto url = std::string(scheme) + "://" + host + "/path";
     paste(url);
@@ -122,9 +151,9 @@ void Run(BApplication &app) {
   }
   std::cout << "PASS paste/blur, Enter, prefill, cancel, password rejection and four protocols\n";
   if (fixture) {
-    paste("sftp://user@" + host + base + "a");
+    paste("sftp://" + login + "@" + host + base + "a");
     enter();
-    auto *popup = dialog(a, "user");
+    auto *popup = dialog(a, username);
     popup->Lock();
     Click(popup, "Advanced");
     popup->Unlock();
@@ -132,17 +161,44 @@ void Run(BApplication &app) {
     popup->Lock();
     for (auto pair : {std::make_pair("ssh key", "/identity"), std::make_pair("known hosts", "/known_hosts")})
       dynamic_cast<BTextControl *>(popup->FindView(pair.first))->SetText((std::string(fixture) + pair.second).c_str());
+    if (emailHost) {
+      // The optional loopback fixture accepts this disposable password only in the form.
+      dynamic_cast<BTextControl *>(popup->FindView("ssh key"))->SetText("");
+      dynamic_cast<BTextControl *>(popup->FindView("network password"))->SetText("test-only");
+      dynamic_cast<BTextControl *>(popup->FindView("known hosts"))->SetText((std::string(fixture) + "/email-hosts").c_str());
+    }
     Click(popup, "Connect");
     popup->Unlock();
     auto listed = [&](const std::string &url, const char *marker) {
-      Wait(w, "authenticated listing in the right pane", [&] { return !Popup(app) && !right->IsScanning() &&
-          right->Path() == url && right->MatchPattern(marker, false) == 1 &&
-          std::string(left->Path()) == "/boot/home" && !right->RecentFolders().empty() && right->RecentFolders().front() == url; });
+      Wait(w, "authenticated listing in originating pane", [&] { return !Popup(app) && !pane->IsScanning() &&
+          pane->Path() == url && pane->MatchPattern(marker, false) == 1 &&
+          std::string(other->Path()) == "/boot/home" && !pane->RecentFolders().empty() && pane->RecentFolders().front() == url; });
+    };
+    auto selectAll = [&](const std::string &expected) {
+      w->Lock();
+      Require(pane->FileListContains(w->CurrentFocus()), "Enter restores focus to originating file list");
+      pane->Select(0);
+      auto otherSelection = other->Selected();
+      BMessage shortcut(B_KEY_DOWN);
+      shortcut.AddString("bytes", "a");
+      shortcut.AddInt8("byte", 'a');
+      shortcut.AddInt32("raw_char", 'a');
+      shortcut.AddInt32("key", 0x3c);
+      shortcut.AddInt32("modifiers", B_COMMAND_KEY);
+      // Haiku dispatches accelerators only for keyboard events delivered to the preferred target.
+      Require(BMessenger(nullptr, w).SendMessage(&shortcut) == B_OK, "post Command+A");
+      w->Unlock();
+      Wait(w, "Command+A selects listed marker only in originating pane", [&] {
+        return pane->Selected() == std::vector<std::string>{expected} && other->Selected() == otherSelection;
+      });
     };
     listed(a, "known-5418.txt");
-    paste("ssh://user@" + host + base + "b");
+    selectAll(a + "/known-5418.txt");
+    paste("ssh://" + login + "@" + host + base + "b");
     enter();
     listed(b, "alias-5418.txt");
+    selectAll(b + "/alias-5418.txt");
+    std::cout << "PASS Command+A after Connect and after authenticated reuse" << std::endl;
     paste("sftp://another@" + host + base + "a");
     enter();
     cancel(dialog(a, "another"));
