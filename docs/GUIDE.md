@@ -1945,3 +1945,38 @@ existing file. The VTT includes the source and any supplied credits or rights in
 A missing license is not a grant of reuse rights. See [Internet Archive’s terms](https://archive.org/about/terms.php).
 Only the public lookup fields and track selection are sent, never the local video, its name,
 path or hash. Neither source covers every film or cut; check sync in your player.
+
+### Read a file selection with Haiku hey
+
+Listi publishes `suite/vnd.Kambuzi-Lister` on each browser window. In a
+two-panel window, Source means the active file panel and Destination means the
+opposite panel. Count with `count SourceSelection`; use `get SourceSelection 0`
+for the first selected row in display order. Use `DestinationSelection` the same
+way. Each call reads the current selection, not a saved snapshot. Virtual rows
+count, but cannot be retrieved as local filenames. An unavailable panel, an
+unfinished scan, an out-of-range index or a replaced file is an error.
+
+This shell example opens a folder in window 0, explicitly selects all visible
+entries and passes the first selected local path to Haiku's `ls` as one argument:
+
+```sh
+app=application/x-vnd.Kambuzi-Lister
+w=0
+folder=/boot/home/Music
+hey "$app" set SourcePath of Window "$w" to "$folder" || exit 1
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    ready=$(hey -o "$app" get PathReady of Window "$w") || exit 1
+    [ "$ready" = true ] && break
+    sleep 1
+done
+[ "$ready" = true ] || exit 1
+[ "$(hey -o "$app" get SourcePath of Window "$w")" = "$folder" ] || exit 1
+hey "$app" do MenuItem All of Menu Select of MenuBar of Window "$w" || exit 1
+n=$(hey -o "$app" count SourceSelection of Window "$w") || exit 1
+[ "$n" -gt 0 ] || exit 0
+# Keep any newlines belonging to the filename. Remove only our sentinel
+# and the one newline printed by hey -o.
+record=$(hey -o "$app" get SourceSelection 0 of Window "$w" && printf .) || exit 1
+path=${record%?}
+ls -ld -- "${path%?}"
+```

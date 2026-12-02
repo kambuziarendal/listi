@@ -1610,7 +1610,9 @@ public:
       return;
     }
     if (Listi::HandleWindowScript(*m, prefs.workspace, *panes[source],
-                                  *panes[1 - source], queue))
+                                  *panes[1 - source], queue,
+                                  split->Panel(source).Current() == PanelPage::Files,
+                                  !prefs.SinglePane() && split->Panel(1 - source).Current() == PanelPage::Files))
       return;
     if (!split->AllowsCommand(m->what)) {
       queue.ErrorInfo("Switch to Files in the affected panel before using this command.");
