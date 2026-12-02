@@ -186,7 +186,8 @@ public:
 class AlbumWindow : public BWindow {
   const std::string folder;
   std::shared_ptr<LoadedAlbum> loaded;
-  int64 loadSerial = 0, lookupSerial = 0;
+  bool reloadRequested = false;
+  int64 lookupSerial = 0;
   std::shared_ptr<EditionJob> job;
   std::string releaseId, localCoverStatus;
   std::unique_ptr<BBitmap> localArt, editionArt;
@@ -213,18 +214,24 @@ class AlbumWindow : public BWindow {
     cover->SetCover(bitmap);
     coverStatus->SetText(description.c_str());
     cover->SetToolTip(description.c_str());
-    if (bitmap && cover->IsHidden()) cover->Show();
-    if (!bitmap && !cover->IsHidden()) cover->Hide();
+    if (bitmap && cover->IsHidden(cover)) cover->Show();
+    if (!bitmap && !cover->IsHidden(cover)) cover->Hide();
   }
 
   void SetReport(const std::string &report) {
     editionResult->SetText(report.c_str());
     editionResult->ScrollToOffset(0);
-    if (!report.empty() && editionScroll->IsHidden()) editionScroll->Show();
-    if (report.empty() && !editionScroll->IsHidden()) editionScroll->Hide();
+    if (!report.empty() && editionScroll->IsHidden(editionScroll)) editionScroll->Show();
+    if (report.empty() && !editionScroll->IsHidden(editionScroll)) editionScroll->Hide();
   }
 
   void Load() {
+    // Recognition posts one change per containing directory. Permit one active
+    // local scan and one follow-up, even for an album spread across many discs.
+    if (loaded) {
+      reloadRequested = true;
+      return;
+    }
     if (job) job->cancel = true;
     job.reset();
     releaseId.clear();
@@ -242,8 +249,7 @@ class AlbumWindow : public BWindow {
     Status("Reading local album…");
     try {
       loaded = std::make_shared<LoadedAlbum>();
-      std::thread([result = loaded, source = folder, serial = ++loadSerial,
-                   target = BMessenger(this)] {
+      std::thread([result = loaded, source = folder, target = BMessenger(this)] {
         {
           std::lock_guard<std::mutex> guard(result->lock);
           try {
@@ -253,11 +259,11 @@ class AlbumWindow : public BWindow {
             result->error = error.what();
           }
         }
-        BMessage finished(kLoaded);
-        finished.AddInt64("serial", serial);
-        target.SendMessage(&finished);
+        target.SendMessage(kLoaded);
       }).detach();
     } catch (const std::exception &error) {
+      loaded.reset();
+      editionStatus->SetText("");
       Status(std::string("Could not read album: ") + error.what());
     }
   }
@@ -272,6 +278,11 @@ class AlbumWindow : public BWindow {
     auto result = std::move(loaded);
     if (!result)
       return;
+    if (reloadRequested) {
+      reloadRequested = false;
+      Load();
+      return;
+    }
     std::lock_guard<std::mutex> guard(result->lock);
     if (!result->error.empty()) {
       editionStatus->SetText("");
@@ -516,12 +527,12 @@ public:
       Load();
       return;
     case kLoaded:
-      if (message->GetInt64("serial", -1) == loadSerial) Render();
+      Render();
       return;
     case B_OBSERVER_NOTICE_CHANGE:
       if (message->GetInt32(B_OBSERVE_WHAT_CHANGE, 0) == kMusicRecognitionApplied) {
         const std::filesystem::path changed(message->GetString("folder", ""));
-        if (changed == folder || changed.parent_path() == folder) PostMessage(kLoad);
+        if (changed == folder || changed.parent_path() == folder) Load();
       }
       return;
     case kChooseEdition:
