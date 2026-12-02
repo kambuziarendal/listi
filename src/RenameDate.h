@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <cerrno>
 #include <cstdint>
 #include <ctime>
 #include <stdexcept>
@@ -10,7 +11,28 @@ namespace Listi {
 // An empty result is unavailable, not today's date or the Unix epoch.
 inline bool LocalCalendarTime(int64_t seconds, struct tm &local) {
   const time_t value = static_cast<time_t>(seconds);
-  return static_cast<int64_t>(value) == seconds && localtime_r(&value, &local);
+  if (static_cast<int64_t>(value) != seconds)
+    return false;
+  errno = 0;
+  if (!localtime_r(&value, &local) || errno == EOVERFLOW)
+    return false;
+#ifdef __HAIKU__
+  // libroot's ICU calendar can silently clamp extreme timestamps. Verify
+  // its reported Gregorian day, using the offset for this instant (not
+  // mktime, which would have to guess at a repeated local hour).
+  const int64_t year = int64_t(local.tm_year) + 1900;
+  if (year > 1582) {
+    const auto leapYearsThrough = [](int64_t y) { return y / 4 - y / 100 + y / 400; };
+    const int64_t calendarDay = 365 * (year - 1970) + leapYearsThrough(year - 1)
+        - leapYearsThrough(1969) + local.tm_yday;
+    // Split before adding the offset so even INT64_MAX cannot overflow.
+    const int64_t wall = seconds % 86400 + local.tm_gmtoff;
+    const int64_t actualDay = seconds / 86400 + wall / 86400 - (wall % 86400 < 0);
+    if (calendarDay != actualDay)
+      return false;
+  }
+#endif
+  return true;
 }
 
 inline std::string FormatCalendarDate(const struct tm &local) {
