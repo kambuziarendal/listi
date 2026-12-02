@@ -259,7 +259,10 @@ class MainWindow : public Listi::WorkingWindow {
       detachedWorkNotice.clear();
     }
     for (int side = 0; side < 2; ++side) {
-      const auto *pane = panes[side];
+      auto *pane = panes[side];
+      pane->ShowMediaHint(side == split->Source() && prefs.showMediaFolderHints &&
+          split->Panel(side).Current() == PanelPage::Files && pane->MediaHintRevision() >= 0 &&
+          !prefs.MediaHintDismissed(pane->Path(), pane->FolderIdentity().second));
       bool known = false;
       int32 versions = Listi::kUnknownVersions;
       if (pane->LocationValid() && !pane->IsSearchList()) {
@@ -852,6 +855,7 @@ class MainWindow : public Listi::WorkingWindow {
       changes.RemoveName("alwaysFolderTabs");
       changes.RemoveName("operationsInWindow");
       changes.RemoveName("commanderKeys");
+      changes.RemoveName("dismissMediaHint"); // Visibility only; no directory rescan needed.
       queue.SetSeparateWindow(prefs.operationsInWindow && !operationsWindowSuspended);
       if (!changes.IsEmpty())
         Apply();
@@ -1353,15 +1357,29 @@ public:
       }
       return;
     }
-    if (m->what == Listi::kInspectMediaFolder) {
+    if (m->what == Listi::kInspectMediaFolder || m->what == Listi::kDismissMediaFolderHint) {
       if (PromptBlocksCommand()) return;
       const int side = split->Source();
       const auto &pane = *panes[side];
       const auto [device, node] = pane.FolderIdentity();
+      const bool hintAction = m->what == Listi::kDismissMediaFolderHint || m->HasInt64("hintScan");
+      if (hintAction && (m->GetInt32("hintPane", -1) != side ||
+          !prefs.showMediaFolderHints || pane.MediaHintRevision() < 0 ||
+          m->GetInt64("hintScan", -1) != pane.MediaHintRevision() ||
+          prefs.MediaHintDismissed(pane.Path(), node)))
+        return;
       if (split->Panel(side).Current() == PanelPage::Files && pane.LocationValid() &&
           !pane.IsScanning() && !pane.IsSearchList() && pane.Path()[0] == '/' &&
-          device >= 0 && node >= 0)
-        Listi::OpenMediaFolderKindWindow(this, pane.Path(), device, node);
+          device >= 0 && node >= 0) {
+        if (m->what == Listi::kDismissMediaFolderHint) {
+          BMessage delta(kSharedPreferences);
+          delta.AddString("dismissMediaHint", Preferences::MediaHintKey(pane.Path(), node).c_str());
+          delta.AddMessenger("origin", BMessenger(this));
+          if (be_app->PostMessage(&delta) == B_OK) prefs.ApplyShared(delta);
+          else PostMainWindowNotice("Could not save the dismissed folder hint.");
+        } else
+          Listi::OpenMediaFolderKindWindow(this, pane.Path(), device, node);
+      }
       return;
     }
     if (m->what == kFileBoard) {

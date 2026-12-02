@@ -6,6 +6,8 @@
 #include "ReadWorker.h"
 #include "SpokenWindow.h"
 #include "WrappedLabel.h"
+#include "ViewVisibility.h"
+#include <MenuBar.h>
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <Messenger.h>
@@ -18,10 +20,13 @@
 namespace Listi {
 namespace {
 using Kind = MediaFolderKind;
-constexpr std::array<Kind, 4> choices{Kind::Music, Kind::Podcast, Kind::Audiobook, Kind::Video};
+constexpr std::array<Kind, 6> choices{Kind::Music, Kind::Podcast, Kind::Audiobook,
+                                      Kind::Video, Kind::Movies, Kind::Series};
 constexpr uint32 kInspect = 'mfis', kApply = 'mfap', kOpen = 'mfop', kResult = 'mfre';
 
-const char *OpenLabel(Kind kind, LocalMediaKind contents) {
+const char *OpenLabel(Kind kind, LocalMediaKind contents, bool collection, bool organizer) {
+  if (collection && organizer && (kind == Kind::Movies || kind == Kind::Series))
+    return "Open media organizer";
   if (contents != LocalMediaKind::Audio) return nullptr;
   switch (kind) {
     case Kind::Music: return "Open album view";
@@ -65,12 +70,12 @@ public:
       shown = Inspect();
       result.AddInt32("stored", int32(shown->stored));
       result.AddInt32("contents", int32(shown->contents));
+      result.AddBool("collection", shown->videoCollection);
       for (const auto kind : choices)
         result.AddBool("allowed", shown->Allows(kind));
       result.AddBool("remove", shown->Allows(Kind::None));
       result.AddBool("writable", shown->writable);
-      if (msg->what == kOpen && previous == shown->stored && OpenLabel(previous, shown->contents))
-        result.AddBool("open", true);
+      result.AddBool("open", msg->what == kOpen && previous == shown->stored);
     } catch (const std::exception &e) {
       shown.reset();
       result.AddString("error", e.what());
@@ -81,6 +86,9 @@ public:
 
 class MediaFolderWindow : public BWindow {
   const std::string path;
+  const int64 device, node;
+  BMessenger owner;
+  const bool organizer;
   ReadWorker *reader = nullptr;
   BStringView *saved, *status;
   std::array<BButton *, choices.size()> buttons;
@@ -105,9 +113,11 @@ class MediaFolderWindow : public BWindow {
     stored = Kind(result.GetInt32("stored", int32(Kind::None)));
     saved->SetText((std::string("Saved type: ") + MediaFolderKindName(stored)).c_str());
     const auto contents = LocalMediaKind(result.GetInt32("contents", int32(LocalMediaKind::Other)));
+    const bool collection = result.GetBool("collection", false);
     const char *notice = contents == LocalMediaKind::Audio ? "All entries are audio files." :
         contents == LocalMediaKind::Video ? "All entries are video files." :
-        "A nonempty folder containing only audio or only video files is required.";
+        collection ? "Video files with matching companion files. Choose Movies or Series." :
+        "No compatible media collection found.";
     if (stored == Kind::Foreign) notice = "The existing attribute is not a Listi label. It was left unchanged.";
     else if (!result.GetBool("writable", false)) notice = "This folder is read-only.";
     status->SetText(notice);
@@ -117,32 +127,47 @@ class MediaFolderWindow : public BWindow {
       buttons[i]->SetEnabled(enabled);
     }
     remove->SetEnabled(result.GetBool("remove", false));
-    const char *openLabel = OpenLabel(stored, contents);
+    const char *openLabel = OpenLabel(stored, contents, collection, organizer);
     open->SetLabel(openLabel ? openLabel : "Open saved view");
     open->SetEnabled(openLabel != nullptr);
+    SetViewVisible(open, openLabel != nullptr);
     if (openLabel && result.GetBool("open", false)) {
       if (stored == Kind::Music) OpenAlbumWindow(path);
-      else OpenSpokenWindow(path, stored == Kind::Podcast);
+      else if (stored == Kind::Audiobook || stored == Kind::Podcast)
+        OpenSpokenWindow(path, stored == Kind::Podcast);
+      else {
+        BMessage request(kOpenMediaOrganizer);
+        request.AddString("path", path.c_str());
+        request.AddString("type", MediaFolderKindName(stored));
+        request.AddInt64("device", device);
+        request.AddInt64("node", node);
+        if (owner.SendMessage(&request) != B_OK)
+          status->SetText("The browser is no longer available to open the organizer.");
+      }
     }
   }
 
 public:
   MediaFolderWindow(BWindow *owner, const std::string &folder, int64 device, int64 node)
       : BWindow(BRect(0, 0, 510, 165), "Folder media type", B_TITLED_WINDOW,
-                B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE), path(folder) {
+                B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE), path(folder),
+        device(device), node(node), owner(owner), organizer(owner->KeyMenuBar() &&
+          owner->KeyMenuBar()->FindItem(kOpenMediaOrganizer) != nullptr) {
     saved = new BStringView("media saved type", "Saved type: Checking…");
     status = new BStringView("media status", "Checking folder contents…");
     auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, 7);
     layout.SetInsets(10).Add(new WrappedLabel("media folder path", DisplayPathBytes(path).c_str()));
     layout.Add(saved).Add(status);
-    auto row = layout.AddGroup(B_HORIZONTAL, 6);
-    row.Add(new BStringView(nullptr, "Label folder as:"));
+    auto audioRow = layout.AddGroup(B_HORIZONTAL, 6);
+    audioRow.Add(new BStringView(nullptr, "Audio labels:"));
+    auto videoRow = layout.AddGroup(B_HORIZONTAL, 6);
+    videoRow.Add(new BStringView(nullptr, "Video labels:"));
     for (size_t i = 0; i < choices.size(); ++i) {
       const char *name = MediaFolderKindName(choices[i]);
       auto *message = new BMessage(kApply);
       message->AddInt32("kind", int32(choices[i]));
       buttons[i] = new BButton((std::string("media ") + name).c_str(), name, message);
-      row.Add(buttons[i]);
+      (i < 3 ? audioRow : videoRow).Add(buttons[i]);
     }
     auto *clear = new BMessage(kApply);
     clear->AddInt32("kind", int32(Kind::None));
@@ -150,6 +175,7 @@ public:
     open = new BButton("media open", "Open saved view", new BMessage(kOpen));
     layout.AddGroup(B_HORIZONTAL, 6).Add(remove).AddGlue().Add(open).End();
     Disable();
+    open->Hide();
     CenterIn(owner->Frame());
     MoveOnScreen();
     reader = new FolderReader(path, device, node, BMessenger(this));

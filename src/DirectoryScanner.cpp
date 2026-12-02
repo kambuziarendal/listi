@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "BoardStatus.h"
 #include "DirectoryScanner.h"
+#include "MediaFolderHint.h"
 #include "DirectoryFinalization.h"
 #include "InspectorContent.h"
 #include "UnavailableVolume.h"
@@ -326,6 +327,8 @@ public:
       if (++count == batchLimit)
         send();
     };
+    bool hintPossible = false;
+    std::vector<std::string> hintLeaves;
     bool boardVolume = false;
     bool checkColumnPresets = false;
     const bool musicFields = m->GetBool("musicFields", false);
@@ -335,12 +338,15 @@ public:
                    int directory = -1, const struct stat *opened = nullptr,
                    const Listi::DiskListing *disk = nullptr) {
       if (deliveryFailed || generation->load() != serial ||
-          Listi::InterruptedVolumes().Contains(full))
+          Listi::InterruptedVolumes().Contains(full)) {
+        if (directory >= 0) hintPossible = false;
         return;
+      }
       struct stat st;
       if (directory < 0 ? lstat(full, &st)
                         : fstatat(directory, label, &st, AT_SYMLINK_NOFOLLOW)) {
         const int error = errno;
+        if (directory >= 0) hintPossible = false;
         if (directory >= 0 && error != ENOENT && inspectionWarning.empty())
           inspectionWarning = std::string("Incomplete listing. Could not inspect ") +
                               label + ": " + strerror(error);
@@ -355,6 +361,13 @@ public:
           item.AddBool("parent", parent) != B_OK) {
         deliveryFailed = true;
         return;
+      }
+      if (hintPossible && directory >= 0) {
+        if (hintLeaves.size() < 4096 && S_ISREG(st.st_mode) &&
+            opened && st.st_dev == opened->st_dev)
+          hintLeaves.emplace_back(label);
+        else
+          hintPossible = false;
       }
       bool link = S_ISLNK(st.st_mode);
       bool dir = S_ISDIR(st.st_mode);
@@ -624,8 +637,14 @@ public:
           const bool identified = fstat(dirfd(dir), &opened) == 0;
           if (identified) {
             fs_info info;
-            checkColumnPresets = m->GetBool("checkColumnPresets", false) && !fs_stat_dev(opened.st_dev, &info) &&
-                         !(info.flags & B_FS_IS_SHARED);
+            const bool checkHints = m->GetBool("checkMediaHint", false);
+            const bool presets = m->GetBool("checkColumnPresets", false);
+            const bool local = (presets || checkHints) && !fs_stat_dev(opened.st_dev, &info) &&
+                               !(info.flags & B_FS_IS_SHARED);
+            checkColumnPresets = presets && local;
+            hintPossible = checkHints && local && (info.flags & B_FS_HAS_ATTR) &&
+                           !(info.flags & B_FS_IS_READONLY) && !strcmp(info.fsh_name, "bfs") &&
+                           (opened.st_mode & 0222) && access(path.String(), W_OK | X_OK) == 0;
             boardVolume = checkColumnPresets && (info.flags & B_FS_HAS_ATTR) && !strcmp(info.fsh_name, "bfs");
             done.AddInt64("folderDevice", opened.st_dev);
             done.AddInt64("folderNode", opened.st_ino);
@@ -667,9 +686,12 @@ public:
                 scanError = strerror(errno);
               break;
             }
-            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") ||
-                Listi::IsListiPrivateEntry(Listi::Join(path.String(), e->d_name)))
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
               continue;
+            if (Listi::IsListiPrivateEntry(Listi::Join(path.String(), e->d_name))) {
+              hintPossible = false;
+              continue;
+            }
             if (previewLimit > 0 && previewEntries++ >= previewLimit) {
               done.AddBool("limited", true);
               break;
@@ -689,6 +711,17 @@ public:
                 AddReadmeNote(done, dirfd(dir), path.String(), "README.txt", control);
             } catch (const Listi::Cancelled &) {
               // The scan's normal cancellation/unavailable-volume handling follows.
+            }
+          }
+          if (hintPossible && !deliveryFailed && !previewLimit && scanError.empty() &&
+              inspectionWarning.empty() && !blocked() && generation->load() == serial) {
+            try {
+              const auto suggestion = Listi::SuggestMediaFolderKind(hintLeaves);
+              if (suggestion != Listi::MediaFolderKind::None &&
+                  Listi::ReadStoredMediaFolderKind(dirfd(dir)) == Listi::MediaFolderKind::None)
+                done.AddInt32("mediaHint", int32(suggestion));
+            } catch (const std::exception &) {
+              // An unavailable suggestion must never prevent directory browsing.
             }
           }
           closedir(dir);
