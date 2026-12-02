@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Read MusicBrainz release tracks and, only on request, the release's front art."""
+from http.client import HTTPException
 import json
 import re
 import signal
@@ -84,7 +85,7 @@ def request(release, art):
         if error.code in (429, 503):
             raise Unavailable(service + " is busy. Try again later.") from None
         raise Unavailable(f"{service} returned HTTP {error.code}.") from None
-    except (ValueError, OSError, URLError, RecursionError):
+    except (ValueError, OSError, URLError, HTTPException, RecursionError):
         raise Unavailable(service + " response unavailable or invalid.") from None
     finally:
         signal.alarm(0)
@@ -123,7 +124,8 @@ def track_list(release, document):
             track_id = identifier(row.get("id"))  # Release track MBID, not recording MBID.
             title, position = row.get("title"), row.get("position")
             if (not track_id or track_id in ids or not isinstance(title, str) or not title.strip()
-                    or len(title.encode("utf-8")) > 1024 or type(position) is not int
+                    or not title.isprintable() or len(title.encode("utf-8")) > 512
+                    or type(position) is not int
                     or not 1 <= position <= count or position in positions):
                 raise Unavailable(incomplete)
             tracks.append({"id": track_id, "title": title, "disc": disc, "position": position})
