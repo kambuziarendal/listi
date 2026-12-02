@@ -130,6 +130,18 @@ struct LoadedAlbum {
   std::string error;
 };
 
+// Headings are excluded from selection, but they are content, not disabled commands.
+class HeadingItem : public BStringItem {
+public:
+  explicit HeadingItem(const char *text) : BStringItem(text) { SetEnabled(false); }
+  void DrawItem(BView *owner, BRect frame, bool complete) override {
+    owner->PushState();
+    owner->SetHighColor(ui_color(B_LIST_ITEM_TEXT_COLOR));
+    BStringItem::DrawItem(owner, frame, complete);
+    owner->PopState();
+  }
+};
+
 class TrackItem : public BStringItem {
 public:
   const size_t index;
@@ -174,8 +186,7 @@ class AlbumWindow : public BWindow {
   }
 
   void AddHeading(const std::string &text) {
-    auto item = std::make_unique<BStringItem>(text.c_str());
-    item->SetEnabled(false);
+    auto item = std::make_unique<HeadingItem>(text.c_str());
     if (rows->AddItem(item.get()))
       item.release();
   }
@@ -218,7 +229,8 @@ class AlbumWindow : public BWindow {
       if (rows->AddItem(row.get()))
         row.release();
     }
-    Status(std::to_string(tracks.size()) + " tracks. Select tracks to export a playlist.");
+    Status(std::to_string(tracks.size()) + (tracks.size() == 1 ? " track." : " tracks.") +
+           " Select tracks to export a playlist.");
     rows->MakeFocus();
   }
 
@@ -270,6 +282,7 @@ public:
       : BWindow(BRect(0, 0, 840, 490), "Listi: Album", B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS), folder(path) {
     auto *location = new BStringView("album folder", DisplayPathBytes(folder).c_str());
+    location->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     location->SetTruncation(B_TRUNCATE_MIDDLE);
     location->SetToolTip(DisplayPathBytes(folder).c_str());
     cover = new CoverView;
@@ -278,6 +291,7 @@ public:
     auto *scroll = new BScrollView("album track list", rows, 0, true, true);
     scroll->SetExplicitMinSize(BSize(340, 180));
     status = new BStringView("album status", "Reading local album…");
+    status->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     status->SetTruncation(B_TRUNCATE_END);
     exportButton = new BButton("album export", "Export Selected Tracks…", new BMessage(kExport));
     exportButton->SetEnabled(false);
@@ -291,9 +305,11 @@ public:
         .End()
         .Add(status)
         .AddGroup(B_HORIZONTAL, 8).AddGlue().Add(close).Add(exportButton).End();
+    GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     rows->SetTarget(this);
     cover->Hide();
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
+    ResizeTo(840, 490);
     CenterOnScreen();
     PostMessage(kLoad);
   }

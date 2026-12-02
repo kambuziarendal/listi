@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
+#include <cstring>
 #include <stdexcept>
 #include <strings.h>
 
@@ -48,6 +49,11 @@ int DiscFolder(const std::string &name) {
 
 int64_t MediaDuration(const std::string &path) {
   Inspector::Input stream(path);
+  // Only probe local audio streams. A playlist renamed to .mp3 is not media to open.
+  unsigned char header[4];
+  if (stream.ReadAt(0, header, sizeof(header)) != sizeof(header)) return 0;
+  const bool mp3 = !memcmp(header, "ID3", 3) || (header[0] == 0xff && (header[1] & 0xe0) == 0xe0);
+  if (!mp3 && memcmp(header, "fLaC", 4)) return 0;
   BMediaFile file(&stream);
   if (file.InitCheck() != B_OK) return 0;
   for (int32 i = 0; i < std::min<int32>(file.CountTracks(), 128); ++i) {
