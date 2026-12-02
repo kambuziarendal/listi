@@ -176,11 +176,38 @@ def verify_saved(root):
     return playlist
 
 
-def player_track():
-    for title in windows(PLAYER, "Title").values():
-        if title in SELECTED:
-            return title
-    return None
+def check_player(playlist):
+    """Ask the real player's scripting interface what it resolved and is playing."""
+    launch("/boot/system/apps/MediaPlayer", playlist)
+    def player_window():
+        for index, title in windows(PLAYER, "Title").items():
+            if title in SELECTED:
+                return index
+        return None
+
+    window = wait_for(player_window, "MediaPlayer loading a selected track")
+    route = ("of", "Window", window)
+    count = int(hey(PLAYER, "count", "PlaylistTrack", *route))
+    uris = [hey(PLAYER, "get", "URI", "of", "PlaylistTrack", i, *route) for i in range(count)]
+    expected = {"file://" + str(playlist.parent / name) for name in SELECTED}
+    require(count == 2 and set(uris) == expected, f"Unexpected player queue: {uris!r}")
+    print(f"PASS real player resolved exactly two local files: {uris!r}", flush=True)
+    played = set()
+    for _ in uris:
+        def current():
+            uri = hey(PLAYER, "get", "URI", "of", "CurrentTrack", *route)
+            return uri if uri in expected - played else None
+        uri = wait_for(current, "the next selected track")
+        hey(PLAYER, "do", "Play", *route)
+        first = int(hey(PLAYER, "get", "Position", *route))
+        def advanced():
+            position = int(hey(PLAYER, "get", "Position", *route))
+            return position if position > first and current() == uri else None
+        last = wait_for(advanced, f"advancing playback time for {uri}")
+        played.add(uri)
+        print(f"PASS playing {uri} ({first} → {last} microseconds)", flush=True)
+        if played != expected:
+            hey(PLAYER, "do", "Next", *route)
 
 
 def main():
@@ -191,7 +218,6 @@ def main():
     parser.add_argument("--fixture", type=Path, help="fixture ZIP used by prepare")
     parser.add_argument("--app", default="/boot/system/apps/Listi", help="Listi executable used by open")
     parser.add_argument("--menu-label", default="Album view…", help="View menu item used by open")
-    parser.add_argument("--player", default="/boot/system/apps/MediaPlayer", help="MediaPlayer executable")
     parser.add_argument("--expect-track", choices=SELECTED, help="required player title at checkpoint")
     args = parser.parse_args()
     root = args.root.resolve()
@@ -216,11 +242,8 @@ def main():
         playlist = verify_saved(root)
         if args.step == "saved":
             return
-        launch(args.player, playlist)
-        title = wait_for(player_track, "MediaPlayer opening a selected track from the M3U8")
-        print(f"PASS MediaPlayer actually opened {title!r} from the M3U8", flush=True)
-        print("Use the player's playlist to open the other entry if it does not advance "
-              "automatically. Confirm elapsed time advances for both.", flush=True)
+        check_player(playlist)
+        verify_fixture_files(root)
     else:
         if not args.expect_track:
             parser.error("player-track requires --expect-track")
