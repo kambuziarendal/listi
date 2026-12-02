@@ -1906,7 +1906,6 @@ Trash. Allow space for the copies. An occupied target or stale preview is
 not permission to replace anything. After a partial result, inspect the
 reported destinations and Trash before previewing again.
 
-**Files → Find subtitles…** on one local video lets you edit its title before
-searching OpenSubtitles via DuckDuckGo in your browser. Only the edited title
-is sent. Choose a subtitle on the website; Listi does not upload your file or
-path, download subtitles automatically, or require an API key.
+To add subtitles yourself, put the file beside the video. For example,
+`Island.S02E03.nb.srt` belongs next to `Island.S02E03.mp4`. SRT, VTT and ASS
+are recognized; a subtitle that could belong to more than one video stays put.

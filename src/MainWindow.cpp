@@ -1044,8 +1044,6 @@ public:
     menu->FindItem(kPhotoCalendar)->SetEnabled(localFolder);
     const bool canOrganize = localFolder && !pane.IsScanning() && pane.FolderIdentity().second >= 0;
     menu->FindItem(Listi::kOrganizeMedia)->SetEnabled(canOrganize);
-    menu->FindItem(Listi::kFindSubtitles)->SetEnabled(canOrganize && !pane.SelectedPath().empty() &&
-                                                     pane.SelectedFolder().empty());
     menu->FindItem(Listi::kInspectMediaFolder)->SetEnabled(localFolder &&
         !pane.IsScanning() && pane.FolderIdentity().second >= 0);
     menu->FindItem(Listi::kBrowseSelection)->SetEnabled(filePage && !split->SelectionView() &&
@@ -1355,34 +1353,27 @@ public:
       }
       return;
     }
-    if (m->what == Listi::kOrganizeMedia || m->what == Listi::kFindSubtitles) {
+    if (m->what == Listi::kOrganizeMedia) {
       if (PromptBlocksCommand()) return;
       const auto side = split->Source();
       const auto& pane = *panes[side];
       if (split->Panel(side).Current() != PanelPage::Files || !pane.LocationValid() ||
           pane.IsScanning() || pane.IsSearchList() || pane.Path()[0] != '/') return;
       try {
-        if (m->what == Listi::kOrganizeMedia) {
-          const auto [dev,ino] = pane.FolderIdentity();
-          auto scope = Listi::OrganizeScope::All;
-          if (m->HasString("type")) {
-            if (pane.Path() != m->GetString("path", "") ||
-                dev != m->GetInt64("device", -1) || ino != m->GetInt64("node", -1)) {
-              PostMainWindowNotice("The selected folder changed. Open its organizer again.");
-              return;
-            }
-            std::string type = m->GetString("type", "");
-            if (type == "Movies") scope = Listi::OrganizeScope::Movies;
-            else if (type == "Series") scope = Listi::OrganizeScope::Series;
-            else return;
+        const auto [dev,ino] = pane.FolderIdentity();
+        auto scope = Listi::OrganizeScope::All;
+        if (m->HasString("type")) {
+          if (pane.Path() != m->GetString("path", "") ||
+              dev != m->GetInt64("device", -1) || ino != m->GetInt64("node", -1)) {
+            PostMainWindowNotice("The selected folder changed. Open its organizer again.");
+            return;
           }
-          Listi::OpenMediaOrganizer(pane.Path(), dev, ino, scope);
-        } else {
-          auto path = pane.SelectedPath();
-          auto ids = pane.SelectedLocalIdentities(1);
-          if (ids.count(path)) Listi::OpenSubtitleSearch(path,ids.at(path).device,ids.at(path).inode);
-          else PostMainWindowNotice("Select one local video.");
+          std::string type = m->GetString("type", "");
+          if (type == "Movies") scope = Listi::OrganizeScope::Movies;
+          else if (type == "Series") scope = Listi::OrganizeScope::Series;
+          else return;
         }
+        Listi::OpenMediaOrganizer(pane.Path(), dev, ino, scope);
       } catch (const std::exception& error) { PostMainWindowNotice(error.what()); }
       return;
     }

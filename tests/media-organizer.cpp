@@ -48,8 +48,13 @@ int main() {
   fs::path dir(scratch);
   fs::path video="tests/inspector-video.mp4";
   const std::string episode="Island.S02E03.mp4", side="Island.S02E03.nb-NO.srt";
+  const std::string vtt = "Island.S02E03.en.vtt", ass = "Island.S02E03.ASS";
+  const std::string vttText = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nWelcome\n";
+  const std::string assText = "[Script Info]\nScriptType: v4.00+\n[Events]\n";
   fs::copy_file(video,dir/episode);
   std::ofstream(dir/side)<<"captions";
+  std::ofstream(dir/vtt) << vttText;
+  std::ofstream(dir/ass) << assText;
   std::ofstream(dir/"general.srt")<<"unrelated";
   fs::copy_file(video,dir/"Mystery.mp4");
   fs::copy_file(video,dir/"Home.1999.mp4");
@@ -62,14 +67,15 @@ int main() {
   assert(!lstat(dir.c_str(),&home));
   auto preview=[&](OrganizeScope scope){ return PreviewOrganizer(dir,home.st_dev,home.st_ino,scope); };
   auto all=preview(OrganizeScope::All);
-  assert(all.rows.size()==4 && OrganizerConflict(all).empty());
+  assert(all.rows.size()==6 && OrganizerConflict(all).empty());
   assert(preview(OrganizeScope::Movies).rows.size()==1);
   fs::copy_file(video,dir/"Island.S02E03.mkv");
   auto ambiguous=preview(OrganizeScope::Series);
-  for (const auto& row:ambiguous.rows) assert(row.source!=side);
+  for (const auto& row:ambiguous.rows)
+    assert(row.source != side && row.source != vtt && row.source != ass);
   fs::remove(dir/"Island.S02E03.mkv");
   auto plan=preview(OrganizeScope::Series);
-  assert(plan.rows.size()==2 && Contents(dir/side)=="captions" && !fs::exists(dir/"Island - Season 02"));
+  assert(plan.rows.size()==4 && Contents(dir/side)=="captions" && !fs::exists(dir/"Island - Season 02"));
   std::ofstream(dir/side,std::ios::app)<<"!";
   std::vector<std::string> results;
   bool stale=false;
@@ -111,6 +117,8 @@ int main() {
   Close(window);
   assert(!fs::exists(dir/episode) && !fs::exists(dir/side));
   assert(Contents(taken)==Contents(video) && Contents(group/"Island - S02E03.nb-NO.srt")=="captions!");
+  assert(!fs::exists(dir/vtt) && Contents(group/"Island - S02E03.en.vtt") == vttText);
+  assert(!fs::exists(dir/ass) && Contents(group/"Island - S02E03.ASS") == assText);
   assert(Contents(dir/"Mystery.mp4")==Contents(video) && Contents(dir/"general.srt")=="unrelated");
   assert(Contents(dir/"07.mp3")==Contents("tests/organizer-tone.mp3"));
   for (const auto& row:before.rows) {

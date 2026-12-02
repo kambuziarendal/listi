@@ -24,7 +24,6 @@ OrganizePlan PreviewOrganizer(const std::string&, dev_t, ino_t, OrganizeScope);
 std::string OrganizerConflict(const OrganizePlan&);
 void ApplyOrganizer(const OrganizePlan&, bool attributes, std::vector<std::string>& results);
 
-inline constexpr unsigned kOrganizeMedia = 'mo53', kFindSubtitles = 'su53';
+inline constexpr unsigned kOrganizeMedia = 'mo53';
 BWindow* OpenMediaOrganizer(const std::string&, dev_t, ino_t, OrganizeScope = OrganizeScope::All);
-void OpenSubtitleSearch(const std::string&, dev_t, ino_t);
 }
