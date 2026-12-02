@@ -179,6 +179,7 @@ void MainWindowMenu::AddViewMenu() {
   workspace->AddSeparatorItem();
   AddCommand(workspace, "Customize workspace…", kOpenWorkspaceEditor);
   viewMenu->AddItem(workspace);
+  AddCommand(viewMenu, "File board…", kFileBoard);
   AddCommand(viewMenu, "Compare folders...", kCompareFolders);
   AddCommand(viewMenu, "Find duplicate files…", Listi::kFindDuplicates);
   previewMenu = AddCommand(viewMenu, "Inspector panel", kPreviewToggle, 'P');

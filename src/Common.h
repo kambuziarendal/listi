@@ -94,6 +94,7 @@ enum : uint32 {
   kSelectType = 'styp',
   kSelectPattern = 'spat',
   kCompareFolders = 'fcmp',
+  kFileBoard = 'fbrd',
   kNone = 'snon',
   kInvert = 'sinv',
   kSwap = 'swap',
