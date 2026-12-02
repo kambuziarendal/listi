@@ -100,7 +100,7 @@ int main() {
   {
     BAutolock lock(window);
     auto* field=dynamic_cast<BMenuField*>(window->FindView("method"));
-    assert(field->Menu()->ItemAt(1)->Invoke()==B_OK);
+    assert(static_cast<BInvoker*>(field->Menu()->ItemAt(1))->Invoke()==B_OK);
   }
   Wait([&]{return Text(window,"Island - S02E03.nb-NO.srt");});
   assert(Contents(dir/episode)==Contents(video) && Contents(dir/side)=="captions!");

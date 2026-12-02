@@ -2,9 +2,8 @@
 #include "PlaybackPolicy.h"
 #include "FolderPlayer.h"
 #include "DisplayPathBytes.h"
-#include "MusicRecognitionStore.h"
-#include "MusicTags.h"
-#include "PaneModel.h"
+#include "FolderPlaylist.h"
+#include "UnavailableVolume.h"
 #include "FolderMedia.h"
 #include <Button.h>
 #include <LayoutBuilder.h>
@@ -12,7 +11,6 @@
 #include <Messenger.h>
 #include <GroupLayout.h>
 #include <Window.h>
-#include <filesystem>
 #include <Slider.h>
 #include <Autolock.h>
 #include <algorithm>
@@ -106,24 +104,13 @@ class Player : public BGroupView {
 public:
   Player() : BGroupView("folder player", B_HORIZONTAL, 0) { Hide(); }
   ~Player() override { CloseFloating(); }
+  void DetachedFromWindow() override {
+    Close();
+    BGroupView::DetachedFromWindow();
+  }
   void Play(const std::string& folder, const std::vector<PaneEntry*>& rows, const std::string& selected) {
+    Close();
     if (!embeddedPlaybackEnabled) return;
-    CloseFloating();
-    audio.reset();
-    tracks.clear();
-    index = 0;
-    auto parent = std::filesystem::path(folder).lexically_normal();
-    if (!parent.has_filename() && parent != parent.root_path()) parent = parent.parent_path();
-    for (const auto* row : rows) {
-      if (!row || row->parent || row->directory || (!IsMusicFilename(row->name) && !FolderVideoFilename(row->name)) ||
-          std::filesystem::path(row->path).parent_path() != parent)
-        continue;
-      struct stat st{};
-      if (lstat(row->path.c_str(), &st) || !S_ISREG(st.st_mode) ||
-          row->device != st.st_dev || row->node != st.st_ino) continue;
-      if (row->path == selected) index = tracks.size();
-      tracks.push_back({row->path, MusicFileStamp(st), row->name, ""});
-    }
     if (!dock) {
       dock = new Controls(this, false);
       GroupLayout()->AddView(dock);
@@ -131,8 +118,24 @@ public:
     if (IsHidden(this)) Show();
     BMessage pulse(tick);
     timer = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, 33333);
-    Start();
+    if (timer->InitCheck() != B_OK) Stop("Cannot start playback controls");
+    else {
+      try {
+        scan = std::make_unique<FolderPlaylistScan>(folder, rows, selected);
+        status = "Checking visible media…";
+      } catch (const std::exception& error) { Stop(error.what()); }
+    }
     Refresh();
+  }
+  void Close() {
+    CloseFloating();
+    timer.reset();
+    scan.reset();
+    Stop("");
+    tracks.clear();
+    index = 0;
+    if (dock) dock->image->Present(nullptr);
+    if (!IsHidden(this)) Hide();
   }
   void MessageReceived(BMessage* msg) override {
     if (!timer) { BGroupView::MessageReceived(msg); return; }
@@ -160,15 +163,25 @@ public:
           Hide();
         }
         break;
-      case closePlayer:
-        CloseFloating();
-        timer.reset();
-        audio.reset();
-        tracks.clear();
-        dock->image->Present(nullptr);
-        if (!IsHidden(this)) Hide();
-        return;
+      case closePlayer: Close(); return;
       case tick:
+        if (scan) {
+          if (!scan->Ready()) return;
+          try {
+            auto playlist = scan->Take();
+            scan.reset();
+            tracks = std::move(playlist.tracks);
+            index = playlist.index;
+            Start();
+          } catch (const Cancelled&) {
+            Close();
+            return;
+          } catch (const std::exception& error) {
+            scan.reset();
+            Stop(error.what());
+          }
+          break;
+        }
         if (audio) {
           try { audio->UpdatePicture(); }
           catch (const std::exception& e) { Stop(e.what()); }
@@ -182,6 +195,7 @@ public:
     Refresh();
   }
 private:
+  std::unique_ptr<FolderPlaylistScan> scan;
   std::vector<SpokenPart> tracks;
   size_t index = 0;
   bool paused = false, skip = false, showPicture = true;
@@ -201,6 +215,7 @@ private:
     status = message;
   }
   void Start(int64_t position = 0, bool keepPaused = false) {
+    if (!embeddedPlaybackEnabled) { Close(); return; }
     Stop("No visible media files");
     if (tracks.empty()) return;
     try {
@@ -248,6 +263,7 @@ private:
 };
 }
 BGroupView* CreateFolderPlayer() { return new Player; }
+void StopFolderPlayback(BGroupView* player) { static_cast<Player*>(player)->Close(); }
 void PlayFolder(BGroupView* player, const std::string& folder, const std::vector<PaneEntry*>& rows,
                 const std::string& selected) {
   static_cast<Player*>(player)->Play(folder, rows, selected);
