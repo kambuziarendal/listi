@@ -102,6 +102,7 @@ int main() {
   std::ofstream(untyped / "legacy.mp3", std::ios::binary) << id3;
   BNode portable((untyped / "legacy.mp3").c_str());
   assert(portable.WriteAttr("Media:Title", B_STRING_TYPE, 0, "Haiku Title", 11) == 11);
+  assert(portable.WriteAttr("Listi:Status", B_STRING_TYPE, 0, "In review", 10) == 10);
   Store(mixed / "has audio", "audio/mpeg");
   Store(mixed / "fake.mp3", "text/plain");
 
@@ -243,19 +244,29 @@ int main() {
   AddCustom(left, "User:Year");
   w->Unlock();
   ready(music, 5);
+  AddCustom(left, "User:Comment");
+  w->Unlock();
+  ready(music, 6);
+  AddCustom(left, "User:Source");
+  w->Unlock();
+  ready(music, 7);
   menu();
   assert(item->IsEnabled() && Rows(left).ColumnAt(3) == custom);
   left.Navigate(untyped.c_str());
   w->Unlock();
-  ready(untyped, 5);
+  ready(untyped, 7);
   auto *paneView = static_cast<BMenuField *>(left.FindView("display mode"));
   auto *paneMusic = paneView->Menu()->FindItem(kMusicColumns);
   assert(paneMusic && paneMusic->IsEnabled() && static_cast<BInvoker *>(paneMusic)->Invoke() == B_OK);
   w->Unlock();
-  ready(untyped, 9);
+  ready(untyped, 11);
   auto portableRow = Row(left, "legacy.mp3");
-  assert(portableRow && Cell(portableRow, 5) == "Singer" && Cell(portableRow, 6) == "Haiku Title" &&
-         Cell(portableRow, 7) == "LP1" && Cell(portableRow, 8) == "7");
+  assert(portableRow && Cell(portableRow, 7) == "Singer" && Cell(portableRow, 8) == "Haiku Title" &&
+         Cell(portableRow, 9) == "LP1" && Cell(portableRow, 10) == "7");
+  BString heading;
+  Rows(left).ColumnAt(11)->GetColumnName(&heading);
+  assert(heading == "Board status" && Cell(portableRow, 11) == "In review");
+  puts("PASS four custom columns, four music fields and the saved board status coexist");
   assert(paneMusic->IsMarked() && Rows(left).ColumnAt(3) == custom && Rows(right).CountColumns() == 4);
   std::ifstream readback(untyped / "legacy.mp3", std::ios::binary);
   assert(std::string(std::istreambuf_iterator<char>(readback), {}) == id3);
