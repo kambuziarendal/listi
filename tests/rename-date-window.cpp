@@ -7,6 +7,7 @@
 #include <Application.h>
 #include <Button.h>
 #include <CheckBox.h>
+#include <Clipboard.h>
 #include <ColumnTypes.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
@@ -204,9 +205,9 @@ int main() {
     });
   };
   auto undo = [&](int changed) {
-    auto item = Control<BMenuBar>(*browser, "menu")->FindItem(kUndoBulkRename);
+    auto item = Control<BMenuBar>(*browser, "menu")->FindItem(kUndoFileAction);
     assert(item);
-    Wait(*browser, "Files > Undo last bulk rename enabled", [&] {
+    Wait(*browser, "Files > Undo file action enabled", [&] {
       browser->MenusBeginning();
       return item->IsEnabled();
     });
@@ -215,7 +216,8 @@ int main() {
                           " completed, 0 skipped, 0 errors";
     waitForResult(expected.c_str());
     browser->MenusBeginning();
-    assert(!item->IsEnabled());
+    auto redo = Control<BMenuBar>(*browser, "menu")->FindItem(kRedoFileAction);
+    assert(redo && redo->IsEnabled()); // Earlier ordinary jobs may still be undoable.
   };
   auto batch = openBatch("*.txt", 2);
   auto prefix = Control<BTextControl>(*batch, "Prefix:");
@@ -303,6 +305,65 @@ int main() {
     printf("PASS confirmed %s -> %s; exact source bytes retained\n", name, expected);
   };
   confirm("alpha.txt", dated, alpha);
+  auto historyItem = [&](uint32 command) {
+    auto item = Control<BMenuBar>(*browser, "menu")->FindItem(command);
+    assert(item);
+    Wait(*browser, "file history menu available", [&] {
+      browser->MenusBeginning();
+      return item->IsEnabled();
+    });
+    return item;
+  };
+  auto historyKey = [&](bool redo) {
+    auto target = browser->CurrentFocus();
+    BMessage key(B_KEY_DOWN);
+    key.AddString("bytes", "z");
+    key.AddInt32("raw_char", 'z');
+    key.AddInt32("modifiers", B_COMMAND_KEY | (redo ? B_SHIFT_KEY : 0));
+    assert(target && browser->PostMessage(&key, target) == B_OK);
+  };
+  // Exercise the same shortcut with a native text control holding its own
+  // undoable edit. Neither direction may consume the available file action.
+  historyItem(kUndoFileAction);
+  auto filter = dynamic_cast<BTextControl *>(pane.FindView("filter"));
+  assert(filter);
+  auto text = filter->TextView();
+  text->MakeFocus();
+  assert(text->IsFocus() && !text->TextLength());
+  const bool hadUndo = text->DoesUndo();
+  text->SetDoesUndo(true);
+  BClipboard clip("Listi-file-history-test");
+  assert(clip.Lock());
+  clip.Clear();
+  assert(clip.Data()->AddData("text/plain", B_MIME_TYPE, "a", 1) == B_OK);
+  assert(clip.Commit() == B_OK);
+  clip.Unlock();
+  text->Paste(&clip);
+  assert(!strcmp(text->Text(), "a"));
+  historyKey(false);
+  Wait(*browser, "text undo", [&] { return !text->TextLength(); });
+  historyKey(true);
+  Wait(*browser, "text redo", [&] { return !strcmp(text->Text(), "a"); });
+  text->SetDoesUndo(hadUndo);
+  filter->SetText("");
+  VerifyFile(folder / dated, alpha);
+  assert(!fs::exists(first));
+
+  pane.FocusList();
+  auto undoItem = historyItem(kUndoFileAction);
+  assert(static_cast<BInvoker *>(undoItem)->Invoke() == B_OK);
+  Wait(*browser, "Files > Undo file action restores the old name", [&] {
+    return fs::exists(first) && !fs::exists(folder / dated);
+  });
+  VerifyFile(first, alpha);
+  historyItem(kRedoFileAction);
+  pane.FocusList();
+  historyKey(true);
+  Wait(*browser, "Shift+Command+Z restores the new name", [&] {
+    return !fs::exists(first) && fs::exists(folder / dated);
+  });
+  VerifyFile(folder / dated, alpha);
+  puts("PASS ordinary rename through Files > Undo and keyboard Redo; text shortcuts leave files untouched");
   confirm("beta.txt", "2019-12-31-beta.txt", beta);
   std::string metadata(PhotoFixture::exif, sizeof(PhotoFixture::exif) - 1);
   const auto photo = folder / "camera.JPG", target = folder / "2026-01-02-camera.JPG";

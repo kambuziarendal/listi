@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FileOperation.h"
+#include "LocalFileHistory.h"
 #include "FilesystemError.h"
 #include "EmptyAttribute.h"
 #include "MountedVolumeScope.h"
@@ -2374,6 +2375,15 @@ struct Runner {
       throw std::runtime_error(message);
     }
   }
+  bool captureHistory = false, triedHistoryTransfer = false;
+  bool MayTransferHistoryPin() const {
+    return !triedHistoryTransfer && !result.localHistoryUndo && h.reclaimFileHistoryBudget;
+  }
+  void RecordFileHistory(std::optional<LocalHistoryRow> &history, const struct stat &original) {
+    if (history && history->pins->transient)
+      triedHistoryTransfer = true;
+    FinishFileHistory(history, original, result, h);
+  }
   void MoveName(const Job &job, const std::string &source,
                 const std::string &destination, const struct stat &original) {
     const auto folder = ParentLocation(destination);
@@ -2381,6 +2391,10 @@ struct Runner {
     const auto fromFolder = ParentLocation(source);
     auto oldParent = PinParent(fromFolder);
     oldParent.Verify();
+    auto history = captureHistory ? BeginFileHistory(source, destination, original, oldParent, parent,
+                                        MayTransferHistoryPin())
+                                  : std::nullopt;
+    if (history) Check();
     CommitUnusedName(source, destination, original, parent, false, &source);
     if (RecordingMove()) Outcome(source, destination).status = "published; confirmation incomplete";
     if (S_ISDIR(original.st_mode))
@@ -2388,6 +2402,7 @@ struct Runner {
     else
       publishedFiles.emplace(Key(original), source);
     FlushPublishedName(source, destination, parent, fromFolder == folder ? nullptr : &oldParent);
+    RecordFileHistory(history, original);
     Outcome(source, destination).status = "moved";
   }
   void Execute(const Job &job) {
@@ -2410,6 +2425,14 @@ struct Runner {
       throw;
     }
 
+    captureHistory = h.captureFileHistory && !h.privateStaging && !job.adapterStage &&
+        !job.copyForArchiveMove && (job.action == Action::Rename ||
+        (job.action == Action::Move && std::all_of(job.sources.begin(), job.sources.end(),
+          [&](const std::string &path) {
+            auto found = job.expectedSources.find(path);
+            return found != job.expectedSources.end() &&
+                found->second.device == job.expectedDestination.device;
+          })));
     if (!CheckFat32Selection(job)) return;
     if (job.action == Action::Rename) {
       const auto leaf = Leaf(job.destination);
@@ -2517,8 +2540,14 @@ struct Runner {
         }
         if (job.action == Action::Rename) {
           auto parent = PinParent(job.destinationFolder, job.expectedDestination);
+          auto history = captureHistory
+              ? BeginFileHistory(source, job.destination, sourceStat, parent, parent,
+                                 MayTransferHistoryPin())
+              : std::nullopt;
+          if (history) Check();
           CommitUnusedName(source, job.destination, sourceStat, parent, true);
           FlushPublishedName(source, job.destination, parent);
+          RecordFileHistory(history, sourceStat);
           Outcome(source, job.destination).status = "completed";
           result.completedRoots.emplace_back(source, job.destination);
           ++result.completed;
@@ -2732,6 +2761,8 @@ Hooks VirtualTransferHooks(Job &job, const Hooks &hooks) {
 } // namespace
 static Result RunLocal(const Job &, const Hooks &, const struct stat *, const DeferredCopy * = nullptr);
 Result Run(const Job &j, const Hooks &h) {
+  if (j.localHistory)
+    return RunFileHistory(j, h);
   if (j.action == Action::BulkRename || j.action == Action::UndoBulkRename)
     return RunBulkRename(j, h);
   if (j.action == Action::ConvertImage)

@@ -105,6 +105,14 @@ void RequireAvailableEndpoints(const Listi::Job &job, bool resolveLinks = false)
     if (resolveLinks ? volumes.ContainsResolved(path) : volumes.Contains(path))
       throw std::runtime_error(path + ": " + Listi::kUnavailableVolumeText);
   };
+  if (job.localHistory) {
+    for (const auto &row : job.localHistory->rows) {
+      if (Listi::InterruptedVolumes().ContainsDevice(row.sourceParent.device))
+        throw std::runtime_error(row.source + ": " + Listi::kUnavailableVolumeText);
+      if (Listi::InterruptedVolumes().ContainsDevice(row.targetParent.device))
+        throw std::runtime_error(row.target + ": " + Listi::kUnavailableVolumeText);
+    }
+  }
   requireAvailable(job.destination);
   requireAvailable(job.destinationFolder);
   requireAvailable(job.archivePath);
@@ -112,6 +120,16 @@ void RequireAvailableEndpoints(const Listi::Job &job, bool resolveLinks = false)
     requireAvailable(entry.second.path);
   for (const auto &source : job.sources)
     requireAvailable(source);
+  if (job.localHistory)
+    for (const auto &row : job.localHistory->rows)
+      requireAvailable(row.target);
+}
+
+std::shared_ptr<Listi::JobReportStore> NewJobReport(const Listi::Job &job, bool copyReceipt) {
+  // A move replay can return each file to a different folder. Report the
+  // worker's exact rows, not the ordinary Move report's common-folder plan.
+  return job.localHistory ? std::make_shared<Listi::JobReportStore>()
+                          : Listi::JobReportStore::ForJob(job, copyReceipt);
 }
 
 uint64_t EstimateBytes(const std::vector<std::string> &sources,
@@ -173,6 +191,16 @@ const char *Verb(Listi::Action a) {
   default:
     return "Create directory";
   }
+}
+const char *HistoryVerb(Listi::Action action, Listi::HistoryDirection direction) {
+  if (direction == Listi::HistoryDirection::Forward)
+    return Verb(action);
+  const bool undo = direction == Listi::HistoryDirection::Undo;
+  if (action == Listi::Action::UndoBulkRename)
+    return undo ? "Undo bulk rename" : "Redo bulk rename";
+  if (action == Listi::Action::Move)
+    return undo ? "Undo move" : "Redo move";
+  return undo ? "Undo rename" : "Redo rename";
 }
 // Compact receipts summarize the recorded result; the full paths, errors and
 // recovery instructions remain in the selected job's report.
@@ -1186,15 +1214,74 @@ int64 OperationQueue::Enqueue(const Listi::Job &j) {
   std::lock_guard<std::mutex> lock(mutex);
   return EnqueueLocked(j);
 }
+bool OperationQueue::CanUndoFileAction() {
+  std::lock_guard<std::mutex> lock(mutex);
+  return !count && !stopping && fileHistory.Next(Listi::HistoryDirection::Undo);
+}
+bool OperationQueue::CanRedoFileAction() {
+  std::lock_guard<std::mutex> lock(mutex);
+  return !count && !stopping && fileHistory.Next(Listi::HistoryDirection::Redo);
+}
 bool OperationQueue::CanUndoBulkRename() {
   std::lock_guard<std::mutex> lock(mutex);
-  return !count && !stopping && lastBulkRename.has_value();
+  if (count || stopping) return false;
+  const auto *job = fileHistory.Next(Listi::HistoryDirection::Undo);
+  return job && job->action == Listi::Action::UndoBulkRename;
+}
+std::string OperationQueue::FileHistoryLabel(bool redo, bool *partial, int64 *step) {
+  std::lock_guard<std::mutex> lock(mutex);
+  const auto direction = redo ? Listi::HistoryDirection::Redo : Listi::HistoryDirection::Undo;
+  size_t total = 0;
+  int64_t serial = 0;
+  const auto *job = count || stopping ? nullptr : fileHistory.Next(direction, &total, &serial);
+  const bool limited = job && job->sources.size() < total;
+  if (partial) *partial = limited;
+  if (step) *step = serial;
+  if (!job)
+    return {};
+  std::string label = HistoryVerb(job->action, direction);
+  label += ": ";
+  label += job->sources.size() == 1 ? Listi::DisplayPathBytes(Listi::Leaf(job->sources.front()))
+                                    : std::to_string(job->sources.size()) + " files";
+  if (limited)
+    label += " (" + std::to_string(job->sources.size()) + " of " + std::to_string(total) + " completed)";
+  return label;
+}
+int64 OperationQueue::EnqueueHistory(Listi::HistoryDirection direction, int64 expectedStep, bool bulkOnly) {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (count || stopping)
+    return 0;
+  int64_t serial = 0;
+  const auto *job = fileHistory.Next(direction, nullptr, &serial);
+  if (!job || (expectedStep && expectedStep != serial) || (bulkOnly && job->action != Listi::Action::UndoBulkRename))
+    return 0;
+  if (!job->localHistory)
+    return EnqueueLocked(*job, {}, {}, direction);
+  auto replay = *job;
+  const auto &rows = replay.localHistory->rows;
+  const auto &first = rows.front();
+  const auto folder = Listi::ParentLocation(first.target);
+  const bool sameTarget = std::all_of(rows.begin(), rows.end(), [&](const auto &row) {
+    return row.targetParent.device == first.targetParent.device &&
+           row.targetParent.inode == first.targetParent.inode && Listi::ParentLocation(row.target) == folder;
+  });
+  if (sameTarget) {
+    replay.expectedDestination = first.targetParent;
+    replay.destinationFolder = folder;
+    replay.destination = replay.action == Listi::Action::Rename ? first.target : folder;
+  }
+  for (const auto &row : rows)
+    replay.expectedSources.emplace(row.source, row.sourceIdentity);
+  return EnqueueLocked(replay, {}, {}, direction);
+}
+int64 OperationQueue::EnqueueFileUndo(int64 expectedStep) {
+  return EnqueueHistory(Listi::HistoryDirection::Undo, expectedStep);
+}
+int64 OperationQueue::EnqueueFileRedo(int64 expectedStep) {
+  return EnqueueHistory(Listi::HistoryDirection::Redo, expectedStep);
 }
 int64 OperationQueue::EnqueueBulkRenameUndo() {
-  std::lock_guard<std::mutex> lock(mutex);
-  if (count || stopping || !lastBulkRename)
-    return 0;
-  return EnqueueLocked(*lastBulkRename);
+  return EnqueueHistory(Listi::HistoryDirection::Undo, 0, true);
 }
 int64 OperationQueue::EnqueueRetry(const Listi::CopyRetry &plan) {
   auto revision = plan.Check(true);
@@ -1222,13 +1309,14 @@ void OperationQueue::MountsChanged() {
   }
 }
 int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct stat> retry,
-                                    std::shared_ptr<Listi::DeferredCopy> deferred) {
+                                    std::shared_ptr<Listi::DeferredCopy> deferred,
+                                    Listi::HistoryDirection direction) {
   const int64 operation = ++operationSerial;
   // Publish acceptance under the same lock as insertion so a fast worker or
   // a cancellation can never present the terminal event before the job exists.
   BMessage accepted(kJobAccepted);
   accepted.AddInt64("operation", operation);
-  std::string title = retry ? "Retry copy" : Verb(j.action);
+  std::string title = retry ? "Retry copy" : HistoryVerb(j.action, direction);
   if (deferred) title = "Copy on reconnect to " + Listi::DisplayPathBytes(j.destination);
   const bool creation = j.action == Listi::Action::CreateArchive;
   const auto leaf = Listi::Leaf(creation || j.sources.empty() ? j.destination : j.sources.front());
@@ -1242,7 +1330,7 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   if (IsMeasuredCopy(j)) accepted.AddString("rateDestination", j.destination.c_str());
   if (deferred) accepted.AddBool("deferred", true);
   events.push_back(accepted);
-  std::string names = retry ? "Retry copy" : Verb(j.action);
+  std::string names = retry ? "Retry copy" : HistoryVerb(j.action, direction);
   if (deferred) names += " (on reconnect)";
   if (j.sources.empty()) names += ": " + Listi::DisplayPathBytes(Listi::LocationLeaf(j.destination));
   auto brief = names;
@@ -1252,7 +1340,7 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
     names += i ? ", " : ": ";
     names += Listi::DisplayPathBytes(Listi::LocationLeaf(j.sources[i]));
   }
-  jobs.push_back({operation, j, retry, std::move(deferred)});
+  jobs.push_back({operation, j, retry, std::move(deferred), direction});
   jobs.back().displayName = std::make_shared<const RowNames>(RowNames{std::move(brief), std::move(names)});
   count++;
   changed.notify_all();
@@ -1336,16 +1424,19 @@ void OperationQueue::PublishCancelled(const QueuedJob &queued) {
                      .c_str());
   done.AddBool("idle", count.load() == 0);
   BString summary;
-  summary << Verb(queued.job.action) << ": Cancelled before starting.";
+  summary << HistoryVerb(queued.job.action, queued.direction) << ": Cancelled before starting.";
   done.AddString("result", summary);
-  auto details = Listi::JobReportStore::ForJob(queued.job, false);
+  auto details = NewJobReport(queued.job, false);
   // Keep the waiting selection pageable in this window. Never back up its
   // paths (including SQLite free pages) into the durable creation report.
   std::shared_ptr<Listi::JobReportStore> liveOnlyDetails;
   if (details->IsArchiveCreation())
     liveOnlyDetails = std::make_shared<Listi::JobReportStore>();
   auto &selection = liveOnlyDetails ? *liveOnlyDetails : *details;
-  if (!details->IsLocalMove()) // Move selections already include the intended targets.
+  if (queued.job.localHistory) {
+    for (const auto &row : queued.job.localHistory->rows)
+      selection.WriteOutcome({row.source, row.target, "unprocessed", ""}, false);
+  } else if (!details->IsLocalMove()) // Move selections already include the intended targets.
     for (const auto &path : queued.job.sources)
       selection.WriteOutcome({path, "", "unprocessed", ""}, false);
   if (queued.job.sources.empty() && !queued.job.destination.empty())
@@ -1743,6 +1834,7 @@ void OperationQueue::Loop() {
     }
     Listi::ArchiveListingScope listingScope;
     const auto &job = queued.job;
+    const auto *verb = HistoryVerb(job.action, queued.direction);
     const int64 operation = queued.operation;
     // Jobs already waiting when a different job fails must not probe the
     // volume, but jobs with independent endpoints may continue.
@@ -1758,9 +1850,9 @@ void OperationQueue::Loop() {
     if (ftpDownload) {
       title = "FTP download";
     } else if (job.action == Listi::Action::CreateArchive) {
-      title << Verb(job.action) << ": " << Listi::Leaf(job.destination).c_str();
+      title << verb << ": " << Listi::Leaf(job.destination).c_str();
     } else {
-      title << Verb(job.action) << ": ";
+      title << verb << ": ";
       if (job.sources.size() > 1)
         title << int32(job.sources.size()) << " selected items";
       else
@@ -1778,7 +1870,7 @@ void OperationQueue::Loop() {
     start.AddBool("singleRename", job.action == Listi::Action::Rename);
     Publish(start);
     uint64_t total = 0;
-    if (unavailable.empty() &&
+    if (unavailable.empty() && !job.localHistory &&
         (job.action == Listi::Action::Copy || job.action == Listi::Action::Move ||
          job.action == Listi::Action::Duplicate ||
          job.action == Listi::Action::CreateArchive ||
@@ -1794,8 +1886,15 @@ void OperationQueue::Loop() {
     uint64_t bytes = 0;
     bigtime_t last = 0;
     Listi::Hooks hooks;
+    hooks.captureFileHistory = job.localHistory || job.action == Listi::Action::UndoBulkRename ||
+        ((job.action == Listi::Action::Move || job.action == Listi::Action::Rename) &&
+         !job.adapterStage && !job.copyForArchiveMove && !Listi::IsVirtual(job.destination) &&
+         std::none_of(job.sources.begin(), job.sources.end(), Listi::IsVirtual));
+    if (hooks.captureFileHistory && queued.direction == Listi::HistoryDirection::Forward &&
+        fileHistory.CanReclaimPin())
+      hooks.reclaimFileHistoryBudget = [this] { return fileHistory.ReclaimPin(); };
     hooks.captureReceipt = job.action == Listi::Action::Copy && !Listi::IsVirtual(job.destination);
-    hooks.report = Listi::JobReportStore::ForJob(job, hooks.captureReceipt);
+    hooks.report = NewJobReport(job, hooks.captureReceipt);
     bigtime_t waiting = 0;
     if (localCopy) {
       hooks.activeCopyClock = [&waiting] { return system_time() - waiting; };
@@ -1896,7 +1995,7 @@ void OperationQueue::Loop() {
       if (failedSource.empty())
         failedSource = path;
       ++failedFiles;
-      const auto line = std::string(Verb(job.action)) + " #" + std::to_string(operation) +
+      const auto line = std::string(verb) + " #" + std::to_string(operation) +
                         " on " + Listi::DisplayPathBytes(Listi::LocationLeaf(path)) + ": " + error;
       file.AddString("error", ftpDownload ? "FTP download failed. See Operations > Details." : line.c_str());
       file.AddInt32("state", 3);
@@ -1909,8 +2008,12 @@ void OperationQueue::Loop() {
       result = Listi::RunComparedCopy(job, hooks, *queued.retryRevision);
     else if (unavailable.empty())
       result = Listi::Run(job, hooks);
-    else
+    else {
       result.errors.push_back(unavailable);
+      if (job.localHistory)
+        for (const auto &row : job.localHistory->rows)
+          result.outcomes.push_back({row.source, row.target, "unprocessed", ""});
+    }
     if (!result.interruptedCopyFolder.empty()) {
       Listi::InterruptedVolumes().Block(result.interruptedCopyFolder);
       BMessage unavailable(kVolumeUnavailable);
@@ -1929,14 +2032,22 @@ void OperationQueue::Loop() {
     result.outcomes.clear();
     const bool renameBatch = job.action == Listi::Action::BulkRename;
     const bool undoBatch = job.action == Listi::Action::UndoBulkRename;
-    const bool undoAvailable = result.bulkRenameUndo.has_value();
+    const size_t reversible = result.bulkRenameUndo ? result.bulkRenameUndo->sources.size()
+                              : result.localHistoryUndo ? result.localHistoryUndo->rows.size() : 0;
+    const int delivered = result.completed + result.copiedInsteadOfMoved;
+    std::string undoCoverage;
+    if (queued.direction == Listi::HistoryDirection::Forward &&
+        (job.action == Listi::Action::Rename || job.action == Listi::Action::Move) &&
+        size_t(delivered) > reversible) {
+      undoCoverage = reversible ? "Undo covers " + std::to_string(reversible) + " of " +
+                                  std::to_string(delivered) + " completed entries"
+                                : "Undo unavailable for this job";
+    }
+    // Only this worker accesses history while count is nonzero. Pin handoff
+    // can open a file, so finish it before acquiring the UI queue lock.
+    fileHistory.Finish(queued.direction, job, result);
     {
       std::lock_guard<std::mutex> l(mutex);
-      if (renameBatch && result.completed)
-        lastBulkRename = std::move(result.bulkRenameUndo);
-      if ((undoBatch && result.completed) || result.bulkRenameRecoveryNeeded)
-        lastBulkRename.reset();
-      result.bulkRenameUndo.reset();
       runningOperation = 0;
       runningName.reset();
       --count;
@@ -1958,7 +2069,7 @@ void OperationQueue::Loop() {
       for (const auto &root : result.completedRoots)
         done.AddString("moved", root.first.c_str());
     BString summary;
-    summary << Verb(job.action) << ": " << result.completed;
+    summary << verb << ": " << result.completed;
     if (result.copiedInsteadOfMoved) {
       summary << " moved, " << result.copiedInsteadOfMoved << " copied instead of moved ("
               << (result.copiedInsteadOfMoved == 1 ? "original retained in place" : "originals retained in place")
@@ -1969,12 +2080,14 @@ void OperationQueue::Loop() {
     summary << result.skipped << " skipped, " << int32(details.ErrorCount()) << " errors";
     if (!result.firstUnconfirmedStage.empty())
       summary << ". Temporary file cleanup unconfirmed; see Details.";
-    BString brief(Verb(job.action));
+    BString brief(verb);
     if (result.cancelled) brief << " cancelled";
     brief << ": " << result.completed << " completed";
     if (result.copiedInsteadOfMoved)
       brief << ", " << result.copiedInsteadOfMoved << " copied instead (original retained)";
     brief << ", " << result.skipped << " skipped";
+    if (!undoCoverage.empty())
+      brief << ". " << undoCoverage.c_str();
     done.AddString("briefResult", brief);
     if (result.partialCopies == 1)
       summary << ". 1 folder partially copied.";
@@ -1986,7 +2099,7 @@ void OperationQueue::Loop() {
     if (result.unconfirmedDeletions)
       summary << ". Removal unconfirmed for " << result.unconfirmedDeletions << " entries. See Details.";
     if (result.bulkRenameRecoveryNeeded)
-      summary << ". Check entry locations in the operation report.";
+      summary << ". File history cleared. Check entry locations in the operation report.";
     else if (result.cancelled) {
       if (renameBatch || undoBatch)
         summary << ". Cancelled; originals retained.";
@@ -1994,8 +2107,13 @@ void OperationQueue::Loop() {
         summary << ". Cancelled.";
       else
         summary << ". Cancelled; completed entries kept.";
-    } else if (renameBatch && result.completed && !undoAvailable)
+    } else if (renameBatch && result.completed && !reversible)
       summary << ". Undo unavailable: contents could not be verified.";
+    if (queued.direction != Listi::HistoryDirection::Forward && result.localHistoryConsumed &&
+        !result.completed && !result.bulkRenameRecoveryNeeded)
+      summary << ". This history step was retired after rollback. Check Details before another file action.";
+    if (!undoCoverage.empty())
+      summary << ". " << undoCoverage.c_str() << ".";
     auto sentence = [&](const char *text) {
       summary << (summary.EndsWith(".") ? " " : ". ") << text;
     };
@@ -2016,7 +2134,7 @@ void OperationQueue::Loop() {
     const auto &affected = failedFiles == 1 ? failedSource : subject;
     done.AddString("subject", affected.c_str());
     std::string caption = "#" + std::to_string(operation) + " " +
-                          Verb(job.action) + ": " +
+                          verb + ": " +
                           Listi::LocationLeaf(affected);
     const auto sample = details.Page(0, 4);
     if (details.ErrorCount() || details.Incomplete() ||
@@ -2025,7 +2143,7 @@ void OperationQueue::Loop() {
           FailureOutcome(job, result, details.ErrorCount(),
                          details.Incomplete(), affected, sample.errors);
       caption = "#" + std::to_string(operation) + " " + outcome + " · " +
-                Verb(job.action) + ": " + Listi::LocationLeaf(affected);
+                verb + ": " + Listi::LocationLeaf(affected);
     } else if (result.copiedInsteadOfMoved == 1 && !result.completed)
       caption += " · copied, not moved; original retained";
     else if (result.copiedInsteadOfMoved)
@@ -2040,6 +2158,8 @@ void OperationQueue::Loop() {
       caption += " · completed with filesystem limitations";
     else
       caption += " · completed";
+    if (!undoCoverage.empty())
+      caption += " · " + undoCoverage;
     done.AddString("caption", caption.c_str());
     if (result.copiedInsteadOfMoved || result.skipped || result.copyLimitations)
       done.AddBool("warning", true);
@@ -2097,7 +2217,7 @@ void OperationQueue::Loop() {
     if (details.ErrorCount() || details.Incomplete()) {
       if (details.ErrorCount() == 1 && !details.Incomplete() && failedFiles == 1)
         done.AddString("onlyFailedFile", failedSource.c_str());
-      std::string issue = std::string(Verb(job.action)) + " #" + std::to_string(operation);
+      std::string issue = std::string(verb) + " #" + std::to_string(operation);
       if (!result.firstUnconfirmedStage.empty()) {
         issue += ": temporary file may remain: " + result.firstUnconfirmedStage + ". See Details.";
       } else {

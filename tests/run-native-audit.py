@@ -19,7 +19,7 @@ SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
 REQUIRED = """
 file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
-operation-queue subtitle-providers subtitle-download-window copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
+operation-queue file-history subtitle-providers subtitle-download-window copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
 archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare compare-selected-copy duplicate-review checksum-manifest-core file-parts-core
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
@@ -76,6 +76,7 @@ WRAPS = {
     "recovery-inventory": ["lstat", "access"],
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
     "bulk-rename-music": ["_Z12SettingsPathPKc"],
+    "file-history": ["read", "pread", "fs_read_attr"],
     "bulk-rename": ["openat", "write", "renameat", "fstatvfs", "pread"],
     "message-store-faults": ["mkstemp", "write", "close", "fsync", "renameat"],
     "inspector-content": ["_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_",

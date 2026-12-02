@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "Common.h"
-#include "FileOperation.h"
+#include "FileActionHistory.h"
 #include "JobReportStore.h"
 #include <condition_variable>
 #include <deque>
@@ -20,6 +20,11 @@ public:
   void DeferCopy(Listi::Job);
   void MountsChanged();
   int64 EnqueueRetry(const Listi::CopyRetry &);
+  bool CanUndoFileAction();
+  bool CanRedoFileAction();
+  std::string FileHistoryLabel(bool redo, bool *partial = nullptr, int64 *step = nullptr);
+  int64 EnqueueFileUndo(int64 expectedStep = 0);
+  int64 EnqueueFileRedo(int64 expectedStep = 0);
   bool CanUndoBulkRename();
   int64 EnqueueBulkRenameUndo();
   void SetCompact(bool);
@@ -71,12 +76,15 @@ private:
     Listi::Job job;
     std::optional<struct stat> retryRevision;
     std::shared_ptr<Listi::DeferredCopy> deferred;
+    Listi::HistoryDirection direction = Listi::HistoryDirection::Forward;
     bool ready = false;
     std::string preparationError;
     std::shared_ptr<const RowNames> displayName;
   };
   int64 EnqueueLocked(const Listi::Job &, std::optional<struct stat> retry = {},
-                      std::shared_ptr<Listi::DeferredCopy> deferred = {});
+                      std::shared_ptr<Listi::DeferredCopy> deferred = {},
+                      Listi::HistoryDirection direction = Listi::HistoryDirection::Forward);
+  int64 EnqueueHistory(Listi::HistoryDirection, int64 expectedStep = 0, bool bulkOnly = false);
   void CheckDeferred();
   bool checkMounts = false, watchingMounts = false;
   void Loop();
@@ -101,7 +109,7 @@ private:
   std::mutex mutex;
   std::condition_variable changed;
   std::deque<QueuedJob> jobs;
-  std::optional<Listi::Job> lastBulkRename;
+  Listi::FileActionHistory fileHistory;
   std::vector<BMessage> events;
   std::deque<std::pair<int64, std::shared_ptr<const JobReport>>> reports;
   std::unique_ptr<BMessageRunner> eventTimer;

@@ -47,6 +47,21 @@ struct NodeIdentity {
 struct BulkRenameGuard {
   std::string contents, rootStamp;
 };
+class PreviewPinBudget;
+struct LocalHistoryPins;
+struct LocalHistoryRow {
+  std::string source, target, priorStamp;
+  NodeIdentity sourceIdentity, sourceParent, targetParent;
+  BulkRenameGuard guard;
+  std::shared_ptr<LocalHistoryPins> pins;
+};
+struct LocalHistoryStep {
+  std::vector<LocalHistoryRow> rows;
+};
+// Call only with a worker-confirmed successor of this exact earlier revision.
+bool RebindLocalHistorySource(LocalHistoryRow &, const BulkRenameGuard &);
+std::shared_ptr<PreviewPinBudget> TakeFileHistoryBudget(const LocalHistoryStep &);
+
 struct RestoreTarget {
   std::string path;
   NodeIdentity parent;
@@ -111,6 +126,8 @@ struct Job {
   std::map<std::string, NodeIdentity> siblingPasteSources;
   // Internal publisher: the source is a private adapter download, not a local selection.
   bool adapterStage = false;
+  // Process-local inverse, never accepted from a scripting/clipboard message.
+  std::shared_ptr<LocalHistoryStep> localHistory;
 };
 class JobReportStore;
 struct Hooks {
@@ -137,6 +154,9 @@ struct Hooks {
   // Outlives private staging, whose temporary file is NOT the only input.
   std::function<void(const std::string &, const struct stat &)> checkOverwrite;
   bool captureReceipt = false;
+  bool captureFileHistory = false;
+  // Called only after a verified first change when the normal pin pool was full.
+  std::function<std::shared_ptr<PreviewPinBudget>()> reclaimFileHistoryBudget;
   // Optional monotonic microseconds, excluding queue pauses and user decisions.
   std::function<int64_t()> activeCopyClock;
   // One explicit naming decision for this exact FTP destination; never a generic Replace.
@@ -172,7 +192,9 @@ struct Result {
   // Selected roots and individual entries visited during a non-atomic transfer.
   std::vector<EntryOutcome> outcomes;
   std::optional<Job> bulkRenameUndo;
+  std::shared_ptr<LocalHistoryStep> localHistoryUndo;
   bool bulkRenameRecoveryNeeded = false;
+  bool localHistoryConsumed = false; // A capture may have changed the replay identity.
   // Do not reread this folder automatically after a removable transfer lost it.
   std::string interruptedCopyFolder;
   // The compact notice names one stage; the job report records every path.

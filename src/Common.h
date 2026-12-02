@@ -88,6 +88,8 @@ enum : uint32 {
   kBulkRename = 'brnm',
   kBulkRenameAccepted = 'brac',
   kUndoBulkRename = 'ubrn',
+  kUndoFileAction = 'fuNd',
+  kRedoFileAction = 'frDo',
   kView = 'view',
   kHexView = 'hxvw',
   kEdit = 'edit',

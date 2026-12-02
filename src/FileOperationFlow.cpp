@@ -445,6 +445,35 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
     case kBulkRename:
       ShowBulkRename(source);
       break;
+    case kUndoFileAction:
+    case kRedoFileAction:
+      if (!message.IsSourceRemote() && !actionArea.Pending()) {
+        const bool redo = message.what == kRedoFileAction;
+        const int64 confirmed = message.GetInt64("historyStep", 0);
+        int64 step = 0;
+        bool partial = false;
+        const auto label = queue.FileHistoryLabel(redo, &partial, &step);
+        const int64 displayed = message.GetInt64("displayedHistoryStep", 0);
+        if ((confirmed && confirmed != step) || (displayed && displayed != step)) {
+          queue.ErrorInfo("File history changed. Choose the action again.");
+          break;
+        }
+        if (partial && !confirmed) {
+          BMessage accept(message.what);
+          RequireJobField(accept.AddInt64("historyStep", step));
+          AskInline((label + "? Other completed entries will stay where they are.").c_str(),
+                    redo ? "Redo eligible files" : "Undo eligible files", accept);
+          break;
+        }
+        if (step && (redo ? queue.EnqueueFileRedo(step) : queue.EnqueueFileUndo(step)))
+          queue.Show();
+        else if (queue.Busy())
+          queue.ErrorInfo("Wait for Operations to finish before using file history.");
+        else
+          queue.ErrorInfo(redo ? "No file action to redo in this window."
+                               : "No file action to undo in this window.");
+      }
+      break;
     case kUndoBulkRename:
       if (!message.IsSourceRemote() && !actionArea.Pending() &&
           queue.EnqueueBulkRenameUndo())
