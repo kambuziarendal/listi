@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
-#include <limits>
 #include <stdexcept>
 #include <strings.h>
 
@@ -29,8 +28,9 @@ void CheckSource(const MusicSource &source) {
     throw std::runtime_error("A track changed. Reopen the album: " + source.path);
 }
 
-int Number(std::string_view text) {
-  int n = 0;
+template<class Integer = int>
+Integer Number(std::string_view text) {
+  Integer n = 0;
   const auto result = std::from_chars(text.data(), text.data() + text.size(), n);
   return result.ec == std::errc{} && result.ptr == text.data() + text.size() && n > 0 ? n : 0;
 }
@@ -84,6 +84,10 @@ AlbumTrack ReadTrack(const std::string &path, const struct stat &st, int disc) {
   const int storedTrack = Number(AttributeCell(node, "Audio:Track", nullptr, B_INT32_TYPE));
   if (chosen.track > 0) tags.track = chosen.track;
   else if (storedTrack > 0) tags.track = storedTrack;
+  const int storedYear = Number(AttributeCell(node, "Media:Year", nullptr, B_INT32_TYPE));
+  if (storedYear > 0 && storedYear <= 9999) tags.year = storedYear;
+  const auto storedMicros = Number<int64_t>(AttributeCell(node, "Media:Length", nullptr, B_INT64_TYPE));
+  if (storedMicros >= 1000) tags.durationMs = storedMicros / 1000;
   if (!tags.disc) tags.disc = disc;
   if (!tags.durationMs) tags.durationMs = MediaDuration(path);
   CheckSource(track.source);

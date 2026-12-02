@@ -56,6 +56,10 @@ int main() {
     assert(node.InitCheck() == B_OK);
     WriteAttr(node, "Media:Title", firstTrack ? "BFS title" : "BFS second");
     WriteAttr(node, "Audio:Album", firstTrack ? "Other album" : "Release");
+    const int32 year = 2004;
+    const int64 duration = 3000000;
+    assert(node.WriteAttr("Media:Year", B_INT32_TYPE, 0, &year, sizeof(year)) == sizeof(year));
+    assert(node.WriteAttr("Media:Length", B_INT64_TYPE, 0, &duration, sizeof(duration)) == sizeof(duration));
     const int32 track = firstTrack ? 9 : 2;
     assert(node.WriteAttr("Audio:Track", B_INT32_TYPE, 0, &track, sizeof(track)) == sizeof(track));
   }
@@ -84,7 +88,7 @@ int main() {
   const auto a = position(first), b = position(middle), c = position(last), d = position(unknown);
   assert(a < b && b < c && c < d);
   assert(a->tags.title == "Accepted title" && a->tags.album == "Release" && a->tags.track == 1);
-  assert(a->tags.artist == "Accepted artist" && a->format == "MP3");
+  assert(a->tags.artist == "Accepted artist" && a->format == "MP3" && a->tags.year == 2004 && a->tags.durationMs == 3000);
   assert(b->tags.title == "BFS second" && b->tags.album == "Release" && b->tags.track == 2 &&
          b->format == "FLAC");
   assert(d->tags.title.empty() && d->tags.artist.empty() && d->tags.album.empty() &&
@@ -118,6 +122,16 @@ int main() {
   assert(ReadFile(playlist) == contents && ReadFile(store) == savedChoices);
   assert(ReadFile(first) == "synthetic audio" && ReadFile(settings / "old.mp3") == "synthetic audio");
 
+  const auto multiline = folder / "not\none.mp3";
+  std::ofstream(multiline) << "synthetic audio";
+  const auto bad = ExpandMusicSelection({multiline.string()});
+  bool unrepresentable = false;
+  try {
+    ExportAlbumPlaylist({{bad.front(), {}, "MP3"}}, stale.string());
+  } catch (const std::runtime_error &) {
+    unrepresentable = true;
+  }
+  assert(unrepresentable && !fs::exists(stale));
   fs::remove_all(settings);
   puts("PASS album metadata precedence, missing metadata, track order, selection export, no-clobber and stale source");
 }
