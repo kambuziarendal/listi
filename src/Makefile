@@ -4,6 +4,7 @@ SRCS = QueryBuilder.cpp SearchFilters.cpp LocalMoveTree.cpp Sha256.cpp FolderCom
 SRCS += RarStore.cpp ArWriter.cpp ArjWriter.cpp LhaWriter.cpp Shelf.cpp ShelfController.cpp ShelfWindow.cpp ShelfCollections.cpp ShelfIdentity.cpp ImageConvert.cpp BulkRename.cpp MusicRename.cpp BulkRenameTransaction.cpp BulkRenameWindow.cpp ClipboardFlow.cpp ClipboardTextFile.cpp ClipboardImage.cpp
 SRCS += AudioMetadata.cpp AudioMetadataOgg.cpp AudioMetadataMp4.cpp AudioMetadataChapters.cpp SpokenLibrary.cpp SpokenState.cpp SpokenPlayback.cpp SpokenWindow.cpp FolderPlayer.cpp FolderPlaylist.cpp FolderMedia.cpp
 SRCS += EpubIdentity.cpp MediaFolderKind.cpp MediaFolderKindWindow.cpp MediaOrganizer.cpp MediaOrganizerWindow.cpp
+SRCS += SubtitleHttp.cpp CommonsSubtitles.cpp ArchiveSubtitles.cpp SubtitleDownload.cpp SubtitleDownloadWindow.cpp
 SRCS += Album.cpp AlbumArtwork.cpp AlbumWindow.cpp AlbumEdition.cpp MusicTags.cpp MusicRecognitionStore.cpp MusicLookupProcess.cpp MusicRecognitionReply.cpp MusicRecognitionWindow.cpp RecordingMatchWindow.cpp MusicAttributeWrite.cpp MusicAttributeWindow.cpp
 SRCS += WorkingSelection.cpp WorkingSets.cpp CommandPalette.cpp WindowOverview.cpp LayoutIntroduction.cpp MainWindow.cpp MainWindowMenu.cpp FileOperationFlow.cpp WindowScripting.cpp FunctionButtonBank.cpp WorkspaceToolbar.cpp SavedNavigationController.cpp PaneSidebar.cpp
 SRCS += PaneNavigation.cpp PaneCommands.cpp MillerColumns.cpp TransferCommand.cpp JobResultsView.cpp JobReportStore.cpp CopyReportHistory.cpp DiskActions.cpp

@@ -2,6 +2,7 @@
 #include "MainWindowMenu.h"
 #include "MediaFolderKindWindow.h"
 #include "MediaOrganizer.h"
+#include "SubtitleDownloadWindow.h"
 #include "DuplicateReview.h"
 #include "CommandPalette.h"
 #include "GitHubAccount.h"
@@ -114,6 +115,7 @@ void MainWindowMenu::AddFilesMenu() {
   AddCommand(files, "Move to Trash", kDelete, 'D');
   AddCommand(files, "Restore from Trash", kRestore);
   AddCommand(files, "Organize media…", Listi::kOrganizeMedia);
+  AddCommand(files, "Download subtitles…", Listi::kDownloadSubtitles);
   AddCommand(files, "Media type of current folder…", Listi::kInspectMediaFolder);
   AddCommand(files, "Folder history…", Listi::kFolderHistory);
   AddCommand(files, "Open saved folder history…", Listi::kOpenSavedFolderHistory);

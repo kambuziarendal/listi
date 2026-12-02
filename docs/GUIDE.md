@@ -1909,3 +1909,18 @@ reported destinations and Trash before previewing again.
 To add subtitles yourself, put the file beside the video. For example,
 `Island.S02E03.nb.srt` belongs next to `Island.S02E03.mp4`. SRT, VTT and ASS
 are recognized; a subtitle that could belong to more than one video stays put.
+
+For a public film with timed captions, select one local video and choose
+**Files → Download subtitles…**. Enter a language code and choose a source:
+
+- **Wikimedia Commons:** enter a public file title or find titles by prefix.
+  For example, try `Sintel` and `no`, then select `Sintel movie 4K.webm`.
+- **Internet Archive:** enter a public item ID (for example `sintel_esp` with
+  `es`), find its tracks, and select an original, language-labelled SRT or VTT.
+  Only items with creator credit and a CC BY, CC BY-SA or CC0 declaration qualify.
+
+Choose **Download** to check the timed text, then **Save subtitle** to create
+the displayed `Video.language.vtt` beside the video without replacing an
+existing file. Credits and source links are inside the VTT. Only the public
+lookup fields and track selection are sent, never the local video, its name,
+path or hash. Neither source covers every film or cut; check sync in your player.
