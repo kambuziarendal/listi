@@ -143,6 +143,14 @@ int main() {
   Refuses([&] { replaced.Apply({Row(replaced, "Audio:Artist")}); });
   Exact(moved, "Audio:Artist", B_STRING_TYPE, oldArtist, sizeof(oldArtist));
   Missing(path, "Audio:Artist");
+  // A read-only file on a writable BFS volume is also ineligible.
+  assert(chmod(path.c_str(), 0444) == 0);
+  Accept(path, tags);
+  MusicAttributeWrite protectedFile(path.string());
+  assert(protectedFile.ReadOnly());
+  for (const auto& field : protectedFile.Fields()) assert(!field.selectable);
+  Refuses([&] { protectedFile.Apply({Row(protectedFile, "Audio:Artist")}); });
+  Missing(path, "Audio:Artist");
   fs::remove_all(settings);
   puts("PASS private acceptance, typed selective writes, unchanged bytes and other metadata, stale attributes and replaced source");
 }

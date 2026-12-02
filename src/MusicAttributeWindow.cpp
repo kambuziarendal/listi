@@ -56,7 +56,7 @@ public:
     }
     const bool hasChanges = std::any_of(checks.begin(), checks.end(),
         [](BCheckBox* check) { return check->IsEnabled(); });
-    const char* message = this->preview->ReadOnly() ? "This volume is read-only. No fields can be written."
+    const char* message = this->preview->ReadOnly() ? "This file or its volume is read-only. No fields can be written."
         : hasChanges ? "Select the fields to write. Embedded audio tags will not change."
                      : "No accepted fields are available to change.";
     status = Value("write status", message);

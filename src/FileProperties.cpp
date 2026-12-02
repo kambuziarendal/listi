@@ -581,8 +581,12 @@ struct stat PropertySession::Change(const FileAttribute *expected,
   if (revision) {
     struct stat now;
     Require(node.GetStat(&now), "Recheck file revision");
-    if (!SameLocalRevision(*revision, now))
+    if (!SameLocalRevision(*revision, now)) {
+      // No mutation was attempted, so the old snapshot must not be offered
+      // as recovery for someone else's newer edit.
+      unlink(recovery.c_str());
       throw std::runtime_error("The file changed since the preview. No attribute was written by this step.");
+    }
   }
   if (expected && !Equal(*expected, Attribute(name)))
     throw std::runtime_error(
