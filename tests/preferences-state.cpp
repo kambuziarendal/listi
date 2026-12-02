@@ -20,11 +20,11 @@ int main() {
   check(!live.copyCompletionSound && !other.copyCompletionSound, "new and legacy preferences are silent");
   auto disabled = other;
   disabled.embeddedPlayback = false;
-  Preferences restored;
-  restored.Load(disabled.Save());
-  check(other.embeddedPlayback && !restored.embeddedPlayback, "built-in playback opt-out survives reopen");
-  restored.ApplyShared(other.SharedChanges(&disabled));
-  check(restored.embeddedPlayback, "built-in playback can be enabled again");
+  Preferences playbackPrefs;
+  playbackPrefs.Load(disabled.Save());
+  check(other.embeddedPlayback && !playbackPrefs.embeddedPlayback, "built-in playback opt-out survives reopen");
+  playbackPrefs.ApplyShared(other.SharedChanges(&disabled));
+  check(playbackPrefs.embeddedPlayback, "built-in playback can be enabled again");
   Preferences audible = other;
   audible.copyCompletionSound = true;
   other.ApplyShared(audible.SharedChanges(&other));
