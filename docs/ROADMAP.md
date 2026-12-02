@@ -4,7 +4,7 @@ Listi is a native Haiku file manager for people who work with selections and a s
 
 ## In development
 
-**Tested development branches (2 December 2026).** The [combined working build](https://github.com/kambuziarendal/listi/tree/dca09e86551763b03a48aff33aa857c34af8f407) passed 15 selected native Haiku suites, 62 application self-checks and the portable gate. These are not beta releases.
+**Tested development branches (2 December 2026).** The [combined working build](https://github.com/kambuziarendal/listi/tree/dca09e86551763b03a48aff33aa857c34af8f407) passed 15 selected native Haiku suites, 62 application self-checks and the portable gate. For an installable build, use the [revision 51 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51) (103 required native suites and 62 installed self-checks). The developments below are not features of that HPKG.
 
 - **File board status:** In a local BFS folder, right-click one file in Details to set Draft, In review or Done. The board reads the same attribute; dragging the card updates the file row. A normal click only selects, and an unrecognized value is not overwritten. [Guide](https://github.com/kambuziarendal/listi/blob/d6aaeb62882f44105b4566a884d7d7e25e2fd7d6/docs/GUIDE.md#file-board) · [Two-way UI test](https://github.com/kambuziarendal/listi/blob/d6aaeb62882f44105b4566a884d7d7e25e2fd7d6/tests/file-board-ui.py).
 - **Browse selected pictures:** In Quick view, the arrows step through the selection in displayed order. Escape restores the original selection, focused row and scroll position. Space still selects files. [Guide](https://github.com/kambuziarendal/listi/blob/c9b450b6b0634adee788e529eab3135121eb66c5/docs/GUIDE.md#inspect-and-edit-a-file) · [Native pixel and keyboard test](https://github.com/kambuziarendal/listi/blob/c9b450b6b0634adee788e529eab3135121eb66c5/tests/selection-quick-view.cpp).
@@ -22,7 +22,7 @@ Listi is a native Haiku file manager for people who work with selections and a s
 - **Measure browsing under load.** Compare navigation and cancellation with Tracker on the same Haiku hardware, and measure trees of small files separately from large copies. The existing [folder refresh measurements](VERIFICATION.md#folder-refresh-measurements-0380-development) are from a VM, not a hardware comparison.
 - **Release in tested increments.** Build, test the changed user workflows and publish usable alpha increments. No beta candidate has been chosen or frozen. When the project chooses a beta cutoff, run a broader stress and regression campaign on that exact version. The [earlier BFS package record](VERIFICATION.md#closed-bfs-test-candidate) is historical, not the beta plan.
 
-## Operations withheld in beta
+## Current operation limits
 
 - **Bulk rename beyond regular files:** [Apply and Undo for ordinary local files](GUIDE.md#bulk-rename) must not be generalized to directories or special entries by replacing a reserved destination with a blind rename. Support additional entry types only where publication and recovery can preserve unrelated entries.
 - **FTP and FTPS writes in the current build:** These connections are read-only. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option. The upload work above must distinguish ordinary FTP guarantees from server-specific behavior and exercise concurrent writers.
@@ -42,7 +42,7 @@ In Details view, reuse the board's status attribute rather than creating a secon
 
 **Optional folder player (in development).** Play local audio or video in pane order. Play/pause, seek, previous and next share a small detachable strip; its title scrolls only if it does not fit. Showing the video picture is optional. Turning off built-in playback should stop it everywhere. Double-clicking a media file still opens its preferred Haiku app.
 
-**Media folders and organization (in development).** A user, not a scanner, labels a folder Music, Podcast, Audiobook, Video, Movies or Series. A dismissible, separately switchable suggestion can offer tags when the visible names provide strong evidence; do not infer a film collection from home videos or editing projects. In a mixed folder, offer grouping by BFS attributes without moving anything, or a reviewed list of new filenames and folders including unambiguous subtitle companions. Subtitle search is an explicit action, never a network request on browsing.
+**Media folders and organization (in development).** A user, not a scanner, labels a folder Music, Podcast, Audiobook, Ebook, Video, Movies or Series. Audiobook opens listening tools; Ebook is for reading EPUB pages in Inspector. A dismissible, separately switchable suggestion can offer tags when the visible names provide strong evidence; do not infer a film collection from home videos or editing projects. In a mixed folder, offer grouping by BFS attributes without moving anything, or a reviewed list of new filenames and folders including unambiguous subtitle companions. Subtitle search is an explicit action, never a network request on browsing.
 
 **Music files and album tools, in delivery order:**
 
