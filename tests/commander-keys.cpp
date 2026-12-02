@@ -284,17 +284,24 @@ int main() {
             auto *screen = terminal->FindView("terminal screen");
             BMessage command(B_KEY_DOWN), enter(B_KEY_DOWN);
             command.AddString("bytes", "stty raw -echo; printf ready > terminal-ready; "
-                                       "dd bs=1 count=5 of=terminal-bytes 2>/dev/null; stty sane");
+                                       "dd bs=1 count=10 of=terminal-bytes 2>/dev/null; stty sane");
             enter.AddString("bytes", "\n");
             return screen && window->PostMessage(&command, screen) == B_OK &&
                    window->PostMessage(&enter, screen) == B_OK;
           }) && Await([&] { return Read(terminalReady) == "ready"; }) &&
           with([&] { return terminal->HasFocus() && Key(*window, B_F8_KEY); }) &&
           Await([&] { return Read(terminalBytes) == "\x1b[19~"; }) &&
+          with([&] {
+            BMessage disabled(kSharedPreferences);
+            disabled.AddBool("commanderKeys", false);
+            window->MessageReceived(&disabled);
+            return terminal->HasFocus() && Key(*window, B_F12_KEY);
+          }) && Await([&] { return Read(terminalBytes) == "\x1b[19~\x1b[24~"; }) &&
           with([&] { return !window->FindView("question"); }) &&
           Read(leftPath / trashName) == "trash payload",
-          "F8 reaches the focused terminal as an xterm sequence and does not trash files");
+          "F8 (Commander on) and F12 (off) reach the terminal child without invoking Listi actions");
     Check(with([&] {
+            window->MessageReceived(&setting);
             BMessage close(Listi::kCloseTerminal);
             close.AddInt64("terminal placement", terminal->Placement());
             window->MessageReceived(&close);
