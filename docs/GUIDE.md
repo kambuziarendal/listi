@@ -256,6 +256,13 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   it. For a new file, allow space for both the staging file and the final copy.
   During publication the **new** name may be visible before all bytes arrive.
   If interrupted, consult the job report before using the new file.
+- The live queue lists the active job and the jobs waiting behind it. Each job
+  has its own progress bar. Waiting bars stay empty; an active transfer with
+  an unknown total shows the bytes reported so far instead of a percentage.
+  **Hide queue** folds the rows away but leaves the job counts visible.
+  Conflict questions and their answer buttons stay visible even with the queue folded.
+  Use **Show details** for full paths, conflict previews, repeat choices and
+  finished jobs in **Recent activity**.
 - At a local Copy file conflict, choose **Preview identical files…** to
   inspect the pending source and destination pairs, including files in folders
   that can merge. Only **Verified identical** matches the proposed skip rule:
@@ -295,6 +302,11 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 - Existing folders can merge. A folder with a different on-disk spelling is
   not merged automatically on retry; use a separate name if both should survive.
 - When downloading network folders, new local folders start private. Check **Details** after interruption: existing folders keep their permissions. If a destination grants group or other access that the source does not grant, choose a different destination.
+- **Files → Check before copying…** checks the local selection against the folder
+  in the other panel without copying anything. Open **Show details** for names
+  and reasons. Existing names are checked at the top level; on confirmed FAT32,
+  Listi also applies the copy worker’s name and file-size checks. This is a
+  snapshot, not a reservation. Use the ordinary Copy command when ready.
 - Before choosing **Files → Copy to other panel**, look for **Rough copy time**
   beside the copy command or in the transfer direction line. It uses the selected
   files’ listed sizes and the most recent measured copy to that mounted volume.
@@ -681,9 +693,20 @@ On download, an observed tightening of source folder permissions stops further
 publication. Earlier deliveries stay where they were written; an existing
 destination folder keeps its own permissions.
 
-FTP and FTPS are read-only in Listi. Browse, preview, compare or copy files
-from the server. Use SFTP or SMB to upload or change files: FTP cannot
-publish a file without risking replacement of another client's file.
+To upload to FTP or implicit FTPS, select local regular files, open the server
+folder in the other panel and choose **Copy**. **Server name (keep both)** asks
+the server to create a new file using STOU. Listi reports the actual name in
+Operations after reading the bytes back and verifying their SHA-256. It will
+not replace a file or rename over a competing upload. If the server does not
+support STOU or cannot identify the new file, Listi reports failure; after an
+interruption inspect the reported destination before retrying. FTP folder uploads
+and moves are not supported.
+
+Use SFTP for an exact destination name. The server must support publishing the
+verified temporary file without replacing an existing name. If its filesystem
+refuses that step, Listi reports the failure instead of falling back to an
+overwriting rename. Keep the source and check the destination before retrying.
+
 Folder downloads and comparisons verify visible files only. Even with MLSD,
 the server may hide entries.
 
@@ -897,7 +920,7 @@ saving a comment does not create a volume-wide index. A Listi copy to BFS
 preserves the comment. FAT cannot store it: confirming the copy transfers the
 file contents without the comment or other BFS attributes.
 
-For a local folder, click **Calculate folder size** to count logical bytes in
+Folder Properties opens with the folder name, location and dates. Contents are not counted until requested. **Advanced details…** opens permissions and attributes without applying changes. Click **Calculate folder size** to count logical bytes in
 regular files below it. **Show breakdown** groups unique regular files by modification age at scan start (in whole seconds, using 24-hour days). Each row shows its count, exact logical bytes and an approximate share of counted bytes. Future dates and unknown dates (zero or invalid timestamps) are separate. Partial scans show only counted files. This is not access history. The same view lists immediate files and folders
 by their known byte contribution, largest first. A folder's row includes
 its descendants; the rows add up to the displayed total. Hard links to the
@@ -1742,3 +1765,8 @@ Saved search criteria written since 0.30 use a newer store format: 0.29 and olde
 cannot read it. Those versions preserve the file and disable saved-search changes;
 upgrading restores access. Do not replace the store with a stale backup merely
 to make an older version read it.
+
+In a local picture folder, choose **View → Photo calendar…**. Group by Day,
+Month or Year, then choose a date and a filename to see its image. The calendar
+reads this folder only. It uses the JPEG EXIF capture date, not the file's
+modification time; images without a valid capture date appear under **Unknown**.

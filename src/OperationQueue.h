@@ -25,7 +25,6 @@ public:
   void SetCompact(bool);
   void SetSeparateWindow(bool);
   void Show();
-  void Toggle();
   void Collapse();
   void ErrorInfo(const char *, int64 operation = 0, const char *path = "");
   void OpenGuidance(const char *, int64 request);
@@ -62,6 +61,9 @@ private:
   std::shared_ptr<Listi::CopyRulePreview> rulePreview;
   bool canPreview = false;
   void NotifyErrorDismissed(int64 operation, const char *path);
+  struct RowNames {
+    std::string brief, full;
+  };
   struct QueuedJob {
     int64 operation = 0;
     Listi::Job job;
@@ -69,6 +71,7 @@ private:
     std::shared_ptr<Listi::DeferredCopy> deferred;
     bool ready = false;
     std::string preparationError;
+    std::shared_ptr<const RowNames> displayName;
   };
   int64 EnqueueLocked(const Listi::Job &, std::optional<struct stat> retry = {},
                       std::shared_ptr<Listi::DeferredCopy> deferred = {});
@@ -83,7 +86,7 @@ private:
   bool Proceed(bigtime_t *waiting = nullptr);
   Listi::Decision Ask(const std::string &, const Listi::CopyConflict * = nullptr,
                       const std::string *fatDestination = nullptr,
-                      bool skipOnly = false);
+                      bool skipOnly = false, bool ftpName = false);
   void RefreshAttention(bool separate);
   BGroupView *dock, *attentionRow;
   class WrappedLabel *attentionText;
@@ -104,6 +107,7 @@ private:
   int answer = -1;
   int64 conflictSerial = 0, operationSerial = 0;
   int64 runningOperation = 0;
-  bool allowKeepBoth = false, askingFat = false, separateOnly = false;
+  std::shared_ptr<const RowNames> runningName;
+  bool allowKeepBoth = false, askingFat = false, askingFtpName = false, separateOnly = false;
   bool awaitingAnswer = false;
 };

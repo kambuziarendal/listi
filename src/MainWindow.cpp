@@ -9,6 +9,7 @@
 #include <Invoker.h>
 #include <sys/utsname.h>
 #include "MainWindow.h"
+#include "PhotoCalendar.h"
 #include <DiskDeviceRoster.h>
 #include "GitHubAccount.h"
 #include "GitHubEpoch.h"
@@ -1033,6 +1034,7 @@ public:
     const bool localFolder = filePage && pane.LocationValid() && !pane.IsSearchList() && path[0] == '/';
     for (auto command : {Listi::kAlbumView, Listi::kAudiobooksView, Listi::kPodcastsView})
       menu->FindItem(command)->SetEnabled(localFolder);
+    menu->FindItem(kPhotoCalendar)->SetEnabled(localFolder);
     for (uint32 preset : {kMusicColumns, kMailColumns}) {
       auto *item = menu->FindItem(preset);
       const int64 revision = filePage ? pane.ColumnPresetRevision(preset) : -1;
@@ -1044,6 +1046,10 @@ public:
       item->SetEnabled(revision >= 0);
     }
     menu->SetTabDestinations(WindowId(), split->Source(), bar.ActiveId(), filePage);
+    const auto &other = *panes[1 - split->Source()];
+    menu->FindItem(kCheckCopy)->SetEnabled(!prefs.SinglePane() && split->AllowsCommand(kCheckCopy) &&
+        pane.SelectionRevision() >= 0 && pane.LastSelectionSummary().selected && path[0] == '/' &&
+        other.LocationValid() && !other.IsScanning() && other.Path()[0] == '/');
     menu->FindItem(kDeferCopy)->SetEnabled(!prefs.SinglePane() && split->AllowsCommand(kDeferCopy) &&
         menu->FindItem(kCopy)->IsEnabled());
     menu->FindItem(kCopyToWindow)->SetEnabled(filePage || flat);
@@ -1459,7 +1465,7 @@ public:
     }
     // The last completed scan can explicitly invalidate the location, e.g.
     // after USB removal. Do not synchronously probe that stale mount on retry.
-    const bool panelTransfer = m->what == kDeferCopy || m->what == kCopy || m->what == kMove;
+    const bool panelTransfer = m->what == kCheckCopy || m->what == kDeferCopy || m->what == kCopy || m->what == kMove;
     const bool writesHere = m->what == kClipboardPaste || m->what == kClipboardSaveText ||
                            m->what == kClipboardSaveImage || m->what == kMkdir || m->what == kNewFile;
     const Pane &destination = *panes[panelTransfer ? 1 - source : source];
@@ -1660,8 +1666,12 @@ public:
     case kPeekFolder:
       if (panel.Current() == PanelPage::Files) Listi::PeekSelectedFolder(*this, pane);
       break;
+    case kPhotoCalendar:
+      if (panel.Current() == PanelPage::Files && pane.LocationValid() && !pane.IsSearchList() && pane.Path()[0] == '/')
+        Listi::OpenPhotoCalendar(this, pane.Path());
+      break;
     case kShowJobs:
-      queue.Toggle();
+      queue.Show();
       break;
     case kReviewRecovery:
       if (queue.Busy())

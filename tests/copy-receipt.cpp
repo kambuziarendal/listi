@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ChecksumManifest.h"
-#include "JobReportStore.h"
+#include "CopyReportHistory.h"
+#include <TextView.h>
 #include "FileRevisionKey.h"
 #include "Common.h"
 #include "MainWindow.h"
@@ -77,7 +78,11 @@ int main() {
   for (bool partial : {false, true}) {
     const auto out = root / (partial ? "partial" : "full");
     fs::create_directory(out);
-    if (partial) std::ofstream(out / "collision") << "keep";
+    if (partial) {
+      std::ofstream(out / "collision") << "keep";
+      std::ofstream(source / "blocked") << "must not replace a directory";
+      fs::create_directory(out / "blocked");
+    }
     assert(browser->Lock());
     left.Navigate(source.c_str());
     right.Navigate(out.c_str());
@@ -85,7 +90,7 @@ int main() {
     Wait(browser, "Files > Copy from loaded panels", [&] {
       if (left.IsScanning() || right.IsScanning() || left.Path() != source || right.Path() != out)
         return false;
-      assert(left.MatchPattern("*", true) == 3);
+      assert(left.MatchPattern("*", true) == (partial ? 4 : 3));
       return menu(kCopy);
     });
     if (partial)
@@ -99,6 +104,10 @@ int main() {
       if (picker()->IsHidden()) {
         BMessage show(kShowJobs);
         browser->MessageReceived(&show);
+        auto *details = dynamic_cast<BButton *>(browser->FindView("operation details"));
+        assert(details && !details->IsHidden() && picker()->IsHidden());
+        assert(details->Invoke() == B_OK);
+        return false;
       }
       auto item = picker()->Menu()->ItemAt(1);
       if (!item || std::string(item->Label()).find(partial ? "(Review)" : "(Done)") == std::string::npos)
@@ -106,6 +115,34 @@ int main() {
       jobId = item->Message()->GetInt64("operation", 0);
       return jobId > 0 && static_cast<BInvoker *>(item)->Invoke() == B_OK;
     });
+    const std::string counts = partial ? "3 confirmed copied, 1 skipped, 1 failed, 0 unconfirmed"
+                                       : "4 confirmed copied, 0 skipped, 0 failed, 0 unconfirmed";
+    Wait(browser, "recorded outcomes in job details", [&] {
+      auto history = dynamic_cast<BTextView *>(browser->FindView("history"));
+      return history && strstr(history->Text(), counts.c_str());
+    });
+    const auto saved = Listi::SavedCopyReports();
+    assert(!saved.empty());
+    std::string savedTitle, savedSummary;
+    auto savedReport = Listi::JobReportStore::OpenSnapshot(saved.front(), savedTitle, savedSummary);
+    assert(savedReport->CopyOutcomeSummary().find(counts) != std::string::npos);
+    const auto page = savedReport->Page(0, 50);
+    assert(!page.incomplete && page.outcomes.size() == (partial ? 5 : 4));
+    for (const auto &row : page.outcomes) {
+      const fs::path file(row.source);
+      const auto target = out / fs::relative(file, source);
+      assert(row.destination == target.string());
+      if (partial && file.filename() == "blocked") {
+        assert(row.status == "failed" && !row.detail.empty() && fs::is_empty(target) && fs::is_directory(target));
+      } else if (partial && file.filename() == "collision") {
+        assert(row.status == "skipped" && Read(target) == "keep");
+      } else {
+        assert(row.status == "copied");
+        if (fs::is_directory(file)) assert(fs::is_directory(target));
+        else assert(Read(target) == Read(file));
+      }
+    }
+    printf("PASS reopened copy report vs destination: %s\n", counts.c_str());
     const auto binary = out / "nested" / "binary";
     assert(Read(binary) == std::string("a\0b", 3));
     assert(Read(out / "change") == "original");
@@ -166,6 +203,37 @@ int main() {
     puts(partial ? "PASS partial copy: skipped occupant, same-size edit excluded, zero refused, moved receipt verified."
                  : "PASS full copy: three delivered files including nested binary, moved receipt verified.");
   }
+  // Abort a real conflict before commit: neither a skip nor a confirmed failure.
+  const auto cancelledOut = root / "cancelled";
+  fs::create_directory(cancelledOut);
+  std::ofstream(cancelledOut / "collision") << "untouched";
+  assert(browser->Lock());
+  left.Navigate(source.c_str());
+  right.Navigate(cancelledOut.c_str());
+  browser->Unlock();
+  Wait(browser, "copy one occupied name", [&] {
+    if (left.IsScanning() || right.IsScanning() || left.Path() != source || right.Path() != cancelledOut)
+      return false;
+    left.FocusList();
+    return left.MatchPattern("collision", true) == 1 && menu(kCopy);
+  });
+  Wait(browser, "abort occupied name", [&] {
+    auto abortButton = dynamic_cast<BButton *>(browser->FindView("Abort"));
+    return abortButton && !abortButton->IsHidden() && abortButton->IsEnabled() && abortButton->Invoke() == B_OK;
+  });
+  Wait(browser, "cancelled job saved", [&] {
+    const auto paths = Listi::SavedCopyReports();
+    if (paths.empty()) return false;
+    std::string title, summary;
+    const auto report = Listi::JobReportStore::OpenSnapshot(paths.front(), title, summary);
+    if (report->copyDestination != cancelledOut) return false;
+    const auto page = report->Page(0, 50);
+    return report->CopyOutcomeSummary().find("0 confirmed copied, 0 skipped, 0 failed, 1 unconfirmed") !=
+        std::string::npos && page.outcomes.size() == 1 && page.outcomes.front().source == source / "collision"
+        && page.outcomes.front().status == "unprocessed" && !page.outcomes.front().detail.empty();
+  });
+  assert(Read(cancelledOut / "collision") == "untouched" && Read(source / "collision") == "input");
+  puts("PASS ordinary conflict Abort: reopened report records no confirmed delivery; both files unchanged");
   // Matching every reported stat field is not proof of matching delivered bytes.
   const auto current = source / "change";
   struct stat same;

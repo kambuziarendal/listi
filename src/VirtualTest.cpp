@@ -218,10 +218,16 @@ int VirtualTest(const std::string &fixtures, const std::string &hosts) {
       check(contents(ChildLocation(url, "Årsrapport.txt")) == "UTF-8 test\n",
             std::string(protocol) + " UTF-8 filename");
       if (protocol == "ftp" || protocol == "ftps") {
-        const Job upload{Action::Copy, {local}, folder};
-        check(rejects([&] { PrepareTransfer(upload); }), protocol + " upload refused before queuing");
-        const auto refused = Run(upload, hooks);
-        check(!refused.completed && !refused.errors.empty(), protocol + " queued upload refused");
+        const auto upload = PrepareTransfer({Action::Copy, {local}, url});
+        check(upload.destination == url && upload.expectedSources.count(local), protocol + " upload prepares a frozen queue job");
+        Hooks ftp = hooks;
+        ftp.chooseFtpUploadName = [](const auto &) { return Decision::FtpServerName; };
+        const auto delivered = Run(upload, ftp);
+        check(delivered.completed == 1 && delivered.errors.empty() && delivered.outcomes.size() == 1 &&
+                  delivered.outcomes[0].upload && delivered.outcomes[0].upload->contentVerified &&
+                  !delivered.outcomes[0].destination.empty() &&
+                  contents(delivered.outcomes[0].destination) == contents(local),
+              protocol + " unique upload verified under the reported name");
         check(rejects([&] { MakeFolder(folder); }) && !StatFile(folder, stat),
               protocol + " direct folder creation refused");
         check(contents(local) == "upload contents\n", protocol + " local source retained");

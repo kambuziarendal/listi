@@ -11,6 +11,11 @@
 #include "ComparedCopyJob.h"
 #include "UnavailableVolume.h"
 #include "JobResultsView.h"
+#include "AdaptiveScrollView.h"
+#include "ScrollableForm.h"
+#include "Utf8Prefix.h"
+#include <StringForSize.h>
+#include <map>
 #include "ArchivePasswords.h"
 #include "ArchiveBackend.h"
 #include "VirtualFile.h"
@@ -25,6 +30,7 @@
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <GroupView.h>
+#include <GroupLayout.h>
 #include <LayoutBuilder.h>
 #include <StatusBar.h>
 #include <StringView.h>
@@ -44,6 +50,24 @@ constexpr uint32 kDismissOperationInfo = 'joix';
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp', kAwaitReconnect = 'awrc',
                  kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
                  kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
+
+// Show up to three complete job rows before the viewport needs scrolling.
+class QueueScroll : public Listi::ScrollableForm {
+public:
+  explicit QueueScroll(BGroupView *rows) : ScrollableForm(rows), rows(rows) {}
+  BSize MinSize() override {
+    auto size = ScrollableForm::MinSize();
+    auto *row = rows->ChildAt(0);
+    if (row) {
+      const int32 count = std::min<int32>(3, rows->CountChildren());
+      size.height = std::max(size.height, count * (row->MinSize().height + 1)
+          + (count - 1) * rows->GroupLayout()->Spacing());
+    }
+    return size;
+  }
+private:
+  BGroupView *rows;
+};
 
 class ConflictSizeMenuBar : public BMenuBar {
 public:
@@ -138,6 +162,104 @@ const char *Verb(Listi::Action a) {
 class ProgressView : public BView {
   OperationQueue *owner;
   BStringView *title, *file, *summary;
+  BStringView *queueHeading, *processed;
+  BGroupView *queueRows;
+  BView *queueScroll;
+  BButton *fold;
+  bool folded = false;
+  int64 rowOperation = 0, rowTotal = 0, rowBytes = 0;
+  std::map<int64, BStatusBar *> rowBars;
+
+  void UpdateRunningBar() {
+    auto row = rowBars.find(activeOperation);
+    if (row == rowBars.end() || rowOperation != activeOperation) return;
+    std::string state = "Running";
+    {
+      std::lock_guard<std::mutex> lock(owner->mutex);
+      if (owner->cancel) state = "Cancelling";
+      else if (owner->paused) state = "Paused";
+      else if (choicesVisible) state = "Waiting for decision";
+    }
+    float fraction = 0;
+    if (rowTotal > 0) {
+      fraction = float(std::min(99.0, 100.0 * double(rowBytes) / double(rowTotal)));
+      state += " · " + std::to_string(int(fraction)) + "%";
+    }
+    if (rowBytes > 0 && (expanded || rowTotal <= 0)) {
+      char formatted[64];
+      state += " · ";
+      state += string_for_size(rowBytes, formatted, sizeof(formatted));
+    }
+    row->second->SetTo(fraction, state.c_str());
+  }
+
+  void RefreshQueue(bool namesChanged = false) {
+    using Item = std::pair<int64, std::shared_ptr<const OperationQueue::RowNames>>;
+    std::vector<Item> items;
+    size_t waiting;
+    {
+      std::lock_guard<std::mutex> lock(owner->mutex);
+      rowOperation = owner->runningOperation;
+      if (rowOperation) items.emplace_back(rowOperation, owner->runningName);
+      waiting = owner->jobs.size();
+      for (const auto &job : owner->jobs) items.emplace_back(job.operation, job.displayName);
+    }
+    std::string heading = std::string(rowOperation ? "1 running" : "0 running")
+                          + " · " + std::to_string(waiting) + " waiting";
+    queueHeading->SetText(heading.c_str());
+    Listi::SetViewVisible(fold, !items.empty());
+    Listi::SetViewVisible(queueScroll, !folded && !items.empty());
+
+    std::set<int64> live;
+    for (size_t i = 0; i < items.size(); ++i) {
+      const auto &[id, names] = items[i];
+      live.insert(id);
+      const bool added = !rowBars.count(id);
+      if (added) {
+        const auto key = "queue progress " + std::to_string(id);
+        auto *progress = new BStatusBar(key.c_str());
+        progress->SetMaxValue(100);
+        progress->SetBarHeight(5);
+        progress->SetTo(0, id == rowOperation ? "Running" : "Waiting");
+        auto *name = new BStringView("job selection", names->brief.c_str());
+        name->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
+        name->SetExplicitPreferredSize(BSize(160, B_SIZE_UNSET));
+        name->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+        name->SetTruncation(B_TRUNCATE_END);
+        auto *group = new BGroupView(B_HORIZONTAL, 8);
+        progress->SetExplicitMinSize(BSize(140, B_SIZE_UNSET));
+        group->AddChild(name);
+        group->AddChild(progress);
+        if (auto *first = static_cast<BGroupView *>(queueRows->ChildAt(0)))
+          group->GroupLayout()->AlignLayoutWith(first->GroupLayout(), B_HORIZONTAL);
+        queueRows->AddChild(group);
+        rowBars.emplace(id, progress);
+      }
+      if (!added && !namesChanged) continue;
+      auto *name = static_cast<BStringView *>(rowBars.at(id)->Parent()->ChildAt(0));
+      const auto &text = expanded ? names->full : names->brief;
+      name->SetText(text.substr(0, Listi::Utf8PrefixBytes(text, 180)).c_str());
+      name->SetToolTip(expanded ? text.c_str() : nullptr);
+    }
+    for (auto it = rowBars.begin(); it != rowBars.end();) {
+      if (live.count(it->first)) { ++it; continue; }
+      auto *group = it->second->Parent();
+      group->RemoveSelf();
+      delete group;
+      it = rowBars.erase(it);
+    }
+    // Deferred jobs can be bypassed. Keep the active row first in that case.
+    if (rowOperation) {
+      auto *group = rowBars.at(rowOperation)->Parent();
+      if (queueRows->ChildAt(0) != group) {
+        group->RemoveSelf();
+        queueRows->GroupLayout()->AddView(int32(0), group);
+      }
+    }
+    Listi::SetViewVisible(title, (folded && rowOperation) || (!rowOperation && hasCompletion));
+    queueScroll->InvalidateLayout();
+    UpdateRunningBar();
+  }
   BStatusBar *bar;
   BButton *pause, *cancelButton, *cancelAllButton;
   BGroupView *errorRow;
@@ -159,7 +281,7 @@ class ProgressView : public BView {
 
   std::string AttentionText() const {
     if (choicesVisible)
-      return std::string(summary->Text()) + " " + file->Text();
+      return summary->Text();
     // Native-open guidance already has a dedicated banner in the browser.
     return unreadNotices.empty() || unreadNotices.front().openRequest
                ? "" : errorText->Text();
@@ -203,12 +325,12 @@ class ProgressView : public BView {
   BGroupView *choices;
   BCheckBox *repeat;
   BMenuBar *sizeRules;
-  BButton *previewChoice, *previewNewer, *replaceChoice, *skipChoice, *keepChoice, *abortChoice;
+  BButton *previewChoice, *previewNewer, *replaceChoice, *skipChoice, *keepChoice, *abortChoice, *ftpServerChoice;
   void AddChoice(BButton *&button, const char *label, Listi::Decision decision) {
     auto message = new BMessage(kAnswer);
     message->AddInt32("decision", int(decision));
     button = new BButton(label, label, message);
-    choices->AddChild(button);
+    choices->GroupLayout()->AddView(button, 0.0f);
   }
   BStringView *comparison[3];
   BView *details;
@@ -223,7 +345,11 @@ class ProgressView : public BView {
     if (show == choicesVisible)
       return;
     choicesVisible = show;
+    Listi::SetViewVisible(cancelButton, activeOperation && !show);
+    Listi::SetViewVisible(summary, show);
+    UpdateRunningBar();
     if (!show) {
+      Listi::SetViewVisible(repeat, false);
       for (auto line : comparison) Listi::SetViewVisible(line, false);
       Listi::SetViewVisible(previewChoice, false);
       Listi::SetViewVisible(previewNewer, false);
@@ -248,7 +374,7 @@ public:
     file->SetTruncation(B_TRUNCATE_MIDDLE);
     summary = new BStringView("summary", "Ready");
     summary->SetExplicitMinSize(BSize(180, B_SIZE_UNSET));
-    summary->SetTruncation(B_TRUNCATE_END);
+    summary->SetTruncation(B_TRUNCATE_MIDDLE);
     title->SetExplicitMinSize(BSize(140, B_SIZE_UNSET));
     title->SetTruncation(B_TRUNCATE_END);
     bar = new BStatusBar("progress");
@@ -266,7 +392,7 @@ public:
     cancelAllButton->SetEnabled(false);
     file->Hide();
     bar->Hide();
-    choices = new BGroupView(B_HORIZONTAL, 4);
+    choices = new BGroupView(B_HORIZONTAL, 6);
     previewChoice = new BButton("preview identical conflicts", "Preview identical files…", new BMessage(kPreviewIdentical));
     previewNewer = new BButton("preview newer destinations", "Preview newer destinations…", new BMessage(kPreviewNewer));
     sizeRules = new ConflictSizeMenuBar();
@@ -278,12 +404,14 @@ public:
                                               : "Destination larger than source…", message));
     }
     sizeRules->AddItem(sizeMenu);
+    AddChoice(ftpServerChoice, "Server name (keep both)", Listi::Decision::FtpServerName);
     AddChoice(keepChoice, "Keep both", Listi::Decision::KeepBoth);
     AddChoice(skipChoice, "Skip", Listi::Decision::Skip);
     AddChoice(replaceChoice, "Replace", Listi::Decision::Replace);
     AddChoice(abortChoice, "Abort", Listi::Decision::Abort);
+    BLayoutBuilder::Group<>(choices).AddGlue();
     repeat = new BCheckBox("repeat-conflict", "Repeat Replace or Skip for remaining conflicts", nullptr);
-    choices->AddChild(repeat);
+    repeat->Hide();
     choices->Hide();
     cancelButton->SetToolTip("Stops this job. Completed work is kept.");
     cancelAllButton->SetToolTip(
@@ -293,6 +421,8 @@ public:
     sizeRules->Hide();
     results = new JobResultsView(owner);
     details = new BGroupView(B_VERTICAL, 5);
+    processed = new BStringView("processed bytes", "");
+    processed->Hide();
     for (auto &line : comparison) {
       line = new BStringView("conflict-detail", "");
       line->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
@@ -300,39 +430,50 @@ public:
       line->Hide();
     }
     BLayoutBuilder::Group<>(details, B_VERTICAL, 5)
+        .Add(file).Add(processed).Add(bar)
         .Add(comparison[0]).Add(comparison[1]).Add(comparison[2])
         .AddGroup(B_HORIZONTAL, 4).Add(previewChoice).Add(previewNewer).Add(sizeRules).AddGlue().End()
-        .Add(choices)
+        .Add(repeat)
         .Add(results)
         .AddGroup(B_HORIZONTAL)
         .AddGlue()
         .Add(cancelAllButton)
         .End();
     details->Hide();
-    detailsButton = new BButton("Details", new BMessage(kShowJobs));
+    detailsButton = new BButton("operation details", "Show details", new BMessage(kShowJobs));
     errorText = new WrappedLabel("operation error", "");
     dismissError = new BButton("dismiss operation error", "Dismiss error", new BMessage(kDismissError));
     errorRow = new BGroupView(B_HORIZONTAL, 8);
     errorRow->AddChild(errorText);
     errorRow->AddChild(dismissError);
     errorRow->Hide();
+    queueHeading = new BStringView("queue count", "0 running · 0 waiting");
+    queueHeading->SetFont(be_bold_font);
+    queueRows = new BGroupView("live queue rows", B_VERTICAL, 4);
+    queueScroll = new QueueScroll(queueRows);
+    queueScroll->SetName("queue order");
+
+    queueScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 140));
+    fold = new BButton("queue fold", "Hide queue", new BMessage('jqfd'));
+    fold->Hide();
+    queueScroll->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
         .SetInsets(8, 4, 8, 6)
         .Add(errorRow)
-        .AddGroup(B_HORIZONTAL, 8)
+        .AddGroup(B_HORIZONTAL, 6)
+        .Add(queueHeading, 0).Add(pause, 0).Add(cancelButton, 0)
+        .AddGlue().Add(fold, 0).Add(detailsButton, 0).End()
+        .Add(queueScroll)
         .Add(title)
-        .AddGlue()
         .Add(summary)
-        .Add(pause)
-        .Add(cancelButton)
-        .Add(detailsButton)
-        .End()
-        .Add(file)
-        .Add(bar)
+        .Add(choices)
         .Add(details);
+    summary->Hide();
+    title->Hide();
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
   }
   void AttachedToWindow() override {
+    fold->SetTarget(this);
     previewChoice->SetTarget(this);
     previewNewer->SetTarget(this);
     sizeRules->SubmenuAt(0)->SetTargetForItems(this);
@@ -345,9 +486,9 @@ public:
       if (auto button = dynamic_cast<BButton *>(choices->ChildAt(i)))
         button->SetTarget(this);
   }
-  bool compact = false, visible = true;
+  bool compact = false, visible = true, overviewRequested = false;
   void UpdateVisibility() {
-    const bool show = !compact || expanded || choicesVisible || activeOperation ||
+    const bool show = !compact || overviewRequested || expanded || choicesVisible || activeOperation ||
                       owner->Busy() || hasCompletion || !unreadNotices.empty();
     if (visible == show)
       return;
@@ -362,7 +503,7 @@ public:
     UpdateVisibility();
   }
   void Expand(bool show) {
-    if ((!show && choicesVisible) || expanded == show) {
+    if (expanded == show) {
       UpdateVisibility();
       return;
     }
@@ -371,7 +512,9 @@ public:
       details->Show();
     else
       details->Hide();
-    detailsButton->SetLabel(show ? "Less" : "Details");
+    detailsButton->SetLabel(show ? "Hide details" : "Show details");
+    if (!show) repeat->SetValue(B_CONTROL_OFF);
+    RefreshQueue(true);
     UpdateVisibility();
   }
   void Toggle() { Expand(!expanded); }
@@ -380,6 +523,7 @@ public:
     return owner->Busy() || lastStarted || expanded || !unreadNotices.empty();
   }
   void Dismiss() {
+    overviewRequested = false;
     if (choicesVisible) {
       owner->Answer(Listi::Decision::Abort, conflictRequest);
       ShowChoices(false);
@@ -393,6 +537,11 @@ public:
   void MessageReceived(BMessage *m) override {
     const bool wasWaiting = choicesVisible;
     switch (m->what) {
+    case 'jqfd':
+      folded = !folded;
+      fold->SetLabel(folded ? "Show queue" : "Hide queue");
+      RefreshQueue();
+      break;
     case kShowJobs:
       Toggle();
       break;
@@ -463,6 +612,7 @@ public:
       const auto operation = m->GetInt64("operation", 0);
       if (operation == activeOperation && owner->Pause(operation))
         pause->SetLabel(!strcmp(pause->Label(), "Pause") ? "Resume" : "Pause");
+      UpdateRunningBar();
       break;
     }
     case kAbort:
@@ -479,6 +629,7 @@ public:
       if (m->what == kCancelAll)
         cancelAllButton->SetEnabled(false);
       ShowChoices(false);
+      UpdateRunningBar();
       summary->SetText("Cancelling. Finishing the current safe step...");
       break;
     }
@@ -530,13 +681,15 @@ public:
         Listi::SetViewVisible(comparison[i], present);
       }
       const bool fat = m->GetBool("fat", false);
+      const bool ftp = m->GetBool("ftpName", false);
+      Listi::SetViewVisible(ftpServerChoice, ftp);
       const bool separate = m->GetBool("separateOnly", false);
       repeat->SetValue(B_CONTROL_OFF);
       repeat->SetLabel(separate ? "Repeat Skip for remaining conflicts"
                                 : "Repeat Replace or Skip for remaining conflicts");
-      Listi::SetViewVisible(repeat, !singleRename && !fat);
-      Listi::SetViewVisible(replaceChoice, !separate);
-      Listi::SetViewVisible(keepChoice, !fat && !m->GetBool("skipOnly", false) && m->HasString("detail"));
+      Listi::SetViewVisible(repeat, !singleRename && !fat && !ftp);
+      Listi::SetViewVisible(replaceChoice, !separate && !ftp);
+      Listi::SetViewVisible(keepChoice, !ftp && !fat && !m->GetBool("skipOnly", false) && m->HasString("detail"));
       Listi::SetViewVisible(skipChoice, !fat);
       replaceChoice->SetLabel(fat ? "Copy without attributes" : "Replace");
       abortChoice->SetLabel(fat ? "Cancel copy" : "Abort");
@@ -548,19 +701,20 @@ public:
         answer->SetInt64("request", conflictRequest);
         choice->SetMessage(answer);
       };
-      for (auto *button : {previewChoice, previewNewer, replaceChoice, skipChoice, keepChoice, abortChoice})
+      for (auto *button : {previewChoice, previewNewer, replaceChoice, skipChoice, keepChoice, abortChoice, ftpServerChoice})
         bindRequest(button);
       for (int32 i = 0; auto *item = sizeRules->SubmenuAt(0)->ItemAt(i); ++i)
         bindRequest(item);
-      summary->SetText(fat ? "FAT cannot store Haiku file attributes."
-                           : m->GetBool("skipOnly", false) ? "Destination exists. Skip it or abort the job."
-                           : separate ? "Destination exists. Choose a separate name or skip."
-                           : "Destination exists. Choose how to continue:");
       const char *conflictPath = m->GetString("path", "");
+      const auto leaf = Listi::DisplayPathBytes(Listi::LocationLeaf(conflictPath));
+      const auto question = ftp ? "Upload " + leaf + " under a server-chosen name?"
+          : fat ? std::string("Omit Haiku attributes for this job on this FAT volume?")
+          : leaf + " already exists. What should Listi do?";
+      summary->SetText(question.c_str());
+      summary->SetToolTip(question.c_str());
       file->SetText(conflictPath);
       file->SetToolTip(conflictPath);
       ShowChoices(true);
-      Expand(true);
       break;
     }
     case kAwaitReconnect:
@@ -591,11 +745,13 @@ public:
         Listi::SetViewVisible(cancelButton, true);
         Listi::SetViewVisible(file, true);
         Listi::SetViewVisible(bar, false);
+        Listi::SetViewVisible(processed, false);
+        rowTotal = rowBytes = 0;
         hasByteEstimate = false;
         bar->Reset();
         bar->SetMaxValue(1);
         pause->SetLabel("Pause");
-        Listi::SetViewVisible(summary, true);
+        Listi::SetViewVisible(summary, false);
         summary->SetText("Working. You can keep browsing.");
       }
       if (!activeOperation || operation != activeOperation)
@@ -613,22 +769,27 @@ public:
       }
       int64 total, bytes;
       if (m->FindInt64("total", &total) == B_OK) {
+        rowTotal = total;
         hasByteEstimate = total > 0;
         Listi::SetViewVisible(bar, hasByteEstimate);
         bar->SetMaxValue(float(std::max<int64>(1, total)));
       }
       if (m->FindInt64("bytes", &bytes) == B_OK) {
         // Bytes can reach the estimate before publication or source cleanup.
+        rowBytes = std::max<int64>(0, bytes);
         const float progress = std::min(float(bytes), 0.99f * bar->MaxValue());
         if (hasByteEstimate)
           bar->Update(progress - bar->CurrentValue());
         BString s;
         s << bytes << " bytes processed";
+        processed->SetText(s.String());
+        Listi::SetViewVisible(processed, bytes >= 0);
         if (hasByteEstimate)
           bar->SetToolTip(s);
         else if (!choicesVisible)
           file->SetToolTip(BString(file->Text()) << "\n" << s);
       }
+      UpdateRunningBar();
       break;
     }
     case kJobDone: {
@@ -653,6 +814,7 @@ public:
       }
       results->Finished(*m);
       if (activeDone) {
+        Listi::SetViewVisible(processed, false);
         ShowChoices(false);
         activeOperation = 0;
         pause->SetEnabled(false);
@@ -661,12 +823,12 @@ public:
         Listi::SetViewVisible(pause, false);
         Listi::SetViewVisible(cancelButton, false);
         const char *transfer = m->GetString("transferResult", "");
-        hasCompletion = *transfer != '\0';
-        if (hasCompletion) {
+        hasCompletion = true;
+        if (*transfer) {
           file->SetText(transfer);
           file->SetToolTip(transfer);
         }
-        Listi::SetViewVisible(file, hasCompletion && !compactResult);
+        Listi::SetViewVisible(file, *transfer && !compactResult);
         Listi::SetViewVisible(bar, false);
       }
       if (activeDone && compactResult) {
@@ -674,7 +836,9 @@ public:
         title->SetToolTip(m->GetString("transferResult", compactResult));
         Listi::SetViewVisible(summary, false);
       } else if (!activeOperation && !owner->Busy() && !compactResult) {
-        const char *label = !m->HasString("issue") ? "Queue finished" :
+        hasCompletion = true;
+        const char *label = !m->HasString("issue") ? m->GetString("briefResult",
+            m->GetBool("cancelled", false) ? "Job cancelled" : "Queue finished") :
                             dismissed ? "Failure acknowledged" : "Needs attention";
         title->SetText(label);
         title->SetToolTip(label);
@@ -751,6 +915,8 @@ public:
         view(view) {
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0).Add(view).AddGlue();
     GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
+    const auto minimum = GetLayout()->MinSize();
+    ResizeTo(std::max(minimum.width, 44 * be_plain_font->Size()), minimum.height);
     CenterIn(owner->Frame());
     MoveOnScreen();
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
@@ -772,7 +938,6 @@ public:
     const uint32 flags = Flags();
     if (SetFlags(flags | B_AVOID_FRONT | B_AVOID_FOCUS) != B_OK)
       return;
-    view->Expand(true);
     Show();
     Sync();
     SetFlags(flags);
@@ -846,7 +1011,6 @@ void OperationQueue::SetSeparateWindow(bool value) {
     view->SetCompact(false);
     popup = new OperationWindow(dock->Window(), view);
     if (show) {
-      view->Expand(true);
       popup->Show();
     } else {
       popup->Run();
@@ -867,18 +1031,13 @@ void OperationQueue::Show() {
   std::optional<BAutolock> lock;
   if (popup && !lock.emplace(popup).IsLocked())
     return;
-  view->Expand(true);
+  view->overviewRequested = !popup;
+  view->UpdateVisibility();
   if (popup) {
     if (popup->IsHidden())
       popup->Show();
     popup->Activate();
   }
-}
-void OperationQueue::Toggle() {
-  if (popup)
-    Show();
-  else
-    view->Toggle();
 }
 void OperationQueue::Collapse() {
   if (!popup) {
@@ -987,7 +1146,18 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   accepted.AddString("title", title.c_str());
   if (deferred) accepted.AddBool("deferred", true);
   events.push_back(accepted);
+  std::string names = retry ? "Retry copy" : Verb(j.action);
+  if (deferred) names += " (on reconnect)";
+  if (j.sources.empty()) names += ": " + Listi::DisplayPathBytes(Listi::LocationLeaf(j.destination));
+  auto brief = names;
+  if (!j.sources.empty()) brief += ": " + Listi::DisplayPathBytes(Listi::LocationLeaf(j.sources.front()));
+  if (j.sources.size() > 1) brief += " (+" + std::to_string(j.sources.size() - 1) + ")";
+  for (size_t i = 0; i < j.sources.size(); ++i) {
+    names += i ? ", " : ": ";
+    names += Listi::DisplayPathBytes(Listi::LocationLeaf(j.sources[i]));
+  }
   jobs.push_back({operation, j, retry, std::move(deferred)});
+  jobs.back().displayName = std::make_shared<const RowNames>(RowNames{std::move(brief), std::move(names)});
   count++;
   changed.notify_all();
   return operation;
@@ -1177,6 +1347,9 @@ void OperationQueue::PresentEvent(BMessage &event) {
   const auto previousStart = view->lastStarted;
   const auto previous = view->attentionSerial;
   view->MessageReceived(&event);
+  if (event.what == kJobAccepted || event.what == kJobDone ||
+      (event.what == kJobUpdate && event.GetBool("start", false)))
+    view->RefreshQueue();
   if (!popup)
     return;
   if (view->lastStarted != previousStart)
@@ -1207,9 +1380,14 @@ bool OperationQueue::Answer(Listi::Decision d, int64 request) {
   {
     std::lock_guard<std::mutex> l(mutex);
     if (cancel || stopping || !awaitingAnswer || request != conflictSerial ||
-        answer >= 0 || (askingFat && d != Listi::Decision::Replace && d != Listi::Decision::Abort) ||
-        int(d) < int(Listi::Decision::Replace) ||
-        int(d) > int(allowKeepBoth ? Listi::Decision::KeepBoth : Listi::Decision::Abort))
+        answer >= 0 || (askingFat && d != Listi::Decision::Replace && d != Listi::Decision::Abort))
+      return false;
+    if (askingFtpName) {
+      if (d != Listi::Decision::FtpServerName &&
+          d != Listi::Decision::Skip && d != Listi::Decision::Abort)
+        return false;
+    } else if (int(d) < int(Listi::Decision::Replace) ||
+               int(d) > int(allowKeepBoth ? Listi::Decision::KeepBoth : Listi::Decision::Abort))
       return false;
     if (separateOnly && d != Listi::Decision::KeepBoth && d != Listi::Decision::Skip &&
         d != Listi::Decision::SkipAll &&
@@ -1257,7 +1435,7 @@ bool OperationQueue::ApplyCopyRule(int64 request, int64 preview, bool keepBoth) 
   return true;
 }
 Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyConflict *copy, const std::string *fatDestination,
-                                    bool skipOnly) {
+                                    bool skipOnly, bool ftpName) {
   int64 request, operation;
   {
     std::lock_guard<std::mutex> l(mutex);
@@ -1269,6 +1447,7 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
     allowKeepBoth = copy != nullptr;
     separateOnly = skipOnly || (copy && copy->separateOnly);
     askingFat = fatDestination != nullptr;
+    askingFtpName = ftpName;
     awaitingAnswer = true;
     canPreview = copy && copy->preview;
   }
@@ -1276,6 +1455,10 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
   m.AddInt64("operation", operation);
   m.AddInt64("request", request);
   m.AddString("path", path.c_str());
+  if (ftpName) {
+    m.AddBool("ftpName", true);
+    m.AddString("detail", "Server name: the server creates a new file. See Details for its actual name.");
+  }
   if (fatDestination) {
     m.AddBool("fat", true);
     m.AddString("detail", ("Destination: " + *fatDestination).c_str());
@@ -1399,6 +1582,7 @@ void OperationQueue::Loop() {
       queued = std::move(*next);
       jobs.erase(next);
       runningOperation = queued.operation;
+      runningName = std::move(queued.displayName);
       cancel = false;
       paused = false;
     }
@@ -1476,6 +1660,9 @@ void OperationQueue::Loop() {
         std::none_of(job.sources.begin(), job.sources.end(),
                      [](const auto &path) { return Listi::IsVirtual(path); }))
       hooks.copyConflict = [&ask](const auto &c) { return ask(c.destination, &c, nullptr, false); };
+    hooks.chooseFtpUploadName = [this](const auto &requested) {
+      return Ask(requested, nullptr, nullptr, false, true);
+    };
     hooks.confirmFatCopy = [&ask](const auto &path, const auto &destination) {
       return ask(path, nullptr, &destination, false) == Listi::Decision::Replace;
     };
@@ -1586,6 +1773,7 @@ void OperationQueue::Loop() {
         lastBulkRename.reset();
       result.bulkRenameUndo.reset();
       runningOperation = 0;
+      runningName.reset();
       --count;
     }
     if (job.archivePasswordToken)
@@ -1604,6 +1792,10 @@ void OperationQueue::Loop() {
     summary << Verb(job.action) << ": " << result.completed << " completed, "
             << result.skipped << " skipped, " << int32(details.ErrorCount())
             << " errors";
+    BString brief(Verb(job.action));
+    if (result.cancelled) brief << " cancelled";
+    brief << ": " << result.completed << " completed, " << result.skipped << " skipped";
+    done.AddString("briefResult", brief);
     if (result.partialCopies == 1)
       summary << ". 1 folder partially copied.";
     else if (result.partialCopies > 1)
@@ -1663,7 +1855,11 @@ void OperationQueue::Loop() {
           std::string compact = "Copied " + (result.completed == 1
               ? Listi::LocationLeaf(entry.first)
               : std::to_string(result.completed) + " items");
-          done.AddString("compactResult", (compact + " to " + target).c_str());
+          if (result.completed == 1 && Listi::ParseLocation(entry.second).Ftp())
+            compact = "Uploaded as " + Listi::LocationLeaf(entry.second);
+          else
+            compact += " to " + Listi::DisplayPathBytes(Listi::LocationLeaf(target));
+          done.AddString("compactResult", compact.c_str());
         }
       }
     }

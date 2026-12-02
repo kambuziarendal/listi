@@ -299,6 +299,12 @@ std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
 std::vector<FileEntry> ListGitHubTree(const FileEntry &dir, const TransferControl &control) {
   return ListNetwork(ParseLocation(dir.path), control);
 }
+void UploadFtpUnique(const std::string &src, const Location &requested, const TransferControl &c,
+                     std::string &assigned, bool &submitted) {
+  assigned = ChildLocation(ParentLocation(requested.URL()), LocationLeaf(requested.URL()) + ".unique");
+  submitted = true;
+  UploadNetwork(src, ParseLocation(assigned), c);
+}
 void ReadNetwork(const Location &l, const DataSink &sink, const TransferControl &c) {
   if (l.URL() == specialSftpName) {
     ++specialReads;
@@ -505,10 +511,10 @@ int main() {
       if (occupied)
         files[target] = {"other writer"};
       const auto refused = RunVirtual({Action::Copy, {source}, folder}, hooks);
-      check(!refused.completed && !done && errorHas(refused, "read-only") &&
+      check(!refused.completed && !done && errorHas(refused, "Choose an FTP upload name") &&
                 !statRequests && !mutationRequests && files.size() == size_t(occupied) &&
                 (!occupied || files.at(target).data == "other writer"),
-            "FTP/FTPS copy refuses an occupied or unused name before provider access");
+            "Copy without an FTP naming decision never mutates an occupied or unused name");
     }
     const auto target = ChildLocation(folder, LocationLeaf(source));
     for (const Job &change : {Job{Action::Move, {target}, folder},

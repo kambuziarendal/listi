@@ -31,7 +31,7 @@ enum class Action {
   UndoBulkRename,
   MakeFile
 };
-enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth, ApplyPreview };
+enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth, ApplyPreview, FtpServerName };
 struct CopyRulePreview;
 struct CopyConflict {
   std::string source, destination, proposed;
@@ -136,6 +136,8 @@ struct Hooks {
   bool captureReceipt = false;
   // Optional monotonic microseconds, excluding queue pauses and user decisions.
   std::function<int64_t()> activeCopyClock;
+  // One explicit naming decision for this exact FTP destination; never a generic Replace.
+  std::function<Decision(const std::string &requested)> chooseFtpUploadName;
 };
 enum class Publication { NotAttempted, Unknown, Published };
 struct UploadVerification {

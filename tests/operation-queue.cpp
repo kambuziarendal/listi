@@ -7,6 +7,7 @@
 #include "JobSnapshot.h"
 #include "VirtualFile.h"
 #include <Application.h>
+#include <Autolock.h>
 #include <Button.h>
 #include <ColumnTypes.h>
 #include <ColumnListView.h>
@@ -24,6 +25,7 @@
 #include <Entry.h>
 #include <Path.h>
 #include <atomic>
+#include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
@@ -306,7 +308,7 @@ int main(){
            oldPause.GetInt64("operation", 0) == active &&
            oldCancel.GetInt64("operation", 0) == active &&
            oldCancelAll.GetInt64("operation", 0) == active &&
-           conflictText.find("Destination exists") != std::string::npos,
+           conflictText.find("item0 already exists") != std::string::npos,
        "active conflict and native controls carry the enqueue ID");
  window->queue->SetSeparateWindow(true);
  popup = operationsView->Window();
@@ -338,6 +340,80 @@ int main(){
    removed.sources.push_back(root + "/in/pending" + std::to_string(i));
  const auto pending = window->queue->Enqueue(removed);
  const auto following = window->queue->Enqueue(job(20, 103));
+ auto rowBar = [&](int64 id) {
+   return dynamic_cast<BStatusBar *>(window->FindView(("queue progress " + std::to_string(id)).c_str()));
+ };
+ auto queuedCount = [&](const char *expected) {
+   auto *label = dynamic_cast<BStringView *>(window->FindView("queue count"));
+   return label && !label->IsHidden() && std::string(label->Text()) == expected;
+ };
+ auto foldQueue = [&] {
+   auto *button = dynamic_cast<BButton *>(window->FindView("queue fold"));
+   return button && button->Invoke() == B_OK;
+ };
+ check(wait([&] {
+   auto *a = rowBar(active), *b = rowBar(pending), *c = rowBar(following);
+   auto *rows = window->FindView("live queue rows");
+   if (!queuedCount("1 running · 2 waiting") || !rows || !a || !b || !c) return false;
+   auto *viewport = rows->Parent();
+   if (!viewport->ConvertToScreen(viewport->Bounds()).Contains(c->ConvertToScreen(c->Bounds()))) return false;
+   return !a->IsHidden() && strstr(a->Text(), "Waiting for decision") && rows->ChildAt(0) == a->Parent() &&
+          rows->ChildAt(1) == b->Parent() && rows->ChildAt(2) == c->Parent() &&
+          a->Frame().left == b->Frame().left && b->Frame().left == c->Frame().left &&
+          b->CurrentValue() == 0 && c->CurrentValue() == 0 &&
+          std::string(b->Text()) == "Waiting" && std::string(c->Text()) == "Waiting";
+ }), "active and both waiting jobs have visible ordered individual progress bars");
+ auto *detailButton = dynamic_cast<BButton *>(window->FindView("operation details"));
+ check(wait([&] {
+   auto *label = dynamic_cast<BStringView *>(rowBar(pending)->Parent()->ChildAt(0));
+   return label && std::string(label->Text()) == "Create archive: item0 (+50)" &&
+          detailButton && std::string(detailButton->Label()) == "Show details" &&
+          cancelJob->IsHidden() && !window->FindView("Abort")->IsHidden() &&
+          !pause->IsHidden() && questionPath->IsHidden() && repeat->IsHidden() && !skip->IsHidden() &&
+          !summary->IsHidden() && std::string(summary->Text()).find("item0") != std::string::npos &&
+          window->FindView("history")->IsHidden() && window->FindView("progress")->IsHidden();
+ }), "compact conflict shows its question and choices, not duplicate progress or history");
+ window->Lock();
+ window->queue->SetSeparateWindow(true);
+ auto *compactWindow = operationsView->Window();
+ if (!compactWindow || compactWindow == window || !compactWindow->Lock()) return 2;
+ window->Unlock();
+ compactWindow->Unlock();
+ auto frames = [&] {
+   BAutolock lock(compactWindow);
+   if (!lock.IsLocked()) return false;
+   auto frame = [&](const char *name) {
+     auto *v = compactWindow->FindView(name);
+     return v->ConvertToScreen(v->Bounds());
+   };
+   const auto first = frame("Keep both"), second = frame("Skip"), last = frame("Abort");
+   const auto header = frame("queue count"), pauseFrame = frame("pause");
+   const auto foldFrame = frame("queue fold"), detail = frame("operation details");
+   const auto gap = [](BRect left, BRect right) { return right.left - left.right - 1; };
+   const auto close = [&](BRect left, BRect right) { return gap(left, right) >= 5 && gap(left, right) <= 8; };
+   if (detail.right > compactWindow->Frame().right || last.bottom > compactWindow->Frame().bottom) return false;
+   std::cout << "Compact " << compactWindow->Bounds().Width() << "x" << compactWindow->Bounds().Height()
+             << ": answer gaps " << gap(first, second) << ", " << gap(second, last)
+             << "; view controls gap " << gap(foldFrame, detail) << std::endl;
+   return close(first, second) && close(second, last) && first.top == last.top &&
+          first.left == frame("summary").left && first.top > frame("summary").bottom &&
+          pauseFrame.top == foldFrame.top && close(header, pauseFrame) && close(foldFrame, detail) &&
+          detail.right <= compactWindow->Frame().right;
+ };
+ check(wait(frames), "ordinary window packs answer buttons and groups header controls");
+ compactWindow->Lock();
+ compactWindow->ResizeTo(380, compactWindow->Bounds().Height());
+ compactWindow->Unlock();
+ check(wait(frames), "narrow window preserves native control spacing and placement");
+ window->Lock();
+ window->queue->SetSeparateWindow(false);
+ window->Unlock();
+ check(wait(foldQueue) && wait([&] { return rowBar(active) && rowBar(active)->IsHidden() &&
+       queuedCount("1 running · 2 waiting") && !skip->IsHidden() && !summary->IsHidden(); }), "fold hides rows but not the live count");
+ window->Lock();
+ if (!detailButton || detailButton->Invoke() != B_OK) return 2;
+ window->Unlock();
+ check(wait([&] {return !questionPath->IsHidden() && !window->FindView("history")->IsHidden();}), "details disclose conflict paths and job history");
  window->Lock();
  auto picker = dynamic_cast<BMenuField *>(window->FindView("job-picker"));
  auto historyView = dynamic_cast<BTextView *>(window->FindView("history"));
@@ -372,6 +448,12 @@ int main(){
            !window->queue->CancelOperation(pending) &&
            passwordDiscarded(removed.archivePasswordToken),
        "Cancel selected retains the waiting job's identity and releases its password");
+ check(wait([&] {
+   return queuedCount("1 running · 1 waiting") && !rowBar(pending) &&
+          rowBar(following) && rowBar(following)->IsHidden();
+ }), "cancelling the waiting selection removes just that job from the live queue");
+ check(wait(foldQueue) && wait([&] { return rowBar(following) && !rowBar(following)->IsHidden(); }),
+       "reopening shows the updated waiting row");
  auto pendingReport = window->queue->Report(pending);
  const auto finalPage = pendingReport ? pendingReport->details->Page(50, 50)
                                       : Listi::ReportPage{};
@@ -402,7 +484,10 @@ int main(){
            conflictText == summary->Text(),
        "pending cancellation leaves the displayed active conflict alone");
  window->FindView("operations")->MessageReceived(&oldPause);
- check(std::string(pause->Label()) == "Resume", "active job can be paused");
+ check(!pause->IsHidden() && std::string(pause->Label()) == "Resume", "paused job offers Resume during a decision");
+ window->FindView("operations")->MessageReceived(&oldPause);
+ check(!pause->IsHidden() && std::string(pause->Label()) == "Pause", "paused job resumes during a decision");
+ window->FindView("operations")->MessageReceived(&oldPause);
  window->FindView("operations")->MessageReceived(&oldCancel);
  check(!window->queue->CancelOperation(active) &&
            !window->queue->Answer(Decision::Replace,
@@ -448,19 +533,34 @@ int main(){
  window->queue->PresentEvent(estimate);
  BMessage transferred(kJobUpdate);
  transferred.AddInt64("operation", batchActive);
- transferred.AddInt64("bytes", 110);
+ transferred.AddInt64("bytes", 40);
  window->queue->PresentEvent(transferred);
- check(progress && progress->CurrentValue() > 0 &&
+ auto *batchRow = rowBar(batchActive);
+ check(batchRow && batchRow->CurrentValue() == 40 && strstr(batchRow->Text(), "40%"),
+       "next active job shows its own measured progress");
+ estimate.ReplaceInt64("total", 0);
+ window->queue->PresentEvent(estimate);
+ check(batchRow && batchRow->CurrentValue() == 0 && !strchr(batchRow->Text(), '%') &&
+       strstr(batchRow->Text(), "40"), "unknown total displays activity and bytes but not a percent");
+ estimate.ReplaceInt64("total", 100);
+ window->queue->PresentEvent(estimate);
+ transferred.ReplaceInt64("bytes", 110);
+ window->queue->PresentEvent(transferred);
+ check(batchRow && batchRow->CurrentValue() == 99 && strstr(batchRow->Text(), "99%") &&
+           progress && progress->CurrentValue() > 0 &&
            progress->CurrentValue() < progress->MaxValue(),
        "transferring all estimated bytes does not imply the job committed");
  BMessage pauseBatch(*pause->Message());
  BMessage cancelBatch(*cancelAll->Message());
  window->FindView("operations")->MessageReceived(&pauseBatch);
+ check(batchRow && strstr(batchRow->Text(), "Paused"), "active row reports pause");
  window->FindView("operations")->MessageReceived(&cancelBatch);
  check(!window->queue->Cancel(batchActive), "Cancel all rejects a repeat");
  window->Unlock();
  check(wait([&] {
          return !window->queue->Busy() &&
+                queuedCount("0 running · 0 waiting") &&
+                !compactTitle->IsHidden() && strstr(compactTitle->Text(), "cancel") &&
                 finished(batchActive, 201, false, true, false) &&
                 finished(tagged, 202, false, true, true) &&
                 finished(untagged, 0, false, true, true);
@@ -484,15 +584,17 @@ int main(){
  const auto request = window->conflicts.back().GetInt64("request", 0);
  auto *mirror = dynamic_cast<BTextView *>(window->FindView("operation attention text"));
  check(mirror && !mirror->IsHidden() &&
-           std::string(mirror->Text()).find(window->conflicts.back().GetString("path", "")) != std::string::npos &&
+           std::string(mirror->Text()) == summary->Text() &&
+           std::string(mirror->Text()).find("item0") != std::string::npos &&
            window->FindView("open operation details") && popup->IsMinimized(),
-       "unstacked decision shows its path and Operations action in its owner without activation");
+       "unstacked decision shows its question and Operations action in its owner without activation");
  window->queue->SetSeparateWindow(false);
  window->Unlock();
  check(window->queue->Answer(Decision::Skip, request) &&
            !window->queue->Answer(Decision::Replace, request),
        "new conflict accepts exactly one answer after cancellation");
- check(wait([&] { return finished(fresh, 301, false, false, false); }),
+ check(wait([&] { return finished(fresh, 301, false, false, false) && !compactTitle->IsHidden() &&
+                         strstr(compactTitle->Text(), "1 skipped"); }),
        "fresh skipped job reaches terminal state");
 
  const auto source = root + "/in/item0";
@@ -724,20 +826,6 @@ int main(){
            access(firstSource.c_str(), F_OK) != 0 && access(secondSource.c_str(), F_OK) != 0,
        "Keep both transfers both source payloads to separate recoverable names");
 
- // Even direct submissions that bypass the panel must not offer a write override.
- for (const std::string scheme : {"ftp", "ftps"}) {
-   const auto destination = scheme + "://127.0.0.1:1/";
-   SetConnection(destination, {});
-   const auto id = window->queue->Enqueue({Action::Copy, {root + "/in/item0"}, destination});
-   check(id && wait([&] {
-           for (const auto &event : window->completed)
-             if (event.GetInt64("operation", 0) == id)
-               return !event.GetBool("complete", true) &&
-                      std::string(event.GetString("error", "")).find("read-only") != std::string::npos;
-           return false;
-         }), "FTP/FTPS upload finishes with a read-only error, without a conflict dialog");
- }
-
  auto waitForQuestion = [&](int64 id, const char *flag = nullptr) {
    return wait([&] {
      if (window->conflicts.empty())
@@ -746,6 +834,32 @@ int main(){
      return event.GetInt64("operation", 0) == id && (!flag || event.GetBool(flag, false));
    });
  };
+ check(wait([&] {return detailButton->Invoke() == B_OK;}) &&
+       wait([&] {return historyView->IsHidden();}), "details can be hidden independently");
+ // All submissions, including direct queue jobs, ask about the exact file.
+ // Ordinary Replace/Keep Both and an answer for an old request are not consent.
+ for (const std::string scheme : {"ftp", "ftps"}) {
+   const auto destination = scheme + "://127.0.0.1:1/";
+   SetConnection(destination, {});
+   const auto id = window->queue->Enqueue({Action::Copy, {root + "/in/item0"}, destination});
+   if (!id || !waitForQuestion(id, "ftpName")) return 2;
+   window->Lock();
+   const auto question = window->conflicts.back();
+   const auto ticket = question.GetInt64("request", 0);
+   auto *unique = window->FindView("Server name (keep both)");
+   check(unique && !unique->IsHidden() && !skip->IsHidden() && !summary->IsHidden() &&
+             questionPath->IsHidden() && historyView->IsHidden() && !window->FindView("Use requested name") &&
+             question.GetString("path", "") == ChildLocation(destination, "item0") &&
+             !window->queue->Answer(Decision::Replace, ticket) &&
+             !window->queue->Answer(Decision::KeepBoth, ticket) &&
+             !window->queue->Answer(Decision::FtpServerName, ticket - 1),
+         "FTP naming choice is bound to the exact destination and current question");
+   window->Unlock();
+   check(window->queue->Answer(Decision::Skip, ticket) &&
+             wait([&] { return window->queue->Report(id) != nullptr; }),
+         "FTP Skip dismisses this file without any network access");
+ }
+
  const auto renameSource = root + "/in/ui-source", renameTarget = root + "/in/ui-target";
  std::ofstream(renameSource) << "chosen";
  std::ofstream(renameTarget) << "old target";
@@ -791,6 +905,10 @@ int main(){
  if (!waitForQuestion(ruleId, "copyRulePreview")) return 2;
  rename((previewOut + "/first").c_str(), (previewOut + "/old").c_str());
  std::ofstream(previewOut + "/first") << "same before replacement";
+ window->Lock();
+ if (!detailButton || detailButton->Invoke() != B_OK) return 2;
+ window->Unlock();
+ if (!wait([&] {return !historyView->IsHidden();})) return 2;
  window->Lock();
  auto *showRule = dynamic_cast<BButton *>(window->FindView("preview identical conflicts"));
  if (!showRule || showRule->IsHidden() || showRule->Invoke() != B_OK) return 2;

@@ -170,8 +170,11 @@ std::string Location::CanonicalAuthority() const {
   return defaultPort && port == defaultPort ? scheme + "://" + host : Authority();
 }
 void CheckNetworkTransferDestination(const std::vector<std::string> &sources,
-                                     const Location &destination) {
-  destination.RequireNetworkWrite();
+                                     const Location &destination, bool copying) {
+  if (!destination.Ftp() || !copying)
+    destination.RequireNetworkWrite();
+  else if (std::any_of(sources.begin(), sources.end(), [](const auto &path) { return !ParseLocation(path).Local(); }))
+    throw std::runtime_error("FTP uploads support only regular files from a local folder.");
   for (const auto &path : sources) {
     if (ParseLocation(path).GitHub() && (!destination.Local() || sources.size() != 1))
       throw std::runtime_error("Copy one ordinary GitHub file to a local folder.");

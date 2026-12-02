@@ -96,8 +96,9 @@ struct JobReportStore::State {
   bool incomplete = false;
   enum class Kind { LocalCopy = 0, FtpDownload = 1, Extraction = 2, Creation = 3, Move = 4 }; // Saved report_kind values.
   Kind kind = Kind::LocalCopy;
+  bool localCopy = false;
   size_t moveRoots = 0;
-  std::string moveTitle, moveDestination;
+  std::string moveTitle, moveDestination, copyOutcomeSummary;
   std::unique_ptr<ExtractionHistory> extraction;
   std::unique_ptr<ArchiveCreationHistory> creation;
   std::vector<std::string> liveArchiveErrors;
@@ -150,6 +151,8 @@ std::shared_ptr<JobReportStore> JobReportStore::ForJob(const Job &job, bool capt
       captureReceipt && job.action == Action::Copy && (!ftp || SafeReportName(job.destination)) ? job.destination : "",
       job.expectedDestination);
   const auto absolute = [](const auto &path) { return !path.empty() && path.front() == '/'; };
+  report->state->localCopy = job.action == Action::Copy && absolute(job.destination) &&
+      !job.sources.empty() && std::all_of(job.sources.begin(), job.sources.end(), absolute);
   if (job.action == Action::Move && absolute(job.destination) && !job.sources.empty() &&
       std::all_of(job.sources.begin(), job.sources.end(), absolute)) {
     auto &s = *report->state;
@@ -513,15 +516,39 @@ std::shared_ptr<JobReportStore> JobReportStore::OpenSnapshot(const std::string &
   input.db = nullptr;
   s->outcomes = sqlite3_column_int64(header.stmt, 5);
   s->errors = s->storedErrors = sqlite3_column_int64(header.stmt, 6);
-  return std::shared_ptr<JobReportStore>(new JobReportStore(String(header.stmt, 2), folder, std::move(s)));
+  auto report = std::shared_ptr<JobReportStore>(new JobReportStore(String(header.stmt, 2), folder, std::move(s)));
+  report->Seal();
+  return report;
 }
 
 void JobReportStore::Seal() {
+  if (state->kind == State::Kind::LocalCopy && (state->localCopy || !copyDestination.empty())) {
+    // Count final rows, not progress events, requested roots or receipt hashes.
+    // Other (including future or empty) statuses never imply delivery.
+    Statement totals;
+    auto &text = state->copyOutcomeSummary;
+    text = "Copy outcomes not confirmed: entry records unavailable or incomplete.";
+    if (!Incomplete() && totals.Prepare(state->db,
+        "SELECT count(*),count(CASE WHEN status='copied' THEN 1 END),"
+        "count(CASE WHEN status='skipped' THEN 1 END),"
+        "count(CASE WHEN status IN ('failed','incompatible') THEN 1 END) FROM entries") &&
+        sqlite3_step(totals.stmt) == SQLITE_ROW) {
+      const auto total = sqlite3_column_int64(totals.stmt, 0);
+      const auto copied = sqlite3_column_int64(totals.stmt, 1);
+      const auto skipped = sqlite3_column_int64(totals.stmt, 2);
+      const auto failed = sqlite3_column_int64(totals.stmt, 3);
+      if (total != 0)
+        text = "Recorded entries: " + std::to_string(copied) + " confirmed copied, " +
+               std::to_string(skipped) + " skipped, " + std::to_string(failed) + " failed, " +
+               std::to_string(total - copied - skipped - failed) + " unconfirmed.";
+    }
+  }
   state->ftpEntries.clear();
   // No more source updates after handoff. Return SQLite's cache memory.
   if (state->db)
     sqlite3_db_release_memory(state->db);
 }
+const std::string &JobReportStore::CopyOutcomeSummary() const { return state->copyOutcomeSummary; }
 bool JobReportStore::Incomplete() const { return state->incomplete; }
 size_t JobReportStore::OutcomeCount() const { return state->outcomes; }
 size_t JobReportStore::ErrorCount() const { return state->errors; }

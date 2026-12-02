@@ -101,6 +101,7 @@ void MainWindowMenu::AddFilesMenu() {
   AddCommand(files, "Edit in external editor", kEditExternally);
   AddCommand(files, "Copy to window…", kCopyToWindow);
   AddCommand(files, "Copy when backup disk reconnects", kDeferCopy);
+  AddCommand(files, "Check before copying…", kCheckCopy);
   AddCommand(files, "Copy to other panel", kCopy, 'C', B_SHIFT_KEY);
   AddCommand(files, "Move to other panel", kMove, 'M');
   AddCommand(files, "Rename", kRename, 'R');
@@ -238,6 +239,7 @@ void MainWindowMenu::AddListiMenu() {
   AddCommand(terminalMenu, "External terminal window", Listi::kTerminalWindow);
   view->AddItem(terminalMenu);
   AddCommand(view, "Peek inside folder…", kPeekFolder);
+  AddCommand(view, "Photo calendar…", kPhotoCalendar);
   AddCommand(view, "Operations", kShowJobs, 'O');
   AddCommand(view, "Review interrupted operations…", kReviewRecovery);
   AddCommand(view, "Show Shelf", Listi::kShowShelf);

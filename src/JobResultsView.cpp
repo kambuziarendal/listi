@@ -216,6 +216,8 @@ void JobResultsView::Display() {
     receipt->SetMessage(save);
     receipt->SetEnabled(report->details->CanSaveReceipt());
     previewRetry->SetEnabled(report->details->CanPreviewRetry());
+    const auto &outcomes = report->details->CopyOutcomeSummary();
+    if (!outcomes.empty()) page += "\n" + outcomes;
     page += "\n" + report->summary + "\n";
     const auto details = report->details->Page(first, kPageSize);
     const size_t end = std::min(details.total, first + kPageSize);
@@ -232,6 +234,10 @@ void JobResultsView::Display() {
         page += "\n  Destination: " + Listi::DisplayPathBytes(e.destination);
       if (!e.detail.empty())
         page += "\n  " + e.detail;
+      else if (!outcomes.empty() && e.status == "unprocessed")
+        page += "\n  No delivery was recorded.";
+      else if (!outcomes.empty() && e.status == "skipped")
+        page += "\n  Skipped during copy; no delivery recorded for this entry.";
       page += "\n";
     }
     previous->SetEnabled(first > 0);

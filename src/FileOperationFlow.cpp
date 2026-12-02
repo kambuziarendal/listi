@@ -6,6 +6,7 @@
 #include "BulkRename.h"
 #include "BulkRenameWindow.h"
 #include "ClipboardFlow.h"
+#include "CopyCheckWindow.h"
 #include "Common.h"
 #include "InlineAction.h"
 #include "JobSnapshot.h"
@@ -382,6 +383,19 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
       if (auto job = DecodeSubmittedJob(
               message, {Action::CreateArchive, Action::ExtractArchive}))
         queue.Enqueue(*job);
+      break;
+    }
+    case kCheckCopy: {
+      if (!CanBegin()) break;
+      if (singlePane || source.SelectionRevision() < 0 || source.Path()[0] != '/' ||
+          target.Path()[0] != '/' || target.IsScanning())
+        throw std::runtime_error("Choose a local selection and a loaded local folder in the other panel.");
+      Job job;
+      job.sources = source.Selected();
+      if (job.sources.empty()) throw std::runtime_error("Select one or more entries to check.");
+      job.expectedSources = source.SelectedLocalIdentities();
+      target.BindTransferDestination(job);
+      ShowCopyCheck(source.Window(), std::move(job));
       break;
     }
     case kDeferCopy: {
