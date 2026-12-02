@@ -24,6 +24,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install portable media test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg libarchive-dev libexpat1-dev libsqlite3-dev
       - name: Check source, sanitizers and gate failure propagation
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
