@@ -467,9 +467,6 @@ its local tracks still match the same saved release. Otherwise it shows just
 the list. Folder peek never looks up artwork online, changes a folder icon or writes to
 the files.
 
-
-In **Listi > Settings… > Workflow**, enable **Play system sound after a successful copy** for one sound per fully confirmed copy job. It is off by default; skipped, cancelled, and partial copies stay silent.
-
 Enable **Commander shortcuts (F3, F5 to F8)** in **Listi > Settings… > Workflow**.
 In the focused file list, F5 copies to the other panel, F6 moves to the other
 panel, F7 opens the new-folder prompt, and F8 opens the normal **Move to
@@ -573,6 +570,11 @@ When converting an image on drop, choosing JPEG puts transparent pixels on a whi
 The highlighted panel is the source. Direct Copy or Move uses the other panel
 as the destination; clipboard Paste uses the active panel. Accepted jobs retain
 their selected paths and target even if you navigate or switch workspace.
+
+For one sound when an entire copy job is confirmed, enable **Play system sound
+after a successful copy** in **Listi > Settings… > Workflow**. It is off by
+default. Skipped, cancelled or partial jobs stay silent. The job report is
+still available whether or not the system can play the sound.
 
 ![Copy and Move buttons point from the active list to Issue 01](screenshots/two-panels.png)
 
