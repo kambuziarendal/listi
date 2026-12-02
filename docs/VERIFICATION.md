@@ -369,14 +369,19 @@ prevent the test user from writing.
 
 Exercise edits, manual overrides, swaps and chains from Files > Bulk rename.
 Preview and Close must not write. Apply a valid plan, read back the actual
-names, bytes and typed BFS attributes, then use Files > Undo last bulk rename
+names, bytes and typed BFS attributes, then use Files > Undo file action
 and repeat the readback. Keep an unrelated file in the folder throughout.
 Check a stale source and a target occupied after preview; neither may be
 silently renamed or overwritten. Cancel at a partial stage and interrupt a
 separate disposable test process; inspect the reported per-file outcome and
 recovery record rather than inferring success from a new name alone.
-The focused native cases are `bulk-rename`, `bulk-rename-window`,
-`rename-date-window` and `operation-queue`.
+Run `python3 tests/run-native-audit.py file-history rename-date-window bulk-rename bulk-rename-window operation-queue` on a private Haiku build. Use
+a writable fixture on the boot BFS volume: undo and redo ordinary renames and
+a same-volume move, then occupy the destination or substitute a byte-identical
+source before each direction. Verify the unrelated file by node and contents.
+Undo a partly skipped move and check that only delivered files move back.
+Check the eleventh job evicts the oldest step, a new successful job cuts redo,
+and Command+Z in a text field changes text, not file history.
 
 On Haiku R1 beta 6 (hrev59866+79, BFS in QEMU), the two-writer test
 confirmed that rename can replace the entry installed after exclusive create.

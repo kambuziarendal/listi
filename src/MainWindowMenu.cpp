@@ -25,6 +25,7 @@
 #include "WorkspaceEditor.h"
 #include "WorkingSets.h"
 #include <MenuItem.h>
+#include <cstring>
 #include "WindowOverview.h"
 
 namespace {
@@ -33,6 +34,17 @@ BMenuItem *AddCommand(BMenu *menu, const char *label, uint32 action,
   auto *item = new Listi::ShortcutMenuItem(label, new BMessage(action), shortcut, modifiers);
   menu->AddItem(item);
   return item;
+}
+
+void SetHistoryItem(BMenuItem &item, const char *fallback,
+                    const std::string &label, int64 step) {
+  const char *text = label.empty() ? fallback : label.c_str();
+  if (strcmp(item.Label(), text))
+    item.SetLabel(text);
+  BMessage *command = item.Message();
+  const bool bound = command->GetInt64("displayedHistoryStep", 0) == step
+                     || command->SetInt64("displayedHistoryStep", step) == B_OK;
+  item.SetEnabled(!label.empty() && bound);
 }
 }
 
@@ -93,6 +105,11 @@ void MainWindowMenu::AddFilesMenu() {
   AddCommand(files, "New window", kNewBrowser, 'N', B_SHIFT_KEY);
   AddCommand(files, "Open in new window", kSelectedBrowser);
   files->AddSeparatorItem();
+  undoFileItem = AddCommand(files, "Undo file action", kUndoFileAction, 'Z');
+  redoFileItem = AddCommand(files, "Redo file action", kRedoFileAction, 'Z', B_SHIFT_KEY);
+  undoFileItem->SetEnabled(false);
+  redoFileItem->SetEnabled(false);
+  files->AddSeparatorItem();
   AddCommand(files, "Copy", kClipboardCopy, 'C');
   AddCommand(files, "Cut", kClipboardCut, 'X');
   AddCommand(files, "Paste into active folder", kClipboardPaste, 'V');
@@ -122,8 +139,6 @@ void MainWindowMenu::AddFilesMenu() {
   AddCommand(files, "Open saved folder history…", Listi::kOpenSavedFolderHistory);
   AddCommand(files, "Automatic history settings…", Listi::kAutomaticHistorySettings);
   AddCommand(files, "Delete permanently...", kPermanentDelete);
-  undoBulkRenameItem = AddCommand(files, "Undo last bulk rename", kUndoBulkRename);
-  undoBulkRenameItem->SetEnabled(false);
   AddCommand(files, "Open with...", kOpenWith, 'O', B_SHIFT_KEY);
   AddCommand(files, "Open with system application", kOpenSystem);
   AddCommand(files, "Add to Shelf", Listi::kAddToShelf, 'Y', B_SHIFT_KEY);
@@ -313,14 +328,16 @@ void MainWindowMenu::SetPreview(const WorkspaceLayout &layout, bool showingQuick
 }
 
 void MainWindowMenu::SetFileActions(int32 viewMode, bool flat, bool canOpenFlatView,
-                                    bool canSaveClipboard, bool canUndoBulkRename) {
+                                    bool canSaveClipboard, const std::string &undo, int64 undoStep,
+                                    const std::string &redo, int64 redoStep) {
   for (int32 i = 0; i < ViewModeCount; ++i)
     fileView->ItemAt(i)->SetMarked(!flat && i == viewMode);
   flatViewItem->SetMarked(flat);
   flatViewItem->SetEnabled(canOpenFlatView);
   saveClipboardTextItem->SetEnabled(canSaveClipboard);
   saveClipboardImageItem->SetEnabled(canSaveClipboard);
-  undoBulkRenameItem->SetEnabled(canUndoBulkRename);
+  SetHistoryItem(*undoFileItem, "Undo file action", undo, undoStep);
+  SetHistoryItem(*redoFileItem, "Redo file action", redo, redoStep);
 }
 
 void MainWindowMenu::SetFunctionButtonState(bool available, bool requested, bool overflow,

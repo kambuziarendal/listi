@@ -5,6 +5,7 @@
 #include "InspectorEditor.h"
 #include "Pane.h"
 #include "TerminalPanel.h"
+#include <Clipboard.h>
 #include <TextView.h>
 #include <Window.h>
 #include <cstring>
@@ -56,14 +57,29 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   auto *focus = window ? window->CurrentFocus() : nullptr;
   if (HandleInspectorEditorKey(focus, *m))
     return B_SKIP_MESSAGE;
+  const int32 modifiers = m->GetInt32("modifiers", 0);
+  const int32 raw = m->GetInt32("raw_char", bytes[0]);
+  const bool historyKey = (raw == 'z' || raw == 'Z') &&
+      (modifiers & (B_COMMAND_KEY | B_OPTION_KEY | B_CONTROL_KEY)) == B_COMMAND_KEY;
   for (auto *view = focus; view; view = view->Parent()) {
     if (auto panel = dynamic_cast<Listi::TerminalPanel *>(view)) {
       if (panel->HasFocus())
-        return panel->HandleKey(m) ? B_SKIP_MESSAGE : B_DISPATCH_MESSAGE;
+        return (panel->HandleKey(m) || historyKey) ? B_SKIP_MESSAGE : B_DISPATCH_MESSAGE;
       break;
     }
   }
   auto *text = dynamic_cast<BTextView *>(focus);
+  if (historyKey) {
+    const bool redo = modifiers & B_SHIFT_KEY;
+    if (text) {
+      bool isRedo = false;
+      if (text->UndoState(&isRedo) != B_UNDO_UNAVAILABLE && isRedo == redo)
+        text->Undo(be_clipboard);
+    } else if (OwningPane(focus) && !m->GetInt32("be:key_repeat", 0)) {
+      Looper()->PostMessage(redo ? kRedoFileAction : kUndoFileAction);
+    }
+    return B_SKIP_MESSAGE;
+  }
   // Window menu accelerators otherwise claim Command+A/C/V before the text
   // control can select/copy/paste. Route editing commands to the focused
   // view, not to the file panel. Explicit menu and button clicks still act on
@@ -117,7 +133,6 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   }
   // Browsing-only shortcuts: text fields and inline questions retain their
   // own editing keys. Resolve the actual focused pane, not a queued role.
-  const int32 modifiers = m->GetInt32("modifiers", 0);
   if (bytes[0] == B_FUNCTION_KEY) {
     const int32 key = m->GetInt32("key", 0);
     if (text || (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY |
@@ -130,7 +145,6 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
       return B_SKIP_MESSAGE;
     return B_DISPATCH_MESSAGE;
   }
-  int32 raw = m->GetInt32("raw_char", bytes[0]);
   if (!text && window && OwningPane(window->CurrentFocus()) &&
       (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY | B_SHIFT_KEY)) ==
           (B_COMMAND_KEY | B_OPTION_KEY)) {

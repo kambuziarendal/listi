@@ -1130,12 +1130,14 @@ public:
                         SidebarHasTree(pane.Sidebar()));
     const bool canSaveClipboard =
         !pane.IsSearchList() && !actionArea->Pending() && Listi::CanSaveClipboardIn(path);
-    const bool canUndoBulkRename =
-        !actionArea->Pending() && queue.CanUndoBulkRename();
+    const bool allowFileHistory = filePage && !actionArea->Pending();
     if (auto *paste = menu->FindItem(kClipboardPaste))
       paste->SetEnabled(!pane.IsSearchList());
+    int64 undoStep = 0, redoStep = 0;
+    const auto undo = allowFileHistory ? queue.FileHistoryLabel(false, nullptr, &undoStep) : "";
+    const auto redo = allowFileHistory ? queue.FileHistoryLabel(true, nullptr, &redoStep) : "";
     menu->SetFileActions(pane.CurrentView(), flat, split->CanOpenFlat(),
-                         canSaveClipboard, canUndoBulkRename);
+                         canSaveClipboard, undo, undoStep, redo, redoStep);
   }
 
   bool CheckQuitBlockers() {

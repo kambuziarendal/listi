@@ -885,6 +885,38 @@ a separate step. If another program creates that exact name between the two
 steps, the rename can overwrite its entry. This narrow race is possible even
 though you never chose Replace.
 
+### Undo and redo file actions
+
+In the Files panel, choose **Undo** (Command+Z) or **Redo**
+(Command+Shift+Z) from the **Files** menu. The label names the action
+and the file or number of files. In a text field these shortcuts edit
+the text instead. Wait for Operations to finish first. Each window remembers
+up to ten jobs until it closes. One move of several files, or one bulk rename,
+is one step. A new successful file action after Undo discards the redo branch.
+
+History covers safe bulk renames and eligible local file renames and
+same-volume moves. It does not recover deletions, replaced contents,
+cross-volume moves or remote operations. Only files Listi can still identify
+are eligible. For ordinary renames and moves this means single-link regular
+files on the writable boot BFS volume. Listi limits the number of identities
+it keeps open. If only part of a completed job can be undone, the receipt
+shows how many files are covered and Listi asks before replaying that subset.
+Ordinary renames and moves do not read file contents to record a step. A
+future-dated or otherwise unverifiable revision is not recorded.
+Listi checks the file and its attributes during replay. It does not keep other
+volumes busy: an open handle on a secondary BFS volume can block unmount, and
+a saved name and inode number alone cannot distinguish a reused inode.
+Directory renames and moves are not recorded.
+
+A file that was skipped is not moved by Undo. If a file was edited or its
+parent was replaced, or the required name is now occupied, Listi refuses
+rather than overwrite the new occupant. Check **Operations > Details** for
+the result before doing anything else. On BFS, a protected replay can create
+a new node with the verified contents and attributes; open handles still
+refer to the old node. If a name changes during capture and Listi cannot
+establish what moved, it keeps the recovery copy and reports its location
+rather than retrying. History is not restored after a crash.
+
 ### Bulk rename
 
 Select two or more entries in one local
@@ -918,10 +950,8 @@ name and click **Set name**. The preview permits a name another selected row
 will release, but rejects duplicate outputs and occupied, unrelated names.
 **Update preview** and **Close** do not change any files. When all changed
 rows are valid, **Apply rename** submits the displayed names to Operations.
-It does not use a later selection. To reverse the last successful batch in
-this window, wait for the queue to finish and choose **Files > Undo last bulk
-rename**. Undo checks the files again; it does not overwrite a file that
-arrived later.
+It does not use a later selection. The whole batch is a single
+[Undo or Redo step](#undo-and-redo-file-actions), including swaps.
 
 Only ordinary, single-link regular files can move in a batch. A directory,
 symbolic link or multiply linked file that would change name blocks Apply;
