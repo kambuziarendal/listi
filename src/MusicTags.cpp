@@ -213,7 +213,8 @@ void FlacPicture(Section block, MusicTags &tags, bool &frontCover) {
   frontCover = type == kFrontCover;
 }
 
-void FLAC(Section input, MusicTags &tags, bool album) {
+void FLAC(Section input, MusicTags &tags, bool *pictureSeen) {
+  const bool album = pictureSeen != nullptr;
   bool frontCover = false;
   for (unsigned i = 0; i < kMaxFields; ++i) {
     Byte header[4];
@@ -227,7 +228,10 @@ void FLAC(Section input, MusicTags &tags, bool album) {
       if (!album) return;
     }
     if (album && i == 0 && type == 0) StreamInfo(block, tags);
-    if (album && type == 6 && !frontCover) FlacPicture(block, tags, frontCover);
+    if (album && type == 6) {
+      *pictureSeen = true;
+      if (!frontCover) FlacPicture(block, tags, frontCover);
+    }
     if (header[0] & 0x80) return;
   }
 }
@@ -283,7 +287,8 @@ void ID3Picture(std::string_view data, unsigned version, MusicTags &tags, bool &
   }
 }
 
-void ID3v2(Section input, MusicTags &tags, bool album) {
+void ID3v2(Section input, MusicTags &tags, bool *pictureSeen) {
+  const bool album = pictureSeen != nullptr;
   Byte header[10];
   if (!input.Read(header, 10) || memcmp(header, "ID3", 3)) return;
   unsigned version = header[3], flags = header[5];
@@ -319,6 +324,7 @@ void ID3v2(Section input, MusicTags &tags, bool album) {
     const std::string_view id(reinterpret_cast<char *>(header), idSize);
     const auto field = FrameField(id, album);
     const bool picture = album && !frontCover && (id == "APIC" || id == "PIC");
+    if (picture) *pictureSeen = true;
     if (size < 2 || (picture ? size > kMaxCover + kMaxText || size > pictureBudget
                              : field.empty() || size > kMaxText)) continue;
     Byte format = version == 2 ? 0 : header[9];
@@ -355,7 +361,7 @@ void ID3v1(Section input, MusicTags &tags, bool album) {
   if (album) SetText(tags, "YEAR", std::string(data + 93, 4));
 }
 
-MusicTags ReadTags(const std::string &path, const struct stat &expected, bool album) {
+MusicTags ReadTags(const std::string &path, const struct stat &expected, bool *pictureSeen) {
   if (!S_ISREG(expected.st_mode)) return {};
   ArchiveJobChecks::FD source(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   struct stat snapshot;
@@ -365,11 +371,11 @@ MusicTags ReadTags(const std::string &path, const struct stat &expected, bool al
   Section input{source.n, 0, snapshot.st_size};
   MusicTags tags;
   char magic[4];
-  if (input.Read(magic, 4) && !memcmp(magic, "fLaC", 4)) FLAC(input, tags, album);
+  if (input.Read(magic, 4) && !memcmp(magic, "fLaC", 4)) FLAC(input, tags, pictureSeen);
   else {
     input.pos = 0;
-    ID3v2(input, tags, album);
-    ID3v1(input, tags, album);
+    ID3v2(input, tags, pictureSeen);
+    ID3v1(input, tags, pictureSeen != nullptr);
   }
   return current() ? tags : MusicTags{};
 }
@@ -391,10 +397,16 @@ bool IsMusicFilename(const std::string &path) {
 }
 
 MusicTags ReadMusicTags(const std::string &path, const struct stat &expected) {
-  return ReadTags(path, expected, false);
+  return ReadTags(path, expected, nullptr);
 }
 
 MusicTags ReadAlbumTags(const std::string &path, const struct stat &expected) {
-  return ReadTags(path, expected, true);
+  bool pictureSeen;
+  return ReadAlbumTags(path, expected, pictureSeen);
+}
+
+MusicTags ReadAlbumTags(const std::string &path, const struct stat &expected, bool &pictureSeen) {
+  pictureSeen = false;
+  return ReadTags(path, expected, &pictureSeen);
 }
 }

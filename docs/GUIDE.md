@@ -1028,6 +1028,21 @@ it never looks up an album online or changes a track. Local cover artwork,
 year and playing time are shown when available. An untagged track keeps its
 filename, and an incomplete album total is labelled as known time.
 
+The album window checks only the files in this folder and its disc folders:
+
+- Each named album compares its **album artist** tags, not the performers of
+  individual songs. Two different known values are shown as inconsistent.
+  Untagged values are unknown, not disagreements.
+- Each identified disc shows numbers skipped **between its locally numbered
+  tracks**. For example, 1 and 4 leave the local gap 2-3. Unnumbered tracks
+  are counted separately and might account for a gap. An unknown album or
+  disc cannot be checked reliably. Neither a gap nor a continuous sequence
+  says whether the release is complete.
+- **Local cover** describes artwork for the open folder: a recognized cover
+  file at its root or embedded artwork from the tracks. “Not found” means
+  the local reader found none; “could not display” means it found a cover
+  candidate but no usable image. The check does not fetch, write or set artwork.
+
 Click a track, then Command-click to select other, nonadjacent tracks.
 **Export Selected Tracks…** writes a UTF-8 M3U8 playlist with those tracks
 in display order, not click order. Its absolute paths still work if you move

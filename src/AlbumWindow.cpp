@@ -155,6 +155,7 @@ class AlbumWindow : public BWindow {
   std::shared_ptr<LoadedAlbum> loaded = std::make_shared<LoadedAlbum>();
   std::vector<AlbumTrack> tracks;
   CoverView *cover;
+  BStringView *coverStatus;
   BListView *rows;
   BStringView *status;
   BButton *exportButton;
@@ -207,11 +208,15 @@ class AlbumWindow : public BWindow {
       return;
     }
     if (result->cover) {
+      coverStatus->SetText("Local cover: found");
       cover->SetCover(std::move(result->cover));
       cover->Show();
+    } else {
+      coverStatus->SetText(result->album.coverCandidate ? "Local cover: could not display" :
+                                                        "Local cover: not found");
     }
     size_t end = 0;
-    int32 previousDisc = -1;
+    size_t discEnd = 0;
     for (size_t i = 0; i < tracks.size(); ++i) {
       const auto &track = tracks[i];
       if (i == end) {
@@ -219,12 +224,15 @@ class AlbumWindow : public BWindow {
         while (end < tracks.size() && tracks[end].tags.album == track.tags.album)
           ++end;
         AddHeading(AlbumHeading(tracks, i, end));
-        previousDisc = -1;
+        AddHeading("  " + AlbumArtistStatus(tracks, i, end));
       }
-      if (track.tags.disc != previousDisc) {
-        AddHeading(track.tags.disc > 0 ? "  Disc " + std::to_string(track.tags.disc) :
-                                         "  Disc unknown");
-        previousDisc = track.tags.disc;
+      if (i == discEnd) {
+        discEnd = i + 1;
+        while (discEnd < end && tracks[discEnd].tags.disc == track.tags.disc)
+          ++discEnd;
+        const std::string disc = track.tags.disc > 0 ? "Disc " + std::to_string(track.tags.disc) :
+                                                       "Disc unknown";
+        AddHeading("  " + disc + "  /  " + DiscNumberingStatus(tracks, i, discEnd));
       }
       auto row = std::make_unique<TrackItem>(track, i);
       if (rows->AddItem(row.get()))
@@ -287,6 +295,7 @@ public:
     location->SetTruncation(B_TRUNCATE_MIDDLE);
     location->SetToolTip(DisplayPathBytes(folder).c_str());
     cover = new CoverView;
+    coverStatus = new BStringView("album cover status", "");
     rows = new BListView("album tracks", B_MULTIPLE_SELECTION_LIST);
     rows->SetSelectionMessage(new BMessage(kSelection));
     auto *scroll = new BScrollView("album track list", rows, 0, true, true);
@@ -299,7 +308,7 @@ public:
     auto *close = new BButton("album close", "Close", new BMessage(B_QUIT_REQUESTED));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
         .SetInsets(B_USE_WINDOW_INSETS)
-        .Add(location)
+        .AddGroup(B_HORIZONTAL, 10).Add(location).AddGlue().Add(coverStatus).End()
         .AddGroup(B_HORIZONTAL, 10)
           .Add(cover)
           .Add(scroll)

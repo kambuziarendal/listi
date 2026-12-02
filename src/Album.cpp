@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "Album.h"
 #include "DirectoryFinalization.h"
+#include "DisplayPathBytes.h"
 #include "ExclusiveFileOutput.h"
 #include "FileProperties.h"
 #include "InspectorContent.h"
@@ -69,12 +70,12 @@ int64_t MediaDuration(const std::string &path) {
   return 0;
 }
 
-AlbumTrack ReadTrack(const std::string &path, const struct stat &st, int disc) {
+AlbumTrack ReadTrack(const std::string &path, const struct stat &st, int disc, bool &pictureSeen) {
   AlbumTrack track;
   track.source = {path, MusicFileStamp(st)};
   track.format = !strcasecmp(fs::path(path).extension().c_str(), ".flac") ? "FLAC" : "MP3";
   auto &tags = track.tags;
-  tags = ReadAlbumTags(path, st);
+  tags = ReadAlbumTags(path, st, pictureSeen);
   const auto chosen = RecognizedMusicTags(path, st);
   BNode node(path.c_str());
   auto field = [&](std::string &tag, const std::string &accepted, const char *key) {
@@ -127,11 +128,14 @@ void ReadFolder(const fs::path &folder, int disc, Album &album) {
     if (S_ISDIR(st.st_mode) && !disc && DiscFolder(name)) discs.push_back(path);
     if (!S_ISREG(st.st_mode)) continue;
     if (IsMusicFilename(name)) {
-      auto track = ReadTrack(path.string(), st, disc);
+      bool pictureSeen;
+      auto track = ReadTrack(path.string(), st, disc, pictureSeen);
+      album.coverCandidate |= pictureSeen;
       if (album.cover.empty()) album.cover.swap(track.tags.cover);
       std::vector<uint8_t>().swap(track.tags.cover);
       album.tracks.push_back(std::move(track));
     } else if (!disc && CoverPriority(name) < priority) {
+      album.coverCandidate = true;
       priority = CoverPriority(name);
       artwork = path;
     }
@@ -166,6 +170,52 @@ Album ReadAlbum(const std::string &folder) {
     return an == bn ? a.source.path < b.source.path : an < bn;
   });
   return album;
+}
+
+std::string AlbumArtistStatus(const std::vector<AlbumTrack> &tracks, size_t begin, size_t end) {
+  if (begin == end || tracks[begin].tags.album.empty())
+    return "Album artist: not compared (album unknown)";
+  const std::string *first = nullptr, *different = nullptr;
+  size_t unknown = 0;
+  for (size_t i = begin; i < end; ++i) {
+    const auto &artist = tracks[i].tags.albumArtist;
+    if (artist.empty()) ++unknown;
+    else if (!first) first = &artist;
+    else if (!different && artist != *first) different = &artist;
+  }
+  if (!first) return "Album artist: unknown";
+  std::string text = "Album artist: ";
+  if (different)
+    text += "inconsistent (" + DisplayPathBytes(*first) + " / " + DisplayPathBytes(*different) + ")";
+  else
+    text += DisplayPathBytes(*first);
+  if (unknown) text += "; unknown on " + std::to_string(unknown);
+  return text;
+}
+
+std::string DiscNumberingStatus(const std::vector<AlbumTrack> &tracks, size_t begin, size_t end) {
+  if (begin == end || tracks[begin].tags.album.empty() || !tracks[begin].tags.disc)
+    return "Local numbering: not assessed (album or disc unknown)";
+  int32_t previous = 0;
+  size_t unknown = 0;
+  std::string gaps;
+  for (size_t i = begin; i < end; ++i) {
+    const int32_t number = tracks[i].tags.track;
+    if (number <= 0) {
+      ++unknown;
+      continue;
+    }
+    if (previous && number - previous > 1) {
+      if (!gaps.empty()) gaps += ", ";
+      gaps += std::to_string(previous + 1);
+      if (number - previous > 2) gaps += "-" + std::to_string(number - 1);
+    }
+    previous = number;
+  }
+  if (!previous) return "Local numbering: unknown (no numbered tracks)";
+  std::string text = gaps.empty() ? "No gaps between local numbers" : "Local number gaps: " + gaps;
+  if (unknown) text += "; unnumbered: " + std::to_string(unknown);
+  return text;
 }
 
 void ExportAlbumPlaylist(const std::vector<AlbumTrack> &selected, const std::string &destination) {

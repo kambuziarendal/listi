@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -35,7 +36,39 @@ static void WriteAttr(BNode &file, const char *name, const char *value) {
   assert(file.WriteAttrString(name, &data) == B_OK);
 }
 
+static void CheckLocalHealth() {
+  // Same album, two independent discs. Track artists intentionally differ.
+  std::vector<AlbumTrack> tracks(7);
+  const int numbers[] = {1, 3, 3, 0, 1, 2, 0};
+  for (size_t i = 0; i < tracks.size(); ++i) {
+    auto &tags = tracks[i].tags;
+    tags.album = "Release";
+    tags.albumArtist = "Collective";
+    tags.artist = std::to_string(i);
+    tags.disc = i < 4 ? 1 : 2;
+    tags.track = numbers[i];
+  }
+  assert(AlbumArtistStatus(tracks, 0, 7) == "Album artist: Collective");
+  assert(DiscNumberingStatus(tracks, 0, 4) == "Local number gaps: 2; unnumbered: 1");
+  assert(DiscNumberingStatus(tracks, 4, 6) == "No gaps between local numbers");
+  assert(DiscNumberingStatus(tracks, 6, 7) == "Local numbering: unknown (no numbered tracks)");
+  tracks[0].tags.albumArtist.clear();
+  assert(AlbumArtistStatus(tracks, 0, 7) == "Album artist: Collective; unknown on 1");
+  tracks[6].tags.albumArtist = "Other";
+  assert(AlbumArtistStatus(tracks, 0, 7) ==
+         "Album artist: inconsistent (Collective / Other); unknown on 1");
+  assert(AlbumArtistStatus(tracks, 0, 1) == "Album artist: unknown");
+
+  tracks[1].tags.track = std::numeric_limits<int32_t>::max();
+  assert(DiscNumberingStatus(tracks, 0, 2) == "Local number gaps: 2-2147483646");
+  tracks[0].tags.disc = 0;
+  assert(DiscNumberingStatus(tracks, 0, 1) == "Local numbering: not assessed (album or disc unknown)");
+  tracks[0].tags.album.clear();
+  assert(AlbumArtistStatus(tracks, 0, 1) == "Album artist: not compared (album unknown)");
+}
+
 int main() {
+  CheckLocalHealth();
   char scratch[] = "/tmp/listi-album-model-XXXXXX";
   assert(mkdtemp(scratch));
   settings = fs::canonical(scratch);
@@ -77,7 +110,10 @@ int main() {
                        {sources[1], {"Accepted artist", "Third", "Release", 3}}});
   const std::string savedChoices = ReadFile(store);
   const auto album = ReadAlbum(folder.string());
-  assert(album.tracks.size() == 4 && album.cover.empty());
+  assert(album.tracks.size() == 4 && album.cover.empty() && !album.coverCandidate);
+  { std::ofstream zero(folder / "cover.png"); }
+  const auto unreadableCover = ReadAlbum(folder.string());
+  assert(unreadableCover.coverCandidate && unreadableCover.cover.empty());
   const auto position = [&](const fs::path &path) {
     const auto item = std::find_if(album.tracks.begin(), album.tracks.end(), [&](const auto &track) {
       return track.source.path == path.string();
@@ -133,5 +169,6 @@ int main() {
   }
   assert(unrepresentable && !fs::exists(stale));
   fs::remove_all(settings);
+  puts("PASS local album artist, disc number gaps, unknown fields and cover checks");
   puts("PASS album metadata precedence, missing metadata, track order, selection export, no-clobber and stale source");
 }

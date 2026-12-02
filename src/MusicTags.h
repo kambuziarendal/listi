@@ -25,4 +25,6 @@ bool IsMusicFilename(const std::string &path);
 MusicTags ReadMusicTags(const std::string &path, const struct stat &expected);
 // Album lookup also reads bounded embedded artwork and known track duration.
 MusicTags ReadAlbumTags(const std::string &path, const struct stat &expected);
+// Also report a detected picture block/frame too large or malformed to load.
+MusicTags ReadAlbumTags(const std::string &path, const struct stat &expected, bool &pictureSeen);
 }
