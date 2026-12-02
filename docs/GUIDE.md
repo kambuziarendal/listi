@@ -676,8 +676,13 @@ the server to create a new file using STOU. Listi reports the actual name in
 Operations after reading the bytes back and verifying their SHA-256. It will
 not replace a file or rename over a competing upload. If the server does not
 support STOU or cannot identify the new file, Listi reports failure; after an
-interruption inspect the reported destination before retrying. Use SFTP for a
-specific destination name. FTP folder uploads and moves are not supported.
+interruption inspect the reported destination before retrying. FTP folder uploads
+and moves are not supported.
+
+Use SFTP for an exact destination name. The server must support publishing the
+verified temporary file without replacing an existing name. If its filesystem
+refuses that step, Listi reports the failure instead of falling back to an
+overwriting rename. Keep the source and check the destination before retrying.
 
 Folder downloads and comparisons verify visible files only. Even with MLSD,
 the server may hide entries.
