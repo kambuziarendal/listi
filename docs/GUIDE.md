@@ -1224,17 +1224,34 @@ If Haiku recognizes every file as audio, choose **Music**, **Podcast** or
 The choice is about the folder, not the genre of its tracks. An audio-only
 MP4 counts as audio if the installed reader recognizes its tracks.
 
-The check includes hidden entries. An empty folder, a mix of audio and video,
-an unrecognized file, a sidecar such as cover art, a symbolic link or a
-subfolder prevents a new label. Listi does not follow links or inspect
-subfolders for this action. Only writable folders on local BFS can be marked.
+**Video** is a general label, including for personal recordings. Choose
+**Movies** or **Series** only if you want that meaning. These two choices
+also allow companions matched to a video's name, such as `Title.en.srt`
+or `Title.nfo`. A subtitle, cover or filename on its own is not evidence
+that the folder's files are videos.
+
+All direct entries count, including hidden ones. An empty folder, a mix of
+audio and video, an unrecognized or unrelated file, a symbolic link or a
+subfolder prevents a new label. Listi does not follow links or descend.
+Only writable folders on local BFS can be marked.
 
 The choice is saved as the folder's `Listi:MediaFolderKind` attribute.
-Reopen the same command to see the saved label, open the corresponding
-audio view explicitly, or choose **Remove label**. Video stays in Files.
-Opening the folder does not launch a player, change the media files or change
-what happens when you double-click a file. Listi leaves an unrecognized
-attribute value alone.
+Reopen the same command to see the saved label, open a corresponding audio
+view, or choose **Remove label**. Listi leaves an unrecognized attribute
+value alone. No label changes what happens when you double-click a file.
+
+If the browser includes the media organizer, the saved **Movies** or
+**Series** label offers a button to open it for this folder. **Video** does
+not enable that button. No organizer opens just because you enter the folder.
+
+The active Files pane can show a yellow suggestion based on local names:
+for example, several numbered episodes of the same show, a video with a
+matching subtitle, or several music files. A lone MP4 is not a reason to
+suggest a movie. Browsing does not decode videos for this check, write a
+label or open an organizer. **Edit folder tags…** opens the content check;
+you still choose the label. **Dismiss** hides the suggestion for that
+folder without changing it. To switch off the strip everywhere, clear
+**Settings → Workflow → Show media folder suggestions**.
 
 ## Filtering and search
 

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 // Stable installed-app identity; not a display name. Retained for upgrades.
@@ -141,6 +142,10 @@ struct Preferences : WorkspaceLayout {
   bool separateWindows = true;
   bool embeddedPlayback = true;
   bool operationsInWindow = false, copyCompletionSound = false;
+  bool showMediaFolderHints = true;
+  static std::string MediaHintKey(const std::string &path, int64 node);
+  bool MediaHintDismissed(const std::string &path, int64 node) const;
+  std::set<std::string> dismissedMediaHints;
   bool commanderKeys = false;
   bool icons = true, size = true, date = true, alwaysFolderTabs = false;
   // Quick overrides are independent of saved layout profiles.

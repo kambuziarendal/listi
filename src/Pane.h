@@ -3,6 +3,7 @@
 #include "Common.h"
 #include "CompareGhosts.h"
 #include "IconCache.h"
+#include "MediaFolderKind.h"
 #include "PaneModel.h"
 #include "ScanRows.h"
 #include "PaneNavigationState.h"
@@ -31,6 +32,7 @@ namespace Listi {
 class ReadWorker;
 class Shelf;
 class FolderReadmeHeader;
+class MediaFolderHintStrip;
 class ComparisonMissingRows;
 inline constexpr uint32 kApplyPattern = 'spap';
 }
@@ -109,6 +111,8 @@ public:
   void ContextMenu(const std::string &entry, BPoint screen);
   void SetHistoryHint(bool visible, bool enabled, int32 versions);
   bool HasHistoryHint() const;
+  void ShowMediaHint(bool allowed);
+  int64 MediaHintRevision() const;
   void ShowStatus(const char *text) { SetStatus(text); }
   void RequestVisibleIcon(PaneEntry &);
   PaneSort Sorting();
@@ -152,6 +156,8 @@ private:
   bool einn = false;
   BCardView *cards;
   Listi::FolderReadmeHeader *readme;
+  Listi::MediaFolderHintStrip *mediaHint;
+  Listi::MediaFolderKind suggestedMediaKind = Listi::MediaFolderKind::None;
   Listi::ComparisonMissingRows *missing;
   std::shared_ptr<Listi::GhostFeed> ghostFeed = std::make_shared<Listi::GhostFeed>();
   void RequestMissingRows();

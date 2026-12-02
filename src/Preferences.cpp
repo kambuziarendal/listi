@@ -32,6 +32,12 @@ rgb_color Preferences::Color(const BString &text) const {
     return {(uint8)r, (uint8)g, (uint8)b, 255};
   return ui_color(B_PANEL_TEXT_COLOR);
 }
+std::string Preferences::MediaHintKey(const std::string &path, int64 node) {
+  return std::to_string(node) + ":" + path;
+}
+bool Preferences::MediaHintDismissed(const std::string &path, int64 node) const {
+  return dismissedMediaHints.count(MediaHintKey(path, node)) != 0;
+}
 void Preferences::Load(const BMessage &m) {
   WorkspaceLayout::Load(m);
   int32 opening = m.GetInt32("folderOpening", NewWindow);
@@ -58,6 +64,11 @@ void Preferences::Load(const BMessage &m) {
   separateWindows = m.GetBool("separateWindows", true);
   embeddedPlayback = m.GetBool("embeddedPlayback", true);
   copyCompletionSound = m.GetBool("copyCompletionSound", false);
+  showMediaFolderHints = m.GetBool("showMediaFolderHints", true);
+  dismissedMediaHints.clear();
+  const char *key = nullptr;
+  for (int32 i = 0; m.FindString("dismissMediaHint", i, &key) == B_OK; ++i)
+    dismissedMediaHints.insert(key);
   operationsInWindow = m.GetBool("operationsInWindow", false);
   commanderKeys = m.GetBool("commanderKeys", false);
   icons = m.GetBool("icons", true);
@@ -103,6 +114,7 @@ void Preferences::ApplyDialog(const BMessage &message) {
   updated.selectionAction = selectionAction;
   updated.profiles = profiles;
   updated.folderModes = folderModes;
+  updated.dismissedMediaHints = dismissedMediaHints;
   BMessage delta;
   if (message.FindMessage("sharedChanges", &delta) == B_OK) {
     updated.ApplyShared(SharedChanges());
@@ -135,6 +147,13 @@ BMessage Preferences::SharedChanges(const Preferences *before) const {
     m.AddBool("separateWindows", separateWindows);
   if (!before || embeddedPlayback != before->embeddedPlayback)
     m.AddBool("embeddedPlayback", embeddedPlayback);
+  if (!before || showMediaFolderHints != before->showMediaFolderHints)
+    m.AddBool("showMediaFolderHints", showMediaFolderHints);
+  // Dismissals from different windows accumulate rather than replacing a stale snapshot.
+  for (const auto &key : dismissedMediaHints) {
+    if (!before || !before->dismissedMediaHints.count(key))
+      m.AddString("dismissMediaHint", key.c_str());
+  }
   if (!before || copyCompletionSound != before->copyCompletionSound)
     m.AddBool("copyCompletionSound", copyCompletionSound);
   if (!before || operationsInWindow != before->operationsInWindow)
@@ -179,6 +198,10 @@ void Preferences::ApplyShared(const BMessage &m) {
   separateWindows = m.GetBool("separateWindows", separateWindows);
   embeddedPlayback = m.GetBool("embeddedPlayback", embeddedPlayback);
   copyCompletionSound = m.GetBool("copyCompletionSound", copyCompletionSound);
+  showMediaFolderHints = m.GetBool("showMediaFolderHints", showMediaFolderHints);
+  const char *key = nullptr;
+  for (int32 i = 0; m.FindString("dismissMediaHint", i, &key) == B_OK; ++i)
+    dismissedMediaHints.insert(key);
   operationsInWindow = m.GetBool("operationsInWindow", operationsInWindow);
   commanderKeys = m.GetBool("commanderKeys", commanderKeys);
   alwaysFolderTabs = m.GetBool("alwaysFolderTabs", alwaysFolderTabs);
@@ -215,7 +238,7 @@ class PreferencesWindow : public BWindow {
                            sizeof(kSettingsWorkspaces[0])];
   BPopUpMenu *folderOpening, *operationsPresentation;
   BCheckBox *icons, *size, *date, *buttons, *command, *separateWindows,
-            *commanderKeys, *embeddedPlayback, *copySound;
+            *commanderKeys, *embeddedPlayback, *copySound, *mediaHints;
   BTextControl *family, *fontSize, *folders, *files, *links, *editor, *terminal;
 
   void AddPage(BView *page) {
@@ -354,6 +377,8 @@ public:
     embeddedPlayback->SetValue(p.embeddedPlayback);
     copySound = new BCheckBox("copy completion sound", "Play system sound after a successful copy", nullptr);
     copySound->SetValue(p.copyCompletionSound);
+    mediaHints = new BCheckBox("show media folder hints", "Show media folder suggestions", nullptr);
+    mediaHints->SetValue(p.showMediaFolderHints);
     commanderKeys = new BCheckBox("commander keys", "Commander shortcuts (F3, F5 to F8)",
                                   nullptr);
     commanderKeys->SetValue(p.commanderKeys);
@@ -364,7 +389,7 @@ public:
         .Add(command)
         .Add(new BMenuField("operations presentation", "File operations:",
                             operationsPresentation))
-        .Add(copySound).Add(embeddedPlayback)
+        .Add(copySound).Add(embeddedPlayback).Add(mediaHints)
         .Add(commanderKeys)
         .Add(new WrappedLabel("commander keys help",
                               "Hold F3 over a folder to peek. F5 Copy, F6 Move, F7 New folder, F8 Move to Trash."), 0)
@@ -451,6 +476,7 @@ public:
     prefs.operationsInWindow = operationsPresentation->ItemAt(1)->IsMarked();
     prefs.embeddedPlayback = embeddedPlayback->Value();
     prefs.copyCompletionSound = copySound->Value();
+    prefs.showMediaFolderHints = mediaHints->Value();
     prefs.commanderKeys = commanderKeys->Value();
     prefs.font = selectedFont;
     prefs.font.SetSize(n);
