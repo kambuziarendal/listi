@@ -17,6 +17,7 @@
 #include <cassert>
 #include <ctime>
 #include <filesystem>
+#include <fs_attr.h>
 #include <fstream>
 #include <iterator>
 #include <sys/stat.h>
