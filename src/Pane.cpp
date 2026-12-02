@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Pane.h"
+#include "ConnectionView.h"
 #include "UnavailableVolume.h"
 #include "HistoryPaneHint.h"
 #include "SearchWorker.h"
@@ -93,13 +94,9 @@ public:
     if (message->what == B_KEY_DOWN) {
       const char *bytes = message->GetString("bytes", "");
       if (pathControl && bytes[0] == B_ENTER) {
-        BString text(pathControl->Text());
-        // BTextControl only invokes on Enter when its text changed. Reset
-        // its focus baseline so the following focus loss cannot submit again,
-        // even if navigation fails before updating the control.
-        pathControl->SetText(text);
         BMessage navigate(kNavigate);
-        navigate.AddString("path", text);
+        navigate.AddString("path", pathControl->Text());
+        navigate.AddBool("addressEntered", true);
         pane->MessageReceived(&navigate);
         return B_SKIP_MESSAGE;
       }
@@ -130,7 +127,7 @@ Pane::Pane(int32 number, const Preferences &p,
   for (int i = 0; i < 6; i++)
     menu->AddItem(new BMenuItem(names[i], new BMessage(codes[i])));
   menu->AddSeparatorItem();
-  edit = new BTextControl("path", "", path, new BMessage(kNavigate));
+  edit = new BTextControl("path", "", path, nullptr);
   back = new BButton("back", "<", new BMessage(kBack));
   forward = new BButton("forward", ">", new BMessage(kForward));
   for (auto button : {back, forward}) {
@@ -1373,6 +1370,22 @@ void Pane::MessageReceived(BMessage *m) {
       break;
     if (m->GetBool("place", false))
       Activate();
+    if (m->GetBool("addressEntered", false)) {
+      try {
+        Listi::ServerLink link;
+        if (Listi::ParseServerLink(m->GetString("path", ""), link)) {
+          edit->SetText(LocationLabel().c_str());
+          if (Listi::HasCompatibleAccount(link))
+            Navigate(link.location.c_str());
+          else
+            ShowServerConnection(Window(), BMessenger(this), link);
+          break;
+        }
+      } catch (const std::exception &error) {
+        RejectAddress(error.what());
+        break;
+      }
+    }
     if (auto attempt = m->GetInt64("connectionAttempt", 0))
       StartNavigation(m->GetString("path", ""), -1, false, false, false, attempt);
     else

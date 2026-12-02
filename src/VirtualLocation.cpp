@@ -95,6 +95,32 @@ std::string DecodeURLPath(const std::string &s, bool localArchivePath) {
 
 std::string DecodePath(const std::string &s) { return DecodeURLPath(s, false); }
 
+bool ParseServerLink(const std::string &text, ServerLink &link) {
+  const auto split = text.find("://");
+  if (split == std::string::npos) return false;
+  auto scheme = text.substr(0, split);
+  std::transform(scheme.begin(), scheme.end(), scheme.begin(),
+                 [](unsigned char c) { return std::tolower(c); });
+  if (scheme == "ssh") scheme = "sftp";
+  if (scheme != "sftp" && scheme != "smb" && scheme != "ftp" && scheme != "ftps")
+    return false;
+  const auto start = split + 3, slash = text.find('/', start);
+  auto authority = text.substr(start, slash - start);
+  const auto at = authority.find('@');
+  std::string user;
+  if (at != std::string::npos) {
+    user = DecodePath(authority.substr(0, at));
+    if (user.empty() || user.find_first_of(":@/") != std::string::npos ||
+        authority.find('@', at + 1) != std::string::npos)
+      throw std::runtime_error("Use only a username in the address. Enter passwords in the connection dialog.");
+    authority.erase(0, at + 1);
+  }
+  if (authority.find('%') != std::string::npos)
+    throw std::runtime_error("Invalid server name.");
+  const auto path = slash == std::string::npos ? "/" : text.substr(slash);
+  link = {ParseLocation(scheme + "://" + authority + path).URL(), user};
+  return true;
+}
 Location ParseLocation(const std::string &s) {
   Location l;
   auto split = s.find("://");
