@@ -359,8 +359,21 @@ int main(){
           b->CurrentValue() == 0 && c->CurrentValue() == 0 &&
           std::string(b->Text()) == "Waiting" && std::string(c->Text()) == "Waiting";
  }), "active and both waiting jobs have visible ordered individual progress bars");
+ auto *detailButton = dynamic_cast<BButton *>(window->FindView("operation details"));
+ check(wait([&] {
+   auto *label = dynamic_cast<BStringView *>(rowBar(pending)->Parent()->ChildAt(0));
+   return label && std::string(label->Text()) == "Create archive: item0 (+50)" &&
+          detailButton && std::string(detailButton->Label()) == "Show details" &&
+          questionPath->IsHidden() && repeat->IsHidden() && !skip->IsHidden() &&
+          !summary->IsHidden() && std::string(summary->Text()).find("item0") != std::string::npos &&
+          window->FindView("history")->IsHidden() && window->FindView("progress")->IsHidden();
+ }), "compact conflict shows its question and choices, not duplicate progress or history");
  check(wait(foldQueue) && wait([&] { return rowBar(active) && rowBar(active)->IsHidden() &&
-       queuedCount("1 running · 2 waiting"); }), "fold hides rows but not the live count");
+       queuedCount("1 running · 2 waiting") && !skip->IsHidden() && !summary->IsHidden(); }), "fold hides rows but not the live count");
+ window->Lock();
+ if (!detailButton || detailButton->Invoke() != B_OK) return 2;
+ window->Unlock();
+ check(wait([&] {return !questionPath->IsHidden() && !window->FindView("history")->IsHidden();}), "details disclose conflict paths and job history");
  window->Lock();
  auto picker = dynamic_cast<BMenuField *>(window->FindView("job-picker"));
  auto historyView = dynamic_cast<BTextView *>(window->FindView("history"));
