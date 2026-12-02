@@ -261,7 +261,7 @@ cmp "$1" "$active"
 cmp src/objects.*-release/Listi /boot/system/apps/Listi
 catattr -r META:FILE_TYPES /boot/system/data/mime_db/application/x-vnd.kambuzi-lister > /dev/null
 build/check-folder-handler "$folder_preference"
-for doc in README.md CHANGELOG.md docs/VERIFICATION.md docs/ROADMAP.md; do
+for doc in README.md CHANGELOG.md docs/SCRIPTING.md docs/VERIFICATION.md docs/ROADMAP.md; do
     cmp "$doc" "/boot/system/documentation/packages/listi/$doc"
 done
 echo "Installed release and safety documentation matches source."
@@ -288,6 +288,17 @@ echo "TEST installed Listi --self-test"
                         output / "installed-multiwindow.log", timeout=240)
         multiwindow = (output / "installed-multiwindow.log").read_text().splitlines()
         receipts["validate_installed_multiwindow"](multiwindow)
+        selection_log = output / "installed-selection.log"
+        run_guest_phase(ssh, "cd ~/listi-ephemeral && python3 -u tests/multiwindow-installed.py --selection-only",
+                        selection_log, timeout=240)
+        lines = selection_log.read_text().splitlines()
+        receipts["reject_incomplete"](lines)
+        markers = ("TEST installed multiwindow",
+                   "PASS installed SCRIPTING.md: window discovery, navigation and three exact ls arguments",
+                   "PASS installed multiwindow")
+        if (not lines or lines[0] != markers[0] or lines[-1] != markers[-1] or
+                any(lines.count(marker) != 1 for marker in markers)):
+            raise RuntimeError("Missing or incomplete installed scripting receipts")
     if args.extended_fixture:
         # Host dependencies are opt-in. Nothing here uses a production service.
         helper = Path(__file__).resolve().parents[1] / "ci/run-extended.py"
