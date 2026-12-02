@@ -11,7 +11,7 @@ This guide covers **Listi 0.38.2-1 for Haiku**. For the earlier public alpha, se
 - [Preview or edit a file](#inspect-and-edit-a-file) · [Work inside an archive](#archives) · [Connect to a server](#network-locations)
 - [Save and restore a folder version](#manual-folder-history) · [Set up automatic history](#automatic-folder-history-optional)
 - [Read an interrupted FTP download report](#read-an-interrupted-ftp-download-report) · [Undo or redo a file action](#undo-and-redo-file-actions)
-- [Read a panel selection with hey](#read-a-file-selection-with-haiku-hey) · [Complete scripting guide](../README.md#scripting-listi-with-hey)
+- [Read a panel selection with hey](#read-a-file-selection-with-haiku-hey) · [Complete scripting guide](SCRIPTING.md)
 
 For a shorter introduction, see the [feature tour](FEATURES.md). The [screenshot notes](screenshots/CREDITS.md) identify the builds shown; some controls differ between versions.
 
@@ -416,7 +416,7 @@ way. Each call reads the current selection, not a saved snapshot. Virtual rows
 count, but cannot be retrieved as local filenames. An unavailable panel, an
 unfinished scan, an out-of-range index or a replaced file is an error.
 
-See [Scripting Listi with hey](../README.md#scripting-listi-with-hey) for the full command guide and examples. To discover the commands, use `hey application/x-vnd.Kambuzi-Lister getsuites of Window 0` with a browser window open.
+See [Scripting Listi with hey](SCRIPTING.md) for the full command guide and examples. To discover the commands, use `hey application/x-vnd.Kambuzi-Lister getsuites of Window 0` with a browser window open.
 
 This shell example opens a folder in window 0, explicitly selects all visible
 entries and passes the first selected local path to Haiku's `ls` as one argument:

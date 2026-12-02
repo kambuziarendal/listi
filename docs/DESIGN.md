@@ -94,7 +94,7 @@ package ID are `listi`.
 
 The native `Workspace` scripting property returns the display name. Scripts
 comparing that value must account for the 0.31.1 rename. The
-[native scripting guide](../README.md#scripting-listi-with-hey) shows how to
+[native scripting guide](SCRIPTING.md) shows how to
 address a window and read a panel's selected paths.
 
 Existing numeric workspace values and legacy settings aliases are retained.

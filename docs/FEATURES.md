@@ -117,7 +117,7 @@ Supported local formats can be rebuilt under a new name with selected additions,
 
 **Properties and file types.** Inspect a local entry's size, timestamps and permissions, edit supported typed BFS attributes, or add an attribute column to Details. **Make searchable…** checks or creates a supported volume index; it does not backfill old values. **Open with…** can launch an app once or explicitly change the type default. **File type and icon…** opens Haiku FileTypes for the item. Add a folder to Haiku's Open/Save panel favourites independently of Listi Places.
 
-**Use the selection in a script.** Haiku's `hey` can count the active or opposite panel's selected rows and return a selected local path by index in display order. The commands act on a particular browser window, not a global selection. [Scripting Listi with hey](../README.md#scripting-listi-with-hey)
+**Use the selection in a script.** Haiku's `hey` can count the active or opposite panel's selected rows and return a selected local path by index in display order. The commands act on a particular browser window, not a global selection. [Scripting Listi with hey](SCRIPTING.md)
 
 **Terminals and preferences.** Start **Listi > Terminal here** in the active local folder. Keep separate left and right shells, move the dock or detach a running CLI without losing scrollback. Launch an external terminal or use the optional command field for a separate shell. Settings also control fonts, colours, columns, default views, action buttons and preferred applications.
 
