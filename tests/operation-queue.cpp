@@ -338,6 +338,21 @@ int main(){
    removed.sources.push_back(root + "/in/pending" + std::to_string(i));
  const auto pending = window->queue->Enqueue(removed);
  const auto following = window->queue->Enqueue(job(20, 103));
+ auto queueText = [&]() -> std::string {
+   auto *names = dynamic_cast<BTextView *>(window->FindView("queue names"));
+   return names && !names->IsHidden() ? names->Text() : "";
+ };
+ auto queuedCount = [&](const char *expected) {
+   auto *label = dynamic_cast<BStringView *>(window->FindView("queue count"));
+   return label && !label->IsHidden() && std::string(label->Text()) == expected;
+ };
+ check(wait([&] {
+   const auto text = queueText();
+   const auto lastMember = text.find("pending50");
+   const auto second = text.find("\n2. Copy: item20");
+   return queuedCount("Queued (2)") && text.find("Running now: Copy: item0\n1. Create archive:") == 0 &&
+          lastMember != text.npos && second != text.npos && lastMember < second;
+ }), "live queue shows two ordered jobs and all members of a single multi-selection");
  window->Lock();
  auto picker = dynamic_cast<BMenuField *>(window->FindView("job-picker"));
  auto historyView = dynamic_cast<BTextView *>(window->FindView("history"));
@@ -372,6 +387,10 @@ int main(){
            !window->queue->CancelOperation(pending) &&
            passwordDiscarded(removed.archivePasswordToken),
        "Cancel selected retains the waiting job's identity and releases its password");
+ check(wait([&] {
+   return queuedCount("Queued (1)") &&
+          queueText() == "Running now: Copy: item0\n1. Copy: item20";
+ }), "cancelling the waiting selection removes just that job from the live queue");
  auto pendingReport = window->queue->Report(pending);
  const auto finalPage = pendingReport ? pendingReport->details->Page(50, 50)
                                       : Listi::ReportPage{};

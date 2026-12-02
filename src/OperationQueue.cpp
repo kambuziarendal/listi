@@ -11,6 +11,8 @@
 #include "ComparedCopyJob.h"
 #include "UnavailableVolume.h"
 #include "JobResultsView.h"
+#include "AdaptiveScrollView.h"
+#include "ThemeTextView.h"
 #include "ArchivePasswords.h"
 #include "ArchiveBackend.h"
 #include "VirtualFile.h"
@@ -138,6 +140,31 @@ const char *Verb(Listi::Action a) {
 class ProgressView : public BView {
   OperationQueue *owner;
   BStringView *title, *file, *summary;
+  BStringView *queueHeading, *processed;
+  ThemeTextView *queueNames;
+  BView *queueScroll;
+
+  void RefreshQueue() {
+    std::string running, waiting;
+    size_t count;
+    {
+      std::lock_guard<std::mutex> lock(owner->mutex);
+      running = owner->runningName;
+      count = owner->jobs.size();
+      size_t position = 0;
+      for (const auto &job : owner->jobs) {
+        if (position) waiting += '\n';
+        waiting += std::to_string(++position) + ". " + job.displayName;
+      }
+    }
+    const std::string heading = "Queued (" + std::to_string(count) + ")";
+    queueHeading->SetText(heading.c_str());
+    if (!running.empty()) running = "Running now: " + running;
+    auto text = running + (running.empty() || waiting.empty() ? "" : "\n") + waiting;
+    if (text != queueNames->Text()) queueNames->SetText(text.c_str());
+    Listi::SetViewVisible(queueHeading, !text.empty());
+    Listi::SetViewVisible(queueScroll, !text.empty());
+  }
   BStatusBar *bar;
   BButton *pause, *cancelButton, *cancelAllButton;
   BGroupView *errorRow;
@@ -317,6 +344,18 @@ public:
     errorRow->AddChild(errorText);
     errorRow->AddChild(dismissError);
     errorRow->Hide();
+    queueHeading = new BStringView("queue count", "");
+    queueHeading->SetFont(be_bold_font);
+    queueNames = new ThemeTextView("queue names", B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
+    queueNames->MakeEditable(false);
+    queueNames->SetWordWrap(false);
+    queueScroll = new Listi::AdaptiveScrollView("queue order", queueNames, true);
+    queueScroll->SetExplicitMinSize(BSize(180, 76));
+    queueScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 100));
+    processed = new BStringView("processed bytes", "");
+    processed->Hide();
+    queueHeading->Hide();
+    queueScroll->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
         .SetInsets(8, 4, 8, 6)
         .Add(errorRow)
@@ -329,7 +368,10 @@ public:
         .Add(detailsButton)
         .End()
         .Add(file)
+        .Add(processed)
         .Add(bar)
+        .Add(queueHeading)
+        .Add(queueScroll)
         .Add(details);
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
   }
@@ -594,6 +636,7 @@ public:
         Listi::SetViewVisible(cancelButton, true);
         Listi::SetViewVisible(file, true);
         Listi::SetViewVisible(bar, false);
+        Listi::SetViewVisible(processed, false);
         hasByteEstimate = false;
         bar->Reset();
         bar->SetMaxValue(1);
@@ -627,6 +670,8 @@ public:
           bar->Update(progress - bar->CurrentValue());
         BString s;
         s << bytes << " bytes processed";
+        processed->SetText(s.String());
+        Listi::SetViewVisible(processed, bytes >= 0);
         if (hasByteEstimate)
           bar->SetToolTip(s);
         else if (!choicesVisible)
@@ -656,6 +701,7 @@ public:
       }
       results->Finished(*m);
       if (activeDone) {
+        Listi::SetViewVisible(processed, false);
         ShowChoices(false);
         activeOperation = 0;
         pause->SetEnabled(false);
@@ -991,6 +1037,14 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   if (deferred) accepted.AddBool("deferred", true);
   events.push_back(accepted);
   jobs.push_back({operation, j, retry, std::move(deferred)});
+  std::string names = retry ? "Retry copy" : Verb(j.action);
+  if (deferred) names += " (on reconnect)";
+  if (j.sources.empty()) names += ": " + Listi::DisplayPathBytes(Listi::LocationLeaf(j.destination));
+  for (size_t i = 0; i < j.sources.size(); ++i) {
+    names += i ? ", " : ": ";
+    names += Listi::DisplayPathBytes(Listi::LocationLeaf(j.sources[i]));
+  }
+  jobs.back().displayName = std::move(names);
   count++;
   changed.notify_all();
   return operation;
@@ -1180,6 +1234,9 @@ void OperationQueue::PresentEvent(BMessage &event) {
   const auto previousStart = view->lastStarted;
   const auto previous = view->attentionSerial;
   view->MessageReceived(&event);
+  if (event.what == kJobAccepted || event.what == kJobDone ||
+      (event.what == kJobUpdate && event.GetBool("start", false)))
+    view->RefreshQueue();
   if (!popup)
     return;
   if (view->lastStarted != previousStart)
@@ -1412,6 +1469,7 @@ void OperationQueue::Loop() {
       queued = std::move(*next);
       jobs.erase(next);
       runningOperation = queued.operation;
+      runningName = std::move(queued.displayName);
       cancel = false;
       paused = false;
     }
@@ -1602,6 +1660,7 @@ void OperationQueue::Loop() {
         lastBulkRename.reset();
       result.bulkRenameUndo.reset();
       runningOperation = 0;
+      runningName.clear();
       --count;
     }
     if (job.archivePasswordToken)
