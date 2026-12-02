@@ -4,6 +4,11 @@ Listi is a native Haiku file manager for people who work with selections and a s
 
 ## In development
 
+**Tested development branches (2 December 2026).** These are not beta releases.
+
+- **File board status:** In a local BFS folder, right-click one file in Details to set Draft, In review or Done. The board reads the same attribute; dragging the card updates the file row. A normal click only selects, and an unrecognized value is not overwritten. [Guide](https://github.com/kambuziarendal/listi/blob/d6aaeb62882f44105b4566a884d7d7e25e2fd7d6/docs/GUIDE.md#file-board) · [Two-way UI test](https://github.com/kambuziarendal/listi/blob/d6aaeb62882f44105b4566a884d7d7e25e2fd7d6/tests/file-board-ui.py).
+- **Spoken audio and keyboard:** Local audiobooks and podcasts remember listening progress without modifying the media files. Commander function keys are opt-in. [Listening guide](https://github.com/kambuziarendal/listi/blob/bf326aa16b375d7ab5c99a677681c533644aff3f/docs/SPOKEN.md) · [Keyboard tests](https://github.com/kambuziarendal/listi/blob/bf326aa16b375d7ab5c99a677681c533644aff3f/tests/commander-keys.cpp). A further Ogg end-of-file issue was found during integration; the fix is not yet qualified.
+
 - **Recognize music.** Show artist, song title, album and track number from local FLAC and MP3 tags, even when the files have no Haiku attributes. An optional context-menu action will identify selected tracks or an album folder using AcoustID and MusicBrainz. Opening a folder will not contact either service. When a recording appears on several releases, the user chooses which one to display. Recognition will not rewrite the files.
 - **Write to FTP and SFTP servers.** Add uploads to FTP and FTPS in the normal two-pane Copy workflow. SFTP already has a write path; verify the same workflow there and fix any gaps. Test the remote bytes, filename conflicts and interrupted uploads on disposable servers. Do not silently overwrite an existing file or present a partial upload as complete.
 
