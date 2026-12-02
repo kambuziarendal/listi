@@ -14,7 +14,7 @@
 
 using namespace Listi;
 
-static void Check(const SpokenPart& part, int64_t duration, int64_t mark) {
+static void Check(const SpokenPart& part, int64_t duration, int64_t mark, size_t playableFrames = 0) {
   SpokenPlaybackSource full;
   const auto format = full.Open(part, 0, duration);
   const size_t channels = format.channel_count;
@@ -25,6 +25,8 @@ static void Check(const SpokenPart& part, int64_t duration, int64_t mark) {
     baseline.insert(baseline.end(), packet.begin(), packet.begin() + n / sizeof(int16_t));
   }
   assert(!full.failed && std::abs(full.PositionMs() - duration) < 60);
+  if (playableFrames)
+    assert(baseline.size() == playableFrames * channels);
 
   SpokenPlaybackSource resumed;
   resumed.Open(part, mark, duration);
@@ -44,10 +46,6 @@ static void Check(const SpokenPart& part, int64_t duration, int64_t mark) {
   assert(!resumed.failed && std::abs(resumed.PositionMs() - duration) < 60);
   const size_t offset = std::llround(mark * double(format.frame_rate) / 1000) * channels;
   if (mark < 30000) {
-    // This 24 s Vorbis fixture has exactly 529200 playable mono frames. A
-    // Media Kit buffer can include another 336 frames of encoder padding.
-    if (duration == 24000 && channels == 1 && format.frame_rate == 22050)
-      assert(baseline.size() == 529200);
     assert(baseline.size() == offset + resumedAudio.size());
     assert(std::equal(resumedAudio.begin(), resumedAudio.end(), baseline.begin() + offset));
     printf("PASS sample-exact Ogg resume at %lld ms\n", static_cast<long long>(mark));
@@ -79,18 +77,27 @@ static void Check(const SpokenPart& part, int64_t duration, int64_t mark) {
   assert(aligned);
 }
 
-int main(int argc, char** argv) {
-  BApplication app("application/x-vnd.Listi-spoken-seek-test");
-  assert(argc == 1 || argc == 4);
+static SpokenPart File(const char* path) {
   SpokenPart part;
-  part.path = std::filesystem::canonical(argc == 4 ? argv[1] : "tests/spoken-playback-vorbis.ogg");
+  part.path = std::filesystem::canonical(path);
   struct stat info{};
   assert(lstat(part.path.c_str(), &info) == 0);
   part.stamp = MusicFileStamp(info);
+  return part;
+}
+
+int main(int argc, char** argv) {
+  BApplication app("application/x-vnd.Listi-spoken-seek-test");
+  assert(argc == 1 || argc == 4);
   if (argc == 4) {
-    Check(part, std::stoll(argv[2]), std::stoll(argv[3]));
+    Check(File(argv[1]), std::stoll(argv[2]), std::stoll(argv[3]));
   } else {
-    Check(part, 24000, 12500);
-    Check(part, 24000, 22000);
+    // Media Kit can supply 336 padding frames after this fixture's final sample.
+    const auto vorbis = File("tests/spoken-playback-vorbis.ogg");
+    Check(vorbis, 24000, 12500, 529200);
+    Check(vorbis, 24000, 22000, 529200);
+    // 48 kHz mono sine, atrim=end_sample=96013, libopus @ 20 kb/s. The
+    // final granule is 96325; subtract 312 pre-skip, not a rounded end time.
+    Check(File("tests/spoken-playback-tail.opus"), 2000, 750, 96013);
   }
 }
