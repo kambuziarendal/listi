@@ -238,6 +238,9 @@ public:
         throw std::runtime_error(Listi::kUnavailableVolumeText);
       CachedPreview file(source, c);
       Inspector::Input input(file.path);
+      if (m->HasInt64("selectedInode") &&
+          !input.MatchesNode(m->GetInt64("selectedDevice", -1), m->GetInt64("selectedInode", -1)))
+        throw std::runtime_error("Selected file is no longer available.");
       kind = Inspector::Identify(Listi::LocationLeaf(source), input);
       off_t length = 0;
       input.GetSize(&length);
@@ -551,6 +554,11 @@ void ImagePreview::DetachedFromWindow() {
   replies->Clear();
   BView::DetachedFromWindow();
 }
+void ImagePreview::ShowSelectedFile(const std::string &file, const node_ref &node) {
+  selectedNode = node;
+  ShowFile(file);
+}
+
 bool ImagePreview::ShowFile(const std::string &selection) {
   const std::string p = Listi::InterruptedVolumes().Contains(selection) ? "" : selection;
   if (editor) {
@@ -660,6 +668,10 @@ void ImagePreview::Request(int requestedPage, bool playback) {
     m.AddInt32("page", requestedPage);
     m.AddBool("play", playback);
     m.AddBool("standalone", standalone);
+    if (selectedNode) {
+      m.AddInt64("selectedDevice", selectedNode->device);
+      m.AddInt64("selectedInode", selectedNode->node);
+    }
     if (loader->PostMessage(&m) != B_OK) {
       submissionFailed = true;
       caption = "Preview reader busy. Select the file again.";
@@ -680,7 +692,7 @@ void ImagePreview::UpdateControls() {
   fileAction->SetLabel(label);
   fileAction->ResizeToPreferred();
   fileAction->SetEnabled(media || canEdit);
-  Listi::SetViewVisible(fileAction, !editor && ready && !path.empty() &&
+  Listi::SetViewVisible(fileAction, !selectedNode && !editor && ready && !path.empty() &&
                        (sourceText || unknown || (media && local)));
   Listi::SetViewVisible(reload, !editor && !path.empty());
   Listi::SetViewVisible(detachEditor, editor);
@@ -741,7 +753,7 @@ void ImagePreview::MessageReceived(BMessage *m) {
       Request(1);
     return;
   case kFileAction: {
-    if (!ready || path.empty() || Listi::IsVirtual(path) ||
+    if (selectedNode || !ready || path.empty() || Listi::IsVirtual(path) ||
         Listi::InterruptedVolumes().Contains(path))
       return;
     if (kind == Inspector::Kind::Audio || kind == Inspector::Kind::Video) {

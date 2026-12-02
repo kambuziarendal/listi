@@ -3,6 +3,7 @@
 #include "ViewVisibility.h"
 
 #include "ImagePreview.h"
+#include "SelectionQuickView.h"
 #include "MainWindowMenu.h"
 #include "Pane.h"
 #include "PaneSidebar.h"
@@ -82,13 +83,10 @@ void WorkspaceSplit::SetPaneVisible(int pane, bool visible) {
 }
 
 void WorkspaceSplit::SetInspectorVisible(bool visible) {
-  if (inspectorVisible == visible)
-    return;
-
   inspectorVisible = visible;
   SetViewVisible(inspectorSlot, visible);
   if (!floatingInspector)
-    SetViewVisible(inspector, visible);
+    SetViewVisible(inspector, visible && !selectionView);
 }
 
 void WorkspaceSplit::ApplyGeometry(const WorkspaceLayout &layout, bool quickView,
@@ -229,7 +227,7 @@ bool WorkspaceSplit::AllowsCommand(uint32 action) const {
 void WorkspaceSplit::Focus() { Panel(source).FocusCurrent(); }
 
 void WorkspaceSplit::SwitchPane() {
-  if (quickView)
+  if (QuickView())
     return;
   if (prefs.workspace == Workspace::askr && Panel(source).Current() == PanelPage::Files) {
     Panel(source).Files().ToggleTreeFocus();
@@ -243,11 +241,11 @@ void WorkspaceSplit::SwitchPane() {
 void WorkspaceSplit::RefreshPanels() {
   if (!floatingInspector)
     Inspector().SetQuickViewCloseVisible(quickView);
-  SetInspectorVisible(!floatingInspector &&
+  SetInspectorVisible(selectionView || (!floatingInspector &&
                       (quickView || (prefs.Preview() && !prefs.SinglePane() &&
-                                     !HasPanelPreview())));
+                                     !HasPanelPreview()))));
   UpdatePreviews();
-  menu.SetPreview(prefs, quickView || HasPanelPreview(), InspectorDetached());
+  menu.SetPreview(prefs, QuickView() || HasPanelPreview(), InspectorDetached());
 }
 
 void WorkspaceSplit::RefreshAndFocus() {
@@ -265,21 +263,44 @@ void WorkspaceSplit::ClosePanelTool(int pane) {
 }
 
 void WorkspaceSplit::ApplyWorkspace() {
-  PlaceInspector(quickView ? source == 1 : prefs.inspectorLeft, prefs.splitWeights[2]);
+  PlaceInspector(QuickView() ? source == 1 : prefs.inspectorLeft, prefs.splitWeights[2]);
   for (int i = 0; i < 2; ++i) {
     if (prefs.SinglePane() && Panel(i).Current() == PanelPage::History)
       Panel(i).CloseCurrent();
     Panel(i).EnableTools(prefs.IsSmidja());
-    SetPaneVisible(i, i == source || (!quickView && !prefs.SinglePane()));
+    SetPaneVisible(i, i == source || (!QuickView() && !prefs.SinglePane()));
     Panel(i).Files().SetWorkspace(prefs);
     Panel(i).Files().SetSource(i == source);
   }
   RefreshPanels();
-  ApplyGeometry(prefs, quickView, source);
-  menu.SetWorkspace(prefs, quickView);
+  ApplyGeometry(prefs, QuickView(), source);
+  menu.SetWorkspace(prefs, QuickView());
+}
+
+bool WorkspaceSplit::OpenSelectionView() {
+  if (selectionView || Panel(source).Current() != PanelPage::Files) return false;
+  selectionView = SelectionQuickView::Create(Panel(source).Files());
+  if (!selectionView) return false;
+  inspectorSlot->GroupLayout()->AddView(selectionView);
+  ApplyWorkspace();
+  Panel(source).Files().FocusList();
+  return true;
+}
+
+bool WorkspaceSplit::CloseSelectionView() {
+  if (!selectionView) return false;
+  auto *view = selectionView;
+  selectionView = nullptr;
+  inspectorSlot->GroupLayout()->RemoveView(view);
+  ApplyWorkspace();
+  Window()->UpdateIfNeeded();
+  view->RestoreOrigin();
+  delete view;
+  return true;
 }
 
 bool WorkspaceSplit::PrepareLayoutChange() {
+  CloseSelectionView();
   if ((!floatingInspector && !Inspector().CloseEditor()) || !Panel(0).CloseEditor() ||
       !Panel(1).CloseEditor())
     return false;
@@ -376,7 +397,7 @@ bool WorkspaceSplit::DismissPanelTool() {
 }
 
 bool WorkspaceSplit::ToggleInspector() {
-  if (floatingInspector || prefs.SinglePane() || quickView || HasPanelPreview() ||
+  if (floatingInspector || prefs.SinglePane() || QuickView() || HasPanelPreview() ||
       !CloseVisibleInspectorEditor())
     return false;
   prefs.SetPreview(!prefs.Preview());

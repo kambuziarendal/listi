@@ -17,6 +17,7 @@ struct WorkspaceLayout;
 
 namespace Listi {
 class PanelTools;
+class SelectionQuickView;
 class Shelf;
 constexpr uint32 kSplitChanged = 'swgt';
 constexpr uint32 kDetachInspector = 'idtc', kDockInspector = 'idck';
@@ -47,7 +48,10 @@ public:
   bool InspectorDetached() const { return floatingInspector.has_value(); }
   bool FloatingInspectorAllowsQuit();
   void OpenFloatingInspector(const std::string &editPath);
-  bool QuickView() const { return quickView; }
+  bool QuickView() const { return quickView || selectionView; }
+  SelectionQuickView *SelectionView() const { return selectionView; }
+  bool OpenSelectionView();
+  bool CloseSelectionView();
   bool SetQuickView(bool enabled);
   void RefreshPanels();
 
@@ -82,6 +86,7 @@ private:
   MainWindowMenu &menu;
   int source;
   bool quickView = false;
+  SelectionQuickView *selectionView = nullptr;
   PanelTools *panes[2];
   BGroupView *inspectorSlot;
   ImagePreview *inspector;

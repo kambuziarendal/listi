@@ -96,6 +96,8 @@ public:
   const PaneModel &ExportModel() const { return entries; }
   void BindTransferDestination(Listi::Job &) const;
   bool CancelSelectionGesture();
+  BPoint ScrollPosition();
+  void RestoreScroll(BPoint);
   void FocusList();
   bool FileListContains(const BView *view) const;
   void ToggleTreeFocus();
@@ -181,14 +183,12 @@ private:
   std::vector<std::unique_ptr<PaneEntry>> queryRows;
   void OpenSearchList(const Listi::SavedSearch &);
   bool HandleQueryReply(BMessage &);
-  BPoint ScrollPosition();
   PaneEntry *ScrollRow(const std::string *, float &);
   Listi::VisitPosition CaptureVisit(
       size_t selectionLimit = Listi::VisitPosition::SelectionLimit);
   void RestoreVisit();
   std::optional<Listi::VisitPosition> pendingVisit;
   Listi::VisitPosition::Identity folderIdentity{-1, -1};
-  void RestoreScroll(BPoint);
 
   void StartNavigation(const std::string &, int target = -1,
                        bool trash = false, bool restore = false, bool refresh = false,
