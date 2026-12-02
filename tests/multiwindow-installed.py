@@ -120,7 +120,47 @@ def named_entries(root, browser):
     assert source.read_text() == "link fixture"
 
 
-def run(root, cleanup, entries_only=False):
+def selection_properties(browser, other, folder):
+    names = ("two words.txt", "line\nbreak\n", "quote' and $shell")
+    for name in names:
+        (folder / name).write_bytes(b"selection fixture")
+    hey("set", "SourcePath", "of", "Window", browser, "to", folder)
+    wait_for(lambda: hey("get", "PathReady", "of", "Window", browser) == "true",
+             "selection fixture scanned")
+    def count(prop, window):
+        return hey("count", prop, "of", "Window", window)
+    assert count("SourceSelection", browser) == "0"
+    menu(browser, "All", "Select")
+    wait_for(lambda: count("SourceSelection", browser) == "3", "three selected rows")
+    assert count("SourceSelection", other) == "0"
+    assert count("DestinationSelection", browser) == "0"
+    results = []
+    for i in range(3):
+        raw = subprocess.check_output(["hey", "-o", SIGNATURE, "get", "SourceSelection",
+                                       str(i), "of", "Window", str(browser)], timeout=4)
+        assert raw.endswith(b"\n")
+        results.append(raw[:-1])
+        # Exercise shell command substitution and the argument boundary too.
+        subprocess.run(["sh", "-c", 'record=$(hey -o "$1" get SourceSelection "$2" of Window "$3" && printf .) || exit 1; '
+                        'path=${record%?}; test "${path%?}" = "$4" && test -f "${path%?}"',
+                        "selection", SIGNATURE, str(i), str(browser), raw[:-1]], check=True, timeout=6)
+    assert sorted(results) == sorted(bytes(folder / name) for name in names)
+    for args in (("get", "SourceSelection", "3"), ("get", "SourceSelection"),
+                 ("set", "SourceSelection", "0")):
+        command = [*args, "of", "Window", str(browser)]
+        if args[0] == "set":
+            command += ["to", "bad"]
+        assert subprocess.run(["hey", "-o", SIGNATURE, *command], timeout=4).returncode != 0
+    suites = subprocess.check_output(["hey", SIGNATURE, "getsuites", "of", "Window",
+                                     str(browser)], timeout=4)
+    for prop in ("suite/vnd.Kambuzi-Lister", "Workspace", "SourcePath", "DestinationPath",
+                 "PathReady", "Busy", "SourceSelection", "DestinationSelection"):
+        assert prop.encode() in suites
+    assert hey("get", "Workspace", "of", "Window", browser)
+    assert hey("get", "Busy", "of", "Window", browser) == "false"
+
+
+def run(root, cleanup, entries_only=False, selection_only=False):
     def launch(*args, cwd=None):
         process = subprocess.Popen([APP, *map(str, args)], cwd=cwd, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -140,6 +180,22 @@ def run(root, cleanup, entries_only=False):
         return next(i for i, value in windows().items() if value == path)
 
     paths(first)
+    if selection_only:
+        launch("--new-window", second)
+        paths(first, second)
+        folder = root / "selection"
+        folder.mkdir()
+        browser = index(first)
+        hey("set", "DestinationPath", "of", "Window", browser, "to", second)
+        assert hey("get", "DestinationPath", "of", "Window", browser) == second
+        selection_properties(browser, index(second), folder)
+        hey("set", "SourcePath", "of", "Window", browser, "to", folder / "missing")
+        wait_for(lambda: hey("get", "PathReady", "of", "Window", browser) == "true", "failed scan settled")
+        assert subprocess.run(["hey", "-o", SIGNATURE, "count", "SourceSelection",
+                               "of", "Window", str(browser)], timeout=4).returncode != 0
+        menu(browser, "Quit Listi")
+        assert app.wait(timeout=10) == 0
+        return
     named_entries(root, index(first))
     browser = index(str(root / "entry commands"))
     if entries_only:
@@ -260,9 +316,10 @@ def run(root, cleanup, entries_only=False):
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("--named-entries-only", action="store_true")
+    args.add_argument("--selection-only", action="store_true")
     options = args.parse_args()
     print("TEST installed multiwindow", flush=True)
     with tempfile.TemporaryDirectory(prefix="listi-multi-", dir="/boot/home") as folder:
         with ExitStack() as cleanup:
-            run(Path(folder), cleanup, options.named_entries_only)
+            run(Path(folder), cleanup, options.named_entries_only, options.selection_only)
     print("PASS installed multiwindow", flush=True)
