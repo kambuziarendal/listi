@@ -1,6 +1,6 @@
 # Workflow guide
 
-This guide describes the [0.38.0-51 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51). For revision 37, use the [guide from that release](https://github.com/kambuziarendal/listi/blob/v0.38.0-37/docs/GUIDE.md), but **do not run its physical USB disconnect test**. On either version, finish the write and unmount before disconnecting a FAT drive. [Physical USB incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
+This guide describes the 0.38.1 development source. For the currently published 0.38.0-51 alpha, see its [versioned guide](https://github.com/kambuziarendal/listi/blob/v0.38.0-51/docs/GUIDE.md). Finish the write and unmount before removing a FAT drive. [Physical USB incident](VERIFICATION.md#physical-usb-disconnect-during-copy).
 
 **Start with a task**
 

@@ -2,6 +2,12 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
 
+## 0.38.1-1 (alpha development)
+
+- Play visible audio and video from a local folder with an optional detachable player. Double-click still uses the preferred Haiku application. Audiobook and Podcast views remember listening positions; EPUB books open as pages in Inspector and Quick view.
+- Mark local BFS folders as Music, Podcast, Audiobook, Ebook, Video, Movies or Series. Movie and series hints are optional. Preview organizing loose media by tags or into folders with matching subtitles before applying changes.
+- Browse a selection of photos in display order, review photos by capture date, and update a file's board status from Details. Copy details show per-destination speed; an optional sound marks completion of a copy job.
+
 ## [0.38.0-51 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51)
 
 - The owning browser shows one current action notice. Operations keeps selectable, newest-first receipts with timestamps and full details; failed rows name the recorded cause, and partial transfers begin with the actual counts.
