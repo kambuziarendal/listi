@@ -61,15 +61,14 @@ enum class Swatch { Red, Blue, Background };
 bool PreviewPixels(ImagePreview &preview, Swatch expected) {
   auto middle = preview.ConvertToScreen(BPoint(preview.Bounds().Width()/2, preview.Bounds().Height()/2));
   BRect sample(middle.x-2, middle.y-2, middle.x+2, middle.y+2);
-  BBitmap *raw = nullptr;
-  if (BScreen(preview.Window()).GetBitmap(&raw, false, &sample) != B_OK || !raw)
+  BBitmap bitmap(BRect(0, 0, 4, 4), B_RGB32);
+  if (BScreen(preview.Window()).ReadBitmap(&bitmap, false, &sample) != B_OK)
     return false;
-  std::unique_ptr<BBitmap> bitmap(raw);
   const auto background = ui_color(B_PANEL_BACKGROUND_COLOR);
-  const auto *bits = static_cast<const uint8 *>(bitmap->Bits());
-  for (int y = 0; y <= bitmap->Bounds().IntegerHeight(); ++y) {
-    for (int x = 0; x <= bitmap->Bounds().IntegerWidth(); ++x) {
-      const auto *pixel = bits + y*bitmap->BytesPerRow() + 4*x;
+  const auto *bits = static_cast<const uint8 *>(bitmap.Bits());
+  for (int y = 0; y <= bitmap.Bounds().IntegerHeight(); ++y) {
+    for (int x = 0; x <= bitmap.Bounds().IntegerWidth(); ++x) {
+      const auto *pixel = bits + y*bitmap.BytesPerRow() + 4*x;
       if (expected == Swatch::Red && !(pixel[2] > 190 && pixel[1] < 60 && pixel[0] < 60)) return false;
       if (expected == Swatch::Blue && !(pixel[0] > 185 && pixel[1] < 60 && pixel[2] < 60)) return false;
       if (expected == Swatch::Background &&
