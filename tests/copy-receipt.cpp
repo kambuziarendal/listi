@@ -203,6 +203,37 @@ int main() {
     puts(partial ? "PASS partial copy: skipped occupant, same-size edit excluded, zero refused, moved receipt verified."
                  : "PASS full copy: three delivered files including nested binary, moved receipt verified.");
   }
+  // Abort a real conflict before commit: neither a skip nor a confirmed failure.
+  const auto cancelledOut = root / "cancelled";
+  fs::create_directory(cancelledOut);
+  std::ofstream(cancelledOut / "collision") << "untouched";
+  assert(browser->Lock());
+  left.Navigate(source.c_str());
+  right.Navigate(cancelledOut.c_str());
+  browser->Unlock();
+  Wait(browser, "copy one occupied name", [&] {
+    if (left.IsScanning() || right.IsScanning() || left.Path() != source || right.Path() != cancelledOut)
+      return false;
+    left.FocusList();
+    return left.MatchPattern("collision", true) == 1 && menu(kCopy);
+  });
+  Wait(browser, "abort occupied name", [&] {
+    auto abortButton = dynamic_cast<BButton *>(browser->FindView("Abort"));
+    return abortButton && !abortButton->IsHidden() && abortButton->IsEnabled() && abortButton->Invoke() == B_OK;
+  });
+  Wait(browser, "cancelled job saved", [&] {
+    const auto paths = Listi::SavedCopyReports();
+    if (paths.empty()) return false;
+    std::string title, summary;
+    const auto report = Listi::JobReportStore::OpenSnapshot(paths.front(), title, summary);
+    if (report->copyDestination != cancelledOut) return false;
+    const auto page = report->Page(0, 50);
+    return report->CopyOutcomeSummary().find("0 confirmed copied, 0 skipped, 0 failed, 1 unconfirmed") !=
+        std::string::npos && page.outcomes.size() == 1 && page.outcomes.front().source == source / "collision"
+        && page.outcomes.front().status == "unprocessed" && !page.outcomes.front().detail.empty();
+  });
+  assert(Read(cancelledOut / "collision") == "untouched" && Read(source / "collision") == "input");
+  puts("PASS ordinary conflict Abort: reopened report records no confirmed delivery; both files unchanged");
   // Matching every reported stat field is not proof of matching delivered bytes.
   const auto current = source / "change";
   struct stat same;
