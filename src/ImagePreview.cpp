@@ -4,6 +4,7 @@
 #include "StagingSpace.h"
 #include "AdaptiveScrollView.h"
 #include "ImagePreview.h"
+#include "GitHubEpoch.h"
 #include "WindowOverview.h"
 #include "WorkspaceSplit.h"
 #include "ViewVisibility.h"
@@ -56,10 +57,12 @@ constexpr uint32 kDetachEditor = 'pidt', kDoneEditing = 'pide';
 constexpr size_t kPhotoPixels = 48000000;
 class PhotoBitmapStream : public BBitmapStream {
   const Listi::TransferControl &control;
+  const size_t pixelLimit;
   bool sawHeader = false;
 
 public:
-  explicit PhotoBitmapStream(const Listi::TransferControl &c) : control(c) {}
+  explicit PhotoBitmapStream(const Listi::TransferControl &c, size_t limit = kPhotoPixels)
+      : control(c), pixelLimit(limit) {}
   ssize_t WriteAt(off_t offset, const void *data, size_t size) override {
     try {
       control.Check();
@@ -82,8 +85,8 @@ public:
       if (header.magic != B_TRANSLATOR_BITMAP || header.left != 0 ||
           header.top != 0 || !(width >= 1 && width <= 65535) ||
           !(height >= 1 && height <= 65535) || std::floor(width) != width ||
-          std::floor(height) != height || width * height > kPhotoPixels ||
-          header.rowBytes < width || header.dataSize > kPhotoPixels * 4 ||
+          std::floor(height) != height || width * height > pixelLimit ||
+          header.rowBytes < width || header.dataSize > pixelLimit * 4 ||
           height * header.rowBytes != header.dataSize)
         return B_BAD_DATA;
       sawHeader = true;
@@ -235,6 +238,9 @@ public:
         throw std::runtime_error(Listi::kUnavailableVolumeText);
       CachedPreview file(source, c);
       Inspector::Input input(file.path);
+      if (m->HasInt64("selectedInode") &&
+          !input.MatchesNode(m->GetInt64("selectedDevice", -1), m->GetInt64("selectedInode", -1)))
+        throw std::runtime_error("Selected file is no longer available.");
       kind = Inspector::Identify(Listi::LocationLeaf(source), input);
       off_t length = 0;
       input.GetSize(&length);
@@ -349,6 +355,45 @@ private:
   }
 };
 } // namespace
+std::unique_ptr<BBitmap> Inspector::DecodeComparisonImage(std::string_view bytes,
+                                                          const Listi::TransferControl &control) {
+  constexpr size_t pixelLimit = 4 * 1024 * 1024;
+  uint32 width = 0, height = 0;
+  if (bytes.substr(0, 8) == "\x89PNG\r\n\x1a\n") {
+    if (bytes.size() < 33 || bytes.substr(12, 4) != "IHDR")
+      throw std::runtime_error("Incomplete PNG header");
+    auto dimension = [&](size_t offset) {
+      uint32 value;
+      memcpy(&value, bytes.data() + offset, sizeof(value));
+      return B_BENDIAN_TO_HOST_INT32(value);
+    };
+    width = dimension(16);
+    height = dimension(20);
+  } else if (bytes.substr(0, 2) == "\xff\xd8") {
+    auto photo = ReadPhotoInfo([&](size_t offset, void *out, size_t count) {
+      if (offset > bytes.size() || count > bytes.size() - offset) return false;
+      memcpy(out, bytes.data() + offset, count);
+      return true;
+    });
+    width = photo.width;
+    height = photo.height;
+  } else {
+    return nullptr;
+  }
+  if (!width || !height || width > 65535 || height > 65535 ||
+      uint64(width) * height > pixelLimit || bytes.size() > ComparisonImageLimit)
+    throw std::runtime_error("Invalid image dimensions or image exceeds comparison limit");
+  BMemoryIO input(bytes.data(), bytes.size());
+  PhotoBitmapStream stream(control, pixelLimit);
+  auto status = BTranslatorRoster::Default()->Translate(
+      &input, nullptr, nullptr, &stream, B_TRANSLATOR_BITMAP);
+  control.Check();
+  BBitmap *bitmap = nullptr;
+  if (status != B_OK || stream.DetachBitmap(&bitmap) != B_OK)
+    throw std::runtime_error("Cannot decode this image");
+  return std::unique_ptr<BBitmap>(bitmap);
+}
+
 namespace {
 std::unique_ptr<BBitmap> ResizePreview(std::unique_ptr<BBitmap> image, int maxSize) {
   if (!image || maxSize <= 0)
@@ -509,6 +554,11 @@ void ImagePreview::DetachedFromWindow() {
   replies->Clear();
   BView::DetachedFromWindow();
 }
+void ImagePreview::ShowSelectedFile(const std::string &file, const node_ref &node) {
+  selectedNode = node;
+  ShowFile(file);
+}
+
 bool ImagePreview::ShowFile(const std::string &selection) {
   const std::string p = Listi::InterruptedVolumes().Contains(selection) ? "" : selection;
   if (editor) {
@@ -524,7 +574,10 @@ bool ImagePreview::ShowFile(const std::string &selection) {
     return true;
   if (Listi::InterruptedVolumes().Contains(path))
     Listi::RetireReadWorker(loader);
+  if (Listi::GitHubPath(path) && path != p)
+    text->SetText("");
   path = p;
+  gitHubPreviewEpoch = Listi::gitHubEpoch.load();
   ReloadFile();
   return true;
 }
@@ -615,6 +668,10 @@ void ImagePreview::Request(int requestedPage, bool playback) {
     m.AddInt32("page", requestedPage);
     m.AddBool("play", playback);
     m.AddBool("standalone", standalone);
+    if (selectedNode) {
+      m.AddInt64("selectedDevice", selectedNode->device);
+      m.AddInt64("selectedInode", selectedNode->node);
+    }
     if (loader->PostMessage(&m) != B_OK) {
       submissionFailed = true;
       caption = "Preview reader busy. Select the file again.";
@@ -635,7 +692,7 @@ void ImagePreview::UpdateControls() {
   fileAction->SetLabel(label);
   fileAction->ResizeToPreferred();
   fileAction->SetEnabled(media || canEdit);
-  Listi::SetViewVisible(fileAction, !editor && ready && !path.empty() &&
+  Listi::SetViewVisible(fileAction, !selectedNode && !editor && ready && !path.empty() &&
                        (sourceText || unknown || (media && local)));
   Listi::SetViewVisible(reload, !editor && !path.empty());
   Listi::SetViewVisible(detachEditor, editor);
@@ -651,6 +708,10 @@ void ImagePreview::UpdateControls() {
   Invalidate();
 }
 void ImagePreview::Pulse() {
+  if (Listi::GitHubPath(path) && gitHubPreviewEpoch != Listi::gitHubEpoch.load()) {
+    ShowFile("");
+    if (standalone && Window()) Window()->PostMessage(B_QUIT_REQUESTED);
+  }
   for (auto &reply : terminal->Take())
     MessageReceived(&reply);
 }
@@ -692,7 +753,7 @@ void ImagePreview::MessageReceived(BMessage *m) {
       Request(1);
     return;
   case kFileAction: {
-    if (!ready || path.empty() || Listi::IsVirtual(path) ||
+    if (selectedNode || !ready || path.empty() || Listi::IsVirtual(path) ||
         Listi::InterruptedVolumes().Contains(path))
       return;
     if (kind == Inspector::Kind::Audio || kind == Inspector::Kind::Video) {

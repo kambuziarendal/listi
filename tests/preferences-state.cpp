@@ -15,6 +15,38 @@ int main() {
   Preferences live;
   Preferences other;
   other.Load(BMessage());
+  check(!live.commanderKeys && !other.commanderKeys,
+        "new and older settings both leave Commander shortcuts off");
+  check(!live.copyCompletionSound && !other.copyCompletionSound, "new and legacy preferences are silent");
+  auto disabled = other;
+  disabled.embeddedPlayback = false;
+  Preferences playbackPrefs;
+  playbackPrefs.Load(disabled.Save());
+  check(other.embeddedPlayback && !playbackPrefs.embeddedPlayback, "built-in playback opt-out survives reopen");
+  playbackPrefs.ApplyShared(other.SharedChanges(&disabled));
+  check(playbackPrefs.embeddedPlayback, "built-in playback can be enabled again");
+  Preferences audible = other;
+  audible.copyCompletionSound = true;
+  other.ApplyShared(audible.SharedChanges(&other));
+  Preferences reopenedSound;
+  reopenedSound.Load(other.Save());
+  check(reopenedSound.copyCompletionSound, "copy completion sound survives reopening");
+  other.ApplyShared(live.SharedChanges(&audible));
+  check(!other.copyCompletionSound, "disabling copy sound propagates");
+  auto commander = other;
+  commander.commanderKeys = true;
+  other.ApplyShared(commander.SharedChanges(&other));
+  Preferences withCommander;
+  withCommander.Load(other.Save());
+  check(withCommander.commanderKeys, "Commander shortcuts survive restart");
+  auto unchangedDialog = commander.Save();
+  BMessage noChanges = commander.SharedChanges(&commander);
+  unchangedDialog.AddMessage("sharedChanges", &noChanges);
+  commander.commanderKeys = false;
+  other.ApplyShared(commander.SharedChanges(&other));
+  other.ApplyDialog(unchangedDialog);
+  check(!other.commanderKeys,
+        "turning off Commander shortcuts survives an unrelated stale dialog");
   check(other.separateWindows, "older archives default to separate windows");
   check(!other.operationsInWindow, "older settings keep integrated operations");
   Preferences popupSettings = other;

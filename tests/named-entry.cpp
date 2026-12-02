@@ -48,6 +48,15 @@ int main() {
     Check(!Run(create, {}).errors.empty() && Read(create.destination) == "existing",
           "new file never overwrites another entry");
     unlink(create.destination.c_str());
+    const auto suggestion = SuggestNewFolderName(b);
+    ValidateNewEntryName(b, suggestion); // The inline confirmation saw a free name.
+    Job folderJob{Action::MakeDirectory, {}, Join(b, suggestion)};
+    FreezeLocalJob(folderJob, b);
+    Write(folderJob.destination, "created while queued");
+    const auto collision = Run(folderJob, {});
+    Check(!collision.completed && !collision.errors.empty() &&
+          Read(folderJob.destination) == "created while queued" && !Exists(b + "/New folder 2"),
+          "exclusive mkdir refuses a competitor after confirmation without trying a new name");
     const auto file = a + "/æ $' report.txt";
     Write(file,"original"); chmod(file.c_str(),0640);
     BNode node(file.c_str()); node.WriteAttr("user:note",B_STRING_TYPE,0,"retained",9);

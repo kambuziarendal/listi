@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: MIT
 #include "MainWindowMenu.h"
+#include "MediaFolderKindWindow.h"
+#include "DuplicateReview.h"
+#include "CommandPalette.h"
+#include "GitHubAccount.h"
 #include "WorkspaceSplit.h"
+#include "SelectionQuickView.h"
 #include "Common.h"
 #include "FlatView.h"
+#include "PathListPanel.h"
 #include "FolderTabs.h"
+#include "AlbumWindow.h"
+#include "SpokenCommands.h"
+#include "FolderPlayer.h"
 #include "FolderHistory.h"
 #include "AutomaticHistory.h"
 #include "MainWindow.h"
@@ -90,9 +99,12 @@ void MainWindowMenu::AddFilesMenu() {
   files->AddItem(clipboard);
   files->AddSeparatorItem();
   AddCommand(files, "View", kView, 'V', B_SHIFT_KEY);
+  AddCommand(files, "View as hex", kHexView);
   AddCommand(files, "Edit", kEdit, 'E');
   AddCommand(files, "Edit in external editor", kEditExternally);
   AddCommand(files, "Copy to window…", kCopyToWindow);
+  AddCommand(files, "Copy when backup disk reconnects", kDeferCopy);
+  AddCommand(files, "Check before copying…", kCheckCopy);
   AddCommand(files, "Copy to other panel", kCopy, 'C', B_SHIFT_KEY);
   AddCommand(files, "Move to other panel", kMove, 'M');
   AddCommand(files, "Rename", kRename, 'R');
@@ -100,6 +112,7 @@ void MainWindowMenu::AddFilesMenu() {
   AddCommand(files, "New folder", kMkdir, 'N');
   AddCommand(files, "Move to Trash", kDelete, 'D');
   AddCommand(files, "Restore from Trash", kRestore);
+  AddCommand(files, "Media type of current folder…", Listi::kInspectMediaFolder);
   AddCommand(files, "Folder history…", Listi::kFolderHistory);
   AddCommand(files, "Open saved folder history…", Listi::kOpenSavedFolderHistory);
   AddCommand(files, "Automatic history settings…", Listi::kAutomaticHistorySettings);
@@ -122,6 +135,12 @@ void MainWindowMenu::AddFilesMenu() {
   archives->AddSeparatorItem();
   AddCommand(archives, "Forget archive passwords", 'apfg');
   files->AddItem(archives);
+  AddCommand(files, "Create SHA-256 manifest…", kCreateChecksumManifest);
+  AddCommand(files, "Verify SHA-256 manifest", kVerifyChecksumManifest);
+  AddCommand(files, "Create SFV manifest…", kCreateSfvManifest);
+  AddCommand(files, "Verify SFV manifest", kVerifySfvManifest);
+  AddCommand(files, "Split file…", kSplitFile);
+  AddCommand(files, "Combine file parts…", kCombineParts);
   AddCommand(files, "Export file list…", kExportFileList);
   AddCommand(files, "File type and icon…", kFileTypeIcon);
   AddCommand(files, "Properties...", kProperties, 'I', B_SHIFT_KEY);
@@ -143,6 +162,7 @@ void MainWindowMenu::AddSelectMenu() {
 
 void MainWindowMenu::AddViewMenu() {
   auto viewMenu = new BMenu("View");
+  AddCommand(viewMenu, "Command palette…", Listi::kCommandPalette, 'K', B_SHIFT_KEY);
   auto workspace = new BMenu("Workspace");
   auto einnMessage = new BMessage(kWorkspace);
   einnMessage->AddInt32("workspace", int32(Workspace::einn));
@@ -163,9 +183,13 @@ void MainWindowMenu::AddViewMenu() {
   workspace->AddSeparatorItem();
   AddCommand(workspace, "Customize workspace…", kOpenWorkspaceEditor);
   viewMenu->AddItem(workspace);
+  AddCommand(viewMenu, "File board…", kFileBoard);
+  AddCommand(viewMenu, "Compare folders...", kCompareFolders);
+  AddCommand(viewMenu, "Find duplicate files…", Listi::kFindDuplicates);
   previewMenu = AddCommand(viewMenu, "Inspector panel", kPreviewToggle, 'P');
   inspectorDockItem = AddCommand(viewMenu, "Detach Inspector", Listi::kDetachInspector);
   quickViewMenu = AddCommand(viewMenu, "Quick view", kQuickView, 'P', B_SHIFT_KEY);
+  AddCommand(viewMenu, "Browse selection in Quick view…", Listi::kBrowseSelection);
   treeToggle = AddCommand(viewMenu, "Folder tree", kToggleTree);
   viewMenu->AddSeparatorItem();
   fileView = new BMenu("Active pane view");
@@ -180,6 +204,12 @@ void MainWindowMenu::AddViewMenu() {
   fileView->AddSeparatorItem();
   fileView->AddItem(new BMenuItem("Use workspace default", resetView));
   viewMenu->AddItem(fileView);
+  AddCommand(viewMenu, "Play from this folder…", Listi::kFolderPlay);
+  AddCommand(viewMenu, "Album view…", Listi::kAlbumView);
+  AddCommand(viewMenu, "Audiobooks…", Listi::kAudiobooksView);
+  AddCommand(viewMenu, "Podcasts…", Listi::kPodcastsView);
+  AddCommand(viewMenu, "Music columns (Artist, Title, Album, Track)", kMusicColumns)->SetEnabled(false);
+  AddCommand(viewMenu, "Mail columns (Sender, Subject, Date)", kMailColumns)->SetEnabled(false);
   bankToggle = AddCommand(viewMenu, "Show function buttons", kToggleBank);
   fullBankToggle = AddCommand(viewMenu, "Full action buttons", kToggleFullBank);
   compactActions = new BMenu("Function actions");
@@ -191,11 +221,15 @@ void MainWindowMenu::AddListiMenu() {
   auto view = new BMenu("Listi");
   AddCommand(view, "Switch panel", kSwitch, 'S');
   AddCommand(view, "Same folder in other panel", kSame, 'S', B_SHIFT_KEY);
+  AddCommand(view, "Sign in to GitHub…", Listi::kGitHubAccount);
   AddCommand(view, "Connect to server...", kNetwork, 'K');
   AddCommand(view, "Add to Haiku file panel favorites…", kFilePanelFavorite);
   AddCommand(view, "Refresh", kRefresh, 'L');
   AddCommand(view, "Filter names", kFilter, 'F');
   AddCommand(view, "Find files...", kSearch, 'F', B_SHIFT_KEY);
+  AddCommand(view, "Find similar files…", kFindSimilar);
+  AddCommand(view, "Import selected line-separated path list…", Listi::kImportLineList);
+  AddCommand(view, "Import selected NUL path list…", Listi::kImportPathList);
   AddCommand(view, "Compare folders...", kCompareFolders);
   auto terminalMenu = new BMenu("Terminal here");
   AddCommand(terminalMenu, "Active lister", kTerminal, 'T');
@@ -211,6 +245,8 @@ void MainWindowMenu::AddListiMenu() {
   AddCommand(terminalMenu, "Detached Listi CLI", Listi::kShowFloatingTerminal, 'T', B_SHIFT_KEY);
   AddCommand(terminalMenu, "External terminal window", Listi::kTerminalWindow);
   view->AddItem(terminalMenu);
+  AddCommand(view, "Peek inside folder…", kPeekFolder);
+  AddCommand(view, "Photo calendar…", kPhotoCalendar);
   AddCommand(view, "Operations", kShowJobs, 'O');
   AddCommand(view, "Review interrupted operations…", kReviewRecovery);
   AddCommand(view, "Show Shelf", Listi::kShowShelf);
@@ -219,7 +255,7 @@ void MainWindowMenu::AddListiMenu() {
   AddItem(view);
 }
 
-void MainWindowMenu::SetTransferDirection(const char *direction) {
+void MainWindowMenu::SetTransferDirection(const char *direction, const char *estimate) {
   for (auto action : {kCopy, kMove}) {
     if (auto item = FindItem(action)) {
       BString label(action == kCopy ? "Copy" : "Move");
@@ -227,6 +263,7 @@ void MainWindowMenu::SetTransferDirection(const char *direction) {
         label << ' ' << direction;
       else
         label << " to other panel";
+      if (action == kCopy && *estimate) label << " · " << estimate;
       if (label != item->Label())
         item->SetLabel(label);
       const bool available = direction != nullptr;

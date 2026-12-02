@@ -7,31 +7,36 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+namespace Listi { enum class CopyRule; struct CopyRetry; class DeferredCopy; }
 class BView;
 class BGroupView;
 class BMessageRunner;
+constexpr uint32 kOpenGuidanceDismissed = 'ogad';
 class OperationQueue {
 public:
   explicit OperationQueue(BMessenger main);
   ~OperationQueue();
   int64 Enqueue(const Listi::Job &);
+  void DeferCopy(Listi::Job);
+  void MountsChanged();
+  int64 EnqueueRetry(const Listi::CopyRetry &);
   bool CanUndoBulkRename();
   int64 EnqueueBulkRenameUndo();
   void SetCompact(bool);
   void SetSeparateWindow(bool);
   void Show();
-  void Toggle();
   void Collapse();
   void ErrorInfo(const char *, const char *caption = nullptr);
   void OpenGuidance(const char *, int64 request, const char *caption = nullptr);
   BView *TakeAttentionView();
   bool HasUnreadReceipt(int64 row) const;
+  void DismissOpenGuidance(int64 request);
   bool ErrorDismissed(int64 operation, const char *path = "") const;
   BView *View();
   void Start();
   // Critical state is retained until the owning UI consumes it. Notifications are
   // only wakeups; a lost message must not strand a clipboard lease.
-  std::vector<BMessage> TakeEvents();
+  std::vector<BMessage> TakeEvents(bool copyCompletionSound = false);
   void PresentEvent(BMessage &);
   bool Busy() const { return count.load() > 0; }
   bool Pause(int64 operation);
@@ -40,9 +45,10 @@ public:
   struct JobReport {
     std::string summary;
     std::shared_ptr<const Listi::JobReportStore> details;
+    std::string savedPath;
   };
   static constexpr size_t kFinishedReportLimit = 24;
-  // The newest finished reports by job ID, until cleared or the window closes.
+  // The most recently finished reports, until cleared or the window closes.
   std::shared_ptr<const JobReport> Report(int64 operation);
   void ForgetReports(const std::vector<int64> &presented);
   // With an ID, cancel all only if that job is still running.
@@ -51,21 +57,38 @@ public:
 
 private:
   friend class ProgressView;
+  void PreviewCopyRule(int64 request, Listi::CopyRule);
+  bool ApplyCopyRule(int64 request, int64 preview, bool keepBoth);
+  int64 previewSerial = 0;
+  std::shared_ptr<Listi::CopyRulePreview> rulePreview;
+  bool canPreview = false;
   void NotifyErrorDismissed(int64 operation, const char *path);
+  struct RowNames {
+    std::string brief, full;
+  };
   struct QueuedJob {
     int64 operation = 0;
     Listi::Job job;
+    std::optional<struct stat> retryRevision;
+    std::shared_ptr<Listi::DeferredCopy> deferred;
+    bool ready = false;
+    std::string preparationError;
+    std::shared_ptr<const RowNames> displayName;
   };
-  int64 EnqueueLocked(const Listi::Job &);
+  int64 EnqueueLocked(const Listi::Job &, std::optional<struct stat> retry = {},
+                      std::shared_ptr<Listi::DeferredCopy> deferred = {});
+  void CheckDeferred();
+  bool checkMounts = false, watchingMounts = false;
   void Loop();
   void Publish(const BMessage &);
-  void Finish(BMessage &, std::shared_ptr<Listi::JobReportStore>);
+  void Finish(BMessage &, std::shared_ptr<Listi::JobReportStore>,
+              std::shared_ptr<Listi::JobReportStore> liveOnlyDetails = {});
   bool CancelOne(int64 operation, bool waitingOnly);
   void PublishCancelled(const QueuedJob &);
-  bool Proceed();
+  bool Proceed(bigtime_t *waiting = nullptr);
   Listi::Decision Ask(const std::string &, const Listi::CopyConflict * = nullptr,
                       const std::string *fatDestination = nullptr,
-                      bool skipOnly = false, const std::string *moveAttribute = nullptr);
+                      bool skipOnly = false, bool ftpName = false, const std::string *moveAttribute = nullptr);
   void RefreshAttention();
   BGroupView *dock, *attentionRow;
   class WrappedLabel *attentionText;
@@ -80,13 +103,14 @@ private:
   std::deque<QueuedJob> jobs;
   std::optional<Listi::Job> lastBulkRename;
   std::vector<BMessage> events;
-  std::map<int64, std::shared_ptr<const JobReport>> reports;
+  std::deque<std::pair<int64, std::shared_ptr<const JobReport>>> reports;
   std::unique_ptr<BMessageRunner> eventTimer;
   std::atomic<int> count{0};
   bool paused = false, cancel = false, stopping = false;
   int answer = -1;
   int64 conflictSerial = 0, operationSerial = 0;
   int64 runningOperation = 0;
-  bool allowKeepBoth = false, askingFat = false, separateOnly = false;
+  std::shared_ptr<const RowNames> runningName;
+  bool allowKeepBoth = false, askingFat = false, askingFtpName = false, separateOnly = false;
   bool awaitingAnswer = false;
 };

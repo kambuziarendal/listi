@@ -122,6 +122,38 @@ int main() {
           "Smiðja sidebar options include Recent folders");
     if (recent)
       recent->SetMarked(true);
+    tabs->Select(4);
+    auto click = [&](const char *button) {
+      BMessage event(*Control<BButton>(window, button)->Message());
+      window->MessageReceived(&event);
+    };
+    auto pick = [&](const char *field, int index) {
+      auto *entry = Control<BMenuField>(window, field)->Menu()->ItemAt(index);
+      Check(entry != nullptr, field);
+      if (!entry) std::exit(2);
+      entry->SetMarked(true);
+      if (entry->Message()->what) {
+        BMessage event(*entry->Message());
+        window->MessageReceived(&event);
+      }
+    };
+    pick("Dock:", 2);
+    click("Update toolbar");
+    Control<BTextControl>(window, "toolbar name")->SetText("Foto");
+    pick("Dock:", 0);
+    click("New toolbar");
+    for (int command : {2, 1, 2}) {
+      pick("Command:", command);
+      click("Add button");
+    }
+    click("Remove button");
+    Control<BTextControl>(window, "button label")->SetText("Edit photo");
+    click("Relabel");
+    click("Earlier button");
+    pick("Move button to:", 0);
+    click("Move to toolbar");
+    pick("Move button to:", 1);
+    click("Move to toolbar");
     tabs->Select(2);
     Control<BTextControl>(window, "profile name")->SetText("Small screen");
     BMessage add(*Control<BButton>(window, "create profile")->Message());
@@ -166,7 +198,18 @@ int main() {
         "saved layout preserves reordered actions and explicit adaptation");
   Check(!layout.actionButtons.empty() && layout.actionButtons.back() == 12,
         "saved layout retains the floating CLI action");
+  const auto &bars = layout.toolbars.bars;
+  const bool correct = bars.size() == 2 && bars[0].dock == ToolbarDock::Between &&
+      bars[1].name == "Foto" && bars[1].dock == ToolbarDock::Top &&
+      bars[1].items.size() == 2 && bars[1].items[0].command == 2 &&
+      bars[1].items[1].command == 1 && bars[1].items[1].label == "Edit photo" &&
+      bars[1].items[0].id != bars[1].items[1].id;
+  Check(correct, "toolbar locations, duplicate removal, move and relabel survive Save");
   const auto *profile = profiles.Find("Small screen");
+  Check(profile && profile->layout.toolbars.bars.size() == 2 &&
+            correct && profile->layout.toolbars.bars[1].items.size() == 2 &&
+            profile->layout.toolbars.bars[1].items[1].id == bars[1].items[1].id,
+        "named profile captures stable item identity after cross-toolbar moves");
   Check(profile && profile->layout.adaptive &&
             layout.smidjaSidebar[0] == SidebarMode::Favorites &&
             profile->layout.smidjaSidebar[0] == SidebarMode::Favorites &&

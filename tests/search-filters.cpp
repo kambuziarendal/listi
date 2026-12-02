@@ -32,25 +32,55 @@ int main() {
   f.minimumSize = "2"; f.maximumSize = "1"; rejects([&] { CompileSearchFilters(f); }, "reversed size interval refused");
   f = {}; f.minimumSize = "2 MiB"; f.maximumSize = "1 GiB"; c = CompileSearchFilters(f);
   check(c.minimum == 2097152 && c.maximum == 1073741824, "binary size units resolved without floating point");
-  f = {}; f.fromDate = "2024-02-29"; f.throughDate = "2024-02-29"; c = CompileSearchFilters(f);
-  st.st_mtime = c.from; check(c.Matches("a", st), "from calendar day included");
-  st.st_mtime = c.until - 1; check(c.Matches("a", st), "last second of through calendar day included");
-  st.st_mtime = c.until; check(!c.Matches("a", st), "following midnight excluded");
-  st.st_mtime = c.from - 1; check(!c.Matches("a", st), "second before from excluded");
-  st.st_crtime = c.from; f.created = true; check(CompileSearchFilters(f).Matches("a", st), "creation uses Haiku birth time, not modification or ctime");
+  const char *old = getenv("TZ"); std::string savedTZ = old ? old : ""; bool hadTZ = old;
+  auto zone = [](const char *id) { setenv("TZ", id, 1); tzset(); };
+  zone("UTC");
+  constexpr time_t leapDay = 1709164800; // 2024-02-29 00:00 UTC
+  f = {}; f.fromDate = f.throughDate = "2024-02-29"; c = CompileSearchFilters(f);
+  st.st_mtime = leapDay; check(c.Matches("a", st), "from calendar day included");
+  st.st_mtime = leapDay + 86400 - 1; check(c.Matches("a", st), "last second of through calendar day included");
+  st.st_mtime = leapDay + 86400; check(!c.Matches("a", st), "following midnight excluded");
+  st.st_mtime = leapDay - 1; check(!c.Matches("a", st), "second before from excluded");
+  st.st_crtime = leapDay; f.created = true; check(CompileSearchFilters(f).Matches("a", st), "creation uses Haiku birth time, not modification or ctime");
   for (auto date : {"2023-02-29", "2024-13-01", "2024-04-31", "24-01-01", "2024-01-00", "1969-01-01"}) {
     f.fromDate = date; rejects([&] { CompileSearchFilters(f); }, "invalid calendar date refused");
   }
   f.fromDate = "2024-03-01"; rejects([&] { CompileSearchFilters(f); }, "reversed date interval refused");
-  f = {}; f.fromDate = "1970-01-01"; check(CompileSearchFilters(f).from != INT64_MIN, "epoch-day local timezone accepted");
-  // Haiku uses ICU timezone IDs; change only this process, not system settings.
-  const char *old = getenv("TZ"); std::string savedTZ = old ? old : ""; bool hadTZ = old;
-  setenv("TZ", "Europe/Oslo", 1); tzset();
-  f = {}; f.fromDate = f.throughDate = "2024-03-31"; c = CompileSearchFilters(f);
-  check(c.until - c.from == 23 * 3600, "spring daylight-saving day has 23 hours");
-  f.fromDate = f.throughDate = "2024-10-27"; c = CompileSearchFilters(f);
-  check(c.until - c.from == 25 * 3600, "autumn daylight-saving day has 25 hours");
-  if (hadTZ) setenv("TZ", savedTZ.c_str(), 1); else unsetenv("TZ"); tzset();
+  auto matchesAt = [&](time_t stamp) {
+    st.st_mtime = stamp;
+    return c.Matches("a", st);
+  };
+  auto interval = [&](const char *from, const char *through) {
+    f = {};
+    f.fromDate = from;
+    f.throughDate = through;
+    c = CompileSearchFilters(f);
+  };
+  auto dayMatches = [&](const char *day, time_t first, time_t next) {
+    interval(day, day);
+    return !matchesAt(first - 1) && matchesAt(first) &&
+           matchesAt(next - 1) && !matchesAt(next);
+  };
+  interval("1970-01-01", "");
+  check(matchesAt(0) && !matchesAt(-1), "epoch-day local timezone accepted");
+  zone("Europe/Oslo");
+  check(dayMatches("2024-03-31", 1711839600, 1711922400), "spring daylight-saving day has 23 hours");
+  check(dayMatches("2024-10-27", 1729980000, 1730070000), "autumn daylight-saving day has 25 hours");
+  zone("America/Havana");
+  check(dayMatches("2024-03-10", 1710046800, 1710129600), "a day starting at 01:00 remains searchable");
+  interval("2024-11-03", "");
+  check(!matchesAt(1730606399) && matchesAt(1730608200) && matchesAt(1730611800),
+        "both occurrences of 00:30 are on or after the requested day");
+  interval("", "2024-11-02");
+  check(matchesAt(1730606399) && !matchesAt(1730608200) && !matchesAt(1730611800),
+        "neither occurrence of 00:30 belongs to the previous day");
+  // This rollback was one minute AFTER midnight: two Oct 31 instants
+  // enclose an Oct 30 instant. No single timestamp interval is correct.
+  zone("America/Goose_Bay");
+  interval("2004-10-31", "2004-10-31");
+  check(matchesAt(1099191600) && !matchesAt(1099193400) && matchesAt(1099195200),
+        "the local date, not a continuous interval, selects each file");
+  zone("UTC");
   f = {}; f.extension = std::string("pdf\0x", 5); rejects([&] { CompileSearchFilters(f); }, "embedded NUL refused");
   f.extension = std::string(256, 'x'); rejects([&] { CompileSearchFilters(f); }, "oversized filter refused");
   f = {}; f.minimumSize = "0"; c = CompileSearchFilters(f);
@@ -64,8 +94,8 @@ int main() {
   std::ofstream(root + "/other.txt") << "12345678";
   symlink((root + "/nested.pdf/big.PDF").c_str(), (root + "/linked.pdf").c_str());
   f = {}; f.extension = "pdf"; f.minimumSize = "8"; f.maximumSize = "8";
-  f.fromDate = f.throughDate = "2024-02-29"; c = CompileSearchFilters(f);
-  utimbuf times{time_t(c.from), time_t(c.until - 1)}; utime((root + "/nested.pdf/big.PDF").c_str(), &times);
+  f.fromDate = f.throughDate = "2024-02-29";
+  utimbuf times{leapDay, leapDay + 86400 - 1}; utime((root + "/nested.pdf/big.PDF").c_str(), &times);
   SearchRequest r; r.root = root; r.filters = f;
   std::vector<SearchHit> hits;
   auto run = [&] { hits.clear(); return SearchFiles(r, [] { return true; }, [&](const auto &h) { hits.push_back(h); return true; }); };
@@ -93,5 +123,6 @@ int main() {
   check(SavedSearches::Load(file).Find(item.name)->request.filters.extension == "pdf", "filters survive actual atomic disk save/load");
   unlink(file.c_str()); unlink((root + "/small.pdf").c_str()); unlink((root + "/nested.pdf/big.PDF").c_str());
   unlink((root + "/other.txt").c_str()); unlink((root + "/linked.pdf").c_str()); rmdir((root + "/nested.pdf").c_str()); rmdir(root.c_str());
+  if (hadTZ) setenv("TZ", savedTZ.c_str(), 1); else unsetenv("TZ"); tzset();
   std::cout << checks << " checks, " << failures << " failures\n"; return failures ? 1 : 0;
 }

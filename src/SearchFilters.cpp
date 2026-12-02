@@ -43,10 +43,14 @@ int64_t Size(const std::string &raw) {
     throw std::runtime_error("File size is too large.");
   return value * factor;
 }
-int64_t Date(const std::string &raw, bool nextDay) {
+int64_t CalendarDay(const struct tm &date) {
+  return (int64_t(date.tm_year) + 1900) * 10000 +
+         (date.tm_mon + 1) * 100 + date.tm_mday;
+}
+int64_t Date(const std::string &raw) {
   auto s = Trim(raw);
   if (s.empty())
-    return INT64_MIN;
+    return 0;
   auto invalid = [] {
     throw std::runtime_error(
         "Use a valid local date: YYYY-MM-DD (1970 to 9999).");
@@ -64,21 +68,12 @@ int64_t Date(const std::string &raw, bool nextDay) {
   date.tm_year = year - 1900;
   date.tm_mon = month - 1;
   date.tm_mday = day;
+  date.tm_hour = 12;
   date.tm_isdst = -1;
-  time_t stamp = mktime(&date);
-  if (stamp == time_t(-1) || date.tm_year != year - 1900 ||
+  if (mktime(&date) == time_t(-1) || date.tm_year != year - 1900 ||
       date.tm_mon != month - 1 || date.tm_mday != day)
     invalid();
-  if (nextDay) {
-    ++date.tm_mday;
-    date.tm_hour = date.tm_min = date.tm_sec = 0;
-    date.tm_isdst = -1;
-    time_t next = mktime(&date);
-    if (next <= stamp)
-      invalid();
-    stamp = next;
-  }
-  return stamp;
+  return CalendarDay(date);
 }
 }
 bool SearchFilters::Active() const {
@@ -106,9 +101,9 @@ CompiledSearchFilters CompileSearchFilters(const SearchFilters &f) {
   if (out.minimum >= 0 && out.maximum >= 0 && out.minimum > out.maximum)
     throw std::runtime_error(
         "Minimum file size must not exceed maximum file size.");
-  out.from = Date(f.fromDate, false);
-  out.until = Date(f.throughDate, true);
-  if (out.from != INT64_MIN && out.until != INT64_MIN && out.from >= out.until)
+  out.fromDay = Date(f.fromDate);
+  out.throughDay = Date(f.throughDate);
+  if (out.fromDay && out.throughDay && out.fromDay > out.throughDay)
     throw std::runtime_error("From date must not be later than through date.");
   return out;
 }
@@ -123,11 +118,16 @@ bool CompiledSearchFilters::Matches(const std::string &path,
     return false;
   if (maximum >= 0 && st.st_size > maximum)
     return false;
-  int64_t stamp = created ? st.st_crtime : st.st_mtime;
-  if (from != INT64_MIN && stamp < from)
-    return false;
-  if (until != INT64_MIN && stamp >= until)
-    return false;
+  if (fromDay || throughDay) {
+    // A clock rollback can repeat midnight or even cross back into yesterday.
+    const time_t stamp = created ? st.st_crtime : st.st_mtime;
+    struct tm local {};
+    if (!localtime_r(&stamp, &local))
+      return false;
+    const auto day = CalendarDay(local);
+    if ((fromDay && day < fromDay) || (throughDay && day > throughDay))
+      return false;
+  }
   if (!extension.empty()) {
     auto name = FoldName(path.substr(path.find_last_of('/') + 1));
     auto suffix = FoldName("." + extension);

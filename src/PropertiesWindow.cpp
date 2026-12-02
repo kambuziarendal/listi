@@ -1,8 +1,14 @@
+#include <Screen.h>
 // SPDX-License-Identifier: MIT
 #include "AdaptiveScrollView.h"
 #include "ColumnRows.h"
 #include "PropertiesWindow.h"
 #include "FileProperties.h"
+#include "FolderSize.h"
+#include "ViewVisibility.h"
+#include <StringForSize.h>
+#include <Font.h>
+#include "PathList.h"
 #include "ThemeTextView.h"
 #include "Utf8Prefix.h"
 #include <Button.h>
@@ -12,6 +18,7 @@
 #include <algorithm>
 #include "AdaptiveColumnList.h"
 #include <ColumnTypes.h>
+#include <GroupView.h>
 #include <LayoutBuilder.h>
 #include <MenuField.h>
 #include <MenuItem.h>
@@ -30,6 +37,8 @@ using namespace Listi;
 constexpr uint32 kRefresh = 'prrf', kEdit = 'pred', kNew = 'prnw',
                  kSave = 'prsv', kRemove = 'prrm', kDiscard = 'prdc',
                  kPermissions = 'prpm', kFinished = 'prdn', kCanQuit = 'prcq';
+constexpr uint32 kMeasureSize = 'prsz', kSizeFinished = 'prsf',
+                 kSizeOmissions = 'prso', kSizeBreakdown = 'prsb', kAdvanced = 'prad';
 std::mutex windowsMutex;
 std::vector<BMessenger> propertyWindows;
 struct AttributeRow : BRow {
@@ -46,7 +55,8 @@ struct AttributeRow : BRow {
     SetField(new BStringField(preview.c_str()), 2);
   }
 };
-constexpr uint32 kMakeSearchable = 'mkix';
+constexpr uint32 kMakeSearchable = 'mkix', kComment = 'prcm';
+constexpr const char *kCommentAttribute = "Media:Comment";
 struct Delivery {
   std::string completion;
   std::mutex mutex;
@@ -54,6 +64,11 @@ struct Delivery {
   std::shared_ptr<PropertySession> session;
   std::string error;
   bool changed = false;
+};
+struct SizeDelivery {
+  std::atomic_bool cancelled{false};
+  std::mutex mutex;
+  FolderSizeResult result;
 };
 class PropertiesWindow : public BWindow {
   std::shared_ptr<PropertySession> session;
@@ -69,9 +84,21 @@ class PropertiesWindow : public BWindow {
   BPopUpMenu *types;
   BMenuField *typeField;
   BButton *save, *remove, *discard, *edit, *create, *refresh, *apply;
-  BButton *showColumn, *index;
+  BButton *showColumn, *index, *comment;
+  BGroupView *sizeGroup, *editor;
+  BStringView *folderName, *created, *modified;
+  BButton *advanced;
+  bool expanded = false;
+  BButton *measureSize, *showOmissions, *showBreakdown;
+  ThemeTextView *breakdown;
+  BView *breakdownScroll;
+  ThemeTextView *omittedPaths;
+  BView *omissionScroll;
+  BStringView *sizeTotal, *sizeCounts, *sizeExclusions;
+  std::shared_ptr<SizeDelivery> sizeScan;
+  bool discardSizeScan = false;
   bool busy = false, creating = false, confirmRemove = false;
-  bool stale = false, retainPermissions = false;
+  bool stale = false, retainPermissions = false, editingComment = false;
   std::string originalName, originalValue, cleanPermissions;
   type_code originalType = B_STRING_TYPE;
   mode_t permissionBase = 0;
@@ -106,16 +133,193 @@ class PropertiesWindow : public BWindow {
     line->SetTruncation(B_TRUNCATE_MIDDLE);
     return line;
   }
+  void SizeStatus(const std::string &total, const std::string &exclusions = {},
+                  const std::string &omissions = {},
+                  const std::string &children = {}) {
+    sizeCounts->SetText("");
+    SetViewVisible(sizeCounts, false);
+    SetViewVisible(sizeExclusions, !exclusions.empty());
+    sizeTotal->SetText(total.c_str());
+    sizeTotal->SetToolTip(total.c_str());
+    sizeExclusions->SetText(exclusions.c_str());
+    sizeExclusions->SetToolTip(exclusions.empty() ? nullptr : exclusions.c_str());
+    ResetSizeDetails(*omittedPaths, *omissionScroll, *showOmissions,
+                     omissions, "Show omissions");
+    SetViewVisible(showOmissions, !omissions.empty());
+    ResetSizeDetails(*breakdown, *breakdownScroll, *showBreakdown,
+                     children, "Show breakdown");
+  }
+  static void ResetSizeDetails(ThemeTextView &view, BView &scroll, BButton &button,
+                               const std::string &text, const char *label) {
+    view.SetText(text.c_str());
+    view.ScrollTo(0, 0);
+    if (!scroll.IsHidden(&scroll))
+      scroll.Hide();
+    button.SetLabel(label);
+    button.SetEnabled(!text.empty());
+  }
+  static void ToggleSizeDetails(BView &scroll, BButton &button,
+                                const char *show, const char *hide) {
+    if (!button.IsEnabled())
+      return;
+    if (scroll.IsHidden(&scroll)) {
+      scroll.Show();
+      button.SetLabel(hide);
+    } else {
+      scroll.Hide();
+      button.SetLabel(show);
+    }
+  }
+  void ClearSizeScan() {
+    if (sizeScan) {
+      discardSizeScan = true;
+      sizeScan->cancelled.store(true);
+    }
+    SizeStatus("Contents: not counted");
+  }
+  void SizeControls() {
+    const bool folder = S_ISDIR(snapshot.stat.st_mode);
+    if (folder && sizeGroup->IsHidden(sizeGroup))
+      sizeGroup->Show();
+    else if (!folder && !sizeGroup->IsHidden(sizeGroup))
+      sizeGroup->Hide();
+    SetViewVisible(folderName, folder);
+    SetViewVisible(created, folder);
+    SetViewVisible(modified, folder);
+    SetViewVisible(advanced, folder);
+    SetViewVisible(editor, session && (!folder || expanded));
+    advanced->SetLabel(expanded ? "Hide advanced details" : "Advanced details…");
+    measureSize->SetLabel(sizeScan ? "Cancel scan" : "Calculate folder size");
+    measureSize->SetEnabled(sizeScan ? !sizeScan->cancelled.load()
+                                     : folder && !busy && !stale);
+  }
+  void MeasureSize() {
+    if (sizeScan) {
+      sizeScan->cancelled.store(true);
+      SizeStatus("Cancelling folder-size scan...");
+      SizeControls();
+      return;
+    }
+    if (busy || stale || !S_ISDIR(snapshot.stat.st_mode))
+      return;
+    auto holder = std::make_shared<SizeDelivery>();
+    BMessenger target(this);
+    try {
+      std::thread([holder, target, originalPath = path, expected = snapshot.stat] {
+        FolderSizeResult result;
+        try {
+          result = MeasureFolderSize(originalPath, expected, holder->cancelled);
+        } catch (const std::exception &error) {
+          result.errors = 1;
+          result.omissions.push_back({originalPath, error.what()});
+        }
+        {
+          std::lock_guard<std::mutex> lock(holder->mutex);
+          holder->result = std::move(result);
+        }
+        target.SendMessage(kSizeFinished);
+      }).detach();
+      sizeScan = std::move(holder);
+      SizeStatus("Scanning folder...");
+    } catch (const std::system_error &error) {
+      SizeStatus("Could not start the folder-size scan.", error.what());
+    }
+    SizeControls();
+  }
+  void SizeFinished() {
+    if (!sizeScan)
+      return;
+    auto holder = std::move(sizeScan);
+    if (discardSizeScan) {
+      discardSizeScan = false;
+      SizeControls();
+      return;
+    }
+    std::lock_guard<std::mutex> lock(holder->mutex);
+    const auto &result = holder->result;
+    std::ostringstream total, exclusions, omissions, children;
+    char readable[64];
+    if (!result.Partial() && result.entries.empty())
+      total << "Empty folder";
+    else
+      total << (result.Partial() ? "Partial: " : "Contents: ")
+            << string_for_size(result.bytes, readable, sizeof(readable));
+    if (result.cancelled)
+      total << " (cancelled)";
+    std::ostringstream counts;
+    counts << result.files << (result.files == 1 ? " file" : " files")
+           << " · " << result.folders << (result.folders == 1 ? " subfolder" : " subfolders");
+    if (result.duplicateLinks || result.symlinks || result.special ||
+        result.otherVolumes || result.errors)
+      exclusions << "Some entries were not counted.";
+    children << "Exact file content: " << result.bytes << " bytes\n";
+    if (!exclusions.str().empty())
+      children << "Skipped: " << result.duplicateLinks << " duplicate hard links, "
+               << result.symlinks << " symbolic links, " << result.special
+               << " special entries, " << result.otherVolumes << " other-volume entries, "
+               << result.errors << " errors detected\n";
+    if (result.omissionsLimited)
+      omissions << "Only the first " << result.omissions.size()
+                << " distinct omissions are listed.\n";
+    for (const auto &omission : result.omissions)
+      omissions << DisplayPathBytes(omission.path) << ": " << omission.reason << '\n';
+    if (!result.entries.empty() || !result.Partial()) {
+      children << (result.Partial() ? "Partial: " : "")
+               << "Logical bytes by modification age at scan start\n";
+      for (const auto &band : result.ages.bands) {
+        // Round the share to ten steps; keep a nonzero contribution visible.
+        const int steps = band.bytes
+            ? std::max(1, int(10.0L * band.bytes / result.bytes + 0.5L)) : 0;
+        children << band.label << ": " << band.files
+                 << (band.files == 1 ? " file, " : " files, ") << band.bytes << " B  ["
+                 << std::string(steps, '#') << std::string(10 - steps, '.') << "]\n";
+      }
+    }
+    if (!result.entries.empty()) {
+      children << "\n";
+      children << "Largest first. Shared file bytes go to the first entry by name.\n";
+      if (result.rootChanged)
+        children << "The folder or its path changed. Entries reflect the scan, not the current folder.\n";
+      for (const auto &entry : result.entries) {
+        children << entry.bytes << " B  " << DisplayPathBytes(entry.name)
+                 << (entry.directory ? "/" : "");
+        if (entry.Partial())
+          children << "  [partial]";
+        if (entry.cancelled)
+          children << " [cancelled]";
+        if (entry.otherVolumes)
+          children << " [" << entry.otherVolumes << " other-volume omitted]";
+        if (entry.errors)
+          children << " [" << entry.errors << " errors]";
+        if (entry.duplicateLinks)
+          children << " [" << entry.duplicateLinks << " duplicate hard links skipped]";
+        if (entry.symlinks)
+          children << " [" << entry.symlinks << " symbolic links skipped]";
+        if (entry.special)
+          children << " [" << entry.special << " special entries skipped]";
+        children << '\n';
+      }
+    }
+    SizeStatus(total.str(), exclusions.str(), omissions.str(),
+               result.entries.empty() && result.Partial() ? "" : children.str());
+    sizeCounts->SetText(counts.str().c_str());
+    SetViewVisible(sizeCounts, true);
+    sizeTotal->SetToolTip((std::to_string(result.bytes) + " logical bytes counted").c_str());
+    SizeControls();
+  }
   void Controls() {
+    SizeControls();
     const bool ready = !busy && !stale;
     bool writable = (editing && editing->editable) || creating;
-    name->SetEnabled(ready && creating);
+    name->SetEnabled(ready && creating && !editingComment);
     value->MakeEditable(ready && writable);
-    typeField->SetEnabled(ready && creating);
+    typeField->SetEnabled(ready && creating && !editingComment);
     save->SetEnabled(ready && writable);
     remove->SetEnabled(ready && editing && editing->editable);
     discard->SetEnabled(!busy && (!stale || PermissionDirty()));
     edit->SetEnabled(ready);
+    comment->SetEnabled(ready && snapshot.supportsFileComment);
+    save->SetLabel(editingComment ? "Save comment" : "Save attribute");
     showColumn->SetEnabled(ready && pane.IsValid());
     index->SetEnabled(ready && session);
     create->SetEnabled(ready && snapshot.writableKind);
@@ -127,6 +331,7 @@ class PropertiesWindow : public BWindow {
   }
   void Reset(bool keepPermissionDraft = false) {
     editing.reset();
+    editingComment = false;
     creating = false;
     confirmRemove = false;
     originalName = "";
@@ -211,6 +416,13 @@ public:
       : BWindow(BRect(100, 90, 850, 710), "Listi: Properties", B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS),
         pane(owner), path(p) {
+    const auto leaf = path.substr(path.find_last_of('/') + 1);
+    folderName = Line("folder name", leaf.empty() ? path.c_str() : leaf.c_str());
+    folderName->SetFont(be_bold_font);
+    created = Line("folder created", "");
+    modified = Line("folder modified", "");
+    advanced = new BButton("Advanced details…", new BMessage(kAdvanced));
+    editor = new BGroupView(B_VERTICAL, 6);
     location = Line("property path", p.c_str());
     location->SetToolTip(p.c_str());
     details = new ThemeTextView("property details", B_PANEL_BACKGROUND_COLOR,
@@ -219,6 +431,47 @@ public:
     details->MakeSelectable(true);
     details->SetExplicitMinSize(BSize(0, 62));
     details->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 72));
+    sizeGroup = new BGroupView(B_VERTICAL, 2);
+    sizeGroup->SetExplicitMinSize(BSize(std::min(460.0f, BScreen(this).Frame().Width() - 40), B_SIZE_UNSET));
+    measureSize = new BButton("Calculate folder size", new BMessage(kMeasureSize));
+    sizeTotal = Line("folder size total", "Contents: not counted");
+    sizeCounts = Line("folder size counts", "");
+    sizeExclusions = Line("folder size exclusions", "");
+    showBreakdown = new BButton("Show breakdown", new BMessage(kSizeBreakdown));
+    showBreakdown->SetEnabled(false);
+    breakdown = new ThemeTextView("folder size breakdown",
+                                   B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
+    breakdown->MakeEditable(false);
+    breakdown->MakeSelectable(true);
+    breakdown->SetWordWrap(true);
+    breakdownScroll =
+        new Listi::AdaptiveScrollView("folder size breakdown list", breakdown, false);
+    breakdownScroll->SetExplicitMinSize(BSize(0, 76));
+    breakdownScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 132));
+    showOmissions = new BButton("Show omissions", new BMessage(kSizeOmissions));
+    showOmissions->SetEnabled(false);
+    omittedPaths = new ThemeTextView("folder size omissions",
+                                     B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
+    omittedPaths->MakeEditable(false);
+    omittedPaths->MakeSelectable(true);
+    omittedPaths->SetWordWrap(true);
+    omissionScroll =
+        new Listi::AdaptiveScrollView("folder size omission list", omittedPaths, false);
+    omissionScroll->SetExplicitMinSize(BSize(0, 70));
+    omissionScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 96));
+    BLayoutBuilder::Group<>(sizeGroup)
+        .Add(sizeTotal)
+        .Add(sizeCounts)
+        .AddGroup(B_HORIZONTAL, 8)
+        .Add(measureSize)
+        .Add(showBreakdown)
+        .End()
+        .AddGroup(B_HORIZONTAL, 8)
+        .Add(sizeExclusions)
+        .Add(showOmissions)
+        .End()
+        .Add(breakdownScroll)
+        .Add(omissionScroll);
     permissions = new BTextControl("property permissions",
                                    "Permissions (octal):", "", nullptr);
     apply = new BButton("Apply permissions", new BMessage(kPermissions));
@@ -235,6 +488,8 @@ public:
     attributes->SetInvocationMessage(new BMessage(kEdit));
     attributes->SetTarget(this);
     attributes->SetExplicitMinSize(BSize(300, 100));
+    comment = new BButton("File comment…", new BMessage(kComment));
+    comment->SetToolTip("Read or edit the Media:Comment text on a regular BFS file.");
     edit = new BButton("Edit selected", new BMessage(kEdit));
     showColumn =
         new BButton("Show in Details", new BMessage(kShowAttributeColumn));
@@ -246,9 +501,7 @@ public:
     name->TextView()->SetMaxBytes(254);
     types = new BPopUpMenu("attribute types");
     types->SetRadioMode(true);
-    for (type_code type :
-         {B_STRING_TYPE, B_BOOL_TYPE, B_INT32_TYPE, B_UINT32_TYPE, B_INT64_TYPE,
-          B_UINT64_TYPE, B_FLOAT_TYPE, B_DOUBLE_TYPE}) {
+    for (type_code type : EditableAttributeTypes) {
       auto message = new BMessage('prty');
       message->AddInt32("type", type);
       types->AddItem(new BMenuItem(AttributeTypeName(type).c_str(), message));
@@ -267,17 +520,15 @@ public:
     discard = new BButton("Discard draft", new BMessage(kDiscard));
     status = Line("property status", "Reading properties...");
     auto close = new BButton("Close", new BMessage(B_QUIT_REQUESTED));
-    BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
-        .SetInsets(10)
-        .Add(location)
+    BLayoutBuilder::Group<>(editor)
         .Add(details)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(permissions)
         .Add(apply)
-        .Add(refresh)
         .End()
         .Add(attributes)
         .AddGroup(B_HORIZONTAL, 8)
+        .Add(comment)
         .Add(edit)
         .Add(create)
         .Add(showColumn)
@@ -295,9 +546,25 @@ public:
         .Add(remove)
         .Add(discard)
         .AddGlue()
+        .End();
+    BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
+        .SetInsets(10)
+        .Add(folderName)
+        .Add(sizeGroup)
+        .Add(location)
+        .Add(created)
+        .Add(modified)
+        .Add(advanced)
+        .Add(editor)
+        .AddGlue()
+        .Add(status)
+        .AddGroup(B_HORIZONTAL, 8)
+        .Add(refresh)
+        .AddGlue()
         .Add(close)
-        .End()
-        .Add(status);
+        .End();
+    omissionScroll->Hide();
+    breakdownScroll->Hide();
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     {
@@ -310,6 +577,8 @@ public:
     PostMessage(kRefresh);
   }
   ~PropertiesWindow() override {
+    if (sizeScan)
+      sizeScan->cancelled.store(true);
     std::lock_guard<std::mutex> lock(windowsMutex);
     propertyWindows.erase(std::remove(propertyWindows.begin(),
                                       propertyWindows.end(), BMessenger(this)),
@@ -328,6 +597,28 @@ public:
   }
   void MessageReceived(BMessage *message) override {
     switch (message->what) {
+    case kAdvanced:
+      if (expanded && (Dirty() || PermissionDirty())) {
+        Status("Save or Discard the draft before hiding advanced details.");
+        break;
+      }
+      expanded = !expanded;
+      SizeControls();
+      break;
+    case kMeasureSize:
+      MeasureSize();
+      break;
+    case kSizeFinished:
+      SizeFinished();
+      break;
+    case kSizeOmissions:
+      ToggleSizeDetails(*omissionScroll, *showOmissions,
+                        "Show omissions", "Hide omissions");
+      break;
+    case kSizeBreakdown:
+      ToggleSizeDetails(*breakdownScroll, *showBreakdown,
+                        "Show breakdown", "Hide breakdown");
+      break;
     case kCanQuit: {
       bool allowed = QuitRequested();
       if (!allowed)
@@ -342,6 +633,7 @@ public:
       std::lock_guard<std::mutex> lock(delivery->mutex);
       if (!delivery->error.empty()) {
         if (delivery->changed) {
+          ClearSizeScan();
           stale = true;
           Listi::ClearColumnRows(*attributes);
           details->SetText("Properties are out of date. Refresh to read the saved metadata.");
@@ -358,6 +650,13 @@ public:
       snapshot = std::move(*delivery->snapshot);
       delivery->snapshot.reset();
       session = delivery->session;
+      if (S_ISDIR(snapshot.stat.st_mode)) {
+        location->SetText(("Location: " + path).c_str());
+        created->SetText(("Created: " + LocalFileDate(snapshot.stat.st_crtime)).c_str());
+        modified->SetText(("Modified: " + LocalFileDate(snapshot.stat.st_mtime)).c_str());
+        created->SetToolTip(created->Text());
+        modified->SetToolTip(modified->Text());
+      }
       details->SetText(snapshot.summary.c_str());
       auto *selection = static_cast<AttributeRow *>(attributes->CurrentSelection());
       const std::string selectedName = selection ? selection->value.name : "";
@@ -374,12 +673,15 @@ public:
           : !delivery->completion.empty() ? delivery->completion
           : snapshot.limited
               ? "Attribute limit reached. Some entries are not shown."
+              : S_ISDIR(snapshot.stat.st_mode) && !expanded ? ""
               : "Properties loaded. Changes require explicit Save or Apply.");
       break;
     }
     case kRefresh:
-      if (!busy && (stale || MayReplaceDraft()))
+      if (!busy && (stale || MayReplaceDraft())) {
+        ClearSizeScan();
         Work({}, stale && PermissionDirty());
+      }
       break;
     case kDiscard:
       if (!busy) {
@@ -444,20 +746,39 @@ public:
       });
       break;
     }
+    case kComment:
     case kEdit: {
       if (busy || !MayReplaceDraft())
         break;
-      auto row = static_cast<AttributeRow *>(attributes->CurrentSelection());
-      if (!row) {
-        Status("Select an attribute first.");
-        break;
+      const bool fileComment = message->what == kComment;
+      const FileAttribute *attribute = nullptr;
+      if (fileComment) {
+        if (!snapshot.supportsFileComment)
+          break;
+        for (const auto &a : snapshot.attributes)
+          if (a.name == kCommentAttribute)
+            attribute = &a;
+        if (!attribute && snapshot.limited) {
+          Status("Attribute list incomplete. Cannot confirm whether a comment exists.");
+          break;
+        }
+      } else {
+        auto row = static_cast<AttributeRow *>(attributes->CurrentSelection());
+        if (!row) {
+          Status("Select an attribute first.");
+          break;
+        }
+        attribute = &row->value;
       }
-      editing = std::make_unique<FileAttribute>(row->value);
-      creating = false;
+      editing = attribute ? std::make_unique<FileAttribute>(*attribute) : nullptr;
+      if (fileComment && editing && editing->type != B_STRING_TYPE)
+        editing->editable = false;
+      editingComment = fileComment;
+      creating = !editing;
       confirmRemove = false;
-      originalName = editing->name;
-      originalValue = editing->text;
-      originalType = editing->type;
+      originalName = editing ? editing->name : kCommentAttribute;
+      originalValue = editing ? editing->text : "";
+      originalType = editing ? editing->type : B_STRING_TYPE;
       name->SetText(originalName.c_str());
       value->SetText(originalValue.c_str());
       for (int32 i = 0; i < types->CountItems(); ++i)
@@ -466,16 +787,19 @@ public:
             originalType);
       if (types->Superitem())
         types->Superitem()->SetLabel(AttributeTypeName(originalType).c_str());
-      heading->SetText(
-          (std::string(editing->editable ? "Editing: " : "Read-only: ") +
-           editing->name)
-              .c_str());
+      const bool writable = creating || editing->editable;
+      const std::string title = fileComment ? "File comment (Media:Comment)"
+          : std::string(writable ? "Editing: " : "Read-only: ") + originalName;
+      heading->SetText(title.c_str());
       heading->SetToolTip(heading->Text());
       Controls();
-      Status(
-          editing->editable
-              ? "Save updates this attribute only. Switching file selection does not retarget it."
-              : "System, binary, oversized or malformed values are inspection-only.");
+      if (!writable)
+        Status("This system attribute, type or value is inspection-only.");
+      else if (fileComment) {
+        Status("Save comment writes only this text attribute. Discard leaves the file unchanged.");
+        value->MakeFocus();
+      } else
+        Status("Save updates this attribute only. Switching file selection does not retarget it.");
       break;
     }
     case kSave: {

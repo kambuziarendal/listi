@@ -6,6 +6,7 @@
 #include "BulkRename.h"
 #include "BulkRenameWindow.h"
 #include "ClipboardFlow.h"
+#include "CopyCheckWindow.h"
 #include "Common.h"
 #include "InlineAction.h"
 #include "JobSnapshot.h"
@@ -17,6 +18,7 @@
 #include "VirtualFile.h"
 #include "Trash.h"
 #include "ReadWorker.h"
+#include "RenameDate.h"
 #include <cerrno>
 #include <sys/stat.h>
 #include <exception>
@@ -182,9 +184,19 @@ void FileOperationFlow::AskEntryName(const Job &job, const Job *inspectedArchive
     auto target = EncodeJob(*inspectedArchive, 0);
     RequireJobField(accepted.AddMessage("inspectedArchive", &target));
   }
-  if (file)
+  const bool localFolder = job.action == Action::MakeDirectory && !IsVirtual(job.destination);
+  if (file || localFolder)
     RequireJobField(accepted.AddString("newEntryIn", job.destination.c_str()));
-  const auto name = rename ? LocationLeaf(job.sources.front()) : file ? "New file" : "New folder";
+  std::string name = file ? "New file" : "New folder";
+  if (rename) {
+    name = LocationLeaf(job.sources.front());
+    if (!IsVirtual(job.destination) && !IsVirtual(job.sources.front())) {
+      const auto st = InspectRenameSource(job, job.sources.front());
+      if (S_ISREG(st.st_mode))
+        RequireJobField(accepted.AddString("renameDate", LocalCalendarDate(st.st_mtime).c_str()));
+    }
+  } else if (localFolder)
+    name = SuggestNewFolderName(job.destination);
   const auto question = rename ? "Rename: " + job.sources.front() : "Create in: " + job.destination;
   AskInline(question.c_str(), rename ? "Rename" : file ? "Create file" : "Create folder",
             accepted, name.c_str());
@@ -233,7 +245,7 @@ void FileOperationFlow::ShowBulkRename(const Pane &source) {
     return;
   auto job = FreezeBulkRename(source.Path(), source.Selected(),
                               source.SelectedLocalIdentities());
-  bulkRenameWindow = OpenBulkRenameWindow(std::move(job));
+  bulkRenameWindow = OpenBulkRenameWindow(std::move(job), owner);
 }
 
 void FileOperationFlow::SubmitTransfer(Job job) {
@@ -373,6 +385,30 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
         queue.Enqueue(*job);
       break;
     }
+    case kCheckCopy: {
+      if (!CanBegin()) break;
+      if (singlePane || source.SelectionRevision() < 0 || source.Path()[0] != '/' ||
+          target.Path()[0] != '/' || target.IsScanning())
+        throw std::runtime_error("Choose a local selection and a loaded local folder in the other panel.");
+      Job job;
+      job.sources = source.Selected();
+      if (job.sources.empty()) throw std::runtime_error("Select one or more entries to check.");
+      job.expectedSources = source.SelectedLocalIdentities();
+      target.BindTransferDestination(job);
+      ShowCopyCheck(source.Window(), std::move(job));
+      break;
+    }
+    case kDeferCopy: {
+      if (!CanBegin()) break;
+      if (singlePane) throw std::runtime_error("Open the backup folder in the other panel.");
+      Job job;
+      job.sources = source.Selected();
+      job.expectedSources = source.SelectedLocalIdentities();
+      target.BindTransferDestination(job);
+      queue.DeferCopy(std::move(job));
+      queue.Show();
+      break;
+    }
     case kCopy:
       BeginOperation(Action::Copy, source, target, singlePane);
       break;
@@ -456,6 +492,15 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
           DecodeSubmittedJob(message, {Action::Rename, Action::MakeDirectory, Action::MakeFile});
       if (!job)
         break;
+      if (const auto *date = message.GetString("usedCaptureDate", nullptr)) {
+        if (ReadRenameCaptureDate(*job) != date)
+          throw std::runtime_error("EXIF capture date changed or unavailable. Preview the name again.");
+      }
+      if (message.GetBool("usedRenameDate", false)) {
+        const auto st = InspectRenameSource(*job, job->sources.at(0));
+        if (LocalCalendarDate(st.st_mtime) != message.GetString("renameDate", ""))
+          throw std::runtime_error("File modification date changed. Refresh and preview the name again.");
+      }
       job->destination =
           ChildLocation(job->destination, message.GetString("name", ""));
       if (ParseLocation(job->destination).Archive()) {

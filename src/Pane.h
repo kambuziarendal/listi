@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "Common.h"
+#include "CompareGhosts.h"
 #include "IconCache.h"
 #include "PaneModel.h"
 #include "ScanRows.h"
@@ -29,6 +30,8 @@ class BMenuField;
 namespace Listi {
 class ReadWorker;
 class Shelf;
+class FolderReadmeHeader;
+class ComparisonMissingRows;
 inline constexpr uint32 kApplyPattern = 'spap';
 }
 class BMessageRunner;
@@ -54,6 +57,9 @@ public:
     return query == queries.end() ? path.String() : query->second.request.root.c_str();
   }
   void Reload();
+  Listi::GhostPublisher BeginComparison(Pane &other);
+  void ForgetGitHub();
+  void ClearStaleComparison();
   void SetPlaces(const Listi::SavedPlaces &, bool writable);
   void SetSource(bool);
   bool IsSource() const { return active; }
@@ -83,12 +89,17 @@ public:
     const auto *entry = entries.OnlySelected();
     return entry && !entry->unmountedDisk ? entry->path : "";
   }
+  const std::vector<std::string> &RecentFolders() const { return history.RecentFolders(); }
   const char *Path() const { return path.String(); }
   std::vector<PaneEntry *> DisplayedRows() const;
+  const SelectionSummary &LastSelectionSummary() const { return lastSummary; }
   const PaneModel &ExportModel() const { return entries; }
   void BindTransferDestination(Listi::Job &) const;
   bool CancelSelectionGesture();
+  BPoint ScrollPosition();
+  void RestoreScroll(BPoint);
   void FocusList();
+  bool FileListContains(const BView *view) const;
   void ToggleTreeFocus();
   void FocusFilter();
   void Activate();
@@ -102,6 +113,9 @@ public:
   void RequestVisibleIcon(PaneEntry &);
   PaneSort Sorting();
   void Sort(PaneSort);
+  void ShowMusicColumns();
+  int64 ColumnPresetRevision(uint32 preset) const;
+  uint32 ActiveColumnPreset() const { return activePreset; }
   int32 CurrentView() const { return mode; }
   int32 PaneOverride() const {
     return prefs.HasPaneMode(id) ? prefs.PaneMode(id) : -1;
@@ -121,10 +135,13 @@ private:
   Preferences prefs;
   BString path = "/boot/home";
   PaneModel entries;
+  SelectionSummary lastSummary;
   int64 selectionRevision = 0;
   void SelectByPattern(const BMessage &, InlineAction &, OperationQueue &);
   std::vector<std::string> attributeColumns;
   bool attributeDetails = false;
+  uint32 suggestedPreset = 0, activePreset = 0; // View command IDs, zero for none.
+  void ConfigureDetails(BMessage *scan = nullptr);
   IconCache icons;
   Listi::ReadWorker *iconReader = nullptr;
   std::map<std::string, PaneEntry *> pendingIcons;
@@ -134,6 +151,11 @@ private:
   PaneSidebar *sidebar;
   bool einn = false;
   BCardView *cards;
+  Listi::FolderReadmeHeader *readme;
+  Listi::ComparisonMissingRows *missing;
+  std::shared_ptr<Listi::GhostFeed> ghostFeed = std::make_shared<Listi::GhostFeed>();
+  void RequestMissingRows();
+  std::shared_ptr<Listi::FtpSourceView> ftpSourceView;
   BGroupView *header, *filterRow;
   BSplitView *content;
   bool chromeVisible = true;
@@ -161,18 +183,16 @@ private:
   std::vector<std::unique_ptr<PaneEntry>> queryRows;
   void OpenSearchList(const Listi::SavedSearch &);
   bool HandleQueryReply(BMessage &);
-  BPoint ScrollPosition();
   PaneEntry *ScrollRow(const std::string *, float &);
   Listi::VisitPosition CaptureVisit(
       size_t selectionLimit = Listi::VisitPosition::SelectionLimit);
   void RestoreVisit();
   std::optional<Listi::VisitPosition> pendingVisit;
   Listi::VisitPosition::Identity folderIdentity{-1, -1};
-  void RestoreScroll(BPoint);
 
   void StartNavigation(const std::string &, int target = -1,
                        bool trash = false, bool restore = false, bool refresh = false,
-                       int64 connectionAttempt = 0);
+                       int64 connectionAttempt = 0, bool showMusic = false);
   void UpdateNavigation();
   BTextControl *filter;
   BButton *clearFilter, *clearEmptyFilter;

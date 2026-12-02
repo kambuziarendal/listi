@@ -13,8 +13,27 @@ stage=$(mktemp -d build/package.XXXXXX)
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 mkdir -p "$stage/apps" "$stage/data/licenses" "$stage/data/deskbar/menu/Applications" "$stage/documentation/packages/listi"
 cp "$1" "$stage/apps/Listi"
+# Include Listi in FileTypes even before its first launch. Use Haiku's
+# system definitions for lookup, but write only to the staged MIME database.
+(
+    cd "$stage"
+    mkdir -p data/mime_db
+    mimeset -f --all --mimedb data/mime_db \
+        --mimedb "$(finddir B_SYSTEM_DATA_DIRECTORY)/mime_db" apps/Listi
+    entry=data/mime_db/application/x-vnd.kambuzi-lister
+    catattr -r META:FILE_TYPES "$entry" > /dev/null
+    # The generated app hint points into this temporary staging directory.
+    rmattr META:PPATH "$entry"
+    if [ -e data/mime_db/application/x-vnd.be-directory ]; then
+        echo 'Refusing to package a replacement for the system Folder type.' >&2
+        exit 1
+    fi
+)
 mkdir -p "$stage/lib/listi"
 cp "${1%/*}/ListiHistory" "$stage/lib/listi/ListiHistory"
+cp tools/listi-music-lookup.py tools/listi-album-edition.py tools/listi-recording-match.py tools/listi_audio_format.py "$stage/lib/listi/"
+mkdir -p "$stage/boot/post-install"
+cp packaging/register-listi-types.sh "$stage/boot/post-install/"
 cp PackageInfo "$stage/.PackageInfo"
 cp LICENSE "$stage/data/licenses/MIT"
 cp src/vendor/p7zip/copying.txt "$stage/data/licenses/LGPL-2.1"

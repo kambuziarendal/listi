@@ -6,6 +6,7 @@
 #include <Application.h>
 #include <CardLayout.h>
 #include <CardView.h>
+#include <CheckBox.h>
 #include <MenuField.h>
 #include <MenuItem.h>
 #include <ScrollBar.h>
@@ -119,6 +120,11 @@ int main() {
           "Workflow defaults to integrated file operations");
     if (operations)
       operations->Menu()->ItemAt(1)->SetMarked(true);
+    auto *commander = dynamic_cast<BCheckBox *>(window->FindView("commander keys"));
+    check(commander && commander->Value() == B_CONTROL_OFF,
+          "Workflow leaves Commander shortcuts off by default");
+    if (commander)
+      commander->SetValue(B_CONTROL_ON);
     check(select(3, "Applications"),
           "Applications can be opened at narrow width");
     auto editor =
@@ -196,5 +202,6 @@ int main() {
   check(!strcmp(appliedFamily, validFamily) && prefs.font.Size() == 17,
         "corrected font family and retained size are applied together");
   check(prefs.operationsInWindow, "the separate operations option survives Settings Save");
+  check(prefs.commanderKeys, "Commander shortcuts survive Settings Save");
   return failures ? 1 : 0;
 }

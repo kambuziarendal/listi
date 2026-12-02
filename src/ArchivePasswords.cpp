@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ArchivePasswords.h"
+#include "FileRevisionKey.h"
 #include <chrono>
 #include <cstring>
 #include <list>
@@ -56,11 +57,7 @@ void CheckArchivePasswordGeneration(uint64_t expected) {
     throw Cancelled();
 }
 std::string ArchivePasswordIdentity(const struct stat &s) {
-  return std::to_string(s.st_dev) + ":" + std::to_string(s.st_ino) + ":" +
-         std::to_string(s.st_size) + ":" + std::to_string(s.st_mtim.tv_sec) +
-         ":" + std::to_string(s.st_mtim.tv_nsec) + ":" +
-         std::to_string(s.st_ctim.tv_sec) + ":" +
-         std::to_string(s.st_ctim.tv_nsec);
+  return FileRevisionKey(s);
 }
 ArchiveSecretPtr GetArchivePassword(const std::string &path,
                                     const std::string &identity, bool retry,

@@ -94,6 +94,7 @@ WorkspaceSplit::~WorkspaceSplit() {
 }
 
 bool WorkspaceSplit::DetachInspector() {
+  if (selectionView) return false;
   if (floatingInspector) {
     OpenFloatingInspector({});
     return false;
@@ -170,6 +171,7 @@ bool WorkspaceSplit::FloatingInspectorAllowsQuit() {
 }
 
 void WorkspaceSplit::UpdatePreviews() {
+  if (selectionView) return; // The selection has its own pinned, read-only renderer.
   Panel(0).UpdatePreview(Panel(1));
   Panel(1).UpdatePreview(Panel(0));
   if (!floatingInspector) {

@@ -238,6 +238,13 @@ std::string EntryName(Reader &reader, struct archive_entry *entry,
 }
 } // namespace
 bool LibarchiveAvailable() { return Library().Available(); }
+bool LibarchiveIsZip(const std::string &path, const TransferControl &control) {
+  ArchiveTextLocale locale;
+  Reader reader(path, control);
+  reader.Next();
+  return (LIBCALL(reader.lib, archive_format)(reader.handle) & ARCHIVE_FORMAT_BASE_MASK)
+         == ARCHIVE_FORMAT_ZIP;
+}
 std::string LibarchiveOpen(const std::string &path, const TransferControl &c) {
   ArchiveTextLocale locale;
   if (IsVirtual(path))

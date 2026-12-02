@@ -52,6 +52,7 @@ public:
         location(std::move(location)), pane(owner), model(model) {
     SetExplicitMinSize(BSize(0, 0));
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
+    SetToolTip("Select a local folder and choose View > Peek inside folder…");
     SetActive(false);
   }
 
@@ -74,6 +75,10 @@ public:
     Invalidate();
   }
 
+  PaneEntry *EntryAtScreen(BPoint screen) const {
+    const auto point = ConvertFromScreen(screen);
+    return Bounds().Contains(point) ? At(int(point.y / height)) : nullptr;
+  }
   PaneEntry *ScrollRow(const std::string *path, float &top) {
     const auto &rows = Visible();
     for (size_t i = 0; i < rows.size(); ++i) {
@@ -666,6 +671,13 @@ static float ColumnWidth(float viewport) {
 
 float MillerColumns::ContentWidth(float viewport) const {
   return ColumnWidth(viewport) * state->columns.size();
+}
+
+PaneEntry *MillerColumns::EntryAtScreen(BPoint screen) const {
+  for (const auto &column : state->columns)
+    if (auto *entry = column.rows->EntryAtScreen(screen))
+      return entry;
+  return nullptr;
 }
 
 PaneEntry *MillerColumns::ScrollRow(const std::string *path, float &top) {

@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: MIT
+#include "MediaFolderKindWindow.h"
+#include "MediaFolderKind.h"
+#include "AlbumWindow.h"
+#include "DisplayPathBytes.h"
+#include "ReadWorker.h"
+#include "SpokenWindow.h"
+#include "WrappedLabel.h"
+#include <Button.h>
+#include <LayoutBuilder.h>
+#include <Messenger.h>
+#include <StringView.h>
+#include <Window.h>
+#include <array>
+#include <optional>
+#include <stdexcept>
+
+namespace Listi {
+namespace {
+using Kind = MediaFolderKind;
+constexpr std::array<Kind, 4> choices{Kind::Music, Kind::Podcast, Kind::Audiobook, Kind::Video};
+constexpr uint32 kInspect = 'mfis', kApply = 'mfap', kOpen = 'mfop', kResult = 'mfre';
+
+const char *OpenLabel(Kind kind, LocalMediaKind contents) {
+  if (contents != LocalMediaKind::Audio) return nullptr;
+  switch (kind) {
+    case Kind::Music: return "Open album view";
+    case Kind::Podcast: return "Open podcasts";
+    case Kind::Audiobook: return "Open audiobooks";
+    default: return nullptr;
+  }
+}
+
+class FolderReader : public ReadWorker {
+  const std::string path;
+  const int64 device, node;
+  BMessenger target;
+  std::optional<MediaFolderInspection> shown;
+
+  MediaFolderInspection Inspect() const {
+    auto current = InspectMediaFolder(path);
+    if (current.folder.st_dev != device || current.folder.st_ino != node)
+      throw std::runtime_error("The original folder is no longer at this path.");
+    return current;
+  }
+public:
+  FolderReader(std::string folder, int64 dev, int64 ino, BMessenger window)
+      : ReadWorker("Folder media inspector"), path(std::move(folder)), device(dev),
+        node(ino), target(window) {}
+
+  void MessageReceived(BMessage *msg) override {
+    if (msg->what != kInspect && msg->what != kApply && msg->what != kOpen) {
+      ReadWorker::MessageReceived(msg);
+      return;
+    }
+    BMessage result(kResult);
+    try {
+      if (msg->what == kApply) {
+        const auto kind = Kind(msg->GetInt32("kind", -1));
+        if (!shown || !shown->Allows(kind))
+          throw std::runtime_error("This label cannot be applied to the folder.");
+        ApplyMediaFolderKind(*shown, kind);
+      }
+      const auto previous = shown ? shown->stored : Kind::None;
+      shown = Inspect();
+      result.AddInt32("stored", int32(shown->stored));
+      result.AddInt32("contents", int32(shown->contents));
+      for (const auto kind : choices)
+        result.AddBool("allowed", shown->Allows(kind));
+      result.AddBool("remove", shown->Allows(Kind::None));
+      result.AddBool("writable", shown->writable);
+      if (msg->what == kOpen && previous == shown->stored && OpenLabel(previous, shown->contents))
+        result.AddBool("open", true);
+    } catch (const std::exception &e) {
+      shown.reset();
+      result.AddString("error", e.what());
+    }
+    target.SendMessage(&result);
+  }
+};
+
+class MediaFolderWindow : public BWindow {
+  const std::string path;
+  ReadWorker *reader = nullptr;
+  BStringView *saved, *status;
+  std::array<BButton *, choices.size()> buttons;
+  BButton *remove, *open;
+  Kind stored = Kind::None;
+  bool writing = false;
+
+  void Disable() {
+    for (auto *button : buttons) button->SetEnabled(false);
+    remove->SetEnabled(false);
+    open->SetEnabled(false);
+  }
+
+  void Present(const BMessage &result) {
+    writing = false;
+    if (result.HasString("error")) {
+      saved->SetText("Saved type: Not verified");
+      status->SetText(result.GetString("error", ""));
+      Disable();
+      return;
+    }
+    stored = Kind(result.GetInt32("stored", int32(Kind::None)));
+    saved->SetText((std::string("Saved type: ") + MediaFolderKindName(stored)).c_str());
+    const auto contents = LocalMediaKind(result.GetInt32("contents", int32(LocalMediaKind::Other)));
+    const char *notice = contents == LocalMediaKind::Audio ? "All entries are audio files." :
+        contents == LocalMediaKind::Video ? "All entries are video files." :
+        "A nonempty folder containing only audio or only video files is required.";
+    if (stored == Kind::Foreign) notice = "The existing attribute is not a Listi label. It was left unchanged.";
+    else if (!result.GetBool("writable", false)) notice = "This folder is read-only.";
+    status->SetText(notice);
+    for (size_t i = 0; i < buttons.size(); ++i) {
+      bool enabled = false;
+      result.FindBool("allowed", i, &enabled);
+      buttons[i]->SetEnabled(enabled);
+    }
+    remove->SetEnabled(result.GetBool("remove", false));
+    const char *openLabel = OpenLabel(stored, contents);
+    open->SetLabel(openLabel ? openLabel : "Open saved view");
+    open->SetEnabled(openLabel != nullptr);
+    if (openLabel && result.GetBool("open", false)) {
+      if (stored == Kind::Music) OpenAlbumWindow(path);
+      else OpenSpokenWindow(path, stored == Kind::Podcast);
+    }
+  }
+
+public:
+  MediaFolderWindow(BWindow *owner, const std::string &folder, int64 device, int64 node)
+      : BWindow(BRect(0, 0, 510, 165), "Folder media type", B_TITLED_WINDOW,
+                B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE), path(folder) {
+    saved = new BStringView("media saved type", "Saved type: Checking…");
+    status = new BStringView("media status", "Checking folder contents…");
+    auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, 7);
+    layout.SetInsets(10).Add(new WrappedLabel("media folder path", DisplayPathBytes(path).c_str()));
+    layout.Add(saved).Add(status);
+    auto row = layout.AddGroup(B_HORIZONTAL, 6);
+    row.Add(new BStringView(nullptr, "Label folder as:"));
+    for (size_t i = 0; i < choices.size(); ++i) {
+      const char *name = MediaFolderKindName(choices[i]);
+      auto *message = new BMessage(kApply);
+      message->AddInt32("kind", int32(choices[i]));
+      buttons[i] = new BButton((std::string("media ") + name).c_str(), name, message);
+      row.Add(buttons[i]);
+    }
+    auto *clear = new BMessage(kApply);
+    clear->AddInt32("kind", int32(Kind::None));
+    remove = new BButton("media remove", "Remove label", clear);
+    open = new BButton("media open", "Open saved view", new BMessage(kOpen));
+    layout.AddGroup(B_HORIZONTAL, 6).Add(remove).AddGlue().Add(open).End();
+    Disable();
+    CenterIn(owner->Frame());
+    MoveOnScreen();
+    reader = new FolderReader(path, device, node, BMessenger(this));
+    if (!StartReadWorker(reader) || reader->PostMessage(kInspect) != B_OK)
+      status->SetText("Cannot start folder inspection.");
+  }
+
+  ~MediaFolderWindow() override { RetireReadWorker(reader); }
+  bool QuitRequested() override { return !writing; }
+  void MessageReceived(BMessage *msg) override {
+    if (msg->what == kResult) { Present(*msg); return; }
+    if (msg->what != kOpen && msg->what != kApply) {
+      BWindow::MessageReceived(msg);
+      return;
+    }
+    bool allowed = open->IsEnabled() && msg->what == kOpen;
+    if (msg->what == kApply) {
+      const auto kind = Kind(msg->GetInt32("kind", -1));
+      allowed = kind == Kind::None && remove->IsEnabled();
+      for (size_t i = 0; i < choices.size(); ++i)
+        if (choices[i] == kind) allowed = buttons[i]->IsEnabled();
+    }
+    if (!allowed) return;
+    Disable();
+    status->SetText("Checking folder contents…");
+    writing = msg->what == kApply;
+    if (!reader || reader->PostMessage(msg) != B_OK) {
+      writing = false;
+      status->SetText("Cannot contact folder inspector.");
+    }
+  }
+};
+}
+void OpenMediaFolderKindWindow(BWindow *owner, const std::string &path,
+                               int64 device, int64 node) {
+  (new MediaFolderWindow(owner, path, device, node))->Show();
+}
+}

@@ -1,6 +1,22 @@
 // SPDX-License-Identifier: MIT
 #include "FolderHistory.h"
+#include "ApplicationServices.h"
+#include "MainWindow.h"
+#include "PanelTools.h"
+#include "Pane.h"
+#include "SavedPlaces.h"
+#include "SavedSearches.h"
+#include <MenuBar.h>
+#include <MenuItem.h>
+#include <TextView.h>
+#include <map>
 #include <Application.h>
+#include <Bitmap.h>
+#include <BitmapStream.h>
+#include <DataIO.h>
+#include <Screen.h>
+#include <TranslatorFormats.h>
+#include <TranslatorRoster.h>
 #include <Button.h>
 #include <Entry.h>
 #include <ListView.h>
@@ -32,6 +48,51 @@ bool Wait(BWindow *window, Condition condition) {
   return false;
 }
 
+BWindow *FindWindow(BApplication &app, const std::string &title) {
+  for (int i = 0; i < app.CountWindows(); ++i) {
+    auto *window = app.WindowAt(i);
+    if (window && window->Title() == title) return window;
+  }
+  return nullptr;
+}
+
+std::map<fs::path, std::string> Contents(const fs::path &root) {
+  std::map<fs::path, std::string> contents;
+  for (const auto &entry : fs::recursive_directory_iterator(root)) {
+    if (entry.is_directory()) contents[entry.path()] = "directory";
+    else {
+      std::ifstream input(entry.path(), std::ios::binary);
+      assert(input);
+      contents[entry.path()] = {std::istreambuf_iterator<char>(input), {}};
+    }
+  }
+  return contents;
+}
+
+std::string SolidImage(uint32 format, uint32 color) {
+  auto *bitmap = new BBitmap(BRect(0, 0, 31, 31), B_RGB32);
+  assert(bitmap->InitCheck() == B_OK);
+  for (int y = 0; y < 32; ++y) {
+    auto *row = static_cast<uint8 *>(bitmap->Bits()) + y * bitmap->BytesPerRow();
+    std::fill_n(reinterpret_cast<uint32 *>(row), 32, color);
+  }
+  BBitmapStream source(bitmap);
+  BMallocIO encoded;
+  assert(BTranslatorRoster::Default()->Translate(&source, nullptr, nullptr, &encoded, format) == B_OK);
+  return {static_cast<const char *>(encoded.Buffer()), encoded.BufferLength()};
+}
+
+bool DisplaysColor(BView *view, bool red) {
+  if (!view) return false;
+  auto center = view->ConvertToScreen(BPoint(view->Bounds().Width() / 2, view->Bounds().Height() / 2));
+  BRect area(center.x - 2, center.y - 2, center.x + 2, center.y + 2);
+  BBitmap image(BRect(0, 0, 4, 4), B_RGB32);
+  if (BScreen(view->Window()).ReadBitmap(&image, false, &area) != B_OK) return false;
+  const auto *pixel = static_cast<const uint8 *>(image.Bits()) + image.BytesPerRow() * 2 + 8;
+  return pixel[1] < 20 && (red ? pixel[2] > 230 && pixel[0] < 20
+                               : pixel[0] > 230 && pixel[2] < 20);
+}
+
 BMessage FolderReply(uint32 what, const fs::path &directory) {
   entry_ref ref;
   assert(get_ref_for_path(directory.c_str(), &ref) == B_OK);
@@ -56,11 +117,34 @@ int main() {
   history.Save(cancel);
   const std::string pointB = history.Points().GetString("point", "");
   fs::remove(source/fileB);
-  std::ofstream(source/"only-A") << "A";
+  const std::string oldText = "first line\nold line\n", newText = "first line\nnew line\n";
+  const auto red = SolidImage(B_PNG_FORMAT, 0xffff0000);
+  const auto blue = SolidImage(B_JPEG_FORMAT, 0xff0000ff);
+  const auto picture = source/"picture";
+  std::ofstream(picture, std::ios::binary) << red;
+  std::ofstream(source/"only-A") << oldText;
   history.Save(cancel);
 
-  Listi::OpenFolderHistory(source.c_str());
-  BWindow *window = app.WindowAt(0);
+  BrowserRequest request;
+  request.path = source;
+  request.localLayout = true;
+  auto browser = CreateMainWindow(Preferences{}, {}, {}, false, {}, false, request);
+  browser->Show();
+  assert(Wait(browser, [&] {
+    for (const char *name : {"first panel tools", "second panel tools"}) {
+      auto &pane = static_cast<Listi::PanelTools *>(browser->FindView(name))->Files();
+      if (pane.Path() == source.string() && pane.LocationValid() && !pane.IsScanning()) return true;
+    }
+    return false;
+  }));
+  assert(browser->Lock());
+  auto menu = static_cast<BMenuBar *>(browser->FindView("menu"));
+  auto item = menu->FindItem(Listi::kFolderHistory);
+  assert(item && std::string(item->Menu()->Name()) == "Files");
+  assert(static_cast<BInvoker *>(item)->Invoke() == B_OK);
+  browser->Unlock();
+  BWindow *window = nullptr;
+  assert(Wait(browser, [&] { return (window = FindWindow(app, "Folder history")) != nullptr; }));
   assert(window && window->Lock());
   auto view = window->FindView("folder history browser");
   auto timeline = dynamic_cast<BSlider *>(window->FindView("version timeline"));
@@ -87,6 +171,113 @@ int main() {
   assert(Wait(window, [&] {
     return timeline->Value() == 1 && restore->IsEnabled() && hasRow("only-A");
   }));
+
+  assert(window->Lock());
+  auto compare = dynamic_cast<BButton *>(window->FindView("Compare with current"));
+  for (int32 i = 0; i < list->CountItems(); ++i) {
+    auto *item = dynamic_cast<BStringItem *>(list->ItemAt(i));
+    if (item && std::string(item->Text()).find("only-A") == 0) list->Select(i);
+  }
+  window->Unlock();
+  assert(compare && Wait(window, [&] { return compare->IsEnabled(); }));
+  auto compareText = [&](const std::string &saved, const std::string &current, bool error) {
+    const auto before = Contents(root);
+    assert(window->Lock());
+    assert(compare->Invoke() == B_OK);
+    window->Unlock();
+    BWindow *result = nullptr;
+    assert(Wait(window, [&] { return (result = FindWindow(app, "Compare with current")) != nullptr; }));
+    assert(result->Lock());
+    auto *left = dynamic_cast<BTextView *>(result->FindView("saved text"));
+    auto *right = dynamic_cast<BTextView *>(result->FindView("current text"));
+    assert(left && right && !left->IsEditable() && !right->IsEditable());
+    assert(left->Text() == saved);
+    if (error) assert(std::string(right->Text()).find(current) != std::string::npos);
+    else assert(right->Text() == current);
+    assert(left->ConvertToScreen(BPoint(0,0)).x < right->ConvertToScreen(BPoint(0,0)).x);
+    result->Quit();
+    assert(Contents(root) == before);
+  };
+  std::ofstream(source/"only-A") << newText;
+  compareText(oldText, newText, false);
+  fs::remove(source/"only-A");
+  compareText(oldText, "Open current file", true);
+  std::ofstream(source/"only-A").put(0);
+  compareText(oldText, "binary content", true);
+  std::ofstream(source/"only-A") << std::string(256 * 1024 + 1, 'x');
+  compareText(oldText, "exceeds the comparison limit", true);
+  std::ofstream(source/"only-A") << newText;
+  fs::path object;
+  for (const auto &[path, bytes] : Contents(store))
+    if (bytes == oldText) object = path;
+  assert(!object.empty());
+  std::ofstream(object) << "damaged";
+  compareText("Saved file content is damaged.", newText, false);
+  std::ofstream(object) << oldText;
+  std::cout << "PASS Files > Folder history > Compare with current: changed line, missing, binary, oversized and damaged saved content. Both read-only columns and unchanged fixture tree verified.\n";
+
+  assert(window->Lock());
+  for (int32 i = 0; i < list->CountItems(); ++i) {
+    auto *item = dynamic_cast<BStringItem *>(list->ItemAt(i));
+    if (item && std::string(item->Text()).find("picture") == 0) list->Select(i);
+  }
+  window->Unlock();
+  auto compareImages = [&](const char *savedError, const char *currentError) {
+    const auto before = Contents(root);
+    assert(window->Lock());
+    assert(compare->Invoke() == B_OK);
+    window->Unlock();
+    BWindow *result = nullptr;
+    assert(Wait(window, [&] { return (result = FindWindow(app, "Compare with current")) != nullptr; }));
+    auto sideMatches = [&](const std::string &name, const char *error, bool isRed) {
+      if (!error) return DisplaysColor(result->FindView((name + " image").c_str()), isRed);
+      auto *text = dynamic_cast<BTextView *>(result->FindView((name + " text").c_str()));
+      return text && std::string(text->Text()).find(error) != std::string::npos;
+    };
+    assert(result->Lock());
+    // Keep the sampling area inside the visible desktop on small test screens.
+    result->ResizeTo(740, 220);
+    result->MoveTo(20, 35);
+    result->Activate();
+    result->Unlock();
+    const bool matched = Wait(result, [&] {
+      return sideMatches("saved", savedError, true) && sideMatches("current", currentError, false);
+    });
+    if (!matched && result->Lock()) {
+      for (const auto &side : {"saved", "current"}) {
+        const auto prefix = std::string(side);
+        auto *message = dynamic_cast<BTextView *>(result->FindView((prefix + " text").c_str()));
+        auto *image = result->FindView((prefix + " image").c_str());
+        fprintf(stderr, "%s: %s expected pixel=%d\n", side, message ? message->Text() : "(image)",
+                DisplaysColor(image, prefix == "saved"));
+        if (image) {
+          auto bounds = image->ConvertToScreen(image->Bounds());
+          fprintf(stderr, "screen bounds %.0f %.0f %.0f %.0f\n",
+                  bounds.left, bounds.top, bounds.right, bounds.bottom);
+        }
+      }
+      result->Unlock();
+    }
+    assert(matched);
+    assert(result->Lock());
+    result->Quit();
+    assert(Contents(root) == before);
+  };
+  std::ofstream(picture, std::ios::binary) << blue;
+  compareImages(nullptr, nullptr);
+  fs::remove(picture);
+  compareImages(nullptr, "Open current file");
+  auto oversized = red;
+  oversized[16] = 1; // Huge IHDR width, small encoded file.
+  std::ofstream(picture, std::ios::binary) << oversized;
+  compareImages(nullptr, "dimensions");
+  std::ofstream(picture, std::ios::binary) << blue;
+  for (const auto &[path, bytes] : Contents(store))
+    if (bytes == red) object = path;
+  std::ofstream(object) << "damaged";
+  compareImages("damaged", nullptr);
+  std::ofstream(object, std::ios::binary) << red;
+  std::cout << "PASS Files > Folder history > Compare with current: screen pixels verified red saved PNG and blue current JPEG, with no extension. Missing or oversized current and damaged saved content left other image visible; fixture tree unchanged.\n";
 
   // The slider can move before its queued load message is handled. Process
   // another control's update first while the looper cannot dispatch that load.
@@ -149,6 +340,8 @@ int main() {
   assert(data == "keep");
   assert(window->Lock());
   window->Quit();
+  assert(browser->Lock());
+  browser->Quit();
   fs::remove_all(root);
   std::cout << "PASS selected history point stays unambiguous through failure, retry and restore\n";
 }

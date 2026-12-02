@@ -5,8 +5,12 @@
 // -pthread -lsqlite3 -o /tmp/listi-faults
 // Real staging/dispatch code, deterministic fake network commit failures.
 #include "ArchiveVolumes.h"
+#include "ExtractionHistory.h"
+#include "ArchiveCreationHistory.h"
 #include "FileOperation.h"
 #include "FolderCompare.h"
+#include "ComparedCopyJob.h"
+#include "GitHubFile.h"
 #include "LocalTransferSelection.h"
 #include <filesystem>
 #if defined(__HAIKU__) || defined(LISTI_DOWNLOAD_STAGE_PROBE)
@@ -21,6 +25,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
+#include <sqlite3.h>
 #include <map>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -75,6 +80,11 @@ std::string StoragePath(std::string path) {
 bool corruptUpload = false, denyReadback = false, cancelReadback = false;
 bool cancelAtReadyCheck = false, cancelAfterStore = false, hideStoredPart = false;
 bool replaceStageOnRead = false;
+std::string ghostFixtureZip;
+const std::string ghostFtpAuthority = "ftp://ghost-fixture";
+bool failGhostFtp = false, listOnlyGhostFtp = false;
+bool replaceGhostZipOnList = false;
+unsigned ghostFixtureRevision = 1;
 std::string unresolvedCanonical, canonicalAlias, omittedSftpName, specialSftpName;
 unsigned specialLookups = 0, specialReads = 0;
 std::string changeIdentityOnRead, tightenOnRead, downgradeListing;
@@ -105,6 +115,9 @@ bool suffix(const std::string &path, const char *part) {
 }
 namespace Listi {
 Result RunVirtual(const Job &, const Hooks &);
+Result RunComparedCopy(const Job &, const Hooks &, const struct stat &) {
+  throw std::runtime_error("Unexpected local comparison publisher");
+}
 Result Run(const Job &job, const Hooks &hooks) {
   if (localPublish == LocalPublish::Unexpected ||
       hooks.privateStaging != expectPrivatePublication ||
@@ -155,8 +168,11 @@ Result Run(const Job &job, const Hooks &hooks) {
   }
   return result;
 }
-std::vector<FileEntry> ListArchive(const Location &, const TransferControl &) {
-  throw std::runtime_error("Unexpected archive dispatch");
+std::vector<FileEntry> ListArchive(const Location &folder, const TransferControl &control) {
+  if (ghostFixtureZip.empty() || folder.archive != ghostFixtureZip)
+    throw std::runtime_error("Unexpected archive dispatch");
+  if (replaceGhostZipOnList) ++ghostFixtureRevision;
+  return ListNetwork(folder, control);
 }
 bool StatArchive(const Location &, FileEntry &, const TransferControl &) { throw std::runtime_error("Unexpected archive dispatch"); }
 void ReadArchive(const Location &, const DataSink &, const TransferControl &) {
@@ -165,6 +181,12 @@ void ReadArchive(const Location &, const DataSink &, const TransferControl &) {
 bool StatNetwork(const Location &l, FileEntry &entry, const TransferControl &c,
                  const FileEntry *) {
   ++statRequests;
+  if (l.GitHub() && c.gitSnapshot) {
+    // Stand in for the production tree reader's first validated HEAD observation.
+    const auto observed = GitHubObservations::SawHead(l.repository, gitHubEpoch.load(),
+        GitHubObservations::privatePurge.load(), "fixture-root-tree");
+    if (!c.gitSnapshot->revision) *c.gitSnapshot = observed;
+  }
   if (l.URL() == specialSftpName) {
     ++specialLookups;
     throw UnsupportedSftpEntry("Unsupported SFTP fixture entry");
@@ -229,14 +251,27 @@ std::set<std::string> ListSftpNames(const Location &folder, const TransferContro
   }
   return names;
 }
-ArchiveVolumes FindArchiveVolumes(const std::string &) {
-  throw std::runtime_error("Unexpected archive comparison");
+bool LibarchiveIsZip(const std::string &path, const TransferControl &control) {
+  if (path != ghostFixtureZip) throw std::runtime_error("Unexpected ZIP comparison");
+  control.RequireArchiveVersion(FindArchiveVolumes(path).Fingerprint());
+  return true;
+}
+ArchiveVolumes FindArchiveVolumes(const std::string &path) {
+  if (path != ghostFixtureZip) throw std::runtime_error("Unexpected archive comparison");
+  return {ArchiveVolumes::Single, {{path, std::to_string(ghostFixtureRevision), 100, 1, 2}}};
 }
 std::string ArchiveVolumes::Fingerprint() const {
-  throw std::runtime_error("Unexpected archive fingerprint");
+  if (files.size() != 1 || files.front().path != ghostFixtureZip)
+    throw std::runtime_error("Unexpected archive fingerprint");
+  return files.front().identity;
 }
-bool RecheckFtpListingEntry(const Location &, FileEntry &, const TransferControl &) {
-  throw std::runtime_error("Unexpected FTP comparison");
+FtpLookup LookupFtpName(const Location &url, FileEntry &entry, const TransferControl &control) {
+  if (url.Authority() != ghostFtpAuthority) throw std::runtime_error("Unexpected FTP name lookup");
+  return StatNetwork(url, entry, control) ? FtpLookup::Found : FtpLookup::Missing;
+}
+bool RecheckFtpListingEntry(const Location &url, FileEntry &entry, const TransferControl &control) {
+  if (url.Authority() != ghostFtpAuthority) throw std::runtime_error("Unexpected FTP comparison");
+  return StatNetwork(url, entry, control);
 }
 std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
                                    ListingMethod *method) {
@@ -244,6 +279,10 @@ std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
   if (method)
     *method = l.URL() == downgradeListing && ++folderReads > 1
                   ? ListingMethod::FtpList : ListingMethod::Provider;
+  if (l.Authority() == ghostFtpAuthority) {
+    if (failGhostFtp) throw std::runtime_error("FTP fixture access denied");
+    if (method) *method = listOnlyGhostFtp ? ListingMethod::FtpList : ListingMethod::FtpMlsd;
+  }
   std::vector<FileEntry> out;
   for (auto &item : files) {
     if (ParentLocation(item.first) == l.URL()) {
@@ -256,6 +295,15 @@ std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
     files.at(changedAfterList).identity = "new-folder";
   listingRows[l.URL()] += out.size();
   return out;
+}
+std::vector<FileEntry> ListGitHubTree(const FileEntry &dir, const TransferControl &control) {
+  return ListNetwork(ParseLocation(dir.path), control);
+}
+void UploadFtpUnique(const std::string &src, const Location &requested, const TransferControl &c,
+                     std::string &assigned, bool &submitted) {
+  assigned = ChildLocation(ParentLocation(requested.URL()), LocationLeaf(requested.URL()) + ".unique");
+  submitted = true;
+  UploadNetwork(src, ParseLocation(assigned), c);
 }
 void ReadNetwork(const Location &l, const DataSink &sink, const TransferControl &c) {
   if (l.URL() == specialSftpName) {
@@ -379,8 +427,11 @@ void ChangeNetwork(const Location &l, const char *action,
 int main() {
   using namespace Listi;
   char pattern[] = "/tmp/listi-faults-XXXXXX";
-  char *dir = mkdtemp(pattern);
-  if (!dir) return 1;
+  if (!mkdtemp(pattern)) return 1;
+  // Haiku's /tmp is an alias. Use the physical fixture directory, just as
+  // CopyReportHistory does before opening a saved report with NOFOLLOW.
+  const auto fixtureDirectory = std::filesystem::canonical(pattern);
+  const char *dir = fixtureDirectory.c_str();
   std::string source = std::string(dir) + "/input";
   { std::ofstream stream(source); stream << "new contents"; }
   Job job{Action::Copy, {source}, "sftp://fixture/out"};
@@ -460,10 +511,10 @@ int main() {
       if (occupied)
         files[target] = {"other writer"};
       const auto refused = RunVirtual({Action::Copy, {source}, folder}, hooks);
-      check(!refused.completed && !done && errorHas(refused, "read-only") &&
+      check(!refused.completed && !done && errorHas(refused, "Choose an FTP upload name") &&
                 !statRequests && !mutationRequests && files.size() == size_t(occupied) &&
                 (!occupied || files.at(target).data == "other writer"),
-            "FTP/FTPS copy refuses an occupied or unused name before provider access");
+            "Copy without an FTP naming decision never mutates an occupied or unused name");
     }
     const auto target = ChildLocation(folder, LocationLeaf(source));
     for (const Job &change : {Job{Action::Move, {target}, folder},
@@ -542,8 +593,194 @@ int main() {
   editSmbSourceOnRead = false;
   const std::string downloadFolder = std::string(dir) + "/downloads";
   if (mkdir(downloadFolder.c_str(), 0700)) return 1;
+  {
+    const std::string archive = std::string(dir) + "/never-reopen.zip";
+    const auto base = "archive://" + EncodePath(archive) + "!/nested/";
+    const auto snapshot = std::string(dir) + "/extraction.sqlite";
+    Job selected{Action::ExtractArchive, {base + "first", base + "later"}, downloadFolder};
+    for (auto phase : {ExtractionPublication::NotPublished, ExtractionPublication::Published,
+                       ExtractionPublication::Confirmed}) {
+      auto details = JobReportStore::ForJob(selected, true);
+      details->ExtractionMember(base + "first", "first", "staged");
+      details->ExtractionPublished(phase);
+      if (phase != ExtractionPublication::Confirmed)
+        details->AddError("backend-private-diagnostic-canary");
+      const auto summary = details->FinishExtraction(phase == ExtractionPublication::NotPublished, false);
+      { std::ofstream create(snapshot, std::ios::binary); }
+      details->SaveSnapshot(snapshot, details->ExtractionTitle(), summary);
+      details.reset();
+      std::string title, storedSummary;
+      const auto saved = JobReportStore::OpenSnapshot(snapshot, title, storedSummary);
+      const auto page = saved->Page(0, 10);
+      const std::string expected = phase == ExtractionPublication::Confirmed ? "extracted" :
+          phase == ExtractionPublication::Published ? "staged; publication not confirmed" : "staged; not published";
+      std::ifstream db(snapshot, std::ios::binary);
+      const std::string bytes(std::istreambuf_iterator<char>(db), {});
+      check(saved->IsExtraction() && saved->copyDestination.empty() &&
+            storedSummary == summary && storedSummary.find(archive) != std::string::npos &&
+            page.outcomes.size() == 2 && page.outcomes[0].status == expected &&
+            page.outcomes[0].source == "nested/first" && page.outcomes[0].destination == downloadFolder + "/first" &&
+            page.outcomes[1].status == "not confirmed" && saved->RetryFor(page.outcomes[1]).revision.empty() &&
+            bytes.find("backend-private-diagnostic-canary") == std::string::npos,
+            "offline extraction history binds delivered names to both staged completion and confirmed publication");
+      db.close();
+      unlink(snapshot.c_str());
+    }
+  }
+  {
+    const std::string privateInput = std::string(dir) + "/private-input-canary";
+    Job creation{Action::CreateArchive, {privateInput, privateInput + "-two"}, std::string(dir) + "/output.zip"};
+    creation.archivePasswordToken = 712345678;
+    creation.archiveEncryptNames = true;
+    const auto snapshot = std::string(dir) + "/creation.sqlite";
+    const std::pair<CreationPhase, const char *> phases[] = {
+        {CreationPhase::BeforeReservation, "Cancelled before starting"},
+        {CreationPhase::PrivateStaging, "Private staging is not publication"},
+        {CreationPhase::Occupied, "Destination already occupied"},
+        {CreationPhase::ReservationUnconfirmed, "reservation was not confirmed"},
+        {CreationPhase::Reserved, "archive may be incomplete"},
+        {CreationPhase::Written, "final confirmation incomplete"},
+        {CreationPhase::Confirmed, "Archive published and confirmed"}};
+    for (const auto &[phase, expected] : phases) {
+      auto details = JobReportStore::ForJob(creation, true);
+      details->CreationReached(phase);
+      // Neither a writer's progress/completions nor the queue's before-start
+      // cancellation rows are evidence about delivered members.
+      details->WriteOutcome({privateInput, creation.destination, "copied", "stage-canary"}, false);
+      if (phase != CreationPhase::Confirmed)
+        details->AddError("backend-canary with stage-canary and private-input-canary");
+      const bool beforeStart = phase == CreationPhase::BeforeReservation;
+      const auto summary = details->CreationSummary(beforeStart, beforeStart);
+      { std::ofstream create(snapshot, std::ios::binary); }
+      details->SaveSnapshot(snapshot, details->CreationTitle(), summary);
+      details.reset();
+      std::string title, savedSummary;
+      const auto saved = JobReportStore::OpenSnapshot(snapshot, title, savedSummary);
+      std::ifstream db(snapshot, std::ios::binary);
+      const std::string bytes(std::istreambuf_iterator<char>(db), {});
+      check(saved->IsArchiveCreation() && !saved->CanSaveReceipt() && !saved->CanPreviewRetry() &&
+            title == "Create archive: output.zip" && savedSummary == summary &&
+            savedSummary.find(expected) != std::string::npos &&
+            savedSummary.find("Selected inputs: 2") != std::string::npos && saved->OutcomeCount() == 0 &&
+            bytes.find("canary") == std::string::npos && bytes.find("712345678") == std::string::npos &&
+            access(creation.destination.c_str(), F_OK) != 0,
+            "offline creation history records the output boundary, not private inputs or inferred members");
+      db.close();
+      unlink(snapshot.c_str());
+    }
+  }
+  {
+    const std::string input = std::string(dir) + "/absent-input/";
+    Job move{Action::Move, {input + "one", input + "tree", input + "later"}, downloadFolder};
+    auto details = JobReportStore::ForJob(move, true);
+    details->WriteOutcome({move.sources[0], downloadFolder + "/one", "moved", ""}, true);
+    details->WriteOutcome({move.sources[1], downloadFolder + "/tree", "partial", "Cleanup interrupted."}, true);
+    details->WriteOutcome({move.sources[1] + "/part", downloadFolder + "/tree/part", "source-retained", ""}, true);
+    const auto path = std::string(dir) + "/move.sqlite";
+    { std::ofstream file(path, std::ios::binary); }
+    details->SaveSnapshot(path, details->MoveTitle(), details->MoveSummary("Move: Cancelled."));
+    details.reset();
+    std::string title, summary;
+    const auto saved = JobReportStore::OpenSnapshot(path, title, summary);
+    const auto page = saved->Page(0, 50);
+    check(saved->IsLocalMove() && !saved->CanSaveReceipt() && !saved->CanPreviewRetry() &&
+          title == "Move: one" && summary.find("Selected entries: 3") != std::string::npos &&
+          page.outcomes.size() == 4 && page.outcomes[0].status == "moved" &&
+          page.outcomes[1].detail == "Selected entry. Cleanup interrupted." &&
+          page.outcomes[2].status == "unprocessed" && page.outcomes[2].destination == downloadFolder + "/later" &&
+          page.outcomes[3].status == "source-retained" && page.outcomes[3].detail.empty(),
+          "offline move history distinguishes selected roots and untouched targets from observed child outcomes");
+    unlink(path.c_str());
+    move.sources.push_back("ftp://fixture/entry");
+    const bool mixed = JobReportStore::ForJob(move, false)->IsLocalMove();
+    move.sources.pop_back();
+    move.destination = "sftp://fixture/folder";
+    check(!mixed && !JobReportStore::ForJob(move, false)->IsLocalMove(),
+          "a move with a virtual source or destination is not a local move report");
+  }
+  // Read pre-extraction snapshots as-is; no migration or contact with the
+  // original files is needed. Only the old local report offers retry preview.
+  for (const bool legacyFtp : {false, true}) {
+    const auto path = std::string(dir) + "/legacy.sqlite";
+    sqlite3 *db = nullptr;
+    const std::string create = "CREATE TABLE entries(src,dst,status,detail,digest,revision);"
+        "CREATE TABLE errors(id,message); INSERT INTO errors VALUES(1,'old error');"
+        "CREATE TABLE report(title,summary,folder,dev,node" + std::string(legacyFtp ? ",ftp_download" : "") +
+        "); INSERT INTO report VALUES('old','saved','/offline',1,2" + (legacyFtp ? ",1" : "") + ");";
+    if (sqlite3_open(path.c_str(), &db) != SQLITE_OK ||
+        sqlite3_exec(db, create.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK) return 1;
+    sqlite3_close(db);
+    std::string title, summary;
+    const auto saved = JobReportStore::OpenSnapshot(path, title, summary);
+    check(saved->IsFtpDownload() == legacyFtp && !saved->IsExtraction() &&
+          saved->CanPreviewRetry() == !legacyFtp && saved->CanSaveReceipt() &&
+          title == "old" && summary == "saved", "older local and FTP reports keep their original actions");
+    unlink(path.c_str());
+  }
   const auto localTarget = downloadFolder + "/input";
   const Job downloadJob{Action::Copy, {remote}, downloadFolder};
+  {
+    reset();
+    const std::string parent = "ftp://fixture/hidden%3FParentCanary%3Dsecret";
+    const auto delivered = ChildLocation(parent, "résumé.bin");
+    const auto denied = ChildLocation(parent, "denied?LeafCanary=secret");
+    const auto waiting = ChildLocation(parent, "not-started");
+    const auto collision = ChildLocation(parent, "occupied");
+    const auto localFile = ChildLocation(downloadFolder, "résumé.bin");
+    const auto occupied = ChildLocation(downloadFolder, "occupied");
+    const auto snapshot = ChildLocation(dir, "history.sqlite");
+    Job selected{Action::Copy, {delivered, denied, collision, waiting}, downloadFolder};
+    // A legacy path-only selection carries no revision. Only a real
+    // publication result, not a current lookup/stat, may confirm a delivery.
+    for (const auto &path : selected.sources) files[path] = {"FTP payload"};
+    { std::ofstream file(occupied); file << "original"; }
+    Hooks reporting = hooks;
+    reporting.report = JobReportStore::ForJob(selected, true);
+    reporting.conflict = [](const auto &) { return Decision::Abort; };
+    localPublish = LocalPublish::Limited;
+    unreadableSource = denied;
+    const auto result = RunVirtual(selected, reporting);
+    unreadableSource.clear();
+    const auto summary = reporting.report->FtpSummary(result.cancelled);
+    reporting.report->Seal();
+    { std::ofstream create(snapshot, std::ios::binary); }
+    reporting.report->SaveSnapshot(snapshot, "FTP download", summary);
+    reporting.report.reset();
+    files.clear();
+    std::string title, savedSummary;
+    const auto saved = JobReportStore::OpenSnapshot(snapshot, title, savedSummary);
+    const auto page = saved->Page(0, 50);
+    auto read = [](const std::string &path) {
+      std::ifstream file(path, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    check(result.cancelled && saved->IsFtpDownload() && savedSummary == summary &&
+          page.outcomes.size() == 4 && page.outcomes[0].status == "copied" &&
+          page.outcomes[0].source == "#1 résumé.bin" && page.outcomes[0].destination == localFile &&
+          page.outcomes[1].status == "failed" && page.outcomes[1].source == "#2 [name withheld]" &&
+          page.outcomes[2].status == "cancelled" && page.outcomes[3].status == "unprocessed" &&
+          saved->RetryFor(page.outcomes[1]).revision.empty() &&
+          read(localFile) == "FTP payload" && read(occupied) == "original",
+          "retained FTP results distinguish delivered, failed, interrupted and unstarted selected names");
+    const auto bytes = read(snapshot);
+    check(bytes.find("Canary") == std::string::npos && bytes.find("ftp://") == std::string::npos &&
+          bytes.find("Source read denied") == std::string::npos && bytes.find("fixture") == std::string::npos,
+          "saved FTP SQLite pages contain no remote authority, sensitive URL fragments or raw errors");
+    unlink(localFile.c_str()); unlink(occupied.c_str()); unlink(snapshot.c_str());
+    localPublish = LocalPublish::CancelAfterPublish;
+    selected.sources = {delivered};
+    files[delivered] = {"uncertain"};
+    reporting.report = JobReportStore::ForJob(selected, true);
+    const auto interrupted = RunVirtual(selected, reporting);
+    const auto uncertain = reporting.report->Page(0, 50);
+    check(interrupted.cancelled && uncertain.outcomes.size() == 1 &&
+          uncertain.outcomes[0].status == "published-flush-failed" &&
+          reporting.report->FtpSummary(true).find("1 not confirmed") != std::string::npos &&
+          read(localFile) == "uncertain",
+          "publication before cancellation is not turned into a clean failure or confirmed delivery");
+    unlink(localFile.c_str());
+    localPublish = LocalPublish::Unexpected;
+  }
   auto download = [&](LocalPublish publication, Decision decision, bool report,
                       bool privateStaging = false, const char *edit = nullptr, bool hasTime = true) {
     reset();
@@ -1708,9 +1945,12 @@ int main() {
     for (const bool preexisting : {false, true}) {
       reset();
       giveCreatedFoldersIds = true;
-      const auto localParent = nestedSwap ? nested : folder;
-      if (nestedSwap && mkdir(nested.c_str(), 0700))
-        return 1;
+      namespace fs = std::filesystem;
+      const auto scenario = fs::path(dir) / (std::string("smb-") +
+          (nestedSwap ? "nested-" : "direct-") + (preexisting ? "existing" : "new"));
+      const auto uploadFolder = scenario / "upload-folder";
+      const auto localParent = (nestedSwap ? uploadFolder / "nested" : uploadFolder).string();
+      if (!fs::create_directories(localParent)) return 1;
       const auto firstLocal = localParent + "/sibling";
       const auto secondLocal = localParent + "/another";
       std::ofstream(firstLocal) << "healthy sibling";
@@ -1734,7 +1974,7 @@ int main() {
         files.erase(path);
         files[remoteParent].identity = "replacement";
       };
-      Job upload{Action::Copy, {folder}, serverOut};
+      Job upload{Action::Copy, {uploadFolder.string()}, serverOut};
       r = RunVirtual(upload, swap);
       check(!delivered.empty() && r.completed == 0 && r.partialCopies == 1 &&
                 errorHas(r, remoteParent.c_str()) &&
@@ -1751,11 +1991,7 @@ int main() {
       check(r.completed == 1 && files.at(remoteParent + "/sibling").data == "healthy sibling" &&
                 files.at(remoteParent + "/another").data == "another" && files.count(moved + "/" + delivered),
             "fresh SMB upload retry binds the current folder and preserves the first delivery");
-      unlink(secondLocal.c_str());
-      if (nestedSwap) {
-        unlink(firstLocal.c_str());
-        rmdir(nested.c_str());
-      }
+      fs::remove_all(scenario);
     }
   }
   // Select the folder, both children, or a single child on the same share.
@@ -2142,6 +2378,265 @@ int main() {
             "replaying original selection never deletes replacement after failed removal");
     }
   }
+  {
+    namespace fs = std::filesystem;
+    const auto left = std::string(dir) + "/plan-source";
+    const auto right = std::string(dir) + "/plan-target";
+    fs::create_directories(left + "/new-folder");
+    fs::create_directories(left + "/blocked-file/sub");
+    fs::create_directories(left + "/blocked-link/sub");
+    fs::create_directories(left + "/shared");
+    fs::create_directories(right + "/shared");
+    std::ofstream(left + "/shared/nested") << "nested";
+    std::ofstream(left + "/new-folder/missing") << "source";
+    std::ofstream(left + "/blocked-file/sub/child") << "source";
+    std::ofstream(left + "/blocked-link/sub/child") << "source";
+    std::ofstream(right + "/blocked-file") << "target file, not a folder";
+    std::ofstream(right + "/extra") << "target only";
+    std::ofstream(left + "/different-size") << "x";
+    std::ofstream(right + "/different-size") << "yy";
+    std::ofstream(left + "/same-size") << "XXX";
+    std::ofstream(right + "/same-size") << "YYY";
+    fs::create_symlink(left + "/blocked-link", right + "/blocked-link");
+    fs::create_symlink("new-folder/missing", left + "/new-link");
+    check(mkfifo((left + "/new-fifo").c_str(), 0600) == 0, "plan special-file fixture exists");
+    const auto plan = [](const CompareResult &result, const std::string &name) {
+      for (const auto &entry : result.entries)
+        if (entry.relative == name)
+          return entry.plan;
+      return ComparePlan::None;
+    };
+    const auto quick = CompareFolders({left, right, false});
+    check(quick.complete && quick.planScope == ComparePlanScope::Local &&
+              plan(quick, "new-folder/missing") == ComparePlan::CopyFile &&
+              plan(quick, "new-folder") == ComparePlan::MissingFolder &&
+              plan(quick, "extra") == ComparePlan::KeepRight &&
+              plan(quick, "different-size") == ComparePlan::Conflict &&
+              plan(quick, "same-size") == ComparePlan::UncheckedContent,
+          "local quick preview separates missing files, preserved targets, conflicts and unchecked content");
+    check(plan(quick, "blocked-file") == ComparePlan::Conflict &&
+              plan(quick, "blocked-file/sub/child") == ComparePlan::Conflict &&
+              plan(quick, "blocked-link/sub/child") == ComparePlan::Conflict &&
+              plan(quick, "new-link") == ComparePlan::Review &&
+              plan(quick, "new-fifo") == ComparePlan::Review,
+          "copy preview excludes special entries and descendants of a target file or link");
+    CompareRequest displayed{left, right};
+    displayed.collectGhosts = true;
+    const auto forward = CompareFolders(displayed);
+    const auto hasGhost = [](const CompareResult &result, const std::string &parent,
+                             const std::string &name) {
+      if (!result.ghosts) return false;
+      const auto directory = result.ghosts->folders.find(parent);
+      if (directory == result.ghosts->folders.end()) return false;
+      const auto &names = directory->second.names;
+      return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    const auto &destination = forward.Destination().canonical;
+    check(!quick.ghosts && hasGhost(forward, destination, "new-folder/") &&
+              hasGhost(forward, destination + "/shared", "nested") &&
+              !hasGhost(forward, destination, "extra") &&
+              !forward.ghosts->folders.count(destination + "/new-folder") &&
+              !forward.ghosts->folders.count(destination + "/blocked-link"),
+          "only immediate missing children of real destination folders are offered as ghost rows");
+    displayed.rightToLeft = true;
+    const auto reverse = CompareFolders(displayed);
+    check(hasGhost(reverse, reverse.Destination().canonical, "extra") &&
+              !hasGhost(reverse, reverse.Destination().canonical, "new-folder/"),
+          "reverse comparison offers ghosts only on the physical left destination");
+    GhostFeed feed;
+    const auto owner = feed.Begin();
+    const bool published = feed.Publish(owner, forward.ghosts);
+    const auto next = feed.Begin();
+    check(published && !feed.Publish(owner, forward.ghosts) && !feed.Read().second &&
+              feed.Publish(next, reverse.ghosts) && feed.Read().second == reverse.ghosts,
+          "new comparison clears the previous plan and rejects a late result from its dialog");
+    reset();
+    ghostFixtureZip = std::string(dir) + "/ghost-fixture.zip";
+    const auto zipRoot = "archive://" + EncodePath(ghostFixtureZip) + "!/";
+    files[zipRoot + "shared"] = {"", 1, 0, true, "dir"};
+    files[zipRoot + "shared/nested"] = {"zip member"};
+    files[zipRoot + "top"] = {"zip member"};
+    files[zipRoot + "absent-folder"] = {"", 1, 0, true, "dir2"};
+    files[zipRoot + "absent-folder/invisible"] = {"zip member"};
+    for (bool fromRight : {false, true}) {
+      CompareRequest zip{fromRight ? right : zipRoot, fromRight ? zipRoot : right};
+      zip.collectGhosts = true;
+      zip.rightToLeft = fromRight;
+      const auto result = CompareFolders(zip);
+      check(result.complete && result.planScope == ComparePlanScope::ZipToLocal &&
+                hasGhost(result, destination, "top") && hasGhost(result, destination, "absent-folder/") &&
+                hasGhost(result, destination + "/shared", "nested") &&
+                !result.ghosts->folders.count(destination + "/absent-folder") &&
+                result.ghosts->zip && result.ghosts->zip->Fingerprint() == result.zipVersion,
+            "ZIP placeholders in either direction bind immediate children and the same source revision");
+      check(!feed.Revoke(forward.ghosts) && feed.Publish(next, result.ghosts) &&
+                feed.Revoke(result.ghosts) && !feed.Read().second,
+            "only the current ZIP source snapshot can revoke its labels");
+    }
+    replaceGhostZipOnList = true;
+    CompareRequest changing{zipRoot, right};
+    changing.collectGhosts = true;
+    const auto changedZip = CompareFolders(changing);
+    check(!changedZip.complete && !changedZip.ghosts,
+          "a ZIP revision change during comparison cannot publish any missing labels");
+    ghostFixtureZip.clear();
+    replaceGhostZipOnList = false;
+    reset();
+    const auto hashed = CompareFolders({left, right, true});
+    check(hashed.complete && plan(hashed, "same-size") == ComparePlan::Conflict &&
+              fs::exists(left + "/new-folder/missing") &&
+              !fs::exists(right + "/new-folder") && fs::exists(right + "/extra"),
+          "SHA-256 exposes content conflicts without copying or deleting files");
+    for (bool cancel : {false, true}) {
+      TransferControl control;
+      bool changed = false;
+      control.progress = [&](uint64_t) {
+        if (!cancel && !changed)
+          std::ofstream(right + "/late-file") << "changed during preview";
+        changed = true;
+      };
+      control.proceed = [&] { return !cancel || !changed; };
+      displayed.checksum = true;
+      const auto partial = CompareFolders(displayed, control);
+      check(changed && !partial.complete && !partial.ghosts && partial.cancelled == cancel &&
+                !partial.entries.empty() &&
+                std::all_of(partial.entries.begin(), partial.entries.end(), [](const auto &entry) {
+                  return entry.plan == ComparePlan::Review;
+                }),
+            "changed or cancelled comparisons never confirm copy candidates from partial rows");
+    }
+    const auto alias = std::string(dir) + "/plan-alias";
+    fs::create_symlink(left, alias);
+    for (const auto &request : {CompareRequest{left, alias + "/new-folder"},
+                                CompareRequest{alias + "/new-folder", left}}) {
+      const auto overlapping = CompareFolders(request);
+      check(overlapping.complete && overlapping.planScope == ComparePlanScope::Overlapping &&
+                overlapping.different &&
+                std::all_of(overlapping.entries.begin(), overlapping.entries.end(), [](const auto &entry) {
+                  return entry.plan == ComparePlan::None;
+                }),
+            "nested roots through an alias still compare but do not receive a copy preview");
+    }
+    const auto sameRoot = CompareFolders({right, right, true});
+    check(sameRoot.complete && sameRoot.planScope == ComparePlanScope::Local &&
+              !sameRoot.different &&
+              std::all_of(sameRoot.entries.begin(), sameRoot.entries.end(), [](const auto &entry) {
+                return entry.plan == ComparePlan::None;
+              }),
+          "comparing a folder against itself gives an empty plan, not a nested-root conflict");
+    reset();
+    const std::string ftpRoot = ghostFtpAuthority + "/source";
+    files[ftpRoot] = {"", 1, 0, true, "directory"};
+    files[ftpRoot + "/top"] = {"member"};
+    files[ftpRoot + "/shared"] = {"", 1, 0, true, "subdirectory"};
+    files[ftpRoot + "/shared/inside"] = {"nested"};
+    CompareRequest ftp{ftpRoot, right};
+    ftp.collectGhosts = true;
+    auto ftpPlan = CompareFolders(ftp);
+    check(!ftpPlan.complete && !ftpPlan.ftpRowsValidated && hasGhost(ftpPlan, destination, "top") &&
+              hasGhost(ftpPlan, destination + "/shared", "inside") && !hasGhost(ftpPlan, destination, "extra") &&
+              ftpPlan.ghosts->ftp && ftpPlan.ghosts->Current() && ftpPlan.ghosts->ftpCompared > 0,
+          "quick FTP comparison labels proved MLSD children, not unlisted FTP names or downloads");
+    auto sourceView = std::make_shared<FtpSourceView>(ParseLocation(ftpRoot));
+    check(ftpPlan.ghosts && ftpPlan.ghosts->ftp->Bind(sourceView), "FTP snapshot binds the displayed source");
+    sourceView->Leave();
+    check(!ftpPlan.ghosts || !ftpPlan.ghosts->Current(), "leaving the FTP source permanently clears its snapshot");
+    std::swap(ftp.left, ftp.right);
+    ftp.rightToLeft = ftp.checksum = true;
+    ftpPlan = CompareFolders(ftp);
+    check(ftpPlan.ftpRowsValidated && hasGhost(ftpPlan, destination, "top") &&
+              plan(ftpPlan, "top") == ComparePlan::CopyFile, "reverse hashed FTP snapshot preserves explicit downloads");
+    const auto previousReaders = FtpSnapshot::Watching(ParseLocation(ftpRoot));
+    ftpPlan = CompareFolders(ftp);
+    FtpSnapshot::Failed(previousReaders);
+    ListFiles(ftpRoot + "/shared");
+    check(ftpPlan.ghosts && ftpPlan.ghosts->Current(),
+          "late failure of an older reader and unchanged MLSD metadata cannot revoke a new snapshot");
+    files[ftpRoot + "/shared/inside"].data = "different size";
+    ListFiles(ftpRoot + "/shared");
+    check(!ftpPlan.ghosts || !ftpPlan.ghosts->Current(), "observed changed nested MLSD metadata revokes old labels");
+    ftpPlan = CompareFolders(ftp);
+    failGhostFtp = true;
+    try { ListFiles(ftpRoot); } catch (const std::runtime_error &) {}
+    const auto deniedFtp = CompareFolders(ftp);
+    check(ftpPlan.ghosts && !ftpPlan.ghosts->Current() && !deniedFtp.ghosts && !deniedFtp.ftpRowsValidated,
+          "failed foreground FTP listing clears previous labels and cannot publish a new snapshot");
+    failGhostFtp = false;
+    listOnlyGhostFtp = true;
+    check(!CompareFolders(ftp).ghosts, "Unix LIST fallback is not positive typed evidence for FTP labels");
+    listOnlyGhostFtp = false;
+    unreadableSource = ftpRoot + "/top";
+    check(!CompareFolders(ftp).ghosts, "failed verification of an advertised FTP file cannot publish a new overlay");
+    unreadableSource.clear();
+    // A GitHub tree revision commits to all its children. Changing it
+    // between the walk and the final check revokes every planned difference.
+    reset();
+    const std::string github = "https://github.com/example/repo/sub";
+    files[github] = {"", 1, 0, true, "tree-revision"};
+    files[github + "/missing"] = {"remote"};
+    files[github + "/same-size"] = {"YYY"};
+    files[github + "/shared"] = {"", 1, 0, true, "shared-tree"};
+    files[github + "/shared/from-git"] = {"nested"};
+    CompareRequest shownGit{github, right};
+    shownGit.collectGhosts = true;
+    const auto quickGit = CompareFolders(shownGit);
+    check(hasGhost(quickGit, destination, "missing") &&
+              hasGhost(quickGit, destination + "/shared", "from-git") &&
+              !hasGhost(quickGit, destination, "extra") && quickGit.ghosts->github &&
+              quickGit.ghosts->Current(), "GitHub quick snapshot labels only missing immediate children");
+    check(quickGit.complete && !quickGit.CanCopy() && plan(quickGit, "missing") == ComparePlan::MissingLocalFile,
+          "quick GitHub comparison cannot prepare downloads");
+    for (bool fromRight : {false, true}) {
+      CompareRequest displayedGit{fromRight ? right : github, fromRight ? github : right, true};
+      displayedGit.collectGhosts = true;
+      const auto result = CompareFolders(displayedGit);
+      check(hasGhost(result, destination, "missing") && result.ghosts->Current(),
+            "SHA-256 GitHub plan also publishes inert snapshot labels in either direction");
+      check(result.complete && result.planScope == ComparePlanScope::GitHubToLocal &&
+                result.rightToLeft == fromRight && result.CanCopy() && result.verified == 1 &&
+                result.gitHubTreeIdentity == "tree-revision" && plan(result, "missing") == ComparePlan::CopyFile &&
+                plan(result, "extra") == (fromRight ? ComparePlan::KeepLeft : ComparePlan::KeepRight) &&
+                !fs::exists(right + "/missing"),
+            "either GitHub panel prepares verified downloads without writing during comparison");
+    }
+    const auto oldPurge = GitHubObservations::privatePurge.load();
+    const auto epoch = gitHubEpoch.load();
+    GitHubObservations::Failed("other/repo", epoch, true);
+    const bool isolated = quickGit.ghosts && quickGit.ghosts->Current() &&
+                          GitHubObservations::privatePurge.load() == oldPurge;
+    GitHubObservations::Failed("EXAMPLE/REPO", epoch); // A transient error invalidates only this HEAD.
+    const auto beforeLoss = GitHubObservations::changes.load();
+    GitHubObservations::Failed("EXAMPLE/REPO", epoch, true);
+    check(isolated && !quickGit.ghosts->Current() && GitHubObservations::privatePurge.load() != oldPurge &&
+              GitHubObservations::changes.load() != beforeLoss,
+          "first denial for a different repo is isolated; loss of known access invalidates old labels");
+    const auto newPurge = GitHubObservations::privatePurge.load();
+    const auto late = GitHubObservations::SawHead("example/repo", epoch, oldPurge, "old-head");
+    const auto restored = GitHubObservations::SawHead("example/repo", epoch, newPurge, "restored-head");
+    const auto changedHead = GitHubObservations::SawHead("example/repo", epoch, newPurge, "new-head");
+    GitHubObservations::Failed("example/repo", epoch - 1, true);
+    check(!late.revision && !GitHubObservations::Current(restored) && GitHubObservations::Current(changedHead),
+          "late old-access responses cannot restore labels, and a newly seen HEAD retires the old tree");
+    shownGit.checksum = true;
+    unreadableSource = github + "/missing";
+    const auto failedGit = CompareFolders(shownGit);
+    check(!failedGit.complete && !failedGit.ghosts && !failedGit.CanCopy() && failedGit.unverified == 1 &&
+              std::none_of(failedGit.entries.begin(), failedGit.entries.end(), [](const auto &e) { return bool(e.copyFile); }),
+          "unreadable missing GitHub blob invalidates the entire download plan");
+    unreadableSource.clear();
+    changedAfterList = github;
+    shownGit.checksum = false;
+    const auto changedGit = CompareFolders(shownGit);
+    check(!changedGit.complete && !changedGit.ghosts && !changedGit.different && changedGit.unverified == changedGit.entries.size() &&
+              !changedGit.entries.empty() &&
+              std::all_of(changedGit.entries.begin(), changedGit.entries.end(), [](const auto &e) {
+                return e.plan == ComparePlan::Review && e.state == CompareState::Unverified;
+              }),
+          "changed GitHub tree during comparison revokes locally missing and target-only claims");
+    fs::remove(alias);
+    fs::remove_all(left);
+    fs::remove_all(right);
+  }
   unlink(sibling.c_str());
   rmdir(folder.c_str());
   unlink(source.c_str()); rmdir(dir);
@@ -2158,7 +2653,8 @@ int main() {
   for (bool checksum : {false, true}) {
     const CompareRequest comparison{leftCompare, rightCompare, checksum};
     auto compared = CompareFolders(comparison);
-    check(compared.complete && compared.verified == (checksum ? 2u : 0u) &&
+    check(compared.complete && compared.planScope == ComparePlanScope::NotLocal &&
+              compared.verified == (checksum ? 2u : 0u) &&
               compared.sizeOnly == (checksum ? 0u : 3u) &&
               compared.different == (checksum ? 2u : 1u) && !compared.unverified &&
               SelectCompareRows(compared, false, 10).total == compared.different,

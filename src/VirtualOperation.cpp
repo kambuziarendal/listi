@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "FileOperation.h"
+#include "ComparedCopyJob.h"
+#include "GitHubEpoch.h"
 #include "JobReportStore.h"
 #include "DirectoryFinalization.h"
 #include "RemovableCopy.h"
@@ -436,10 +437,16 @@ struct Runner {
       claims.replaceable->erase(leaf);
   }
   std::string selectedSource;
+  bool enteredLocalPublisher = false;
   std::set<std::string> protectedSftpSources;
   std::map<std::string, bool> localUploadPlan;
   LocalDownloadPlan localDownloadPlan;
   void Guard() {
+    if (GitHubPath(selectedSource)) {
+      const auto row = job.expectedRemoteSources.find(selectedSource);
+      if (row != job.expectedRemoteSources.end())
+        CheckGitHubRow(row->second.providerIdentity);
+    }
     if (job.checkDestinationWindow)
       job.checkDestinationWindow();
     if (InterruptedVolumes().Contains(selectedSource))
@@ -474,7 +481,7 @@ struct Runner {
   }
   void RecordOutcome(EntryOutcome entry) {
     if (hooks.report)
-      hooks.report->WriteOutcome(entry, false);
+      hooks.report->WriteOutcome(entry, false, selectedSource);
     else
       result.outcomes.push_back(std::move(entry));
   }
@@ -514,7 +521,7 @@ struct Runner {
                 hooks.progress(p, bytes ? n : 0);
             }, nullptr, version == job.expectedArchiveSets.end() ? nullptr : &version->second, nullptr, &sftpSessions};
   }
-  uint64_t Stage(const std::string &src, const FileEntry &expected, TempFile &temp,
+  static uint64_t Stage(const std::string &src, const FileEntry &expected, TempFile &temp,
              const TransferControl &control, Sha256 *digest = nullptr) {
     uint64_t bytes = 0;
     if (expected.sizeKnown && expected.size < 0)
@@ -522,6 +529,9 @@ struct Runner {
     const uint64_t limit = expected.sizeKnown
                                ? uint64_t(expected.size)
                                : std::numeric_limits<uint64_t>::max();
+    auto readControl = control;
+    if (ParseLocation(src).GitHub())
+      readControl.gitBlob = &expected;
     ReadFile(
         src,
         [&](const char *data, size_t size) {
@@ -533,7 +543,7 @@ struct Runner {
             digest->Update(data, size);
           bytes += size;
         },
-        control);
+        readControl);
     FileEntry after;
     // Remote metadata is not a transactional snapshot. Reject observable
     // changes; never claim this detects same-size edits on servers without
@@ -721,6 +731,78 @@ struct Runner {
     throw std::runtime_error("SFTP download plan changed. Refresh and try again: " + target);
   }
 
+  void CopyFtpFile(const std::string &src, const std::string &requested) {
+    const auto choice = hooks.chooseFtpUploadName(requested);
+    if (choice == Decision::Abort) throw Cancelled();
+    if (choice == Decision::Skip) {
+      ++result.skipped;
+      RecordOutcome({src, "", "skipped", "FTP upload skipped before writing."});
+      return;
+    }
+    if (choice != Decision::FtpServerName)
+      throw std::runtime_error("Choose an FTP upload name for this file. Nothing was written.");
+    auto control = Control(src);
+    const auto target = ParseLocation(requested);
+    BindRemoteParent(ParentLocation(requested), control);
+    FileEntry source;
+    if (!StatFile(src, source, control) || source.directory || source.link)
+      throw std::runtime_error("FTP uploads require regular local files.");
+    if (hooks.fileSize) hooks.fileSize(src, source.size);
+    if (hooks.progress) hooks.progress(src, 0);
+    TempFile temp(LocationLeaf(requested), src, requested);
+    Sha256 staged;
+    const auto bytes = Stage(src, source, temp, Control(src, false), &staged);
+    const auto digest = staged.Finish();
+    EntryOutcome entry{src, "", "upload not confirmed", "", UploadVerification{}};
+    auto &receipt = *entry.upload;
+    std::string assigned;
+    bool submitted = false;
+    auto verify = [&](const std::string &path) {
+      FileEntry before, after;
+      if (!StatFile(path, before, control) || before.directory || before.link ||
+          (before.sizeKnown && (before.size < 0 || uint64_t(before.size) != bytes)))
+        throw std::runtime_error("FTP file is missing or has a different size: " + path);
+      uint64_t received = 0;
+      Sha256 actual;
+      ReadFile(path, [&](const char *data, size_t n) {
+        if (n > bytes - received) throw std::runtime_error("FTP file exceeds the source size.");
+        received += n;
+        actual.Update(data, n);
+      }, Control(src, false));
+      if (received != bytes || actual.Finish() != digest || !StatFile(path, after, control) ||
+          !before.SameRevision(after))
+        throw std::runtime_error("FTP file contents or revision failed verification: " + path);
+      receipt.destinationSizeChecked = before.sizeKnown;
+    };
+    try {
+      VerifyRemoteDirectories(control);
+      UploadFtpUnique(temp.path, target, control, assigned, submitted);
+      receipt.bytesWritten = bytes;
+      verify(assigned);
+      VerifyRemoteDirectories(control);
+      entry.destination = assigned;
+      entry.status = "completed";
+      entry.detail = "Verified FTP upload: " + std::to_string(bytes) + " bytes; SHA-256 " + digest;
+      entry.deliveredSha256 = digest;
+      receipt.contentVerified = true;
+      receipt.publication = Publication::Published;
+    } catch (...) {
+      auto failure = std::current_exception();
+      if (submitted) {
+        receipt.publication = Publication::Unknown;
+        if (!assigned.empty()) receipt.recoveryPaths.push_back(assigned);
+        entry.detail = assigned.empty()
+            ? "The server may have created an unnamed file. Inspect the destination folder before retrying."
+            : "An unconfirmed file may remain at " + assigned + ".";
+        AddError(entry.detail + " Local source retained.");
+      }
+      RecordOutcome(std::move(entry));
+      std::rethrow_exception(failure);
+    }
+    ++publishedEntries;
+    if (hooks.fileDone) hooks.fileDone(src, entry.destination);
+    RecordOutcome(std::move(entry));
+  }
   void Copy(const std::string &src, std::string dst, int depth = 0,
             const FileEntry *discovered = nullptr) {
     if (depth > 128 || ++visited > 200000)
@@ -764,6 +846,10 @@ struct Runner {
     FileEntry source, target;
     if (!StatFile(src, source, control, discovered))
       throw std::runtime_error("Source no longer exists");
+    const bool gitDownload = ParseLocation(src).GitHub();
+    if (gitDownload && (source.directory || source.link || !job.expectedRemoteSources.count(src) ||
+        job.expectedRemoteSources.at(src).providerIdentity.empty()))
+      throw std::runtime_error("Select one ordinary file in the GitHub panel, then copy it to a local folder.");
     if (depth == 0) {
       const auto selected = job.expectedRemoteSources.find(src);
       if (selected != job.expectedRemoteSources.end() && !MatchesRemoteSelection(selected->second, source))
@@ -778,6 +864,8 @@ struct Runner {
       throw std::runtime_error(
           "Links are not followed during archive/network transfers");
     bool exists = StatFile(dst, target, control);
+    if (gitDownload && exists)
+      throw std::runtime_error(dst + ": destination already exists; not replaced.");
     CheckLocalDownloadPlan(dst, exists);
     if (!localUploadPlan.empty()) {
       const auto planned = localUploadPlan.find(TransferIdentity(dst));
@@ -991,11 +1079,22 @@ struct Runner {
         publish.expectedArchiveSets.emplace(ParseLocation(src).archive, *control.archiveVersion);
       publish.expectedDestination = directories.at(publish.destination);
       publish.copyForArchiveMove = job.copyForArchiveMove;
+      publish.adapterStage = true;
       if (!downloadFolders.empty()) {
         publish.checkDestinationWindow = [&] { VerifyDownloadAccess(control); };
         VerifyDownloadAccess(control);
       }
-      auto done = Run(publish, local);
+      Result done;
+      enteredLocalPublisher = true;
+      if (gitDownload) {
+        struct stat staged;
+        if (lstat(temp.path.c_str(), &staged) || staged.st_dev != temp.file.st_dev ||
+            staged.st_ino != temp.file.st_ino || staged.st_size != source.size)
+          throw std::runtime_error("Cannot verify the staged GitHub blob.");
+        publish.checkDestinationWindow = [&] { CheckGitHubRow(source.providerIdentity); Guard(); };
+        done = RunComparedCopy(publish, local, staged);
+      } else
+        done = Run(publish, local);
       result.copyLimitations |= done.copyLimitations;
       for (const auto &entry : done.outcomes)
         if (entry.status == "copied" || entry.status == "partial" ||
@@ -1366,6 +1465,36 @@ struct Runner {
   }
 };
 } // namespace
+Result RunComparedDownload(const Job &job, const Hooks &hooks, const FileEntry &expected,
+                           const std::string &digest, const TransferControl &control,
+                           const DownloadPublisher &publishGitHub) {
+  const auto source = ParseLocation(expected.path);
+  if (job.action != Action::Copy || job.sources.size() != 1 || job.sources.front() != expected.path ||
+      (source.scheme != "ftp" && !source.GitHub()) || (source.GitHub() != bool(publishGitHub)) ||
+      !ParseLocation(job.destination).Local() ||
+      expected.directory || expected.link || !expected.sizeKnown || digest.size() != 64)
+    throw std::runtime_error("Not a verified download candidate.");
+  FileEntry current;
+  const bool found = source.GitHub() ? StatFile(expected.path, current, control) :
+                                     RecheckFtpListingEntry(source, current, control);
+  if (!found || !expected.SameRevision(current))
+    throw std::runtime_error(expected.path + ": source changed since comparison.");
+  const auto leaf = LocationLeaf(expected.path);
+  TempFile temp(leaf, expected.path, ChildLocation(job.destination, leaf));
+  Sha256 received;
+  Runner::Stage(expected.path, expected, temp, control, &received);
+  if (received.Finish() != digest)
+    throw std::runtime_error(expected.path + ": source bytes changed since comparison.");
+  struct stat revision;
+  if (lstat(temp.path.c_str(), &revision) || revision.st_dev != temp.file.st_dev ||
+      revision.st_ino != temp.file.st_ino || revision.st_size != expected.size ||
+      RemoteDigest(temp.path, control) != digest)
+    throw std::runtime_error("Downloaded staging file could not be verified.");
+  if (publishGitHub) return publishGitHub(temp.path, revision);
+  Job publish = job;
+  publish.sources = {temp.path};
+  return RunComparedCopy(publish, hooks, revision);
+}
 Result RunVirtual(const Job &job, const Hooks &hooks) {
   Runner runner{hooks, job};
   try {
@@ -1378,13 +1507,29 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
     }
     runner.Guard();
     if (job.action == Action::Copy || job.action == Action::Move)
-      CheckNetworkTransferDestination(job.sources, ParseLocation(job.destination));
+      CheckNetworkTransferDestination(job.sources, ParseLocation(job.destination), job.action == Action::Copy);
     const auto destination = ParseLocation(job.destination);
     if (job.action == Action::Rename || job.action == Action::MakeDirectory)
       destination.RequireNetworkWrite();
     if (job.action != Action::Copy) {
       for (const auto &source : job.sources)
         ParseLocation(source).RequireNetworkWrite();
+    }
+    const bool ftpUpload = job.action == Action::Copy && destination.Ftp();
+    if (ftpUpload) {
+      // Reject the entire mixed selection (including folders or replaced local rows)
+      // before the first network request, naming question or remote mutation.
+      for (const auto &path : job.sources) {
+        struct stat info;
+        if (InterruptedVolumes().ContainsResolved(path) || lstat(path.c_str(), &info) ||
+            !S_ISREG(info.st_mode))
+          throw std::runtime_error("FTP uploads require regular local files. Folders and links were not uploaded.");
+        auto frozen = job.expectedSources.find(path);
+        if (frozen != job.expectedSources.end()) CheckFrozenSource(path, frozen->second);
+        ParseLocation(ChildLocation(destination.URL(), LocationLeaf(path))); // Reject line breaks.
+      }
+      if (!hooks.chooseFtpUploadName)
+        throw std::runtime_error("Choose an FTP upload name in the copy queue. Nothing was written.");
     }
     const bool sftpDestination = (job.action == Action::Copy || job.action == Action::Move) &&
                                  destination.scheme == "sftp";
@@ -1444,6 +1589,8 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
     }
     for (auto &source : job.sources) {
       const size_t publishedBefore = runner.publishedEntries;
+      runner.enteredLocalPublisher = false;
+      bool started = false;
       std::string dst;
       try {
         runner.selectedSource = source;
@@ -1458,6 +1605,7 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
           throw std::runtime_error(
               "A location root cannot be transferred or deleted");
         control.Check();
+        started = true;
         dst = (job.action == Action::Rename)
                        ? job.destination
                        : ChildLocation(job.destination, LocationLeaf(source));
@@ -1496,11 +1644,15 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
                                            canonicalSource + "/") == 0)
             throw std::runtime_error(
                 "Cannot copy an entry onto itself or its descendants");
-          runner.Copy(source, dst);
+          if (ftpUpload) runner.CopyFtpFile(source, dst);
+          else runner.Copy(source, dst);
         }
+        if (runner.selectedDirectory && hooks.report)
+          hooks.report->FinishFtpEntry(source, "folder contents unconfirmed");
         if (!runner.firstOmission.empty()) {
           runner.RecordPartialRoot(dst, publishedBefore, runner.firstOmission);
-          if (runner.publishedEntries == publishedBefore && !hooks.privateStaging)
+          if (runner.publishedEntries == publishedBefore && !hooks.privateStaging &&
+              !(runner.selectedDirectory && hooks.report && hooks.report->IsFtpDownload()))
             runner.RecordOutcome({source, dst, "failed",
                                   runner.firstOmission});
           if (hooks.fileFailed)
@@ -1511,6 +1663,7 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
           runner.RecordPartialRoot(dst, publishedBefore, "Some entries were skipped.");
         }
       } catch (const RemovableCopyInterrupted &e) {
+        if (hooks.report) hooks.report->FinishFtpEntry(source, "not confirmed");
         runner.RecordPartialRoot(dst, publishedBefore, e.what());
         runner.result.interruptedCopyFolder = e.folder.empty() ? job.destination : e.folder;
         runner.AddError(source + ": " + e.what());
@@ -1518,9 +1671,12 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
           hooks.fileFailed(source, e.what());
         break;
       } catch (const Cancelled &) {
+        if (hooks.report && started) hooks.report->FinishFtpEntry(source, "cancelled");
         runner.RecordPartialRoot(dst, publishedBefore, "Cancelled after publishing part of the folder.");
         throw;
       } catch (const std::exception &e) {
+        if (hooks.report)
+          hooks.report->FinishFtpEntry(source, runner.enteredLocalPublisher ? "not confirmed" : "failed");
         runner.RecordPartialRoot(dst, publishedBefore, e.what());
         runner.AddError(source + ": " + e.what());
         if (hooks.fileFailed)

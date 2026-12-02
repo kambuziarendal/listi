@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
+#include "BoardStatus.h"
 #include "DirectoryScanner.h"
+#include "DirectoryFinalization.h"
+#include "InspectorContent.h"
 #include "UnavailableVolume.h"
 #include "MountedVolumeScope.h"
 #include "RemovableCopy.h"
@@ -7,20 +10,27 @@
 #include "Common.h"
 #include "FileOperation.h"
 #include "FileProperties.h"
+#include "MusicRecognitionStore.h"
+#include "Utf8Prefix.h"
 #include "VirtualFile.h"
 #include "Trash.h"
 #include <Bitmap.h>
 #include <Directory.h>
 #include <Entry.h>
 #include <MimeType.h>
+#include <MessageRunner.h>
 #include <NodeInfo.h>
 #include <Path.h>
 #include <Volume.h>
 #include <VolumeRoster.h>
+#include <algorithm>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <fs_info.h>
+#include <fs_attr.h>
 #include <map>
+#include <optional>
 #include <sys/stat.h>
 namespace {
 // Capture the mount while healthy. Failure handling must not look up the
@@ -46,6 +56,21 @@ struct ScanMount {
     return true;
   }
 };
+// Only the board's exact, terminated BFS strings identify a lane.
+int ReadBoardLane(BNode &node) {
+  attr_info info;
+  const auto result = node.GetAttrInfo(Listi::kBoardStatus, &info);
+  if (result == B_ENTRY_NOT_FOUND)
+    return 0;
+  char bytes[sizeof("In review")];
+  if (result != B_OK || info.type != B_STRING_TYPE || info.size <= 0 ||
+      info.size > off_t(sizeof(bytes)) ||
+      node.ReadAttr(Listi::kBoardStatus, info.type, 0, bytes, info.size) != info.size)
+    return -1;
+  if (bytes[info.size - 1] != 0)
+    return -1;
+  return Listi::NamedBoardLane(std::string_view(bytes, size_t(info.size - 1)));
+}
 
 void ReadLocalIcon(const entry_ref &ref, int32 pixels, BMessage &row) {
   BBitmap bitmap(BRect(0, 0, pixels - 1, pixels - 1), B_RGBA32);
@@ -66,12 +91,135 @@ void ReadVirtualIcon(const std::string &name, bool directory, int32 pixels,
     row.AddData("icon", B_RAW_TYPE, bitmap.Bits(), bitmap.BitsLength());
 }
 
+// The optional header uses the same revision-checked regular-file reader
+// as transfer previews. Never follow README links or block opening a FIFO.
+bool AddReadmeNote(BMessage &done, int directory, const std::string &folder,
+                   const char *name, const Listi::TransferControl &control) {
+  struct stat st;
+  if (fstatat(directory, name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) || st.st_size <= 0)
+    return false;
+  constexpr size_t limit = 192;
+  const size_t count = std::min<off_t>(limit, st.st_size);
+  try {
+    std::string prefix;
+    Listi::ReadLocalPrefix(Listi::Join(folder, name), st, count,
+        [&](const char *bytes, size_t n) { prefix.append(bytes, n); }, control);
+    auto excerpt = Inspector::TextExcerpt(prefix, st.st_size > static_cast<off_t>(count));
+    if (excerpt.empty()) return false;
+    done.AddString("readmeName", name);
+    done.AddString("readmeText", excerpt.c_str());
+    return true;
+  } catch (const std::runtime_error &) {
+    return false; // A missing or unreadable note is not a directory error.
+  }
+}
+
+constexpr uint32 kCheckGhostZip = 'zcgh';
+
+// All source checks run on the directory reader, not the window thread. The
+// node watch notices edits promptly; the lightweight path check also catches
+// an ancestor being moved or access lost without an event on the ZIP inode.
+struct ZipGhostWatch {
+  Listi::GhostSnapshot plan;
+  int64 serial;
+  BMessenger reader;
+  node_ref node;
+  bool watching;
+  BMessageRunner check;
+
+  ZipGhostWatch(Listi::GhostSnapshot snapshot, int64 generation, BMessenger target)
+      : plan(std::move(snapshot)), serial(generation), reader(target),
+        node{plan->zip->files.front().device, plan->zip->files.front().inode},
+        watching(watch_node(&node, B_WATCH_NAME | B_WATCH_STAT | B_WATCH_INTERIM_STAT, reader) == B_OK),
+        check(reader, BMessage(kCheckGhostZip), 1000000) {}
+  ~ZipGhostWatch() {
+    if (watching) watch_node(&node, B_STOP_WATCHING, reader);
+  }
+  bool Current() const {
+    const auto &source = plan->zip->files.front();
+    const auto &volumes = Listi::InterruptedVolumes();
+    if (check.InitCheck() != B_OK || volumes.ContainsDevice(source.device) ||
+        volumes.ContainsResolved(source.path) || access(source.path.c_str(), R_OK) != 0) return false;
+    try {
+      plan->zip->Verify();
+      return true;
+    } catch (const std::runtime_error &) {
+      return false;
+    }
+  }
+};
+
 class Scanner : public Listi::ReadWorker {
   BMessenger target;
   std::shared_ptr<std::atomic<int64>> generation;
   std::shared_ptr<DirectoryScanDelivery> delivery;
 
   std::shared_ptr<DirectoryWatch> watch;
+  std::shared_ptr<Listi::GhostFeed> ghosts;
+
+  std::unique_ptr<ZipGhostWatch> zipWatch;
+  bool CheckGhostZip() {
+    if (!zipWatch) return false;
+    if (generation->load() != zipWatch->serial || ghosts->Read().second != zipWatch->plan) {
+      zipWatch.reset();
+      return false;
+    }
+    if (zipWatch->Current()) return true;
+    // Only revoke the snapshot that failed, never a newer dialog's result.
+    if (ghosts->Revoke(zipWatch->plan)) {
+      BMessage clear(kGhostPlanChanged);
+      clear.AddInt64("serial", zipWatch->serial);
+      Send(clear, zipWatch->serial);
+    }
+    zipWatch.reset();
+    return false;
+  }
+
+  void ReadComparisonGhosts(const BMessage &request) {
+    if (!ghosts) return;
+    const int64 serial = request.GetInt64("serial", -1);
+    const std::string path = request.GetString("path", "");
+    const auto [version, plan] = ghosts->Read();
+    if (!plan || !plan->Current() || version != request.GetInt64("version", -1) || generation->load() != serial) return;
+    const auto found = plan->folders.find(path);
+    if (found == plan->folders.end()) return;
+    if (plan->zip) {
+      if (!zipWatch || zipWatch->serial != serial || zipWatch->plan != plan) {
+        zipWatch.reset();
+        zipWatch = std::make_unique<ZipGhostWatch>(plan, serial, BMessenger(this));
+      }
+      if (!CheckGhostZip()) return;
+    }
+    const auto &folder = found->second;
+    const auto &volumes = Listi::InterruptedVolumes();
+    if (volumes.ContainsResolved(path) || volumes.ContainsDevice(folder.device)) return;
+    BMessage reply(kComparisonGhostRows);
+    reply.AddInt64("serial", serial);
+    reply.AddInt64("version", version);
+    if (plan->github) reply.AddBool("githubSnapshot", true);
+    if (plan->ftp && reply.AddInt64("ftpCompared", plan->ftpCompared) != B_OK) return;
+    try {
+      Listi::PinnedDirectory dir(path, folder.device, folder.node);
+      int displayed = 0;
+      for (const auto &marked : folder.names) {
+        if (generation->load() != serial || volumes.ContainsDevice(folder.device)) return;
+        const auto name = marked.back() == '/' ? marked.substr(0, marked.size() - 1) : marked;
+        struct stat current;
+        if (!fstatat(dir.Descriptor(), name.c_str(), &current, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+          continue;
+        if (displayed == 128) {
+          reply.AddBool("more", true);
+          break;
+        }
+        if (reply.AddString("missing", marked.c_str()) != B_OK) return;
+        ++displayed;
+      }
+      dir.Verify();
+      if (plan->Current() && (!plan->zip || CheckGhostZip())) Send(reply, serial);
+    } catch (const std::runtime_error &) {
+      // A replaced/inaccessible folder receives no placeholders.
+    }
+  }
 
   bool Send(BMessage &message, int64 serial) {
     if (message.GetInt64("serial", -1) != serial)
@@ -95,9 +243,18 @@ class Scanner : public Listi::ReadWorker {
 
 public:
   Scanner(BMessenger t, std::shared_ptr<std::atomic<int64>> g,
-          std::shared_ptr<DirectoryScanDelivery> d, std::shared_ptr<DirectoryWatch> w)
-      : ReadWorker("directory reader"), target(t), generation(g), delivery(d), watch(w) {}
+          std::shared_ptr<DirectoryScanDelivery> d, std::shared_ptr<DirectoryWatch> w,
+          std::shared_ptr<Listi::GhostFeed> feed)
+      : ReadWorker("directory reader"), target(t), generation(g), delivery(d), watch(w), ghosts(std::move(feed)) {}
   void MessageReceived(BMessage *m) override {
+    if (m->what == kCheckGhostZip || m->what == B_NODE_MONITOR) {
+      CheckGhostZip();
+      return;
+    }
+    if (m->what == kReadComparisonGhosts) {
+      ReadComparisonGhosts(*m);
+      return;
+    }
     if (m->what == kReadVisibleIcon) {
       const int64 serial = m->GetInt64("serial", -1);
       if (generation->load() != serial)
@@ -197,6 +354,10 @@ public:
       if (++count == batchLimit)
         send();
     };
+    bool boardVolume = false;
+    bool checkColumnPresets = false;
+    const bool musicFields = m->GetBool("musicFields", false);
+    int64 regularFiles = 0, audioFiles = 0, mailFiles = 0;
     std::string inspectionWarning, scanError;
     auto row = [&](const char *full, const char *label, bool parent = false,
                    int directory = -1, const struct stat *opened = nullptr,
@@ -249,6 +410,7 @@ public:
           item.AddInt64("device", st.st_dev) != B_OK ||
           item.AddInt64("node", st.st_ino) != B_OK ||
           item.AddInt64("size", st.st_size) != B_OK ||
+          (!link && !dir && !S_ISREG(st.st_mode) && item.AddBool("sizeKnown", false) != B_OK) ||
           item.AddInt64("date", st.st_mtime) != B_OK ||
           item.AddBool("modifiedKnown", true) != B_OK) {
         deliveryFailed = true;
@@ -262,31 +424,72 @@ public:
       const bool cells = !parent && (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) &&
                          m->HasString("attribute");
       const bool localIcon = icons && (S_ISREG(targetMode) || S_ISDIR(targetMode));
-      if (cells || localIcon) {
+      const bool checkType = checkColumnPresets && !parent && S_ISREG(st.st_mode);
+      if (checkType)
+        ++regularFiles;
+      if (cells || localIcon || checkType) {
         entry_ref ref;
         if (opened)
           ref = entry_ref(opened->st_dev, opened->st_ino, label);
         else if (BEntry(full, false).GetRef(&ref) != B_OK)
           ref = entry_ref();
-        if (cells && ref.name) {
+        if ((cells || checkType) && ref.name) {
           BNode node(&ref);
           node_ref observed;
           bool same = node.GetNodeRef(&observed) == B_OK &&
                       observed.device == st.st_dev &&
                       observed.node == st.st_ino;
+          bool audio = false;
+          const bool musicFilename = Listi::IsMusicFilename(label);
+          if (checkType && same) {
+            char type[B_MIME_TYPE_LENGTH] = {};
+            const bool hasType = BNodeInfo(&node).GetType(type) == B_OK && BMimeType::IsValid(type);
+            audio = hasType && !strncasecmp(type, "audio/", 6);
+            // Files on non-BFS volumes typically have no stored MIME type.
+            if (audio || (musicFilename && (!hasType || !strcasecmp(type, "application/octet-stream"))))
+              ++audioFiles;
+            else if (hasType && (!strcasecmp(type, "text/x-email") || !strcasecmp(type, "text/x-partial-email") ||
+                                 !strcasecmp(type, "message/rfc822")))
+              ++mailFiles;
+          }
+          const bool readMusic = same && S_ISREG(st.st_mode) && musicFields && (audio || musicFilename);
+          Listi::MusicTags chosen;
+          if (readMusic) chosen = Listi::RecognizedMusicTags(full, st);
+          std::optional<Listi::MusicTags> embedded;
           const char *key;
+          // Up to four manual columns, four music fields and the board status.
           for (int32 i = 0;
-               i < 4 && m->FindString("attribute", i, &key) == B_OK; ++i) {
+               i < 9 && m->FindString("attribute", i, &key) == B_OK; ++i) {
             type_code type = 0;
-            auto cell =
-                same ? Listi::AttributeCell(node, key, &type) : "(unavailable)";
+            uint32 expected = 0;
+            m->FindUInt32("expectedType", i, &expected);
+            std::string cell;
+            if (!strcmp(key, Listi::kBoardStatus)) {
+              if (boardVolume && S_ISREG(st.st_mode)) {
+                const int lane = same ? ReadBoardLane(node) : -1;
+                cell = lane < 0 ? "Unrecognized" : Listi::kBoardLanes[lane];
+                type = B_STRING_TYPE;
+              }
+            } else {
+              cell = same ? Listi::AttributeCell(node, key, &type, expected)
+                          : expected ? "" : "(unavailable)";
+            }
+            if (readMusic && expected && strcmp(key, Listi::kBoardStatus)) {
+              auto override = MusicValue(chosen, key);
+              if (!override.empty()) {
+                cell = std::move(override);
+                type = expected;
+              } else if (cell.empty()) {
+                if (!embedded) embedded = Listi::ReadMusicTags(full, st);
+                cell = MusicValue(*embedded, key);
+                if (!cell.empty()) type = expected;
+              }
+              std::replace_if(cell.begin(), cell.end(),
+                  [](char c) { return c == '\t' || c == '\r' || c == '\n'; }, ' ');
+            }
             // Bound the BMessage batch even for large string attributes.
-            if (cell.size() > 160) {
-              size_t end = 160;
-              while (end &&
-                     (static_cast<unsigned char>(cell[end]) & 0xc0) == 0x80)
-                --end;
-              cell.resize(end);
+            if (cell.size() > Listi::AttributeColumnPreviewBytes) {
+              cell.resize(Listi::Utf8PrefixBytes(cell, Listi::AttributeColumnPreviewBytes));
               cell += "…";
             }
             if (item.AddString("cell", cell.c_str()) != B_OK ||
@@ -349,7 +552,7 @@ public:
         // but don't offer that unverified view as a transfer destination.
         Listi::FileEntry before;
         bool identified = false;
-        if (!location.Archive()) {
+        if (!location.Archive() && !location.GitHub()) {
           try {
             identified = Listi::StatFile(path.String(), before, control) && before.directory && !before.link;
           } catch (const Listi::Cancelled &) {
@@ -461,6 +664,10 @@ public:
           const bool identified = fstat(dirfd(dir), &opened) == 0;
           const ScanMount mount(identified ? opened.st_dev : -1, path.String());
           if (identified) {
+            fs_info info;
+            checkColumnPresets = m->GetBool("checkColumnPresets", false) && !fs_stat_dev(opened.st_dev, &info) &&
+                         !(info.flags & B_FS_IS_SHARED);
+            boardVolume = checkColumnPresets && (info.flags & B_FS_HAS_ATTR) && !strcmp(info.fsh_name, "bfs");
             done.AddInt64("folderDevice", opened.st_dev);
             done.AddInt64("folderNode", opened.st_ino);
           }
@@ -492,6 +699,9 @@ public:
             return (identified && volumes.ContainsDevice(opened.st_dev)) ||
                    volumes.Contains(path.String());
           };
+          const int32 previewLimit = m->GetInt32("previewLimit", 0);
+          int32 previewEntries = 0;
+          bool hasMarkdown = false, hasText = false;
           while (!deliveryFailed && scanError.empty() && generation->load() == serial && !blocked()) {
             errno = 0;
             auto e = readdir(dir);
@@ -509,10 +719,28 @@ public:
             const auto full = Listi::Join(path.String(), e->d_name);
             if (Listi::InterruptedVolumes().ContainsDevice(e->d_dev))
               continue;
+            if (previewLimit > 0 && previewEntries++ >= previewLimit) {
+              done.AddBool("limited", true);
+              break;
+            }
+            if (!strcmp(e->d_name, "README.md")) hasMarkdown = true;
+            if (!strcmp(e->d_name, "README.txt")) hasText = true;
             const ScanMount other(identified && e->d_dev != opened.st_dev ? e->d_dev : -1,
                                   full.c_str());
             row(full.c_str(), e->d_name, false, dirfd(dir), identified ? &opened : nullptr,
                 nullptr, identified && e->d_dev == opened.st_dev ? &mount : &other);
+          }
+          if ((hasMarkdown || hasText) && m->GetBool("readme", false) &&
+              !deliveryFailed && scanError.empty() && identified && !blocked() && generation->load() == serial) {
+            Listi::TransferControl control;
+            control.proceed = [&] { return generation->load() == serial && !blocked(); };
+            try {
+              if ((!hasMarkdown || !AddReadmeNote(done, dirfd(dir), path.String(), "README.md", control)) &&
+                  hasText && control.proceed())
+                AddReadmeNote(done, dirfd(dir), path.String(), "README.txt", control);
+            } catch (const Listi::Cancelled &) {
+              // The scan's normal cancellation/unavailable-volume handling follows.
+            }
           }
           closedir(dir);
           if (generation->load() != serial)
@@ -539,6 +767,10 @@ public:
       if (!inspectionWarning.empty() &&
           done.AddString("inspectionWarning", inspectionWarning.c_str()) != B_OK)
         scanError = "Incomplete directory listing. Reload to try again.";
+      if (checkColumnPresets && inspectionWarning.empty()) {
+        if (audioFiles > regularFiles / 2) done.AddUInt32("columnPreset", kMusicColumns);
+        else if (mailFiles > regularFiles / 2) done.AddUInt32("columnPreset", kMailColumns);
+      }
       if (scanError.empty())
         done.AddInt64("rowTotal", total);
       else
@@ -553,6 +785,6 @@ Listi::ReadWorker *
 CreateDirectoryScanner(BMessenger target,
                        std::shared_ptr<std::atomic<int64>> generation,
                        std::shared_ptr<DirectoryScanDelivery> delivery,
-                       std::shared_ptr<DirectoryWatch> watch) {
-  return new Scanner(target, generation, delivery, watch);
+                       std::shared_ptr<DirectoryWatch> watch, std::shared_ptr<Listi::GhostFeed> ghosts) {
+  return new Scanner(target, generation, delivery, watch, std::move(ghosts));
 }

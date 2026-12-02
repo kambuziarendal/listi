@@ -8,6 +8,7 @@
 
 namespace Listi {
 enum class TransferEndpoint { Unknown, Source, Destination, Both };
+class Sha256;
 class RemovableCopyInterrupted : public std::runtime_error {
 public:
   using std::runtime_error::runtime_error;
@@ -32,7 +33,7 @@ bool WriteRemovableStagingFile(int source, int staging,
                                const std::function<void(size_t)> &checkpoint,
                                bool privateStaging = false,
                                StagingPermissions permissions = StagingPermissions::Preserve,
-                               bool flushBeforeTimes = false);
+                               bool flushBeforeTimes = false, Sha256 *digest = nullptr);
 // Takes ownership of both read-only descriptors; a blocked device read can be
 // abandoned without retaining a reference to the job or permission to mutate.
 void VerifyDeliveredBytes(int source, int destination, off_t size,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Deterministic native syscall faults, including when the test user is root.
 #include "FileOperation.h"
+#include "Fat32CopyCheck.h"
 #include "JobSnapshot.h"
 #include "TransferCommand.h"
 #include "JobReportStore.h"
@@ -369,7 +370,14 @@ void TestDeleteHardlinks(const fs::path &root) {
         "deleting independent files still completes");
 }
 
-void TestFileClaims(const fs::path &parent, bool insensitive) {
+bool ConfirmedFat32Fixture(const fs::path &folder) {
+  struct stat target, backing;
+  fs_info volume;
+  return !stat(folder.c_str(), &target) && !fs_stat_dev(target.st_dev, &volume) &&
+      !stat(volume.device_name, &backing) &&
+      ConfirmFat32(volume, {backing.st_dev, backing.st_ino});
+}
+void TestFileClaims(const fs::path &parent, bool insensitive, bool fat32 = false) {
   for (const auto action : {Action::Copy, Action::Move}) {
     const auto base = parent / "claim-matrix", dest = base / "dest";
     fs::create_directories(base / "one");
@@ -394,7 +402,18 @@ void TestFileClaims(const fs::path &parent, bool insensitive) {
     const auto r = Run(job, repeat);
     const bool move = action == Action::Move;
     const bool fatCopy = insensitive && !move;
-    Check(prompts == 1 && metadataChoices == int(fatCopy) && r.copyLimitations == fatCopy &&
+    if (fat32 && fatCopy) {
+      Check(r.fat32PreflightBlocked && !r.completed && !r.partialCopies && r.errors.size() == 1 &&
+                !prompts && !metadataChoices && !fs::exists(dest / first.filename()) &&
+                Read(dest / old.filename()) == "old" && Read(old) == "replacement" &&
+                Read(first) == "first report" && Read(second) == "second report",
+            "FAT32 blocks incoming case aliases before replacement or attribute questions");
+      const auto reselected = Run(PrepareTransfer({action, {first.string()}, dest.string()}), repeat);
+      Check(reselected.completed == 1 && reselected.errors.empty() && metadataChoices == 1 &&
+                Read(dest / first.filename()) == "first report",
+            "reselected FAT32 copy delivers just the requested file");
+    } else
+      Check(prompts == 1 && metadataChoices == int(fatCopy) && r.copyLimitations == fatCopy &&
               r.completed == (insensitive ? 1 : 2) && r.errors.size() == (insensitive ? 2 : 1) &&
               Read(dest / old.filename()) == "old" && Read(old) == "replacement" &&
               Read(dest / first.filename()) == "first report" &&
@@ -508,10 +527,15 @@ void TestDirectoryClaims(const fs::path &root, const fs::path &out) {
   const auto source = root / "set";
   fs::create_directories(source / "Drafts" / "one");
   fs::create_directories(source / "drafts" / "two");
-  auto run = [&](const fs::path &parent, bool insensitive) {
+  auto run = [&](const fs::path &parent, bool insensitive, bool fat32 = false) {
     const auto result = Run({Action::Copy, {source.string()}, parent.string()}, {});
     const auto tree = parent / "set";
-    if (insensitive) {
+    if (fat32) {
+      Check(result.fat32PreflightBlocked && !result.completed && !result.partialCopies &&
+                result.errors.size() == 1 && !fs::exists(tree) && fs::is_directory(source / "Drafts" / "one") &&
+                fs::is_directory(source / "drafts" / "two"),
+            "confirmed FAT32 rejects sibling folder aliases before creating their parent");
+    } else if (insensitive) {
       const bool one = fs::is_directory(tree / "Drafts" / "one");
       const bool two = fs::is_directory(tree / "drafts" / "two");
       Check(!result.completed && result.partialCopies == 1 && result.errors.size() == 1 &&
@@ -537,8 +561,9 @@ void TestDirectoryClaims(const fs::path &root, const fs::path &out) {
     fs::create_directory(test / "MiXeD");
     Check(fs::equivalent(test / "MiXeD", test / "mixed"),
           "case-insensitive fixture resolves both spellings to one real inode");
-    run(test, true);
-    run(test, true); // The first delivery must survive a retry.
+    const bool fat32 = ConfirmedFat32Fixture(test);
+    run(test, true, fat32);
+    run(test, true, fat32); // The first delivery must survive a retry.
     // Each Run creates a fresh worker. A restarted app has no claims from
     // the old job; the persisted spelling itself must guard these retries.
     fs::remove_all(test / "set");
@@ -548,10 +573,18 @@ void TestDirectoryClaims(const fs::path &root, const fs::path &out) {
     };
     auto firstJob = attempt({first.string(), other.string()});
     auto reversed = attempt({other.string(), first.string()});
+    if (fat32) {
+      Check(firstJob.fat32PreflightBlocked && reversed.fat32PreflightBlocked &&
+                !fs::exists(test / "Drafts") && firstJob.errors.size() == 1 && reversed.errors.size() == 1,
+            "confirmed FAT32 preflight blocks either ordering without creating the folder");
+      const auto one = attempt({first.string()});
+      Check(one.completed == 1 && one.errors.empty(), "one reselected folder can be copied");
+    } else
+      Check(firstJob.completed == 1 && firstJob.errors.size() == 1 &&
+                reversed.completed == 1 && reversed.errors.size() == 1,
+            "a later directory claim does not replace the first delivery");
     auto remaining = attempt({other.string()});
-    Check(firstJob.completed == 1 && firstJob.errors.size() == 1 &&
-              reversed.completed == 1 && reversed.errors.size() == 1 &&
-              !remaining.completed && remaining.errors.size() == 1 &&
+    Check(!remaining.completed && remaining.errors.size() == 1 &&
               fs::is_directory(test / "Drafts" / "one") && !fs::exists(test / "Drafts" / "two"),
           "opposite-order and remaining-only fresh jobs never merge a differently spelled folder");
     Hooks separate;
@@ -574,17 +607,23 @@ void TestDirectoryClaims(const fs::path &root, const fs::path &out) {
     const auto files = Run(PrepareTransfer({Action::Copy, {nested.string()}, test.string()}), nestedConflict);
     const auto upper = nested / "Report.tmp", lower = nested / "report.tmp";
     const auto upperDst = test / "siblings" / "Report.tmp", lowerDst = test / "siblings" / "report.tmp";
-    const bool deliveredUpper = Read(upperDst) == "upper";
-    Check(!files.completed && files.partialCopies == 1 && files.errors.size() == 1 &&
+    if (fat32) {
+      Check(files.fat32PreflightBlocked && !files.completed && !files.partialCopies && files.errors.size() == 1 &&
+                !fs::exists(test / "siblings") && Read(upper) == "upper" && Read(lower) == "lower",
+            "confirmed FAT32 sibling file aliases block the folder before publication");
+    } else {
+      const bool deliveredUpper = Read(upperDst) == "upper";
+      Check(!files.completed && files.partialCopies == 1 && files.errors.size() == 1 &&
               Has(files, nested, test / "siblings", "partial") &&
               Has(files, deliveredUpper ? upper : lower, deliveredUpper ? upperDst : lowerDst, "copied") &&
               Has(files, deliveredUpper ? lower : upper, deliveredUpper ? lowerDst : upperDst,
                   "failed", "already delivered") &&
               Read(lowerDst) == (deliveredUpper ? "upper" : "lower") &&
               Read(upper) == "upper" && Read(lower) == "lower",
-          "sibling files in one local copy retain first publication and a partial folder receipt");
+            "sibling files in one local copy retain first publication and a partial folder receipt");
+    }
     fs::remove_all(nested);
-    TestFileClaims(test, true);
+    TestFileClaims(test, true, fat32);
     fs::remove_all(test);
   } else {
     std::cout << "NOTE separate case-insensitive volume not configured\n";
@@ -847,6 +886,32 @@ void TestRenameConflict(const fs::path &root) {
           "rename refuses a replacement for the selected entry");
   }
 }
+void TestRecordedMove(const fs::path &parent) {
+  const auto root = parent / "recorded-move", out = root / "target";
+  fs::create_directories(out);
+  Job move{Action::Move, {}, out.string()};
+  for (const char *name : {"moved-first", "skipped-second", "cancel-third", "waiting-fourth"}) {
+    const auto path = root / name;
+    std::ofstream(path) << "source";
+    move.sources.push_back(path.string());
+  }
+  std::ofstream(out / "skipped-second") << "untouched";
+  std::ofstream(out / "cancel-third") << "untouched";
+  Hooks hooks;
+  hooks.report = JobReportStore::ForJob(move, false);
+  hooks.conflict = [&](const std::string &path) {
+    return path == (out / "skipped-second").string() ? Decision::Skip : Decision::Abort;
+  };
+  const auto result = Run(move, hooks);
+  const auto rows = hooks.report->Page(0, 10).outcomes;
+  Check(result.cancelled && rows.size() == 4 && rows[0].status == "moved" &&
+        rows[1].status == "skipped" && rows[2].status == "cancelled" && rows[3].status == "unprocessed" &&
+        !fs::exists(move.sources[0]) && Read(out / "moved-first") == "source" &&
+        Read(out / "skipped-second") == "untouched" && Read(out / "cancel-third") == "untouched" &&
+        Read(move.sources[1]) == "source" && Read(move.sources[2]) == "source" &&
+        Read(move.sources[3]) == "source" && !fs::exists(out / "waiting-fourth"),
+        "local move report distinguishes moved, skipped, interrupted and not-started selections");
+}
 void TestNameFlush(const fs::path &root, const fs::path &out) {
   for (const auto action : {Action::MakeFile, Action::MakeDirectory, Action::Link,
                             Action::Move}) {
@@ -912,6 +977,7 @@ int main() {
   TestMovePermissions(root, out);
   TestFolderCopyAccess(root, out);
   TestNameFlush(root, out);
+  TestRecordedMove(root);
   TestRenameConflict(root);
   {
     const auto inputs = root / "skip-inputs", outputs = root / "skip-outputs";

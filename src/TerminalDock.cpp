@@ -11,6 +11,8 @@
 #include <Window.h>
 #include <algorithm>
 #include <cstring>
+#include <utility>
+#include <sys/stat.h>
 
 namespace Listi {
 namespace {
@@ -131,6 +133,11 @@ TerminalDock::~TerminalDock() {
   }
 }
 
+void TerminalDock::RestoreStartFolder(int lister, const char *folder) {
+  if (folder && folder[0] == '/')
+    sessions[lister].startFolder = folder;
+}
+
 std::optional<TerminalRestartPrompt>
 TerminalDock::Open(const BMessage &message, int lister, const char *directory,
                    int64 tabId, const std::string &tabLabel) {
@@ -149,6 +156,12 @@ TerminalDock::Open(const BMessage &message, int lister, const char *directory,
        message.GetInt64("terminal placement", -1) !=
            terminalPanel->Placement()))
     return std::nullopt;
+  const auto &saved = sessions[lister].startFolder;
+  if (!OpenPlacement(lister) && !here && !message.HasString("folder") && !saved.empty()) {
+    struct stat info;
+    if (stat(saved.c_str(), &info) == 0 && S_ISDIR(info.st_mode))
+      path = saved.c_str();
+  }
   if (!hasSession || here) {
     if (!strcmp(path, "@disks") || IsVirtual(path)) {
       PostMainWindowNotice("Open a local folder first.");
@@ -173,6 +186,7 @@ TerminalDock::Open(const BMessage &message, int lister, const char *directory,
         PostMainWindowNotice(detail);
         return std::nullopt;
       }
+      sessions[lister].startFolder = terminalPanel->StartFolder();
       sessions[lister].tabId = tabId;
       sessions[lister].lastTabLabel = tabLabel;
       sessions[lister].closedTab = false;
@@ -308,6 +322,7 @@ bool TerminalDock::TransferTo(int64 requested, TerminalDock &destination, int ta
 
   placeholder->RemoveSelf();
   delete placeholder;
+  target.startFolder = std::exchange(source.startFolder, std::string{});
   target.tabId = source.tabId;
   target.lastTabLabel = std::move(source.lastTabLabel);
   target.closedTab = source.closedTab;
@@ -505,6 +520,7 @@ bool TerminalDock::Close(int64 requested) {
   if (!session.visible && !ReturnPanel(lister))
     return false;
   session.panel->Stop();
+  session.startFolder.clear();
   session.tabId = -1;
   session.lastTabLabel.clear();
   session.closedTab = false;

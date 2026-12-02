@@ -3,13 +3,13 @@
 #include "FileOperation.h"
 
 namespace Listi {
-inline constexpr char kBulkRenamePreviewOnly[] =
-    "Preview only in beta: another program could replace a reserved name before rename.";
 struct BulkRenameOptions {
   std::string prefix, suffix, search, replacement;
   std::map<std::string, std::string> overrides; // Frozen source path to exact new name.
-  bool number = false;
+  bool number = false, expandDate = false, expandCapture = false;
   unsigned start = 1, digits = 1;
+  // When present, the template replaces the entire stem, not the extension.
+  std::optional<std::string> musicTemplate;
 };
 struct BulkRenameRow {
   std::string before, after, error;

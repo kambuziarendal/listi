@@ -1,0 +1,2 @@
+resource app_signature "application/x-vnd.Listi-SelectionActionTest";
+resource app_flags B_MULTIPLE_LAUNCH;

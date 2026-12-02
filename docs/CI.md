@@ -10,7 +10,10 @@ In a clean checkout with Git, Bash, Python 3, Make and a C++17 compiler with
 ASan/UBSan and SQLite development headers and library, run `bash ci/portable.sh BASE`, replacing BASE with the commit on
 which the change is based. This checks changed-line whitespace, Python syntax,
 the native test inventory, deliberate runner failures, the F12 history tests, the POSIX transfer
-fault suite and seeded parser/digest tests. On GitHub a PR tests the merge SHA
+fault suite and seeded parser/digest tests. It also runs the offline Python
+music tests. Install FFmpeg (with AAC, MP3, Vorbis and Opus encoders) and
+Chromaprint's `fpcalc` to include the real encoded-file and fingerprint checks;
+missing tools are reported as skips. On GitHub a PR tests the merge SHA
 against its base SHA. Logs record the checkout SHA, not just a branch name.
 For changed C++ lines also see the clang-format review in CONTRIBUTING.md.
 

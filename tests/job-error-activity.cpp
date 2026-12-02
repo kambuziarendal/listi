@@ -93,6 +93,9 @@ int main() {
   const bool newestErrorOnTop =
       std::string(notice->Text()).find("Error: #2 ") != std::string::npos &&
       !queue.ErrorDismissed(1, path.c_str()) && !queue.ErrorDismissed(2);
+  queue.DismissOpenGuidance(42);
+  const bool paneDismissLeavesErrors = std::string(notice->Text()).find("Error: #2 ") != std::string::npos &&
+                                      !queue.ErrorDismissed(1,path.c_str()) && !queue.ErrorDismissed(2);
   BMessage standalone(kFileErrorSelected);
   standalone.AddString("error", "Select a file panel first.");
   queue.PresentEvent(standalone);
@@ -106,8 +109,16 @@ int main() {
       timestamp + "Error: #1 TEST.TXT: " + one};
   for (const auto &line : labels)
     std::cout << line << "\n";
-  const bool passed = rowVisible && guidanceOnTop && staleDismissIgnored &&
-                      newestErrorOnTop && labels == expected;
+  history->Select(1);
+  auto *results = dynamic_cast<JobResultsView*>(history->Target());
+  if (!results) return 4;
+  results->ShowReceipt(2);
+  auto* receipt = dynamic_cast<BTextView*>(window->FindView("history"));
+  const std::string detail = receipt ? receipt->Text() : "";
+  const bool reasons = detail.find(first)!=std::string::npos && detail.find(otherFile)!=std::string::npos &&
+                       detail.find(otherCause)!=std::string::npos;
+  const bool passed = reasons && rowVisible && guidanceOnTop && staleDismissIgnored &&
+                      newestErrorOnTop && paneDismissLeavesErrors && labels == expected;
   std::cout << (passed ? "PASS" : "FAIL")
             << " same-second arrival order, guarded dismissal, separate files/jobs/causes and one receipt per failure\n";
   window->Quit();

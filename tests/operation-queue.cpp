@@ -7,13 +7,18 @@
 #include "JobSnapshot.h"
 #include "VirtualFile.h"
 #include <Application.h>
+#include <Autolock.h>
 #include <Button.h>
+#include <ColumnTypes.h>
+#include <ColumnListView.h>
 #include <CheckBox.h>
 #include <Window.h>
 #include <StringView.h>
 #include <StatusBar.h>
 #include <ListView.h>
 #include <StringItem.h>
+#include <MenuField.h>
+#include <MenuBar.h>
 #include <MenuItem.h>
 #include <Menu.h>
 #include <TextView.h>
@@ -21,8 +26,11 @@
 #include <Directory.h>
 #include <Entry.h>
 #include <Path.h>
+#include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <dirent.h>
+#include <fcntl.h>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -30,6 +38,11 @@
 #include <unistd.h>
 #include <private/interface/WindowStack.h>
 using namespace Listi;
+std::atomic<int> completionBeeps{0};
+extern "C" status_t __wrap__Z4beepv() {
+  ++completionBeeps;
+  return B_ERROR; // No audio device must not affect delivery.
+}
 std::atomic<int> failedWakes{0};
 std::atomic<int> rootDirectoryOpens{0};
 std::string measuredFolder;
@@ -46,7 +59,7 @@ extern "C" status_t __wrap__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(c
 }
 class QueueWindow:public BWindow {
 public:
- OperationQueue *queue=nullptr;bool hold=true;std::vector<BMessage> completed;
+ OperationQueue *queue=nullptr;bool hold=true, copySound=false;std::vector<BMessage> completed;
  std::vector<BMessage> conflicts;
  QueueWindow():BWindow(BRect(10,10,910,300),"Queue regression",B_TITLED_WINDOW,0){
   queue=new OperationQueue(BMessenger(this));BLayoutBuilder::Group<>(this,B_VERTICAL).Add(queue->View());queue->Start();
@@ -55,7 +68,7 @@ public:
  void MessageReceived(BMessage*m) override {
   if(m->what==kQueueWake){
    if(hold)return;
-   for(auto &event:queue->TakeEvents()){
+   for(auto &event:queue->TakeEvents(copySound)){
     queue->PresentEvent(event);
     if(event.what==kJobDone)completed.push_back(event);
     if(event.what==kConflict)conflicts.push_back(event);
@@ -114,6 +127,8 @@ int main(){
  }
  check(popup->IsHidden() && !window->FindView("operations"),
        "separate presentation starts hidden and leaves no integrated duplicate");
+ check(popup->KeyMenuBar() && popup->KeyMenuBar() == popup->FindView("preview size menu"),
+       "detached Operations uses its own keyboard menu");
  check(popup->Look() == B_TITLED_WINDOW_LOOK && popup->Feel() == B_NORMAL_WINDOW_FEEL &&
            !(popup->Flags() & (B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_NOT_ZOOMABLE)) &&
            popup->Workspaces() == window->Workspaces(),
@@ -166,6 +181,14 @@ int main(){
  popup->Lock();
  check(!popup->IsHidden() && popup->FindView("operation") == compactTitle,
        "Operations reopens the same report after closing the popup");
+ // Show() returns before app_server finishes raising the popup. Settle that
+ // transition before asking the browser to be the front tab of a new stack.
+ popup->Unlock();
+ window->Unlock();
+ check(wait([&] { return popup->IsActive() && popup->IsFront(); }),
+       "reopened Operations is on screen before stacking");
+ window->Lock();
+ popup->Lock();
  // Exercise app_server stacking rather than simulating a stack flag.
  BWindowStack stack(window);
  check(stack.AddWindow(popup) == B_OK && stack.HasWindow(popup), "fixture stacks operations with its owner");
@@ -232,6 +255,7 @@ int main(){
  window->queue->SetSeparateWindow(false);
  check(window->FindView("operations") == operationsView,
        "integrated presentation restores the same view to its browser");
+ window->queue->Collapse();
  window->Unlock();
  bool intact=true;for(int i=0;i<20;++i)intact&=bytes(root+"/out/item"+std::to_string(i))==std::string(32768,char('A'+i));check(intact,"all 20 destinations contain exact payloads");
 
@@ -281,11 +305,20 @@ int main(){
  BMessage oldPause(*pause->Message()), oldCancel(*cancelJob->Message()),
      oldCancelAll(*cancelAll->Message());
  const std::string conflictText = summary->Text();
+ BMessage delayedFile(kJobUpdate);
+ delayedFile.AddInt64("operation", active);
+ delayedFile.AddInt64("bytes", 17);
+ delayedFile.AddString("path", "/older/progress/file");
+ window->queue->PresentEvent(delayedFile);
+ auto *questionPath = dynamic_cast<BStringView *>(window->FindView("current-file"));
+ check(questionPath && std::string(questionPath->Text()) == oldConflict.GetString("path", "") &&
+           conflictText == summary->Text(),
+       "late progress within this same job preserves the displayed conflict path and question");
  check(oldConflict.GetInt64("operation", 0) == active &&
            oldPause.GetInt64("operation", 0) == active &&
            oldCancel.GetInt64("operation", 0) == active &&
            oldCancelAll.GetInt64("operation", 0) == active &&
-           conflictText.find("Destination exists") != std::string::npos,
+           conflictText.find("item0 already exists") != std::string::npos,
        "active conflict and native controls carry the enqueue ID");
  window->queue->SetSeparateWindow(true);
  popup = operationsView->Window();
@@ -317,6 +350,80 @@ int main(){
    removed.sources.push_back(root + "/in/pending" + std::to_string(i));
  const auto pending = window->queue->Enqueue(removed);
  const auto following = window->queue->Enqueue(job(20, 103));
+ auto rowBar = [&](int64 id) {
+   return dynamic_cast<BStatusBar *>(window->FindView(("queue progress " + std::to_string(id)).c_str()));
+ };
+ auto queuedCount = [&](const char *expected) {
+   auto *label = dynamic_cast<BStringView *>(window->FindView("queue count"));
+   return label && !label->IsHidden() && std::string(label->Text()) == expected;
+ };
+ auto foldQueue = [&] {
+   auto *button = dynamic_cast<BButton *>(window->FindView("queue fold"));
+   return button && button->Invoke() == B_OK;
+ };
+ check(wait([&] {
+   auto *a = rowBar(active), *b = rowBar(pending), *c = rowBar(following);
+   auto *rows = window->FindView("live queue rows");
+   if (!queuedCount("1 running · 2 waiting") || !rows || !a || !b || !c) return false;
+   auto *viewport = rows->Parent();
+   if (!viewport->ConvertToScreen(viewport->Bounds()).Contains(c->ConvertToScreen(c->Bounds()))) return false;
+   return !a->IsHidden() && strstr(a->Text(), "Waiting for decision") && rows->ChildAt(0) == a->Parent() &&
+          rows->ChildAt(1) == b->Parent() && rows->ChildAt(2) == c->Parent() &&
+          a->Frame().left == b->Frame().left && b->Frame().left == c->Frame().left &&
+          b->CurrentValue() == 0 && c->CurrentValue() == 0 &&
+          std::string(b->Text()) == "Waiting" && std::string(c->Text()) == "Waiting";
+ }), "active and both waiting jobs have visible ordered individual progress bars");
+ auto *detailButton = dynamic_cast<BButton *>(window->FindView("operation details"));
+ check(wait([&] {
+   auto *label = dynamic_cast<BStringView *>(rowBar(pending)->Parent()->ChildAt(0));
+   return label && std::string(label->Text()) == "Create archive: item0 (+50)" &&
+          detailButton && std::string(detailButton->Label()) == "Show details" &&
+          cancelJob->IsHidden() && !window->FindView("Abort")->IsHidden() &&
+          !pause->IsHidden() && questionPath->IsHidden() && repeat->IsHidden() && !skip->IsHidden() &&
+          !summary->IsHidden() && std::string(summary->Text()).find("item0") != std::string::npos &&
+          window->FindView("history")->IsHidden() && window->FindView("progress")->IsHidden();
+ }), "compact conflict shows its question and choices, not duplicate progress or history");
+ window->Lock();
+ window->queue->SetSeparateWindow(true);
+ auto *compactWindow = operationsView->Window();
+ if (!compactWindow || compactWindow == window || !compactWindow->Lock()) return 2;
+ window->Unlock();
+ compactWindow->Unlock();
+ auto frames = [&] {
+   BAutolock lock(compactWindow);
+   if (!lock.IsLocked()) return false;
+   auto frame = [&](const char *name) {
+     auto *v = compactWindow->FindView(name);
+     return v->ConvertToScreen(v->Bounds());
+   };
+   const auto first = frame("Keep both"), second = frame("Skip"), last = frame("Abort");
+   const auto header = frame("queue count"), pauseFrame = frame("pause");
+   const auto foldFrame = frame("queue fold"), detail = frame("operation details");
+   const auto gap = [](BRect left, BRect right) { return right.left - left.right - 1; };
+   const auto close = [&](BRect left, BRect right) { return gap(left, right) >= 5 && gap(left, right) <= 8; };
+   if (detail.right > compactWindow->Frame().right || last.bottom > compactWindow->Frame().bottom) return false;
+   std::cout << "Compact " << compactWindow->Bounds().Width() << "x" << compactWindow->Bounds().Height()
+             << ": answer gaps " << gap(first, second) << ", " << gap(second, last)
+             << "; view controls gap " << gap(foldFrame, detail) << std::endl;
+   return close(first, second) && close(second, last) && first.top == last.top &&
+          first.left == frame("summary").left && first.top > frame("summary").bottom &&
+          pauseFrame.top == foldFrame.top && close(header, pauseFrame) && close(foldFrame, detail) &&
+          detail.right <= compactWindow->Frame().right;
+ };
+ check(wait(frames), "ordinary window packs answer buttons and groups header controls");
+ compactWindow->Lock();
+ compactWindow->ResizeTo(380, compactWindow->Bounds().Height());
+ compactWindow->Unlock();
+ check(wait(frames), "narrow window preserves native control spacing and placement");
+ window->Lock();
+ window->queue->SetSeparateWindow(false);
+ window->Unlock();
+ check(wait(foldQueue) && wait([&] { return rowBar(active) && rowBar(active)->IsHidden() &&
+       queuedCount("1 running · 2 waiting") && !skip->IsHidden() && !summary->IsHidden(); }), "fold hides rows but not the live count");
+ window->Lock();
+ if (!detailButton || detailButton->Invoke() != B_OK) return 2;
+ window->Unlock();
+ check(wait([&] {return !questionPath->IsHidden() && !window->FindView("recent events")->IsHidden();}), "details disclose conflict paths and job history");
  window->Lock();
  auto *activeRows = dynamic_cast<BListView *>(window->FindView("active jobs"));
  auto *recentRows =
@@ -361,6 +468,12 @@ int main(){
            !window->queue->CancelOperation(pending) &&
            passwordDiscarded(removed.archivePasswordToken),
        "Cancel selected retains the waiting job's identity and releases its password");
+ check(wait([&] {
+   return queuedCount("1 running · 1 waiting") && !rowBar(pending) &&
+          rowBar(following) && rowBar(following)->IsHidden();
+ }), "cancelling the waiting selection removes just that job from the live queue");
+ check(wait(foldQueue) && wait([&] { return rowBar(following) && !rowBar(following)->IsHidden(); }),
+       "reopening shows the updated waiting row");
  auto pendingReport = window->queue->Report(pending);
  const auto finalPage = pendingReport ? pendingReport->details->Page(50, 50)
                                       : Listi::ReportPage{};
@@ -368,6 +481,16 @@ int main(){
            finalPage.outcomes.front().source == removed.sources[50] &&
            finalPage.outcomes.front().status == "unprocessed",
        "a pending cancellation retains all untouched entries independently of the UI");
+ bool privateSnapshot = false;
+ if (pendingReport && !pendingReport->savedPath.empty()) {
+   std::string title, savedSummary;
+   auto saved = Listi::JobReportStore::OpenSnapshot(pendingReport->savedPath, title, savedSummary);
+   privateSnapshot = saved->IsArchiveCreation() && saved->OutcomeCount() == 0 &&
+       savedSummary.find("Cancelled before starting") != std::string::npos &&
+       savedSummary.find("Selected inputs: 51") != std::string::npos &&
+       bytes(pendingReport->savedPath).find("pending50") == std::string::npos;
+ }
+ check(privateSnapshot, "the saved cancellation keeps the input count but not the live page of source names");
  window->Lock();
  check(nextPage->IsEnabled() && reportText().find("Showing 1 to 50 of 51") != std::string::npos &&
            reportText().find("Not processed: " + removed.sources[0]) != std::string::npos,
@@ -381,7 +504,10 @@ int main(){
            conflictText == summary->Text(),
        "pending cancellation leaves the displayed active conflict alone");
  window->FindView("operations")->MessageReceived(&oldPause);
- check(std::string(pause->Label()) == "Resume", "active job can be paused");
+ check(!pause->IsHidden() && std::string(pause->Label()) == "Resume", "paused job offers Resume during a decision");
+ window->FindView("operations")->MessageReceived(&oldPause);
+ check(!pause->IsHidden() && std::string(pause->Label()) == "Pause", "paused job resumes during a decision");
+ window->FindView("operations")->MessageReceived(&oldPause);
  window->FindView("operations")->MessageReceived(&oldCancel);
  check(!window->queue->CancelOperation(active) &&
            !window->queue->Answer(Decision::Replace,
@@ -427,19 +553,34 @@ int main(){
  window->queue->PresentEvent(estimate);
  BMessage transferred(kJobUpdate);
  transferred.AddInt64("operation", batchActive);
- transferred.AddInt64("bytes", 110);
+ transferred.AddInt64("bytes", 40);
  window->queue->PresentEvent(transferred);
- check(progress && progress->CurrentValue() > 0 &&
+ auto *batchRow = rowBar(batchActive);
+ check(batchRow && batchRow->CurrentValue() == 40 && strstr(batchRow->Text(), "40%"),
+       "next active job shows its own measured progress");
+ estimate.ReplaceInt64("total", 0);
+ window->queue->PresentEvent(estimate);
+ check(batchRow && batchRow->CurrentValue() == 0 && !strchr(batchRow->Text(), '%') &&
+       strstr(batchRow->Text(), "40"), "unknown total displays activity and bytes but not a percent");
+ estimate.ReplaceInt64("total", 100);
+ window->queue->PresentEvent(estimate);
+ transferred.ReplaceInt64("bytes", 110);
+ window->queue->PresentEvent(transferred);
+ check(batchRow && batchRow->CurrentValue() == 99 && strstr(batchRow->Text(), "99%") &&
+           progress && progress->CurrentValue() > 0 &&
            progress->CurrentValue() < progress->MaxValue(),
        "transferring all estimated bytes does not imply the job committed");
  BMessage pauseBatch(*pause->Message());
  BMessage cancelBatch(*cancelAll->Message());
  window->FindView("operations")->MessageReceived(&pauseBatch);
+ check(batchRow && strstr(batchRow->Text(), "Paused"), "active row reports pause");
  window->FindView("operations")->MessageReceived(&cancelBatch);
  check(!window->queue->Cancel(batchActive), "Cancel all rejects a repeat");
  window->Unlock();
  check(wait([&] {
          return !window->queue->Busy() &&
+                queuedCount("0 running · 0 waiting") &&
+                !compactTitle->IsHidden() && strstr(compactTitle->Text(), "cancel") &&
                 finished(batchActive, 201, false, true, false) &&
                 finished(tagged, 202, false, true, true) &&
                 finished(untagged, 0, false, true, true);
@@ -471,7 +612,8 @@ int main(){
  check(window->queue->Answer(Decision::Skip, request) &&
            !window->queue->Answer(Decision::Replace, request),
        "new conflict accepts exactly one answer after cancellation");
- check(wait([&] { return finished(fresh, 301, false, false, false); }),
+ check(wait([&] { return finished(fresh, 301, false, false, false) && !compactTitle->IsHidden() &&
+                         strstr(compactTitle->Text(), "1 skipped"); }),
        "fresh skipped job reaches terminal state");
 
  const auto source = root + "/in/item0";
@@ -535,17 +677,20 @@ int main(){
 
  const auto renameFolder = root + "/in";
  const auto one = renameFolder + "/item2", two = renameFolder + "/item3";
- auto swap = FreezeBulkRename(renameFolder, {one, two});
- swap.bulkNames = {{one, Leaf(two)}, {two, Leaf(one)}};
+ BulkRenameOptions swapNames;
+ swapNames.overrides = {{one, Leaf(two)}, {two, Leaf(one)}};
+ auto preview = PreviewBulkRename(FreezeBulkRename(renameFolder, {one, two}), swapNames);
+ check(preview.HasValidChanges(), "two-file swap has a current validated preview");
+ auto swap = preview.job;
  swap.tag = 350;
  check(!window->queue->CanUndoBulkRename(),
        "undo is unavailable before any completed batch");
  const auto swapped = window->queue->Enqueue(swap);
- check(wait([&] { return finished(swapped, 350, false, false, false); }) &&
-           !window->queue->CanUndoBulkRename() &&
-           bytes(one) == std::string(32768, 'C') &&
-           bytes(two) == std::string(32768, 'D'),
-       "the worker refuses queued bulk rename and preserves both selected files");
+ check(wait([&] { return finished(swapped, 350, true, false, false); }) &&
+           window->queue->CanUndoBulkRename() &&
+           bytes(one) == std::string(32768, 'D') &&
+           bytes(two) == std::string(32768, 'C'),
+       "queued swap publishes both exact payloads and makes undo available");
  const auto busy = window->queue->Enqueue(job(0, 351));
  if (!wait([&] { return window->conflicts.size() == 4; }))
    return 2;
@@ -554,8 +699,15 @@ int main(){
            window->queue->CancelOperation(busy) &&
            wait([&] { return !window->queue->Busy(); }),
        "undo cannot interleave with earlier active operations");
- check(!window->queue->EnqueueBulkRenameUndo(),
-       "a refused batch cannot create a queued undo");
+ const auto undone = window->queue->EnqueueBulkRenameUndo();
+ check(undone && wait([&] {
+   for (const auto &event : window->completed)
+     if (event.GetInt64("operation", 0) == undone)
+       return event.GetBool("complete", false);
+   return false;
+ }) && !window->queue->CanUndoBulkRename() &&
+     bytes(one) == std::string(32768, 'C') && bytes(two) == std::string(32768, 'D'),
+       "one undo restores both payloads and consumes the successful batch");
 
  // Failures and successful rows must both remain accessible past page one.
  const auto reportFolder = root + "/in/report-tree";
@@ -732,20 +884,6 @@ int main(){
          access((root + "/out/partial-pipe").c_str(), F_OK) != 0,
      "partial receipt leads with the published count, records the specific reason and matches both destinations");
 
- // Even direct submissions that bypass the panel must not offer a write override.
- for (const std::string scheme : {"ftp", "ftps"}) {
-   const auto destination = scheme + "://127.0.0.1:1/";
-   SetConnection(destination, {});
-   const auto id = window->queue->Enqueue({Action::Copy, {root + "/in/item0"}, destination});
-   check(id && wait([&] {
-           for (const auto &event : window->completed)
-             if (event.GetInt64("operation", 0) == id)
-               return !event.GetBool("complete", true) &&
-                      std::string(event.GetString("error", "")).find("read-only") != std::string::npos;
-           return false;
-         }), "FTP/FTPS upload finishes with a read-only error, without a conflict dialog");
- }
-
  auto waitForQuestion = [&](int64 id, const char *flag = nullptr) {
    return wait([&] {
      if (window->conflicts.empty())
@@ -754,6 +892,32 @@ int main(){
      return event.GetInt64("operation", 0) == id && (!flag || event.GetBool(flag, false));
    });
  };
+ check(wait([&] {return detailButton->Invoke() == B_OK;}) &&
+       wait([&] {return historyView->IsHidden();}), "details can be hidden independently");
+ // All submissions, including direct queue jobs, ask about the exact file.
+ // Ordinary Replace/Keep Both and an answer for an old request are not consent.
+ for (const std::string scheme : {"ftp", "ftps"}) {
+   const auto destination = scheme + "://127.0.0.1:1/";
+   SetConnection(destination, {});
+   const auto id = window->queue->Enqueue({Action::Copy, {root + "/in/item0"}, destination});
+   if (!id || !waitForQuestion(id, "ftpName")) return 2;
+   window->Lock();
+   const auto question = window->conflicts.back();
+   const auto ticket = question.GetInt64("request", 0);
+   auto *unique = window->FindView("Server name (keep both)");
+   check(unique && !unique->IsHidden() && !skip->IsHidden() && !summary->IsHidden() &&
+             questionPath->IsHidden() && historyView->IsHidden() && !window->FindView("Use requested name") &&
+             question.GetString("path", "") == ChildLocation(destination, "item0") &&
+             !window->queue->Answer(Decision::Replace, ticket) &&
+             !window->queue->Answer(Decision::KeepBoth, ticket) &&
+             !window->queue->Answer(Decision::FtpServerName, ticket - 1),
+         "FTP naming choice is bound to the exact destination and current question");
+   window->Unlock();
+   check(window->queue->Answer(Decision::Skip, ticket) &&
+             wait([&] { return window->queue->Report(id) != nullptr; }),
+         "FTP Skip dismisses this file without any network access");
+ }
+
  const auto renameSource = root + "/in/ui-source", renameTarget = root + "/in/ui-target";
  std::ofstream(renameSource) << "chosen";
  std::ofstream(renameTarget) << "old target";
@@ -781,6 +945,355 @@ int main(){
            bytes(renameJob.destination) == "chosen" && bytes(renameTarget) == "old target",
        "the native queue completes a local rename under a free name");
 
+ // A real local multi-file copy is held at its first file conflict.
+ const auto previewIn = root + "/preview-in", previewOut = root + "/preview-out";
+ for (const auto &path : {previewIn, previewOut}) {
+   mkdir(path.c_str(), 0700);
+   mkdir((path + "/nested").c_str(), 0700);
+   std::ofstream(path + "/first") << "same before replacement";
+   std::ofstream(path + "/nested/equal") << "same content";
+   std::ofstream(path + "/different") << (path == previewIn ? "abc" : "abd");
+   std::ofstream(path + "/unselected") << "unrelated";
+ }
+ std::ofstream(previewIn + "/new") << "queued, not copied yet";
+ Job ruleJob{Action::Copy, {previewIn + "/first", previewIn + "/nested",
+                            previewIn + "/different", previewIn + "/new"}, previewOut};
+ FreezeLocalJob(ruleJob, previewOut);
+ const auto ruleId = window->queue->Enqueue(ruleJob);
+ if (!waitForQuestion(ruleId, "copyRulePreview")) return 2;
+ rename((previewOut + "/first").c_str(), (previewOut + "/old").c_str());
+ std::ofstream(previewOut + "/first") << "same before replacement";
+ window->Lock();
+ if (!detailButton || detailButton->Invoke() != B_OK) return 2;
+ window->Unlock();
+ if (!wait([&] {return !recentRows->IsHidden();})) return 2;
+ window->Lock();
+ auto *showRule = dynamic_cast<BButton *>(window->FindView("preview identical conflicts"));
+ if (!showRule || showRule->IsHidden() || showRule->Invoke() != B_OK) return 2;
+ window->Unlock();
+ BWindow *ruleWindow = nullptr;
+ std::map<std::string, std::string> observed;
+ auto previewDisplays = [&](size_t expectedRows, const char *title = "Skip verified identical files") { return wait([&] {
+   ruleWindow = nullptr;
+   for (int i = 0; i < app.CountWindows(); ++i) {
+     auto *candidate = app.WindowAt(i);
+     if (candidate && !strcmp(candidate->Title(), title))
+       ruleWindow = candidate;
+   }
+   if (!ruleWindow || !ruleWindow->Lock()) return false;
+   auto *table = dynamic_cast<BColumnListView *>(ruleWindow->FindView("copy conflict preview rows"));
+   observed.clear();
+   for (int i = 0; table && i < table->CountRows(); ++i) {
+     auto *row = table->RowAt(i);
+     auto field = [&](int column) { return std::string(static_cast<BStringField *>(row->GetField(column))->String()); };
+     const auto from = field(0), to = field(1);
+     auto relative = from.substr(previewIn.size());
+     if (to.size() >= relative.size() && to.compare(to.size()-relative.size(), relative.size(), relative)==0)
+       observed.emplace(relative, field(2));
+   }
+   ruleWindow->Unlock();
+   return observed.size() == expectedRows;
+ }); };
+ check(previewDisplays(3) && observed["/first"].find("Unknown:") == 0 &&
+           observed["/nested/equal"] == "Verified identical" && observed["/different"] == "Different",
+       "copy conflict preview checks only pending pairs, including nested content; a replaced identical file is unknown");
+ if (!ruleWindow || !ruleWindow->Lock()) return 2;
+ auto *closeRule = dynamic_cast<BButton *>(ruleWindow->FindView("cancel conflict preview"));
+ if (!closeRule || closeRule->Invoke() != B_OK) return 2;
+ BMessenger openPreview(ruleWindow);
+ ruleWindow->Unlock();
+ check(wait([&] {return !openPreview.IsValid();}) && window->queue->Busy() &&
+           bytes(previewOut + "/different") == "abd" && bytes(previewIn + "/different") == "abc" &&
+           access((previewOut + "/new").c_str(), F_OK) != 0,
+       "closing the preview neither answers the conflict nor copies the remaining file");
+ window->Lock();
+ auto *skipRule = dynamic_cast<BButton *>(window->FindView("Skip"));
+ auto *repeatRule = dynamic_cast<BCheckBox *>(window->FindView("repeat-conflict"));
+ if (!skipRule || skipRule->IsHidden() || !repeatRule || repeatRule->Value() != B_CONTROL_OFF) return 2;
+ repeatRule->SetValue(B_CONTROL_ON);
+ skipRule->Invoke();
+ window->Unlock();
+ check(wait([&] {return window->queue->Report(ruleId) != nullptr;}) &&
+           bytes(previewOut + "/different") == "abd" && bytes(previewOut + "/nested/equal") == "same content" &&
+           bytes(previewOut + "/new") == "queued, not copied yet",
+       "ordinary queue Skip still works after read-only rule preview");
+ // Start a fresh job; prior manual Skip All must not carry over. Replace the
+ // active verified destination while its preview is open, preserving its bytes.
+ for (const auto &path : {previewIn, previewOut})
+   std::ofstream(path + "/equal") << "equal standalone pair";
+ Job applyJob{Action::Copy, {previewIn + "/first", previewIn + "/nested", previewIn + "/equal",
+                             previewIn + "/different"}, previewOut};
+ FreezeLocalJob(applyJob, applyJob.destination);
+ const auto applyId = window->queue->Enqueue(applyJob);
+ if (!waitForQuestion(applyId, "copyRulePreview")) return 2;
+ window->Lock();
+ const auto activeQuestion = window->conflicts.back().GetInt64("request", -1);
+ const bool injected = window->queue->Answer(Decision::ApplyPreview, activeQuestion);
+ showRule->Invoke();
+ window->Unlock();
+ check(!injected && previewDisplays(4) && observed["/first"] == "Verified identical" &&
+           observed["/nested/equal"] == "Verified identical" && observed["/equal"] == "Verified identical" &&
+           observed["/different"] == "Different",
+       "only the displayed verified matches are eligible, not an ordinary conflict answer");
+ if (rename((previewOut + "/first").c_str(), (previewOut + "/previous-first").c_str())) return 2;
+ std::ofstream(previewOut + "/first") << bytes(previewIn + "/first");
+ if (!ruleWindow || !ruleWindow->Lock()) return 2;
+ auto *apply = dynamic_cast<BButton *>(ruleWindow->FindView("apply conflict preview"));
+ if (!apply || !apply->IsEnabled() || apply->Invoke() != B_OK) return 2;
+ ruleWindow->Unlock();
+ char resolvedOut[B_PATH_NAME_LENGTH];
+ if (!realpath(previewOut.c_str(), resolvedOut)) return 2;
+ auto atConflict = [&](int64 job, int64 after, const char *leaf) {
+   return wait([&] {
+     const auto &event = window->conflicts.back();
+     return event.GetInt64("operation", 0) == job && event.GetInt64("request", 0) > after &&
+            event.GetString("path", "") == std::string(resolvedOut) + "/" + leaf;
+   });
+ };
+ if (!atConflict(applyId, activeQuestion, "first")) return 2;
+ window->Lock();
+ skipRule->Invoke();
+ window->Unlock();
+ if (!atConflict(applyId, activeQuestion, "different")) return 2;
+ window->Lock();
+ auto *keepRule = dynamic_cast<BButton *>(window->FindView("Keep both"));
+ if (!keepRule || keepRule->IsHidden() || keepRule->Invoke() != B_OK) return 2;
+ window->Unlock();
+ if (!wait([&] {return window->queue->Report(applyId) != nullptr;})) return 2;
+ const auto rulePage = window->queue->Report(applyId)->details->Page(0, 50);
+ std::set<std::string> appliedTo;
+ bool manuallySkipped = false;
+ for (const auto &row : rulePage.outcomes) {
+   if (row.status == "skipped" && row.detail == "Skipped by verified-identical rule (SHA-256).")
+     appliedTo.insert(row.source);
+   if (row.source == previewIn + "/first" && row.status == "skipped" && row.detail.empty())
+     manuallySkipped = true;
+ }
+ check(!rulePage.incomplete && manuallySkipped &&
+           appliedTo == std::set<std::string>{previewIn + "/nested/equal", previewIn + "/equal"} &&
+           bytes(previewOut + "/first") == "same before replacement" &&
+           bytes(previewOut + "/previous-first") == bytes(previewIn + "/first") &&
+           bytes(previewOut + "/equal") == bytes(previewIn + "/equal") &&
+           bytes(previewOut + "/nested/equal") == bytes(previewIn + "/nested/equal") &&
+           bytes(previewOut + "/different") == "abd" && bytes(previewOut + "/different (2)") == "abc" &&
+           bytes(previewIn + "/different") == "abc",
+       "Apply rechecks identity, skips only verified files including nested, and retains ordinary Keep both");
+ // Exercise the distinct newer-destination action with different bytes, not a hash-equality rule.
+ auto stamp = [](const std::string &path, time_t seconds) {
+   const timespec times[2] = {{seconds, 0}, {seconds, 0}};
+   return utimensat(AT_FDCWD, path.c_str(), times, 0) == 0;
+ };
+ Job newerJob{Action::Copy, {}, previewOut};
+ for (std::string name : {"older-source", "replaced", "older-destination", "equal-time", "unavailable"}) {
+   const auto from = previewIn + "/" + name, to = previewOut + "/" + name;
+   std::ofstream(from) << "IN";
+   std::ofstream(to) << "OUT";
+   if (!stamp(from, 1700000100) || !stamp(to, name == "older-destination" ? 1700000000 :
+                                              name == "equal-time" ? 1700000100 : 1700000200)) return 2;
+   newerJob.sources.push_back(from);
+ }
+ FreezeLocalJob(newerJob, newerJob.destination);
+ const auto newerId = window->queue->Enqueue(newerJob);
+ if (!waitForQuestion(newerId, "copyRulePreview")) return 2;
+ const auto absent = previewOut + "/unavailable";
+ if (rename(absent.c_str(), (absent + ".aside").c_str())) return 2;
+ window->Lock();
+ auto *newerRule = dynamic_cast<BButton *>(window->FindView("preview newer destinations"));
+ if (!newerRule || newerRule->IsHidden() || newerRule->Invoke() != B_OK) return 2;
+ window->Unlock();
+ check(previewDisplays(5, "Conflicts with newer destinations") &&
+           observed["/older-source"] == "Destination newer" && observed["/replaced"] == "Destination newer" &&
+           observed["/older-destination"] == "Source newer" && observed["/equal-time"] == "Same modification time" &&
+           observed["/unavailable"].find("Unknown:") == 0,
+       "newer rule compares destination against source and excludes missing observations");
+ const auto replaced = previewOut + "/replaced";
+ if (rename(replaced.c_str(), (replaced + ".aside").c_str()) ||
+     rename((absent + ".aside").c_str(), absent.c_str())) return 2;
+ std::ofstream(replaced) << "OUT";
+ if (!stamp(replaced, 1700000200) || !ruleWindow || !ruleWindow->Lock()) return 2;
+ apply = dynamic_cast<BButton *>(ruleWindow->FindView("apply conflict preview"));
+ if (!apply || !apply->IsEnabled() || apply->Invoke() != B_OK) return 2;
+ ruleWindow->Unlock();
+ for (const char *name : {"replaced", "older-destination", "equal-time", "unavailable"}) {
+   if (!atConflict(newerId, 0, name)) return 2;
+   window->Lock();
+   skipRule->Invoke();
+   window->Unlock();
+ }
+ if (!wait([&] {return window->queue->Report(newerId) != nullptr;})) return 2;
+ const auto newerPage = window->queue->Report(newerId)->details->Page(0, 50);
+ std::set<std::string> skippedNewer;
+ bool newerBytesIntact = true;
+ for (const auto &row : newerPage.outcomes) {
+   if (row.status == "skipped" && row.detail == "Skipped by newer-destination rule.")
+     skippedNewer.insert(row.source);
+   newerBytesIntact &= bytes(row.source) == "IN" && bytes(row.destination) == "OUT";
+ }
+ check(!newerPage.incomplete && newerPage.outcomes.size() == 5 && newerBytesIntact &&
+           skippedNewer == std::set<std::string>{previewIn + "/older-source"},
+       "only a displayed and still-current newer destination is skipped by the rule");
+ const auto repeatJob = window->queue->Enqueue(newerJob);
+ check(atConflict(repeatJob, 0, "older-source"), "newer-destination consent does not survive the copy job");
+ window->Lock();
+ auto *abortNewer = dynamic_cast<BButton *>(window->FindView("Abort"));
+ if (!abortNewer || abortNewer->Invoke() != B_OK) return 2;
+ window->Unlock();
+ if (!wait([&] {return window->queue->Report(repeatJob) != nullptr;})) return 2;
+ // Use both directions through the size menu. A zero-byte file is known;
+ // equal sizes, including two empty files, never authorize a skip.
+ for (bool smaller : {false, true}) {
+   Job sizeJob{Action::Copy, {}, previewOut};
+   const char *direction = smaller ? "Destination smaller" : "Destination larger";
+   const char *shorter = "", *longer = "XYZ";
+   const char *matchSource = smaller ? longer : shorter;
+   const char *matchTarget = smaller ? shorter : longer;
+   struct Fixture { const char *name, *source, *target; };
+   const Fixture fixtures[] = {{"size-match", matchSource, matchTarget}, {"size-other", matchTarget, matchSource},
+                               {"size-equal", "A", "B"}, {"size-empty", "", ""},
+                               {"size-stale", matchSource, matchTarget}};
+   for (const auto &fixture : fixtures) {
+     const auto from = previewIn + "/" + fixture.name;
+     std::ofstream(from) << fixture.source;
+     std::ofstream(previewOut + "/" + fixture.name) << fixture.target;
+     sizeJob.sources.push_back(from);
+   }
+   FreezeLocalJob(sizeJob, sizeJob.destination);
+   const auto sizeId = window->queue->Enqueue(sizeJob);
+   if (!atConflict(sizeId, 0, "size-match")) return 2;
+   window->Lock();
+   auto *bar = dynamic_cast<BMenuBar *>(window->FindView("preview size menu"));
+   if (!bar || bar->IsHidden()) return 2;
+   auto *pick = bar->SubmenuAt(0)->ItemAt(smaller ? 1 : 0);
+   if (!pick || static_cast<BInvoker *>(pick)->Invoke() != B_OK) return 2;
+   window->Unlock();
+   check(previewDisplays(5, smaller ? "Conflicts with smaller destinations" : "Conflicts with larger destinations") &&
+             observed["/size-match"] == direction && observed["/size-stale"] == direction &&
+             observed["/size-other"] == (smaller ? "Destination larger" : "Destination smaller") &&
+             observed["/size-equal"] == "Same size" && observed["/size-empty"] == "Same size",
+         "size preview distinguishes both directions, equal lengths and known empty files");
+   std::ofstream(previewOut + "/size-stale", std::ios::app) << "!";
+   if (!ruleWindow || !ruleWindow->Lock()) return 2;
+   apply = dynamic_cast<BButton *>(ruleWindow->FindView("apply conflict preview"));
+   if (!apply || !apply->IsEnabled() || apply->Invoke() != B_OK) return 2;
+   ruleWindow->Unlock();
+   for (const char *name : {"size-other", "size-equal", "size-empty", "size-stale"}) {
+     if (!atConflict(sizeId, 0, name)) return 2;
+     window->Lock();
+     skipRule->Invoke();
+     window->Unlock();
+   }
+   if (!wait([&] { return window->queue->Report(sizeId) != nullptr; })) return 2;
+   const auto page = window->queue->Report(sizeId)->details->Page(0, 10);
+   const char *reason = smaller ? "Skipped by smaller-destination rule." : "Skipped by larger-destination rule.";
+   std::set<std::string> credited;
+   for (const auto &row : page.outcomes)
+     if (row.status == "skipped" && row.detail == reason) credited.insert(row.source);
+   check(!page.incomplete && page.outcomes.size() == 5 &&
+             credited == std::set<std::string>{previewIn + "/size-match"} &&
+             bytes(previewOut + "/size-match") == (smaller ? "" : "XYZ") &&
+             bytes(previewIn + "/size-match") == (smaller ? "XYZ" : "") &&
+             bytes(previewOut + "/size-equal") == "B" && bytes(previewIn + "/size-equal") == "A",
+         "size rule credits only the still-current match and leaves files unchanged");
+ }
+ // Keep both is a separate preview decision. Occupy the old suggestion,
+ // replace a later target, and remove another while the snapshot is open.
+ Job keepJob{Action::Copy, {}, previewOut};
+ for (const char *name : {"keep.txt", "replaced.txt", "vanished.txt", "later.txt"}) {
+   const auto from = previewIn + "/" + name, to = previewOut + "/" + name;
+   std::ofstream(from) << "incoming";
+   std::ofstream(to) << "existing";
+   if (!stamp(from, 1700000100) || !stamp(to, 1700000200)) return 2;
+   keepJob.sources.push_back(from);
+ }
+ const std::string treeName = "/keep-type-change", childName = treeName + "/child";
+ for (const auto &parent : {previewIn, previewOut}) {
+   if (mkdir((parent + treeName).c_str(), 0700)) return 2;
+   std::ofstream(parent + childName) << "regular file before preview";
+   if (!stamp(parent + childName, parent == previewIn ? 1700000100 : 1700000200)) return 2;
+ }
+ keepJob.sources.push_back(previewIn + treeName);
+ FreezeLocalJob(keepJob, keepJob.destination);
+ window->Lock();
+ window->copySound = true;
+ window->Unlock();
+ const auto beepsBeforePartial = completionBeeps.load();
+ const auto keepId = window->queue->Enqueue(keepJob);
+ if (!atConflict(keepId, 0, "keep.txt")) return 2;
+ window->Lock();
+ newerRule->Invoke();
+ window->Unlock();
+ if (!previewDisplays(5, "Conflicts with newer destinations") || observed[childName] != "Destination newer") return 2;
+ std::ofstream(previewOut + "/keep (2).txt") << "occupied during preview";
+ const auto changedTarget = previewOut + "/replaced.txt";
+ if (rename(changedTarget.c_str(), (changedTarget + ".original").c_str()) ||
+     unlink((previewOut + "/vanished.txt").c_str())) return 2;
+ for (const auto &parent : {previewIn, previewOut}) {
+   if (unlink((parent + childName).c_str()) || mkdir((parent + childName).c_str(), 0700)) return 2;
+ }
+ std::ofstream(previewIn + childName + "/unexpected") << "not part of the preview";
+ std::ofstream(changedTarget) << "existing";
+ if (!stamp(changedTarget, 1700000200) || !ruleWindow->Lock()) return 2;
+ auto *keepMatches = dynamic_cast<BButton *>(ruleWindow->FindView("keep both conflict preview"));
+ if (!keepMatches || !keepMatches->IsEnabled() || keepMatches->Invoke() != B_OK) return 2;
+ ruleWindow->Unlock();
+ for (const char *name : {"replaced.txt", "vanished.txt", "keep-type-change/child"}) {
+   if (!atConflict(keepId, 0, name)) return 2;
+   window->Lock();
+   skipRule->Invoke();
+   window->Unlock();
+ }
+ if (!wait([&] { return window->queue->Report(keepId) != nullptr; })) return 2;
+ const auto keepPage = window->queue->Report(keepId)->details->Page(0, 10);
+ std::set<std::string> keptDestinations;
+ for (const auto &row : keepPage.outcomes)
+   if (row.status == "copied" && row.detail.find("Kept both by rule: Destination newer.") != std::string::npos)
+     keptDestinations.insert(row.destination);
+ const auto keptFirst = std::string(resolvedOut) + "/keep (3).txt", keptLater = std::string(resolvedOut) + "/later (2).txt";
+ check(!keepPage.incomplete && keepPage.outcomes.size() == 6 &&
+           access((previewOut + childName + "/unexpected").c_str(), F_OK) != 0 &&
+           keptDestinations == std::set<std::string>{keptFirst, keptLater} &&
+           bytes(keptFirst) == "incoming" && bytes(keptLater) == "incoming" &&
+           bytes(previewOut + "/keep.txt") == "existing" && bytes(previewOut + "/later.txt") == "existing" &&
+           bytes(previewOut + "/keep (2).txt") == "occupied during preview" &&
+           bytes(changedTarget) == "existing" && access((previewOut + "/vanished.txt").c_str(), F_OK) != 0,
+       "Keep both publishes only approved current pairs at free names and reports actual destinations");
+ check(beepsBeforePartial == 0 && completionBeeps == 0,
+       "default off and partially copied selection with skipped entries remain silent");
+ auto awaitSoundJob = [&](int64 id) {
+   return wait([&] {
+     return std::any_of(window->completed.begin(), window->completed.end(),
+                        [id](const BMessage &event) { return event.GetInt64("operation", 0) == id; });
+   });
+ };
+ auto runSoundJob = [&](Action action, std::vector<std::string> paths) {
+   Job request{action, paths, root + "/out"};
+   FreezeLocalJob(request, request.destination);
+   return awaitSoundJob(window->queue->Enqueue(request));
+ };
+ const auto songA = root + "/in/song-A", songB = root + "/in/song-B";
+ std::ofstream(songA) << "A";
+ std::ofstream(songB) << "B";
+ check(runSoundJob(Action::Copy, {songA, songB}) && completionBeeps == 1 &&
+       bytes(root + "/out/song-A") == "A" && bytes(root + "/out/song-B") == "B",
+       "two real files, one completion beep; missing audio output does not fail the copy");
+ const auto moving = root + "/in/move-only";
+ std::ofstream(moving) << "move";
+ check(runSoundJob(Action::Move, {moving}) && completionBeeps == 1 &&
+       bytes(root + "/out/move-only") == "move", "successful move stays silent");
+ check(runSoundJob(Action::Delete, {root + "/out/move-only"}) && completionBeeps == 1 &&
+       access((root + "/out/move-only").c_str(), F_OK) != 0, "successful delete stays silent");
+ const auto cancelSoundId = window->queue->Enqueue(job(0, 551));
+ check(waitForQuestion(cancelSoundId) && completionBeeps == 1 &&
+       window->queue->CancelOperation(cancelSoundId) && awaitSoundJob(cancelSoundId) &&
+       completionBeeps == 1, "waiting at a conflict and cancelling do not play sound");
+ const auto vanished = root + "/in/no-longer-here";
+ std::ofstream(vanished) << "gone";
+ Job lost{Action::Copy, {vanished}, root + "/out"};
+ FreezeLocalJob(lost, lost.destination);
+ unlink(vanished.c_str());
+ check(awaitSoundJob(window->queue->Enqueue(lost)) && completionBeeps == 1 &&
+       access((root + "/out/no-longer-here").c_str(), F_OK) != 0,
+       "failed copy does not play sound");
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");
  window->Lock();

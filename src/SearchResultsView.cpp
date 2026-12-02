@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "SearchResultsView.h"
+#include "PathList.h"
 #include "CopyTextMenu.h"
 #include "FileClipboard.h"
 #include "MainWindow.h"
@@ -17,11 +18,12 @@ namespace Listi {
 struct SearchResultsView::HitRow : BRow {
   SearchHit hit;
   int64 arrival;
-  HitRow(const SearchHit &value, int64 sequence)
+  HitRow(const SearchHit &value, int64 sequence, bool imported)
       : BRow(24), hit(value), arrival(sequence) {
-    size_t slash = hit.path.find_last_of('/');
-    SetField(new BStringField(hit.path.substr(slash + 1).c_str()), 0);
-    SetField(new BStringField(hit.path.substr(0, slash ? slash : 1).c_str()),
+    const auto display = imported ? DisplayPathBytes(hit.path) : hit.path;
+    size_t slash = display.find_last_of('/');
+    SetField(new BStringField(display.substr(slash + 1).c_str()), 0);
+    SetField(new BStringField(display.substr(0, slash ? slash : 1).c_str()),
              1);
   }
 };
@@ -74,10 +76,10 @@ bool SearchResultsView::Before(HitRow *left, HitRow *right,
   return left->arrival < right->arrival;
 }
 
-SearchResultsView::SearchResultsView(BMessenger target, int32 which)
+SearchResultsView::SearchResultsView(BMessenger target, int32 which, bool imported)
     : AdaptiveColumnList("search results", B_WILL_DRAW | B_NAVIGABLE,
                       B_FANCY_BORDER),
-      owner(target), pane(which) {
+      owner(target), pane(which), imported(imported) {
   // Haiku starts an unjoined native sort thread even on initial attachment.
   // It can outlive a rapidly closed window/tab. Sort only on our UI looper.
   SetSortingEnabled(false);
@@ -86,7 +88,7 @@ SearchResultsView::SearchResultsView(BMessenger target, int32 which)
                                  B_TRUNCATE_MIDDLE);
   AddColumn(columns[0], 0);
   AddColumn(columns[1], 1);
-  SetSelectionMode(B_SINGLE_SELECTION_LIST);
+  SetSelectionMode(B_MULTIPLE_SELECTION_LIST);
   SetInvocationMessage(new BMessage(kShowSearchResult));
   ScrollView()->AddFilter(new ContextClick(this));
 }
@@ -103,7 +105,7 @@ void SearchResultsView::ShowOriginal(const SearchHit &hit) {
 
 void SearchResultsView::Add(const SearchHit &hit) {
   InvalidateLayout();
-  auto row = new HitRow(hit, sequence++);
+  auto row = new HitRow(hit, sequence++, imported);
   if (!order) {
     AddRow(row);
     return;
@@ -138,14 +140,16 @@ void SearchResultsView::Order(int32 next) {
     if (!ordered.AddItem(row))
       return;
   order = next;
-  auto selected = CurrentSelection();
+  std::vector<BRow *> selected;
+  for (auto row = CurrentSelection(); row; row = CurrentSelection(row))
+    selected.push_back(row);
   auto focus = FocusRow();
   RemoveRows(&current);
   AddRows(&ordered, -1);
   if (focus)
     SetFocusRow(focus, false);
-  if (selected)
-    AddToSelection(selected);
+  for (auto row : selected)
+    AddToSelection(row);
 }
 
 void SearchResultsView::SelectionChanged() {
@@ -160,8 +164,22 @@ void SearchResultsView::SetReceiver(BHandler *target) {
 }
 
 const SearchHit *SearchResultsView::SelectedHit() {
-  const auto row = static_cast<const HitRow *>(CurrentSelection());
-  return row ? &row->hit : nullptr;
+  auto row = static_cast<HitRow *>(CurrentSelection());
+  return row && !CurrentSelection(row) ? &row->hit : nullptr;
+}
+
+std::vector<SearchHit> SearchResultsView::SelectedHits() {
+  std::vector<SearchHit> selected;
+  if (imported) {
+    for (int32 i = 0; i < CountRows(); ++i) {
+      auto *row = static_cast<HitRow *>(RowAt(i));
+      if (row->IsSelected()) selected.push_back(row->hit);
+    }
+  } else {
+    for (auto row = CurrentSelection(); row; row = CurrentSelection(row))
+      selected.push_back(static_cast<HitRow *>(row)->hit);
+  }
+  return selected;
 }
 
 void SearchResultsView::Reconcile(const std::vector<SearchHit> &hits) {

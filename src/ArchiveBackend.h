@@ -39,6 +39,7 @@ void SevenZipCreate(int outputFd, const std::vector<std::string> &sources,
                     const Hooks &);
 bool ArchiveExtension(const std::string &);
 bool LibarchiveAvailable();
+bool LibarchiveIsZip(const std::string &, const TransferControl &);
 std::string LibarchiveOpen(const std::string &, const TransferControl &);
 std::vector<FileEntry> LibarchiveList(const Location &,
                                       const TransferControl &);

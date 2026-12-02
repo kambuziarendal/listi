@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "NamedEntry.h"
+#include "InspectorPhoto.h"
+#include "ArchiveJobChecks.h"
+#include <fcntl.h>
 #include "UnavailableVolume.h"
 #include "FileClipboard.h"
 #include "VirtualFile.h"
@@ -65,6 +68,48 @@ std::vector<std::string> Components(const std::string &path) {
   return parts;
 }
 }
+struct stat InspectRenameSource(const Job &job, const std::string &source) {
+  const auto before = Leaf(source);
+  const auto original = job.expectedSources.find(source);
+  struct stat st;
+  if (before.empty() || before == "." || before == ".." ||
+      Join(job.destinationFolder, before) != source ||
+      original == job.expectedSources.end() || lstat(source.c_str(), &st) ||
+      st.st_dev != original->second.device || st.st_ino != original->second.inode)
+    throw std::runtime_error("The selected entry changed or is unavailable.");
+  if (S_ISDIR(st.st_mode) &&
+      st.st_dev != static_cast<dev_t>(job.expectedDestination.device))
+    throw std::runtime_error("Mounted volumes cannot be renamed.");
+  return st;
+}
+
+std::string ReadRenameCaptureDate(const Job &job) {
+  const auto &path = job.sources.at(0);
+  return ReadRenameCaptureDate(path, InspectRenameSource(job, path));
+}
+
+std::string ReadRenameCaptureDate(const std::string &path, const struct stat &expected) {
+  if (!S_ISREG(expected.st_mode))
+    return {};
+  ArchiveJobChecks::FD fd(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK));
+  struct stat opened, after;
+  if (fd.n < 0 || fstat(fd.n, &opened) || !ArchiveJobChecks::Unchanged(expected, opened))
+    return {};
+  auto photo = Inspector::ReadPhotoInfo([&](size_t pos, void *out, size_t size) {
+    return pread(fd.n, out, size, pos) == ssize_t(size);
+  });
+  if (fstat(fd.n, &after) || !ArchiveJobChecks::Unchanged(opened, after))
+    return {};
+  return photo.captureDate;
+}
+
+std::string SuggestNewFolderName(const std::string &folder) {
+  std::string name = "New folder";
+  for (uint64_t next = 2; Exists(Join(folder, name)); ++next)
+    name = "New folder " + std::to_string(next);
+  return name;
+}
+
 void ValidateEntryLeaf(const std::string &name) {
   if (name.empty() || name == "." || name == ".." ||
       name.find('/') != std::string::npos ||

@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <GroupView.h>
+#include "OperationQueue.h"
+#include "CopyReportHistory.h"
+#include "CopyRate.h"
 #include <map>
 #include <string>
 class OperationQueue;
 class BButton;
+class BMenuField;
+class BPopUpMenu;
+class BMenuItem;
+class BStringView;
+class CopyRateGraph;
 class BListView;
 class BStringItem;
 class BTextView;
@@ -18,7 +26,10 @@ class JobResultsView : public BGroupView {
 public:
   explicit JobResultsView(OperationQueue *);
   ~JobResultsView() override;
-  void Accepted(int64 id, const char *title);
+  void Accepted(int64 id, const char *title, bool deferred = false, const char *destination = "");
+  void UpdateRate(int64 id, const BMessage &);
+  bool Unfinished(int64 id) const;
+  void AwaitReconnect(int64 id);
   void Started(int64 id);
   void Finished(const BMessage &event);
   int64 AddActivity(const std::string &entry, int64 operation,
@@ -35,7 +46,27 @@ private:
     BStringItem *item;
     std::string title, receipt, notes;
     bool recent, waiting;
+    std::string rateDestination;
+    Listi::CopyRateHistory rates;
+    BMenuItem *pickerItem = nullptr;
   };
+  void DisplayRate();
+  BGroupView *ratePanel;
+  BStringView *destinationLabel, *rateLabel;
+  CopyRateGraph *rateGraph;
+  void LoadSaved();
+  void PreviewRetry();
+  std::shared_ptr<const OperationQueue::JobReport> Report(int64);
+  std::map<int64, std::shared_ptr<const OperationQueue::JobReport>> saved;
+  std::vector<Listi::CopyRetry> candidates;
+  int64 previewSerial = 0;
+  BButton *loadSaved, *previewRetry, *confirmRetry, *cancelRetry;
+  BMenuField *retryField;
+  BPopUpMenu *retryNames;
+  BPopUpMenu *jobs;
+  BButton *receipt;
+  void ShowNotice(const std::string &);
+  void IndexJob(int64, Row&);
   void Label(Row &, const std::string &);
   void Select(int64 id);
   void Display();

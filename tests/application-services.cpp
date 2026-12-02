@@ -3,6 +3,9 @@
 #include "PackageOpen.h"
 #include "OpenWith.h"
 #include <NodeInfo.h>
+#include "PlaybackPolicy.h"
+#include <Roster.h>
+#include <filesystem>
 #include <fstream>
 #include "Common.h"
 #include "SavedSearches.h"
@@ -22,6 +25,16 @@
 namespace {
 char settings[] = "/tmp/listi-navigation-XXXXXX";
 std::atomic<bool> failDirectorySync{false};
+}
+
+static sem_id defaultLaunch;
+static entry_ref openedDocument;
+extern "C" status_t __wrap__ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi(
+    const BRoster*, const entry_ref* document, const BMessage* initial, team_id*) {
+  assert(document && !initial);
+  openedDocument = *document;
+  release_sem(defaultLaunch);
+  return B_OK;
 }
 
 extern "C" status_t __real__Z14find_directory15directory_whichP5BPathbP7BVolume(
@@ -120,6 +133,26 @@ int main() {
   pane->Run();
   auto *worker = CreateApplicationServices(BMessenger(notices), false);
   worker->Run();
+
+  // Same kOpenPaths request as ordinary row invocation: give the document,
+  // not a Listi/player executable, to the system roster under either policy.
+  defaultLaunch = create_sem(0, "default media launch");
+  assert(defaultLaunch >= B_OK);
+  for (bool enabled : {false, true}) {
+    Listi::embeddedPlaybackEnabled = enabled;
+    for (const char* name : {"tests/folder-motion.mp4", "tests/spoken-playback-vorbis.ogg"}) {
+      const auto path = std::filesystem::canonical(name);
+      entry_ref expected;
+      assert(get_ref_for_path(path.c_str(), &expected) == B_OK);
+      BMessage invoke(kOpenPaths);
+      invoke.AddString("path", path.c_str());
+      invoke.AddMessenger("pane", BMessenger(pane));
+      assert(worker->PostMessage(&invoke) == B_OK);
+      assert(acquire_sem_etc(defaultLaunch, 1, B_RELATIVE_TIMEOUT, 5000000) == B_OK);
+      assert(openedDocument == expected);
+    }
+  }
+  delete_sem(defaultLaunch);
 
   // Ordinary native opening must not copy or launch an archive entry.
   BMessage open(kOpenPaths);

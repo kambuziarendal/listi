@@ -19,24 +19,26 @@ SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
 REQUIRED = """
 file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
-operation-queue job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
-archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare
+operation-queue copy-destination-rate media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
+archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare compare-selected-copy duplicate-review checksum-manifest-core file-parts-core
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
 sevenzip-backend archive-passwords archive-jobs ar-writer arj-writer rar-store
-cab-writer lha-writer preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows folder-tabs application-services settings-window
-workspace-layout workspace-editor miller-columns navigation-history selection-model type-to-select
+cab-writer lha-writer preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows working-set-selection folder-tabs application-services settings-window
+workspace-layout workspace-editor selection-action miller-columns navigation-history selection-model type-to-select commander-keys
 pane-filter pane-search-list file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller file-search
-live-search search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
+live-search query-builder search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
 inspector-content inspector-document inspector-editor inspector-photo
-terminal-session terminal-dock bulk-rename bulk-rename-window shelf shelf-collections
-shelf-collections-window named-entry file-properties attribute-columns
-attribute-columns-ui adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
+terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window shelf shelf-collections
+shelf-collections-window named-entry file-properties file-comment attribute-columns
+attribute-columns-ui board-status-details board-status-names album-model album-edition spoken-library folder-playback spoken-playback-seek recording-match music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
 audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-window
 """.split()
 
 WRAPS = {
     "fat-move-choice": ["fs_stat_attr", "fs_read_attr", "pread"],
+    "media-folder-kind": ["_Z12SettingsPathPKc"],
+    "board-status-details": ["_ZN10BPopUpMenu2GoE6BPointbbb"],
     "archive-replacement": ["write"],
     "sevenzip-backend": ["dlopen"],
     "archive-editor": ["_ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi"],
@@ -44,14 +46,16 @@ WRAPS = {
     "archive-copy-inputs": ["openat", "write", "close"],
     "virtual-operation-faults": ["openat", "write", "close"],
     "archive-jobs": ["_ZNK8BMessage7FindRefEPKciP9entry_ref", "pread", "_Z14find_directory15directory_whichP5BPathbP7BVolume"],
-    "transfer-preflight": ["opendir", "readdir", "closedir"],
+    "transfer-preflight": ["opendir", "readdir", "closedir", "fstatat", "uname"],
     "disk-actions": ["_ZN8BMessage8AddInt64EPKcl"],
     "pane-search-list": ["lstat"],
     "stored-collection-faults": ["_ZN8BMessage10AddMessageEPKcPKS_"],
+    "working-set-selection": ["_Z12SettingsPathPKc"],
+    "search-history": ["_Z12SettingsPathPKc"],
     "folder-tabs": ["_ZN8BMessage10AddMessageEPKcPKS_"],
     "job-snapshot": ["_ZN8BMessage9AddStringEPKcS1_"],
     "folder-history": ["write", "fstat", "real_time_clock_usecs", "_ZNK8BMessage11FindMessageEPKciPS_"],
-    "main-window-routing": ["_ZN5Listi19ReadHistorySettingsEv"],
+    "main-window-routing": ["_ZN5Listi19ReadHistorySettingsEv", "read"],
     "working-windows": ["stat", "_ZN10BPopUpMenu2GoE6BPointbbb"],
     "removable-copy": ["fsync", "write", "read", "close"],
     "directory-finalization": ["fsync", "fs_stat_dev"],
@@ -65,6 +69,8 @@ WRAPS = {
                        "_ZN6BEntry6MoveToEP10BDirectoryPKcb"],
     "recovery-inventory": ["lstat", "access"],
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
+    "bulk-rename-music": ["_Z12SettingsPathPKc"],
+    "bulk-rename": ["openat", "write", "renameat", "fstatvfs", "pread"],
     "message-store-faults": ["mkstemp", "write", "close", "fsync", "renameat"],
     "inspector-content": ["_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_",
                           "_ZN5BView10DrawStringEPKc6BPointP16escapement_delta"],
@@ -73,16 +79,28 @@ WRAPS = {
     "archive-move-scaling": ['lstat', 'realpath'],
     "terminal-delivery": ["_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl",
                           "_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_"],
-    "application-services": ['fsync', '_Z14find_directory15directory_whichP5BPathbP7BVolume'],
-    "mounted-transfer-io": ["fs_stat_dev", "openat", "lstat", "fstat", "fsync", "read"],
-    "scanner-media-loss": ["fs_stat_dev", "opendir", "fstatat", "readdir", "stat", "realpath"],
+    "application-services": ['fsync', '_Z14find_directory15directory_whichP5BPathbP7BVolume', '_ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi'],
+    "mounted-transfer-io": ['fs_stat_dev', 'openat', 'lstat', 'fstat', 'fsync', 'read'],
+    "scanner-media-loss": ['fs_stat_dev', 'opendir', 'fstatat', 'readdir', 'stat', 'realpath'],
     "directory-delivery": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', 'fstatat', 'opendir', 'readdir', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl'],
-    "operation-queue": ['_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
+    "operation-queue": ['_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir', '_Z4beepv'],
+    "copy-destination-rate": ['write'],
     "job-error-activity": ["time"],
     "flat-view": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
     "shelf-collections-window": ["_ZN5Listi22ResolveShelfReferencesERSt6vectorINS_10ShelfEntryESaIS1_EE"],
+    "duplicate-review": ["read"],
     "folder-compare": ['opendir'],
+    "recording-match": ["_ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE"],
+    "music-recognition-window": ["_Z12SettingsPathPKc", "_ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE"],
+    "music-attribute-write-ui": ["_Z12SettingsPathPKc", "_ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE"],
+    "music-attribute-write": ["_Z12SettingsPathPKc"],
+    "music-recognition-store": ["_Z12SettingsPathPKc"],
+    "album-model": ["_Z12SettingsPathPKc"],
+    "album-edition": ["_ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE"],
+    "music-columns": ["_Z12SettingsPathPKc"],
     "attribute-columns-ui": ["_ZN5Listi15PropertySession4ReadEv", "_ZN5BNode9WriteAttrEPKcjlPKvm"],
+    "folder-peek": ["opendir"],
+    "folder-size": ["fstatat"],
     "properties-faults": ['_ZN5BNode9WriteAttrEPKcjlPKvm', '_ZN5BNode4SyncEv', '_ZN8BMessage9AddStringEPKcS1_', 'fsync'],
 }
 
@@ -402,11 +420,17 @@ def run():
                       SRC / "VirtualLocation.cpp", SRC / "Sha256.cpp",
                       SRC / "FolderCompare.cpp",
                       SRC / "RecoveryInventory.cpp", SRC / "MessageStore.cpp"]
+        wraps = list(WRAPS.get(name, []))
+        has_settings = any(path.name == "ApplicationServices.o" for path in inputs)
+        if has_settings and "_Z12SettingsPathPKc" not in wraps:
+            inputs = [*inputs, ROOT / "tests/support/CopyReportSettings.cpp"]
+            wraps.append("_Z12SettingsPathPKc")
         binary = OUTPUT / name
         subprocess.run([
             *compiler, *shlex.split(config["flags"]), ROOT / "tests" / f"{name}.cpp",
             *inputs, *shlex.split(config["libraries"]),
-            *(f"-Wl,--wrap={symbol}" for symbol in WRAPS.get(name, [])),
+            *(["-lgame"] if name == "folder-peek" else []),
+            *(f"-Wl,--wrap={symbol}" for symbol in wraps),
             "-o", binary,
         ], cwd=SRC, check=True)
         if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")
@@ -415,6 +439,38 @@ def run():
         elif (name in ("scanner-media-loss", "mounted-transfer-io")
               or (name == "fat-move-choice" and os.getenv("LISTI_QUALIFICATION_FAT_IMAGE"))):
             run_mounted_io_case(binary, name)
+        elif name == "media-folder-kind":
+            import runpy
+            runpy.run_path(str(ROOT / "tests/media-folder-kind/run.py"))["run"](binary, ROOT)
+        elif name == "folder-peek":
+            with tempfile.TemporaryDirectory(prefix="listi-commander-") as tmp:
+                settings = Path(tmp) / "settings"
+                for phase in ("initial", "restart"):
+                    subprocess.run([binary, settings, phase], cwd=ROOT, check=True, timeout=90)
+        elif name == "selection-action":
+            with tempfile.TemporaryDirectory(prefix="listi-selection-") as tmp:
+                folder = Path(tmp).resolve()
+                fixture = ROOT / "tests/selection-action"
+                receiver = folder / "Receiver"
+                subprocess.run([*compiler, "-std=c++17", fixture / "receiver.cpp", "-lbe",
+                                "-o", receiver], check=True)
+                resources = folder / "receiver.rsrc"
+                subprocess.run(["rc", "-o", resources, fixture / "receiver.rdef"], check=True)
+                subprocess.run(["xres", "-o", receiver, resources], check=True)
+                subprocess.run(["mimeset", "-f", receiver], check=True)
+                for side in ("left", "right"):
+                    (folder / side).mkdir()
+                    for leaf in ("01 'blå'.txt", "02 two words.txt", "ignored.bin"):
+                        (folder / side / leaf).write_text(side + leaf)
+                (folder / "left/transfer-only.bin").write_text("toolbar transfer fixture")
+                for phase in ("create", "named", "restart"):
+                    if phase == "named":
+                        private_settings = (folder / "settings").read_bytes()
+                    subprocess.run([binary, folder, phase], check=True, timeout=90)
+                    if phase == "named":
+                        assert (folder / "right/transfer-only.bin").read_bytes() == b"toolbar transfer fixture"
+                        assert (folder / "left/transfer-only.bin").read_bytes() == b"toolbar transfer fixture"
+                        (folder / "settings").write_bytes(private_settings)
         elif name == "disk-actions" and not os.environ.get("LISTI_TEST_DISK_DEVICE"):
             run_disk_actions(binary)
         elif name == "tar-edit-ownership":

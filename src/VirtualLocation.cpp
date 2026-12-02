@@ -31,7 +31,7 @@ std::string_view VirtualScheme(std::string_view url) {
   const auto end = url.find(':');
   if (end == std::string_view::npos || url.substr(end, 3) != "://")
     return {};
-  for (std::string_view scheme : {"smb", "sftp", "ftp", "ftps", "archive"}) {
+  for (std::string_view scheme : {"smb", "sftp", "ftp", "ftps", "archive", "https"}) {
     if (end == scheme.size() && std::equal(scheme.begin(), scheme.end(), url.begin(),
           [](char lower, char input) {
             return input == lower || input == lower - 'a' + 'A';
@@ -42,6 +42,7 @@ std::string_view VirtualScheme(std::string_view url) {
 }
 } // namespace
 bool IsVirtual(const std::string &p) { return !VirtualScheme(p).empty(); }
+bool IsFtpLocation(const std::string &p) { return VirtualScheme(p) == "ftp"; }
 std::string EncodePath(const std::string &s) {
   const char *hex = "0123456789ABCDEF";
   std::string out;
@@ -137,21 +138,47 @@ Location ParseLocation(const std::string &s) {
   }
   std::transform(l.host.begin(), l.host.end(), l.host.begin(),
                  [](unsigned char c) { return std::tolower(c); });
+  if (l.GitHub()) {
+    if (l.host != "github.com" || l.port || slash == std::string::npos ||
+        rest.find_first_of("?#") != std::string::npos)
+      throw std::runtime_error("Enter a public https://github.com/owner/repo address.");
+    const auto splitOwner = rest.find('/', slash + 1);
+    const auto splitRepo = splitOwner == std::string::npos ? splitOwner : rest.find('/', splitOwner + 1);
+    const auto owner = rest.substr(slash + 1, splitOwner - slash - 1);
+    const auto repo = splitOwner == std::string::npos ? "" : rest.substr(splitOwner + 1, splitRepo - splitOwner - 1);
+    for (const auto &part : {owner, repo}) {
+      if (part.empty() || part == "." || part == ".." ||
+          part.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != std::string::npos)
+        throw std::runtime_error("Enter a public https://github.com/owner/repo address.");
+    }
+    l.repository = owner + "/" + repo;
+    l.path = Normalize(splitRepo == std::string::npos ? "/" : DecodePath(rest.substr(splitRepo)));
+    return l;
+  }
   l.path = Normalize(
       slash == std::string::npos ? "/" : DecodePath(rest.substr(slash)));
   return l;
 }
 std::string Location::Authority() const {
+  if (GitHub())
+    return "https://github.com/" + repository;
   return scheme + "://" + host + (port ? ":" + std::to_string(port) : "");
 }
 std::string Location::CanonicalAuthority() const {
   const unsigned defaultPort = scheme == "sftp" ? 22 : scheme == "ftp" ? 21 :
                                scheme == "ftps" ? 990 : scheme == "smb" ? 445 : 0;
-  return port == defaultPort ? scheme + "://" + host : Authority();
+  return defaultPort && port == defaultPort ? scheme + "://" + host : Authority();
 }
 void CheckNetworkTransferDestination(const std::vector<std::string> &sources,
-                                     const Location &destination) {
-  destination.RequireNetworkWrite();
+                                     const Location &destination, bool copying) {
+  if (!destination.Ftp() || !copying)
+    destination.RequireNetworkWrite();
+  else if (std::any_of(sources.begin(), sources.end(), [](const auto &path) { return !ParseLocation(path).Local(); }))
+    throw std::runtime_error("FTP uploads support only regular files from a local folder.");
+  for (const auto &path : sources) {
+    if (ParseLocation(path).GitHub() && (!destination.Local() || sources.size() != 1))
+      throw std::runtime_error("Copy one ordinary GitHub file to a local folder.");
+  }
   if (destination.Local() || destination.Archive())
     return;
   const auto server = destination.CanonicalAuthority();

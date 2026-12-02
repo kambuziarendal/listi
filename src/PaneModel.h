@@ -3,6 +3,7 @@
 #include "FileOperation.h"
 #include "DiskActions.h"
 #include <cstdint>
+#include <ctime>
 #include <memory>
 #include <set>
 #include <string>
@@ -38,6 +39,9 @@ struct PaneSort {
 struct SelectionSummary {
   size_t visible = 0, selected = 0, files = 0, folders = 0, links = 0,
          unknown = 0;
+  size_t dated = 0;
+  std::tm oldestModified{}, newestModified{};
+  std::string ModifiedDateRange() const;
   uint64_t bytes = 0;
   bool overflow = false;
 };

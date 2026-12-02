@@ -4,6 +4,7 @@
 #include "AdaptiveColumnList.h"
 // Only this renderer depends on Haiku's private ColumnListView API.
 #include "FileDetails.h"
+#include "FileProperties.h"
 #include "PanelAppearance.h"
 #include "RubberBand.h"
 #include "TypeToSelect.h"
@@ -20,6 +21,7 @@
 #include <LayoutBuilder.h>
 #include <Window.h>
 #include <algorithm>
+#include <charconv>
 #include <locale>
 #include <map>
 #include <set>
@@ -35,9 +37,12 @@ struct FileRow : BRow {
   FileRow(PaneEntry *e, float height) : BRow(height), entry(e) {}
 };
 struct AttributeField : BStringField {
-  enum Kind { Unavailable, Number, Text };
+  enum Kind { Unavailable, Number, Timestamp, Text };
   Kind kind = Unavailable;
-  long double number = 0;
+  union {
+    long double number = 0;
+    int64 timestamp;
+  };
 
   template <class T> void ReadNumber(const std::string &text) {
     T value{};
@@ -54,6 +59,20 @@ struct AttributeField : BStringField {
     // Parse once in the stored precision, not during sorting. Haiku x86_64's
     // long double can compare finite doubles and exact 64-bit integers.
     switch (cell.type) {
+    case B_TIME_TYPE: {
+      int64 seconds;
+      const char *end = cell.text.data() + cell.text.size();
+      const auto parsed = std::from_chars(cell.text.data(), end, seconds);
+      std::string label;
+      if (parsed.ec == std::errc() && parsed.ptr == end)
+        label = Listi::LocalFileDate(seconds);
+      SetString(label.c_str());
+      if (!label.empty()) {
+        timestamp = seconds;
+        kind = Timestamp;
+      }
+      break;
+    }
     case B_INT32_TYPE:
     case B_INT64_TYPE:
       ReadNumber<int64>(cell.text);
@@ -86,6 +105,8 @@ public:
     const auto &right = *static_cast<AttributeField *>(b);
     if (left.kind != right.kind)
       return left.kind < right.kind ? -1 : 1;
+    if (left.kind == AttributeField::Timestamp)
+      return (left.timestamp > right.timestamp) - (left.timestamp < right.timestamp);
     if (left.kind == AttributeField::Number)
       return (left.number > right.number) - (left.number < right.number);
     return BStringColumn::CompareFields(a, b);
@@ -235,23 +256,62 @@ public:
   }
 };
 
-class ContextClick : public BMessageFilter {
+class DetailsPress : public BMessageFilter {
   BColumnListView *list;
   Pane *pane;
+  PaneModel &model;
   Listi::TypeToSelect &typeSelect;
+  std::vector<std::string> dragPaths;
+  std::map<std::string, Listi::NodeIdentity> dragNodes;
+  std::string dragError;
 
 public:
-  ContextClick(BColumnListView *view, Pane *owner, Listi::TypeToSelect &typing)
-      : BMessageFilter(B_MOUSE_DOWN), list(view), pane(owner),
+  DetailsPress(BColumnListView *view, Pane *owner, PaneModel &state, Listi::TypeToSelect &typing)
+      : BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE), list(view), pane(owner), model(state),
         typeSelect(typing) {}
+
+  BMessage Drag() {
+    if (!dragError.empty()) throw std::runtime_error(dragError);
+    if (dragPaths.empty()) return Listi::MakePaneFileDrag(model);
+    auto message = Listi::MakeFileDrag(dragPaths, dragNodes);
+    const auto *focused = model.Focused();
+    model.SetSelection(dragPaths, focused ? focused->path : dragPaths.front());
+    pane->SendSelection(true);
+    return message;
+  }
+
   filter_result Filter(BMessage *message, BHandler **) override {
-    typeSelect.Reset();
-    if (!(message->GetInt32("buttons", 0) & B_SECONDARY_MOUSE_BUTTON))
+    if (message->what != B_MOUSE_DOWN && message->what != B_MOUSE_UP)
       return B_DISPATCH_MESSAGE;
+    dragPaths.clear();
+    dragNodes.clear();
+    dragError.clear();
+    if (message->what == B_MOUSE_UP) return B_DISPATCH_MESSAGE;
+
+    typeSelect.Reset();
     BPoint point;
-    if (message->FindPoint("where", &point) != B_OK)
-      return B_SKIP_MESSAGE;
+    if (message->FindPoint("where", &point) != B_OK) return B_DISPATCH_MESSAGE;
     auto row = static_cast<FileRow *>(list->RowAt(point));
+    const auto buttons = message->GetInt32("buttons", 0);
+    if (!(buttons & B_SECONDARY_MOUSE_BUTTON)) {
+      // OutlineView::MouseDown collapses a multiple selection before
+      // InitiateDrag. Keep the displayed local identities for a potential
+      // drag, but let the native view handle an ordinary click unchanged.
+      if (buttons == B_PRIMARY_MOUSE_BUTTON && message->GetInt32("clicks", 1) == 1 &&
+          !(modifiers() & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) &&
+          row && row->IsSelected() && list->CurrentSelection(list->CurrentSelection()) &&
+          !Listi::IsVirtual(row->entry->path) && list->ColumnAt(point)) {
+        try {
+          dragPaths = model.SelectedFiles();
+          dragNodes = model.SelectedLocalIdentities(Listi::kFileSelectionLimit);
+          if (dragPaths.empty() || dragNodes.size() != dragPaths.size())
+            throw std::runtime_error("Refresh the selection and drag the files again.");
+        } catch (const std::exception &e) {
+          dragError = e.what();
+        }
+      }
+      return B_DISPATCH_MESSAGE;
+    }
     if (row && !row->entry->parent) {
       const auto path = row->entry->path;
       list->MakeFocus();
@@ -308,6 +368,7 @@ public:
   double rowsHeight = 0;
   float ContentHeight() override { return static_cast<float>(rowsHeight); }
   RubberBand *band;
+  DetailsPress *press;
   DetailsList(Pane *p, PaneModel *state, const Preferences &prefs)
       : AdaptiveColumnList("files", B_WILL_DRAW | B_NAVIGABLE | B_DRAW_ON_CHILDREN,
                         B_FANCY_BORDER),
@@ -322,7 +383,9 @@ public:
     SetSelectionMode(B_MULTIPLE_SELECTION_LIST);
     SetSortColumn(name, false, true);
     SetInvocationMessage(new BMessage(kInvoke));
-    ScrollView()->AddFilter(new ContextClick(this, pane, typeSelect));
+    ScrollView()->SetToolTip("Select a local folder and choose View > Peek inside folder…");
+    press = new DetailsPress(this, pane, *model, typeSelect);
+    ScrollView()->AddFilter(press);
     ScrollView()->AddFilter(new FolderHoverFilter(this, pane, name));
     band = new RubberBand(ScrollView());
     band->ready = [this] { return !pane->IsScanning(); };
@@ -463,6 +526,8 @@ public:
           Deselect(row);
         else
           AddToSelection(row);
+        // Programmatic row selection does not trigger the native callback.
+        SelectionChanged();
       }
       return;
     }
@@ -471,7 +536,7 @@ public:
   bool InitiateDrag(BPoint point, bool) override {
     BMessage drag;
     try {
-      drag = Listi::MakePaneFileDrag(*model);
+      drag = press->Drag();
     } catch (const std::exception &e) {
       pane->ShowStatus(e.what());
       return false;
@@ -503,6 +568,12 @@ public:
         model(state), prefs(p) {
     list = new DetailsList(pane, state, p);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0).Add(list);
+  }
+  PaneEntry *EntryAtScreen(BPoint screen) const override {
+    auto *surface = list->ScrollView();
+    const auto point = surface->ConvertFromScreen(screen);
+    auto *row = surface->Bounds().Contains(point) ? static_cast<FileRow *>(list->RowAt(point)) : nullptr;
+    return row ? row->entry : nullptr;
   }
   ~DetailsView() { list->syncing = true; }
   std::vector<PaneEntry *> DisplayedRows() const override {
@@ -583,19 +654,41 @@ public:
     Redraw();
   }
   void SetAttributes(const std::vector<std::string> &names) override {
-    if (!attributes.empty()) {
-      // Native RemoveColumn does not remove pointers from the sort list.
-      list->ClearSortColumns();
-      list->SetSortColumn(list->name, false, true);
+    size_t keep = 0;
+    while (keep < attributes.size() && keep < names.size()) {
+      BString title;
+      attributes[keep]->GetColumnName(&title);
+      if (names[keep] != title.String()) break;
+      ++keep;
     }
-    while (!attributes.empty()) {
+    if (keep < attributes.size()) {
+      // Native RemoveColumn leaves its pointer in the sort list. Preserve
+      // the sort order of surviving columns before dropping the old suffix.
+      BMessage state, retained;
+      list->SaveState(&state);
+      list->ClearSortColumns();
+      retained.AddBool("sortingenabled", list->SortingEnabled());
+      int32 id;
+      for (int32 i = 0; state.FindInt32("sortID", i, &id) == B_OK; ++i) {
+        if (id >= int32(3 + keep)) continue;
+        bool ascending = true;
+        state.FindBool("sortascending", i, &ascending);
+        retained.AddInt32("sortID", id);
+        retained.AddBool("sortascending", ascending);
+      }
+      if (retained.HasInt32("sortID"))
+        list->LoadState(&retained);
+      else
+        list->SetSortColumn(list->name, false, true);
+    }
+    while (attributes.size() > keep) {
       auto column = attributes.back();
       list->RemoveColumn(column);
       delete column;
       attributes.pop_back();
     }
-    for (auto &name : names) {
-      auto column = new AttributeColumn(name.c_str());
+    for (size_t i = keep; i < names.size(); ++i) {
+      auto column = new AttributeColumn(names[i].c_str());
       list->AddColumn(column, 3 + attributes.size());
       attributes.push_back(column);
     }

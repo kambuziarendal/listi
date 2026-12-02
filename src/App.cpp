@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PlaybackPolicy.h"
 #include "SftpCopyTest.h"
 #include "ReadWorker.h"
 #include "ApplicationServices.h"
@@ -16,6 +17,7 @@
 #include "PropertiesWindow.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
+#include "SearchHistory.h"
 #include <Application.h>
 #include <Alert.h>
 #include <Window.h>
@@ -145,6 +147,7 @@ public:
     } catch (const std::exception &e) {
       settingsError = e.what();
     }
+    Listi::embeddedPlaybackEnabled = prefs.embeddedPlayback;
     services = CreateApplicationServices(BMessenger(this), settingsError.empty());
     services->Run();
     std::string placesError;
@@ -314,6 +317,7 @@ public:
     if (m->what == kSharedPreferences || m->what == kSavePreferences) {
       if (m->what == kSharedPreferences) {
         prefs.ApplyShared(*m);
+        Listi::embeddedPlaybackEnabled = prefs.embeddedPlayback;
         Broadcast(m);
       } else {
         // Only the primary window supplies layout. Its copy of global fields
@@ -330,7 +334,7 @@ public:
       BMessenger(services).SendMessage(&saved);
       return;
     }
-    if (m->what == 'isav') {
+    if (m->what == 'isav' || m->what == Listi::kSearchHistoryChanged || m->what == kMusicRecognitionApplied) {
       SendNotices(m->what, m);
       return;
     }
