@@ -19,7 +19,7 @@ SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
 REQUIRED = """
 file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
-operation-queue copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
+operation-queue subtitle-providers subtitle-download-window copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
 archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare compare-selected-copy duplicate-review checksum-manifest-core file-parts-core
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
@@ -36,6 +36,9 @@ audit-io theme-text connection-defaults ssh-key-format folder-history folder-his
 """.split()
 
 WRAPS = {
+    "subtitle-providers": ["_ZN5Listi11SubtitleGetERKSsmm"],
+    "subtitle-download-window": ["_ZN5Listi17FindCommonsTitlesERKSsS1_", "_ZN5Listi15FetchCommonsVttERKSsS1_",
+                                 "_ZN5Listi20FindArchiveSubtitlesERKSsS1_", "_ZN5Listi15FetchArchiveVttERKSsS1_S1_"],
     "fat-move-choice": ["fs_stat_attr", "fs_read_attr", "pread"],
     "folder-playback": ["_ZN5Listi22ClassifyLocalMediaFileERKSsRK4stat"],
     "media-folder-kind": ["_Z12SettingsPathPKc"],

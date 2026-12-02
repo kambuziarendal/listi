@@ -13,6 +13,7 @@
 #include "PhotoCalendar.h"
 #include "MediaFolderKindWindow.h"
 #include "MediaOrganizer.h"
+#include "SubtitleDownloadWindow.h"
 #include "SelectionQuickView.h"
 #include <DiskDeviceRoster.h>
 #include "GitHubAccount.h"
@@ -1086,6 +1087,8 @@ public:
     menu->FindItem(kPhotoCalendar)->SetEnabled(localFolder);
     const bool canOrganize = localFolder && !pane.IsScanning() && pane.FolderIdentity().second >= 0;
     menu->FindItem(Listi::kOrganizeMedia)->SetEnabled(canOrganize);
+    menu->FindItem(Listi::kDownloadSubtitles)->SetEnabled(canOrganize &&
+        !pane.SelectedPath().empty() && pane.SelectedFolder().empty());
     menu->FindItem(Listi::kInspectMediaFolder)->SetEnabled(localFolder &&
         !pane.IsScanning() && pane.FolderIdentity().second >= 0);
     menu->FindItem(Listi::kBrowseSelection)->SetEnabled(filePage && !split->SelectionView() &&
@@ -1421,6 +1424,27 @@ public:
         }
         Listi::OpenMediaOrganizer(pane.Path(), dev, ino, scope);
       } catch (const std::exception& error) { PostMainWindowNotice(error.what()); }
+      return;
+    }
+    if (m->what == Listi::kDownloadSubtitles) {
+      if (PromptBlocksCommand()) return;
+      const auto side = split->Source();
+      const auto& pane = *panes[side];
+      const auto video = pane.SelectedPath();
+      if (split->Panel(side).Current() != PanelPage::Files || !pane.LocationValid() ||
+          pane.IsScanning() || pane.IsSearchList() || pane.Path()[0] != '/' || video.empty() ||
+          !pane.SelectedFolder().empty()) {
+        PostMainWindowNotice("Select one local video.");
+        return;
+      }
+      const auto [dev, ino] = pane.FolderIdentity();
+      try {
+        const auto ids = pane.SelectedLocalIdentities(1);
+        const auto selected = ids.find(video);
+        if (selected == ids.end()) { PostMainWindowNotice("Refresh and select the video again."); return; }
+        Listi::OpenSubtitleDownloadWindow(pane.Path(), dev, ino, video, selected->second.device,
+                                         selected->second.inode);
+      } catch (const std::exception& e) { PostMainWindowNotice(e.what()); }
       return;
     }
     if (m->what == Listi::kInspectMediaFolder || m->what == Listi::kDismissMediaFolderHint) {
