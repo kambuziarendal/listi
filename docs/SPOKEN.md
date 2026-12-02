@@ -30,7 +30,9 @@ file is not silently treated as the original.
 Ogg files can have sparse seek points. Listi locates the selected time before
 sending audio to the output. When the decoder cannot supply a usable encoded
 packet timestamp it counts frames from the beginning in the background. You
-can pause or close the view while it is finding the position.
+can pause or close the view while it is finding the position. For Vorbis and
+Opus with a readable final sample boundary, playback stops at the last music
+sample rather than playing encoder padding or reporting a spurious error at EOF.
 
 While Listi plays, the position advances with the audio frames sent to the
 output, so timing has audio-buffer precision. It saves about every 15 seconds,
