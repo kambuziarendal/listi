@@ -105,6 +105,7 @@ WRAPS = {
     "album-edition": ["_ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE"],
     "music-columns": ["_Z12SettingsPathPKc"],
     "attribute-columns-ui": ["_ZN5Listi15PropertySession4ReadEv", "_ZN5BNode9WriteAttrEPKcjlPKvm"],
+    "attribute-copy": ["openat", "fstat", "fstatat", "futimens", "pread"],
     "folder-peek": ["opendir"],
     "folder-size": ["fstatat"],
     "properties-faults": ['_ZN5BNode9WriteAttrEPKcjlPKvm', '_ZN5BNode4SyncEv', '_ZN8BMessage9AddStringEPKcS1_', 'fsync'],

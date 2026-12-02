@@ -1492,6 +1492,25 @@ struct Runner {
       Fail(dst, staged.st_dev);
     publishedFiles.emplace(Key(reserved), src);
     CheckCreationAccess(final.n, reserved, staged, dst);
+    const auto &backing = backingDevices.at(staged.st_dev);
+    struct stat publicationMetadata = staged;
+    bool extPrecisionLost = false;
+    if (PlainCopy() && backing.writableExt && staged.st_mtim.tv_nsec != 0) {
+      // Haiku EXT can store fractions on one inode but not another on the
+      // same volume. Probe our empty inode before there's any payload to
+      // confuse a later change with a limitation of this particular inode.
+      const struct timespec times[] = {staged.st_atim, staged.st_mtim};
+      struct stat probe;
+      if (futimens(final.n, times) || fstat(final.n, &probe))
+        Fail(dst, staged.st_dev);
+      if (Key(probe) != Key(reserved) || !SameOwner(probe, reserved) ||
+          probe.st_mode != reserved.st_mode || probe.st_size != 0 ||
+          probe.st_mtim.tv_sec != staged.st_mtim.tv_sec ||
+          (probe.st_mtim.tv_nsec != staged.st_mtim.tv_nsec && probe.st_mtim.tv_nsec != 0))
+        throw std::runtime_error(dst + ": could not confirm EXT timestamp precision");
+      extPrecisionLost = probe.st_mtim.tv_nsec == 0;
+      publicationMetadata.st_mtim = probe.st_mtim;
+    }
     FD verify(dup(final.n));
     if (verify.n < 0)
       Fail(dst);
@@ -1501,13 +1520,15 @@ struct Runner {
                  ExtToBfsCopy(sourceVolume, staged.st_dev));
     Sha256 hash;
     Sha256 *receipt = h.captureReceipt && !h.privateStaging ? &hash : nullptr;
-    const auto &backing = backingDevices.at(staged.st_dev);
     if (backing.removable) {
       const auto permissions = ntfsPlainCopy && !PrivateAccess(staged.st_mode) ? StagingPermissions::PreserveIfSupported
                                           : StagingPermissions::Preserve;
+      FD workerInput(extPrecisionLost ? dup(input.n) : std::exchange(input.n, -1));
+      if (workerInput.n < 0)
+        Fail(tmp, staged.st_dev);
       try {
-        WriteRemovableStagingFile(std::exchange(input.n, -1),
-                                  std::exchange(final.n, -1), staged,
+        WriteRemovableStagingFile(std::exchange(workerInput.n, -1),
+                                  std::exchange(final.n, -1), publicationMetadata,
                                   [&](size_t) {
                                     Check();
                                     CheckDestinationDevice(staged.st_dev);
@@ -1521,7 +1542,7 @@ struct Runner {
       CopyBytes(input.n, final.n, tmp, dst, false, staged.st_dev, staged.st_dev, receipt);
       GuardSourceDirectories();
       SetCopyMode(final.n, staged.st_mode, staged.st_dev, dst);
-      SyncCopiedFile(final.n, staged, dst, backing.ntfs);
+      SyncCopiedFile(final.n, publicationMetadata, dst, backing.ntfs);
       if (close(std::exchange(final.n, -1)))
         Fail(dst);
     }
@@ -1536,10 +1557,11 @@ struct Runner {
     if (fstat(verify.n, &finalStat) ||
         fstatat(parent, Leaf(dst).c_str(), &opened, AT_SYMLINK_NOFOLLOW))
       Fail(dst, staged.st_dev);
-    if (finalStat.st_size != staged.st_size ||
+    if (Key(finalStat) != Key(reserved) || finalStat.st_size != staged.st_size ||
         finalStat.st_mode != expectedMode ||
-        finalStat.st_mtim.tv_sec != staged.st_mtim.tv_sec ||
-        finalStat.st_mtim.tv_nsec != staged.st_mtim.tv_nsec ||
+        finalStat.st_mtim.tv_sec != publicationMetadata.st_mtim.tv_sec ||
+        finalStat.st_mtim.tv_nsec != publicationMetadata.st_mtim.tv_nsec ||
+        (extPrecisionLost && !SameOwner(finalStat, reserved)) ||
         !SameEntry(opened, finalStat))
       throw std::runtime_error(dst + ": published file changed");
     VerifyMoveMetadata(staged, finalStat, dst);
@@ -1574,6 +1596,34 @@ struct Runner {
         throw;
       }
     }
+    if (extPrecisionLost) {
+      FD stageRead(dup(input.n)), finalRead(dup(verify.n));
+      if (stageRead.n < 0 || finalRead.n < 0)
+        Fail(dst, staged.st_dev);
+      try {
+        VerifyDeliveredBytes(std::exchange(stageRead.n, -1), std::exchange(finalRead.n, -1),
+                             staged.st_size, [&](size_t) {
+                               Check();
+                               CheckDestinationDevice(staged.st_dev);
+                             });
+      } catch (const RemovableCopyInterrupted &error) {
+        if (!backing.watchable)
+          throw std::runtime_error(error.what());
+        throw RemovableCopyInterrupted(error.what(),
+            backing.mount.empty() ? ParentLocation(dst) : backing.mount);
+      }
+      struct stat current, named, stageNow, stageNamed;
+      if (fstat(verify.n, &current) ||
+          fstatat(parent, Leaf(dst).c_str(), &named, AT_SYMLINK_NOFOLLOW))
+        Fail(dst, staged.st_dev);
+      if (!SameEntry(finalStat, current) || !SameEntry(finalStat, named))
+        throw std::runtime_error(dst + ": published file changed during readback");
+      if (fstat(input.n, &stageNow) ||
+          fstatat(parent, leaf.c_str(), &stageNamed, AT_SYMLINK_NOFOLLOW))
+        Fail(tmp, staged.st_dev);
+      if (!SameEntry(staged, stageNow) || !SameEntry(staged, stageNamed))
+        throw std::runtime_error(tmp + ": staging changed during readback");
+    }
     Outcome(src).detail = stagingDetail;
     if (unlinkat(parent, leaf.c_str(), 0)) {
       const int error = errno;
@@ -1582,6 +1632,8 @@ struct Runner {
       UnconfirmedStage(tmp);
       throw FilesystemError(tmp, error);
     }
+    if (extPrecisionLost)
+      CopyNotice(src, "Haiku EXT stored the modification time with whole-second precision.");
     if (receipt) {
       auto &row = Outcome(src, dst);
       row.deliveredSha256 = hash.Finish();
