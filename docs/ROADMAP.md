@@ -8,6 +8,7 @@ The [tested milestone index](https://github.com/kambuziarendal/listi/blob/docs/r
 
 - **Local music and spoken audio.** Folder playback: an optional, detachable audio/video player for visible files in a local pane, independent of Album, M3U export and spoken bookmarks. This branch reads music tags without BFS attributes; AcoustID/MusicBrainz recognition is an explicit action, not a side effect of browsing. [Audiobooks and podcasts](SPOKEN.md) use local files and keep playback progress outside the media files.
 - **Explicit media folder labels (development branch).** [Label an audio-only or video-only local BFS folder](GUIDE.md#label-a-local-media-folder) from Files. General Video, Movies and Series are separate choices. Local filename hints can be dismissed or turned off; browsing never assigns a label or starts an organizer. This is separate from player and library format support.
+- **E-books.** The Ebook folder label is for EPUB reading; Audiobook is a distinct listening label. Inspector and Quick view render EPUB pages locally with Previous and Next.
 - **Upload to servers.** The two-pane Copy workflow supports local regular files to FTP and implicit FTPS under server-assigned names. For an exact name, use SFTP on a server that supports non-replacing publication. See [network locations](GUIDE.md#network-locations) for the limits.
 
 ## Before beta: trustworthy file operations

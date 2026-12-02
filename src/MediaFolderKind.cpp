@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MediaFolderKind.h"
+#include "EpubIdentity.h"
 #include "MediaFolderHint.h"
 #include "DirectoryFinalization.h"
 #include "InspectorContent.h"
@@ -39,7 +40,7 @@ MediaFolderKind ReadLabel(int fd) {
           "Cannot read the complete media folder attribute.");
   for (auto kind : {MediaFolderKind::Music, MediaFolderKind::Podcast,
                     MediaFolderKind::Audiobook, MediaFolderKind::Video,
-                    MediaFolderKind::Movies, MediaFolderKind::Series}) {
+                    MediaFolderKind::Movies, MediaFolderKind::Series, MediaFolderKind::Ebook}) {
     const char *name = MediaFolderKindName(kind);
     if (strlen(name) + 1 == size_t(info.size) &&
         memcmp(value, name, info.size) == 0)
@@ -111,6 +112,7 @@ const char *MediaFolderKindName(MediaFolderKind kind) {
     case MediaFolderKind::Podcast: return "Podcast";
     case MediaFolderKind::Audiobook: return "Audiobook";
     case MediaFolderKind::Video: return "Video";
+    case MediaFolderKind::Ebook: return "Ebook";
     case MediaFolderKind::Movies: return "Movies";
     case MediaFolderKind::Series: return "Series";
     case MediaFolderKind::Foreign: return "Unrecognized";
@@ -152,7 +154,7 @@ MediaFolderInspection InspectMediaFolder(const std::string &path) {
   PinnedDirectory pinned(result.path, result.folder.st_dev, result.folder.st_ino);
   result.stored = ReadLabel(pinned.Descriptor());
   result.members = ListMembers(pinned.Descriptor());
-  size_t audio = 0, video = 0;
+  size_t audio = 0, video = 0, books = 0;
   std::map<std::string, size_t> videoStems;
   std::vector<MediaFolderNames::Name> sidecars;
   bool eligible = true;
@@ -162,6 +164,12 @@ MediaFolderInspection InspectMediaFolder(const std::string &path) {
       break;
     }
     const std::string child = (result.path == "/" ? "/" : result.path + "/") + name;
+    if (IsLocalEpub(child, st)) {
+      ++books;
+      if (audio || video || !sidecars.empty()) { eligible = false; break; }
+      continue;
+    }
+    if (books) { eligible = false; break; }
     LocalMediaKind kind;
     try {
       kind = ClassifyLocalMediaFile(child, st);
@@ -186,6 +194,7 @@ MediaFolderInspection InspectMediaFolder(const std::string &path) {
       break;
     }
   }
+  result.ebookCollection = eligible && books > 0;
   if (eligible && audio) result.contents = LocalMediaKind::Audio;
   if (eligible && video) {
     if (sidecars.empty()) result.contents = LocalMediaKind::Video;
@@ -203,12 +212,18 @@ bool MediaFolderInspection::Allows(MediaFolderKind requested) const {
     case MediaFolderKind::Music:
     case MediaFolderKind::Podcast:
     case MediaFolderKind::Audiobook: return contents == LocalMediaKind::Audio;
+    case MediaFolderKind::Ebook: return ebookCollection;
     case MediaFolderKind::Video: return contents == LocalMediaKind::Video;
     case MediaFolderKind::Movies:
     case MediaFolderKind::Series: return videoCollection;
     case MediaFolderKind::None: return true;
     default: return false;
   }
+}
+
+void VerifyMediaFolderInspection(const MediaFolderInspection &shown) {
+  PinnedDirectory pinned(shown.path, shown.folder.st_dev, shown.folder.st_ino);
+  CheckSnapshot(shown, pinned);
 }
 
 void ApplyMediaFolderKind(const MediaFolderInspection &shown, MediaFolderKind requested) {
