@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FileProperties.h"
+#include "VirtualFile.h"
 #include "Utf8Prefix.h"
 #include "PlainUtf8.h"
 #include <Entry.h>
@@ -486,14 +487,19 @@ std::optional<FileAttribute> PropertySession::Inspect(const std::string &name,
   return value;
 }
 
-void PropertySession::Change(const FileAttribute *expected,
-                             const std::string &name, type_code type,
-                             const std::vector<uint8> *bytes, bool remove) {
+struct stat PropertySession::Change(const FileAttribute *expected,
+                                    const std::string &name, type_code type,
+                                    const std::vector<uint8> *bytes, bool remove,
+                                    const struct stat *revision) {
+  if (expected && type != expected->type)
+    throw std::runtime_error("Existing attribute types cannot be changed here.");
   ValidateAttributeName(name);
   NodeLock lock(node);
   Guard();
   struct stat st;
   Require(node.GetStat(&st), "Read file mode");
+  if (revision && !SameLocalRevision(*revision, st))
+    throw std::runtime_error("File changed since the preview. Reopen it.");
   if (!(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)))
     throw std::runtime_error("Link and special-file attributes are read-only.");
   attr_info info;
@@ -572,6 +578,12 @@ void PropertySession::Change(const FileAttribute *expected,
         "Cannot flush metadata recovery record. Nothing changed. Record: " +
         recovery);
   Guard();
+  if (revision) {
+    struct stat now;
+    Require(node.GetStat(&now), "Recheck file revision");
+    if (!SameLocalRevision(*revision, now))
+      throw std::runtime_error("The file changed since the preview. No attribute was written by this step.");
+  }
   if (expected && !Equal(*expected, Attribute(name)))
     throw std::runtime_error(
         "Attribute changed before saving. Recovery record: " + recovery);
@@ -593,8 +605,17 @@ void PropertySession::Change(const FileAttribute *expected,
       }
       if (verified) {
         Guard();
+        if (revision) {
+          struct stat after;
+          Require(node.GetStat(&after), "Verify file revision");
+          // An attribute write is allowed to advance only the change time.
+          st.st_ctim = after.st_ctim;
+          if (!SameLocalRevision(st, after))
+            throw std::runtime_error("The file changed during the attribute write.");
+          st = after;
+        }
         unlink(recovery.c_str());
-        return;
+        return st;
       }
     }
   } catch (
@@ -609,11 +630,14 @@ void PropertySession::Change(const FileAttribute *expected,
 void PropertySession::Save(const FileAttribute *expected,
                            const std::string &name, type_code type,
                            const std::string &text) {
-  if (expected && type != expected->type)
-    throw std::runtime_error(
-        "Existing attribute types cannot be changed here.");
   auto bytes = EncodeAttribute(type, text);
   Change(expected, name, type, &bytes, false);
+}
+struct stat PropertySession::SaveAtRevision(const FileAttribute *expected,
+    const std::string &name, type_code type, const std::string &text,
+    const struct stat &revision) {
+  const auto bytes = EncodeAttribute(type, text);
+  return Change(expected, name, type, &bytes, false, &revision);
 }
 void PropertySession::Remove(const FileAttribute &expected) {
   Change(&expected, expected.name, expected.type, nullptr, true);

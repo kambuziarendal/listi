@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MusicRecognitionWindow.h"
+#include "MusicAttributeWindow.h"
 #include "Common.h"
 #include "MusicRecognitionReply.h"
 #include <Application.h>
@@ -27,7 +28,7 @@ namespace Listi {
 namespace {
 enum : uint32 {
   kLookup = 'mrgo', kFinished = 'mrdn', kRelease = 'mrrl', kTrack = 'mrtr',
-  kRecording = 'mrrc', kApply = 'mrus', kSaved = 'mrsv'
+  kRecording = 'mrrc', kApply = 'mrus', kSaved = 'mrsv', kWriteAccepted = 'mrwa'
 };
 
 std::mutex keyLock;
@@ -127,7 +128,8 @@ public:
     auto* targetView = new BStringView("recognition target", target.c_str());
     targetView->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
     targetView->SetToolTip(target.c_str());
-    BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
+    auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING);
+    layout
         .SetInsets(B_USE_WINDOW_INSETS)
         .Add(targetView)
         .Add(new BStringView(nullptr, "Look up fingerprints with AcoustID and release details with MusicBrainz."))
@@ -139,13 +141,31 @@ public:
           .AddGroup(B_VERTICAL).Add(new BStringView(nullptr, "Selected files")).Add(files).End()
           .AddGroup(B_VERTICAL).Add(new BStringView(nullptr, "Recording choices")).Add(recordings).End()
         .End()
-        .Add(status)
-        .AddGroup(B_HORIZONTAL).AddGlue().Add(cancel).Add(apply).End();
+        .Add(status);
+    // Keep writing to Tracker independent of new search results and their
+    // Listi-only Use selection button. Only a previously accepted file qualifies.
+    auto buttons = layout.AddGroup(B_HORIZONTAL);
+    if (this->paths.size() == 1 && IsMusicFilename(target)) {
+      struct stat file;
+      if (lstat(target.c_str(), &file) == 0 && S_ISREG(file.st_mode)) {
+        const auto accepted = RecognizedMusicTags(target, file);
+        if (!accepted.artist.empty() || !accepted.album.empty() || !accepted.title.empty() ||
+            accepted.track > 0) {
+          writeAccepted = new BButton("accepted attributes", "Write accepted fields…",
+                                      new BMessage(kWriteAccepted));
+          buttons.Add(writeAccepted);
+        }
+      }
+    }
+    buttons.AddGlue().Add(cancel).Add(apply);
     for (auto* list : {releaseList, trackList, recordingList})
       list->SetTarget(this);
     apply->SetEnabled(false);
-    Status(client->Text()[0] ? "Ready to look up the selection." :
-           "Enter your own AcoustID application key to look up music.");
+    if (writeAccepted)
+      Status("A private match is saved. You can write accepted fields without looking it up again.");
+    else
+      Status(client->Text()[0] ? "Ready to look up the selection." :
+             "Enter your own AcoustID application key to look up music.");
     CenterOnScreen();
   }
 
@@ -171,6 +191,12 @@ public:
         if (RememberRecording()) ShowChoices();
         break;
       case kApply: Apply(); break;
+      case kWriteAccepted:
+        if (writeAccepted && writeAccepted->IsEnabled() && !attempt && !saving) {
+          try { OpenMusicAttributeWindow(*this, owner, paths.front()); }
+          catch (const std::exception& problem) { Status(problem.what()); }
+        }
+        break;
       case kSaved:
         saving = false;
         if (message->HasString("error")) {
@@ -217,6 +243,7 @@ private:
       sessionUser = token;
     }
     ResetResults();
+    if (writeAccepted) writeAccepted->SetEnabled(false);
     lookup->SetEnabled(false);
     client->SetEnabled(false);
     user->SetEnabled(false);
@@ -229,6 +256,7 @@ private:
       lookup->SetEnabled(true);
       client->SetEnabled(true);
       user->SetEnabled(true);
+      if (writeAccepted) writeAccepted->SetEnabled(true);
       Status("Could not start the music lookup.");
     }
   }
@@ -242,6 +270,7 @@ private:
       error = std::move(attempt->error);
     }
     attempt.reset();
+    if (writeAccepted) writeAccepted->SetEnabled(!result);
     lookup->SetEnabled(true);
     client->SetEnabled(true);
     user->SetEnabled(true);
@@ -380,6 +409,7 @@ private:
   BMessenger owner;
   std::vector<std::string> paths;
   BButton *lookup, *apply, *cancel;
+  BButton* writeAccepted = nullptr;
   BTextControl *client, *user;
   BStringView* status;
   BListView *releaseList, *trackList, *recordingList;

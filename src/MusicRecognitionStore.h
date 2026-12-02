@@ -25,4 +25,8 @@ std::vector<MusicSource> ExpandMusicSelection(const std::vector<std::string>& pa
     const std::function<bool()>& cancelled = {});
 MusicTags RecognizedMusicTags(const std::string& path, const struct stat& file);
 void SaveRecognizedMusic(const std::vector<MusicChoice>& choices);
+// Do not write stale or superseded choices. Advance the private choice only to
+// the revision returned by the verified metadata writer, never a later revision.
+void ApplyRecognizedMusicAttributes(const MusicChoice &expected,
+                                    const std::function<struct stat()> &write);
 }

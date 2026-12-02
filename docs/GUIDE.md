@@ -1064,6 +1064,18 @@ in Details. Accepted matches are kept in Listi's private settings, bound to
 the original files; they take precedence for the fields they supply. Neither
 recognition nor showing the columns writes music tags or BFS attributes.
 
+To share selected fields with Tracker, reopen **Recognize music…** on one
+local BFS track whose match you have already accepted. Choose **Write accepted
+fields…**. This needs no new lookup. Compare each stored value with the
+accepted value, check only the changes you want (none start checked), then
+choose **Write selected fields**. Artist, title and album are written as text
+(`Audio:Artist`, `Media:Title`, `Audio:Album`); `Audio:Track` is a signed
+32-bit integer. Fields with incompatible types are left alone. Cancel leaves
+the file untouched. A read-only volume cannot be written. If the file or choice
+changes after preview, reopen it to review the current values. If a write stops
+partway through, the dialog reports how many fields were confirmed. The audio
+data, embedded tags and filename are never edited by this action.
+
 **Make searchable…** names the volume before creating an index there. This is a
 volume-wide action, not a change to the current folder. Listi supports the BFS
 index types string, signed 32/64-bit integer, float and double. It checks an

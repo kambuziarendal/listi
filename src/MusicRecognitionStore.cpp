@@ -51,6 +51,28 @@ void Load()
   loaded = true;
 }
 
+void Persist(Choices &updated) {
+  BMessage saved('mct1');
+  for (const auto& entry : updated) {
+    const auto& choice = entry.second;
+    BMessage row;
+    if (row.AddString("path", choice.source.path.c_str()) != B_OK ||
+        row.AddString("stamp", choice.source.stamp.c_str()) != B_OK ||
+        row.AddString("artist", choice.tags.artist.c_str()) != B_OK ||
+        row.AddString("title", choice.tags.title.c_str()) != B_OK ||
+        row.AddString("album", choice.tags.album.c_str()) != B_OK ||
+        row.AddInt32("track", choice.tags.track) != B_OK || saved.AddMessage("choice", &row) != B_OK)
+      throw std::runtime_error("Could not prepare music choices for saving.");
+  }
+  try {
+    SaveMessageStore(StorePath(), saved);
+  } catch (const SettingsReplacedError&) {
+    loaded = false;
+    throw;
+  }
+  cache.swap(updated);
+}
+
 void RequireTrack(const std::string& path, const struct stat& file)
 {
   if (path.empty() || path.front() != '/' || !IsMusicFilename(path) || !S_ISREG(file.st_mode))
@@ -131,24 +153,31 @@ void SaveRecognizedMusic(const std::vector<MusicChoice>& choices)
       throw std::runtime_error("A track changed during recognition. Nothing was applied.");
     updated[path] = choice;
   }
-  BMessage saved('mct1');
-  for (const auto& entry : updated) {
-    const auto& choice = entry.second;
-    BMessage row;
-    if (row.AddString("path", choice.source.path.c_str()) != B_OK ||
-        row.AddString("stamp", choice.source.stamp.c_str()) != B_OK ||
-        row.AddString("artist", choice.tags.artist.c_str()) != B_OK ||
-        row.AddString("title", choice.tags.title.c_str()) != B_OK ||
-        row.AddString("album", choice.tags.album.c_str()) != B_OK ||
-        row.AddInt32("track", choice.tags.track) != B_OK || saved.AddMessage("choice", &row) != B_OK)
-      throw std::runtime_error("Could not prepare music choices for saving.");
+  Persist(updated);
+}
+
+void ApplyRecognizedMusicAttributes(const MusicChoice &expected,
+                                    const std::function<struct stat()> &write) {
+  std::lock_guard<std::mutex> guard(storeLock);
+  Load();
+  auto entry = cache.find(expected.source.path);
+  if (entry == cache.end() || entry->second.source.stamp != expected.source.stamp)
+    throw std::runtime_error("This accepted music choice is no longer current.");
+  const auto &tags = entry->second.tags;
+  if (tags.artist != expected.tags.artist || tags.title != expected.tags.title ||
+      tags.album != expected.tags.album || tags.track != expected.tags.track)
+    throw std::runtime_error("The accepted music choice changed. Reopen the preview.");
+
+  const auto updatedStamp = MusicFileStamp(write());
+  struct stat current;
+  if (lstat(expected.source.path.c_str(), &current) ||
+      updatedStamp != MusicFileStamp(current))
+    throw std::runtime_error("File changed after writing; the private choice was not updated.");
+
+  if (updatedStamp != expected.source.stamp) {
+    Choices updated(cache);
+    updated.at(expected.source.path).source.stamp = updatedStamp;
+    Persist(updated);
   }
-  try {
-    SaveMessageStore(StorePath(), saved);
-  } catch (const SettingsReplacedError&) {
-    loaded = false;
-    throw;
-  }
-  cache.swap(updated);
 }
 }
