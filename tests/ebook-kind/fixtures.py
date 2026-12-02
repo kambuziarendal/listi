@@ -45,6 +45,9 @@ def invalid_books(folder):
               "No chapter": {"include_chapter": False},
               "False document": {"chapter": "<metadata><body>Not XHTML</body></metadata>"},
               "Unreadable document": {"chapter": "<html>unterminated"},
+              "Empty chapter body": {"chapter": CHAPTER.replace("The lamp by the harbour.", "")},
+              "Missing chapter image": {"chapter": CHAPTER.replace("The lamp by the harbour.", '<img src="missing.jpg"/>')},
+              "Remote chapter image": {"chapter": CHAPTER.replace("The lamp by the harbour.", '<img src="https://example.invalid/page.jpg"/>')},
               "Audio only": {"media": "audio/mpeg"},
               "Remote item": {"href": "https://example.invalid/chapter.xhtml"},
               "Escaping reference": {"href": "../../outside.xhtml"}}

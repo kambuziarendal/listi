@@ -35,6 +35,7 @@ void XML_ParserFree(XML_Parser);
 void XML_SetUserData(XML_Parser, void *);
 void XML_SetElementHandler(XML_Parser, void (*)(void *, const char *, const char **),
                           void (*)(void *, const char *));
+void XML_SetCharacterDataHandler(XML_Parser, void (*)(void *, const char *, int));
 void XML_SetStartDoctypeDeclHandler(XML_Parser, void (*)(void *, const char *, const char *, const char *, int));
 XML_Status XML_Parse(XML_Parser, const char *, int, int);
 XML_Status XML_StopParser(XML_Parser, unsigned char);
@@ -176,10 +177,12 @@ std::string Contents(DynamicLibrary &lib, archive *entry, size_t size, size_t li
 
 using Elements = std::vector<std::string>;
 using Element = std::function<void(const Elements &, const char **)>;
+using Text = std::function<void(const Elements &, std::string_view)>;
 struct XmlReader {
   XML_Parser parser;
   decltype(&XML_StopParser) stop;
   const Element &visit;
+  const Text &text;
   Elements path;
   static void Start(void *data, const char *name, const char **attrs) {
     auto &self = *static_cast<XmlReader *>(data);
@@ -193,19 +196,25 @@ struct XmlReader {
     auto &path = static_cast<XmlReader *>(data)->path;
     if (!path.empty()) path.pop_back();
   }
+  static void Characters(void *data, const char *value, int length) {
+    auto &self = *static_cast<XmlReader *>(data);
+    try { self.text(self.path, std::string_view(value, length)); }
+    catch (...) { self.stop(self.parser, 0); }
+  }
   static void Doctype(void *data, const char *, const char *system, const char *publicId, int internal) {
     auto &self = *static_cast<XmlReader *>(data);
     if (system || publicId || internal) self.stop(self.parser, 0);
   }
 };
 
-void ParseXml(DynamicLibrary &lib, const std::string &bytes, const Element &visit) {
+void ParseXml(DynamicLibrary &lib, const std::string &bytes, const Element &visit, const Text &text = {}) {
   auto parser = LIBCALL(lib, XML_ParserCreateNS)(nullptr, '|');
   Check(parser);
   const std::unique_ptr<XML_ParserStruct, decltype(&XML_ParserFree)> owner(parser, LIBCALL(lib, XML_ParserFree));
-  XmlReader state{parser, LIBCALL(lib, XML_StopParser), visit, {}};
+  XmlReader state{parser, LIBCALL(lib, XML_StopParser), visit, text, {}};
   LIBCALL(lib, XML_SetUserData)(parser, &state);
   LIBCALL(lib, XML_SetElementHandler)(parser, &XmlReader::Start, &XmlReader::End);
+  if (text) LIBCALL(lib, XML_SetCharacterDataHandler)(parser, &XmlReader::Characters);
   LIBCALL(lib, XML_SetStartDoctypeDeclHandler)(parser, &XmlReader::Doctype);
   // No external entity handler is registered. Nothing can fetch a URI.
   Check(LIBCALL(lib, XML_Parse)(parser, bytes.data(), int(bytes.size()), 1) == XML_STATUS_OK);
@@ -276,19 +285,43 @@ void CheckBook(int fd) {
     Check(files.at(item.path) <= remaining);
     remaining -= files.at(item.path);
   }
+  bool anyContent = false;
   VisitZip(zip, fd, [&](std::string_view name, size_t size, archive *entry) {
     const auto doc = documents.find(name);
     if (doc == documents.end()) return;
     auto bytes = Contents(zip, entry, size, 4 * kMiB);
-    bool hasContent = false;
-    ParseXml(xml, bytes, [&](const Elements &p, const char **) {
-      if (doc->second) hasContent |= p.size() == 2 && p[0] == kSvg + "svg";
-      else hasContent |= p.size() == 2 && p[0] == kXhtml + "html" && p[1] == kXhtml + "body";
+    bool documentRoot = false;
+    auto inBody = [&](const Elements &p) {
+      return p.size() >= 2 && p[0] == kXhtml + "html" && p[1] == kXhtml + "body";
+    };
+    ParseXml(xml, bytes, [&](const Elements &p, const char **attrs) {
+      Check(Attr(attrs, "http://www.w3.org/XML/1998/namespace|base").empty());
+      if ((p[0] == kSvg + "svg" || inBody(p)) && p.back().compare(0, kSvg.size(), kSvg) == 0) {
+        const std::string_view shape = std::string_view(p.back()).substr(kSvg.size());
+        for (auto name : {"path", "rect", "circle", "ellipse", "polygon", "polyline", "line", "use", "text", "image"})
+          if (shape == name) anyContent = true;
+      }
+      if (doc->second) {
+        documentRoot |= p[0] == kSvg + "svg";
+      } else {
+        documentRoot |= inBody(p);
+        if (inBody(p) && p.back() == kXhtml + "img") {
+          auto source = Attr(attrs, "src");
+          if (source.rfind("data:image/", 0) != 0) {
+            auto member = RelativeItem(doc->first, source.substr(0, source.find('#')));
+            Check(files.count(member) && files.at(member));
+          }
+          anyContent = true;
+        }
+      }
+    }, [&](const Elements &p, std::string_view text) {
+      if (!anyContent && inBody(p) && p.back() != kXhtml + "script" && p.back() != kXhtml + "style" &&
+          text.find_first_not_of(" \t\r\n") != text.npos) anyContent = true;
     });
-    Check(hasContent);
+    Check(documentRoot);
     documents.erase(doc);
   });
-  Check(documents.empty());
+  Check(documents.empty() && anyContent);
 }
 }
 
