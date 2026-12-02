@@ -29,13 +29,6 @@
 #include <optional>
 #include <sys/stat.h>
 namespace {
-std::string MusicValue(const Listi::MusicTags &tags, const char *key) {
-  if (!strcmp(key, "Audio:Artist")) return tags.artist;
-  if (!strcmp(key, "Media:Title")) return tags.title;
-  if (!strcmp(key, "Audio:Album")) return tags.album;
-  if (!strcmp(key, "Audio:Track") && tags.track > 0) return std::to_string(tags.track);
-  return {};
-}
 void ReadLocalIcon(const entry_ref &ref, int32 pixels, BMessage &row) {
   BBitmap bitmap(BRect(0, 0, pixels - 1, pixels - 1), B_RGBA32);
   if (bitmap.InitCheck() == B_OK &&

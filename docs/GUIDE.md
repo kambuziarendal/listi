@@ -830,6 +830,19 @@ on that row, without substituting the modification date. Update the preview
 to reread the files and check for occupied names. Original filenames, replacement text and
 individual **Set name** overrides stay literal.
 
+For two or more local MP3 or FLAC tracks, turn on **Rename from tags** in
+the same dialog. The default template `{track} - {title}` previews a name
+such as `2 - Blue Hour.FLAC`, keeping the original extension exactly. Edit the
+template and choose **Update preview** to try another combination of `{track}`,
+`{title}`, `{artist}` and `{album}`. Each field uses a current, privately
+accepted match if available, otherwise its stored Tracker attribute or
+embedded tag. No online lookup runs. Missing fields, invalid names and
+collisions block Apply; read the status next to the affected track. Ordinary
+rename rules and individual overrides are not used while this mode is on.
+Only **Apply rename** queues the displayed names. The job rechecks them
+before renaming and does not write tags or change the audio data. A privately
+accepted match is tied to the original file, not transferred to the new name.
+
 For a swap, select each row, type its complete new
 name and click **Set name**. The preview permits a name another selected row
 will release, but rejects duplicate outputs and occupied, unrelated names.

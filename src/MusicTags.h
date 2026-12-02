@@ -16,6 +16,9 @@ struct MusicTags {
   std::string albumArtist{};
 };
 
+// Match a MusicTags field to its interoperable Tracker attribute name.
+std::string MusicValue(const MusicTags &tags, const char *key);
+
 // Formats for which Listi reads embedded metadata without external tools.
 bool IsMusicFilename(const std::string &path);
 // Never follows a symlink or returns metadata from a different file snapshot.

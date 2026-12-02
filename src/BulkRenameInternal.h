@@ -8,4 +8,6 @@ std::string Stamp(const struct stat &);
 void RequireRegular(const struct stat &, const Job &);
 void InspectFolder(const Job &);
 void CheckTargets(BulkRenamePreview &);
+std::string MusicName(const std::string &path, const struct stat &source,
+                      const std::string &pattern);
 } // namespace Listi::BulkRenameInternal

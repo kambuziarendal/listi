@@ -29,7 +29,7 @@ workspace-layout workspace-editor selection-action miller-columns navigation-his
 pane-filter pane-search-list file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller file-search
 live-search query-builder search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
 inspector-content inspector-document inspector-editor inspector-photo
-terminal-session terminal-dock bulk-rename bulk-rename-window rename-date-window shelf shelf-collections
+terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window shelf shelf-collections
 shelf-collections-window named-entry file-properties file-comment attribute-columns
 attribute-columns-ui album-model music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
 audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-window
@@ -65,6 +65,7 @@ WRAPS = {
                        "_ZN6BEntry6MoveToEP10BDirectoryPKcb"],
     "recovery-inventory": ["lstat", "access"],
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
+    "bulk-rename-music": ["_Z12SettingsPathPKc"],
     "bulk-rename": ["openat", "write", "renameat", "fstatvfs", "pread"],
     "message-store-faults": ["mkstemp", "write", "close", "fsync", "renameat"],
     "inspector-content": ["_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_",

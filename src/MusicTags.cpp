@@ -375,6 +375,14 @@ MusicTags ReadTags(const std::string &path, const struct stat &expected, bool al
 }
 }
 
+std::string MusicValue(const MusicTags &tags, const char *key) {
+  if (!strcmp(key, "Audio:Artist")) return tags.artist;
+  if (!strcmp(key, "Media:Title")) return tags.title;
+  if (!strcmp(key, "Audio:Album")) return tags.album;
+  if (!strcmp(key, "Audio:Track") && tags.track > 0) return std::to_string(tags.track);
+  return {};
+}
+
 bool IsMusicFilename(const std::string &path) {
   size_t dot = path.rfind('.');
   if (dot == std::string::npos) return false;

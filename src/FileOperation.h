@@ -87,6 +87,8 @@ struct Job {
   std::map<std::string, std::string> archiveRenames;
   // BulkRename maps each frozen source to its previewed leaf (also unchanged).
   std::map<std::string, std::string> bulkNames;
+  // Tag-derived names must still match their metadata when the queue runs.
+  std::optional<std::string> bulkMusicTemplate;
   // Snapshot of each previewed source revision; checked again before mutation.
   std::map<std::string, std::string> bulkSourceStamps;
   // Undo guards are worker-owned; never supplied by a submitted BMessage.

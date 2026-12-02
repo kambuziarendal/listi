@@ -20,7 +20,7 @@
 namespace {
 constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
                  kSelectRow = 'brsr', kSetName = 'brsn', kResetName = 'brrn',
-                 kRowNameChanged = 'brne';
+                 kRowNameChanged = 'brne', kTagMode = 'brtm';
 
 unsigned Number(const BTextControl *field, const char *error) {
   unsigned value;
@@ -41,9 +41,10 @@ class BulkRenameWindow : public BWindow {
   BTextControl *rowName;
   BButton *setName, *resetName, *apply;
   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
-  BCheckBox *number, *expandDate, *expandCapture;
+  BCheckBox *number, *expandDate, *expandCapture, *fromTags;
+  BTextControl *musicTemplate;
   BColumnListView *rows;
-  BStringView *status;
+  BStringView *status, *hint;
   int32 editedRow = -1;
   bool previewInvalidated = false;
 
@@ -53,8 +54,28 @@ class BulkRenameWindow : public BWindow {
     return field;
   }
 
+  bool FromTags() const { return fromTags->Value() == B_CONTROL_ON; }
+
+  void UpdateRuleControls() {
+    const bool tags = FromTags();
+    for (auto field : {search, replacement, prefix, suffix})
+      field->SetEnabled(!tags);
+    expandDate->SetEnabled(!tags);
+    expandCapture->SetEnabled(!tags);
+    number->SetEnabled(!tags);
+    start->SetEnabled(!tags && number->Value() == B_CONTROL_ON);
+    digits->SetEnabled(start->IsEnabled());
+    musicTemplate->SetEnabled(tags);
+    hint->SetText(tags ? "Template fields: {track}, {title}, {artist}, {album}. File extensions are kept."
+                       : "Replacements are case-sensitive. File extensions are kept.");
+  }
+
   Listi::BulkRenameOptions Options() const {
     Listi::BulkRenameOptions options;
+    if (FromTags()) {
+      options.musicTemplate = musicTemplate->Text();
+      return options;
+    }
     options.search = search->Text();
     options.replacement = replacement->Text();
     options.prefix = prefix->Text();
@@ -75,7 +96,8 @@ class BulkRenameWindow : public BWindow {
       return false;
     try {
       const auto current = Options();
-      return current.prefix == previewOptions.prefix &&
+      return current.musicTemplate == previewOptions.musicTemplate &&
+             current.prefix == previewOptions.prefix &&
              current.suffix == previewOptions.suffix &&
              current.search == previewOptions.search &&
              current.replacement == previewOptions.replacement &&
@@ -99,9 +121,10 @@ class BulkRenameWindow : public BWindow {
     editedRow = SelectedRow();
     const bool selected = editedRow >= 0 && size_t(editedRow) < preview.rows.size();
     rowName->SetText(selected ? preview.rows[editedRow].after.c_str() : "");
-    rowName->SetEnabled(selected);
-    setName->SetEnabled(selected);
-    resetName->SetEnabled(selected &&
+    const bool editable = selected && !FromTags();
+    rowName->SetEnabled(editable);
+    setName->SetEnabled(editable);
+    resetName->SetEnabled(editable &&
                           overrides.count(frozen.sources[editedRow]));
   }
 
@@ -167,8 +190,9 @@ public:
     suffix = Field("Suffix:");
     start = Field("Start at:", "1");
     digits = Field("Minimum digits:", "1");
-    start->SetEnabled(false);
-    digits->SetEnabled(false);
+    fromTags = new BCheckBox("rename-from-tags", "Rename from tags", new BMessage(kTagMode));
+    musicTemplate = new BTextControl("music-template", "Template:", "{track} - {title}", nullptr);
+    musicTemplate->SetModificationMessage(new BMessage(kOptionsChanged));
     expandDate = new BCheckBox("expand rename date",
         "Expand {mtime} in prefix and suffix (file modification date, YYYY-MM-DD)",
         new BMessage(kOptionsChanged));
@@ -194,6 +218,7 @@ public:
     setName = new BButton("set-row-name", "Set name", new BMessage(kSetName));
     resetName = new BButton("reset-row-name", "Use rules",
                             new BMessage(kResetName));
+    hint = new BStringView("rename hint", "");
     status = new BStringView("rename status", "");
     apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
     apply->SetEnabled(false);
@@ -215,9 +240,11 @@ public:
         .End()
         .Add(expandDate)
         .Add(expandCapture)
-        .Add(new BStringView(
-            "rename hint",
-            "Replacements are case-sensitive. File extensions are kept."))
+        .AddGroup(B_HORIZONTAL, 10)
+            .Add(fromTags)
+            .Add(musicTemplate)
+        .End()
+        .Add(hint)
         .Add(rows, 1)
         .AddGroup(B_HORIZONTAL, 8)
             .Add(rowName)
@@ -234,8 +261,9 @@ public:
             .Add(new BButton("Close", new BMessage(B_QUIT_REQUESTED)))
             .Add(apply)
         .End();
-    for (auto field : {search, replacement, prefix, suffix, start, digits, rowName})
+    for (auto field : {search, replacement, prefix, suffix, start, digits, musicTemplate, rowName})
       field->SetTarget(this);
+    UpdateRuleControls();
     Render();
     search->MakeFocus();
   }
@@ -245,9 +273,13 @@ public:
     case kBulkRename:
       Activate();
       break;
+    case kTagMode:
+      UpdateRuleControls();
+      Render();
+      break;
     case kOptionsChanged:
-      start->SetEnabled(number->Value() == B_CONTROL_ON);
-      digits->SetEnabled(number->Value() == B_CONTROL_ON);
+      start->SetEnabled(!FromTags() && number->Value() == B_CONTROL_ON);
+      digits->SetEnabled(start->IsEnabled());
       if (!HasCurrentPreview()) {
         previewInvalidated = true;
         preview.error.clear();
@@ -280,7 +312,7 @@ public:
     case kSetName:
     case kResetName: {
       const auto index = SelectedRow();
-      if (HasCurrentPreview() && index == editedRow && index >= 0 &&
+      if (!FromTags() && HasCurrentPreview() && index == editedRow && index >= 0 &&
           size_t(index) < preview.rows.size()) {
         const auto &source = frozen.sources[index];
         if (message->what == kSetName)

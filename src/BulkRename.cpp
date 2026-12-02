@@ -169,10 +169,11 @@ BulkRenamePreview PreviewBulkRename(const Job &job,
   BulkRenamePreview preview;
   preview.job = job;
   preview.job.bulkNames.clear();
+  preview.job.bulkMusicTemplate = options.musicTemplate;
   preview.job.bulkSourceStamps.clear();
   try {
     InspectFolder(job);
-    if (options.number && (options.digits < 1 || options.digits > 9))
+    if (!options.musicTemplate && options.number && (options.digits < 1 || options.digits > 9))
       throw std::runtime_error("Number width must be from 1 to 9.");
   } catch (const std::runtime_error &error) {
     preview.error = error.what();
@@ -184,9 +185,12 @@ BulkRenamePreview PreviewBulkRename(const Job &job,
     try {
       const auto metadata = InspectRenameSource(job, source);
       const auto override = options.overrides.find(source);
-      row.after = override == options.overrides.end()
-                      ? NewName(source, metadata, options, i)
-                      : override->second;
+      if (options.musicTemplate)
+        row.after = MusicName(source, metadata, *options.musicTemplate);
+      else if (override != options.overrides.end())
+        row.after = override->second;
+      else
+        row.after = NewName(source, metadata, options, i);
       if (row.before != row.after)
         RequireRegular(metadata, job);
       if (Stamp(InspectRenameSource(job, source)) != Stamp(metadata))

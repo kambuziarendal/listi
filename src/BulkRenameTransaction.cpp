@@ -226,6 +226,15 @@ void CheckPublished(const PinnedDirectory &parent, const RenameRow &row) {
           "The published entry changed or was replaced: " + row.after);
 }
 
+// File stamps cover the embedded tags and Tracker attributes, but accepting a
+// different private Listi match does not modify the file. Re-render the name.
+void CheckMusicName(const Job &job, const std::string &source,
+                    const struct stat &st, const std::string &after) {
+  if (job.bulkMusicTemplate)
+    Require(MusicName(source, st, *job.bulkMusicTemplate) == after,
+            "Music metadata changed after preview. Reopen the preview: " + source);
+}
+
 void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &parent,
                   Result &result, std::vector<RenameRow> &rows, CopySpace &space) {
   const auto count = job.sources.size();
@@ -254,6 +263,7 @@ void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &par
             "This rename lacks a validated revision for " + source + ".");
     const auto &stamp = undo ? job.bulkFingerprints.at(source).rootStamp : stamps.at(source);
     Require(Stamp(current) == stamp, "A selected entry changed after preview: " + source);
+    CheckMusicName(job, source, current, after->second);
     preview.rows.push_back({before, after->second, ""});
     if (before == after->second) {
       result.outcomes[i].status = "unchanged";
@@ -662,6 +672,7 @@ void Execute(const Job &job, const Hooks &hooks, Result &result) {
       if (hooks.progress)
         hooks.progress(row.source, 0);
       Continue(hooks);
+      CheckMusicName(job, row.source, row.original, row.after);
       Stage(parent, vault, manifest.n, row, result.outcomes[row.index]);
     }
     for (auto &row : rows) {

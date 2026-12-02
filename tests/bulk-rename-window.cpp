@@ -6,6 +6,7 @@
 #include <Application.h>
 #include <Button.h>
 #include <ColumnListView.h>
+#include <CheckBox.h>
 #include <ColumnTypes.h>
 #include <Looper.h>
 #include <TextControl.h>
@@ -233,6 +234,23 @@ int main() {
                 return update && update->Invoke() == B_OK;
               }) && WaitFor(dialog, swapPreview),
               "refresh restores Apply for the committed swap");
+  auto toggleTags = [&](bool on) {
+    return WithWindow(dialog, [&](BWindow &window) {
+      auto *toggle = dynamic_cast<BCheckBox *>(window.FindView("rename-from-tags"));
+      if (!toggle) return false;
+      toggle->SetValue(on ? B_CONTROL_ON : B_CONTROL_OFF);
+      return toggle->Invoke() == B_OK;
+    });
+  };
+  ok &= check(toggleTags(true) && WaitFor(dialog, [&](BWindow &window) {
+                auto *field = dynamic_cast<BTextControl *>(window.FindView("music-template"));
+                auto *apply = button(window, "apply-rename");
+                return field && field->IsEnabled() && apply && !apply->IsEnabled();
+              }) && Read(a) == "first" && Read(b) == "second",
+              "tag mode cannot use stale manual overrides to rename nonmusic files");
+  ok &= check(toggleTags(false) && WaitFor(dialog, swapPreview),
+              "leaving tag mode restores both ordinary row overrides");
+
   ok &= check(WithWindow(dialog, [&](BWindow &window) {
                 auto apply = button(window, "apply-rename");
                 return apply && apply->IsEnabled() && apply->Invoke() == B_OK;
