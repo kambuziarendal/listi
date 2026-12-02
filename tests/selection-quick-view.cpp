@@ -144,6 +144,14 @@ void Run(const fs::path &root) {
     Check(window->CurrentFocus() == focus && pane.IsSource() && pane.ScrollPosition() == scroll &&
           pane.ExportModel().Focused()->path == focusedRow && pane.Selected() == selected,
           "selection, keyboard focus, focused row, pane and scroll restored");
+  }
+  Key(*window, B_SPACE);
+  Wait(*window, "Space must still toggle the focused file, not open a preview", [&] {
+    return pane.Selected().size() == 5 && !pane.ExportModel().IsSelected(focusedRow) &&
+        !window->FindView("selection quick view");
+  });
+  {
+    BAutolock lock(window);
     Check(pane.MatchPattern("pick3.jpg", true) == 1, "single-file selection");
   }
   Open(*window);
@@ -156,7 +164,7 @@ void Run(const fs::path &root) {
   window->Lock();
   window->Quit();
   std::cout << "PASS View menu on right pane, six selected images in reverse display order, both boundaries, "
-               "Escape restores focus/selection/scroll/permanent Inspector; empty, single and replaced file.\n";
+               "Escape restores focus/selection/scroll/permanent Inspector; Space toggles a file; empty, single and replaced file.\n";
 }
 }
 
