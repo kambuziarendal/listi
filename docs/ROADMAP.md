@@ -119,3 +119,7 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Extend archives and servers:** [Public GitHub repositories](GUIDE.md#browse-a-public-github-repository) can be browsed anonymously on their default branch, with exclusive single-file copies to local folders. [Optional private access](GUIDE.md#optional-access-to-private-github-repositories) uses a configured GitHub App device flow or a fine-grained read token in memory. Evaluate additional writable formats, metadata fidelity and interrupted transfers on more server implementations. A format that can be listed is not necessarily safe to edit.
 
 The [detailed planning notes as of 0.38.0-49](https://github.com/kambuziarendal/listi/blob/ada74ccb370fadbfc55fda6c62e0dcb18f561af7/docs/ROADMAP.md) preserve earlier proposals, rationale and design constraints.
+
+**Local media organization.** Preview BFS file groups without moving anything,
+or explicitly collect unambiguous movies, episodes, subtitles and tagged MP3s.
+See [Organize media](GUIDE.md#organize-media). Folder classification remains separate.

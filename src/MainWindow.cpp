@@ -11,6 +11,7 @@
 #include "MainWindow.h"
 #include "PhotoCalendar.h"
 #include "MediaFolderKindWindow.h"
+#include "MediaOrganizer.h"
 #include "SelectionQuickView.h"
 #include <DiskDeviceRoster.h>
 #include "GitHubAccount.h"
@@ -1047,6 +1048,10 @@ public:
     for (auto command : {Listi::kAlbumView, Listi::kAudiobooksView, Listi::kPodcastsView})
       menu->FindItem(command)->SetEnabled(localFolder);
     menu->FindItem(kPhotoCalendar)->SetEnabled(localFolder);
+    const bool canOrganize = localFolder && !pane.IsScanning() && pane.FolderIdentity().second >= 0;
+    menu->FindItem(Listi::kOrganizeMedia)->SetEnabled(canOrganize);
+    menu->FindItem(Listi::kFindSubtitles)->SetEnabled(canOrganize && !pane.SelectedPath().empty() &&
+                                                     pane.SelectedFolder().empty());
     menu->FindItem(Listi::kInspectMediaFolder)->SetEnabled(localFolder &&
         !pane.IsScanning() && pane.FolderIdentity().second >= 0);
     menu->FindItem(Listi::kBrowseSelection)->SetEnabled(filePage && !split->SelectionView() &&
@@ -1351,6 +1356,25 @@ public:
         else
           Listi::OpenSpokenWindow(pane.Path(), m->what == Listi::kPodcastsView);
       }
+      return;
+    }
+    if (m->what == Listi::kOrganizeMedia || m->what == Listi::kFindSubtitles) {
+      if (PromptBlocksCommand()) return;
+      const auto side = split->Source();
+      const auto& pane = *panes[side];
+      if (split->Panel(side).Current() != PanelPage::Files || !pane.LocationValid() ||
+          pane.IsScanning() || pane.IsSearchList() || pane.Path()[0] != '/') return;
+      try {
+        if (m->what == Listi::kOrganizeMedia) {
+          const auto [dev,ino] = pane.FolderIdentity();
+          Listi::OpenMediaOrganizer(pane.Path(),dev,ino);
+        } else {
+          auto path = pane.SelectedPath();
+          auto ids = pane.SelectedLocalIdentities(1);
+          if (ids.count(path)) Listi::OpenSubtitleSearch(path,ids.at(path).device,ids.at(path).inode);
+          else PostMainWindowNotice("Select one local video.");
+        }
+      } catch (const std::exception& error) { PostMainWindowNotice(error.what()); }
       return;
     }
     if (m->what == Listi::kInspectMediaFolder) {

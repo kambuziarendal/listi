@@ -1816,3 +1816,28 @@ In a local picture folder, choose **View → Photo calendar…**. Group by Day,
 Month or Year, then choose a date and a filename to see its image. The calendar
 reads this folder only. It uses the JPEG EXIF capture date, not the file's
 modification time; images without a valid capture date appear under **Unknown**.
+
+### Organize media
+
+Choose **Files → Organize media…** in a local folder, including a mixed one.
+Preview all media, just movies, or just series. Nothing changes until **Apply**.
+
+- **Group by BFS attribute** shows files grouped by `Listi:MediaGroup`.
+  Apply adds only missing string attributes; existing values and unrelated
+  attributes stay intact. No file changes name or location.
+- **Collect into folders** shows each old name and proposed target. For example,
+  `Island.S02E03.mp4` and `Island.S02E03.nb-NO.srt` go into
+  `Island - Season 02/` as `Island - S02E03.mp4` and
+  `Island - S02E03.nb-NO.srt`. A movie needs an explicit trailing year;
+  MP3 naming needs artist, album, track and title. Only exact-stem SRT, VTT
+  and ASS files, optionally with a language suffix, follow a unique video.
+  Unknown files, directories and links are not collected.
+
+Collect makes exclusive copies and keeps the confirmed originals in Haiku
+Trash. Allow space for the copies. An occupied target or stale preview is
+not permission to replace anything. After a partial result, inspect the
+reported destinations and Trash before previewing again.
+
+**Files → Find subtitles…** on one local video lets you edit its title before
+opening a browser search. It does not send the file, upload a path, download
+a subtitle or require API credentials.
