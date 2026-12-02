@@ -19,16 +19,18 @@
 #include <TextControl.h>
 #include <Window.h>
 #include <fs_info.h>
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace Listi {
 namespace {
 constexpr uint32 kCheck = 'suck', kEdit = 'sued', kFind = 'sutl', kGet = 'sugt',
-                 kProvider = 'supr', kSelected = 'susl', kSave = 'susv', kFinished = 'sufn';
+                 kSearch = 'susa', kProvider = 'supr', kSelected = 'susl', kSave = 'susv', kFinished = 'sufn';
 
 struct Video {
   std::string path;
@@ -45,6 +47,7 @@ struct Result {
   std::string error, vtt, title, language, track;
   bool archive = false;
   std::vector<std::string> matches;
+  std::vector<ArchiveSubtitleItem> items;
 };
 struct Transfer {
   std::atomic<bool> closed{false};
@@ -59,7 +62,7 @@ public:
       : ReadWorker("Subtitle reader"), video(std::move(video)), target(target),
         transfer(std::move(transfer)) {}
   void MessageReceived(BMessage *m) override {
-    if (m->what != kCheck && m->what != kFind && m->what != kGet) {
+    if (m->what != kCheck && m->what != kSearch && m->what != kFind && m->what != kGet) {
       ReadWorker::MessageReceived(m);
       return;
     }
@@ -75,7 +78,9 @@ public:
         result->language = m->GetString("language", "");
         result->archive = m->GetBool("archive", false);
         result->track = m->GetString("track", "");
-        if (m->what == kFind) {
+        if (m->what == kSearch) {
+          result->items = SearchArchiveItems(result->title, result->language);
+        } else if (m->what == kFind) {
           result->matches = result->archive ? FindArchiveSubtitles(result->title, result->language) :
                                               FindCommonsTitles(result->title, result->language);
         } else {
@@ -97,6 +102,37 @@ private:
   std::shared_ptr<Transfer> transfer;
 };
 
+// Only show rights and credit lines in the provider-added first NOTE, not
+// arbitrary caption text. The full source links remain in the saved VTT.
+std::string CreditPreview(std::string_view text) {
+  const auto start = text.find("\nNOTE ");
+  if (start == text.npos) return {};
+  text.remove_prefix(start + 1);
+  std::string credits;
+  while (!text.empty()) {
+    auto end = text.find('\n');
+    auto line = text.substr(0, end);
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    if (line.empty()) break;
+    if (line.find("NOTE Subtitle text by Wikimedia Commons contributors.") == 0)
+      credits += "\nSubtitle text by Wikimedia Commons contributors.";
+    else if (line.find("Credited creator: ") == 0 || line.find("Item rights link: ") == 0 ||
+             line.find("Item rights: ") == 0 || line.find("Commons text license: ") == 0 ||
+             line.find("Subtitle creator: ") == 0 || line.find("Subtitle rights link: ") == 0 ||
+             line.find("Subtitle rights: ") == 0 || line == "No rights information supplied by the item.") {
+      constexpr size_t maxPreview = 180;
+      size_t keep = std::min(line.size(), maxPreview);
+      // Avoid splitting a multibyte character in long provider declarations.
+      while (keep < line.size() && (static_cast<unsigned char>(line[keep]) & 0xc0) == 0x80) --keep;
+      credits += "\n" + std::string(line.substr(0, keep));
+      if (keep < line.size()) credits += "…";
+    }
+    if (end == text.npos) break;
+    text.remove_prefix(end + 1);
+  }
+  return credits;
+}
+
 class Window : public BWindow {
 public:
   explicit Window(Video selected)
@@ -116,12 +152,13 @@ public:
     language = new BTextControl("subtitle language", "Language code:", "en", nullptr);
     for (auto *field : {title, language}) field->SetModificationMessage(new BMessage(kEdit));
     layout.Add(title).Add(language);
+    search = new BButton("subtitle archive search", "Search Archive titles", new BMessage(kSearch));
     find = new BButton("subtitle find", "Find Commons titles", new BMessage(kFind));
     fetch = new BButton("subtitle fetch", "Download", new BMessage(kGet));
-    layout.AddGroup(B_HORIZONTAL, 6).Add(find).Add(fetch).AddGlue().End();
+    layout.AddGroup(B_HORIZONTAL, 6).Add(search).Add(find).Add(fetch).AddGlue().End();
     titles = new BListView("subtitle matches", B_SINGLE_SELECTION_LIST);
     titles->SetSelectionMessage(new BMessage(kSelected));
-    results = new BScrollView("subtitle results", titles, 0, false, true);
+    results = new BScrollView("subtitle results", titles, 0, true, true);
     results->SetExplicitMinSize(BSize(320, 72));
     layout.Add(results);
     results->Hide();
@@ -164,18 +201,24 @@ public:
         }
         return;
       case kSelected: {
-        auto *item = dynamic_cast<BStringItem *>(titles->ItemAt(titles->CurrentSelection()));
-        if (!pending) {
-          if (!archive && item) title->SetText(item->Text());
-          if (item || archive) {
-            ready.reset();
-            status->SetMessage(Notice());
-            Update();
-          }
+        if (pending || listedTitle != title->Text() || listedLanguage != language->Text()) return;
+        const auto index = titles->CurrentSelection();
+        auto *row = dynamic_cast<BStringItem *>(titles->ItemAt(index));
+        ready.reset();
+        if (choosingItem) {
+          status->SetMessage(row ? ("Selected: " + std::string(row->Text()) +
+              ". Choose Find subtitle tracks.").c_str() : "Choose the exact Archive item.");
+        } else if (row && !archive) {
+          title->SetText(row->Text());
+          listedTitle = title->Text();
+          status->SetMessage("Commons file selected. Choose Download.");
+        } else if (archive) {
+          status->SetMessage(row ? "Track selected. Choose Download." : Notice());
         }
+        Update();
         return;
       }
-      case kFind: case kGet: Request(m->what); return;
+      case kSearch: case kFind: case kGet: Request(m->what); return;
       case kSave: Save(); return;
       default: BWindow::MessageReceived(m);
     }
@@ -183,21 +226,24 @@ public:
 
 private:
   const char *Notice() const {
-    return archive ? "Enter a public item ID, such as sintel_esp, then find its subtitle tracks." :
+    return archive ? "Search for a public film title, or enter an Archive item ID and choose Find subtitle tracks." :
                      "Enter a public file title, such as Sintel movie 4K.webm, or search by prefix.";
   }
   void SourceControls() {
-    title->SetLabel(archive ? "Archive item ID:" : "Commons file title:");
-    title->SetToolTip(archive ? "Example: sintel_esp" : "Example: Sintel movie 4K.webm");
+    SetViewVisible(search, archive);
+    title->SetLabel(archive ? "Public title or item ID:" : "Commons file title:");
+    title->SetToolTip(archive ? "Title: Sintel. Direct item ID: sintel_esp." : "Example: Sintel movie 4K.webm");
     find->SetLabel(archive ? "Find subtitle tracks" : "Find Commons titles");
     status->SetMessage(checked ? Notice() : "Checking the selected video…");
   }
   std::string SelectedTrack() const {
-    if (!archive || listedTitle != title->Text() || listedLanguage != language->Text()) return {};
+    if (!archive || choosingItem || listedTitle != title->Text() || listedLanguage != language->Text()) return {};
     auto *item = dynamic_cast<BStringItem *>(titles->ItemAt(titles->CurrentSelection()));
     return item ? item->Text() : "";
   }
   void ClearTitles() {
+    choosingItem = false;
+    items.clear();
     listedTitle.clear();
     listedLanguage.clear();
     while (titles->CountItems()) delete titles->RemoveItem(titles->CountItems() - 1);
@@ -218,16 +264,25 @@ private:
     source->SetEnabled(edit);
     title->SetEnabled(edit);
     language->SetEnabled(edit);
-    find->SetEnabled(edit && valid && !inputTitle.empty());
+    const bool canLookUp = edit && valid && !inputTitle.empty();
+    search->SetEnabled(archive && canLookUp);
+    find->SetEnabled(canLookUp && (!choosingItem || titles->CurrentSelection() >= 0));
     fetch->SetEnabled(find->IsEnabled() && (!archive || !SelectedTrack().empty()));
     save->SetEnabled(edit && ready && !ready->vtt.empty());
   }
   void Request(uint32 action) {
-    if (!checked || pending || !(action == kFind ? find : fetch)->IsEnabled()) return;
+    auto *button = action == kSearch ? search : action == kFind ? find : fetch;
+    if (!checked || pending || !button->IsEnabled()) return;
     const auto track = SelectedTrack();
     if (action == kGet && archive && track.empty()) return;
     ready.reset();
-    if (action == kFind) ClearTitles();
+    if (action == kFind && choosingItem) {
+      const auto index = titles->CurrentSelection();
+      if (listedTitle != title->Text() || listedLanguage != language->Text() ||
+          index < 0 || static_cast<size_t>(index) >= items.size()) return;
+      title->SetText(items[index].id.c_str());
+    }
+    if (action != kGet) ClearTitles();
     BMessage request(action);
     request.AddBool("archive", archive);
     request.AddString("track", track.c_str());
@@ -235,7 +290,7 @@ private:
     request.AddString("language", language->Text());
     if (reader && reader->PostMessage(&request) == B_OK) {
       pending = true;
-      status->SetMessage(action == kFind ? "Looking for matching subtitles…" : "Downloading timed text…");
+      status->SetMessage(action == kGet ? "Downloading timed text…" : "Looking for matches…");
     } else status->SetMessage("Cannot contact the subtitle reader.");
     Update();
   }
@@ -252,23 +307,35 @@ private:
     } else if (action == kCheck) {
       checked = true;
       status->SetMessage(Notice());
-    } else if (action == kFind) {
+    } else if (action == kFind || action == kSearch) {
       listedTitle = output->title;
       listedLanguage = output->language;
-      for (const auto &match : output->matches) {
-        if (titles->CountItems() == 12) break;
-        auto item = std::make_unique<BStringItem>(match.c_str());
-        if (titles->AddItem(item.get())) item.release();
+      choosingItem = action == kSearch;
+      if (choosingItem) {
+        for (const auto &match : output->items) {
+          if (AddMatch(match.title + " [" + match.id + "]")) items.push_back(match);
+        }
+        status->SetMessage(items.empty() ? "No matching Archive items." :
+            "Choose the exact Archive title and item ID, then find its tracks.");
+      } else {
+        for (const auto &match : output->matches) AddMatch(match);
+        status->SetMessage(!titles->CountItems() ? "No matching subtitles in this language." :
+            archive ? "Select a subtitle track, then choose Download." :
+                      "Select a Commons title, then choose Download.");
       }
-      status->SetMessage(!titles->CountItems() ? "No matching subtitles in this language." :
-          archive ? "Select a subtitle track, then choose Download." :
-                    "Select a Commons title, then choose Download.");
     } else {
       ready = output;
       const auto &name = output->archive ? output->track : output->title;
-      status->SetMessage(("Downloaded: " + DisplayPathBytes(name) + ". Choose Save subtitle to create the file shown above.").c_str());
+      status->SetMessage(("Downloaded: " + DisplayPathBytes(name) + ". Choose Save subtitle to create the file shown above." +
+                          CreditPreview(output->vtt)).c_str());
     }
     Update();
+  }
+  bool AddMatch(const std::string &text) {
+    auto item = std::make_unique<BStringItem>(text.c_str());
+    if (!titles->AddItem(item.get())) return false;
+    item.release();
+    return true;
   }
   void Save() {
     if (!checked || pending || !ready || ready->vtt.empty() ||
@@ -291,8 +358,9 @@ private:
   BListView *titles;
   BScrollView *results;
   WrappedLabel *destination, *status;
-  BButton *find, *fetch, *save;
-  bool checked = false, pending = true, archive = false;
+  std::vector<ArchiveSubtitleItem> items;
+  BButton *search, *find, *fetch, *save;
+  bool checked = false, pending = true, archive = false, choosingItem = false;
   std::string inputTitle, inputLanguage, listedTitle, listedLanguage;
 };
 }

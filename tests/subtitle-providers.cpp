@@ -60,6 +60,46 @@ void Commons() {
   Serve({{"prop=info", R"({"query":{"pages":[
     {"ns":102,"title":"TimedText:Unrelated film.webm.es.srt"}]}})"}});
   Refuses(fetch);
+
+  const Reply generic{"list=allpages", R"({"query":{"allpages":[
+    {"ns":102,"title":"TimedText:Film One.webm.no.srt"}]}})"};
+  const std::string local = "https://commons.wikimedia.org/w/api.php?action=timedtext&title=File%3AFilm_One.webm";
+  const auto metadata = [](const std::string& lang, const std::string& src) -> Reply {
+    return {"prop=videoinfo&viprop=timedtext&titles=File%3AFilm%20One.webm",
+      R"({"query":{"pages":[{"ns":6,"title":"File:Film One.webm","imagerepository":"local",)"
+      R"("videoinfo":[{"timedtext":[{"kind":"subtitles","type":"text/vtt","srclang":")" + lang +
+      R"(","src":")" + src + R"("}]}]}]}})"};
+  };
+  const auto correct = metadata("nb", local + "&lang=no&trackformat=vtt&origin=%2A");
+  Serve({generic, correct});
+  Check(FindCommonsTitles("Film", "nb") == Names{"Film One.webm"}, "Find a provider-confirmed Bokmål alias.");
+  const Reply noNb{"titles=TimedText%3AFilm%20One.webm.nb.srt", R"({"query":{"pages":[
+    {"ns":102,"title":"TimedText:Film One.webm.nb.srt","missing":true}]}})"};
+  const Reply noSource{"titles=TimedText%3AFilm%20One.webm.no.srt", R"({"query":{"pages":[
+    {"ns":102,"title":"TimedText:Film One.webm.no.srt"}]}})"};
+  const auto bokmal = [] { return FetchCommonsVtt("Film One.webm", "nb"); };
+  Serve({noNb, correct, noSource, {"trackformat=vtt&title=File%3AFilm%20One.webm&lang=no", vtt}});
+  actual = bokmal();
+  ValidateSubtitleVtt(actual);
+  Check(actual.find(vtt.substr(8)) != actual.npos && actual.find("TimedText%3AFilm%20One.webm.no.srt") != actual.npos,
+        "Credit the actual no page when fetching the confirmed nb track.");
+  Serve({noNb, correct, {"prop=info", R"({"query":{"pages":[
+    {"ns":102,"title":"TimedText:Film One.webm.no.srt","missing":true}]}})"}});
+  Refuses(bokmal);
+  Serve({{"prop=info", R"({"query":{"pages":[{"ns":102,"title":"TimedText:Film One.webm.nb.vtt"}]}})"},
+         {"trackformat=vtt&title=File%3AFilm%20One.webm&lang=nb", vtt}});
+  Check(bokmal().find("TimedText%3AFilm%20One.webm.nb.vtt") != std::string::npos,
+        "An exact nb page must not be replaced by a generic no track.");
+  for (const auto& mismatch : {metadata("nn", local + "&lang=no&trackformat=vtt"),
+       metadata("nb", local + "&lang=nn&trackformat=vtt"),
+       metadata("nb", "https://example.invalid/" + local + "&lang=no&trackformat=vtt"),
+       metadata("nb", local + "Other&lang=no&trackformat=vtt"),
+       Reply{"prop=videoinfo", R"({"query":{"pages":[{"ns":6,"title":"File:Film One.webm"}]}})"}}) {
+    Serve({generic, mismatch});
+    Check(FindCommonsTitles("Film", "nb").empty(), "Do not suggest an unconfirmed alias.");
+    Serve({noNb, mismatch});
+    Refuses(bokmal);
+  }
 }
 
 const std::string metadataUrl = "https://archive.org/metadata/fixture";
@@ -80,6 +120,21 @@ std::string Inventory(const std::string &rights = license, const std::string &si
 }
 
 void Archive() {
+  // The query must remain literal within the quoted IA field. Restricted
+  // rows and duplicates cannot be turned into selectable item identities.
+  Serve({{"title%3A%22Film%20%5C%22One%5C%22%22", R"({"response":{"docs":[
+    {"title":"Film One","identifier":"fixture","access-restricted-item":"false"},
+    {"title":"Film One","identifier":"fixture"},
+    {"title":"Locked","identifier":"other","access-restricted-item":"true"},
+    {"title":"Invalid ID","identifier":"../bad"}]}})"}});
+  const auto hits = SearchArchiveItems("Film \"One\"", "es");
+  Check(hits.size() == 1 && hits.front().id == "fixture" && hits.front().title == "Film One",
+        "Search must return distinct public IA item IDs with their titles.");
+  Serve({{"advancedsearch.php?", R"({"response":{"docs":"unavailable"}})"}});
+  Refuses([] { SearchArchiveItems("Film", "es"); });
+  Serve({});
+  Refuses([] { SearchArchiveItems("/private/video.mov", "es"); });
+
   const Reply listing{metadataUrl, Inventory()};
   Serve({listing});
   Check(FindArchiveSubtitles("fixture", "es") == Names{"Film_es.srt", "Other.es.vtt"},
@@ -100,8 +155,56 @@ void Archive() {
   Serve({listing, {"download/fixture/Other.es.vtt", vtt}});
   Check(FetchArchiveVtt("fixture", "Other.es.vtt", "es").find(vtt.substr(8)) != std::string::npos,
         "An original VTT must retain its cue unchanged.");
-  Serve({{metadataUrl, Inventory("https://unknown.invalid/")}});
+  auto withoutCredits = Inventory();
+  const auto fields = withoutCredits.find(",\"creator\":");
+  withoutCredits.erase(fields, withoutCredits.find('}', fields) - fields);
+  Serve({{metadataUrl, withoutCredits}, {trackUrl, srt}});
+  actual = fetch();
+  Check(actual.find("No rights information supplied") != actual.npos &&
+        actual.find("Credited creator:") == actual.npos && actual.find("creativecommons") == actual.npos,
+        "A public track without rights metadata is usable but must not gain invented attribution.");
+  auto rightsOnly = withoutCredits;
+  rightsOnly.insert(rightsOnly.find("\"identifier\""), R"("rights":"See the collection's terms.",)");
+  Serve({{metadataUrl, rightsOnly}, {trackUrl, srt}});
+  actual = fetch();
+  Check(actual.find("See the collection's terms.") != actual.npos &&
+        actual.find("Item rights link:") == actual.npos, "Use stated rights without inferring a license URL.");
+  const std::string pdm = "https://creativecommons.org/publicdomain/mark/1.0/";
+  auto publicDomain = Inventory(pdm);
+  publicDomain.insert(publicDomain.find("\"identifier\""), R"("rights":"Public domain statement.",)");
+  Serve({{metadataUrl, publicDomain}, {trackUrl, srt}});
+  actual = fetch();
+  Check(actual.find(pdm) != actual.npos && actual.find("Public domain statement.") != actual.npos,
+        "Preserve the item's Public Domain Mark and its own rights statement.");
+
+  auto withTrackRights = publicDomain;
+  withTrackRights.insert(withTrackRights.find("\"name\":\"Film_es.srt\""),
+      R"("creator":"Caption author","licenseurl":"https://creativecommons.org/licenses/by/4.0/","rights":"Translation credit required.",)");
+  Serve({{metadataUrl, withTrackRights}, {trackUrl, srt}});
+  actual = fetch();
+  Check(actual.find(pdm) != actual.npos && actual.find("Subtitle creator: Caption author") != actual.npos &&
+        actual.find("Subtitle rights link: https://creativecommons.org/licenses/by/4.0/") != actual.npos &&
+        actual.find("Subtitle rights: Translation credit required.") != actual.npos,
+        "Do not silently apply the video's public-domain mark to a separately credited subtitle.");
+
+  for (const auto key : {"access-restricted-item", "private", "blocked"}) {
+    auto restricted = publicDomain;
+    restricted.insert(restricted.find("\"identifier\""), std::string("\"") + key + "\":true,");
+    Serve({{metadataUrl, restricted}});
+    Refuses(fetch);
+  }
+  auto dark = publicDomain;
+  dark.insert(1, R"("is_dark":"true",)");
+  Serve({{metadataUrl, dark}});
   Refuses(fetch);
+
+  auto privateTrack = Inventory();
+  privateTrack.insert(privateTrack.find("\"name\":\"Film_es.srt\""), R"("private":"true",)");
+  Serve({{metadataUrl, privateTrack}});
+  Check(FindArchiveSubtitles("fixture", "es") == Names{"Other.es.vtt"},
+        "Only the public sibling may be selected.");
+  Serve({{metadataUrl, privateTrack}});
+  Refuses(fetch); // Even if this track was public at search time, do not request its bytes.
   Serve({{metadataUrl, Inventory(license, "49")}, {trackUrl, srt}});
   Refuses(fetch);
   Serve({{metadataUrl, Inventory(license, "48", std::string(40, '0'))}, {trackUrl, srt}});

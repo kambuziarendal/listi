@@ -38,7 +38,8 @@ audit-io theme-text connection-defaults ssh-key-format folder-history folder-his
 WRAPS = {
     "subtitle-providers": ["_ZN5Listi11SubtitleGetERKSsmm"],
     "subtitle-download-window": ["_ZN5Listi17FindCommonsTitlesERKSsS1_", "_ZN5Listi15FetchCommonsVttERKSsS1_",
-                                 "_ZN5Listi20FindArchiveSubtitlesERKSsS1_", "_ZN5Listi15FetchArchiveVttERKSsS1_S1_"],
+                                 "_ZN5Listi18SearchArchiveItemsERKSsS1_", "_ZN5Listi20FindArchiveSubtitlesERKSsS1_",
+                                 "_ZN5Listi15FetchArchiveVttERKSsS1_S1_"],
     "fat-move-choice": ["fs_stat_attr", "fs_read_attr", "pread"],
     "folder-playback": ["_ZN5Listi22ClassifyLocalMediaFileERKSsRK4stat"],
     "media-folder-kind": ["_Z12SettingsPathPKc"],

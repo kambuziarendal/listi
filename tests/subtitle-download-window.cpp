@@ -3,7 +3,9 @@
 #include "MainWindow.h"
 #include "Pane.h"
 #include "PanelTools.h"
+#include "PlainUtf8.h"
 #include "SavedSearches.h"
+#include "SubtitleDownload.h"
 #include "SubtitleDownloadWindow.h"
 #include <Application.h>
 #include <Autolock.h>
@@ -12,6 +14,7 @@
 #include <MenuBar.h>
 #include <MenuField.h>
 #include <MenuItem.h>
+#include <StringItem.h>
 #include <TextControl.h>
 #include <TextView.h>
 #include <Window.h>
@@ -27,8 +30,12 @@ namespace fs = std::filesystem;
 namespace {
 const char *publicTitle = "Sintel movie 4K.webm";
 const char *vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello.\n\n";
-std::atomic<int> finds{0}, gets{0}, archiveFinds{0}, archiveGets{0};
-const char *archiveVtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola.\n";
+std::atomic<int> finds{0}, commonsFetches{0}, archiveFinds{0}, archiveGets{0};
+std::atomic<int> archiveSearches{0};
+const std::string archiveVtt = "WEBVTT\n\nNOTE Internet Archive\nCredited creator: Open Movie crew\n"
+    "Item rights link: https://creativecommons.org/licenses/by/3.0/\nItem rights: " +
+    std::string(166, 'a') + "🎞. Full declaration.\nSubtitle creator: Example translator\n"
+    "Subtitle rights link: https://creativecommons.org/licenses/by/4.0/\nSubtitle rights: Track-specific terms\n\n00:00:01.000 --> 00:00:02.000\nHola.\n";
 std::atomic<bool> holdNext{false};
 sem_id fetching, resumeFetch, finished;
 
@@ -132,7 +139,7 @@ extern "C" std::vector<std::string> __wrap__ZN5Listi17FindCommonsTitlesERKSsS1_(
 extern "C" std::string __wrap__ZN5Listi15FetchCommonsVttERKSsS1_(
     const std::string &title, const std::string &language) {
   assert(title == publicTitle && (language == "en" || language == "nb"));
-  ++gets;
+  ++commonsFetches;
   if (holdNext.exchange(false)) {
     release_sem(fetching);
     assert(acquire_sem_etc(resumeFetch, 1, B_RELATIVE_TIMEOUT, 8000000) == B_OK);
@@ -141,16 +148,34 @@ extern "C" std::string __wrap__ZN5Listi15FetchCommonsVttERKSsS1_(
   return vtt;
 }
 
+extern "C" std::vector<Listi::ArchiveSubtitleItem> __wrap__ZN5Listi18SearchArchiveItemsERKSsS1_(
+    const std::string &query, const std::string &language) {
+  assert(query == "Sintel" && language == "es");
+  ++archiveSearches;
+  std::vector<Listi::ArchiveSubtitleItem> items{{"sintel_original", "Sintel"}};
+  for (int edition = 2; edition < 30; ++edition)
+    items.push_back({"sintel_" + std::to_string(edition), "Sintel"});
+  items.push_back({"sintel_esp", "Sintel"});
+  return items;
+}
 extern "C" std::vector<std::string> __wrap__ZN5Listi20FindArchiveSubtitlesERKSsS1_(
     const std::string &item, const std::string &language) {
-  assert(item == "sintel_esp" && language == "es");
+  assert((item == "sintel_direct" || item == "sintel_esp") && language == "es");
   ++archiveFinds;
-  return {"public-subtitles.es.srt", "alternate.es.vtt"};
+  if (item == "sintel_direct") return {"direct.es.srt"};
+  std::vector<std::string> tracks;
+  for (int version = 1; version < 14; ++version)
+    tracks.push_back("version" + std::to_string(version) + ".es.vtt");
+  tracks.push_back("alternate.es.vtt");
+  return tracks;
 }
 extern "C" std::string __wrap__ZN5Listi15FetchArchiveVttERKSsS1_S1_(
     const std::string &item, const std::string &track, const std::string &language) {
-  assert(item == "sintel_esp" && track == "alternate.es.vtt" && language == "es");
   ++archiveGets;
+  if (item == "sintel_direct" && track == "direct.es.srt" && language == "es")
+    return "WEBVTT\n\nNOTE Internet Archive\nNo rights information supplied by the item.\n"
+           "\n00:00:01.000 --> 00:00:02.000\nDirect.\n";
+  assert(item == "sintel_esp" && track == "alternate.es.vtt" && language == "es");
   return archiveVtt;
 }
 
@@ -191,7 +216,7 @@ int main() {
     assert(std::string(Control<BTextView>(*dialog, "subtitle destination").Text()) ==
            "Save as: " + english.string());
   }
-  assert(finds == 0 && gets == 0 && !fs::exists(english));
+  assert(finds == 0 && commonsFetches == 0 && !fs::exists(english));
   Enter(*dialog, "Sintel", "en");
   Click(*dialog, "subtitle find");
   Wait("public title results", [&] {
@@ -207,7 +232,7 @@ int main() {
   });
   Click(*dialog, "subtitle fetch");
   ReadyToSave(*dialog);
-  assert(finds == 1 && gets == 1 && !fs::exists(english));
+  assert(finds == 1 && commonsFetches == 1 && !fs::exists(english));
   Click(*dialog, "subtitle save");
   StatusContains(*dialog, "Subtitle saved");
   assert(Bytes(english) == vtt && Bytes(movie) == source && fs::last_write_time(movie) == mtime);
@@ -220,16 +245,50 @@ int main() {
     BAutolock lock(dialog);
     return std::string(Control<BTextControl>(*dialog, "subtitle title").Text()).empty();
   });
-  assert(archiveFinds == 0 && archiveGets == 0);
-  Enter(*dialog, "sintel_esp", "es");
+  assert(archiveSearches == 0 && archiveFinds == 0 && archiveGets == 0);
+  // Direct public identifiers still work without a search. Editing the field
+  // must discard this track list, rather than attach it to the new title.
+  Enter(*dialog, "sintel_direct", "es");
+  Click(*dialog, "subtitle find");
+  StatusContains(*dialog, "Select a subtitle track");
+  {
+    BAutolock lock(dialog);
+    Control<BListView>(*dialog, "subtitle matches").Select(0);
+  }
+  StatusContains(*dialog, "Track selected");
+  Click(*dialog, "subtitle fetch");
+  ReadyToSave(*dialog);
+  StatusContains(*dialog, "No rights information supplied by the item.");
+  Enter(*dialog, "Sintel", "es");
+  Wait("new query clears prior tracks without contacting either provider", [&] {
+    BAutolock lock(dialog);
+    return Control<BListView>(*dialog, "subtitle matches").CountItems() == 0 &&
+           !Control<BButton>(*dialog, "subtitle save").IsEnabled() &&
+           Control<BButton>(*dialog, "subtitle archive search").IsEnabled();
+  });
+  assert(archiveSearches == 0 && archiveFinds == 1 && archiveGets == 1);
+  Click(*dialog, "subtitle archive search");
+  Wait("choose exact Archive item among same-title editions", [&] {
+    BAutolock lock(dialog);
+    auto &list = Control<BListView>(*dialog, "subtitle matches");
+    if (list.IsHidden() || list.CountItems() != 30) return false;
+    const auto label = [&](int index) { return std::string(static_cast<BStringItem *>(list.ItemAt(index))->Text()); };
+    assert(label(0) == "Sintel [sintel_original]" && label(29) == "Sintel [sintel_esp]");
+    assert(list.CurrentSelection() == -1 && !Control<BButton>(*dialog, "subtitle find").IsEnabled() &&
+           !Control<BButton>(*dialog, "subtitle fetch").IsEnabled());
+    list.Select(29);
+    return true;
+  });
+  StatusContains(*dialog, "Selected: Sintel [sintel_esp]");
+  assert(archiveSearches == 1 && archiveFinds == 1 && archiveGets == 1);
   { BAutolock lock(dialog); assert(!Control<BButton>(*dialog, "subtitle fetch").IsEnabled()); }
   Click(*dialog, "subtitle find");
   Wait("explicit Archive track choice", [&] {
     BAutolock lock(dialog);
     auto &list = Control<BListView>(*dialog, "subtitle matches");
-    if (list.IsHidden() || list.CountItems() != 2) return false;
+    if (list.IsHidden() || list.CountItems() != 14) return false;
     assert(!Control<BButton>(*dialog, "subtitle fetch").IsEnabled());
-    list.Select(1);
+    list.Select(13);
     return true;
   });
   Wait("selected filename does not replace the public item identifier", [&] {
@@ -240,7 +299,18 @@ int main() {
   Click(*dialog, "subtitle fetch");
   ReadyToSave(*dialog);
   const auto spanish = folder / "Private project.es.vtt";
-  assert(!fs::exists(spanish) && archiveFinds == 1 && archiveGets == 1);
+  StatusContains(*dialog, "Credited creator: Open Movie crew");
+  StatusContains(*dialog, "Item rights link: https://creativecommons.org/licenses/by/3.0/");
+  StatusContains(*dialog, "Subtitle creator: Example translator");
+  StatusContains(*dialog, "Subtitle rights link: https://creativecommons.org/licenses/by/4.0/");
+  StatusContains(*dialog, "Subtitle rights: Track-specific terms");
+  {
+    BAutolock lock(dialog);
+    const std::string preview = Control<BTextView>(*dialog, "subtitle status").Text();
+    assert(Listi::ValidPlainUtf8(preview) && preview.find("Item rights: ") != preview.npos &&
+           preview.find("…") != preview.npos && preview.find("Full declaration") == preview.npos);
+  }
+  assert(!fs::exists(spanish) && archiveSearches == 1 && archiveFinds == 2 && archiveGets == 2);
   Click(*dialog, "subtitle save");
   StatusContains(*dialog, "Subtitle saved");
   assert(Bytes(spanish) == archiveVtt && Bytes(english) == vtt && Bytes(movie) == source);
@@ -293,6 +363,6 @@ int main() {
   delete_sem(finished);
   assert(browser->Lock());
   browser->Quit();
-  std::cout << "PASS subtitle menu, both providers: no unsolicited requests, prefix choice, explicit save, "
+  std::cout << "PASS subtitle menu, both providers: no unsolicited requests, Commons prefix and Archive edition/track choices, explicit save, "
                "no overwrite, cancellation and video replacement" << std::endl;
 }
