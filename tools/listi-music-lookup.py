@@ -14,6 +14,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+# Only load the shared reader shipped alongside this helper, even under python -I.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from listi_audio_format import audio_format
+
 LOOKUP = "https://api.acoustid.org/v2/lookup"
 MB_RELEASE = "https://musicbrainz.org/ws/2/release/"
 MBID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -61,6 +65,8 @@ class Services:
 
 
 def fingerprint(path):
+    if not audio_format(path):
+        raise Failure("A selected file is not a supported local audio stream.")
     try:
         child = subprocess.Popen(["fpcalc", "-json", "-length", "120", path],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

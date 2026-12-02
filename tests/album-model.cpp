@@ -175,6 +175,7 @@ int main() {
   for (const auto &file : {first, middle, last, unknown})
     std::ofstream(file) << "synthetic audio";
   fs::create_symlink(first, folder / "ignored.mp3");
+  std::ofstream(folder / "not a track.ogg") << "a text file is not an Ogg stream";
 
   for (const auto &file : {first, middle}) {
     const bool firstTrack = file == first;

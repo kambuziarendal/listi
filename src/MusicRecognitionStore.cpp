@@ -107,7 +107,7 @@ void Persist(Choices &updated) {
 void RequireTrack(const std::string& path, const struct stat& file)
 {
   if (path.empty() || path.front() != '/' || !IsMusicFilename(path) || !S_ISREG(file.st_mode))
-    throw std::runtime_error("Select local MP3 or FLAC files, or one album folder.");
+    throw std::runtime_error("Select supported local music files, or one album folder.");
 }
 }
 
@@ -157,7 +157,7 @@ std::vector<MusicSource> ExpandMusicSelection(const std::vector<std::string>& pa
       return a.path < b.path;
     });
   }
-  if (tracks.empty()) throw std::runtime_error("No local MP3 or FLAC tracks in this folder.");
+  if (tracks.empty()) throw std::runtime_error("No supported local music files in this folder.");
   return tracks;
 }
 

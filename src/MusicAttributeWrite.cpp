@@ -19,7 +19,7 @@ struct stat LocalTrack(const std::string &path) {
       lstat(path.c_str(), &st) || !S_ISREG(st.st_mode) ||
       fs_stat_dev(st.st_dev, &volume) != B_OK || strcmp(volume.fsh_name, "bfs") ||
       (volume.flags & B_FS_IS_SHARED))
-    throw std::runtime_error("Select one regular MP3 or FLAC file on a local BFS volume.");
+    throw std::runtime_error("Select one supported regular music file on a local BFS volume.");
   return st;
 }
 

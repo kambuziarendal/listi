@@ -4,27 +4,18 @@
 import json
 import math
 import os
-import stat
 import subprocess
 import sys
 
 
+# Isolated Python does not add the script's own installation directory.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from listi_audio_format import audio_format
+
+
 def extract(path):
-    if not os.path.isabs(path) or not stat.S_ISREG(os.lstat(path).st_mode):
-        return None
-    # Do not classify the same file bytes as two different formats just because
-    # someone gave a copy a different suffix.
-    with open(path, "rb") as stream:
-        header = stream.read(4)
-    extension = os.path.splitext(path)[1].lower()
-    if extension == ".flac":
-        if header != b"fLaC":
-            return None
-    elif extension == ".mp3":
-        if not (header.startswith(b"ID3") or
-                (len(header) >= 2 and header[0] == 255 and header[1] & 224 == 224)):
-            return None
-    else:
+    kind = audio_format(path)
+    if not kind:
         return None
 
     process = subprocess.run(["fpcalc", "-raw", "-json", "-length", "120", path],
@@ -40,7 +31,7 @@ def extract(path):
     # Silence and short repeating tones do not carry reliable matching evidence.
     if len(set(words)) < 8:
         return None
-    return {"words": [word & 0xffffffff for word in words], "duration": duration}
+    return {"format": kind, "words": [word & 0xffffffff for word in words], "duration": duration}
 
 
 def main():

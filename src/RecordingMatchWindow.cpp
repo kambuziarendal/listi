@@ -45,6 +45,8 @@ std::vector<Print> Decode(const std::vector<MusicSource>& missing, const std::at
     Print result;
     if (row.FindMessage("words", &words) == B_OK) {
       auto fp = std::make_shared<AcousticPrint>();
+      fp->format = row.GetString("format", "");
+      if (fp->format.empty()) throw std::runtime_error("Missing fingerprint format.");
       fp->seconds = row.GetDouble("duration", 0);
       const int32 count = words.CountNames(B_ANY_TYPE);
       if (count < 24 || count > 1024 || !std::isfinite(fp->seconds) || fp->seconds <= 0)
@@ -62,21 +64,30 @@ std::vector<Print> Decode(const std::vector<MusicSource>& missing, const std::at
   return decoded;
 }
 
+// These suffixes each allow just one format in the fingerprint helper.
+bool OnlyOnePossibleFormat(const std::vector<MusicSource>& sources) {
+  const auto first = std::filesystem::path(sources.front().path).extension().string();
+  for (const char* suffix : {".flac", ".mp3", ".opus", ".m4a", ".aac", ".wav"}) {
+    if (strcasecmp(first.c_str(), suffix) == 0)
+      return std::all_of(sources.begin() + 1, sources.end(), [&](const MusicSource& source) {
+        return strcasecmp(std::filesystem::path(source.path).extension().c_str(), suffix) == 0;
+      });
+  }
+  // Ogg and OGA may contain either Vorbis or Opus, even with identical suffixes.
+  return false;
+}
+
 std::string Compare(const std::vector<std::string>& paths, const std::atomic<bool>& cancelled) {
   const auto sources = ExpandMusicSelection(paths, [&] { return cancelled.load(); });
   std::vector<std::string> names;
-  std::vector<bool> flac;
+  if (sources.size() < 2 || OnlyOnePossibleFormat(sources)) return "Select tracks in at least two different audio formats.";
   for (const auto& source : sources) {
     const auto path = std::filesystem::path(source.path);
     auto name = path.filename().string();
     for (char& c : name)
       if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = '?';
     names.push_back(std::move(name));
-    flac.push_back(strcasecmp(path.extension().c_str(), ".flac") == 0);
   }
-  const auto flacCount = std::count(flac.begin(), flac.end(), true);
-  if (!flacCount || size_t(flacCount) == sources.size())
-    return "Select both FLAC and MP3 tracks to compare across formats.";
   std::vector<Print> prints(sources.size());
   std::vector<MusicSource> missing;
   std::vector<size_t> indices;
@@ -107,7 +118,7 @@ std::string Compare(const std::vector<std::string>& paths, const std::atomic<boo
       continue;
     }
     for (size_t j = i + 1; j < sources.size(); ++j) {
-      if (flac[i] == flac[j] || !prints[j]) continue;
+      if (!prints[j] || prints[i]->format == prints[j]->format) continue;
       ++compared;
       if (PossibleRecordingMatch(*prints[i], *prints[j])) {
         ++matches;
@@ -135,7 +146,8 @@ std::string Compare(const std::vector<std::string>& paths, const std::atomic<boo
   std::string text = matches ? "Possible recordings of the same performance: " +
                                std::to_string(matches) + "\n" + pairs :
                                "No possible cross-format recording matches found.\n";
-  if (!compared) text = "No cross-format pair had two usable fingerprints.\n";
+  if (!compared) text = skipped.empty() ? "Select tracks in at least two different audio formats.\n"
+                                         : "No cross-format pair had two usable fingerprints.\n";
   if (matches > 100) text += "(First 100 pairs shown.)\n";
   if (!skipped.empty()) text += "\nFingerprint unavailable or insufficient:\n" + skipped;
   text += "\nCompared locally. Fingerprints reused: " + std::to_string(sources.size() - missing.size()) +

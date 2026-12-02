@@ -31,7 +31,7 @@ class Lookup(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.paths = [str(Path(temp.name) / name) for name in ("β ;$.wav", "雪.wav")]
         for path in self.paths:
-            Path(path).write_bytes(b"unchanged")
+            Path(path).write_bytes(b"RIFF\x04\0\0\0WAVE")
         self.request = {"paths": self.paths, "client": "dummy-local-only", "user": "dummy-user"}
 
     def test_album_candidates(self):
@@ -66,7 +66,7 @@ class Lookup(unittest.TestCase):
             self.assertEqual([(t["track_id"], t["disc"], t["position"]) for t in r["tracks"]],
                              [(mbid(edition * 100 + disc), disc, 1) for disc in (1, 2)])
             self.assertEqual({t["title"].split(":")[0] for t in r["tracks"]}, {"8" if expected == self.paths else "7"})
-        self.assertTrue(all(Path(p).read_bytes()==b"unchanged" for p in self.paths))
+        self.assertTrue(all(Path(p).read_bytes()==b"RIFF\x04\0\0\0WAVE" for p in self.paths))
 
     def test_unproven_edition_slots_do_not_acquire_an_identity(self):
         def track(position, recording):
@@ -139,7 +139,7 @@ class Lookup(unittest.TestCase):
 
     def test_main_writes_literal_utf8(self):
         path = Path(self.paths[0]).with_name("🎼.wav")
-        path.write_bytes(b"synthetic fixture")
+        path.write_bytes(b"RIFF\x04\0\0\0WAVE")
         title = "Finale 𝄞"
         request = dict(self.request, paths=[str(path)])
         service_reply = {"status": "ok", "results": [{"recordings": [

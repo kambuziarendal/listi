@@ -4,11 +4,13 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include <string>
 
 namespace Listi {
 struct AcousticPrint {
   double seconds = 0;
   std::vector<uint32_t> words;
+  std::string format;
 };
 
 // Chromaprint subfingerprints cover about 124 ms each. Allow a small encoder

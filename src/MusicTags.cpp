@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MusicTags.h"
+#include "AudioMetadata.h"
 #include "ArchiveJobChecks.h"
 #include <algorithm>
 #include <charconv>
@@ -142,9 +143,14 @@ void SetText(MusicTags &tags, std::string_view field, std::string value) {
     tags.track = PositiveNumber<int32_t>(number.substr(0, number.find('/')));
   else if (field == "DISCNUMBER" && !tags.disc)
     tags.disc = PositiveNumber<int32_t>(number.substr(0, number.find('/')));
-  else if ((field == "DATE" || field == "YEAR") && !tags.year &&
-           number.size() >= 4 && (number.size() == 4 || number[4] == '-'))
-    tags.year = PositiveNumber<int32_t>(number.substr(0, 4));
+  else if (field == "DATE" || field == "YEAR") {
+    if (number.size() < 4 || (number.size() > 4 && number[4] != '-')) return;
+    const int year = PositiveNumber<int32_t>(number.substr(0, 4));
+    if (year && (tags.date.empty() || (field == "DATE" && tags.date.size() == 4))) {
+      tags.year = year;
+      tags.date = std::move(value);
+    }
+  }
   else if (field == "LENGTH" && !tags.durationMs)
     tags.durationMs = PositiveNumber<int64_t>(number);
   else if ((field == "ALBUMARTIST" || field == "ALBUM ARTIST") && tags.albumArtist.empty())
@@ -381,6 +387,10 @@ MusicTags ReadTags(const std::string &path, const struct stat &expected, bool *p
 }
 }
 
+std::string DecodeID3Text(std::string_view payload, uint8_t encoding) {
+  return payload.size() <= kMaxText ? DecodeText(payload, encoding) : std::string{};
+}
+
 std::string MusicValue(const MusicTags &tags, const char *key) {
   if (!strcmp(key, "Audio:Artist")) return tags.artist;
   if (!strcmp(key, "Media:Title")) return tags.title;
@@ -393,10 +403,12 @@ bool IsMusicFilename(const std::string &path) {
   size_t dot = path.rfind('.');
   if (dot == std::string::npos) return false;
   const char *extension = path.c_str() + dot;
-  return !strcasecmp(extension, ".mp3") || !strcasecmp(extension, ".flac");
+  return !strcasecmp(extension, ".mp3") || !strcasecmp(extension, ".flac") ||
+         (strcasecmp(extension, ".m4b") && IsExtendedAudioFilename(path));
 }
 
 MusicTags ReadMusicTags(const std::string &path, const struct stat &expected) {
+  if (IsExtendedAudioFilename(path)) return ReadAudioMetadata(path, expected).tags;
   return ReadTags(path, expected, nullptr);
 }
 
@@ -406,6 +418,15 @@ MusicTags ReadAlbumTags(const std::string &path, const struct stat &expected) {
 }
 
 MusicTags ReadAlbumTags(const std::string &path, const struct stat &expected, bool &pictureSeen) {
+  if (IsExtendedAudioFilename(path)) {
+    auto metadata = ReadAudioMetadata(path, expected, true);
+    pictureSeen = metadata.pictureSeen;
+    return std::move(metadata.tags);
+  }
+  return ReadLegacyAlbumTags(path, expected, pictureSeen);
+}
+
+MusicTags ReadLegacyAlbumTags(const std::string &path, const struct stat &expected, bool &pictureSeen) {
   pictureSeen = false;
   return ReadTags(path, expected, &pictureSeen);
 }

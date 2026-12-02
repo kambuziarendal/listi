@@ -446,8 +446,8 @@ choices.
 With the file list focused, point at a local folder and hold **F3** to peek at up to 12 immediate entries. Release F3 to dismiss the preview without navigating, selecting the folder or moving the list. Folder links are not followed.
 
 Peek shows a small album cover beside that same list when it finds usable local
-artwork. It checks cover, folder and front images before embedded MP3 or FLAC
-art, including tracks in numbered disc folders. For a quick preview it
+artwork. It checks cover, folder and front images before supported embedded
+art (see the album format table), including tracks in numbered disc folders. For a quick preview it
 examines at most 512 entries, eight sidecar candidates and eight audio files.
 If the album window explicitly fetched an edition cover earlier in this Listi
 session, Peek can reuse the last such image for the same folder only when all
@@ -841,7 +841,7 @@ on that row, without substituting the modification date. Update the preview
 to reread the files and check for occupied names. Original filenames, replacement text and
 individual **Set name** overrides stay literal.
 
-For two or more local MP3 or FLAC tracks, turn on **Rename from tags** in
+For two or more supported local music tracks, turn on **Rename from tags** in
 the same dialog. The default template `{track} - {title}` previews a name
 such as `2 - Blue Hour.FLAC`, keeping the original extension exactly. Edit the
 template and choose **Update preview** to try another combination of `{track}`,
@@ -1032,7 +1032,7 @@ by value; numeric-looking strings remain text. Long values are previews, not
 editors.
 
 Open a local music folder and choose **View → Album view…**. The window
-groups MP3 and FLAC tracks by album and disc, then orders them by track
+groups local music tracks by album and disc, then orders them by track
 number. It also reads immediate disc folders such as `CD1` or `Disc 2`.
 It uses accepted recognition choices, stored Haiku fields and local tags;
 opening the window never looks up an album online or changes a track. Local cover artwork,
@@ -1053,6 +1053,23 @@ The local checks use only the files in this folder and its disc folders:
   file at its root or embedded artwork from the tracks. “Not found” means
   the local reader found none; “could not display” means it found a cover
   candidate but no usable image. The check does not fetch, write or set artwork.
+
+Album view, Music columns and **Rename from tags** use these local readers:
+
+| Files | Embedded metadata | Embedded cover |
+| --- | --- | --- |
+| MP3 | ID3v1/v2 | ID3 picture |
+| FLAC | Vorbis comments, STREAMINFO duration | FLAC picture |
+| Ogg Vorbis (.ogg, .oga) and Ogg Opus (.opus, .ogg, .oga) | Vorbis comments or OpusTags; codec identified from the stream | METADATA_BLOCK_PICTURE |
+| M4A | Common iTunes title, artist, album, album artist, track, disc and date atoms | JPEG/PNG in covr |
+| AAC (.aac) | ADTS stream; ID3 fields if present, otherwise names and Haiku fields only | ID3 picture if present |
+| WAV | RIFF/WAVE INFO title, artist, product (album), track and date when present | No embedded cover; sidecar only |
+
+The reader does not invent a title or playing time. Untagged files may still
+have accepted recognition data or Haiku attributes. Album view skips invalid
+new-format containers and uses Haiku’s installed media readers for duration
+when the local reader cannot supply it. For M4B chapters, listening bookmarks
+and played episodes, see [Audiobooks and Podcasts](SPOKEN.md).
 
 **Compare edition** is a separate online check. First use **Choose edition…**
 (or **Recognize music…** in the file browser), look up the local recordings,
@@ -1086,10 +1103,10 @@ panel. Neither applies automatically:
 
 - **Music columns (Artist, Title, Album, Track)** is in the main View menu
   and the pane's View selector. Use it in a local Details folder where more
-  than half the directly listed regular files are audio. An MP3 or FLAC file
-  does not need a stored MIME type. Listi first uses the typed Haiku fields
+  than half the directly listed regular files are audio. Files with the supported music extensions
+  do not need a stored MIME type. Listi first uses the typed Haiku fields
   `Audio:Artist`, `Media:Title`, `Audio:Album` and `Audio:Track`, then fills
-  missing fields from local MP3 ID3 or FLAC Vorbis tags. Missing values stay
+  missing fields from supported local tags. Missing values stay
   blank. Browsing and showing these columns never contacts a music service.
 - **Mail columns (Sender, Subject, Date)** uses the same majority rule for
   `text/x-email`, `text/x-partial-email` and `message/rfc822` combined.
@@ -1107,25 +1124,28 @@ attribute slots with custom columns. Select the preset again to remove it.
 Leaving the folder or choosing a new custom attribute removes the preset.
 The other pane and saved workspace profiles are unchanged.
 
-To compare local recordings without a network lookup, right-click selected FLAC
-and MP3 tracks, or one folder containing both, and choose **Find possible
+To compare local recordings without a network lookup, right-click tracks in different
+supported formats, or one folder containing them, and choose **Find possible
 recording matches…**. Listi compares the tracks directly inside the folder
 (up to 256). It reuses fingerprints from earlier comparisons while the files
 are unchanged and Listi is running. For other files this action runs local
 Chromaprint (`fpcalc`) through Python 3. It samples up to the first two
-minutes and checks duration. Short, repetitive or unreadable audio may have
+minutes and checks duration. The decoder must support the stream: two Vorbis
+files named .ogg and .oga are not a cross-format pair, while Vorbis and Opus
+can be compared even if both use .ogg. Short, repetitive or unreadable audio may have
 no usable fingerprint; those tracks are listed separately. A pair is a
 possible recording of the same performance, not proof of byte equality.
 The results offer no delete action and do not change the files.
 
-To identify music without usable tags, right-click one or more local MP3 or
-FLAC files, or one album folder, and choose **Recognize music…**. An album
+To identify music without usable tags, right-click one or more supported local
+music files, or one album folder, and choose **Recognize music…**. An album
 lookup uses its directly contained tracks, not subfolders (up to 256 tracks).
 Register your own [AcoustID application](https://acoustid.org/new-application)
 and enter its key in the dialog. A personal user key is optional; keys stay
 in memory until Listi quits. Choose **Look up** to start. Online recognition
 requires Python 3 and the **chromaprint** package (provides `fpcalc`); neither
-is needed to read tags already present in your files.
+is needed to read tags already present in your files. If a selected stream
+cannot be decoded, select the playable tracks and retry.
 Listi sends an acoustic fingerprint and duration to AcoustID, not audio files
 or filenames; release details come from MusicBrainz. Cancel to discard the
 lookup, or inspect the available recordings and editions and apply your

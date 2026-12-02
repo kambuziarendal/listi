@@ -26,6 +26,8 @@
 #include <PopUpMenu.h>
 #include "LayoutIntroduction.h"
 #include "AlbumWindow.h"
+#include "SpokenCommands.h"
+#include "SpokenWindow.h"
 #include "FolderHistory.h"
 #include "AutomaticHistory.h"
 #include "HistorySettings.h"
@@ -1027,8 +1029,9 @@ public:
     const bool flat = page == PanelPage::Flat;
     const auto &bar = split->Panel(split->Source()).FolderBar();
     const bool filePage = page == PanelPage::Files;
-    menu->FindItem(Listi::kAlbumView)->SetEnabled(filePage && pane.LocationValid() &&
-        !pane.IsSearchList() && path[0] == '/');
+    const bool localFolder = filePage && pane.LocationValid() && !pane.IsSearchList() && path[0] == '/';
+    for (auto command : {Listi::kAlbumView, Listi::kAudiobooksView, Listi::kPodcastsView})
+      menu->FindItem(command)->SetEnabled(localFolder);
     for (uint32 preset : {kMusicColumns, kMailColumns}) {
       auto *item = menu->FindItem(preset);
       const int64 revision = filePage ? pane.ColumnPresetRevision(preset) : -1;
@@ -1311,13 +1314,18 @@ public:
         PostMainWindowNotice("Could not open automatic history. Install the complete Listi package.");
       return;
     }
-    if (m->what == Listi::kAlbumView) {
+    if (m->what == Listi::kAlbumView || m->what == Listi::kAudiobooksView ||
+        m->what == Listi::kPodcastsView) {
       if (PromptBlocksCommand()) return;
       const int side = split->Source();
       const auto &pane = *panes[side];
       if (split->Panel(side).Current() == PanelPage::Files && pane.LocationValid() &&
-          !pane.IsSearchList() && pane.Path()[0] == '/')
-        Listi::OpenAlbumWindow(pane.Path());
+          !pane.IsSearchList() && pane.Path()[0] == '/') {
+        if (m->what == Listi::kAlbumView)
+          Listi::OpenAlbumWindow(pane.Path());
+        else
+          Listi::OpenSpokenWindow(pane.Path(), m->what == Listi::kPodcastsView);
+      }
       return;
     }
     if (m->what == Listi::kOpenSavedFolderHistory) {

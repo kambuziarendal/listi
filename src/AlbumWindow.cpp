@@ -256,7 +256,7 @@ class AlbumWindow : public BWindow {
     tracks = std::move(result->album.tracks);
     if (tracks.empty()) {
       editionStatus->SetText("");
-      Status("No local MP3 or FLAC tracks were found.");
+      Status("No supported local music files were found.");
       return;
     }
     localArt = std::move(result->cover);
