@@ -18,6 +18,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <fs_attr.h>
 #include <iterator>
 #include <sys/stat.h>
 #include <utime.h>
