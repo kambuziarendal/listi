@@ -11,15 +11,15 @@ The [tested milestone index](https://github.com/kambuziarendal/listi/blob/docs/r
 - **E-books.** The Ebook folder label is for EPUB reading; Audiobook is a distinct listening label. Inspector and Quick view render EPUB pages locally with Previous and Next.
 - **Upload to servers.** The two-pane Copy workflow supports local regular files to FTP and implicit FTPS under server-assigned names. For an exact name, use SFTP on a server that supports non-replacing publication. See [network locations](GUIDE.md#network-locations) for the limits.
 
-## Before beta: trustworthy file operations
+## Trustworthy file operations
 
 - **Ordinary local rename: verified on Haiku R1/beta6 (BFS, QEMU).** A file or populated folder can be renamed through the normal UI. Native tests also checked that contents and BFS attributes survive and that an occupied name is refused without offering Replace. We accept [Haiku’s check-then-rename race](GUIDE.md#rename-one-file-or-folder) for a single local rename, not for batch operations.
 - **Interrupt a transfer without losing track of the originals.** Keep the browser usable when a device stops responding. Distinguish a cancellation request from a stopped write, report files already delivered, and leave enough information to inspect both sides before retrying. A physical FAT USB disconnect during a write has caused a kernel panic. Do not repeat that test. See the [USB incident record](VERIFICATION.md#physical-usb-disconnect-during-copy).
 - **Check metadata as well as file bytes.** Exercise moves between archives, filesystems and server folders that represent names, ownership, attributes or timestamps differently. If the destination cannot preserve required information, retain the source and explain what happened.
 - **Measure browsing under load.** Compare navigation and cancellation with Tracker on the same Haiku hardware, and measure trees of small files separately from large copies. The existing [folder refresh measurements](VERIFICATION.md#folder-refresh-measurements-0380-development) are from a VM, not a hardware comparison.
-- **Closed BFS package qualified.** See the [tested artifact and its limits](VERIFICATION.md#closed-bfs-test-candidate). Public beta remains on hold pending the physical FAT/USB issue. For subsequent candidates: Keep portable checks, native Haiku tests and installed-package tests distinct. Record which package, hardware or VM and filesystem were actually exercised; do not infer support for a different server or device. See [qualification gates](CI.md).
+- **Keep building and testing throughout alpha.** There is no locked beta candidate. Test each increment on Haiku before merging, and qualify the actual installable package for each [public alpha](https://github.com/kambuziarendal/listi/releases). Reserve the broader stress and regression campaign for a future beta cutoff. Earlier BFS/USB evidence remains [documented](VERIFICATION.md#physical-usb-disconnect-during-copy).
 
-## Operations withheld in beta
+## Current operation limits
 
 - **Bulk rename beyond regular files:** [Apply and Undo for ordinary local files](GUIDE.md#bulk-rename) must not be generalized to directories or special entries by replacing a reserved destination with a blind rename. Support additional entry types only where publication and recovery can preserve unrelated entries.
 - **FTP and FTPS replacement or rename:** The upload path asks the server to create a new file with STOU; it does not rename a staged file over a chosen name. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option.
