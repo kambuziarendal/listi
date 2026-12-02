@@ -12,6 +12,10 @@
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <NodeInfo.h>
+#include <Entry.h>
+#include <Path.h>
+#include <Query.h>
+#include <Volume.h>
 #include <StringView.h>
 #include <TextControl.h>
 #include <TextView.h>
@@ -106,7 +110,8 @@ int main() {
   BApplication app("application/x-vnd.Listi-file-comment-test");
   char pattern[] = "/boot/home/Listi-comment-XXXXXX";
   assert(mkdtemp(pattern));
-  const fs::path root(pattern), source = root / "proof.png";
+  const fs::path fixture(pattern), root = fixture / "scope", source = root / "proof.png";
+  assert(fs::create_directory(root));
   const std::string payload("image\0proof", 11);
   std::ofstream(source, std::ios::binary) << payload;
   std::ofstream(root / "other.png") << payload;
@@ -119,7 +124,7 @@ int main() {
   Preferences prefs;
   prefs.workspace = Workspace::tviskipt;
   BrowserRequest request;
-  request.path = pattern;
+  request.path = root.c_str();
   auto browser = CreateMainWindow(prefs, {}, {}, false, {}, false, request);
   browser->Show();
   Wait("select proof.png", [&] {
@@ -158,6 +163,29 @@ int main() {
          readback == marker);
   puts("PASS Files > Properties > File comment: create, read, shorten and discard; independent native type, bytes, MIME and marker");
 
+  // A matching sibling outside the scope must not appear in the search.
+  const auto outside = fixture / "proof.png";
+  std::ofstream(outside) << "out of scope";
+  BNode sibling(outside.c_str());
+  const char comment[] = "Harbor light";
+  assert(sibling.WriteAttr("Media:Comment", B_STRING_TYPE, 0, comment, sizeof(comment)) == sizeof(comment));
+  const char predicate[] = "(name==\"*.png\")&&(Media:Comment==\"Harbor light\")";
+  node_ref identity;
+  assert(node.GetNodeRef(&identity) == B_OK);
+  BVolume volume(identity.device);
+  BQuery query;
+  assert(query.SetVolume(&volume) == B_OK && query.SetPredicate(predicate) == B_OK && query.Fetch() == B_OK);
+  BEntry entry;
+  BPath path;
+  bool foundSource = false, foundSibling = false;
+  status_t next;
+  while ((next = query.GetNextEntry(&entry)) == B_OK) {
+    assert(entry.GetPath(&path) == B_OK);
+    if (source == path.Path()) foundSource = true;
+    if (outside == path.Path()) foundSibling = true;
+  }
+  fprintf(stderr, "BQuery end=%d scope=%s source=%d outside=%d\n", int(next), root.c_str(), foundSource, foundSibling);
+  assert(next == B_ENTRY_NOT_FOUND && foundSource && foundSibling);
   Menu(*browser, kSearch);
   auto search = Window(app, "Listi: Find files");
   assert(search->Lock());
@@ -165,15 +193,27 @@ int main() {
   formula->SetValue(B_CONTROL_ON);
   assert(formula->Invoke() == B_OK);
   auto expression = static_cast<BTextControl *>(search->FindView("search expression"));
-  expression->SetText("(name==\"*.png\")&&(Media:Comment==\"Harbor light\")");
+  expression->SetText(predicate);
   search->Unlock();
   Click(*search, "Search");
+  std::string previousStatus;
   Wait("only the commented image in the scoped query", [&] {
     return Locked(*search, [&] {
       auto results = static_cast<Listi::SearchResultsView *>(search->FindView("search results"));
       auto status = static_cast<BStringView *>(search->FindView("search status"));
+      if (previousStatus != status->Text()) {
+        previousStatus = status->Text();
+        fprintf(stderr, "scope=%s submitted=%s formula=%d expression=%s status=%s rows=%d\n",
+                static_cast<BTextControl *>(search->FindView("search scope"))->Text(),
+                static_cast<BStringView *>(search->FindView("result scope"))->Text(),
+                int(formula->Value()), expression->Text(), status->Text(), int(results->CountRows()));
+        for (int i = 0; i < results->CountRows(); ++i)
+          fprintf(stderr, "row: %s/%s\n", static_cast<BStringField *>(results->RowAt(i)->GetField(1))->String(),
+                  static_cast<BStringField *>(results->RowAt(i)->GetField(0))->String());
+      }
       return strstr(status->Text(), "Complete snapshot") && results->CountRows() == 1 &&
-             !strcmp(static_cast<BStringField *>(results->RowAt(0)->GetField(0))->String(), "proof.png");
+             !strcmp(static_cast<BStringField *>(results->RowAt(0)->GetField(0))->String(), "proof.png") &&
+             root == static_cast<BStringField *>(results->RowAt(0)->GetField(1))->String();
     });
   });
   assert(search->Lock());
@@ -212,5 +252,5 @@ int main() {
   if (getenv("LISTI_KEEP_COMMENT_FIXTURE"))
     printf("Tracker fixture: %s\n", source.c_str());
   else
-    fs::remove_all(root);
+    fs::remove_all(fixture);
 }
