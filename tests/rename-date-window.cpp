@@ -421,8 +421,12 @@ int main() {
     rows->SetFocusRow(selected, true);
     rows->SelectionChanged();
     auto field = Control<BTextControl>(*batch, "row-name");
+    auto reset = Control<BButton>(*batch, "reset-row-name");
     Wait(*batch, "selected source in row editor", [&] {
-      return field->IsEnabled() && !strcmp(field->Text(), source);
+      // The previous row's override can equal this source (A -> B in a swap).
+      // Only the newly selected, untouched row has Use rules disabled.
+      return rows->CurrentSelection() == selected && field->IsEnabled() &&
+             !strcmp(field->Text(), source) && !reset->IsEnabled();
     });
     field->SetText(newName);
     Click(*batch, "Set name");
