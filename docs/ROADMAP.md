@@ -4,6 +4,8 @@ Listi is a native Haiku file manager for people who work with selections and a s
 
 ## In development
 
+The [tested milestone index](https://github.com/kambuziarendal/listi/blob/docs/reviewed-roadmap-5415/docs/ROADMAP.md#in-development) links each published working branch to its guide and regression tests. It is separate from a beta release.
+
 - **Local music and spoken audio.** This branch reads music tags without BFS attributes; AcoustID/MusicBrainz recognition is an explicit action, not a side effect of browsing. [Audiobooks and podcasts](SPOKEN.md) use local files and keep playback progress outside the media files.
 - **Upload to servers.** The two-pane Copy workflow supports local regular files to FTP and implicit FTPS under server-assigned names. For an exact name, use SFTP on a server that supports non-replacing publication. See [network locations](GUIDE.md#network-locations) for the limits.
 
