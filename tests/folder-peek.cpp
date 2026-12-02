@@ -4,6 +4,7 @@
 #include "PanelTools.h"
 #include "SavedSearches.h"
 #include <Application.h>
+#include <File.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <MessageFilter.h>
@@ -47,7 +48,7 @@ public:
   }
 };
 
-int main() {
+int main(int argc, char **argv) {
   BApplication app("application/x-vnd.Listi-folder-peek-test");
   char temp[] = "/boot/home/listi-peek-XXXXXX";
   assert(mkdtemp(temp));
@@ -68,6 +69,13 @@ int main() {
   unavailable = (root / "row-68").string();
   slow = (root / "row-67").string();
   Preferences prefs;
+  const bool restarted = argc == 3 && !strcmp(argv[2], "restart");
+  if (restarted) {
+    BFile file(argv[1], B_READ_ONLY);
+    BMessage saved;
+    assert(saved.Unflatten(&file) == B_OK);
+    prefs.Load(saved);
+  }
   prefs.workspace = Workspace::tviskipt;
   BrowserRequest request;
   request.path = temp;
@@ -159,6 +167,7 @@ int main() {
   auto downstream = [&](BWindow *owner, BView *view) {
     auto witness = new KeyWitness;
     view->AddFilter(witness);
+    owner->Unlock();
     int expected = 0;
     for (int key = B_F1_KEY; key <= B_F12_KEY; ++key) {
       for (int mask = 0; mask < 16; ++mask) {
@@ -171,7 +180,6 @@ int main() {
         ++expected;
       }
     }
-    owner->Unlock();
     BMessage barrier(B_GET_SUPPORTED_SUITES), reply;
     assert(BMessenger(owner).SendMessage(&barrier, &reply) == B_OK);
     assert(owner->Lock());
@@ -181,6 +189,13 @@ int main() {
   };
   pointAt("row-65");
   downstream(window, focus);
+  if (restarted) {
+    set_mouse_position(int32(oldPointer.x), int32(oldPointer.y));
+    window->Quit();
+    fs::remove_all(root);
+    puts("PASS restarted process: saved disabled preference leaves all function keys at the focused handler");
+    return 0;
+  }
   window->MenusBeginning();
   auto *peekItem = dynamic_cast<BMenuBar *>(window->FindView("menu"))->FindItem(kPeekFolder);
   assert(peekItem && peekItem->IsEnabled() && static_cast<BInvoker *>(peekItem)->Invoke() == B_OK);
@@ -230,17 +245,13 @@ int main() {
   disable.AddBool("commanderKeys", false);
   window->MessageReceived(&disable);
   downstream(window, focus);
-  Preferences restored;
-  prefs.ApplyShared(disable);
-  restored.Load(prefs.Save());
-  auto *reopened = CreateMainWindow(restored, {}, {}, false, {}, false, request);
-  reopened->Show();
-  assert(reopened->Lock());
-  auto &reopenedPane = static_cast<Listi::PanelTools *>(reopened->FindView("first panel tools"))->Files();
-  reopenedPane.FocusList();
-  downstream(reopened, reopened->CurrentFocus());
-  reopened->Quit();
-  puts("PASS F1-F12 and modifier combinations reach focus when default/off/reopened; menu peek independent of F3");
+  if (argc >= 2) {
+    prefs.ApplyShared(enable);
+    prefs.ApplyShared(disable);
+    BFile file(argv[1], B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
+    assert(prefs.Save().Flatten(&file) == B_OK);
+  }
+  puts("PASS F1-F12 and modifier combinations reach focus when default/off; menu peek independent of F3");
   set_mouse_position(int32(oldPointer.x), int32(oldPointer.y));
   window->Quit();
   std::string payload;

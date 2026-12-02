@@ -393,6 +393,11 @@ def run():
         if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")
                 and os.getenv("LISTI_QUALIFICATION_LINK_IMAGE")):
             run_hardlink_case(binary, name, os.environ["LISTI_QUALIFICATION_LINK_IMAGE"])
+        elif name == "folder-peek":
+            with tempfile.TemporaryDirectory(prefix="listi-commander-") as tmp:
+                settings = Path(tmp) / "settings"
+                for phase in ("initial", "restart"):
+                    subprocess.run([binary, settings, phase], cwd=ROOT, check=True, timeout=90)
         elif name == "selection-action":
             with tempfile.TemporaryDirectory(prefix="listi-selection-") as tmp:
                 folder = Path(tmp).resolve()
