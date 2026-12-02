@@ -45,13 +45,16 @@ std::string Time(int64_t durationMs) {
 std::string AlbumHeading(const std::vector<AlbumTrack> &tracks, size_t begin,
                          size_t end) {
   const auto &first = tracks[begin].tags;
-  const auto &artist = first.albumArtist.empty() ? first.artist : first.albumArtist;
+  const std::string *performer = nullptr;
   bool variousArtists = false, variousYears = false;
   bool missingTime = false, timeOverflow = false;
   int64_t durationMs = 0;
   for (size_t i = begin; i < end; ++i) {
     const auto &tags = tracks[i].tags;
-    variousArtists |= artist != (tags.albumArtist.empty() ? tags.artist : tags.albumArtist);
+    if (!tags.artist.empty()) {
+      if (!performer) performer = &tags.artist;
+      else if (*performer != tags.artist) variousArtists = true;
+    }
     variousYears |= first.year != tags.year;
     missingTime |= tags.durationMs <= 0;
     if (tags.durationMs > 0) {
@@ -67,8 +70,10 @@ std::string AlbumHeading(const std::vector<AlbumTrack> &tracks, size_t begin,
     duration = "Total duration out of range";
   else if (durationMs > 0)
     duration = Time(durationMs) + (missingTime ? " known time" : " total");
-  return Text(first.album, "Unknown album") + "  /  " +
-         (variousArtists ? "Various artists" : Text(artist, "Unknown artist")) + "  /  " +
+  std::string performers = "Track artist: unknown";
+  if (variousArtists) performers = "Various track artists";
+  else if (performer) performers = "Track artist: " + DisplayPathBytes(*performer);
+  return Text(first.album, "Unknown album") + "  /  " + performers + "  /  " +
          (variousYears ? "Year varies" : year) + "  /  " + duration;
 }
 
