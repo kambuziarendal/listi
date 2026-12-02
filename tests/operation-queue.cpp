@@ -358,6 +358,7 @@ int main(){
    if (!viewport->ConvertToScreen(viewport->Bounds()).Contains(c->ConvertToScreen(c->Bounds()))) return false;
    return !a->IsHidden() && strstr(a->Text(), "Waiting for decision") && rows->ChildAt(0) == a->Parent() &&
           rows->ChildAt(1) == b->Parent() && rows->ChildAt(2) == c->Parent() &&
+          a->Frame().left == b->Frame().left && b->Frame().left == c->Frame().left &&
           b->CurrentValue() == 0 && c->CurrentValue() == 0 &&
           std::string(b->Text()) == "Waiting" && std::string(c->Text()) == "Waiting";
  }), "active and both waiting jobs have visible ordered individual progress bars");
@@ -366,7 +367,8 @@ int main(){
    auto *label = dynamic_cast<BStringView *>(rowBar(pending)->Parent()->ChildAt(0));
    return label && std::string(label->Text()) == "Create archive: item0 (+50)" &&
           detailButton && std::string(detailButton->Label()) == "Show details" &&
-          questionPath->IsHidden() && repeat->IsHidden() && !skip->IsHidden() &&
+          cancelJob->IsHidden() && !window->FindView("Abort")->IsHidden() &&
+          !pause->IsHidden() && questionPath->IsHidden() && repeat->IsHidden() && !skip->IsHidden() &&
           !summary->IsHidden() && std::string(summary->Text()).find("item0") != std::string::npos &&
           window->FindView("history")->IsHidden() && window->FindView("progress")->IsHidden();
  }), "compact conflict shows its question and choices, not duplicate progress or history");
@@ -446,7 +448,10 @@ int main(){
            conflictText == summary->Text(),
        "pending cancellation leaves the displayed active conflict alone");
  window->FindView("operations")->MessageReceived(&oldPause);
- check(std::string(pause->Label()) == "Resume", "active job can be paused");
+ check(!pause->IsHidden() && std::string(pause->Label()) == "Resume", "paused job offers Resume during a decision");
+ window->FindView("operations")->MessageReceived(&oldPause);
+ check(!pause->IsHidden() && std::string(pause->Label()) == "Pause", "paused job resumes during a decision");
+ window->FindView("operations")->MessageReceived(&oldPause);
  window->FindView("operations")->MessageReceived(&oldCancel);
  check(!window->queue->CancelOperation(active) &&
            !window->queue->Answer(Decision::Replace,

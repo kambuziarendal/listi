@@ -223,11 +223,15 @@ class ProgressView : public BView {
         progress->SetTo(0, id == rowOperation ? "Running" : "Waiting");
         auto *name = new BStringView("job selection", names->brief.c_str());
         name->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
+        name->SetExplicitPreferredSize(BSize(160, B_SIZE_UNSET));
+        name->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
         name->SetTruncation(B_TRUNCATE_END);
         auto *group = new BGroupView(B_HORIZONTAL, 8);
         progress->SetExplicitMinSize(BSize(140, B_SIZE_UNSET));
         group->AddChild(name);
         group->AddChild(progress);
+        if (auto *first = static_cast<BGroupView *>(queueRows->ChildAt(0)))
+          group->GroupLayout()->AlignLayoutWith(first->GroupLayout(), B_HORIZONTAL);
         queueRows->AddChild(group);
         rowBars.emplace(id, progress);
       }
@@ -341,6 +345,7 @@ class ProgressView : public BView {
     if (show == choicesVisible)
       return;
     choicesVisible = show;
+    Listi::SetViewVisible(cancelButton, activeOperation && !show);
     Listi::SetViewVisible(summary, show);
     UpdateRunningBar();
     if (!show) {
