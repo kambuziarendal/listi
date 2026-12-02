@@ -25,16 +25,20 @@
 
 namespace fs = std::filesystem;
 namespace {
-void SetDate(const fs::path &file, int year, int month, int day) {
+time_t LocalNoon(int year, int month, int day) {
   struct tm local {};
   local.tm_year = year - 1900;
   local.tm_mon = month - 1;
   local.tm_mday = day;
   local.tm_hour = 12;
   local.tm_isdst = -1;
-  utimbuf times {};
-  times.actime = times.modtime = mktime(&local);
-  assert(times.modtime != -1 && utime(file.c_str(), &times) == 0);
+  const auto value = mktime(&local);
+  assert(value != -1);
+  return value;
+}
+void SetDate(const fs::path &file, time_t value) {
+  utimbuf times{value, value};
+  assert(utime(file.c_str(), &times) == 0);
 }
 std::string Read(const fs::path &file) {
   std::ifstream stream(file, std::ios::binary);
@@ -85,7 +89,7 @@ template <class F> void Wait(BWindow &window, const char *step, F ready) {
     assert(window.Lock());
   }
   fprintf(stderr, "Timed out: %s\n", step);
-  for (const char *key : {"question", "history", "status"})
+  for (const char *key : {"question", "operation attention text", "history", "status"})
     if (auto view = dynamic_cast<BTextView *>(window.FindView(key)))
       fprintf(stderr, "%s: %s\n", key, view->Text());
   abort();
@@ -129,10 +133,10 @@ int main() {
   const fs::path folder(pattern);
   const std::string payload("r\0s", 3);
   const auto first = folder / "alpha.txt", second = folder / "beta.txt";
-  std::ofstream(first, std::ios::binary) << payload;
-  std::ofstream(second) << "beta bytes";
-  SetDate(first, 2004, 2, 29);
-  SetDate(second, 2019, 12, 31);
+  const FileContents alpha{payload, 11, LocalNoon(2004, 2, 29)};
+  const FileContents beta{"beta bytes", 22, LocalNoon(2019, 12, 31)};
+  WriteFixture(first, alpha);
+  WriteFixture(second, beta);
 
   Preferences prefs;
   prefs.workspace = Workspace::tviskipt;
@@ -229,7 +233,9 @@ int main() {
     return names["alpha.txt"] == "2004-02-29-alpha.txt" && names["beta.txt"] == "2019-12-31-beta.txt";
   });
   closeBatch(*batch, "Close");
-  assert(Read(first) == payload && Read(second) == "beta bytes");
+  VerifyFile(first, alpha);
+  VerifyFile(second, beta);
+  assert(!fs::exists(folder / "2004-02-29-alpha.txt") && !fs::exists(folder / "2019-12-31-beta.txt"));
   puts("PASS Files > Bulk rename: 2004-02-29-alpha.txt and 2019-12-31-beta.txt; closing leaves originals");
 
   auto editDate = [&](const char *name, const std::string &pattern, const char *control) {
@@ -248,6 +254,14 @@ int main() {
     editDate(name, "{mtime}-" + std::string(name), "expand rename date");
     Wait(*browser, "expanded inline preview", [&] {
       return Control<BStringView>(*browser, "date name preview")->Text() == std::string("New name: ") + expected;
+    });
+  };
+  // Inline validation reports to the owner window, before a job is enqueued.
+  // The history detail view only displays the currently selected receipt.
+  auto waitForRefusal = [&](const char *reason) {
+    Wait(*browser, reason, [&] {
+      auto *notice = dynamic_cast<BTextView *>(browser->FindView("operation attention text"));
+      return notice && !notice->IsHidden() && strstr(notice->Text(), reason);
     });
   };
   const char *dated = "2004-02-29-alpha.txt";
@@ -271,32 +285,31 @@ int main() {
   assert(fs::remove(folder / dated));
 
   prepare("alpha.txt", dated);
-  SetDate(first, 2004, 3, 1);
+  const auto changedTime = LocalNoon(2004, 3, 1);
+  SetDate(first, changedTime);
   Click(*browser, "Rename");
-  Wait(*browser, "stale date refused", [&] {
-    auto history = dynamic_cast<BTextView *>(browser->FindView("history"));
-    return history && strstr(history->Text(), "File modification date changed");
-  });
-  assert(!fs::exists(folder / dated) && Read(first) == payload);
-  SetDate(first, 2004, 2, 29);
+  waitForRefusal("File modification date changed. Refresh and preview the name again.");
+  VerifyFile(first, {alpha.bytes, alpha.attribute, changedTime});
+  assert(!fs::exists(folder / dated) && !fs::exists(folder / "2004-03-01-alpha.txt"));
+  SetDate(first, alpha.modified);
   puts("PASS modification date changed after preview: no stale name submitted");
 
-  auto confirm = [&](const char *name, const char *expected, const std::string &bytes) {
+  auto confirm = [&](const char *name, const char *expected, const FileContents &contents) {
     prepare(name, expected);
     Click(*browser, "Rename");
     Wait(*browser, "confirmed name on disk", [&] { return fs::exists(folder / expected); });
-    assert(!fs::exists(folder / name) && Read(folder / expected) == bytes);
+    assert(!fs::exists(folder / name));
+    VerifyFile(folder / expected, contents);
     printf("PASS confirmed %s -> %s; exact source bytes retained\n", name, expected);
   };
-  confirm("alpha.txt", dated, payload);
-  confirm("beta.txt", "2019-12-31-beta.txt", "beta bytes");
+  confirm("alpha.txt", dated, alpha);
+  confirm("beta.txt", "2019-12-31-beta.txt", beta);
   std::string metadata(PhotoFixture::exif, sizeof(PhotoFixture::exif) - 1);
   const auto photo = folder / "camera.JPG", target = folder / "2026-01-02-camera.JPG";
   const auto jpeg = PhotoFixture::Jpeg(metadata);
-  const auto save = [&](const std::string &bytes) {
-    std::ofstream(photo, std::ios::binary) << bytes;
-    SetDate(photo, 1998, 7, 3);
-  };
+  const auto photoTime = LocalNoon(1998, 7, 3);
+  auto photoContents = [&](const std::string &bytes) { return FileContents{bytes, 33, photoTime}; };
+  auto save = [&](const std::string &bytes) { WriteFixture(photo, photoContents(bytes)); };
   auto previewPhoto = [&](const char *expected) {
     editDate("camera.JPG", "{exifdate}-camera.JPG", "expand capture date");
     Wait(*browser, "EXIF date preview or explicit refusal", [&] {
@@ -333,16 +346,15 @@ int main() {
   previewPhoto("New name: 2026-01-02-camera.JPG");
   save(PhotoFixture::Jpeg(invalid));
   Click(*browser, "Rename");
-  Wait(*browser, "changed EXIF refused", [&] {
-    auto history = dynamic_cast<BTextView *>(browser->FindView("history"));
-    return history && strstr(history->Text(), "EXIF capture date changed");
-  });
-  assert(Read(photo) == PhotoFixture::Jpeg(invalid) && !fs::exists(target));
+  waitForRefusal("EXIF capture date changed or unavailable. Preview the name again.");
+  VerifyFile(photo, photoContents(PhotoFixture::Jpeg(invalid)));
+  assert(!fs::exists(target) && !fs::exists(folder / "1998-07-03-camera.JPG"));
   save(jpeg);
   previewPhoto("New name: 2026-01-02-camera.JPG");
   Click(*browser, "Rename");
   Wait(*browser, "renamed JPEG", [&] { return fs::exists(target); });
-  assert(!fs::exists(photo) && Read(target) == jpeg);
+  assert(!fs::exists(photo));
+  VerifyFile(target, photoContents(jpeg));
   puts("PASS Files > Rename: capture 2026-01-02, mtime 1998-07-03, camera.JPG -> 2026-01-02-camera.JPG, exact JPEG bytes; cancel, collision and stale capture preserved");
   // Exercise the Files menu with four selected paths and an unrelated occupant.
   auto earlier = metadata;
@@ -353,7 +365,7 @@ int main() {
       {"cam-bad.JPG", PhotoFixture::Jpeg(invalid)}};
   for (const auto &[name, bytes] : images) {
     std::ofstream(folder / name, std::ios::binary) << bytes;
-    SetDate(folder / name, 1998, 7, 3);
+    SetDate(folder / name, photoTime);
   }
   batch = openBatch("cam-*.JPG", images.size());
   auto rows = Control<BColumnListView>(*batch, "rename preview");
@@ -502,25 +514,24 @@ int main() {
     assert(!fs::exists(folder / name));
   }
   const auto changedDate = folder / "mtime-change.txt";
-  FileContents changed{"same source bytes", 79, 1000700000};
+  FileContents changed{"same source bytes", 79, LocalNoon(2001, 9, 17)};
   WriteFixture(changedDate, changed);
   batch = openBatch("mtime-change.txt", 1);
   rows = Control<BColumnListView>(*batch, "rename preview");
   Control<BTextControl>(*batch, "Prefix:")->SetText("{mtime}-");
   EnableDate(*batch);
   Click(*batch, "Update preview");
+  const char *oldDateTarget = "2001-09-17-mtime-change.txt";
   Wait(*batch, "mtime-change batch ready", [&] {
-    return rows->CountRows() == 1 &&
+    return rows->CountRows() == 1 && rowMatches("mtime-change.txt", oldDateTarget, "Valid name") &&
            Control<BButton>(*batch, "apply-rename")->IsEnabled();
   });
-  const std::string oldDateTarget(
-      static_cast<BStringField *>(rows->RowAt(0)->GetField(1))->String());
-  SetDate(changedDate, 2006, 4, 17);
-  changed.modified = FileStat(changedDate).st_mtime;
+  changed.modified = LocalNoon(2006, 4, 17);
+  SetDate(changedDate, changed.modified);
   closeBatch(*batch, "Apply rename");
   waitForResult("Bulk rename: 0 completed", true);
   VerifyFile(changedDate, changed);
-  assert(!fs::exists(folder / oldDateTarget));
+  assert(!fs::exists(folder / oldDateTarget) && !fs::exists(folder / "2006-04-17-mtime-change.txt"));
   puts("PASS modification date changed after bulk preview: no stale name was applied");
 
   // A failed batch must not replace the last successful Undo.
