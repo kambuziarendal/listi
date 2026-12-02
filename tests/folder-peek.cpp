@@ -40,6 +40,12 @@ int main() {
   for (int i = 0; i < 80; ++i)
     fs::create_directory(root / ("row-" + std::to_string(i)));
   fs::copy_file("tests/inspector-still.png", root / "row-64" / "cover.png");
+  std::string twelveRows;
+  for (char letter = 'a'; letter <= 'l'; ++letter) {
+    const std::string name(1, letter);
+    assert(std::ofstream(root / "row-63" / name) << "entry");
+    twelveRows += name + "\n";
+  }
   auto target = root / "row-65";
   fs::create_directory(target / "child");
   assert(std::ofstream(target / "child" / "not-immediate") << "nested");
@@ -111,8 +117,16 @@ int main() {
         assert(popup->Lock());
         auto contents = dynamic_cast<BTextView *>(popup->FindView("peek contents"));
         auto *art = popup->FindView("peek cover");
-        if (!wanted || (contents && !strcmp(contents->Text(), wanted) && art &&
-                        !art->IsHidden(art) == wantCover)) ++count;
+        bool visible = contents && wanted && !strcmp(contents->Text(), wanted) &&
+                       art && !art->IsHidden(art) == wantCover;
+        if (visible && twelveRows == wanted) {
+          float height = 0;
+          BPoint last = contents->PointAt(contents->TextLength() - 2, &height);
+          last.y += height - 1;
+          visible = contents->Bounds().Contains(contents->PointAt(int32(0))) &&
+                    contents->Bounds().Contains(last);
+        }
+        if (!wanted || visible) ++count;
         popup->Unlock();
       }
     }
@@ -135,6 +149,7 @@ int main() {
     assert(window->CurrentFocus() == focus && pane.Selected() == selection &&
            surface->Bounds().LeftTop() == scroll && pane.Path() == root.string());
   };
+  exercise("row-63", twelveRows.c_str());
   exercise("row-64", "cover.png\n", true);
   exercise("row-65", "child/\nvisible\n");
   exercise("row-66", "Empty folder.");

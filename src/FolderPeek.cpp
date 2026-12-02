@@ -65,6 +65,19 @@ public:
   }
 };
 
+// A read-only BTextView normally negotiates height from its current text.
+// The initial one-line loading message must not size the listing viewport.
+class PeekContents : public BTextView {
+public:
+  PeekContents() : BTextView("peek contents") {
+    MakeEditable(false);
+    MakeSelectable(false);
+    SetWordWrap(false);
+    SetExplicitAlignment(BAlignment(B_ALIGN_USE_FULL_WIDTH, B_ALIGN_USE_FULL_HEIGHT));
+  }
+  bool HasHeightForWidth() override { return false; }
+};
+
 class PeekWindow : public BWindow {
   BTextView *contents;
   CoverView *cover;
@@ -90,15 +103,13 @@ public:
            std::clamp(screen.y + 16, frame.top, std::max(frame.top, frame.bottom - Bounds().Height())));
     auto title = new BStringView("peek title", DisplayPathBytes(entry.path).c_str());
     title->SetTruncation(B_TRUNCATE_MIDDLE);
-    contents = new BTextView("peek contents");
-    contents->MakeEditable(false);
-    contents->MakeSelectable(false);
-    contents->SetWordWrap(false);
+    title->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, title->PreferredSize().height));
+    contents = new PeekContents;
     contents->SetText("Reading folder…");
     cover = new CoverView("peek cover", 88);
     cover->SetToolTip("Album artwork");
-    BLayoutBuilder::Group<>(this, B_VERTICAL, 4).SetInsets(8).Add(title)
-        .AddGroup(B_HORIZONTAL, 6).Add(cover).Add(contents).End();
+    BLayoutBuilder::Group<>(this, B_VERTICAL, 4).SetInsets(8).Add(title, 0)
+        .AddGroup(B_HORIZONTAL, 6).Add(cover, 0).Add(contents).End();
     cover->Hide();
     StartWatching(BMessenger(be_app), kMusicRecognitionApplied);
     reader = CreateDirectoryScanner(BMessenger(this), generation, delivery);
@@ -202,7 +213,8 @@ public:
     if (buttons) return B_DISPATCH_MESSAGE;
     const auto screen = focus->ConvertToScreen(point);
     const PaneEntry *entry = nullptr;
-    for (auto *v = window->FindView(window->ConvertFromScreen(screen)); v; v = v->Parent()) {
+    auto *hovered = window->FindView(window->ConvertFromScreen(screen));
+    for (auto *v = hovered; v; v = v->Parent()) {
       if (auto *details = dynamic_cast<FileDetails *>(v)) entry = details->EntryAtScreen(screen);
       if (auto *grid = dynamic_cast<FileGrid *>(v)) entry = grid->EntryAtScreen(screen);
       if (auto *columns = dynamic_cast<MillerColumns *>(v)) entry = columns->EntryAtScreen(screen);
@@ -215,6 +227,12 @@ public:
     }
     if (!entry || entry->device < 0 || entry->node < 0)
       return B_DISPATCH_MESSAGE;
+    for (auto *v = hovered; v; v = v->Parent()) {
+      if (v->ToolTip()) {
+        v->HideToolTip();
+        break;
+      }
+    }
     auto *peek = new PeekWindow(*window, screen, *entry);
     popup = BMessenger(peek);
     peek->Show();
