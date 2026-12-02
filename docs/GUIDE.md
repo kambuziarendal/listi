@@ -1214,6 +1214,27 @@ existing index instead of replacing it, and checks whether a native query
 returns the selected entry. Creating an index does not rewrite or backfill old
 attributes. Use Find files' volume query mode to search an indexed attribute.
 
+## Label a local media folder
+
+Open the folder in the active Files pane and choose **Files → Media type of
+current folder…**. Listi checks the files when you ask, not while you browse.
+If Haiku recognizes every file as audio, choose **Music**, **Podcast** or
+**Audiobook** yourself. If every file contains video, choose **Video**.
+The choice is about the folder, not the genre of its tracks. An audio-only
+MP4 counts as audio if the installed reader recognizes its tracks.
+
+The check includes hidden entries. An empty folder, a mix of audio and video,
+an unrecognized file, a sidecar such as cover art, a symbolic link or a
+subfolder prevents a new label. Listi does not follow links or inspect
+subfolders for this action. Only writable folders on local BFS can be marked.
+
+The choice is saved as the folder's `Listi:MediaFolderKind` attribute.
+Reopen the same command to see the saved label, open the corresponding
+audio view explicitly, or choose **Remove label**. Video stays in Files.
+Opening the folder does not launch a player, change the media files or change
+what happens when you double-click a file. Listi leaves an unrecognized
+attribute value alone.
+
 ## Filtering and search
 
 A panel's name filter is a local view filter, not recursive search or shell

@@ -19,7 +19,7 @@ SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
 REQUIRED = """
 file-operation-faults trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
-operation-queue copy-destination-rate photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
+operation-queue copy-destination-rate media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
 archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare compare-selected-copy duplicate-review checksum-manifest-core file-parts-core
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
@@ -36,6 +36,7 @@ audit-io theme-text connection-defaults ssh-key-format folder-history folder-his
 """.split()
 
 WRAPS = {
+    "media-folder-kind": ["_Z12SettingsPathPKc"],
     "board-status-details": ["_ZN10BPopUpMenu2GoE6BPointbbb"],
     "archive-replacement": ["write"],
     "sevenzip-backend": ["dlopen"],
@@ -395,6 +396,9 @@ def run():
         if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")
                 and os.getenv("LISTI_QUALIFICATION_LINK_IMAGE")):
             run_hardlink_case(binary, name, os.environ["LISTI_QUALIFICATION_LINK_IMAGE"])
+        elif name == "media-folder-kind":
+            import runpy
+            runpy.run_path(str(ROOT / "tests/media-folder-kind/run.py"))["run"](binary, ROOT)
         elif name == "folder-peek":
             with tempfile.TemporaryDirectory(prefix="listi-commander-") as tmp:
                 settings = Path(tmp) / "settings"

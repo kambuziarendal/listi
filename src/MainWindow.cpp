@@ -10,6 +10,7 @@
 #include <sys/utsname.h>
 #include "MainWindow.h"
 #include "PhotoCalendar.h"
+#include "MediaFolderKindWindow.h"
 #include "SelectionQuickView.h"
 #include <DiskDeviceRoster.h>
 #include "GitHubAccount.h"
@@ -1050,6 +1051,8 @@ public:
       menu->FindItem(command)->SetEnabled(localFolder);
     menu->FindItem(Listi::kFolderPlay)->SetEnabled(localFolder && prefs.embeddedPlayback);
     menu->FindItem(kPhotoCalendar)->SetEnabled(localFolder);
+    menu->FindItem(Listi::kInspectMediaFolder)->SetEnabled(localFolder &&
+        !pane.IsScanning() && pane.FolderIdentity().second >= 0);
     menu->FindItem(Listi::kBrowseSelection)->SetEnabled(filePage && !split->SelectionView() &&
         !actionArea->Pending() && Listi::SelectionQuickView::CanOpen(pane));
     for (uint32 preset : {kMusicColumns, kMailColumns}) {
@@ -1354,6 +1357,17 @@ public:
         else
           Listi::OpenSpokenWindow(pane.Path(), m->what == Listi::kPodcastsView);
       }
+      return;
+    }
+    if (m->what == Listi::kInspectMediaFolder) {
+      if (PromptBlocksCommand()) return;
+      const int side = split->Source();
+      const auto &pane = *panes[side];
+      const auto [device, node] = pane.FolderIdentity();
+      if (split->Panel(side).Current() == PanelPage::Files && pane.LocationValid() &&
+          !pane.IsScanning() && !pane.IsSearchList() && pane.Path()[0] == '/' &&
+          device >= 0 && node >= 0)
+        Listi::OpenMediaFolderKindWindow(this, pane.Path(), device, node);
       return;
     }
     if (m->what == kFileBoard) {
