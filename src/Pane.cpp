@@ -24,6 +24,7 @@
 #include "ViewVisibility.h"
 #include "WrappedLabel.h"
 #include "FolderReadmeHeader.h"
+#include "MediaFolderHintStrip.h"
 #include "ComparisonMissingRows.h"
 #include <Bitmap.h>
 #include <CardLayout.h>
@@ -196,8 +197,11 @@ Pane::Pane(int32 number, const Preferences &p,
   content->AddChild(sidebar);
   auto listArea = new BGroupView(B_VERTICAL, 3);
   readme = new Listi::FolderReadmeHeader;
+  mediaHint = new Listi::MediaFolderHintStrip;
   missing = new Listi::ComparisonMissingRows;
-  BLayoutBuilder::Group<>(listArea, B_VERTICAL, 3).Add(readme, 0).Add(cards).Add(missing->TimeLabel(), 0).Add(missing->Scroll(), 0);
+  BLayoutBuilder::Group<>(listArea, B_VERTICAL, 3)
+      .Add(mediaHint, 0).Add(readme, 0).Add(cards)
+      .Add(missing->TimeLabel(), 0).Add(missing->Scroll(), 0);
   content->AddChild(listArea);
   content->SetItemWeight(0, 0.24f, false);
   content->SetItemWeight(1, 0.76f, true);
@@ -247,6 +251,16 @@ Pane::~Pane() {
   stop_watching(this);
   Listi::RetireReadWorker(scanner);
   Listi::RetireReadWorker(iconReader);
+}
+int64 Pane::MediaHintRevision() const {
+  return !scanning && !refreshPending && !directoryRefreshPending && locationValid &&
+         suggestedMediaKind != Listi::MediaFolderKind::None &&
+         (einn || !*filter->Text()) ? serial : -1;
+}
+void Pane::ShowMediaHint(bool allowed) {
+  const int64 revision = MediaHintRevision();
+  mediaHint->Update(allowed && revision >= 0 ? suggestedMediaKind : Listi::MediaFolderKind::None,
+                    id, revision);
 }
 bool Pane::HasHistoryHint() const { return !historyButton->IsHidden(historyButton); }
 void Pane::SetHistoryHint(bool visible, bool enabled, int32 versions) {
@@ -849,6 +863,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   m.AddBool("icons", false);
   m.AddBool("firstScreen", true);
   m.AddBool("readme", !trash);
+  m.AddBool("checkMediaHint", !trash && prefs.showMediaFolderHints);
   const bool attachedAttempt = !connectionAttempt ||
       m.AddInt64("connectionAttempt", connectionAttempt) == B_OK;
   m.AddInt32("iconSize", mode == 0 || mode == MillerMode || mode == MiniIconMode ? 16 : 96);
@@ -1677,6 +1692,9 @@ void Pane::MessageReceived(BMessage *m) {
     }
     locationValid = error == nullptr;
     suggestedPreset = locationValid ? m->GetUInt32("columnPreset", 0) : 0;
+    suggestedMediaKind = locationValid && !m->GetBool("watchFailed", false)
+        ? Listi::MediaFolderKind(m->GetInt32("mediaHint", int32(Listi::MediaFolderKind::None)))
+        : Listi::MediaFolderKind::None;
     if (locationValid)
       readme->SetNote(m->GetString("readmeName", ""), m->GetString("readmeText", ""));
     if (locationValid && restoring)

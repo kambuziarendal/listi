@@ -9,6 +9,8 @@
 #include <LayoutBuilder.h>
 #include <Window.h>
 #include <cassert>
+#include <algorithm>
+#include <iterator>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -19,6 +21,7 @@
 namespace {
 struct PdfPaint {
   int red = -1, blue = -1;
+  bool swatches = false, redInk = false, blueInk = false, blackInk = false;
   std::string caption;
 };
 thread_local PdfPaint *capture = nullptr;
@@ -32,6 +35,16 @@ extern "C" void __wrap__ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_(
     const auto bytes = static_cast<const uint8 *>(bitmap->Bits());
     capture->red = bytes[2];
     capture->blue = bytes[0];
+    if (capture->swatches) {
+      for (int y = 0; y <= bitmap->Bounds().IntegerHeight(); y += 3) {
+        for (int x = 0; x <= bitmap->Bounds().IntegerWidth(); x += 3) {
+          const auto* pixel = bytes + y * bitmap->BytesPerRow() + x * 4;
+          capture->redInk |= pixel[2] > 220 && pixel[1] < 40 && pixel[0] < 40;
+          capture->blueInk |= pixel[0] > 220 && pixel[1] < 40 && pixel[2] < 40;
+          capture->blackInk |= std::max({pixel[0],pixel[1],pixel[2]}) < 60;
+        }
+      }
+    }
   }
   __real__ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_(view, bitmap, src, dst);
 }
@@ -283,6 +296,89 @@ void TestPdfNavigation(const std::string &path) {
   window->Quit();
 }
 
+void TestEpubNavigation(const std::string& path) {
+  auto bytes = [](const std::string& name) -> std::string {
+    std::ifstream file(name,std::ios::binary);
+    assert(file);
+    return {std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
+  };
+  Write(path, "This is not a book.");
+  {
+    Inspector::Input misleading(path);
+    assert(Inspector::Identify("renamed.epub", misleading) != Inspector::Kind::Epub);
+  }
+  const auto book = bytes("tests/ebook/harbour.epub");
+  Write(path, book);
+  Inspector::Input source(path);
+  assert(Inspector::Identify("book-without-suffix", source) == Inspector::Kind::Epub);
+  int last = 0;
+  assert(Inspector::RenderEpub(source,1,{},last));
+  assert(last > 2 && last < 12); // Two spine items; the first must flow across real pages.
+  auto* window = new BWindow(BRect(30,30,720,480),"Book navigation",B_TITLED_WINDOW,0);
+  auto* view = new ImagePreview();
+  BLayoutBuilder::Group<>(window,B_VERTICAL).Add(view);
+  view->ShowFile(path);
+  window->Show();
+  auto state = [&](int page,const char* action = nullptr) {
+    const auto deadline = system_time()+15000000;
+    do {
+      assert(window->Lock());
+      PdfPaint painted;
+      painted.swatches = true;
+      capture = &painted;
+      view->Draw(view->Bounds());
+      capture = nullptr;
+      BButton *next = nullptr, *previous = nullptr;
+      for (int i=0; i<view->CountChildren(); ++i) {
+        auto* button = dynamic_cast<BButton*>(view->ChildAt(i));
+        if (!button) continue;
+        if (std::string(button->Label()) == "Next") next = button;
+        if (std::string(button->Label()) == "Previous") previous = button;
+      }
+      const auto label = "EPUB · page "+std::to_string(page)+" of "+std::to_string(last);
+      bool found = next && previous && !next->IsHidden(next) &&
+          next->IsEnabled() == (page<last) && previous->IsEnabled() == (page>1) &&
+          painted.caption.find(label) != std::string::npos && painted.blackInk &&
+          painted.redInk == (page==1) && painted.blueInk == (page==last);
+      if (found && action)
+        assert((std::string(action)=="Next" ? next : previous)->Invoke()==B_OK);
+      window->Unlock();
+      if (found) return;
+      snooze(20000);
+    } while (system_time()<deadline);
+    throw std::runtime_error("EPUB controls or drawn pixels disagree on page "+std::to_string(page));
+  };
+  for (int page=1; page<last; ++page) state(page,"Next");
+  state(last,"Previous");
+  state(last-1);
+  // Switch from a rendered page to a damaged book; no old pixels may remain.
+  auto broken = path+".epub";
+  Write(broken,book.substr(0,58));
+  assert(window->Lock());
+  view->ShowFile(broken);
+  window->Unlock();
+  bool failed = false;
+  for (int i=0;i<700 && !failed;++i) {
+    assert(window->Lock());
+    PdfPaint painted;
+    capture = &painted;
+    view->Draw(view->Bounds());
+    capture = nullptr;
+    assert(painted.red == -1);
+    failed = painted.caption.find("EPUB could not be rendered") != std::string::npos ||
+             painted.caption.find("No readable pages") != std::string::npos;
+    window->Unlock();
+    if (!failed) snooze(20000);
+  }
+  assert(failed && window->Lock());
+  view->ShowFile(path);
+  window->Unlock();
+  state(1);
+  assert(window->Lock());
+  window->Quit();
+  assert(bytes(path)==book && unlink(broken.c_str())==0);
+}
+
 void TestMedia(const std::string &path, bool expectNoAudio) {
   Write(path, AiffFixture());
   {
@@ -345,6 +441,7 @@ int main(int argc, char **) {
   TestText(path);
   TestPdf(path);
   TestPdfNavigation(path);
+  TestEpubNavigation(path);
   TestMedia(path, argc > 1);
   assert(unlink(path.c_str()) == 0);
   assert(mkfifo(path.c_str(), 0600) == 0);

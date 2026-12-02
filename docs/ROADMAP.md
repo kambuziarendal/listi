@@ -7,7 +7,8 @@ Listi is a native Haiku file manager for people who work with selections and a s
 The [tested milestone index](https://github.com/kambuziarendal/listi/blob/docs/reviewed-roadmap-5415/docs/ROADMAP.md#in-development) links each published working branch to its guide and regression tests. It is separate from a beta release.
 
 - **Local music and spoken audio.** Folder playback: an optional, detachable audio/video player for visible files in a local pane, independent of Album, M3U export and spoken bookmarks. This branch reads music tags without BFS attributes; AcoustID/MusicBrainz recognition is an explicit action, not a side effect of browsing. [Audiobooks and podcasts](SPOKEN.md) use local files and keep playback progress outside the media files.
-- **Explicit media folder labels (development branch).** [Label an audio-only or video-only local BFS folder](GUIDE.md#label-a-local-media-folder) from Files. The user chooses the label; browsing does not assign one. This is separate from player and library format support.
+- **Explicit media folder labels (development branch).** [Label an audio-only or video-only local BFS folder](GUIDE.md#label-a-local-media-folder) from Files. General Video, Movies and Series are separate choices. Local filename hints can be dismissed or turned off; browsing never assigns a label or starts an organizer. This is separate from player and library format support.
+- **E-books.** The Ebook folder label is for EPUB reading; Audiobook is a distinct listening label. Inspector and Quick view render EPUB pages locally with Previous and Next.
 - **Upload to servers.** The two-pane Copy workflow supports local regular files to FTP and implicit FTPS under server-assigned names. For an exact name, use SFTP on a server that supports non-replacing publication. See [network locations](GUIDE.md#network-locations) for the limits.
 
 ## Before beta: trustworthy file operations
@@ -119,3 +120,7 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Extend archives and servers:** [Public GitHub repositories](GUIDE.md#browse-a-public-github-repository) can be browsed anonymously on their default branch, with exclusive single-file copies to local folders. [Optional private access](GUIDE.md#optional-access-to-private-github-repositories) uses a configured GitHub App device flow or a fine-grained read token in memory. Evaluate additional writable formats, metadata fidelity and interrupted transfers on more server implementations. A format that can be listed is not necessarily safe to edit.
 
 The [detailed planning notes as of 0.38.0-49](https://github.com/kambuziarendal/listi/blob/ada74ccb370fadbfc55fda6c62e0dcb18f561af7/docs/ROADMAP.md) preserve earlier proposals, rationale and design constraints.
+
+**Local media organization.** Preview BFS file groups without moving anything,
+or explicitly collect unambiguous movies, episodes, subtitles and tagged MP3s.
+See [Organize media](GUIDE.md#organize-media). Folder classification remains separate.

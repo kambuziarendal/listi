@@ -112,6 +112,7 @@ void Run(const fs::path &root) {
   fs::create_directory(root/"left");
   fs::create_directory(root/"right");
   const auto folder = root/"right";
+  fs::copy_file("tests/ebook/harbour.epub", folder/"harbour.epub");
   for (int i = 1; i <= 6; ++i) {
     fs::copy_file(i % 2 ? "tests/photo-calendar/blue.jpg" : "tests/photo-calendar/red.jpg",
                   folder/("pick" + std::to_string(i) + ".jpg"));
@@ -204,6 +205,29 @@ void Run(const fs::path &root) {
   fs::rename(folder/"pick3.jpg", root/"original.jpg");
   fs::copy_file("tests/photo-calendar/red.jpg", folder/"pick3.jpg");
   Visible(*window, folder/"pick3.jpg", 1, 1, Swatch::Background);
+  Close(*window);
+  {
+    BAutolock lock(window);
+    Check(pane.MatchPattern("harbour.epub", true) == 1, "select one EPUB");
+  }
+  Open(*window);
+  auto bookControls = [&](bool firstPage) {
+    auto* quick = window->FindView("selection quick view");
+    auto* book = quick ? dynamic_cast<ImagePreview*>(quick->FindView("inspector")) : nullptr;
+    if (!book || book->File() != (folder/"harbour.epub").string()) return false;
+    BButton *back = nullptr, *next = nullptr;
+    for (int i=0; i<book->CountChildren(); ++i) {
+      auto* button = dynamic_cast<BButton*>(book->ChildAt(i));
+      if (button && std::string(button->Label())=="Next") next = button;
+      if (button && std::string(button->Label())=="Previous") back = button;
+    }
+    if (!back || !next || next->IsHidden() || !next->IsEnabled() ||
+        back->IsEnabled() == firstPage) return false;
+    if (firstPage) Check(next->Invoke()==B_OK, "advance EPUB page inside Quick view");
+    return true;
+  };
+  Wait(*window, "EPUB first page in Quick view", [&]{return bookControls(true);});
+  Wait(*window, "EPUB second page in Quick view", [&]{return bookControls(false);});
   Close(*window);
   window->Lock();
   window->Quit();

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "MediaFolderKind.h"
+#include "EpubIdentity.h"
+#include "MediaFolderHint.h"
 #include "DirectoryFinalization.h"
 #include "InspectorContent.h"
 #include "VirtualFile.h"
@@ -37,7 +39,8 @@ MediaFolderKind ReadLabel(int fd) {
   Require(fs_read_attr(fd, kMediaFolderKindAttribute, info.type, 0, value, info.size) == info.size,
           "Cannot read the complete media folder attribute.");
   for (auto kind : {MediaFolderKind::Music, MediaFolderKind::Podcast,
-                    MediaFolderKind::Audiobook, MediaFolderKind::Video}) {
+                    MediaFolderKind::Audiobook, MediaFolderKind::Video,
+                    MediaFolderKind::Movies, MediaFolderKind::Series, MediaFolderKind::Ebook}) {
     const char *name = MediaFolderKindName(kind);
     if (strlen(name) + 1 == size_t(info.size) &&
         memcmp(value, name, info.size) == 0)
@@ -87,11 +90,16 @@ void CheckSnapshot(const MediaFolderInspection &shown, const PinnedDirectory &di
   directory.Verify("media folder");
 }
 
-bool WritableBfsFolder(const std::string &path, const struct stat &folder) {
+fs_info LocalBfs(dev_t device) {
   fs_info volume{};
-  Require(fs_stat_dev(folder.st_dev, &volume) == 0 && !strcmp(volume.fsh_name, "bfs") &&
+  Require(fs_stat_dev(device, &volume) == 0 && !strcmp(volume.fsh_name, "bfs") &&
           (volume.flags & B_FS_HAS_ATTR) && !(volume.flags & B_FS_IS_SHARED),
           "Choose a local BFS folder with attribute support.");
+  return volume;
+}
+
+bool WritableBfsFolder(const std::string &path, const struct stat &folder) {
+  const auto volume = LocalBfs(folder.st_dev);
   return !(volume.flags & B_FS_IS_READONLY) && (folder.st_mode & 0222) &&
          access(path.c_str(), W_OK | X_OK) == 0;
 }
@@ -104,6 +112,9 @@ const char *MediaFolderKindName(MediaFolderKind kind) {
     case MediaFolderKind::Podcast: return "Podcast";
     case MediaFolderKind::Audiobook: return "Audiobook";
     case MediaFolderKind::Video: return "Video";
+    case MediaFolderKind::Ebook: return "Ebook";
+    case MediaFolderKind::Movies: return "Movies";
+    case MediaFolderKind::Series: return "Series";
     case MediaFolderKind::Foreign: return "Unrecognized";
   }
   return "Unrecognized";
@@ -125,6 +136,13 @@ LocalMediaKind ClassifyLocalMediaFile(const std::string &path, const struct stat
   return LocalMediaKind::Other;
 }
 
+MediaFolderKind ReadStoredMediaFolderKind(int folderFd) {
+  struct stat folder{};
+  Require(fstat(folderFd, &folder) == 0 && S_ISDIR(folder.st_mode), "Cannot identify the scanned folder.");
+  LocalBfs(folder.st_dev);
+  return ReadLabel(folderFd);
+}
+
 MediaFolderInspection InspectMediaFolder(const std::string &path) {
   MediaFolderInspection result;
   const size_t last = path.find_last_not_of('/');
@@ -136,25 +154,53 @@ MediaFolderInspection InspectMediaFolder(const std::string &path) {
   PinnedDirectory pinned(result.path, result.folder.st_dev, result.folder.st_ino);
   result.stored = ReadLabel(pinned.Descriptor());
   result.members = ListMembers(pinned.Descriptor());
-  bool first = true;
+  size_t audio = 0, video = 0, books = 0;
+  std::map<std::string, size_t> videoStems;
+  std::vector<MediaFolderNames::Name> sidecars;
+  bool eligible = true;
   for (const auto &[name, st] : result.members) {
-    LocalMediaKind kind = LocalMediaKind::Other;
-    if (st.st_dev == result.folder.st_dev && S_ISREG(st.st_mode)) {
-      const std::string child = (result.path == "/" ? "/" : result.path + "/") + name;
-      try {
-        kind = ClassifyLocalMediaFile(child, st);
-      } catch (const std::runtime_error &) {
-        // Unreadable media cannot qualify. A known label can still be removed;
-        // CheckSnapshot rejects entries that vanished or changed during inspection.
-        kind = LocalMediaKind::Other;
-      }
-    }
-    if (kind == LocalMediaKind::Other || (!first && kind != result.contents)) {
-      result.contents = LocalMediaKind::Other;
+    if (st.st_dev != result.folder.st_dev || !S_ISREG(st.st_mode)) {
+      eligible = false;
       break;
     }
-    result.contents = kind;
-    first = false;
+    const std::string child = (result.path == "/" ? "/" : result.path + "/") + name;
+    if (IsLocalEpub(child, st)) {
+      ++books;
+      if (audio || video || !sidecars.empty()) { eligible = false; break; }
+      continue;
+    }
+    if (books) { eligible = false; break; }
+    LocalMediaKind kind;
+    try {
+      kind = ClassifyLocalMediaFile(child, st);
+    } catch (const std::runtime_error &) {
+      // An unreadable candidate must not qualify even as a sidecar.
+      eligible = false;
+      break;
+    }
+    MediaFolderNames::Name leaf(name);
+    if (kind == LocalMediaKind::Audio) ++audio;
+    else if (kind == LocalMediaKind::Video) {
+      ++video;
+      ++videoStems[leaf.stem];
+    } else if (leaf.Sidecar()) {
+      sidecars.push_back(std::move(leaf));
+    } else {
+      eligible = false;
+      break;
+    }
+    if (audio && (video || !sidecars.empty())) {
+      eligible = false;
+      break;
+    }
+  }
+  result.ebookCollection = eligible && books > 0;
+  if (eligible && audio) result.contents = LocalMediaKind::Audio;
+  if (eligible && video) {
+    if (sidecars.empty()) result.contents = LocalMediaKind::Video;
+    result.videoCollection = std::all_of(sidecars.begin(), sidecars.end(), [&](const auto &sidecar) {
+      return !MediaFolderNames::SidecarOwner(sidecar, videoStems).empty();
+    });
   }
   CheckSnapshot(result, pinned);
   return result;
@@ -166,10 +212,18 @@ bool MediaFolderInspection::Allows(MediaFolderKind requested) const {
     case MediaFolderKind::Music:
     case MediaFolderKind::Podcast:
     case MediaFolderKind::Audiobook: return contents == LocalMediaKind::Audio;
+    case MediaFolderKind::Ebook: return ebookCollection;
     case MediaFolderKind::Video: return contents == LocalMediaKind::Video;
+    case MediaFolderKind::Movies:
+    case MediaFolderKind::Series: return videoCollection;
     case MediaFolderKind::None: return true;
     default: return false;
   }
+}
+
+void VerifyMediaFolderInspection(const MediaFolderInspection &shown) {
+  PinnedDirectory pinned(shown.path, shown.folder.st_dev, shown.folder.st_ino);
+  CheckSnapshot(shown, pinned);
 }
 
 void ApplyMediaFolderKind(const MediaFolderInspection &shown, MediaFolderKind requested) {

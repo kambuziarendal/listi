@@ -446,8 +446,8 @@ still work without changing any settings.
   files onto it, or right-click to add the selected files, remove a reference
   or open the Shelf window for transfer, archive and collection actions.
 - **Smiðja preview:** select a file to inspect an image, plain text, source
-  code, Markdown or HTML source, a PDF page, or audio/video supported by the
-  installed decoders. Use the page buttons for PDFs or **Play preview** for a
+  code, Markdown or HTML source, a PDF or EPUB page, or audio/video supported by the
+  installed decoders. Use the page buttons for PDF and EPUB or **Play preview** for a
   media sample of up to 15 seconds. Selecting media does not start playback.
 - **Profiles:** name the current draft and choose **Create**. Later, select a
   profile and choose **Load** to use it or **Update** to replace its saved
@@ -560,6 +560,7 @@ When converting an image on drop, choosing JPEG puts transparent pixels on a whi
 - **Photos:** open **Image…** for **Fit to window**, **Actual pixels (100%)**, **Zoom in** or **Zoom out**. Scroll over the image to zoom; drag it to pan. These controls do not crop or resize the original file.
 - **Camera information:** for a JPEG with recognised EXIF tags, **Image… > Camera details…** can show the camera, lens, capture time and exposure settings. **Show GPS coordinates…** is a separate, explicit choice when location tags are present. The coordinates do not appear in ordinary camera details; no map or network lookup is used to interpret the tags.
 - **PDF:** use **Previous** and **Next** to inspect individual pages.
+- **E-books:** Inspector and selection Quick view display unprotected, reflowable EPUB books using HaikuPorts’ local MuPDF renderer (`mupdf_tools`, command `mutool`). Use **Previous** and **Next** to read in spine order; the caption shows the current and last layout pages. These page numbers depend on the preview layout, not a printed edition. Text and supported images come from the book itself. Preview does not open a reader, fetch online resources, save a reading position, or change the book. DRM, interactive content and other e-book formats are not supported. The input limit is 64 MiB.
 - **Audio or video:** **Play preview** plays a sample of up to 15 seconds using installed Haiku codecs. Choose **Stop preview** to stop early. For a local file, **MediaPlayer** opens the full Haiku player instead. Selection alone does not play or launch anything.
 
 ![The selected Earth photograph displayed next to its file list](screenshots/photo-quick-view.png)
@@ -1230,17 +1231,43 @@ If Haiku recognizes every file as audio, choose **Music**, **Podcast** or
 The choice is about the folder, not the genre of its tracks. An audio-only
 MP4 counts as audio if the installed reader recognizes its tracks.
 
-The check includes hidden entries. An empty folder, a mix of audio and video,
-an unrecognized file, a sidecar such as cover art, a symbolic link or a
-subfolder prevents a new label. Listi does not follow links or inspect
-subfolders for this action. Only writable folders on local BFS can be marked.
+For a folder of EPUB books, choose **Ebook** instead of **Audiobook**.
+Listi checks the EPUB ZIP, package and reading order, not the filename or
+title. Recognition needs the local libarchive and Expat readers. Encrypted
+books, archives over 256 MiB and unsupported packages are not offered. A folder mixing
+an EPUB with a spoken recording cannot take either book label. Nothing is
+marked automatically. To read a book, reopen the folder type command,
+select a title and choose **Open in Inspector**. **Audiobook** opens the
+listening library instead. Neither choice changes normal file double-clicks.
+
+**Video** is a general label, including for personal recordings. Choose
+**Movies** or **Series** only if you want that meaning. These two choices
+also allow companions matched to a video's name, such as `Title.en.srt`
+or `Title.nfo`. A subtitle, cover or filename on its own is not evidence
+that the folder's files are videos.
+
+All direct entries count, including hidden ones. An empty folder, a mix of
+audio and video, an unrecognized or unrelated file, a symbolic link or a
+subfolder prevents a new label. Listi does not follow links or descend.
+Only writable folders on local BFS can be marked.
 
 The choice is saved as the folder's `Listi:MediaFolderKind` attribute.
-Reopen the same command to see the saved label, open the corresponding
-audio view explicitly, or choose **Remove label**. Video stays in Files.
-Opening the folder does not launch a player, change the media files or change
-what happens when you double-click a file. Listi leaves an unrecognized
-attribute value alone.
+Reopen the same command to see the saved label, open a corresponding audio
+view, or choose **Remove label**. Listi leaves an unrecognized attribute
+value alone. No label changes what happens when you double-click a file.
+
+If the browser includes the media organizer, the saved **Movies** or
+**Series** label offers a button to open it for this folder. **Video** does
+not enable that button. No organizer opens just because you enter the folder.
+
+The active Files pane can show a yellow suggestion based on local names:
+for example, several numbered episodes of the same show, a video with a
+matching subtitle, or several music files. A lone MP4 is not a reason to
+suggest a movie. Browsing does not decode videos for this check, write a
+label or open an organizer. **Edit folder tags…** opens the content check;
+you still choose the label. **Dismiss** hides the suggestion for that
+folder without changing it. To switch off the strip everywhere, clear
+**Settings → Workflow → Show media folder suggestions**.
 
 ## Filtering and search
 
@@ -1837,6 +1864,8 @@ Month or Year, then choose a date and a filename to see its image. The calendar
 reads this folder only. It uses the JPEG EXIF capture date, not the file's
 modification time; images without a valid capture date appear under **Unknown**.
 
+### Folder player
+
 **Play from this folder…** (View) opens a small player below the active local
 file pane. Double-click still opens audio or video in its default Haiku application.
 The player starts with the selected media file, or the first visible one,
@@ -1852,3 +1881,29 @@ Turn off **Settings → Workflow → Allow built-in audio and video playback**
 to stop the player and disable playback in Listi, including Inspector clips
 and **Play from time** in spoken views. External opening, reading metadata
 and manually saving bookmarks remain available.
+
+### Organize media
+
+Choose **Files → Organize media…** in a local folder, including a mixed one.
+Preview all media, just movies, or just series. Nothing changes until **Apply**.
+
+- **Group by BFS attribute** shows files grouped by `Listi:MediaGroup`.
+  Apply adds only missing string attributes; existing values and unrelated
+  attributes stay intact. No file changes name or location.
+- **Collect into folders** shows each old name and proposed target. For example,
+  `Island.S02E03.mp4` and `Island.S02E03.nb-NO.srt` go into
+  `Island - Season 02/` as `Island - S02E03.mp4` and
+  `Island - S02E03.nb-NO.srt`. A movie needs an explicit trailing year;
+  MP3 naming needs artist, album, track and title. Only exact-stem SRT, VTT
+  and ASS files, optionally with a language suffix, follow a unique video.
+  Unknown files, directories and links are not collected.
+
+Collect makes exclusive copies and keeps the confirmed originals in Haiku
+Trash. Allow space for the copies. An occupied target or stale preview is
+not permission to replace anything. After a partial result, inspect the
+reported destinations and Trash before previewing again.
+
+**Files → Find subtitles…** on one local video lets you edit its title before
+searching OpenSubtitles via DuckDuckGo in your browser. Only the edited title
+is sent. Choose a subtitle on the website; Listi does not upload your file or
+path, download subtitles automatically, or require an API key.

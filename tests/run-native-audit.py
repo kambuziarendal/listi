@@ -19,7 +19,7 @@ SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
 REQUIRED = """
 file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
-operation-queue copy-destination-rate media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
+operation-queue copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
 archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare compare-selected-copy duplicate-review checksum-manifest-core file-parts-core
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
@@ -31,13 +31,14 @@ live-search query-builder search-history path-list path-list-menu search-results
 inspector-content inspector-document inspector-editor inspector-photo
 terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window shelf shelf-collections
 shelf-collections-window named-entry file-properties file-comment attribute-columns
-attribute-columns-ui board-status-details board-status-names album-model album-edition spoken-library folder-playback spoken-playback-seek recording-match music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
+attribute-columns-ui media-organizer board-status-details board-status-names album-model album-edition spoken-library folder-playback spoken-playback-seek recording-match music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
 audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-window
 """.split()
 
 WRAPS = {
     "fat-move-choice": ["fs_stat_attr", "fs_read_attr", "pread"],
     "media-folder-kind": ["_Z12SettingsPathPKc"],
+    "media-folder-hints": ["_Z12SettingsPathPKc"],
     "board-status-details": ["_ZN10BPopUpMenu2GoE6BPointbbb"],
     "archive-replacement": ["write"],
     "sevenzip-backend": ["dlopen"],
@@ -439,9 +440,12 @@ def run():
         elif (name in ("scanner-media-loss", "mounted-transfer-io")
               or (name == "fat-move-choice" and os.getenv("LISTI_QUALIFICATION_FAT_IMAGE"))):
             run_mounted_io_case(binary, name)
-        elif name == "media-folder-kind":
+        elif name in ("media-folder-kind", "media-folder-hints"):
             import runpy
-            runpy.run_path(str(ROOT / "tests/media-folder-kind/run.py"))["run"](binary, ROOT)
+            script = "run.py" if name == "media-folder-kind" else "run-hints.py"
+            runpy.run_path(str(ROOT / "tests/media-folder-kind" / script))["run"](binary, ROOT)
+            if name == "media-folder-kind":
+                runpy.run_path(str(ROOT / "tests/ebook-kind/native-cases.py"))["run"](binary, ROOT)
         elif name == "folder-peek":
             with tempfile.TemporaryDirectory(prefix="listi-commander-") as tmp:
                 settings = Path(tmp) / "settings"

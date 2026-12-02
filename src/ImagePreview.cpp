@@ -274,6 +274,17 @@ public:
         result.AddString("text", text.c_str());
         break;
       }
+      case Inspector::Kind::Epub: {
+        int last = 0;
+        image = Inspector::RenderEpub(input,page,c,last);
+        page = std::min(page,last);
+        BString caption("EPUB · page ");
+        caption << page << " of " << last;
+        result.AddString("caption",caption);
+        result.AddInt32("pageCount",last);
+        result.AddBool("pageValid",true);
+        break;
+      }
       case Inspector::Kind::Pdf: {
         image = Inspector::RenderPdf(input, page, c, &fallbackPage);
         BString caption;
@@ -680,7 +691,7 @@ void ImagePreview::Request(int requestedPage, bool playback) {
   UpdateControls();
 }
 void ImagePreview::UpdateControls() {
-  const bool pdf = !editor && kind == Inspector::Kind::Pdf;
+  const bool paged = !editor && bitmap && Inspector::IsPaged(kind);
   const bool media =
       !editor && (kind == Inspector::Kind::Audio || kind == Inspector::Kind::Video);
   const bool sourceText = kind == Inspector::Kind::Text || kind == Inspector::Kind::Code ||
@@ -697,11 +708,11 @@ void ImagePreview::UpdateControls() {
   Listi::SetViewVisible(reload, !editor && !path.empty());
   Listi::SetViewVisible(detachEditor, editor);
   Listi::SetViewVisible(doneEditing, editor);
-  previous->SetEnabled(pdf && page > 1);
-  next->SetEnabled(pdf && page != lastPage);
-  Listi::SetViewVisible(previous, pdf);
+  previous->SetEnabled(paged && page > 1);
+  next->SetEnabled(paged && page != lastPage);
+  Listi::SetViewVisible(previous, paged);
   Listi::SetViewVisible(photoActions, !editor && kind == Inspector::Kind::Image && bitmap);
-  Listi::SetViewVisible(next, pdf);
+  Listi::SetViewVisible(next, paged);
   Listi::SetViewVisible(play, media);
   play->SetLabel(playing ? "Stop preview" : "Play preview");
   LayoutControls();
@@ -772,11 +783,11 @@ void ImagePreview::MessageReceived(BMessage *m) {
     return;
   }
   case kPrevious:
-    if (kind == Inspector::Kind::Pdf && page > 1)
+    if (bitmap && Inspector::IsPaged(kind) && page > 1)
       Request(page - 1);
     return;
   case kNext:
-    if (kind == Inspector::Kind::Pdf && page != lastPage && page < INT_MAX)
+    if (bitmap && Inspector::IsPaged(kind) && page != lastPage && page < INT_MAX)
       Request(page + 1);
     return;
   case kPlay:
@@ -799,9 +810,9 @@ void ImagePreview::MessageReceived(BMessage *m) {
       return;
     }
     const int confirmedLast = m->GetInt32("pdfLastPage", 0);
-    const bool keepPdf = kind == Inspector::Kind::Pdf && bitmap &&
+    const bool keepPage = Inspector::IsPaged(kind) && bitmap &&
                          !confirmedLast && m->GetBool("failed", false);
-    if (!keepPdf)
+    if (!keepPage)
       kind = static_cast<Inspector::Kind>(m->GetInt32("kind", 0));
     cameraDetails = m->GetString("camera", "");
     hasLocation = m->FindDouble("latitude", &latitude) == B_OK &&
@@ -812,18 +823,20 @@ void ImagePreview::MessageReceived(BMessage *m) {
     const bool validPage = m->GetBool("pageValid", false);
     if (validPage) {
       page = resultPage;
-      if (confirmedLast || page > lastPage)
+      if (m->HasInt32("pageCount"))
+        lastPage = m->GetInt32("pageCount", 0);
+      else if (confirmedLast || page > lastPage)
         lastPage = confirmedLast;
     } else if (confirmedLast) {
       page = 1;
       lastPage = 0;
     }
-    if (!keepPdf && !m->GetBool("keepBitmap", false)) {
+    if (!keepPage && !m->GetBool("keepBitmap", false)) {
       delete bitmap;
       bitmap = image.release();
     }
     caption = m->GetString("caption", "");
-    if (keepPdf) {
+    if (keepPage) {
       const auto shown = "Showing page " + std::to_string(page);
       caption = shown + "; page " + std::to_string(resultPage) +
                 " could not be loaded. Try again. " + caption;
