@@ -15,7 +15,17 @@ Listi is a native Haiku file manager for people who work with selections and a s
 - **Play and organize the current folder:** [Player and organizer guide](https://github.com/kambuziarendal/listi/blob/1ee7445ee4a6439993d923305449df98e03e3473/docs/GUIDE.md#folder-player). Content detection was exercised with audio without an extension, an audio-only MP4 and video named .mp3. Dismissible folder suggestions stayed quiet on camera/editing fixtures. BFS grouping and previewed file grouping preserve unrelated media and ambiguous subtitles. [Player test](https://github.com/kambuziarendal/listi/blob/1ee7445ee4a6439993d923305449df98e03e3473/tests/folder-playback.cpp) · [Organizer test](https://github.com/kambuziarendal/listi/blob/1ee7445ee4a6439993d923305449df98e03e3473/tests/media-organizer.cpp).
 
 - **Recognize music.** Show artist, song title, album and track number from local FLAC and MP3 tags, even when the files have no Haiku attributes. An optional context-menu action will identify selected tracks or an album folder using AcoustID and MusicBrainz. Opening a folder will not contact either service. When a recording appears on several releases, the user chooses which one to display. Recognition will not rewrite the files.
-- **Write to FTP and SFTP servers.** Add uploads to FTP and FTPS in the normal two-pane Copy workflow. SFTP already has a write path; verify the same workflow there and fix any gaps. Test the remote bytes, filename conflicts and interrupted uploads on disposable servers. Do not silently overwrite an existing file or present a partial upload as complete.
+- **Write to servers.** In the [0.38.1-1 candidate](https://github.com/kambuziarendal/listi/pull/28), two-pane Copy can upload regular local files to FTP and implicit FTPS under a server-assigned name. SFTP can keep the requested name on servers that support publishing without replacement. [Guide and limits](https://github.com/kambuziarendal/listi/blob/d5a09b3cf1d8001705e8f4e6fa3123f505471979/docs/GUIDE.md#network-locations).
+
+### What comes next
+
+The next release task is to qualify the combined 0.38.1-1 source, install and exercise that exact package, and point the front page at the verified download. This is an alpha, not a beta freeze.
+
+The next suggested development increments focus on file handling:
+
+1. **Interrupted copies.** The [pre-copy check and job reports](https://github.com/kambuziarendal/listi/blob/d5a09b3cf1d8001705e8f4e6fa3123f505471979/docs/GUIDE.md#panels-and-jobs) exist. Extend the disk and server interruption cases: compare the report with what actually arrived, which originals remain, and what can safely be retried.
+2. **One-way folder updates.** Extend [folder comparison](https://github.com/kambuziarendal/listi/blob/d5a09b3cf1d8001705e8f4e6fa3123f505471979/docs/GUIDE.md#folder-comparison) one archive or server case at a time. A missing name is a suggestion to inspect or copy, never an instruction to delete.
+3. **Batch BFS tags.** Start with a selection of search results. Preview each old value and proposed new value; after applying, report what actually changed. This is separate from an individual folder's media label.
 
 ## Alpha development: trustworthy file operations
 
@@ -28,7 +38,7 @@ Listi is a native Haiku file manager for people who work with selections and a s
 ## Current operation limits
 
 - **Bulk rename beyond regular files:** [Apply and Undo for ordinary local files](GUIDE.md#bulk-rename) must not be generalized to directories or special entries by replacing a reserved destination with a blind rename. Support additional entry types only where publication and recovery can preserve unrelated entries.
-- **FTP and FTPS writes in the current build:** These connections are read-only. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option. The upload work above must distinguish ordinary FTP guarantees from server-specific behavior and exercise concurrent writers.
+- **FTP and FTPS exact-name uploads:** [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option. The candidate uses a server-assigned name rather than risking an unrelated file.
 
 ## Selected feature priorities
 
