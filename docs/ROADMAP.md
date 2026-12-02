@@ -20,9 +20,31 @@ Listi is a native Haiku file manager for people who work with selections and a s
 - **Bulk rename beyond regular files:** [Apply and Undo for ordinary local files](GUIDE.md#bulk-rename) must not be generalized to directories or special entries by replacing a reserved destination with a blind rename. Support additional entry types only where publication and recovery can preserve unrelated entries.
 - **FTP and FTPS writes in the current build:** These connections are read-only. [RFC 959 §4.1.3](https://www.rfc-editor.org/rfc/rfc959#section-4.1.3) defines RNFR/RNTO without a no-overwrite option. The upload work above must distinguish ordinary FTP guarantees from server-specific behavior and exercise concurrent writers.
 
+## Selected feature priorities
+
+These are product priorities, not new conditions for public beta. The first prototype is the file board; the first deliverable on the music branch is album view with playlist export.
+
+**File board.** In one local BFS folder, show files as cards under Draft, In review and Done. Drag a card to change its status attribute, not its path. Reopening the folder should show the card in its new column at the same file location. Try this before expanding to Shelf collections, search results or grouping by another attribute such as project or client.
+
+**Music, in delivery order:**
+
+1. **Album view and M3U8 export.** Start offline with local tags and accepted recognition results. Show cover art when available, artist, album, year and known playing time. Group by disc, sort by track number and distinguish FLAC from MP3. Export just the selected tracks in displayed order; the playlist should open in a player without changing the audio files.
+2. **BFS attributes and names from tags.** Keep accepted matches private to Listi by default. Offer an explicit action to write selected fields as BFS attributes for Tracker without rewriting embedded tags. Separately, reuse the bulk-rename preview for templates such as `{track} - {title}`, preserving extensions and identifying collisions before applying.
+3. **Album health and artwork.** Show gaps in local numbering, inconsistent album-artist names and absent artwork. Report a track as missing from a release only against the chosen edition's track list. Prefer local artwork; offer a Cover Art Archive lookup for that edition. Show the cover in album view and Folder Peek; setting a folder icon is a separate choice.
+4. **Find likely recordings across formats.** Compare acoustic fingerprints when available or calculate them on request. Label FLAC/MP3 matches as possible recordings of the same performance, not byte-identical duplicates or candidates for automatic deletion.
+
+**Photos and related files, in order:**
+
+1. **Photo calendar.** Browse by EXIF capture day, month or year. Keep unknown capture dates in a separate group rather than substituting file modification time.
+2. **File families, starting with RAW/JPEG pairs.** Show RAW, JPEG and XMP companions as a collapsible group. Reveal every member and let the user confirm or break the association. Extend later to video/subtitles, SVG/PNG exports and audio/CUE/artwork. Grouping alone does not select companions for move or deletion; any future family operation must show the filenames first and report partial results.
+
+**Copy feedback.** An optional Haiku system sound once per completed copy job is a small independent improvement; a failure sound can be considered separately. Build on existing [per-volume estimates](GUIDE.md) with a graph of measured transfer rate over time for each destination disk. Label what was measured: job throughput alone does not identify the bottleneck.
+
+**Temporary folder sharing comes last.** Let the user explicitly share a folder for download on the local network. Preview what is included, offer a time-limited one-use link and let the user stop sharing. Ordinary browsing never starts a server.
+
 ## Candidates after beta 1
 
-The first two ideas are the priorities for discussion. None of these is a commitment for the beta.
+For the existing folder and selection workflows, the first two ideas remain the priorities for discussion. None of these is a commitment for the beta.
 
 | Task | Available today | Possible next step |
 | --- | --- | --- |
@@ -60,14 +82,12 @@ These suggestions have not been researched or scheduled. None adds a requirement
 - **Folder peek:** Available in the browser: hold F3 over a local folder to preview its immediate entries without changing the selection, scroll position or keyboard focus.
 - **Undo journal:** Record moves and renames. Offer reversal only when the original operation can still be safely undone without overwriting another entry.
 - **Dry-run mode:** Explore a global switch that shows what each action would do in a readable log without changing files.
-- **Optional sounds:** Use Haiku system sounds for events such as a long copy finishing or a job failing, rather than playing a sound for each file.
 - **Find similar files:** Listi → Find similar files opens an editable draft from one local file’s stored MIME type, byte size and modification day. Artist-specific criteria remain a possible extension.
 - **File provenance:** Optionally record a copy or download source and job identifier in searchable BFS attributes. Omit credentials and private URL parameters.
 - **Copy receipts:** Operations → Details → Save copy receipt exports a portable SHA-256 manifest for verified regular files delivered to a local folder, including successful entries of a partial job.
 - **Background integrity checks:** Explore using the Deskbar helper to compare file contents with saved SHA-256 values when modification times appear unchanged. Report a mismatch for inspection, not as proof of corruption.
 - **Removable disk status:** Distinguish “copy finished” from “safe to unplug.” Show the latter only after the system confirms a successful unmount, never just because Listi's job has ended.
 - **Per-disk time estimates:** Before a local panel Copy, Listi shows a rough duration based on known selected bytes and the last measured copy to that mounted volume. Unknown sizes and volumes with no history are identified. See [the guide](GUIDE.md) for the sampling and remount limits.
-- **RAW and JPEG pairs:** Let photographers treat a matching pair as one entry for copy, move or deletion, or split it. Show both filenames before acting and report partial completion.
 - **Shortcut hints:** After a mouse action, briefly show its keyboard shortcut without moving focus.
 - **Ghost rows in folder comparison:** Implemented for completed local-to-local, local ZIP-to-folder, GitHub-to-local and positively validated FTP-to-local comparisons with the destination in either panel. The destination panel shows subdued, non-actionable “Missing here” rows for absent children while browsing the compared folders. ZIP labels are withdrawn when the archive revision is lost. GitHub labels are a checked tree snapshot, not a live view; account changes and observed loss of access or revision invalidate them. FTP labels carry the comparison time and require consistent typed MLSD listings; local browsing never queries the FTP source.
 - **Pre-copy compatibility check:** Local Copy checks a confirmed FAT32 destination for regular files at or above 4 GiB, incoming names that differ only by ASCII case in the same target folder, and known names Haiku's FAT driver rejects, before writing. This includes nested entries; the [guide](GUIDE.md) specifies which punctuation, controls, dot names, reserved short names and driver-specific UTF-8 conversions are checked. Other filesystem or share rules and additional provable name conversions remain open. Use the actual volume or share rules where known; a clean check cannot reserve a name.
