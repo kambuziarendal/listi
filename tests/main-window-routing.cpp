@@ -421,8 +421,27 @@ static void CheckFloatingInspector(BApplication &app) {
 }
 
 static void CheckWindowCLIQuit(BApplication &app) {
-  auto *window = CreateMainWindow(Preferences{}, BMessenger{}, {}, false, {}, false);
-  auto *other = CreateMainWindow(Preferences{}, BMessenger{}, {}, false, {}, false);
+  char temp[] = "/tmp/Listi-cli-quit-XXXXXX";
+  assert(mkdtemp(temp));
+  const auto root = std::filesystem::canonical(temp);
+  const std::string left = (root / "owner-left").string();
+  const std::string right = (root / "owner-right").string();
+  const std::string independent = (root / "survivor-left").string();
+  for (const auto &folder : {left, right, independent})
+    assert(std::filesystem::create_directory(folder));
+  Preferences prefs;
+  prefs.workspace = Workspace::tviskipt;
+  auto *window = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  auto *other = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  auto pane = [](BWindow &browser, int side) -> Pane & {
+    auto *panel = dynamic_cast<Listi::PanelTools *>(browser.FindView(
+        side == 0 ? "first panel tools" : "second panel tools"));
+    assert(panel && panel->Current() == Listi::PanelPage::Files);
+    return panel->Files();
+  };
+  pane(*window, 0).Navigate(left.c_str());
+  pane(*window, 1).Navigate(right.c_str());
+  pane(*other, 0).Navigate(independent.c_str());
   auto startCLI = [](BWindow &owner, uint32 action, int lister) {
     BMessage open(action);
     open.AddInt32("terminal lister", lister);
@@ -431,40 +450,86 @@ static void CheckWindowCLIQuit(BApplication &app) {
   BMessenger owner(window), survivor(other), detached;
   window->Show();
   other->Show();
+  auto wait = [&](const char *step, auto condition) {
+    for (int i = 0; i < 250; ++i) {
+      if (condition()) {
+        fprintf(stderr, "PASS CLI quit: %s\n", step);
+        return;
+      }
+      snooze(20000);
+    }
+    fprintf(stderr, "FAIL CLI quit: %s\n", step);
+    for (auto target : {owner, detached, survivor}) {
+      if (target.LockTargetWithTimeout(500000) != B_OK) {
+        fprintf(stderr, "  window missing or busy\n");
+        continue;
+      }
+      BLooper *looper = nullptr;
+      target.Target(&looper);
+      auto &browser = *static_cast<BWindow *>(looper);
+      auto *notice = dynamic_cast<BTextView *>(browser.FindView("operation attention text"));
+      fprintf(stderr, "  %s; notice=%s\n", browser.Title(), notice ? notice->Text() : "");
+      for (int side : {0, 1}) {
+        auto *cli = dynamic_cast<Listi::TerminalPanel *>(browser.FindView(Listi::TerminalName(side)));
+        if (cli)
+          fprintf(stderr, "    %s active=%d visible=%d start='%s'\n", cli->Name(),
+                  cli->Active(), !cli->IsHidden(), cli->StartFolder().c_str());
+      }
+      looper->Unlock();
+    }
+    assert(false && "Timed out waiting for CLI quit state");
+  };
+  auto ready = [&](BWindow &browser, int side, const std::string &path) {
+    if (browser.LockWithTimeout(500000) != B_OK)
+      return false;
+    auto &files = pane(browser, side);
+    const bool ok = files.Path() == path && files.LocationValid() && !files.IsScanning();
+    browser.Unlock();
+    return ok;
+  };
+  wait("fixture folders are listed in all three Files panes", [&] {
+    return ready(*window, 0, left) && ready(*window, 1, right) && ready(*other, 0, independent);
+  });
+  // Keep the original concurrent starts on independent window loopers.
   startCLI(*window, Listi::kLeftCLI, 0);
   startCLI(*window, Listi::kShowFloatingTerminal, 1);
   startCLI(*other, Listi::kLeftCLI, 0);
 
-  auto wait = [](auto condition) {
-    for (int i = 0; i < 250; ++i) {
-      if (condition())
-        return;
-      snooze(20000);
-    }
-    assert(false && "Timed out waiting for CLI quit state");
-  };
-  auto findWindow = [&](const std::string &title, bool prefix = false) {
+  auto findWindow = [&](const std::string &title) {
     for (int32 i = 0; i < app.CountWindows(); ++i) {
       auto *candidate = app.WindowAt(i);
-      if (candidate && candidate->Title() && (prefix ? std::string(candidate->Title()).find(title) == 0 : candidate->Title() == title))
-        return BMessenger(candidate);
+      if (!candidate)
+        continue;
+      BMessenger target(candidate);
+      if (target.LockTargetWithTimeout(0) != B_OK)
+        continue;
+      const bool matches = candidate->Title() && title == candidate->Title();
+      candidate->Unlock();
+      if (matches)
+        return target;
     }
     return BMessenger{};
   };
-  auto hasCLI = [](BMessenger target, int lister) {
+  auto hasCLI = [](BMessenger target, int lister, const std::string &folder) {
     if (target.LockTargetWithTimeout(500000) != B_OK)
       return false;
     BLooper *looper = nullptr;
     target.Target(&looper);
+    auto &browser = *static_cast<BWindow *>(looper);
     auto *terminal = dynamic_cast<Listi::TerminalPanel *>(
-        static_cast<BWindow *>(looper)->FindView(Listi::TerminalName(lister)));
-    const bool active = terminal && terminal->Active() && !terminal->IsHidden();
+        browser.FindView(Listi::TerminalName(lister)));
+    const bool active = terminal && terminal->Active() && !terminal->IsHidden() &&
+                        terminal->StartFolder() == folder;
     looper->Unlock();
     return active;
   };
-  wait([&] {
-    detached = findWindow(std::string(Listi::TerminalName(1)) + " | Tab 1: ", true);
-    return hasCLI(owner, 0) && hasCLI(detached, 1) && hasCLI(survivor, 0);
+  wait("owner left shell active and visible in owner-left", [&] { return hasCLI(owner, 0, left); });
+  wait("owner right shell detached from Tab 1 in owner-right", [&] {
+    detached = findWindow(std::string(Listi::TerminalName(1)) + " | Tab 1: owner-right");
+    return hasCLI(detached, 1, right);
+  });
+  wait("independent left shell active and visible in survivor-left", [&] {
+    return hasCLI(survivor, 0, independent);
   });
 
   auto withTabs = [](BMessenger target, auto action) {
@@ -496,13 +561,13 @@ static void CheckWindowCLIQuit(BApplication &app) {
   const auto tabsIntact = [&](BWindow &, Listi::FolderTabs &tabs) {
     return tabs.Count() == 12 && tabs.CanReopen() && tabs.ActiveId() == activeTab;
   };
-  assert(hasCLI(owner, 0) && hasCLI(detached, 1) && hasCLI(survivor, 0));
+  assert(hasCLI(owner, 0, left) && hasCLI(detached, 1, right) && hasCLI(survivor, 0, independent));
   puts("Tab overflow and background close leave docked and detached CLIs active");
 
   for (int answer : {0, 1}) {
     assert(owner.SendMessage(B_QUIT_REQUESTED) == B_OK);
     BMessenger alert;
-    wait([&] {
+    wait(answer == 0 ? "Cancel dialog presented" : "Confirm dialog presented", [&] {
       alert = findWindow("Close CLI sessions?");
       return alert.IsValid();
     });
@@ -515,16 +580,18 @@ static void CheckWindowCLIQuit(BApplication &app) {
            (answer == 0 ? "Cancel" : "Close CLI and window"));
     assert(dialog->ButtonAt(answer)->Invoke() == B_OK);
     looper->Unlock();
-    wait([&] { return !alert.IsValid(); });
+    wait(answer == 0 ? "Cancel dialog dismissed" : "Confirm dialog dismissed", [&] { return !alert.IsValid(); });
     if (answer == 0) {
-      assert(hasCLI(owner, 0) && hasCLI(detached, 1) && hasCLI(survivor, 0));
+      assert(hasCLI(owner, 0, left) && hasCLI(detached, 1, right) && hasCLI(survivor, 0, independent));
       assert(withTabs(owner, tabsIntact));
     }
   }
-  wait([&] { return !owner.IsValid() && !detached.IsValid(); });
-  assert(hasCLI(survivor, 0));
+  wait("confirmed owner and detached window closed", [&] { return !owner.IsValid() && !detached.IsValid(); });
+  assert(hasCLI(survivor, 0, independent));
   assert(other->Lock());
   other->Quit();
+  for (const auto &folder : {left, right, independent, root.string()})
+    assert(rmdir(folder.c_str()) == 0);
   puts("Window quit: Cancel preserves CLIs; confirm closes this window's CLIs only");
 }
 
