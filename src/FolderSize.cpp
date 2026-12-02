@@ -267,8 +267,10 @@ private:
       const auto path = ChildPath(parent, name);
       if (directories.count(identity))
         Omit(path, "Directory already visited");
-      else if (Push(stack, name, path, &entry))
+      else if (Push(stack, name, path, &entry)) {
         directories.insert(identity);
+        Add(&FolderSizeCounts::folders);
+      }
       return;
     }
     if (S_ISLNK(entry.st_mode)) {

@@ -17,6 +17,7 @@ struct FolderSizeOmission {
 struct FolderSizeCounts {
   uint64_t bytes = 0;
   uint64_t files = 0;
+  uint64_t folders = 0; // Traversed subdirectories, excluding the scan root.
   uint64_t duplicateLinks = 0;
   uint64_t symlinks = 0;
   uint64_t special = 0;

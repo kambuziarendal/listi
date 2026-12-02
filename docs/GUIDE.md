@@ -884,7 +884,7 @@ saving a comment does not create a volume-wide index. A Listi copy to BFS
 preserves the comment. FAT cannot store it: confirming the copy transfers the
 file contents without the comment or other BFS attributes.
 
-For a local folder, click **Calculate folder size** to count logical bytes in
+Folder Properties opens with the folder name, location and dates. Contents are not counted until requested. **Advanced details…** opens permissions and attributes without applying changes. Click **Calculate folder size** to count logical bytes in
 regular files below it. **Show breakdown** groups unique regular files by modification age at scan start (in whole seconds, using 24-hour days). Each row shows its count, exact logical bytes and an approximate share of counted bytes. Future dates and unknown dates (zero or invalid timestamps) are separate. Partial scans show only counted files. This is not access history. The same view lists immediate files and folders
 by their known byte contribution, largest first. A folder's row includes
 its descendants; the rows add up to the displayed total. Hard links to the

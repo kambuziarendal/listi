@@ -220,23 +220,26 @@ bool ShowsOmissionPaths(BWindow &window, const Fixture &fixture) {
   return both;
 }
 
-void CheckProperties(BApplication &app, Fixture &fixture) {
+void CheckProperties(BApplication &app, Fixture &fixture, bool empty) {
+  const auto parent = empty ? fixture.folder + "/nested" : fixture.parent;
+  const std::string name = empty ? "empty" : "folder";
+  const auto selectedPath = parent + "/" + name;
   auto *browser = CreateMainWindow(Preferences{}, BMessenger{}, {}, false, {}, false);
   BMessage layout(kWorkspace);
   layout.AddInt32("workspace", int32(Workspace::tviskipt));
   browser->MessageReceived(&layout);
   auto &pane = static_cast<Listi::PanelTools *>(browser->FindView("first panel tools"))->Files();
-  pane.Navigate(fixture.parent.c_str());
+  pane.Navigate(parent.c_str());
   browser->Show();
   Check(Await([&] {
           if (!browser->Lock())
             return false;
-          const bool loaded = !pane.IsScanning() && fixture.parent == pane.Path();
+          const bool loaded = !pane.IsScanning() && parent == pane.Path();
           if (loaded) {
             pane.Activate();
-            pane.MatchPattern("folder", true);
+            pane.MatchPattern(name.c_str(), true);
           }
-          const bool selected = loaded && pane.SelectedFolder() == fixture.folder;
+          const bool selected = loaded && pane.SelectedFolder() == selectedPath;
           browser->Unlock();
           return selected;
         }), "select the folder row in the main window");
@@ -262,12 +265,28 @@ void CheckProperties(BApplication &app, Fixture &fixture) {
           }
           return false;
         }), "open the actual native Properties window");
-  Check(Await([&] { return Shows(*window, "folder size total", "not disk space"); }),
+  Check(Await([&] { return Shows(*window, "folder size total", "not counted"); }),
         "folder properties offers an on-demand logical size, not an automatic scan");
+  Check(Shows(*window, "folder name", name.c_str()) &&
+            Shows(*window, "property path", selectedPath.c_str()) &&
+            Shows(*window, "folder dates", "Modified:") &&
+            !Click(*window, "New attribute") && Click(*window, "Advanced details…") &&
+            Await([&] { return Click(*window, "Hide advanced details"); }),
+        "folder overview separates metadata editing from ordinary browsing");
   Check(Await([&] { return Click(*window, "Calculate folder size"); }),
         "start folder scan through its real button");
+  if (empty) {
+    Check(Await([&] { return Shows(*window, "folder size total", "Empty folder"); }) &&
+              Shows(*window, "folder size total", "0 subfolders"),
+          "completed scan of an empty folder is explicitly labelled");
+    Check(window->Lock(), "close empty folder overview");
+    window->Quit();
+    Check(browser->Lock(), "close empty folder browser");
+    browser->Quit();
+    return;
+  }
   Check(Await([&] { return Shows(*window, "folder size total",
-                                 "15 logical bytes in 3 regular files"); }) &&
+                                 "15 logical bytes in 3 regular files · 3 subfolders"); }) &&
         !Shows(*window, "folder size total", "Partial:"),
         "shows the known logical total in Properties");
   Check(Shows(*window, "folder size exclusions", "2 duplicate hard links, 2 symbolic links"),
@@ -307,7 +326,7 @@ void CheckProperties(BApplication &app, Fixture &fixture) {
             Await([] { return lookupReached.load(); }),
         "start another scan before refreshing Properties");
   const bool refreshed = Click(*window, "Refresh") &&
-      Await([&] { return Shows(*window, "folder size total", "not disk space"); });
+      Await([&] { return Shows(*window, "folder size total", "not counted"); });
   holdLookup.store(false);
   // With fault injection off, the previously omitted fixture files count too.
   Check(refreshed && Await([&] { return Click(*window, "Calculate folder size"); }) &&
@@ -362,7 +381,7 @@ int main() {
     fixture.Build();
     std::atomic_bool stop{false};
     auto result = Listi::MeasureFolderSize(fixture.folder, fixture.identity, stop);
-    Check(!result.Partial() && result.bytes == 15 && result.files == 3 &&
+    Check(!result.Partial() && result.bytes == 15 && result.files == 3 && result.folders == 3 &&
               result.duplicateLinks == 2 && result.symlinks == 2,
           "count regular contents across nested and empty folders, once per hard link identity");
     uint64_t bandFiles = 0, bandBytes = 0;
@@ -396,13 +415,14 @@ int main() {
     struct stat emptyStat {};
     Check(lstat(empty.c_str(), &emptyStat) == 0, "inspect empty folder identity");
     result = Listi::MeasureFolderSize(empty, emptyStat, stop);
-    Check(!result.Partial() && result.bytes == 0 && result.files == 0,
+    Check(!result.Partial() && result.bytes == 0 && result.files == 0 && result.folders == 0 && result.entries.empty(),
           "an empty folder is complete with zero bytes");
     result = Listi::MeasureFolderSize(fixture.folder + "/directory-link", fixture.identity, stop);
     Check(result.Partial() && result.bytes == 0, "never follow even a selected directory symlink");
 
 #ifdef __HAIKU__
-    CheckProperties(app, fixture);
+    CheckProperties(app, fixture, true);
+    CheckProperties(app, fixture, false);
 #else
     fixture.AddOmissions();
 #endif
