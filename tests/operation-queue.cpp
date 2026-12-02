@@ -154,8 +154,11 @@ int main(){
  check(compactTitle && std::string(compactTitle->Text()).find("Copied item19 to ") == 0 &&
            compactPath && compactPath->IsHidden() && compactSummary && compactSummary->IsHidden(),
        "ordinary success is one concise line with the destination");
- check(decisionPanel && decisionPanel->IsHidden() && compactSummary && !*compactSummary->Text(),
-       "normal completion has no warning panel or question");
+ check(decisionPanel && decisionPanel->IsHidden() && compactSummary && compactSummary->IsHidden() &&
+           !window->completed.empty() && window->completed.back().GetInt64("operation", 0) == ids.back() &&
+           std::string(compactSummary->Text()) == window->completed.back().GetString("result", "") &&
+           strstr(compactSummary->Text(), "Copy: 1 completed"),
+       "normal completion hides the warning and keeps the full job result readable through summary");
  check(!popup->IsHidden() && !popup->IsActive() && !window->FindView("operations") &&
            !(popup->Flags() & (B_AVOID_FRONT | B_AVOID_FOCUS)),
        "ordinary work opens the separate window in the background and leaves it focusable");
@@ -515,8 +518,9 @@ int main(){
  check(!pause->IsHidden() && std::string(pause->Label()) == "Pause", "paused job resumes during a decision");
  window->FindView("operations")->MessageReceived(&oldPause);
  window->FindView("operations")->MessageReceived(&oldCancel);
- check(decisionPanel->IsHidden() && !*summary->Text(),
-       "cancelling a decision clears its warning immediately");
+ check(decisionPanel->IsHidden() && summary->IsHidden() &&
+           std::string(summary->Text()) == "Cancelling. Finishing the current safe step...",
+       "cancelling a decision clears its warning and exposes cancellation through summary");
  check(!window->queue->CancelOperation(active) &&
            !window->queue->Answer(Decision::Replace,
                               oldConflict.GetInt64("request", 0)),
@@ -895,7 +899,8 @@ int main(){
    check(window->queue->Answer(Decision::Skip, ticket) && wait([&] {
      auto *row = rowBar(id);
      return row && strstr(row->Text(), "Paused") && !cancelJob->IsHidden() &&
-            decisionPanel->IsHidden() && !*summary->Text() && !window->queue->Report(id);
+            decisionPanel->IsHidden() && summary->IsHidden() &&
+            std::string(summary->Text()) != "Upload item0 under a server-chosen name?" && !window->queue->Report(id);
    }), "an answered question clears while the upload is still paused");
 
    window->Lock();
@@ -913,7 +918,8 @@ int main(){
    operationsView->MessageReceived(&nextSkip);
    auto *running = rowBar(id);
    check(running && strstr(running->Text(), "Running") && !cancelJob->IsHidden() &&
-             decisionPanel->IsHidden() && !*summary->Text(),
+             decisionPanel->IsHidden() && summary->IsHidden() &&
+             std::string(summary->Text()) == "Working. You can keep browsing.",
          "the decision button restores neutral running controls immediately");
    window->Unlock();
    check(wait([&] { return finished(id, 0, false, false, false) && decisionPanel->IsHidden(); }),

@@ -46,6 +46,7 @@
 namespace {
 constexpr uint32 kRefreshAttention = 'jatt';
 constexpr uint32 kDecisionResolved = 'jdre';
+constexpr char kWorkingSummary[] = "Working. You can keep browsing.";
 constexpr uint32 kOperationInfo = 'join';
 constexpr uint32 kDismissOperationInfo = 'joix';
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp', kAwaitReconnect = 'awrc',
@@ -182,7 +183,7 @@ const char *Verb(Listi::Action a) {
 } // namespace
 class ProgressView : public BView {
   OperationQueue *owner;
-  BStringView *title, *file, *question;
+  BStringView *title, *file, *summary;
   BStringView *queueHeading, *processed;
   BGroupView *queueRows;
   BView *queueScroll;
@@ -302,7 +303,7 @@ class ProgressView : public BView {
 
   std::string AttentionText() const {
     if (choicesVisible)
-      return question->Text();
+      return summary->Text();
     // Native-open guidance already has a dedicated banner in the browser.
     return unreadNotices.empty() || unreadNotices.front().openRequest
                ? "" : errorText->Text();
@@ -371,8 +372,8 @@ class ProgressView : public BView {
     Listi::SetViewVisible(decisionPanel, show);
     UpdateRunningBar();
     if (!show) {
-      question->SetText("");
-      question->SetToolTip("");
+      summary->SetText(kWorkingSummary);
+      summary->SetToolTip("");
       Listi::SetViewVisible(repeat, false);
       for (auto line : comparison) Listi::SetViewVisible(line, false);
       Listi::SetViewVisible(previewChoice, false);
@@ -392,11 +393,12 @@ public:
     file->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     file->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     file->SetTruncation(B_TRUNCATE_MIDDLE);
-    question = new BStringView("summary", "");
-    question->SetExplicitMinSize(BSize(180, B_SIZE_UNSET));
-    question->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
-    question->SetTruncation(B_TRUNCATE_MIDDLE);
-    question->SetHighUIColor(B_TOOL_TIP_TEXT_COLOR);
+    // Also the scriptable job status. Only a live question exposes it on screen.
+    summary = new BStringView("summary", "Ready");
+    summary->SetExplicitMinSize(BSize(180, B_SIZE_UNSET));
+    summary->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    summary->SetTruncation(B_TRUNCATE_MIDDLE);
+    summary->SetHighUIColor(B_TOOL_TIP_TEXT_COLOR);
     title->SetExplicitMinSize(BSize(140, B_SIZE_UNSET));
     title->SetTruncation(B_TRUNCATE_END);
     bar = new BStatusBar("progress");
@@ -438,7 +440,7 @@ public:
     BLayoutBuilder::Group<>(decisionPanel)
         .SetInsets(5, 3, 5, 3)
         .AddGroup(B_HORIZONTAL, 6)
-          .Add(DecisionBadge("decision badge"), 0).Add(question)
+          .Add(DecisionBadge("decision badge"), 0).Add(summary)
         .End()
         .Add(choices);
     decisionPanel->Hide();
@@ -659,6 +661,7 @@ public:
         cancelAllButton->SetEnabled(false);
       ShowChoices(false);
       UpdateRunningBar();
+      summary->SetText("Cancelling. Finishing the current safe step...");
       break;
     }
     case kPreviewSize:
@@ -743,8 +746,8 @@ public:
       const auto prompt = ftp ? "Upload " + leaf + " under a server-chosen name?"
           : fat ? std::string("Omit Haiku attributes for this job on this FAT volume?")
           : leaf + " already exists. What should Listi do?";
-      question->SetText(prompt.c_str());
-      question->SetToolTip(prompt.c_str());
+      summary->SetText(prompt.c_str());
+      summary->SetToolTip(prompt.c_str());
       file->SetText(conflictPath);
       file->SetToolTip(conflictPath);
       ShowChoices(true);
@@ -784,6 +787,7 @@ public:
         bar->Reset();
         bar->SetMaxValue(1);
         pause->SetLabel("Pause");
+        summary->SetText(kWorkingSummary);
       }
       if (!activeOperation || operation != activeOperation)
         break;
@@ -844,6 +848,7 @@ public:
       if (activeDone) {
         Listi::SetViewVisible(processed, false);
         ShowChoices(false);
+        summary->SetText(s);
         activeOperation = 0;
         pause->SetEnabled(false);
         cancelButton->SetEnabled(false);
