@@ -11,6 +11,11 @@
 #include <utility>
 
 namespace {
+struct TabBinding { char key; uint32 command; };
+constexpr TabBinding tabBindings[] = {{'T', Listi::kTabNew}, {'W', Listi::kTabClose},
+                                     {'[', Listi::kTabPrevious}, {']', Listi::kTabNext}};
+constexpr uint32 commanderActions[] = {kCopy, kMove, kMkdir, kDelete};
+
 Pane *OwningPane(BView *view) {
   for (; view; view = view->Parent())
     if (auto pane = dynamic_cast<Pane *>(view))
@@ -26,6 +31,22 @@ bool InFlatResults(const BView *view) {
 } // namespace
 
 namespace Listi {
+char WindowKeyFilter::TabShortcut(uint32 action, BView *focus) {
+  if (!OwningPane(focus) || dynamic_cast<BTextView *>(focus)) return 0;
+  for (auto binding : tabBindings)
+    if (binding.command == action) return binding.key;
+  return 0;
+}
+
+int WindowKeyFilter::CommanderFunctionKey(uint32 action, BView *focus) {
+  auto *pane = OwningPane(focus);
+  if (!(pane ? pane->FileListContains(focus) : InFlatResults(focus)))
+    return 0;
+  for (int i = 0; i < 4; ++i)
+    if (commanderActions[i] == action) return 5 + i;
+  return 0;
+}
+
 WindowKeyFilter::WindowKeyFilter(CommanderAction commanderAction)
     : BMessageFilter(B_KEY_DOWN), commanderAction(std::move(commanderAction)) {}
 
@@ -99,16 +120,13 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   const int32 modifiers = m->GetInt32("modifiers", 0);
   if (bytes[0] == B_FUNCTION_KEY) {
     const int32 key = m->GetInt32("key", 0);
-    constexpr uint32 actions[] = {kCopy, kMove, kMkdir, kDelete};
     if (text || (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY |
                               B_SHIFT_KEY | B_MENU_KEY)) ||
         key < B_F5_KEY || key > B_F8_KEY)
       return B_DISPATCH_MESSAGE;
-    auto *pane = OwningPane(focus);
-    const bool fileResults = pane ? pane->FileListContains(focus)
-                                  : InFlatResults(focus);
-    if (fileResults && m->GetInt32("be:key_repeat", 0) == 0 &&
-        commanderAction(actions[key - B_F5_KEY], focus))
+    const uint32 action = commanderActions[key - B_F5_KEY];
+    if (CommanderFunctionKey(action, focus) && m->GetInt32("be:key_repeat", 0) == 0 &&
+        commanderAction(action, focus))
       return B_SKIP_MESSAGE;
     return B_DISPATCH_MESSAGE;
   }
@@ -116,16 +134,12 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   if (!text && window && OwningPane(window->CurrentFocus()) &&
       (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY | B_SHIFT_KEY)) ==
           (B_COMMAND_KEY | B_OPTION_KEY)) {
-    uint32 tab = 0;
-    switch (raw) {
-    case 't': case 'T': tab = kTabNew; break;
-    case 'w': case 'W': tab = kTabClose; break;
-    case '[': tab = kTabPrevious; break;
-    case ']': tab = kTabNext; break;
-    }
-    if (tab) {
-      Looper()->PostMessage(tab);
-      return B_SKIP_MESSAGE;
+    const int32 key = raw >= 'a' && raw <= 'z' ? raw - 'a' + 'A' : raw;
+    for (auto binding : tabBindings) {
+      if (key == binding.key) {
+        Looper()->PostMessage(binding.command);
+        return B_SKIP_MESSAGE;
+      }
     }
   }
   if (!text &&

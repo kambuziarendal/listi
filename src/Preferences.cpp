@@ -70,6 +70,7 @@ void Preferences::Load(const BMessage &m) {
   for (int32 i = 0; m.FindString("dismissMediaHint", i, &key) == B_OK; ++i)
     dismissedMediaHints.insert(key);
   operationsInWindow = m.GetBool("operationsInWindow", false);
+  shortcutHints = m.GetBool("shortcutHints", false);
   commanderKeys = m.GetBool("commanderKeys", false);
   icons = m.GetBool("icons", true);
   size = m.GetBool("size", true);
@@ -158,6 +159,8 @@ BMessage Preferences::SharedChanges(const Preferences *before) const {
     m.AddBool("copyCompletionSound", copyCompletionSound);
   if (!before || operationsInWindow != before->operationsInWindow)
     m.AddBool("operationsInWindow", operationsInWindow);
+  if (!before || shortcutHints != before->shortcutHints)
+    m.AddBool("shortcutHints", shortcutHints);
   if (!before || commanderKeys != before->commanderKeys)
     m.AddBool("commanderKeys", commanderKeys);
   if (!before || alwaysFolderTabs != before->alwaysFolderTabs)
@@ -203,6 +206,7 @@ void Preferences::ApplyShared(const BMessage &m) {
   for (int32 i = 0; m.FindString("dismissMediaHint", i, &key) == B_OK; ++i)
     dismissedMediaHints.insert(key);
   operationsInWindow = m.GetBool("operationsInWindow", operationsInWindow);
+  shortcutHints = m.GetBool("shortcutHints", shortcutHints);
   commanderKeys = m.GetBool("commanderKeys", commanderKeys);
   alwaysFolderTabs = m.GetBool("alwaysFolderTabs", alwaysFolderTabs);
   icons = m.GetBool("icons", icons);
@@ -238,7 +242,7 @@ class PreferencesWindow : public BWindow {
                            sizeof(kSettingsWorkspaces[0])];
   BPopUpMenu *folderOpening, *operationsPresentation;
   BCheckBox *icons, *size, *date, *buttons, *command, *separateWindows,
-            *commanderKeys, *embeddedPlayback, *copySound, *mediaHints;
+            *commanderKeys, *embeddedPlayback, *copySound, *mediaHints, *shortcutHints;
   BTextControl *family, *fontSize, *folders, *files, *links, *editor, *terminal;
 
   void AddPage(BView *page) {
@@ -382,6 +386,8 @@ public:
     commanderKeys = new BCheckBox("commander keys", "Commander shortcuts (F3, F5 to F8)",
                                   nullptr);
     commanderKeys->SetValue(p.commanderKeys);
+    shortcutHints = new BCheckBox("shortcut hints", "Show keyboard shortcuts after mouse actions", nullptr);
+    shortcutHints->SetValue(p.shortcutHints);
     auto workflow = new BGroupView("Workflow", B_VERTICAL);
     BLayoutBuilder::Group<>(workflow)
         .SetInsets(B_USE_WINDOW_SPACING)
@@ -390,7 +396,7 @@ public:
         .Add(new BMenuField("operations presentation", "File operations:",
                             operationsPresentation))
         .Add(copySound).Add(embeddedPlayback).Add(mediaHints)
-        .Add(commanderKeys)
+        .Add(shortcutHints).Add(commanderKeys)
         .Add(new WrappedLabel("commander keys help",
                               "Hold F3 over a folder to peek. F5 Copy, F6 Move, F7 New folder, F8 Move to Trash."), 0)
         .AddGlue();
@@ -477,6 +483,7 @@ public:
     prefs.embeddedPlayback = embeddedPlayback->Value();
     prefs.copyCompletionSound = copySound->Value();
     prefs.showMediaFolderHints = mediaHints->Value();
+    prefs.shortcutHints = shortcutHints->Value();
     prefs.commanderKeys = commanderKeys->Value();
     prefs.font = selectedFont;
     prefs.font.SetSize(n);

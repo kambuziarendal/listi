@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "ShortcutHintInput.h"
 #include "BoardStatus.h"
 #include "FileContextMenu.h"
 #include "Common.h"
@@ -79,10 +80,12 @@ ContextAction Choose(BPopUpMenu &menu, BPoint screen) {
   auto chosen = menu.Go(screen, false, true, false);
   if (!chosen || !chosen->Message())
     return {};
+  auto *root = dynamic_cast<Listi::ShortcutMenu<BPopUpMenu> *>(chosen->Menu());
+  auto *submenu = dynamic_cast<Listi::ShortcutMenu<BMenu> *>(chosen->Menu());
   return {chosen->Message()->what,
           chosen->Message()->GetBool("folderContext", false),
           chosen->Message()->GetInt32("value", 0),
-          chosen->Message()->GetBool("ascending", true)};
+          chosen->Message()->GetBool("ascending", true), (root && root->MouseChoice()) || (submenu && submenu->MouseChoice())};
 }
 void FileActions(BMenu &menu, const ContextMenuOptions &options) {
   const bool single = options.selected == 1, directory = options.directory;
@@ -154,7 +157,7 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
   add("Create symbolic link...", kCreateLink, single && local);
   add(options.archiveRemove ? "Delete from archive..." : "Move to Trash...",
       kDelete, local || options.archiveRemove);
-  auto archives = new BMenu("Archives");
+  auto archives = new Listi::ShortcutMenu<BMenu>("Archives");
   auto pack = new BMenuItem("Create archive...", new BMessage(kCreateArchive));
   pack->SetEnabled(local);
   archives->AddItem(pack);
@@ -188,7 +191,7 @@ void ContextSelector(BMenu &menu, bool folder, bool hasFiles) {
 }
 } // namespace
 ContextAction ShowContextMenu(BPoint point, const ContextMenuOptions &options) {
-  BPopUpMenu files("File actions", false, false),
+  Listi::ShortcutMenu<BPopUpMenu> files("File actions", false, false),
       folder("Folder actions", false, false);
   ContextSelector(files, false, options.selected != 0);
   ContextSelector(folder, true, options.selected != 0);

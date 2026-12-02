@@ -472,6 +472,10 @@ its local tracks still match the same saved release. Otherwise it shows just
 the list. Folder peek never looks up artwork online, changes a folder icon or writes to
 the files.
 
+To learn keyboard equivalents, enable **Show keyboard shortcuts after mouse actions** in
+**Listi > Settings… > Workflow**. A short hint appears in the browser after you click a
+supported command with a shortcut. It does not take focus. The option is off by default.
+
 Enable **Commander shortcuts (F3, F5 to F8)** in **Listi > Settings… > Workflow**.
 In the focused file list, F5 copies to the other panel, F6 moves to the other
 panel, F7 opens the new-folder prompt, and F8 opens the normal **Move to

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <stdexcept>
+#include <cctype>
 #include "UnavailableVolume.h"
 #include "CopyTiming.h"
 #include "../build/ListiBuildIdentity.h"
@@ -75,6 +76,7 @@
 #include "ViewVisibility.h"
 #include "VirtualFile.h"
 #include "WindowKeyFilter.h"
+#include "ShortcutHintInput.h"
 #include "FolderPeek.h"
 #include "WindowScripting.h"
 #include "WorkspaceEditor.h"
@@ -198,6 +200,8 @@ class MainWindow : public Listi::WorkingWindow {
   InlineAction *actionArea = new InlineAction(BMessenger(this),
                                              [this] { toolbar.Refresh(true); });
   BGroupView *folderPlayer = Listi::CreateFolderPlayer();
+  WrappedLabel *shortcutHint = new WrappedLabel("shortcut hint", "");
+  bigtime_t shortcutHintUntil = 0;
   int64 openRequest = 0;
   Listi::ClipboardFlow clipboard{*actionArea, queue};
   Listi::FileDropFlow fileDrop{*actionArea, queue, BMessenger(this), service};
@@ -320,6 +324,39 @@ class MainWindow : public Listi::WorkingWindow {
       estimate = Listi::RoughCopyTime(target.FolderIdentity().first, bytes);
     }
     toolbar.SetTransferTarget(source, available, folder ? target.Path() : nullptr, estimate.c_str());
+  }
+  void HideShortcutHint() {
+    Listi::SetViewVisible(shortcutHint, false);
+    shortcutHintUntil = 0;
+  }
+  void HintMouseCommand(uint32 action) {
+    if (!prefs.shortcutHints || actionArea->Pending() || !split->AllowsCommand(action))
+      return;
+    auto *item = menu->FindItem(action);
+    if (!item || !item->IsEnabled()) return;
+    auto *focus = CurrentFocus();
+    // In an editor or a shell the same keystroke can have another meaning.
+    if (dynamic_cast<BTextView *>(focus) || terminalDock->HasFocus()) return;
+    uint32 modifiers = 0;
+    char key = item->Shortcut(&modifiers);
+    std::string keys;
+    if (key >= ' ' && key <= '~') {
+      if (!(modifiers & B_NO_COMMAND_KEY)) keys += "Command+";
+      if (modifiers & B_OPTION_KEY) keys += "Option+";
+      if (modifiers & B_CONTROL_KEY) keys += "Control+";
+      if (modifiers & B_SHIFT_KEY) keys += "Shift+";
+      keys += char(std::toupper(static_cast<unsigned char>(key)));
+    }
+    if (char tab = Listi::WindowKeyFilter::TabShortcut(action, focus))
+      keys = std::string("Command+Option+") + tab;
+    if (prefs.commanderKeys) {
+      int number = Listi::WindowKeyFilter::CommanderFunctionKey(action, focus);
+      if (number) keys += (keys.empty() ? "F" : " or F") + std::to_string(number);
+    }
+    if (keys.empty()) return;
+    shortcutHint->SetMessage((std::string(item->Label()) + ": " + keys).c_str());
+    Listi::SetViewVisible(shortcutHint, true);
+    shortcutHintUntil = system_time() + 2500000;
   }
   bool RunCommanderAction(uint32 action, BView *focus) {
     if (!prefs.commanderKeys || actionArea->Pending())
@@ -852,6 +889,8 @@ class MainWindow : public Listi::WorkingWindow {
       changes.RemoveName("alwaysFolderTabs");
       changes.RemoveName("operationsInWindow");
       changes.RemoveName("commanderKeys");
+      changes.RemoveName("shortcutHints");
+      if (!prefs.shortcutHints) HideShortcutHint();
       changes.RemoveName("dismissMediaHint"); // Visibility only; no directory rescan needed.
       queue.SetSeparateWindow(prefs.operationsInWindow && !operationsWindowSuspended);
       if (!changes.IsEmpty())
@@ -869,6 +908,7 @@ class MainWindow : public Listi::WorkingWindow {
         be_app->PostMessage(&delta);
       }
       prefs.ApplyDialog(*m);
+      if (!prefs.shortcutHints) HideShortcutHint();
       if (!prefs.embeddedPlayback) Listi::StopFolderPlayback(folderPlayer);
       Apply();
       Save();
@@ -897,6 +937,7 @@ public:
     actionArea->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     actionArea->GroupLayout()->SetInsets(8, 6, 8, 6);
     actionArea->Hide();
+    shortcutHint->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
         .Add(menu, 0)
         .Add(toolbar.Top(), 0)
@@ -907,7 +948,8 @@ public:
         .Add(folderPlayer, 0)
         .Add(actionArea, 0)
         .Add(queue.View(), 0)
-        .Add(toolbar.Bottom(), 0);
+        .Add(toolbar.Bottom(), 0)
+        .Add(shortcutHint, 0);
     // Child visibility must not impose a transient maximum on the window.
     // Apply after attachment: Haiku replaces layout explicit-data proxies.
     GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
@@ -1151,6 +1193,10 @@ public:
     return true;
   }
   void MessageReceived(BMessage *m) override {
+    if (m->GetBool(Listi::kMouseCommand, false)) {
+      m->RemoveName(Listi::kMouseCommand); // never forward provenance to a later action
+      HintMouseCommand(m->what);
+    }
     if (m->what == Listi::kGitHubAccount) {
       Listi::OpenGitHubAccount();
       return;
@@ -1660,9 +1706,11 @@ public:
             prefs.folderModes.count(panes[owner]->Path()),
             savedNavigation.Places(), savedNavigation.CanEditPlaces());
         // Keep dispatch synchronous so a queued activation cannot redirect it.
-        if (result.command.what == Listi::kAddToShelf)
+        if (result.command.what == Listi::kAddToShelf) {
           shelf.Add(*panes[owner], result.shelfSources);
-        else if (result.command.what == kRefresh) {
+          if (result.command.GetBool(Listi::kMouseCommand, false)) HintMouseCommand(result.command.what);
+        } else if (result.command.what == kRefresh) {
+          if (result.command.GetBool(Listi::kMouseCommand, false)) HintMouseCommand(kRefresh);
           panes[owner]->Reload();
           ReadHistoryConfig();
         } else if (result.command.what)
@@ -1734,6 +1782,7 @@ public:
       split->UpdatePreviews();
       break;
     case kQueueWake:
+      if (shortcutHintUntil && system_time() >= shortcutHintUntil) HideShortcutHint();
       for (auto &done : queue.TakeEvents(prefs.copyCompletionSound)) {
         if (done.what == kOperationErrorDismissed) {
           for (auto *p : panes)

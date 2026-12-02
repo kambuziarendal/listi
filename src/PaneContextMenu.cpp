@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "BoardStatus.h"
+#include "ShortcutHintInput.h"
 #include "PaneContextMenu.h"
 #include "FileClipboard.h"
 #include "FileContextMenu.h"
@@ -207,9 +208,11 @@ PaneContextMenuResult RunPaneContextMenu(
     command.AddInt32("pane", owner);
     return {command, {}};
   }
+  BMessage command(action);
+  if (choice.mouseChoice) command.AddBool(kMouseCommand, true);
   if (action == Listi::kAddToShelf) {
     if (options.addToShelf)
-      return {BMessage(action), std::move(shelfSnapshot.expectedSources)};
+      return {command, std::move(shelfSnapshot.expectedSources)};
     return {};
   }
   if (choice.folder) {
@@ -243,7 +246,7 @@ PaneContextMenuResult RunPaneContextMenu(
       return {};
     }
     if (action == kRefresh)
-      return {BMessage(action), {}};
+      return {command, {}};
   } else if ((action == kRecognizeMusic || action == kMatchRecordings) && options.musicSelection) {
     // A read-only lookup is not a transfer; distinct hard-link names are valid.
     if (selected.size() > 256)
@@ -277,7 +280,6 @@ PaneContextMenuResult RunPaneContextMenu(
       throw std::runtime_error(
           "The destination changed. Open the file menu again.");
   }
-  BMessage command(action);
   if (action != kInvoke)
     return {command, {}};
   pane.MessageReceived(&command);

@@ -120,6 +120,9 @@ int main() {
           "Workflow defaults to integrated file operations");
     if (operations)
       operations->Menu()->ItemAt(1)->SetMarked(true);
+    auto *hints = dynamic_cast<BCheckBox *>(window->FindView("shortcut hints"));
+    check(hints && hints->Value() == B_CONTROL_OFF, "Workflow leaves shortcut hints off by default");
+    if (hints) hints->SetValue(B_CONTROL_ON);
     auto *commander = dynamic_cast<BCheckBox *>(window->FindView("commander keys"));
     check(commander && commander->Value() == B_CONTROL_OFF,
           "Workflow leaves Commander shortcuts off by default");
@@ -202,6 +205,7 @@ int main() {
   check(!strcmp(appliedFamily, validFamily) && prefs.font.Size() == 17,
         "corrected font family and retained size are applied together");
   check(prefs.operationsInWindow, "the separate operations option survives Settings Save");
+  check(prefs.shortcutHints, "Workflow saves the chosen shortcut hints setting");
   check(prefs.commanderKeys, "Commander shortcuts survive Settings Save");
   return failures ? 1 : 0;
 }
