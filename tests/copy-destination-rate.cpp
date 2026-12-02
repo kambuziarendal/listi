@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -27,6 +28,8 @@ std::atomic<bool> holdA{true}, holdB{true}, active{false};
 
 // Exercise a real, partially copied file without racing the local disk. Only
 // fixture writes are gated; no progress or throughput messages are injected.
+std::atomic<size_t> pacedBytes{0};
+std::atomic<bool> reachedA{false}, reachedB{false};
 constexpr char kPaced[] = "rate-A-1", kHoldA[] = "rate-A-2", kHoldB[] = "rate-B-1";
 std::string Payload(const char *marker) {
   std::string result;
@@ -36,12 +39,16 @@ std::string Payload(const char *marker) {
 void Check(bool ok, const std::string &reason) {
   if (!ok) throw std::runtime_error(reason);
 }
-template<class F> void Wait(BWindow &w, const std::string &reason, F ready) {
+template<class F> void Wait(BWindow &w, const std::string &reason, F ready, const std::string *detail = nullptr) {
   for (int i = 0; i < 500; ++i) {
     { BAutolock lock(&w); if (ready()) return; }
     snooze(20000);
   }
-  throw std::runtime_error(reason);
+  std::ostringstream out;
+  out << reason << "; paced bytes written=" << pacedBytes.load()
+      << ", reached gates A/B=" << reachedA.load() << "/" << reachedB.load();
+  if (detail) out << "; " << *detail;
+  throw std::runtime_error(out.str());
 }
 std::string Read(const fs::path &p) {
   std::ifstream in(p, std::ios::binary);
@@ -64,15 +71,36 @@ void PickJob(BWindow &w, const char *name, const char *state) {
     return false;
   });
 }
-bool HasVisibleBar(BView &graph) {
+std::string Frame(BRect r) {
+  std::ostringstream out;
+  out << "(" << r.left << "," << r.top << ")-(" << r.right << "," << r.bottom << ")";
+  return out.str();
+}
+bool HasVisibleBar(BView &graph, std::ostringstream &observation) {
   BRect area = graph.ConvertToScreen(graph.Bounds()).InsetByCopy(1, 2);
   BScreen screen(graph.Window());
+  const auto window = graph.Window()->Frame();
+  observation << " graph interior=" << Frame(area) << " window=" << Frame(window)
+              << " screen=" << Frame(screen.Frame());
   if (area.Width() < 16 || area.Height() < 6 || !screen.Frame().Contains(area) ||
-      !graph.Window()->ConvertToScreen(graph.Window()->Bounds()).Contains(area))
+      !window.Contains(area)) {
+    observation << " outside capture bounds";
     return false;
+  }
+  for (auto *parent = graph.Parent(); parent; parent = parent->Parent()) {
+    if (!parent->ConvertToScreen(parent->Bounds()).Contains(area)) {
+      observation << " clipped by " << (parent->Name() ? parent->Name() : "unnamed view");
+      return false;
+    }
+  }
   BBitmap capture(BRect(0, 0, area.IntegerWidth(), area.IntegerHeight()), B_RGB32);
-  if (capture.InitCheck() != B_OK || screen.ReadBitmap(&capture, false, &area) != B_OK)
+  graph.Window()->Sync();
+  status_t status = capture.InitCheck();
+  if (status == B_OK) status = screen.ReadBitmap(&capture, false, &area);
+  if (status != B_OK) {
+    observation << " bitmap status=" << status;
     return false;
+  }
   const auto bar = ui_color(B_STATUS_BAR_COLOR);
   for (int y = 0; y <= capture.Bounds().IntegerHeight(); ++y) {
     const auto *pixel = static_cast<const uint8 *>(capture.Bits()) + y * capture.BytesPerRow();
@@ -80,23 +108,39 @@ bool HasVisibleBar(BView &graph) {
       if (pixel[2] == bar.red && pixel[1] == bar.green && pixel[0] == bar.blue)
         return true;
   }
+  observation << " no status-bar pixels (RGB " << int(bar.red) << ","
+              << int(bar.green) << "," << int(bar.blue) << ")";
   return false;
 }
 std::string Reading(BWindow &w, const fs::path &dir, bool measured) {
-  std::string value;
+  std::string value, detail;
   Wait(w, "Visible rate for " + dir.string(), [&] {
     auto *label = dynamic_cast<BStringView *>(w.FindView("copy rate destination"));
     auto *text = dynamic_cast<BStringView *>(w.FindView("copy rate reading"));
     auto *graph = w.FindView("copy rate graph");
-    if (!label || label->IsHidden() || !strstr(label->Text(), dir.c_str()) ||
-        !text || text->IsHidden() || !graph) return false;
-    value = text->Text();
-    if (!measured) return value == "No transfer measured" && graph->IsHidden();
-    double rate = 0;
-    return std::sscanf(value.c_str(), "Last %lf", &rate) == 1 && rate > 0 &&
-        value.find("MiB/s") != std::string::npos && !graph->IsHidden() && HasVisibleBar(*graph);
-  });
-  std::cout << "PASS selected " << dir.filename() << ": " << value << std::endl;
+    auto *picker = dynamic_cast<BMenuField *>(w.FindView("job-picker"));
+    auto *job = picker ? picker->Menu()->FindMarked() : nullptr;
+    std::ostringstream observation;
+    value = text ? text->Text() : "<missing>";
+    observation << "selected=" << (job ? job->Label() : "<none>")
+                << " destination=" << (label ? label->Text() : "<missing>")
+                << " reading=" << value << " windowFront=" << w.IsFront()
+                << " visible(label/text/graph)=" << (label && !label->IsHidden()) << "/"
+                << (text && !text->IsHidden()) << "/" << (graph && !graph->IsHidden());
+    bool ok = label && !label->IsHidden() && strstr(label->Text(), dir.c_str()) &&
+              text && !text->IsHidden() && graph && w.IsFront();
+    if (ok && measured) {
+      double rate = 0;
+      ok = std::sscanf(value.c_str(), "Last %lf", &rate) == 1 && rate > 0 &&
+           value.find("MiB/s") != std::string::npos && !graph->IsHidden() &&
+           HasVisibleBar(*graph, observation);
+    } else if (ok) {
+      ok = value == "No transfer measured" && graph->IsHidden();
+    }
+    detail = observation.str();
+    return ok;
+  }, &detail);
+  std::cout << "PASS selected " << dir.filename() << ": " << detail << std::endl;
   return value;
 }
 
@@ -119,6 +163,12 @@ void Run(const fs::path &root) {
   w->Show();
   {
     BAutolock lock(w);
+    // Exercise the integrated graph on the actual display, not at the
+    // browser's cascaded position (which can leave part of it off screen).
+    const BRect screen = BScreen(w).Frame();
+    w->MoveTo(screen.left + 8, screen.top + 32);
+    w->ResizeTo(screen.Width() - 16, screen.Height() - 48);
+    w->MoveOnScreen(B_MOVE_IF_PARTIALLY_OFFSCREEN);
     w->Activate();
     left.Navigate(src.c_str());
     Menu(*w, kShowJobs);
@@ -142,6 +192,9 @@ void Run(const fs::path &root) {
   active = true;
   copy("one.bin", a);
   PickJob(*w, "one.bin", "Running");
+  Wait(*w, "First MiB written and second half held", [&] {
+    return pacedBytes == 1024 * 1024 && reachedA;
+  });
   Reading(*w, a, true);
   holdA = false;
   PickJob(*w, "one.bin", "Done");
@@ -149,6 +202,7 @@ void Run(const fs::path &root) {
 
   copy("two.bin", b);
   PickJob(*w, "two.bin", "Running");
+  Wait(*w, "B held before its first write", [&] { return reachedB.load(); });
   Reading(*w, b, false); // No B writes yet: must not display A's measurement.
   holdB = false;
   PickJob(*w, "two.bin", "Done");
@@ -171,9 +225,16 @@ void Run(const fs::path &root) {
 extern "C" ssize_t __real_write(int fd, const void *data, size_t size);
 extern "C" ssize_t __wrap_write(int fd, const void *data, size_t size) {
   if (active && size >= 8) {
-    if (!memcmp(data, kPaced, 8)) snooze(150000);
+    if (!memcmp(data, kPaced, 8)) {
+      snooze(150000);
+      const ssize_t written = __real_write(fd, data, size);
+      if (written > 0) pacedBytes += written;
+      return written;
+    }
     if (!memcmp(data, kHoldA, 8) || !memcmp(data, kHoldB, 8)) {
-      const auto &held = !memcmp(data, kHoldA, 8) ? holdA : holdB;
+      const bool first = !memcmp(data, kHoldA, 8);
+      (first ? reachedA : reachedB) = true;
+      const auto &held = first ? holdA : holdB;
       while (active && held) snooze(20000);
     }
   }
