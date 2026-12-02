@@ -215,8 +215,12 @@ int main() {
           Read(rightPath / "copy.txt") == "copy payload" &&
           Read(leftPath / "copy.txt") == "copy payload",
           "F5 copies from the focused file list and preserves the original");
+    const std::string moveSummary =
+        "Move: 1 completed, 0 skipped, 0 errors\nHistorical local move. Destination folder: " +
+        leftPath.string() +
+        "\nSelected entries: 1. Source and destination have not been checked again.";
     Check(whenReady([&] { return select(right, "move.txt") && Key(*window, B_F6_KEY); }) &&
-          Await([&] { return completed("Move: 1 completed, 0 skipped, 0 errors"); }) &&
+          Await([&] { return completed(moveSummary.c_str()); }) &&
           !fs::exists(rightPath / "move.txt") && Read(leftPath / "move.txt") == "move payload",
           "F6 follows the focused right file list and moves into the left folder");
 
