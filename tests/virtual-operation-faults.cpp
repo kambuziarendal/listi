@@ -2406,23 +2406,28 @@ int main() {
           return entry.plan;
       return ComparePlan::None;
     };
-    const auto quick = CompareFolders({left, right, false});
-    check(quick.complete && quick.planScope == ComparePlanScope::Local &&
-              plan(quick, "new-folder/missing") == ComparePlan::CopyFile &&
-              plan(quick, "new-folder") == ComparePlan::MissingFolder &&
-              plan(quick, "extra") == ComparePlan::KeepRight &&
-              plan(quick, "different-size") == ComparePlan::Conflict &&
-              plan(quick, "same-size") == ComparePlan::UncheckedContent,
-          "local quick preview separates missing files, preserved targets, conflicts and unchecked content");
-    check(plan(quick, "blocked-file") == ComparePlan::Conflict &&
-              plan(quick, "blocked-file/sub/child") == ComparePlan::Conflict &&
-              plan(quick, "blocked-link/sub/child") == ComparePlan::Conflict &&
-              plan(quick, "new-link") == ComparePlan::Review &&
-              plan(quick, "new-fifo") == ComparePlan::Review,
-          "copy preview excludes special entries and descendants of a target file or link");
+    // As in the compare window, discard a finished copy plan before starting another.
+    // Only its display snapshot needs to survive for stale-publication checks.
+    GhostSnapshot quickGhosts;
+    {
+      const auto quick = CompareFolders({left, right, false});
+      check(quick.complete && quick.planScope == ComparePlanScope::Local &&
+                plan(quick, "new-folder/missing") == ComparePlan::CopyFile &&
+                plan(quick, "new-folder") == ComparePlan::MissingFolder &&
+                plan(quick, "extra") == ComparePlan::KeepRight &&
+                plan(quick, "different-size") == ComparePlan::Conflict &&
+                plan(quick, "same-size") == ComparePlan::UncheckedContent,
+            "local quick preview separates missing files, preserved targets, conflicts and unchecked content");
+      check(plan(quick, "blocked-file") == ComparePlan::Conflict &&
+                plan(quick, "blocked-file/sub/child") == ComparePlan::Conflict &&
+                plan(quick, "blocked-link/sub/child") == ComparePlan::Conflict &&
+                plan(quick, "new-link") == ComparePlan::Review &&
+                plan(quick, "new-fifo") == ComparePlan::Review,
+            "copy preview excludes special entries and descendants of a target file or link");
+      quickGhosts = quick.ghosts;
+    }
     CompareRequest displayed{left, right};
     displayed.collectGhosts = true;
-    const auto forward = CompareFolders(displayed);
     const auto hasGhost = [](const CompareResult &result, const std::string &parent,
                              const std::string &name) {
       if (!result.ghosts) return false;
@@ -2431,24 +2436,33 @@ int main() {
       const auto &names = directory->second.names;
       return std::find(names.begin(), names.end(), name) != names.end();
     };
-    const auto &destination = forward.Destination().canonical;
-    check(!quick.ghosts && hasGhost(forward, destination, "new-folder/") &&
-              hasGhost(forward, destination + "/shared", "nested") &&
-              !hasGhost(forward, destination, "extra") &&
-              !forward.ghosts->folders.count(destination + "/new-folder") &&
-              !forward.ghosts->folders.count(destination + "/blocked-link"),
-          "only immediate missing children of real destination folders are offered as ghost rows");
+    GhostSnapshot forwardGhosts, reverseGhosts;
+    std::string destination;
+    {
+      const auto forward = CompareFolders(displayed);
+      destination = forward.Destination().canonical;
+      check(!quickGhosts && hasGhost(forward, destination, "new-folder/") &&
+                hasGhost(forward, destination + "/shared", "nested") &&
+                !hasGhost(forward, destination, "extra") &&
+                !forward.ghosts->folders.count(destination + "/new-folder") &&
+                !forward.ghosts->folders.count(destination + "/blocked-link"),
+            "only immediate missing children of real destination folders are offered as ghost rows");
+      forwardGhosts = forward.ghosts;
+    }
     displayed.rightToLeft = true;
-    const auto reverse = CompareFolders(displayed);
-    check(hasGhost(reverse, reverse.Destination().canonical, "extra") &&
-              !hasGhost(reverse, reverse.Destination().canonical, "new-folder/"),
-          "reverse comparison offers ghosts only on the physical left destination");
+    {
+      const auto reverse = CompareFolders(displayed);
+      check(hasGhost(reverse, reverse.Destination().canonical, "extra") &&
+                !hasGhost(reverse, reverse.Destination().canonical, "new-folder/"),
+            "reverse comparison offers ghosts only on the physical left destination");
+      reverseGhosts = reverse.ghosts;
+    }
     GhostFeed feed;
     const auto owner = feed.Begin();
-    const bool published = feed.Publish(owner, forward.ghosts);
+    const bool published = feed.Publish(owner, forwardGhosts);
     const auto next = feed.Begin();
-    check(published && !feed.Publish(owner, forward.ghosts) && !feed.Read().second &&
-              feed.Publish(next, reverse.ghosts) && feed.Read().second == reverse.ghosts,
+    check(published && !feed.Publish(owner, forwardGhosts) && !feed.Read().second &&
+              feed.Publish(next, reverseGhosts) && feed.Read().second == reverseGhosts,
           "new comparison clears the previous plan and rejects a late result from its dialog");
     reset();
     ghostFixtureZip = std::string(dir) + "/ghost-fixture.zip";
@@ -2469,7 +2483,7 @@ int main() {
                 !result.ghosts->folders.count(destination + "/absent-folder") &&
                 result.ghosts->zip && result.ghosts->zip->Fingerprint() == result.zipVersion,
             "ZIP placeholders in either direction bind immediate children and the same source revision");
-      check(!feed.Revoke(forward.ghosts) && feed.Publish(next, result.ghosts) &&
+      check(!feed.Revoke(forwardGhosts) && feed.Publish(next, result.ghosts) &&
                 feed.Revoke(result.ghosts) && !feed.Read().second,
             "only the current ZIP source snapshot can revoke its labels");
     }
@@ -2482,11 +2496,13 @@ int main() {
     ghostFixtureZip.clear();
     replaceGhostZipOnList = false;
     reset();
-    const auto hashed = CompareFolders({left, right, true});
-    check(hashed.complete && plan(hashed, "same-size") == ComparePlan::Conflict &&
-              fs::exists(left + "/new-folder/missing") &&
-              !fs::exists(right + "/new-folder") && fs::exists(right + "/extra"),
-          "SHA-256 exposes content conflicts without copying or deleting files");
+    {
+      const auto hashed = CompareFolders({left, right, true});
+      check(hashed.complete && plan(hashed, "same-size") == ComparePlan::Conflict &&
+                fs::exists(left + "/new-folder/missing") &&
+                !fs::exists(right + "/new-folder") && fs::exists(right + "/extra"),
+            "SHA-256 exposes content conflicts without copying or deleting files");
+    }
     for (bool cancel : {false, true}) {
       TransferControl control;
       bool changed = false;
@@ -2543,10 +2559,12 @@ int main() {
     check(!ftpPlan.ghosts || !ftpPlan.ghosts->Current(), "leaving the FTP source permanently clears its snapshot");
     std::swap(ftp.left, ftp.right);
     ftp.rightToLeft = ftp.checksum = true;
+    ftpPlan = {};
     ftpPlan = CompareFolders(ftp);
     check(ftpPlan.ftpRowsValidated && hasGhost(ftpPlan, destination, "top") &&
               plan(ftpPlan, "top") == ComparePlan::CopyFile, "reverse hashed FTP snapshot preserves explicit downloads");
     const auto previousReaders = FtpSnapshot::Watching(ParseLocation(ftpRoot));
+    ftpPlan = {};
     ftpPlan = CompareFolders(ftp);
     FtpSnapshot::Failed(previousReaders);
     ListFiles(ftpRoot + "/shared");
@@ -2555,11 +2573,14 @@ int main() {
     files[ftpRoot + "/shared/inside"].data = "different size";
     ListFiles(ftpRoot + "/shared");
     check(!ftpPlan.ghosts || !ftpPlan.ghosts->Current(), "observed changed nested MLSD metadata revokes old labels");
+    ftpPlan = {};
     ftpPlan = CompareFolders(ftp);
     failGhostFtp = true;
     try { ListFiles(ftpRoot); } catch (const std::runtime_error &) {}
+    const auto lastFtpGhosts = ftpPlan.ghosts;
+    ftpPlan = {};
     const auto deniedFtp = CompareFolders(ftp);
-    check(ftpPlan.ghosts && !ftpPlan.ghosts->Current() && !deniedFtp.ghosts && !deniedFtp.ftpRowsValidated,
+    check(lastFtpGhosts && !lastFtpGhosts->Current() && !deniedFtp.ghosts && !deniedFtp.ftpRowsValidated,
           "failed foreground FTP listing clears previous labels and cannot publish a new snapshot");
     failGhostFtp = false;
     listOnlyGhostFtp = true;
