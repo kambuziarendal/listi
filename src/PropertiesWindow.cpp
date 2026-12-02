@@ -93,7 +93,7 @@ class PropertiesWindow : public BWindow {
   BView *breakdownScroll;
   ThemeTextView *omittedPaths;
   BView *omissionScroll;
-  BStringView *sizeTotal, *sizeExclusions;
+  BStringView *sizeTotal, *sizeCounts, *sizeExclusions;
   std::shared_ptr<SizeDelivery> sizeScan;
   bool discardSizeScan = false;
   bool busy = false, creating = false, confirmRemove = false;
@@ -135,6 +135,9 @@ class PropertiesWindow : public BWindow {
   void SizeStatus(const std::string &total, const std::string &exclusions = {},
                   const std::string &omissions = {},
                   const std::string &children = {}) {
+    sizeCounts->SetText("");
+    SetViewVisible(sizeCounts, false);
+    SetViewVisible(sizeExclusions, !exclusions.empty());
     sizeTotal->SetText(total.c_str());
     sizeTotal->SetToolTip(total.c_str());
     sizeExclusions->SetText(exclusions.c_str());
@@ -232,22 +235,26 @@ class PropertiesWindow : public BWindow {
     std::lock_guard<std::mutex> lock(holder->mutex);
     const auto &result = holder->result;
     std::ostringstream total, exclusions, omissions, children;
-    total << (result.Partial() ? "Partial: " : "Contents: ");
+    char readable[64];
     if (!result.Partial() && result.entries.empty())
-      total << "Empty folder · ";
-    if (result.bytes >= 1024) {
-      char readable[64];
-      total << string_for_size(result.bytes, readable, sizeof(readable)) << " · ";
-    }
-    total << result.bytes << " logical bytes in " << result.files
-          << (result.files == 1 ? " regular file" : " regular files")
-          << " · " << result.folders << (result.folders == 1 ? " subfolder" : " subfolders");
+      total << "Empty folder";
+    else
+      total << (result.Partial() ? "Partial: " : "Contents: ")
+            << string_for_size(result.bytes, readable, sizeof(readable));
     if (result.cancelled)
       total << " (cancelled)";
-    exclusions << "Skipped: " << result.duplicateLinks << " duplicate hard links, "
+    std::ostringstream counts;
+    counts << result.files << (result.files == 1 ? " file" : " files")
+           << " · " << result.folders << (result.folders == 1 ? " subfolder" : " subfolders");
+    if (result.duplicateLinks || result.symlinks || result.special ||
+        result.otherVolumes || result.errors)
+      exclusions << "Some entries were not counted.";
+    children << "Exact file content: " << result.bytes << " bytes\n";
+    if (!exclusions.str().empty())
+      children << "Skipped: " << result.duplicateLinks << " duplicate hard links, "
                << result.symlinks << " symbolic links, " << result.special
                << " special entries, " << result.otherVolumes << " other-volume entries, "
-               << result.errors << " errors detected";
+               << result.errors << " errors detected\n";
     if (result.omissionsLimited)
       omissions << "Only the first " << result.omissions.size()
                 << " distinct omissions are listed.\n";
@@ -290,7 +297,11 @@ class PropertiesWindow : public BWindow {
         children << '\n';
       }
     }
-    SizeStatus(total.str(), exclusions.str(), omissions.str(), children.str());
+    SizeStatus(total.str(), exclusions.str(), omissions.str(),
+               result.entries.empty() && result.Partial() ? "" : children.str());
+    sizeCounts->SetText(counts.str().c_str());
+    SetViewVisible(sizeCounts, true);
+    sizeTotal->SetToolTip((std::to_string(result.bytes) + " logical bytes counted").c_str());
     SizeControls();
   }
   void Controls() {
@@ -419,6 +430,7 @@ public:
     sizeGroup = new BGroupView(B_VERTICAL, 2);
     measureSize = new BButton("Calculate folder size", new BMessage(kMeasureSize));
     sizeTotal = Line("folder size total", "Contents: not counted");
+    sizeCounts = Line("folder size counts", "");
     sizeExclusions = Line("folder size exclusions", "");
     showBreakdown = new BButton("Show breakdown", new BMessage(kSizeBreakdown));
     showBreakdown->SetEnabled(false);
@@ -444,6 +456,7 @@ public:
     omissionScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 96));
     BLayoutBuilder::Group<>(sizeGroup)
         .Add(sizeTotal)
+        .Add(sizeCounts)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(measureSize)
         .Add(showBreakdown)
@@ -653,6 +666,7 @@ public:
           : !delivery->completion.empty() ? delivery->completion
           : snapshot.limited
               ? "Attribute limit reached. Some entries are not shown."
+              : S_ISDIR(snapshot.stat.st_mode) && !expanded ? ""
               : "Properties loaded. Changes require explicit Save or Apply.");
       break;
     }

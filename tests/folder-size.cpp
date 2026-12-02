@@ -277,7 +277,8 @@ void CheckProperties(BApplication &app, Fixture &fixture, bool empty) {
         "start folder scan through its real button");
   if (empty) {
     Check(Await([&] { return Shows(*window, "folder size total", "Empty folder"); }) &&
-              Shows(*window, "folder size total", "0 subfolders"),
+              Shows(*window, "folder size counts", "0 files · 0 subfolders") &&
+              !Shows(*window, "folder size exclusions", ""),
           "completed scan of an empty folder is explicitly labelled");
     Check(window->Lock(), "close empty folder overview");
     window->Quit();
@@ -286,10 +287,11 @@ void CheckProperties(BApplication &app, Fixture &fixture, bool empty) {
     return;
   }
   Check(Await([&] { return Shows(*window, "folder size total",
-                                 "15 logical bytes in 3 regular files · 3 subfolders"); }) &&
-        !Shows(*window, "folder size total", "Partial:"),
+                                 "Contents: 15"); }) &&
+        Shows(*window, "folder size counts", "3 files · 3 subfolders") &&
+        !Shows(*window, "folder size total", "logical bytes"),
         "shows the known logical total in Properties");
-  Check(Shows(*window, "folder size exclusions", "2 duplicate hard links, 2 symbolic links"),
+  Check(Shows(*window, "folder size exclusions", "Some entries were not counted"),
         "shows duplicate and symlink exclusions in Properties");
   Check(Click(*window, "Show breakdown") &&
             Await([&] { return ShowsBreakdown(*window, false); }),
@@ -299,8 +301,8 @@ void CheckProperties(BApplication &app, Fixture &fixture, bool empty) {
   injectFaults.store(true);
   Check(Click(*window, "Calculate folder size"), "rerun on demand");
   Check(Await([&] { return Shows(*window, "folder size total",
-                                 "Partial: 15 logical bytes in 3 regular files"); }) &&
-        Shows(*window, "folder size exclusions", "1 other-volume entries, 1 errors"),
+                                 "Partial: 15"); }) &&
+        Shows(*window, "folder size exclusions", "Some entries were not counted"),
         "shows a partial known total with the simulated volume and read failure omitted");
   Check(Click(*window, "Show breakdown") &&
             Await([&] { return ShowsBreakdown(*window, true); }),
@@ -331,7 +333,7 @@ void CheckProperties(BApplication &app, Fixture &fixture, bool empty) {
   // With fault injection off, the previously omitted fixture files count too.
   Check(refreshed && Await([&] { return Click(*window, "Calculate folder size"); }) &&
             Await([&] { return Shows(*window, "folder size total",
-                                   "38 logical bytes in 5 regular files"); }),
+                                   "Contents: 38"); }),
         "refresh discards the older scan and a fresh scan can complete");
 
   const auto renamed = fixture.parent + "/renamed";
@@ -340,7 +342,7 @@ void CheckProperties(BApplication &app, Fixture &fixture, bool empty) {
         "replace the folder while Properties still holds the old identity");
   std::ofstream(fixture.folder + "/replacement") << "must not be read";
   Check(Click(*window, "Calculate folder size") &&
-            Await([&] { return Shows(*window, "folder size total", "Partial: 0 logical bytes"); }) &&
+            Await([&] { return Shows(*window, "folder size total", "Partial: 0"); }) &&
             !Click(*window, "Show breakdown"),
         "rescan does not expose the replacement or previous breakdown");
   Check(unlink((fixture.folder + "/replacement").c_str()) == 0 &&
@@ -349,7 +351,7 @@ void CheckProperties(BApplication &app, Fixture &fixture, bool empty) {
         "restore the fixture after the stale-path test");
   Check(Click(*window, "Calculate folder size") &&
             Await([&] { return Shows(*window, "folder size total",
-                                   "38 logical bytes in 5 regular files"); }),
+                                   "Contents: 38"); }),
         "a subsequent ordinary scan still works");
   Check(window->Lock(), "close Properties after its worker completes");
   window->Quit();
