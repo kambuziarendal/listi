@@ -1796,9 +1796,18 @@ Month or Year, then choose a date and a filename to see its image. The calendar
 reads this folder only. It uses the JPEG EXIF capture date, not the file's
 modification time; images without a valid capture date appear under **Unknown**.
 
-**Play music from this folder…** (View) opens a small player below the active local
-file pane. It starts with the selected music file, or the first visible one,
+**Play from this folder…** (View) opens a small player below the active local
+file pane. Double-click still opens audio or video in its default Haiku application.
+The player starts with the selected media file, or the first visible one,
 and continues in the displayed order without entering subfolders. Use Play/Pause,
 Previous, Next or the position slider. Detach opens the same controls in a
 small window; Attach returns them without restarting. Close stops playback.
 No playlist, library or listening bookmark is saved.
+For video, Picture shows or hides the moving image without interrupting the
+sound. Video without an audio track uses its own clock. Supported formats
+depend on installed Haiku codecs.
+
+Turn off **Settings → Workflow → Allow built-in audio and video playback**
+to stop the player and disable playback in Listi, including Inspector clips
+and **Play from time** in spoken views. External opening, reading metadata
+and manually saving bookmarks remain available.

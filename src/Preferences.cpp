@@ -56,6 +56,7 @@ void Preferences::Load(const BMessage &m) {
   }
   alwaysFolderTabs = m.GetBool("alwaysFolderTabs", false);
   separateWindows = m.GetBool("separateWindows", true);
+  embeddedPlayback = m.GetBool("embeddedPlayback", true);
   copyCompletionSound = m.GetBool("copyCompletionSound", false);
   operationsInWindow = m.GetBool("operationsInWindow", false);
   commanderKeys = m.GetBool("commanderKeys", false);
@@ -132,6 +133,8 @@ BMessage Preferences::SharedChanges(const Preferences *before) const {
     m.AddInt32("folderOpening", folderOpening);
   if (!before || separateWindows != before->separateWindows)
     m.AddBool("separateWindows", separateWindows);
+  if (!before || embeddedPlayback != before->embeddedPlayback)
+    m.AddBool("embeddedPlayback", embeddedPlayback);
   if (!before || copyCompletionSound != before->copyCompletionSound)
     m.AddBool("copyCompletionSound", copyCompletionSound);
   if (!before || operationsInWindow != before->operationsInWindow)
@@ -174,6 +177,7 @@ void Preferences::ApplyShared(const BMessage &m) {
   if (opening >= NewWindow && opening <= Ask)
     folderOpening = FolderOpening(opening);
   separateWindows = m.GetBool("separateWindows", separateWindows);
+  embeddedPlayback = m.GetBool("embeddedPlayback", embeddedPlayback);
   copyCompletionSound = m.GetBool("copyCompletionSound", copyCompletionSound);
   operationsInWindow = m.GetBool("operationsInWindow", operationsInWindow);
   commanderKeys = m.GetBool("commanderKeys", commanderKeys);
@@ -211,7 +215,7 @@ class PreferencesWindow : public BWindow {
                            sizeof(kSettingsWorkspaces[0])];
   BPopUpMenu *folderOpening, *operationsPresentation;
   BCheckBox *icons, *size, *date, *buttons, *command, *separateWindows,
-            *commanderKeys, *copySound;
+            *commanderKeys, *embeddedPlayback, *copySound;
   BTextControl *family, *fontSize, *folders, *files, *links, *editor, *terminal;
 
   void AddPage(BView *page) {
@@ -346,6 +350,8 @@ public:
     operationsPresentation->AddItem(new BMenuItem("Integrated", nullptr));
     operationsPresentation->AddItem(new BMenuItem("Separate window", nullptr));
     operationsPresentation->ItemAt(p.operationsInWindow ? 1 : 0)->SetMarked(true);
+    embeddedPlayback = new BCheckBox("embedded playback", "Allow built-in audio and video playback", nullptr);
+    embeddedPlayback->SetValue(p.embeddedPlayback);
     copySound = new BCheckBox("copy completion sound", "Play system sound after a successful copy", nullptr);
     copySound->SetValue(p.copyCompletionSound);
     commanderKeys = new BCheckBox("commander keys", "Commander shortcuts (F3, F5 to F8)",
@@ -358,7 +364,7 @@ public:
         .Add(command)
         .Add(new BMenuField("operations presentation", "File operations:",
                             operationsPresentation))
-        .Add(copySound)
+        .Add(copySound).Add(embeddedPlayback)
         .Add(commanderKeys)
         .Add(new WrappedLabel("commander keys help",
                               "Hold F3 over a folder to peek. F5 Copy, F6 Move, F7 New folder, F8 Move to Trash."), 0)
@@ -443,6 +449,7 @@ public:
     prefs.folderOpening = Preferences::FolderOpening(folderOpening->IndexOf(folderOpening->FindMarked()));
     prefs.separateWindows = separateWindows->Value();
     prefs.operationsInWindow = operationsPresentation->ItemAt(1)->IsMarked();
+    prefs.embeddedPlayback = embeddedPlayback->Value();
     prefs.copyCompletionSound = copySound->Value();
     prefs.commanderKeys = commanderKeys->Value();
     prefs.font = selectedFont;

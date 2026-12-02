@@ -1046,8 +1046,9 @@ public:
     const bool filePage = page == PanelPage::Files;
     menu->FindItem(kPeekFolder)->SetEnabled(filePage && Listi::CanPeekSelectedFolder(pane));
     const bool localFolder = filePage && pane.LocationValid() && !pane.IsSearchList() && path[0] == '/';
-    for (auto command : {Listi::kFolderPlay, Listi::kAlbumView, Listi::kAudiobooksView, Listi::kPodcastsView})
+    for (auto command : {Listi::kAlbumView, Listi::kAudiobooksView, Listi::kPodcastsView})
       menu->FindItem(command)->SetEnabled(localFolder);
+    menu->FindItem(Listi::kFolderPlay)->SetEnabled(localFolder && prefs.embeddedPlayback);
     menu->FindItem(kPhotoCalendar)->SetEnabled(localFolder);
     menu->FindItem(Listi::kBrowseSelection)->SetEnabled(filePage && !split->SelectionView() &&
         !actionArea->Pending() && Listi::SelectionQuickView::CanOpen(pane));

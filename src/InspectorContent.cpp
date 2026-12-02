@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PlaybackPolicy.h"
 #include "InspectorContent.h"
 #include "ImagePreview.h"
 #include "VirtualFile.h"
@@ -225,6 +226,8 @@ void CopyPdf(Input &input, const std::string &destination,
     throw std::runtime_error("Cannot write temporary PDF preview");
 }
 
+} // namespace
+
 bool DecodeVideoFormat(BMediaTrack &track, media_format &format) {
   format = {};
   format.type = B_MEDIA_RAW_VIDEO;
@@ -239,25 +242,32 @@ bool DecodeVideoFormat(BMediaTrack &track, media_format &format) {
 }
 
 std::unique_ptr<BBitmap> ReadVideoFrame(BMediaTrack &track,
-                                        const media_video_display_info &display) {
+                                        const media_video_display_info &display, bigtime_t* timestamp) {
   auto frame = std::make_unique<BBitmap>(
       BRect(0, 0, display.line_width - 1, display.line_count - 1), B_RGB32);
   if (frame->InitCheck() != B_OK)
     throw std::runtime_error("Cannot allocate video preview");
   int64 frames = 1;
+  media_header header{};
   if (frame->BytesPerRow() == static_cast<int32>(display.bytes_per_row)) {
-    if (track.ReadFrames(frame->Bits(), &frames) != B_OK || frames != 1)
+    if (track.ReadFrames(frame->Bits(), &frames, &header) != B_OK || frames != 1)
       return {};
   } else {
     std::vector<char> buffer(display.bytes_per_row * display.line_count);
-    if (track.ReadFrames(buffer.data(), &frames) != B_OK || frames != 1)
+    if (track.ReadFrames(buffer.data(), &frames, &header) != B_OK || frames != 1)
       return {};
     auto *dest = static_cast<char *>(frame->Bits());
     for (uint32 y = 0; y < display.line_count; ++y)
       memcpy(dest + y * frame->BytesPerRow(),
              buffer.data() + y * display.bytes_per_row, display.line_width * 4);
   }
+  if (timestamp) *timestamp = header.start_time;
   return frame;
+}
+
+namespace {
+void CheckPlayback() {
+  if (!Listi::embeddedPlaybackEnabled) throw std::runtime_error("Built-in playback is disabled.");
 }
 
 bool AudioOutputAvailable() {
@@ -316,6 +326,7 @@ struct SoundClip {
         new BSound(bytes.data(), bytes.size(), audio), release);
     if (sound->InitCheck() != B_OK)
       return;
+    CheckPlayback();
     player = std::make_unique<BSoundPlayer>(&audio, "Listi inspector");
     if (player->InitCheck() == B_OK && player->Start() == B_OK)
       id = player->StartPlaying(sound.get());
@@ -332,6 +343,7 @@ struct SoundClip {
 
 void WaitUntil(bigtime_t deadline, const Listi::TransferControl &control) {
   while (system_time() < deadline) {
+    CheckPlayback();
     control.Check();
     snooze(std::min<bigtime_t>(20000, deadline - system_time()));
   }
@@ -644,6 +656,7 @@ std::string InspectMedia(Input &input, Kind kind, bool play,
     caption << " · " << seconds / 60 << ":" << (seconds % 60 < 10 ? "0" : "")
             << seconds % 60;
   }
+  if (play) CheckPlayback();
   SoundClip clip;
   if (play && audio) {
     const bool output = AudioOutputAvailable();

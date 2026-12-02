@@ -8,11 +8,17 @@
 #include <string_view>
 
 class BBitmap;
+class BMediaTrack;
+struct media_format;
+struct media_video_display_info;
 namespace Listi {
 struct TransferControl;
 }
 
 namespace Inspector {
+bool DecodeVideoFormat(BMediaTrack&, media_format&);
+std::unique_ptr<BBitmap> ReadVideoFrame(BMediaTrack&, const media_video_display_info&,
+                                        bigtime_t* timestamp = nullptr);
 enum class Kind { Unknown, Image, Text, Code, Markdown, Html, Pdf, Audio, Video };
 
 // Pins one file after a nonblocking open; never hands a mutable source path to
