@@ -19,7 +19,7 @@ namespace Inspector {
 bool DecodeVideoFormat(BMediaTrack&, media_format&);
 std::unique_ptr<BBitmap> ReadVideoFrame(BMediaTrack&, const media_video_display_info&,
                                         bigtime_t* timestamp = nullptr);
-enum class Kind { Unknown, Image, Text, Code, Markdown, Html, Pdf, Audio, Video };
+enum class Kind { Unknown, Image, Text, Code, Markdown, Html, Pdf, Audio, Video, Epub };
 
 // Pins one file after a nonblocking open; never hands a mutable source path to
 // a decoder. Owns the descriptor, not the selected file.
@@ -41,6 +41,7 @@ private:
   off_t position = 0, length = 0;
 };
 
+inline bool IsPaged(Kind kind) { return kind == Kind::Pdf || kind == Kind::Epub; }
 bool IsVideoExtension(std::string_view);
 // Content only; incomplete track metadata cannot establish audio-only eligibility.
 Kind ProbeInstalledReaders(Input &, bool rejectIncompleteAudio = false);
@@ -61,6 +62,7 @@ struct PdfEndOfDocument : std::runtime_error {
   explicit PdfEndOfDocument(int last) : std::runtime_error("End of PDF"), lastPage(last) {}
   int lastPage;
 };
+std::unique_ptr<BBitmap> RenderEpub(Input&, int page, const Listi::TransferControl&, int& lastPage);
 std::unique_ptr<BBitmap> RenderPdf(Input &, int page, const Listi::TransferControl &,
                                    int *fallbackPage = nullptr);
 std::unique_ptr<BBitmap> ReadVideoStill(Input &, const Listi::TransferControl &);

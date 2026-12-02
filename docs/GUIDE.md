@@ -441,8 +441,8 @@ still work without changing any settings.
   files onto it, or right-click to add the selected files, remove a reference
   or open the Shelf window for transfer, archive and collection actions.
 - **Smiðja preview:** select a file to inspect an image, plain text, source
-  code, Markdown or HTML source, a PDF page, or audio/video supported by the
-  installed decoders. Use the page buttons for PDFs or **Play preview** for a
+  code, Markdown or HTML source, a PDF or EPUB page, or audio/video supported by the
+  installed decoders. Use the page buttons for PDF and EPUB or **Play preview** for a
   media sample of up to 15 seconds. Selecting media does not start playback.
 - **Profiles:** name the current draft and choose **Create**. Later, select a
   profile and choose **Load** to use it or **Update** to replace its saved
@@ -555,6 +555,7 @@ When converting an image on drop, choosing JPEG puts transparent pixels on a whi
 - **Photos:** open **Image…** for **Fit to window**, **Actual pixels (100%)**, **Zoom in** or **Zoom out**. Scroll over the image to zoom; drag it to pan. These controls do not crop or resize the original file.
 - **Camera information:** for a JPEG with recognised EXIF tags, **Image… > Camera details…** can show the camera, lens, capture time and exposure settings. **Show GPS coordinates…** is a separate, explicit choice when location tags are present. The coordinates do not appear in ordinary camera details; no map or network lookup is used to interpret the tags.
 - **PDF:** use **Previous** and **Next** to inspect individual pages.
+- **E-books:** Inspector and selection Quick view display unprotected, reflowable EPUB books using HaikuPorts’ local MuPDF renderer (`mupdf_tools`, command `mutool`). Use **Previous** and **Next** to read in spine order; the caption shows the current and last layout pages. These page numbers depend on the preview layout, not a printed edition. Text and supported images come from the book itself. Preview does not open a reader, fetch online resources, save a reading position, or change the book. DRM, interactive content and other e-book formats are not supported. The input limit is 64 MiB.
 - **Audio or video:** **Play preview** plays a sample of up to 15 seconds using installed Haiku codecs. Choose **Stop preview** to stop early. For a local file, **MediaPlayer** opens the full Haiku player instead. Selection alone does not play or launch anything.
 
 ![The selected Earth photograph displayed next to its file list](screenshots/photo-quick-view.png)
