@@ -269,7 +269,8 @@ void CheckProperties(BApplication &app, Fixture &fixture, bool empty) {
         "folder properties offers an on-demand logical size, not an automatic scan");
   Check(Shows(*window, "folder name", name.c_str()) &&
             Shows(*window, "property path", selectedPath.c_str()) &&
-            Shows(*window, "folder dates", "Modified:") &&
+            Shows(*window, "folder created", "Created:") &&
+            Shows(*window, "folder modified", "Modified:") &&
             !Click(*window, "New attribute") && Click(*window, "Advanced details…") &&
             Await([&] { return Click(*window, "Hide advanced details"); }),
         "folder overview separates metadata editing from ordinary browsing");

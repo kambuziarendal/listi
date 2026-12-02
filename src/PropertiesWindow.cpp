@@ -1,3 +1,4 @@
+#include <Screen.h>
 // SPDX-License-Identifier: MIT
 #include "AdaptiveScrollView.h"
 #include "ColumnRows.h"
@@ -85,7 +86,7 @@ class PropertiesWindow : public BWindow {
   BButton *save, *remove, *discard, *edit, *create, *refresh, *apply;
   BButton *showColumn, *index, *comment;
   BGroupView *sizeGroup, *editor;
-  BStringView *folderName, *dates;
+  BStringView *folderName, *created, *modified;
   BButton *advanced;
   bool expanded = false;
   BButton *measureSize, *showOmissions, *showBreakdown;
@@ -144,6 +145,7 @@ class PropertiesWindow : public BWindow {
     sizeExclusions->SetToolTip(exclusions.empty() ? nullptr : exclusions.c_str());
     ResetSizeDetails(*omittedPaths, *omissionScroll, *showOmissions,
                      omissions, "Show omissions");
+    SetViewVisible(showOmissions, !omissions.empty());
     ResetSizeDetails(*breakdown, *breakdownScroll, *showBreakdown,
                      children, "Show breakdown");
   }
@@ -182,7 +184,8 @@ class PropertiesWindow : public BWindow {
     else if (!folder && !sizeGroup->IsHidden(sizeGroup))
       sizeGroup->Hide();
     SetViewVisible(folderName, folder);
-    SetViewVisible(dates, folder);
+    SetViewVisible(created, folder);
+    SetViewVisible(modified, folder);
     SetViewVisible(advanced, folder);
     SetViewVisible(editor, session && (!folder || expanded));
     advanced->SetLabel(expanded ? "Hide advanced details" : "Advanced details…");
@@ -416,7 +419,8 @@ public:
     const auto leaf = path.substr(path.find_last_of('/') + 1);
     folderName = Line("folder name", leaf.empty() ? path.c_str() : leaf.c_str());
     folderName->SetFont(be_bold_font);
-    dates = Line("folder dates", "");
+    created = Line("folder created", "");
+    modified = Line("folder modified", "");
     advanced = new BButton("Advanced details…", new BMessage(kAdvanced));
     editor = new BGroupView(B_VERTICAL, 6);
     location = Line("property path", p.c_str());
@@ -428,6 +432,7 @@ public:
     details->SetExplicitMinSize(BSize(0, 62));
     details->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 72));
     sizeGroup = new BGroupView(B_VERTICAL, 2);
+    sizeGroup->SetExplicitMinSize(BSize(std::min(460.0f, BScreen(this).Frame().Width() - 40), B_SIZE_UNSET));
     measureSize = new BButton("Calculate folder size", new BMessage(kMeasureSize));
     sizeTotal = Line("folder size total", "Contents: not counted");
     sizeCounts = Line("folder size counts", "");
@@ -547,7 +552,8 @@ public:
         .Add(folderName)
         .Add(sizeGroup)
         .Add(location)
-        .Add(dates)
+        .Add(created)
+        .Add(modified)
         .Add(advanced)
         .Add(editor)
         .AddGlue()
@@ -646,9 +652,10 @@ public:
       session = delivery->session;
       if (S_ISDIR(snapshot.stat.st_mode)) {
         location->SetText(("Location: " + path).c_str());
-        dates->SetText(("Created: " + LocalFileDate(snapshot.stat.st_crtime) +
-                        "     Modified: " + LocalFileDate(snapshot.stat.st_mtime)).c_str());
-        dates->SetToolTip(dates->Text());
+        created->SetText(("Created: " + LocalFileDate(snapshot.stat.st_crtime)).c_str());
+        modified->SetText(("Modified: " + LocalFileDate(snapshot.stat.st_mtime)).c_str());
+        created->SetToolTip(created->Text());
+        modified->SetToolTip(modified->Text());
       }
       details->SetText(snapshot.summary.c_str());
       auto *selection = static_cast<AttributeRow *>(attributes->CurrentSelection());
