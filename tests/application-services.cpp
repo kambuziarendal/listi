@@ -27,13 +27,18 @@ char settings[] = "/tmp/listi-navigation-XXXXXX";
 std::atomic<bool> failDirectorySync{false};
 }
 
-static sem_id defaultLaunch;
+static std::atomic<sem_id> defaultLaunch{-1};
 static entry_ref openedDocument;
+extern "C" status_t __real__ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi(
+    const BRoster*, const entry_ref*, const BMessage*, team_id*);
 extern "C" status_t __wrap__ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi(
-    const BRoster*, const entry_ref* document, const BMessage* initial, team_id*) {
+    const BRoster* roster, const entry_ref* document, const BMessage* initial, team_id* team) {
+  const sem_id observed = defaultLaunch.load();
+  if (observed < B_OK)
+    return __real__ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi(roster, document, initial, team);
   assert(document && !initial);
   openedDocument = *document;
-  release_sem(defaultLaunch);
+  release_sem(observed);
   return B_OK;
 }
 
@@ -152,7 +157,7 @@ int main() {
       assert(openedDocument == expected);
     }
   }
-  delete_sem(defaultLaunch);
+  delete_sem(defaultLaunch.exchange(-1));
 
   // Ordinary native opening must not copy or launch an archive entry.
   BMessage open(kOpenPaths);
