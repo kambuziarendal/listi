@@ -79,21 +79,31 @@ void Run(BApplication &app, const fs::path &root) {
   layout.AddInt32("workspace", int32(Workspace::tviskipt));
   w->MessageReceived(&layout);
   auto &pane=dynamic_cast<Listi::PanelTools *>(w->FindView("first panel tools"))->Files();
-  w->Show(); w->Lock(); pane.Navigate(root.c_str()); w->Unlock();
-  Wait(w,"View > Photo calendar", [&] {
-    if (pane.IsScanning() || pane.Path()!=root) return false;
-    pane.FocusList(); w->MenusBeginning();
-    auto *item=dynamic_cast<BMenuBar *>(w->FindView("menu"))->FindItem(kPhotoCalendar);
-    return item && item->IsEnabled() && static_cast<BInvoker *>(item)->Invoke()==B_OK;
-  });
-  BWindow *calendar=nullptr;
-  Wait(w,"calendar window",[&]{
-    for (int i=0;i<app.CountWindows();++i) {
-      auto *win=app.WindowAt(i);
-      if (win && std::string(win->Title())=="Photo calendar") calendar=win;
-    }
-    return calendar!=nullptr;
-  });
+  w->Show();
+  auto openCalendar = [&](const fs::path &folder, const char *expectedStatus) {
+    w->Lock(); pane.Navigate(folder.c_str()); w->Unlock();
+    Wait(w,"View > Photo calendar", [&] {
+      if (pane.IsScanning() || pane.Path()!=folder) return false;
+      pane.FocusList(); w->MenusBeginning();
+      auto *item=dynamic_cast<BMenuBar *>(w->FindView("menu"))->FindItem(kPhotoCalendar);
+      return item && item->IsEnabled() && static_cast<BInvoker *>(item)->Invoke()==B_OK;
+    });
+    BWindow *calendar=nullptr;
+    Wait(w,"calendar window",[&]{
+      for (int i=0;i<app.CountWindows();++i) {
+        auto *win=app.WindowAt(i);
+        if (win && std::string(win->Title())=="Photo calendar") calendar=win;
+      }
+      return calendar!=nullptr;
+    });
+    Wait(calendar, expectedStatus, [&] {
+      auto *status = dynamic_cast<BStringView *>(calendar->FindView("calendar status"));
+      return status && std::string(status->Text()) == expectedStatus;
+    });
+    std::cout << "PASS visible calendar status: " << expectedStatus << std::endl;
+    return calendar;
+  };
+  auto *calendar = openCalendar(root, "6 images");
   calendar->Lock();
   auto *dates=dynamic_cast<BListView *>(calendar->FindView("capture dates"));
   auto *files=dynamic_cast<BListView *>(calendar->FindView("calendar images"));
@@ -136,6 +146,15 @@ void Run(BApplication &app, const fs::path &root) {
                   {"Unknown",{"bad.jpg","none.jpg"}}});
   groups("Year",{{"2024",{"a.jpg","b.jpg","c.jpg"}},{"2025",{"d.jpg"}},{"Unknown",{"bad.jpg","none.jpg"}}});
   calendar->Lock();calendar->Quit();
+  const auto single = root / "single", empty = root / "empty";
+  fs::create_directory(single);
+  fs::create_directory(empty);
+  fs::copy_file(root / "a.jpg", single / "only.jpg");
+  for (const auto &folder : {single, empty}) {
+    auto *window = openCalendar(folder, folder == single ? "1 image" : "0 images");
+    window->Lock();
+    window->Quit();
+  }
   for (const auto &[name,bytes]:originals) {
     struct stat st{};
     Require(Bytes(root/name)==bytes && stat((root/name).c_str(),&st)==0 && st.st_mtime==946684800,

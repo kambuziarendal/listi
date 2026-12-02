@@ -152,7 +152,7 @@ public:
       index = pending.get();
       RetireReadWorker(reader);
       status->SetText(index.notice.empty()
-          ? (std::to_string(index.datesByName.size()) + " images").c_str() : index.notice.c_str());
+          ? (std::to_string(index.datesByName.size()) + (index.datesByName.size() == 1 ? " image" : " images")).c_str() : index.notice.c_str());
       Regroup();
       break;
     case kPeriod: prefix = msg->GetInt32("length", 10); Regroup(); break;
