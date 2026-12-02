@@ -65,7 +65,7 @@ void PickJob(BWindow &w, const char *name, const char *state) {
   });
 }
 bool HasVisibleBar(BView &graph) {
-  const BRect area = graph.ConvertToScreen(graph.Bounds()).InsetByCopy(1, 2);
+  BRect area = graph.ConvertToScreen(graph.Bounds()).InsetByCopy(1, 2);
   BScreen screen(graph.Window());
   if (area.Width() < 16 || area.Height() < 6 || !screen.Frame().Contains(area) ||
       !graph.Window()->ConvertToScreen(graph.Window()->Bounds()).Contains(area))
