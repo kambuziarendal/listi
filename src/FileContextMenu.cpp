@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "FileContextMenu.h"
 #include "Common.h"
+#include "RecordingMatchWindow.h"
 #include "FolderHistory.h"
 #include "MainWindow.h"
 #include "CopyTextMenu.h"
@@ -98,8 +99,10 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     return;
   }
   add("Open", kInvoke, single);
-  if (options.musicSelection)
+  if (options.musicSelection) {
     add("Recognize music…", kRecognizeMusic);
+    add("Find possible recording matches…", Listi::kMatchRecordings, directory || options.selected > 1);
+  }
   if (single && directory) {
     add("Open in new window", kSelectedBrowser);
     if (options.diskAction == Listi::kUnmountDisk)

@@ -6,6 +6,7 @@
 #include "MainWindow.h"
 #include "MusicTags.h"
 #include "MusicRecognitionWindow.h"
+#include "RecordingMatchWindow.h"
 #include "Pane.h"
 #include "PropertiesWindow.h"
 #include "SavedPlaces.h"
@@ -201,7 +202,7 @@ PaneContextMenuResult RunPaneContextMenu(
     }
     if (action == kRefresh)
       return {BMessage(action), {}};
-  } else if (action == kRecognizeMusic && options.musicSelection) {
+  } else if ((action == kRecognizeMusic || action == kMatchRecordings) && options.musicSelection) {
     // A read-only lookup is not a transfer; distinct hard-link names are valid.
     if (selected.size() > 256)
       throw std::runtime_error("Select one album folder or up to 256 tracks.");
@@ -216,7 +217,10 @@ PaneContextMenuResult RunPaneContextMenu(
           !(S_ISREG(current.st_mode) || (selected.size() == 1 && S_ISDIR(current.st_mode))))
         throw std::runtime_error("The music selection changed. Select local tracks or an album folder again.");
     }
-    OpenMusicRecognitionWindow(BMessenger(&pane), selected);
+    if (action == kMatchRecordings)
+      OpenRecordingMatchWindow(selected);
+    else
+      OpenMusicRecognitionWindow(BMessenger(&pane), selected);
     return {};
   } else if (local) {
     if (fileSnapshotError)
