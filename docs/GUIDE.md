@@ -1918,13 +1918,16 @@ For a public film with timed captions, select one local video and choose
 **Files → Download subtitles…**. Enter a language code and choose a source:
 
 - **Wikimedia Commons:** enter a public file title or find titles by prefix.
-  For example, try `Sintel` and `no`, then select `Sintel movie 4K.webm`.
-- **Internet Archive:** enter a public item ID (for example `sintel_esp` with
-  `es`), find its tracks, and select an original, language-labelled SRT or VTT.
-  Only items with creator credit and a CC BY, CC BY-SA or CC0 declaration qualify.
+  For example, try `Sintel` and `nb` (Norwegian Bokmål), then select
+  `Sintel movie 4K.webm`.
+- **Internet Archive:** search by film title, select the edition by title and item ID,
+  then find its tracks and select an original SRT or VTT in your language.
+  If you already know the public item ID, you can skip the title search. For
+  example, `Sintel` → `sintel_esp` → `sintel_es.srt` gives the Spanish track.
 
 Choose **Download** to check the timed text, then **Save subtitle** to create
 the displayed `Video.language.vtt` beside the video without replacing an
-existing file. Credits and source links are inside the VTT. Only the public
-lookup fields and track selection are sent, never the local video, its name,
+existing file. The VTT includes the source and any supplied credits or rights information.
+A missing license is not a grant of reuse rights. See [Internet Archive’s terms](https://archive.org/about/terms.php).
+Only the public lookup fields and track selection are sent, never the local video, its name,
 path or hash. Neither source covers every film or cut; check sync in your player.

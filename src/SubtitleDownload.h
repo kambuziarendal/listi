@@ -5,9 +5,11 @@
 #include <vector>
 
 namespace Listi {
-// Only the public Commons title and language cross the network boundary.
+// Provider calls take public search fields and track choices, never a local video path.
 std::vector<std::string> FindCommonsTitles(const std::string& titlePrefix, const std::string& language);
 std::string FetchCommonsVtt(const std::string& commonsFileTitle, const std::string& language);
+struct ArchiveSubtitleItem { std::string id, title; };
+std::vector<ArchiveSubtitleItem> SearchArchiveItems(const std::string& title, const std::string& language);
 std::vector<std::string> FindArchiveSubtitles(const std::string& item, const std::string& language);
 std::string FetchArchiveVtt(const std::string& item, const std::string& trackLeaf, const std::string& language);
 std::string SubtitleLanguage(const std::string& language);

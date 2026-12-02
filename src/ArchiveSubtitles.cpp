@@ -57,41 +57,63 @@ bool MatchesLanguage(const std::string &leaf, const std::string &language) {
   return code == language;
 }
 
-// Keep a narrow, explicit list of reusable license declarations. The item
-// is the source of the declaration, not an authority on every uploaded film.
-std::string LicenseUrl(const std::string &raw) {
-  constexpr std::string_view https = "https://creativecommons.org/";
-  constexpr std::string_view http = "http://creativecommons.org/";
-  std::string path;
-  if (raw.compare(0, https.size(), https) == 0) path = raw.substr(https.size());
-  else if (raw.compare(0, http.size(), http) == 0) path = raw.substr(http.size());
-  else return {};
-  if (path.empty() || path.back() != '/') path += '/';
-  if (path == "publicdomain/zero/1.0/") return std::string(https) + path;
-  for (auto kind : {"by", "by-sa"}) {
-    for (auto version : {"1.0", "2.0", "2.5", "3.0", "4.0"}) {
-      if (path == std::string("licenses/") + kind + "/" + version + "/")
-        return std::string(https) + path;
-    }
-  }
-  return {};
+bool ValidIdentifier(const std::string &id) {
+  return !id.empty() && id.size() <= 100 && id.find_first_not_of(kItemChars) == id.npos &&
+         id != "." && id != "..";
 }
 
-std::string CreditedCreators(const BMessage &metadata) {
-  const std::string single = metadata.GetString("creator", "");
-  if (PlainLine(single, 400)) return single;
+bool Restricted(const BMessage &record) {
+  for (auto key : {"access-restricted-item", "access-restricted", "is_dark", "private", "restricted", "blocked"}) {
+    if (record.GetBool(key, false) || record.GetDouble(key, 0) != 0 || record.HasMessage(key))
+      return true;
+    auto flag = Lower(record.GetString(key, ""));
+    if (!flag.empty() && flag != "false" && flag != "0" && flag != "no") return true;
+  }
+  for (auto key : {"access", "visibility", "status"}) {
+    const auto state = Lower(record.GetString(key, ""));
+    if (state == "private" || state == "restricted" || state == "blocked" || state == "dark")
+      return true;
+  }
+  return false;
+}
+
+// Rights are optional source metadata, not an access gate or a license
+// inferred by Listi. Flatten control whitespace for one WebVTT NOTE line.
+std::string NoteText(std::string text) {
+  if (text.size() > 4096 || !ValidPlainUtf8(text)) return {};
+  for (char &c : text) if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+  if (text.find_first_not_of(' ') == text.npos || text.find("-->") != text.npos) return {};
+  return text;
+}
+
+std::string CreditField(const BMessage &metadata, const char *key) {
+  auto single = NoteText(metadata.GetString(key, ""));
+  if (!single.empty()) return single;
   BMessage values;
-  if (metadata.FindMessage("creator", &values) != B_OK || values.what != B_JSON_MESSAGE_WHAT_ARRAY)
+  if (metadata.FindMessage(key, &values) != B_OK || values.what != B_JSON_MESSAGE_WHAT_ARRAY)
     return {};
   const int32 count = values.CountNames(B_ANY_TYPE);
-  if (count < 1 || count > 16) return {};
+  if (count > 16) return {};
   std::string result;
   for (int32 i = 0; i < count; ++i) {
-    const std::string creator = values.GetString(std::to_string(i).c_str(), "");
-    if (!PlainLine(creator, 400)) return {};
-    if (i) result += "; ";
-    result += creator;
+    auto value = NoteText(values.GetString(std::to_string(i).c_str(), ""));
+    if (value.empty()) continue;
+    if (!result.empty()) result += "; ";
+    result += value;
+    if (result.size() > 4096) return {};
   }
+  return result;
+}
+
+struct Credits { std::string creator, rightsLink, rights; };
+
+Credits ReadCredits(const BMessage &record) {
+  Credits result;
+  result.creator = CreditField(record, "creator");
+  result.rightsLink = CreditField(record, "licenseurl");
+  result.rights = CreditField(record, "rights");
+  if (result.rights.empty()) result.rights = CreditField(record, "license");
+  if (result.rights.empty()) result.rights = CreditField(record, "possible-copyright-status");
   return result;
 }
 
@@ -99,15 +121,16 @@ struct Track {
   bool srt;
   size_t size;
   std::string sha1;
+  Credits credits;
 };
 struct Item {
-  std::string title, creator, license;
+  std::string title;
+  Credits credits;
   std::map<std::string, Track> tracks;
 };
 
 Item ReadItem(const std::string &id, const std::string &language) {
-  Require(!id.empty() && id.size() <= 100 && id.find_first_not_of(kItemChars) == id.npos &&
-          id != "." && id != "..", "Enter an exact Internet Archive item identifier, not a URL or title.");
+  Require(ValidIdentifier(id), "Enter an exact Internet Archive item identifier, not a URL or title.");
   const auto code = SubtitleLanguage(language);
   auto json = SubtitleGet("https://archive.org/metadata/" + id, kMetadataLimit);
   BMessage root, metadata, files;
@@ -115,12 +138,11 @@ Item ReadItem(const std::string &id, const std::string &language) {
           root.FindMessage("metadata", &metadata) == B_OK && id == metadata.GetString("identifier", "") &&
           root.FindMessage("files", &files) == B_OK && files.what == B_JSON_MESSAGE_WHAT_ARRAY,
           "This Internet Archive item has no usable metadata or file list.");
+  Require(!Restricted(root) && !Restricted(metadata), "Access to this Internet Archive item is restricted.");
   Item item;
-  item.title = metadata.GetString("title", "");
-  item.creator = CreditedCreators(metadata);
-  item.license = LicenseUrl(metadata.GetString("licenseurl", ""));
-  Require(PlainLine(item.title, 500) && !item.creator.empty() && !item.license.empty(),
-          "This item must credit its creator and declare a CC BY, CC BY-SA or CC0 license.");
+  item.title = NoteText(metadata.GetString("title", ""));
+  if (item.title.empty()) item.title = id;
+  item.credits = ReadCredits(metadata);
   const int32 count = files.CountNames(B_ANY_TYPE);
   Require(count <= 4096, "The Internet Archive item has too many files.");
   std::set<std::string> seen;
@@ -131,6 +153,7 @@ Item ReadItem(const std::string &id, const std::string &language) {
     const std::string leaf = file.GetString("name", "");
     if (!MatchesLanguage(leaf, code)) continue;
     Require(seen.insert(leaf).second, "Internet Archive lists a subtitle filename more than once.");
+    if (Restricted(file)) continue;
     const std::string ext = Lower(leaf.substr(leaf.rfind('.') + 1));
     const std::string format = file.GetString("format", "");
     const bool srt = ext == "srt" && format == "SubRip";
@@ -143,7 +166,7 @@ Item ReadItem(const std::string &id, const std::string &language) {
     if (parsed.ec != std::errc() || parsed.ptr != bytes.data() + bytes.size() ||
         size == 0 || size > kTrackLimit || sha1.size() != 40 ||
         sha1.find_first_not_of("0123456789abcdef") != sha1.npos) continue;
-    item.tracks.emplace(leaf, Track{srt, size, sha1});
+    item.tracks.emplace(leaf, Track{srt, size, sha1, ReadCredits(file)});
   }
   return item;
 }
@@ -206,6 +229,38 @@ std::string ConvertSrt(std::string_view text) {
 }
 }
 
+std::vector<ArchiveSubtitleItem> SearchArchiveItems(const std::string &query, const std::string &language) {
+  SubtitleLanguage(language); // IA indexes the recording language, not the language of each track.
+  Require(PlainLine(query, 200) && query.find_first_not_of(' ') != query.npos &&
+          query.find_first_of("/\\") == query.npos, "Enter a public film title, not a file path or URL.");
+  std::string phrase;
+  for (char c : query) {
+    if (c == '"') phrase += '\\';
+    phrase += c;
+  }
+  const std::string expression = "mediatype:movies AND title:\"" + phrase +
+      "\" AND (format:\"SubRip\" OR format:\"Web Video Text Tracks\") AND NOT access-restricted-item:true";
+  const auto url = "https://archive.org/advancedsearch.php?q=" + SubtitleEncode(expression) +
+      "&fl[]=identifier,title,access-restricted-item,is_dark,private,restricted,blocked&rows=30&output=json";
+  const auto json = SubtitleGet(url, 256 * 1024);
+  BMessage root, response, docs;
+  Require(BJson::Parse(json.data(), json.size(), root) == B_OK &&
+          root.FindMessage("response", &response) == B_OK && response.FindMessage("docs", &docs) == B_OK &&
+          docs.what == B_JSON_MESSAGE_WHAT_ARRAY, "Internet Archive returned an incomplete film search.");
+  const int32 count = docs.CountNames(B_ANY_TYPE);
+  Require(count <= 30, "Internet Archive returned more films than requested.");
+  std::vector<ArchiveSubtitleItem> matches;
+  std::set<std::string> seen;
+  for (int32 i = 0; i < count; ++i) {
+    BMessage row;
+    Require(docs.FindMessage(std::to_string(i).c_str(), &row) == B_OK, "Invalid film search result.");
+    std::string id = row.GetString("identifier", ""), title = row.GetString("title", "");
+    if (!Restricted(row) && ValidIdentifier(id) && PlainLine(title, 500) && seen.insert(id).second)
+      matches.push_back({id, title});
+  }
+  return matches;
+}
+
 std::vector<std::string> FindArchiveSubtitles(const std::string &item, const std::string &language) {
   const auto listing = ReadItem(item, language);
   std::vector<std::string> names;
@@ -225,9 +280,19 @@ std::string FetchArchiveVtt(const std::string &item, const std::string &trackLea
   Require(bytes.size() == track.size && ArchiveDigest(bytes) == track.sha1,
           "The subtitle does not match the item's file size and checksum.");
   auto text = NormalizeLines(bytes);
-  std::string vtt = "WEBVTT\n\nNOTE Internet Archive\nTitle: " + listing.title +
-      "\nCredited creator: " + listing.creator + "\nItem license: " + listing.license +
-      "\nItem: https://archive.org/details/" + item + "\nOriginal: " + download +
+  std::string vtt = "WEBVTT\n\nNOTE Internet Archive\nTitle: " + listing.title;
+  const auto &source = listing.credits;
+  const auto &file = track.credits;
+  if (!source.creator.empty()) vtt += "\nCredited creator: " + source.creator;
+  if (!source.rightsLink.empty()) vtt += "\nItem rights link: " + source.rightsLink;
+  if (!source.rights.empty()) vtt += "\nItem rights: " + source.rights;
+  if (!file.creator.empty() && file.creator != source.creator) vtt += "\nSubtitle creator: " + file.creator;
+  if (!file.rightsLink.empty() && file.rightsLink != source.rightsLink)
+    vtt += "\nSubtitle rights link: " + file.rightsLink;
+  if (!file.rights.empty() && file.rights != source.rights) vtt += "\nSubtitle rights: " + file.rights;
+  if (source.rightsLink.empty() && source.rights.empty() && file.rightsLink.empty() && file.rights.empty())
+    vtt += "\nNo rights information supplied by the item.";
+  vtt += "\nItem: https://archive.org/details/" + item + "\nOriginal: " + download +
       (track.srt ? "\nConverted from SubRip to WebVTT by Listi.\n\n" : "\nAttribution added by Listi.\n\n");
   if (track.srt) vtt += ConvertSrt(text);
   else {

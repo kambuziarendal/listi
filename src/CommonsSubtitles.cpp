@@ -5,6 +5,7 @@
 #include <Json.h>
 #include <JsonMessageWriter.h>
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 
 namespace Listi {
@@ -68,6 +69,63 @@ std::string ComparableTitle(std::string title) {
   return title;
 }
 
+bool BokmalTrack(const BMessage& track, std::string file) {
+  if (std::string(track.GetString("srclang", "")) != "nb" ||
+      std::string(track.GetString("kind", "")) != "subtitles" ||
+      std::string(track.GetString("type", "")) != "text/vtt") return false;
+  // Match the source as data only. Never visit a URL supplied in metadata.
+  const std::string url = track.GetString("src", "");
+  if (url.compare(0, sizeof(api) - 1, api) != 0) return false;
+  std::set<std::string> parameters;
+  size_t start = sizeof(api) - 1;
+  while (start < url.size()) {
+    const auto end = url.find('&', start);
+    if (!parameters.insert(url.substr(start, end - start)).second) return false;
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  parameters.erase("origin=%2A");
+  const auto spaced = "title=" + SubtitleEncode("File:" + file);
+  std::replace(file.begin(), file.end(), ' ', '_');
+  if (!parameters.erase(spaced) && !parameters.erase("title=" + SubtitleEncode("File:" + file)))
+    return false;
+  return parameters == std::set<std::string>{"action=timedtext", "lang=no", "trackformat=vtt"};
+}
+
+// The .no page alone does not establish Bokmål. Match the exact local file
+// and its advertised nb track to the actual no TimedText resource.
+std::vector<std::string> ConfirmBokmal(const std::vector<std::string>& candidates) {
+  if (candidates.empty()) return {};
+  std::string files;
+  for (const auto& file : candidates) {
+    if (!files.empty()) files += '|';
+    files += "File:" + file;
+  }
+  const auto pages = Entries(Query("prop=videoinfo&viprop=timedtext&titles=" + SubtitleEncode(files)), "pages");
+  std::vector<std::string> confirmed;
+  for (int32 i = 0; i < pages.CountNames(B_ANY_TYPE); ++i) {
+    const auto page = Page(pages, i);
+    const std::string title = page.GetString("title", "");
+    if (page.GetDouble("ns", -1) != 6 || title.compare(0, 5, "File:") != 0 ||
+        std::string(page.GetString("imagerepository", "")) != "local") continue;
+    const auto file = title.substr(5);
+    const auto candidate = std::find_if(candidates.begin(), candidates.end(),
+        [&](const std::string& name) { return ComparableTitle(name) == ComparableTitle(file); });
+    if (candidate == candidates.end()) continue;
+    BMessage versions, version, tracks;
+    if (page.FindMessage("videoinfo", &versions) != B_OK || versions.what != B_JSON_MESSAGE_WHAT_ARRAY ||
+        versions.FindMessage("0", &version) != B_OK || version.FindMessage("timedtext", &tracks) != B_OK ||
+        tracks.what != B_JSON_MESSAGE_WHAT_ARRAY) continue;
+    for (int32 n = 0; n < tracks.CountNames(B_ANY_TYPE); ++n) {
+      if (BokmalTrack(Page(tracks, n), file)) {
+        confirmed.push_back(*candidate);
+        break;
+      }
+    }
+  }
+  return confirmed;
+}
+
 std::string SourcePage(const std::string& file, const std::string& language) {
   // The provider converts a current subtitle page to WebVTT. Verify the real
   // page for attribution; a guessed URL, missing page or redirect isn't enough.
@@ -85,7 +143,6 @@ std::string SourcePage(const std::string& file, const std::string& language) {
       throw std::runtime_error("Commons reports more than one subtitle source for this title and language.");
     source = name;
   }
-  if (source.empty()) throw std::runtime_error("No Commons subtitle page for that title and language.");
   return source;
 }
 }
@@ -96,6 +153,8 @@ std::vector<std::string> FindCommonsTitles(const std::string& titlePrefix, const
   const auto query = "list=allpages&apnamespace=102&apfilterredir=nonredirects&aplimit=100&apprefix=" +
                      SubtitleEncode(prefix);
   std::vector<std::string> titles;
+  std::vector<std::string> aliases;
+  bool moreAliases = false;
   std::string next;
   for (int batch = 0; batch < 3; ++batch) {
     const auto response = Query(query + next);
@@ -106,24 +165,41 @@ std::vector<std::string> FindCommonsTitles(const std::string& titlePrefix, const
       const auto file = FileFromTrack(page.GetString("title", ""), lang);
       if (!file.empty() && std::find(titles.begin(), titles.end(), file) == titles.end())
         titles.push_back(file);
+      if (lang == "nb") {
+        const auto candidate = FileFromTrack(page.GetString("title", ""), "no");
+        if (!candidate.empty() && std::find(aliases.begin(), aliases.end(), candidate) == aliases.end()) {
+          if (aliases.size() < 12) aliases.push_back(candidate);
+          else moreAliases = true;
+        }
+      }
       if (titles.size() == 12) return titles;
     }
     BMessage continuation;
-    if (response.FindMessage("continue", &continuation) != B_OK) return titles;
+    if (response.FindMessage("continue", &continuation) != B_OK) { next.clear(); break; }
     const std::string token = continuation.GetString("apcontinue", "");
     const std::string cursor = continuation.GetString("continue", "");
     if (token.empty() || cursor.empty() || token.size() > 1024 || cursor.size() > 128)
       throw std::runtime_error("Commons returned an invalid title continuation.");
     next = "&apcontinue=" + SubtitleEncode(token) + "&continue=" + SubtitleEncode(cursor);
   }
-  if (titles.empty())
+  for (const auto& file : ConfirmBokmal(aliases)) {
+    if (std::find(titles.begin(), titles.end(), file) == titles.end()) titles.push_back(file);
+    if (titles.size() == 12) break;
+  }
+  if (titles.empty() && (!next.empty() || moreAliases))
     throw std::runtime_error("Too many Commons pages matched. Enter a more specific title.");
   return titles;
 }
 
 std::string FetchCommonsVtt(const std::string& commonsFileTitle, const std::string& language) {
-  const auto lang = SubtitleLanguage(language);
-  const auto page = SourcePage(CommonsTitle(commonsFileTitle), lang);
+  auto lang = SubtitleLanguage(language);
+  const auto title = CommonsTitle(commonsFileTitle);
+  auto page = SourcePage(title, lang);
+  if (page.empty() && lang == "nb" && !ConfirmBokmal({title}).empty()) {
+    lang = "no";
+    page = SourcePage(title, lang);
+  }
+  if (page.empty()) throw std::runtime_error("No Commons subtitle page for that title and language.");
   const auto file = FileFromTrack(page, lang);
   auto body = SubtitleGet(std::string(api) + "action=timedtext&trackformat=vtt&title=" +
       SubtitleEncode("File:" + file) + "&lang=" + SubtitleEncode(lang), 1024 * 1024);
