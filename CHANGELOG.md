@@ -2,7 +2,17 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
 
-## [0.38.1-1 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.1-1)
+## 0.38.2-1 alpha
+
+Changes since the [0.38.0-51 public alpha](#0380-51-public-alpha). The intermediate 0.38.1-1 candidate was not released separately. See the [qualification notes](docs/VERIFICATION.md#0382-1-alpha-qualification); the [release record](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1) is the source for the published package and its SHA-256.
+
+- In **Files**, undo or redo up to ten jobs per window, including bulk renames. Eligible ordinary renames and same-volume moves on the boot BFS volume do not read the file contents to record history. A grouped job is one step. Listi identifies the file again before replay and refuses occupied names; if only some completed files are covered, it asks before acting.
+- Use Haiku’s [`hey` scripting interface](README.md#scripting-listi-with-hey) to address a particular browser window, distinguish its source and destination panels, and pass selected local paths to another tool without splitting filenames at spaces.
+- Compare a plain local TAR with a local folder on either side. After a complete inventory, **Missing here** rows identify missing files and folders without extracting them, creating a copy plan or writing to the destination.
+- Reopen an interrupted FTP download under **Operations > Details > Saved copies** to see which files were copied, cancelled or not processed. To continue, start a new panel copy; **Skip** preserves an unfamiliar file at the target. For a failed *local* copy, **Preview retry…** and **Confirm retry** can start a separate job for one eligible file. Reading a report never resumes a transfer.
+- Browse a public GitHub repository without cloning it, or explicitly sign in for read-only access to an authorized private repository. FTP and implicit FTPS can upload a local regular file with a server-assigned unique name when **Server name (keep both)** is available. This is not folder upload, remote rename or Move.
+- Review duplicate candidates, verify SHA-256 or SFV manifests, and split or combine local files. Each tool is a separate action, not a side effect of browsing.
+- Package activation refreshes Listi’s Folder support without taking over the user’s preferred folder application.
 
 - Play visible audio and video from a local folder with an optional detachable player. Double-click still uses the preferred Haiku application. Audiobook and Podcast views remember listening positions; EPUB books open as pages in Inspector and Quick view.
 - Mark local BFS folders as Music, Podcast, Audiobook, Ebook, Video, Movies or Series. Movie and series hints are optional. Preview organizing loose media by tags or into folders with matching subtitles before applying changes.
