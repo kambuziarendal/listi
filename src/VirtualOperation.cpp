@@ -731,6 +731,78 @@ struct Runner {
     throw std::runtime_error("SFTP download plan changed. Refresh and try again: " + target);
   }
 
+  void CopyFtpFile(const std::string &src, const std::string &requested) {
+    const auto choice = hooks.chooseFtpUploadName(requested);
+    if (choice == Decision::Abort) throw Cancelled();
+    if (choice == Decision::Skip) {
+      ++result.skipped;
+      RecordOutcome({src, "", "skipped", "FTP upload skipped before writing."});
+      return;
+    }
+    if (choice != Decision::FtpServerName)
+      throw std::runtime_error("Choose an FTP upload name for this file. Nothing was written.");
+    auto control = Control(src);
+    const auto target = ParseLocation(requested);
+    BindRemoteParent(ParentLocation(requested), control);
+    FileEntry source;
+    if (!StatFile(src, source, control) || source.directory || source.link)
+      throw std::runtime_error("FTP uploads require regular local files.");
+    if (hooks.fileSize) hooks.fileSize(src, source.size);
+    if (hooks.progress) hooks.progress(src, 0);
+    TempFile temp(LocationLeaf(requested), src, requested);
+    Sha256 staged;
+    const auto bytes = Stage(src, source, temp, Control(src, false), &staged);
+    const auto digest = staged.Finish();
+    EntryOutcome entry{src, "", "upload not confirmed", "", UploadVerification{}};
+    auto &receipt = *entry.upload;
+    std::string assigned;
+    bool submitted = false;
+    auto verify = [&](const std::string &path) {
+      FileEntry before, after;
+      if (!StatFile(path, before, control) || before.directory || before.link ||
+          (before.sizeKnown && (before.size < 0 || uint64_t(before.size) != bytes)))
+        throw std::runtime_error("FTP file is missing or has a different size: " + path);
+      uint64_t received = 0;
+      Sha256 actual;
+      ReadFile(path, [&](const char *data, size_t n) {
+        if (n > bytes - received) throw std::runtime_error("FTP file exceeds the source size.");
+        received += n;
+        actual.Update(data, n);
+      }, Control(src, false));
+      if (received != bytes || actual.Finish() != digest || !StatFile(path, after, control) ||
+          !before.SameRevision(after))
+        throw std::runtime_error("FTP file contents or revision failed verification: " + path);
+      receipt.destinationSizeChecked = before.sizeKnown;
+    };
+    try {
+      VerifyRemoteDirectories(control);
+      UploadFtpUnique(temp.path, target, control, assigned, submitted);
+      receipt.bytesWritten = bytes;
+      verify(assigned);
+      VerifyRemoteDirectories(control);
+      entry.destination = assigned;
+      entry.status = "completed";
+      entry.detail = "Verified FTP upload: " + std::to_string(bytes) + " bytes; SHA-256 " + digest;
+      entry.deliveredSha256 = digest;
+      receipt.contentVerified = true;
+      receipt.publication = Publication::Published;
+    } catch (...) {
+      auto failure = std::current_exception();
+      if (submitted) {
+        receipt.publication = Publication::Unknown;
+        if (!assigned.empty()) receipt.recoveryPaths.push_back(assigned);
+        entry.detail = assigned.empty()
+            ? "The server may have created an unnamed file. Inspect the destination folder before retrying."
+            : "An unconfirmed file may remain at " + assigned + ".";
+        AddError(entry.detail + " Local source retained.");
+      }
+      RecordOutcome(std::move(entry));
+      std::rethrow_exception(failure);
+    }
+    ++publishedEntries;
+    if (hooks.fileDone) hooks.fileDone(src, entry.destination);
+    RecordOutcome(std::move(entry));
+  }
   void Copy(const std::string &src, std::string dst, int depth = 0,
             const FileEntry *discovered = nullptr) {
     if (depth > 128 || ++visited > 200000)
@@ -1435,13 +1507,29 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
     }
     runner.Guard();
     if (job.action == Action::Copy || job.action == Action::Move)
-      CheckNetworkTransferDestination(job.sources, ParseLocation(job.destination));
+      CheckNetworkTransferDestination(job.sources, ParseLocation(job.destination), job.action == Action::Copy);
     const auto destination = ParseLocation(job.destination);
     if (job.action == Action::Rename || job.action == Action::MakeDirectory)
       destination.RequireNetworkWrite();
     if (job.action != Action::Copy) {
       for (const auto &source : job.sources)
         ParseLocation(source).RequireNetworkWrite();
+    }
+    const bool ftpUpload = job.action == Action::Copy && destination.Ftp();
+    if (ftpUpload) {
+      // Reject the entire mixed selection (including folders or replaced local rows)
+      // before the first network request, naming question or remote mutation.
+      for (const auto &path : job.sources) {
+        struct stat info;
+        if (InterruptedVolumes().ContainsResolved(path) || lstat(path.c_str(), &info) ||
+            !S_ISREG(info.st_mode))
+          throw std::runtime_error("FTP uploads require regular local files. Folders and links were not uploaded.");
+        auto frozen = job.expectedSources.find(path);
+        if (frozen != job.expectedSources.end()) CheckFrozenSource(path, frozen->second);
+        ParseLocation(ChildLocation(destination.URL(), LocationLeaf(path))); // Reject line breaks.
+      }
+      if (!hooks.chooseFtpUploadName)
+        throw std::runtime_error("Choose an FTP upload name in the copy queue. Nothing was written.");
     }
     const bool sftpDestination = (job.action == Action::Copy || job.action == Action::Move) &&
                                  destination.scheme == "sftp";
@@ -1556,7 +1644,8 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
                                            canonicalSource + "/") == 0)
             throw std::runtime_error(
                 "Cannot copy an entry onto itself or its descendants");
-          runner.Copy(source, dst);
+          if (ftpUpload) runner.CopyFtpFile(source, dst);
+          else runner.Copy(source, dst);
         }
         if (runner.selectedDirectory && hooks.report)
           hooks.report->FinishFtpEntry(source, "folder contents unconfirmed");

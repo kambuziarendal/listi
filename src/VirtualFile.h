@@ -97,13 +97,14 @@ struct Location {
   unsigned port = 0;
   std::string repository; // owner/repo, separate from the path inside a GitHub tree.
   bool GitHub() const { return scheme == "https"; }
+  bool Ftp() const { return scheme == "ftp" || scheme == "ftps"; }
   bool Local() const { return scheme.empty(); }
   bool Archive() const { return scheme == "archive"; }
   void RequireNetworkWrite() const {
     if (GitHub())
       throw std::runtime_error("GitHub repositories are read-only.");
-    if (scheme == "ftp" || scheme == "ftps")
-      throw std::runtime_error("FTP and FTPS are read-only. Use SFTP or SMB to change server files.");
+    if (Ftp())
+      throw std::runtime_error("This FTP operation is read-only. Use Copy to upload local files; use SFTP or SMB for other changes.");
   }
   std::string URL() const;
   std::string Authority() const;
@@ -127,7 +128,7 @@ std::string ResolveVirtualRelativePath(const std::string &base,
 std::string ParentLocation(const std::string &);
 std::string LocationLeaf(const std::string &);
 void CheckNetworkTransferDestination(const std::vector<std::string> &sources,
-                                     const Location &destination);
+                                     const Location &destination, bool copying);
 // Interim single-account mode: a normalized route can be registered only
 // once per process. Existing panes and queued work never adopt new credentials.
 bool SetConnection(const std::string &url, const Connection &);
@@ -184,6 +185,9 @@ bool RecheckFtpListingEntry(const Location &, FileEntry &, const TransferControl
 void ReadNetwork(const Location &, const DataSink &, const TransferControl &);
 void UploadNetwork(const std::string &, const Location &,
                    const TransferControl &);
+// STOU returns the server-assigned URL as soon as it is known, even on failure.
+void UploadFtpUnique(const std::string &local, const Location &requested, const TransferControl &,
+                     std::string &assigned, bool &submitted);
 void ChangeNetwork(const Location &, const char *action, const std::string &,
                    const TransferControl &);
 } // namespace Listi

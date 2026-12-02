@@ -670,9 +670,15 @@ On download, an observed tightening of source folder permissions stops further
 publication. Earlier deliveries stay where they were written; an existing
 destination folder keeps its own permissions.
 
-FTP and FTPS are read-only in Listi. Browse, preview, compare or copy files
-from the server. Use SFTP or SMB to upload or change files: FTP cannot
-publish a file without risking replacement of another client's file.
+To upload to FTP or implicit FTPS, select local regular files, open the server
+folder in the other panel and choose **Copy**. **Server name (keep both)** asks
+the server to create a new file using STOU. Listi reports the actual name in
+Operations after reading the bytes back and verifying their SHA-256. It will
+not replace a file or rename over a competing upload. If the server does not
+support STOU or cannot identify the new file, Listi reports failure; after an
+interruption inspect the reported destination before retrying. Use SFTP for a
+specific destination name. FTP folder uploads and moves are not supported.
+
 Folder downloads and comparisons verify visible files only. Even with MLSD,
 the server may hide entries.
 

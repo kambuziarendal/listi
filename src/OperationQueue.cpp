@@ -203,7 +203,7 @@ class ProgressView : public BView {
   BGroupView *choices;
   BCheckBox *repeat;
   BMenuBar *sizeRules;
-  BButton *previewChoice, *previewNewer, *replaceChoice, *skipChoice, *keepChoice, *abortChoice;
+  BButton *previewChoice, *previewNewer, *replaceChoice, *skipChoice, *keepChoice, *abortChoice, *ftpServerChoice;
   void AddChoice(BButton *&button, const char *label, Listi::Decision decision) {
     auto message = new BMessage(kAnswer);
     message->AddInt32("decision", int(decision));
@@ -278,6 +278,7 @@ public:
                                               : "Destination larger than source…", message));
     }
     sizeRules->AddItem(sizeMenu);
+    AddChoice(ftpServerChoice, "Server name (keep both)", Listi::Decision::FtpServerName);
     AddChoice(keepChoice, "Keep both", Listi::Decision::KeepBoth);
     AddChoice(skipChoice, "Skip", Listi::Decision::Skip);
     AddChoice(replaceChoice, "Replace", Listi::Decision::Replace);
@@ -530,13 +531,15 @@ public:
         Listi::SetViewVisible(comparison[i], present);
       }
       const bool fat = m->GetBool("fat", false);
+      const bool ftp = m->GetBool("ftpName", false);
+      Listi::SetViewVisible(ftpServerChoice, ftp);
       const bool separate = m->GetBool("separateOnly", false);
       repeat->SetValue(B_CONTROL_OFF);
       repeat->SetLabel(separate ? "Repeat Skip for remaining conflicts"
                                 : "Repeat Replace or Skip for remaining conflicts");
-      Listi::SetViewVisible(repeat, !singleRename && !fat);
-      Listi::SetViewVisible(replaceChoice, !separate);
-      Listi::SetViewVisible(keepChoice, !fat && !m->GetBool("skipOnly", false) && m->HasString("detail"));
+      Listi::SetViewVisible(repeat, !singleRename && !fat && !ftp);
+      Listi::SetViewVisible(replaceChoice, !separate && !ftp);
+      Listi::SetViewVisible(keepChoice, !ftp && !fat && !m->GetBool("skipOnly", false) && m->HasString("detail"));
       Listi::SetViewVisible(skipChoice, !fat);
       replaceChoice->SetLabel(fat ? "Copy without attributes" : "Replace");
       abortChoice->SetLabel(fat ? "Cancel copy" : "Abort");
@@ -548,11 +551,11 @@ public:
         answer->SetInt64("request", conflictRequest);
         choice->SetMessage(answer);
       };
-      for (auto *button : {previewChoice, previewNewer, replaceChoice, skipChoice, keepChoice, abortChoice})
+      for (auto *button : {previewChoice, previewNewer, replaceChoice, skipChoice, keepChoice, abortChoice, ftpServerChoice})
         bindRequest(button);
       for (int32 i = 0; auto *item = sizeRules->SubmenuAt(0)->ItemAt(i); ++i)
         bindRequest(item);
-      summary->SetText(fat ? "FAT cannot store Haiku file attributes."
+      summary->SetText(ftp ? "Choose a name for this FTP upload:" : fat ? "FAT cannot store Haiku file attributes."
                            : m->GetBool("skipOnly", false) ? "Destination exists. Skip it or abort the job."
                            : separate ? "Destination exists. Choose a separate name or skip."
                            : "Destination exists. Choose how to continue:");
@@ -1207,9 +1210,14 @@ bool OperationQueue::Answer(Listi::Decision d, int64 request) {
   {
     std::lock_guard<std::mutex> l(mutex);
     if (cancel || stopping || !awaitingAnswer || request != conflictSerial ||
-        answer >= 0 || (askingFat && d != Listi::Decision::Replace && d != Listi::Decision::Abort) ||
-        int(d) < int(Listi::Decision::Replace) ||
-        int(d) > int(allowKeepBoth ? Listi::Decision::KeepBoth : Listi::Decision::Abort))
+        answer >= 0 || (askingFat && d != Listi::Decision::Replace && d != Listi::Decision::Abort))
+      return false;
+    if (askingFtpName) {
+      if (d != Listi::Decision::FtpServerName &&
+          d != Listi::Decision::Skip && d != Listi::Decision::Abort)
+        return false;
+    } else if (int(d) < int(Listi::Decision::Replace) ||
+               int(d) > int(allowKeepBoth ? Listi::Decision::KeepBoth : Listi::Decision::Abort))
       return false;
     if (separateOnly && d != Listi::Decision::KeepBoth && d != Listi::Decision::Skip &&
         d != Listi::Decision::SkipAll &&
@@ -1257,7 +1265,7 @@ bool OperationQueue::ApplyCopyRule(int64 request, int64 preview, bool keepBoth) 
   return true;
 }
 Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyConflict *copy, const std::string *fatDestination,
-                                    bool skipOnly) {
+                                    bool skipOnly, bool ftpName) {
   int64 request, operation;
   {
     std::lock_guard<std::mutex> l(mutex);
@@ -1269,6 +1277,7 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
     allowKeepBoth = copy != nullptr;
     separateOnly = skipOnly || (copy && copy->separateOnly);
     askingFat = fatDestination != nullptr;
+    askingFtpName = ftpName;
     awaitingAnswer = true;
     canPreview = copy && copy->preview;
   }
@@ -1276,6 +1285,10 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
   m.AddInt64("operation", operation);
   m.AddInt64("request", request);
   m.AddString("path", path.c_str());
+  if (ftpName) {
+    m.AddBool("ftpName", true);
+    m.AddString("detail", "Server name: the server creates a new file. See Details for its actual name.");
+  }
   if (fatDestination) {
     m.AddBool("fat", true);
     m.AddString("detail", ("Destination: " + *fatDestination).c_str());
@@ -1476,6 +1489,9 @@ void OperationQueue::Loop() {
         std::none_of(job.sources.begin(), job.sources.end(),
                      [](const auto &path) { return Listi::IsVirtual(path); }))
       hooks.copyConflict = [&ask](const auto &c) { return ask(c.destination, &c, nullptr, false); };
+    hooks.chooseFtpUploadName = [this](const auto &requested) {
+      return Ask(requested, nullptr, nullptr, false, true);
+    };
     hooks.confirmFatCopy = [&ask](const auto &path, const auto &destination) {
       return ask(path, nullptr, &destination, false) == Listi::Decision::Replace;
     };
@@ -1663,7 +1679,11 @@ void OperationQueue::Loop() {
           std::string compact = "Copied " + (result.completed == 1
               ? Listi::LocationLeaf(entry.first)
               : std::to_string(result.completed) + " items");
-          done.AddString("compactResult", (compact + " to " + target).c_str());
+          if (result.completed == 1 && Listi::ParseLocation(entry.second).Ftp())
+            compact = "Uploaded as " + Listi::LocationLeaf(entry.second);
+          else
+            compact += " to " + target;
+          done.AddString("compactResult", compact.c_str());
         }
       }
     }

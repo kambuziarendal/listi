@@ -724,20 +724,6 @@ int main(){
            access(firstSource.c_str(), F_OK) != 0 && access(secondSource.c_str(), F_OK) != 0,
        "Keep both transfers both source payloads to separate recoverable names");
 
- // Even direct submissions that bypass the panel must not offer a write override.
- for (const std::string scheme : {"ftp", "ftps"}) {
-   const auto destination = scheme + "://127.0.0.1:1/";
-   SetConnection(destination, {});
-   const auto id = window->queue->Enqueue({Action::Copy, {root + "/in/item0"}, destination});
-   check(id && wait([&] {
-           for (const auto &event : window->completed)
-             if (event.GetInt64("operation", 0) == id)
-               return !event.GetBool("complete", true) &&
-                      std::string(event.GetString("error", "")).find("read-only") != std::string::npos;
-           return false;
-         }), "FTP/FTPS upload finishes with a read-only error, without a conflict dialog");
- }
-
  auto waitForQuestion = [&](int64 id, const char *flag = nullptr) {
    return wait([&] {
      if (window->conflicts.empty())
@@ -746,6 +732,29 @@ int main(){
      return event.GetInt64("operation", 0) == id && (!flag || event.GetBool(flag, false));
    });
  };
+ // All submissions, including direct queue jobs, ask about the exact file.
+ // Ordinary Replace/Keep Both and an answer for an old request are not consent.
+ for (const std::string scheme : {"ftp", "ftps"}) {
+   const auto destination = scheme + "://127.0.0.1:1/";
+   SetConnection(destination, {});
+   const auto id = window->queue->Enqueue({Action::Copy, {root + "/in/item0"}, destination});
+   if (!id || !waitForQuestion(id, "ftpName")) return 2;
+   window->Lock();
+   const auto question = window->conflicts.back();
+   const auto ticket = question.GetInt64("request", 0);
+   auto *unique = window->FindView("Server name (keep both)");
+   check(unique && !unique->IsHidden() && !window->FindView("Use requested name") &&
+             question.GetString("path", "") == ChildLocation(destination, "item0") &&
+             !window->queue->Answer(Decision::Replace, ticket) &&
+             !window->queue->Answer(Decision::KeepBoth, ticket) &&
+             !window->queue->Answer(Decision::FtpServerName, ticket - 1),
+         "FTP naming choice is bound to the exact destination and current question");
+   window->Unlock();
+   check(window->queue->Answer(Decision::Skip, ticket) &&
+             wait([&] { return window->queue->Report(id) != nullptr; }),
+         "FTP Skip dismisses this file without any network access");
+ }
+
  const auto renameSource = root + "/in/ui-source", renameTarget = root + "/in/ui-target";
  std::ofstream(renameSource) << "chosen";
  std::ofstream(renameTarget) << "old target";

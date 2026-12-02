@@ -83,7 +83,7 @@ private:
   bool Proceed(bigtime_t *waiting = nullptr);
   Listi::Decision Ask(const std::string &, const Listi::CopyConflict * = nullptr,
                       const std::string *fatDestination = nullptr,
-                      bool skipOnly = false);
+                      bool skipOnly = false, bool ftpName = false);
   void RefreshAttention(bool separate);
   BGroupView *dock, *attentionRow;
   class WrappedLabel *attentionText;
@@ -104,6 +104,6 @@ private:
   int answer = -1;
   int64 conflictSerial = 0, operationSerial = 0;
   int64 runningOperation = 0;
-  bool allowKeepBoth = false, askingFat = false, separateOnly = false;
+  bool allowKeepBoth = false, askingFat = false, askingFtpName = false, separateOnly = false;
   bool awaitingAnswer = false;
 };
