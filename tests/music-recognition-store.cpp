@@ -20,10 +20,22 @@ static MusicTags Read(const std::string& path) {
   return RecognizedMusicTags(path, file);
 }
 
+static MusicEditionSelection Edition(const std::string& path) {
+  struct stat file;
+  assert(!lstat(path.c_str(), &file));
+  return RecognizedMusicEdition(path, file);
+}
+
+const MusicEditionSelection firstEdition{"00000000-0000-0000-0000-000000000010",
+                                        "00000000-0000-0000-0000-000000000020", 2, 1};
+
 int main(int argc, char** argv) {
   if (argc == 3) {
     settings = argv[1];
     const auto tags = Read(argv[2]);
+    const auto edition = Edition(argv[2]);
+    assert(edition.releaseId == firstEdition.releaseId && edition.trackId == firstEdition.trackId &&
+           edition.disc == 2 && edition.position == 1);
     assert(tags.title == "Chosen FLAC" && tags.artist == "Artist" && tags.track == 2);
     return 0;
   }
@@ -45,8 +57,10 @@ int main(int argc, char** argv) {
   catch (const std::runtime_error&) { canceled = true; }
   assert(canceled);
   assert(Read(a).title.empty() && !fs::exists(settings / "Listi_music_recognition"));
+  // An individual choice has no edition; an explicit edition survives a restart.
   SaveRecognizedMusic({{tracks[0], {"Artist","Chosen MP3","Release",1}},
-                       {tracks[1], {"Artist","Chosen FLAC","Release",2}}});
+                       {tracks[1], {"Artist","Chosen FLAC","Release",2}, firstEdition}});
+  assert(Edition(a).releaseId.empty());
   assert(Read(a).title == "Chosen MP3" && Read(b).title == "Chosen FLAC");
   const auto pid = fork();
   assert(pid >= 0);
@@ -56,9 +70,18 @@ int main(int argc, char** argv) {
   }
   int status = 0;
   assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  // Another edition of the same title replaces the previous identity. Its
+  // edition alone can be certain even when no occurrence was matched exactly.
+  const MusicEditionSelection alternate{"00000000-0000-0000-0000-000000000011", "", 0, 0};
+  const auto tags = Read(b);
+  SaveRecognizedMusic({{tracks[1], tags, alternate}});
+  assert(Edition(b).releaseId == alternate.releaseId && Edition(b).trackId.empty());
+  SaveRecognizedMusic({{tracks[1], tags}});
+  assert(Edition(b).releaseId.empty());
+  SaveRecognizedMusic({{tracks[1], tags, firstEdition}});
   fs::rename(b, album / "moved.flac");
   std::ofstream(b) << "flac payload";
-  assert(Read(b).title.empty());
+  assert(Read(b).title.empty() && Edition(b).releaseId.empty());
   bool changed = false;
   try {
     SaveRecognizedMusic({{tracks[0], {"Artist","Wrong","Other",1}}, {tracks[1], {"Artist","Wrong","Other",2}}});

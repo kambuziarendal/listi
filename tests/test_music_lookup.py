@@ -50,7 +50,7 @@ class Lookup(unittest.TestCase):
             edition = next(n for n in (7,8,9) if mbid(n) in url)
             order = {7:[1,2,3],8:[2,1],9:[1]}[edition]
             return {"id":mbid(edition),"title":"Same title","date":"2007-12","country":"NO","artist-credit":[{"name":"Björk"}],
-                    "media":[{"position":i,"tracks":[{"position":1,"title":f"{edition}:{rec}",
+                    "media":[{"position":i,"track-count":1,"tracks":[{"position":1,"id":mbid(edition * 100 + i),"title":f"{edition}:{rec}",
                              "recording":{"id":mbid(rec)}}]} for i,rec in enumerate(order,1)]}
         result = music.recognize(self.request,
                     lambda p:(123,"synthetic"+str(self.paths.index(p))),fetch)
@@ -62,8 +62,28 @@ class Lookup(unittest.TestCase):
             self.assertEqual([t["track"] for t in r["tracks"]],[1,2])
             self.assertEqual([t["path"] for t in r["tracks"]],expected)
             self.assertEqual((r["year"],r["country"]),("2007","NO"))
+            edition = 8 if expected == self.paths else 7
+            self.assertEqual([(t["track_id"], t["disc"], t["position"]) for t in r["tracks"]],
+                             [(mbid(edition * 100 + disc), disc, 1) for disc in (1, 2)])
             self.assertEqual({t["title"].split(":")[0] for t in r["tracks"]}, {"8" if expected == self.paths else "7"})
         self.assertTrue(all(Path(p).read_bytes()==b"unchanged" for p in self.paths))
+
+    def test_unproven_edition_slots_do_not_acquire_an_identity(self):
+        def track(position, recording):
+            return {"id": mbid(20 + position), "position": position,
+                    "recording": {"id": mbid(recording)}, "title": f"T{position}"}
+        tracks = [track(1, 1), track(2, 1), track(3, 2)]
+        disc = {"position": 1, "track-count": 3, "tracks": tracks}
+        # Recording 1 occurs twice on this edition. Recording 2 occurs once.
+        allowed = [{mbid(1)}, {mbid(2)}]
+        mapped = dict(music.match_release({"media": [disc]}, allowed))
+        self.assertNotIn("track_id", mapped[0])
+        self.assertEqual(mapped[1]["track_id"], mbid(23))
+        # An incomplete response might omit a second occurrence of recording 2.
+        for broken in (dict(disc, **{"track-count": 4}), dict(disc, position=2),
+                       dict(disc, tracks=[tracks[0], tracks[1], dict(tracks[2], id=mbid(21))])):
+            rows = dict(music.match_release({"media": [broken]}, allowed))
+            self.assertTrue(all("track_id" not in row for row in rows.values()))
 
     def test_no_match_and_untrusted_ids(self):
         result=music.recognize(self.request, lambda p:(10,"local"), lambda *a:{

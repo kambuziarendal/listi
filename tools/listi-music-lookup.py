@@ -97,11 +97,28 @@ def valid_id(value):
 def match_release(release, allowed):
     # Album ordinal across discs, independent of file order and printed numbers.
     slots = []
-    for disc in sorted(release.get("media", []), key=lambda m: m["position"]):
-        for track in sorted(disc.get("tracks", []), key=lambda t: t["position"]):
+    media = sorted(release.get("media", []), key=lambda m: m["position"])
+    complete = release.get("medium-count", len(media)) == len(media)
+    track_ids = set()
+    for expected_disc, disc in enumerate(media, 1):
+        tracks = sorted(disc.get("tracks", []), key=lambda t: t["position"])
+        if (disc["position"] != expected_disc or disc.get("track-count") != len(tracks)
+                or disc.get("track-offset", 0) != 0 or disc.get("pregap")
+                or disc.get("data-tracks")):
+            complete = False
+        for expected_position, track in enumerate(tracks, 1):
             rec = track.get("recording", {})
             credits = track.get("artist-credit") or rec.get("artist-credit") or release.get("artist-credit", [])
-            slots.append((rec.get("id"), track.get("title") or rec.get("title", ""), artist(credits)))
+            tid = track.get("id")
+            if valid_id(tid):
+                tid = tid.lower()
+            if (not valid_id(tid) or tid in track_ids or not valid_id(rec.get("id"))
+                    or track["position"] != expected_position):
+                complete = False
+            if valid_id(tid):
+                track_ids.add(tid)
+            slots.append((rec.get("id"), track.get("title") or rec.get("title", ""), artist(credits),
+                          tid, expected_disc, expected_position))
     choices = [[i for i, slot in enumerate(slots) if slot[0] in ids] for ids in allowed]
     # Augment rather than greedily taking an occurrence another file needs.
     owners = {}
@@ -117,7 +134,29 @@ def match_release(release, allowed):
     for index in reversed(range(len(allowed))):
         if not reserve(index, set()):
             return None
-    return [(index, slot + 1, slots[slot]) for slot, index in sorted(owners.items())]
+    # A maximum matching alone is not an identity proof: one recording may
+    # appear twice, or another fingerprint match may also fit. Only certify
+    # forced placements; leaving an uncertain track unmapped is harmless.
+    exact = {}
+    if complete:
+        remaining = {i: set(options) for i, options in enumerate(choices)}
+        while remaining:
+            forced = {i: next(iter(options)) for i, options in remaining.items()
+                      if len(options) == 1}
+            if not forced:
+                break
+            exact.update(forced)
+            occupied = set(forced.values())
+            remaining = {i: options - occupied for i, options in remaining.items()
+                         if i not in forced}
+    assignment = []
+    for slot, index in sorted(owners.items()):
+        _, title, credit, track_id, disc, position = slots[slot]
+        row = {"title": title, "artist": credit, "track": slot + 1}
+        if exact.get(index) == slot:
+            row.update(track_id=track_id, disc=disc, position=position)
+        assignment.append((index, row))
+    return assignment
 
 
 def recognize(request, read=fingerprint, fetch=None):
@@ -178,14 +217,12 @@ def recognize(request, read=fingerprint, fetch=None):
         if assignment:
             media = release.get("media", [])
             complete = sum(d.get("track-count", len(d.get("tracks", []))) for d in media) == len(paths)
-            if complete and all(idx == ordinal - 1 for idx, ordinal, _ in assignment):
+            if complete and all(idx == track["track"] - 1 for idx, track in assignment):
                 ordered_albums.add(eid)
             reports.append({"id": eid, "title": release.get("title", ""),
                             "artist": artist(release.get("artist-credit", [])),
                             "year": (release.get("date") or "")[:4], "country": release.get("country") or "",
-                            "tracks": [{"path": paths[idx], "title": title, "artist": credit,
-                                        "track": ordinal}
-                                       for idx, ordinal, (_, title, credit) in assignment]})
+                            "tracks": [dict(track, path=paths[idx]) for idx, track in assignment]})
     reports.sort(key=lambda report: report["id"] not in ordered_albums)
     return {"status": "ok", "tracks": tracks, "releases": reports}
 

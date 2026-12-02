@@ -58,9 +58,9 @@ static void Set(const fs::path& path, const char* key, type_code type, const voi
   assert(node.WriteAttr(key, type, 0, bytes, size) == ssize_t(size));
 }
 
-static void Accept(const fs::path& path, const MusicTags& tags) {
+static void Accept(const fs::path& path, const MusicTags& tags, const MusicEditionSelection& edition = {}) {
   const auto track = ExpandMusicSelection({path.string()}).at(0);
-  SaveRecognizedMusic({{track, tags}});
+  SaveRecognizedMusic({{track, tags, edition}});
 }
 
 static struct stat State(const fs::path& path) {
@@ -87,7 +87,9 @@ int main() {
   const auto original = State(path);
   const MusicTags tags{"Bjørk", "Blå", "Release", 7};
   Refuses([&] { MusicAttributeWrite noChoice(path.string()); });
-  Accept(path, tags);
+  const MusicEditionSelection acceptedEdition{"00000000-0000-0000-0000-000000000030",
+                                              "00000000-0000-0000-0000-000000000040", 1, 7};
+  Accept(path, tags, acceptedEdition);
   MusicAttributeWrite preview(path.string());
   const auto title = Row(preview, "Media:Title"), track = Row(preview, "Audio:Track");
   const auto artist = Row(preview, "Audio:Artist"), album = Row(preview, "Audio:Album");
@@ -113,6 +115,8 @@ int main() {
          original.st_size == after.st_size && original.st_mode == after.st_mode);
   std::ifstream input(path, std::ios::binary);
   assert(std::string(std::istreambuf_iterator<char>(input), {}) == audio);
+  const auto retained = RecognizedMusicEdition(path.string(), after);
+  assert(retained.releaseId == acceptedEdition.releaseId && retained.trackId == acceptedEdition.trackId);
   auto privateTags = RecognizedMusicTags(path.string(), after);
   assert(privateTags.title == tags.title && privateTags.artist == tags.artist && privateTags.track == 7);
 
