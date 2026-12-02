@@ -1672,7 +1672,7 @@ public:
       split->UpdatePreviews();
       break;
     case kQueueWake:
-      for (auto &done : queue.TakeEvents()) {
+      for (auto &done : queue.TakeEvents(prefs.copyCompletionSound)) {
         if (done.what == kOpenGuidanceDismissed) {
           if (done.GetInt64("openRequest", -1) == openRequest)
             Listi::SetViewVisible(openGuidance, false);

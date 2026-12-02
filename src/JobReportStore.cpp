@@ -96,7 +96,7 @@ struct JobReportStore::State {
   bool incomplete = false;
   enum class Kind { LocalCopy = 0, FtpDownload = 1, Extraction = 2, Creation = 3, Move = 4 }; // Saved report_kind values.
   Kind kind = Kind::LocalCopy;
-  bool localCopy = false;
+  bool localCopy = false, allEntriesCopied = false;
   size_t moveRoots = 0;
   std::string moveTitle, moveDestination, copyOutcomeSummary;
   std::unique_ptr<ExtractionHistory> extraction;
@@ -537,6 +537,7 @@ void JobReportStore::Seal() {
       const auto copied = sqlite3_column_int64(totals.stmt, 1);
       const auto skipped = sqlite3_column_int64(totals.stmt, 2);
       const auto failed = sqlite3_column_int64(totals.stmt, 3);
+      state->allEntriesCopied = total > 0 && copied == total;
       if (total != 0)
         text = "Recorded entries: " + std::to_string(copied) + " confirmed copied, " +
                std::to_string(skipped) + " skipped, " + std::to_string(failed) + " failed, " +
@@ -547,6 +548,9 @@ void JobReportStore::Seal() {
   // No more source updates after handoff. Return SQLite's cache memory.
   if (state->db)
     sqlite3_db_release_memory(state->db);
+}
+bool JobReportStore::HasUnconfirmedLocalCopy() const {
+  return state->localCopy && !state->allEntriesCopied;
 }
 const std::string &JobReportStore::CopyOutcomeSummary() const { return state->copyOutcomeSummary; }
 bool JobReportStore::Incomplete() const { return state->incomplete; }

@@ -468,6 +468,8 @@ the list. Folder peek never looks up artwork online, changes a folder icon or wr
 the files.
 
 
+In **Listi > Settings… > Workflow**, enable **Play system sound after a successful copy** for one sound per fully confirmed copy job. It is off by default; skipped, cancelled, and partial copies stay silent.
+
 Enable **Commander shortcuts (F3, F5 to F8)** in **Listi > Settings… > Workflow**.
 In the focused file list, F5 copies to the other panel, F6 moves to the other
 panel, F7 opens the new-folder prompt, and F8 opens the normal **Move to

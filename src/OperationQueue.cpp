@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
+#include <Beep.h>
 #include "DeferredCopy.h"
 #include <DiskDeviceRoster.h>
 #include <VolumeRoster.h>
@@ -1274,6 +1275,8 @@ void OperationQueue::Finish(BMessage &done, std::shared_ptr<Listi::JobReportStor
                        done.GetBool("beforeStart", false)).c_str());
   }
   details->Seal();
+  if (details->Incomplete() || details->HasUnconfirmedLocalCopy())
+    done.RemoveName("confirmedCopy");
   std::string reportSummary = done.GetString("result", "");
   const char *source, *destination;
   if (done.FindString("retainedSource", &source) == B_OK &&
@@ -1328,10 +1331,19 @@ void OperationQueue::Publish(const BMessage &done) {
   BMessage wake(kQueueWake);
   main.SendMessage(&wake, (BHandler *)nullptr, 100000);
 }
-std::vector<BMessage> OperationQueue::TakeEvents() {
-  std::lock_guard<std::mutex> lock(mutex);
+std::vector<BMessage> OperationQueue::TakeEvents(bool copyCompletionSound) {
   std::vector<BMessage> out;
-  out.swap(events);
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    out.swap(events);
+  }
+  // Only the owning browser drains these events. Repainting or reopening a
+  // report is not another completion. Sound service failures are non-fatal.
+  if (copyCompletionSound)
+    for (const auto &event : out)
+      if (event.what == kJobDone && event.GetBool("confirmedCopy", false) &&
+          !event.HasString("error"))
+        beep();
   return out;
 }
 void OperationQueue::PresentEvent(BMessage &event) {
@@ -1711,8 +1723,8 @@ void OperationQueue::Loop() {
     std::pair<std::string, std::string> firstTransfer;
     hooks.fileDone = [&](const std::string &path,
                          const std::string &destination) {
-      if (transfer && firstTransfer.first.empty() &&
-          transferSources.count(path))
+      const bool deliveredRoot = !destination.empty() && transferSources.erase(path) != 0;
+      if (deliveredRoot && firstTransfer.first.empty())
         firstTransfer = {path, destination};
       BMessage file(kFileProgress);
       file.AddInt64("operation", operation);
@@ -1863,6 +1875,12 @@ void OperationQueue::Loop() {
         }
       }
     }
+    if (job.action == Listi::Action::Copy && !job.adapterStage && !job.copyForArchiveMove &&
+        !job.sources.empty() && transferSources.empty() &&
+        size_t(result.completed) == job.sources.size() && !result.cancelled && !result.skipped &&
+        !result.NeedsRecoveryAttention() && !result.copyLimitations && !failedFiles &&
+        !details.ErrorCount() && !details.Incomplete())
+      done.AddBool("confirmedCopy", true);
     done.AddBool("complete", !result.cancelled && !details.ErrorCount() &&
                                  !details.Incomplete() &&
                                  result.skipped == 0);

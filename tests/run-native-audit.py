@@ -78,7 +78,7 @@ WRAPS = {
                           "_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_"],
     "application-services": ['fsync', '_Z14find_directory15directory_whichP5BPathbP7BVolume'],
     "directory-delivery": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', 'fstatat', 'opendir', 'readdir', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl'],
-    "operation-queue": ['_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
+    "operation-queue": ["_Z4beepv", '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
     "job-error-activity": ["time"],
     "flat-view": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
     "shelf-collections-window": ["_ZN5Listi22ResolveShelfReferencesERSt6vectorINS_10ShelfEntryESaIS1_EE"],

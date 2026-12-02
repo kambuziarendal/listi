@@ -24,6 +24,7 @@
 #include <Directory.h>
 #include <Entry.h>
 #include <Path.h>
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <dirent.h>
@@ -35,6 +36,11 @@
 #include <unistd.h>
 #include <private/interface/WindowStack.h>
 using namespace Listi;
+std::atomic<int> completionBeeps{0};
+extern "C" status_t __wrap__Z4beepv() {
+  ++completionBeeps;
+  return B_ERROR; // No audio device must not affect delivery.
+}
 std::atomic<int> failedWakes{0};
 std::atomic<int> rootDirectoryOpens{0};
 std::string measuredFolder;
@@ -51,7 +57,7 @@ extern "C" status_t __wrap__ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl(c
 }
 class QueueWindow:public BWindow {
 public:
- OperationQueue *queue=nullptr;bool hold=true;std::vector<BMessage> completed;
+ OperationQueue *queue=nullptr;bool hold=true, copySound=false;std::vector<BMessage> completed;
  std::vector<BMessage> conflicts;
  QueueWindow():BWindow(BRect(10,10,910,300),"Queue regression",B_TITLED_WINDOW,0){
   queue=new OperationQueue(BMessenger(this));BLayoutBuilder::Group<>(this,B_VERTICAL).Add(queue->View());queue->Start();
@@ -60,7 +66,7 @@ public:
  void MessageReceived(BMessage*m) override {
   if(m->what==kQueueWake){
    if(hold)return;
-   for(auto &event:queue->TakeEvents()){
+   for(auto &event:queue->TakeEvents(copySound)){
     queue->PresentEvent(event);
     if(event.what==kJobDone)completed.push_back(event);
     if(event.what==kConflict)conflicts.push_back(event);
@@ -1155,6 +1161,10 @@ int main(){
  }
  keepJob.sources.push_back(previewIn + treeName);
  FreezeLocalJob(keepJob, keepJob.destination);
+ window->Lock();
+ window->copySound = true;
+ window->Unlock();
+ const auto beepsBeforePartial = completionBeeps.load();
  const auto keepId = window->queue->Enqueue(keepJob);
  if (!atConflict(keepId, 0, "keep.txt")) return 2;
  window->Lock();
@@ -1195,6 +1205,43 @@ int main(){
            bytes(previewOut + "/keep (2).txt") == "occupied during preview" &&
            bytes(changedTarget) == "existing" && access((previewOut + "/vanished.txt").c_str(), F_OK) != 0,
        "Keep both publishes only approved current pairs at free names and reports actual destinations");
+ check(beepsBeforePartial == 0 && completionBeeps == 0,
+       "default off and partially copied selection with skipped entries remain silent");
+ auto awaitSoundJob = [&](int64 id) {
+   return wait([&] {
+     return std::any_of(window->completed.begin(), window->completed.end(),
+                        [id](const BMessage &event) { return event.GetInt64("operation", 0) == id; });
+   });
+ };
+ auto runSoundJob = [&](Action action, std::vector<std::string> paths) {
+   Job request{action, paths, root + "/out"};
+   FreezeLocalJob(request, request.destination);
+   return awaitSoundJob(window->queue->Enqueue(request));
+ };
+ const auto one = root + "/in/song-A", two = root + "/in/song-B";
+ std::ofstream(one) << "A";
+ std::ofstream(two) << "B";
+ check(runSoundJob(Action::Copy, {one, two}) && completionBeeps == 1 &&
+       bytes(root + "/out/song-A") == "A" && bytes(root + "/out/song-B") == "B",
+       "two real files, one completion beep; missing audio output does not fail the copy");
+ const auto moving = root + "/in/move-only";
+ std::ofstream(moving) << "move";
+ check(runSoundJob(Action::Move, {moving}) && completionBeeps == 1 &&
+       bytes(root + "/out/move-only") == "move", "successful move stays silent");
+ check(runSoundJob(Action::Delete, {root + "/out/move-only"}) && completionBeeps == 1 &&
+       access((root + "/out/move-only").c_str(), F_OK) != 0, "successful delete stays silent");
+ const auto cancelSoundId = window->queue->Enqueue(job(0, 551));
+ check(waitForQuestion(cancelSoundId) && completionBeeps == 1 &&
+       window->queue->CancelOperation(cancelSoundId) && awaitSoundJob(cancelSoundId) &&
+       completionBeeps == 1, "waiting at a conflict and cancelling do not play sound");
+ const auto vanished = root + "/in/no-longer-here";
+ std::ofstream(vanished) << "gone";
+ Job lost{Action::Copy, {vanished}, root + "/out"};
+ FreezeLocalJob(lost, lost.destination);
+ unlink(vanished.c_str());
+ check(awaitSoundJob(window->queue->Enqueue(lost)) && completionBeeps == 1 &&
+       access((root + "/out/no-longer-here").c_str(), F_OK) != 0,
+       "failed copy does not play sound");
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");
  window->Lock();
