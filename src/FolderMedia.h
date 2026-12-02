@@ -7,7 +7,6 @@
 #include <MediaTrack.h>
 
 namespace Listi {
-bool FolderVideoFilename(const std::string& name);
 class FolderMedia {
 public:
   FolderMedia(const SpokenPart&, int64_t position, bool paused);

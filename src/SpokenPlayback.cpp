@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <fcntl.h>
 #include <limits>
 #include <stdexcept>
 #include <thread>
@@ -133,7 +134,7 @@ bool SeekOggPage(BMediaTrack& track, bigtime_t request, bool vorbis, bigtime_t& 
 }
 
 media_raw_audio_format SpokenPlaybackSource::Open(const SpokenPart& part, int64_t ms, int64_t fileEndMs) {
-  if (input.SetTo(part.path.c_str(), B_READ_ONLY) != B_OK)
+  if (input.SetTo(part.path.c_str(), B_READ_ONLY | O_NONBLOCK | O_NOFOLLOW) != B_OK)
     throw std::runtime_error("Cannot open this local file.");
   struct stat st{};
   if (input.GetStat(&st) != B_OK || MusicFileStamp(st) != part.stamp || !SameSpokenFile(part))
