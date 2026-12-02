@@ -187,7 +187,7 @@ media_raw_audio_format SpokenPlaybackSource::Open(const SpokenPart& part, int64_
 
 struct SpokenPlayback::Stream {
   SpokenPlaybackSource source;
-  std::atomic<bool> preparing{false}, cancelled{false};
+  std::atomic<bool> preparing{false}, cancelled{false}, paused{false};
   std::thread preroll;
   std::unique_ptr<BSoundPlayer> output;
 
@@ -199,7 +199,7 @@ struct SpokenPlayback::Stream {
   }
   static void Fill(void* cookie, void* dst, size_t count, const media_raw_audio_format&) {
     auto& stream = *static_cast<Stream*>(cookie);
-    const auto bytes = stream.preparing || stream.cancelled ? 0 : stream.source.Render(dst, count);
+    const auto bytes = stream.paused || stream.preparing || stream.cancelled ? 0 : stream.source.Render(dst, count);
     std::memset(static_cast<uint8_t*>(dst) + bytes, 0, count - bytes);
   }
   void Open(const SpokenPart& part, int64_t ms, int64_t fileEndMs) {
@@ -208,11 +208,11 @@ struct SpokenPlayback::Stream {
     media_node node{};
     auto* roster = BMediaRoster::Roster();
     if (!roster || roster->GetAudioOutput(&node) != B_OK)
-      throw std::runtime_error("No audio output is available. You can still save a bookmark.");
+      throw AudioOutputError("No audio output is available.");
     roster->ReleaseNode(node);
     output = std::make_unique<BSoundPlayer>(&audio, "Listi spoken audio", Fill, nullptr, this);
     if (output->InitCheck() != B_OK || output->Start() != B_OK)
-      throw std::runtime_error("Could not start audio output.");
+      throw AudioOutputError("Could not start audio output.");
     if (preparing) {
       preroll = std::thread([this] {
         source.Prepare(cancelled);
@@ -222,12 +222,15 @@ struct SpokenPlayback::Stream {
     output->SetHasData(true);
   }
 };
-SpokenPlayback::SpokenPlayback(const SpokenPart& part, int64_t ms, int64_t fileEndMs)
+SpokenPlayback::SpokenPlayback(const SpokenPart& part, int64_t ms, int64_t fileEndMs, bool paused)
     : stream(new Stream) {
+  stream->paused = paused;
   stream->Open(part, ms, fileEndMs);
 }
 SpokenPlayback::~SpokenPlayback() = default;
+int64_t SpokenPlayback::DurationMs() const { return stream->source.DurationMs(); }
 int64_t SpokenPlayback::PositionMs() const { return stream->source.PositionMs(); }
+void SpokenPlayback::Pause(bool paused) { stream->paused = paused; }
 bool SpokenPlayback::Preparing() const { return stream->preparing; }
 bool SpokenPlayback::Ended() const { return stream->source.ended; }
 bool SpokenPlayback::Failed() const { return stream->source.failed; }

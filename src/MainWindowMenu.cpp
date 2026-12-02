@@ -11,6 +11,7 @@
 #include "FolderTabs.h"
 #include "AlbumWindow.h"
 #include "SpokenCommands.h"
+#include "FolderPlayer.h"
 #include "FolderHistory.h"
 #include "AutomaticHistory.h"
 #include "MainWindow.h"
@@ -201,6 +202,7 @@ void MainWindowMenu::AddViewMenu() {
   fileView->AddSeparatorItem();
   fileView->AddItem(new BMenuItem("Use workspace default", resetView));
   viewMenu->AddItem(fileView);
+  AddCommand(viewMenu, "Play music from this folder…", Listi::kFolderPlay);
   AddCommand(viewMenu, "Album view…", Listi::kAlbumView);
   AddCommand(viewMenu, "Audiobooks…", Listi::kAudiobooksView);
   AddCommand(viewMenu, "Podcasts…", Listi::kPodcastsView);

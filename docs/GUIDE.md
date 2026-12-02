@@ -1808,3 +1808,10 @@ In a local picture folder, choose **View → Photo calendar…**. Group by Day,
 Month or Year, then choose a date and a filename to see its image. The calendar
 reads this folder only. It uses the JPEG EXIF capture date, not the file's
 modification time; images without a valid capture date appear under **Unknown**.
+
+**Play music from this folder…** (View) opens a small player below the active local
+file pane. It starts with the selected music file, or the first visible one,
+and continues in the displayed order without entering subfolders. Use Play/Pause,
+Previous, Next or the position slider. Detach opens the same controls in a
+small window; Attach returns them without restarting. Close stops playback.
+No playlist, library or listening bookmark is saved.

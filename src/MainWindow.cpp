@@ -29,6 +29,7 @@
 #include "LayoutIntroduction.h"
 #include "AlbumWindow.h"
 #include "SpokenCommands.h"
+#include "FolderPlayer.h"
 #include "SpokenWindow.h"
 #include "FolderHistory.h"
 #include "FileBoardWindow.h"
@@ -195,6 +196,7 @@ class MainWindow : public Listi::WorkingWindow {
   OperationQueue queue{BMessenger(this)};
   InlineAction *actionArea = new InlineAction(BMessenger(this),
                                              [this] { toolbar.Refresh(true); });
+  BGroupView *folderPlayer = Listi::CreateFolderPlayer();
   BGroupView *openGuidance = new BGroupView("open guidance", B_HORIZONTAL, 8);
   WrappedLabel *openGuidanceText = new WrappedLabel("open guidance text", "");
   BButton *dismissOpenGuidance = new BButton("dismiss open guidance", "Dismiss notice", nullptr);
@@ -910,6 +912,7 @@ public:
         .AddGroup(B_HORIZONTAL, 0)
           .Add(toolbar.Left(), 0).Add(terminalSplit).Add(toolbar.Right(), 0)
         .End()
+        .Add(folderPlayer, 0)
         .Add(actionArea, 0)
         .Add(queue.View(), 0)
         .Add(toolbar.Bottom(), 0);
@@ -1043,7 +1046,7 @@ public:
     const bool filePage = page == PanelPage::Files;
     menu->FindItem(kPeekFolder)->SetEnabled(filePage && Listi::CanPeekSelectedFolder(pane));
     const bool localFolder = filePage && pane.LocationValid() && !pane.IsSearchList() && path[0] == '/';
-    for (auto command : {Listi::kAlbumView, Listi::kAudiobooksView, Listi::kPodcastsView})
+    for (auto command : {Listi::kFolderPlay, Listi::kAlbumView, Listi::kAudiobooksView, Listi::kPodcastsView})
       menu->FindItem(command)->SetEnabled(localFolder);
     menu->FindItem(kPhotoCalendar)->SetEnabled(localFolder);
     menu->FindItem(Listi::kBrowseSelection)->SetEnabled(filePage && !split->SelectionView() &&
@@ -1336,14 +1339,16 @@ public:
         PostMainWindowNotice("Could not open automatic history. Install the complete Listi package.");
       return;
     }
-    if (m->what == Listi::kAlbumView || m->what == Listi::kAudiobooksView ||
+    if (m->what == Listi::kFolderPlay || m->what == Listi::kAlbumView || m->what == Listi::kAudiobooksView ||
         m->what == Listi::kPodcastsView) {
       if (PromptBlocksCommand()) return;
       const int side = split->Source();
       const auto &pane = *panes[side];
       if (split->Panel(side).Current() == PanelPage::Files && pane.LocationValid() &&
           !pane.IsSearchList() && pane.Path()[0] == '/') {
-        if (m->what == Listi::kAlbumView)
+        if (m->what == Listi::kFolderPlay)
+          Listi::PlayFolder(folderPlayer, pane.Path(), pane.DisplayedRows(), pane.SelectedPath());
+        else if (m->what == Listi::kAlbumView)
           Listi::OpenAlbumWindow(pane.Path());
         else
           Listi::OpenSpokenWindow(pane.Path(), m->what == Listi::kPodcastsView);
