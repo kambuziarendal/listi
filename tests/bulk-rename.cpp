@@ -258,7 +258,6 @@ std::string CheckRecoveryRecord(const std::string &vault,
   Check(find_directory(B_USER_SETTINGS_DIRECTORY, &settings) == B_OK &&
             settings.Append("Listi-recovery") == B_OK,
         "resolve recovery settings from the reviewing process");
-  fs::create_directory(reviewFolder);
   for (const auto &entry : fs::directory_iterator(settings.Path())) {
     if (!entry.is_regular_file() || entry.path().filename().string().size() != 13)
       continue;
@@ -628,6 +627,7 @@ int main() {
     CheckMappings(root + "/mappings");
     CheckMetadataAndUndo(root);
     CheckCaseNames(root);
+    Check(mkdir(Join(root, "review").c_str(), 0700) == 0, "create private recovery review fixture");
     CheckRacesAndCancellation(root);
     CheckRecoverableFaults(root);
     CheckInterrupted(root, Fault::ExitOnSecondPublish, "interrupted-after-publish");
