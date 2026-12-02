@@ -80,10 +80,10 @@ std::string StoragePath(std::string path) {
 bool corruptUpload = false, denyReadback = false, cancelReadback = false;
 bool cancelAtReadyCheck = false, cancelAfterStore = false, hideStoredPart = false;
 bool replaceStageOnRead = false;
-std::string ghostFixtureZip;
+std::string ghostFixtureArchive;
 const std::string ghostFtpAuthority = "ftp://ghost-fixture";
 bool failGhostFtp = false, listOnlyGhostFtp = false;
-bool replaceGhostZipOnList = false;
+bool replaceGhostArchiveOnList = false;
 unsigned ghostFixtureRevision = 1;
 std::string unresolvedCanonical, canonicalAlias, omittedSftpName, specialSftpName;
 unsigned specialLookups = 0, specialReads = 0;
@@ -169,9 +169,9 @@ Result Run(const Job &job, const Hooks &hooks) {
   return result;
 }
 std::vector<FileEntry> ListArchive(const Location &folder, const TransferControl &control) {
-  if (ghostFixtureZip.empty() || folder.archive != ghostFixtureZip)
+  if (ghostFixtureArchive.empty() || folder.archive != ghostFixtureArchive)
     throw std::runtime_error("Unexpected archive dispatch");
-  if (replaceGhostZipOnList) ++ghostFixtureRevision;
+  if (replaceGhostArchiveOnList) ++ghostFixtureRevision;
   return ListNetwork(folder, control);
 }
 bool StatArchive(const Location &, FileEntry &, const TransferControl &) { throw std::runtime_error("Unexpected archive dispatch"); }
@@ -252,16 +252,25 @@ std::set<std::string> ListSftpNames(const Location &folder, const TransferContro
   return names;
 }
 bool LibarchiveIsZip(const std::string &path, const TransferControl &control) {
-  if (path != ghostFixtureZip) throw std::runtime_error("Unexpected ZIP comparison");
+  if (path != ghostFixtureArchive) throw std::runtime_error("Unexpected ZIP comparison");
   control.RequireArchiveVersion(FindArchiveVolumes(path).Fingerprint());
   return true;
 }
+bool LibarchiveIsCompletePlainTar(const std::string &path, const TransferControl &control) {
+  if (path != ghostFixtureArchive) throw std::runtime_error("Unexpected TAR comparison");
+  control.RequireArchiveVersion(FindArchiveVolumes(path).Fingerprint());
+  return true;
+}
+void ArchiveVolumes::Verify() const {
+  if (files.size() != 1 || Fingerprint() != FindArchiveVolumes(files.front().path).Fingerprint())
+    throw std::runtime_error("Changed fixture archive");
+}
 ArchiveVolumes FindArchiveVolumes(const std::string &path) {
-  if (path != ghostFixtureZip) throw std::runtime_error("Unexpected archive comparison");
+  if (path != ghostFixtureArchive) throw std::runtime_error("Unexpected archive comparison");
   return {ArchiveVolumes::Single, {{path, std::to_string(ghostFixtureRevision), 100, 1, 2}}};
 }
 std::string ArchiveVolumes::Fingerprint() const {
-  if (files.size() != 1 || files.front().path != ghostFixtureZip)
+  if (files.size() != 1 || files.front().path != ghostFixtureArchive)
     throw std::runtime_error("Unexpected archive fingerprint");
   return files.front().identity;
 }
@@ -2539,8 +2548,8 @@ int main() {
               feed.Publish(next, reverseGhosts) && feed.Read().second == reverseGhosts,
           "new comparison clears the previous plan and rejects a late result from its dialog");
     reset();
-    ghostFixtureZip = std::string(dir) + "/ghost-fixture.zip";
-    const auto zipRoot = "archive://" + EncodePath(ghostFixtureZip) + "!/";
+    ghostFixtureArchive = std::string(dir) + "/ghost-fixture.zip";
+    const auto zipRoot = "archive://" + EncodePath(ghostFixtureArchive) + "!/";
     files[zipRoot + "shared"] = {"", 1, 0, true, "dir"};
     files[zipRoot + "shared/nested"] = {"zip member"};
     files[zipRoot + "top"] = {"zip member"};
@@ -2555,20 +2564,51 @@ int main() {
                 hasGhost(result, destination, "top") && hasGhost(result, destination, "absent-folder/") &&
                 hasGhost(result, destination + "/shared", "nested") &&
                 !result.ghosts->folders.count(destination + "/absent-folder") &&
-                result.ghosts->zip && result.ghosts->zip->Fingerprint() == result.zipVersion,
+                result.ghosts->archive && result.ghosts->archive->Fingerprint() == result.zipVersion,
             "ZIP placeholders in either direction bind immediate children and the same source revision");
       check(!feed.Revoke(forwardGhosts) && feed.Publish(next, result.ghosts) &&
                 feed.Revoke(result.ghosts) && !feed.Read().second,
             "only the current ZIP source snapshot can revoke its labels");
     }
-    replaceGhostZipOnList = true;
+    replaceGhostArchiveOnList = true;
     CompareRequest changing{zipRoot, right};
     changing.collectGhosts = true;
     const auto changedZip = CompareFolders(changing);
     check(!changedZip.complete && !changedZip.ghosts,
           "a ZIP revision change during comparison cannot publish any missing labels");
-    ghostFixtureZip.clear();
-    replaceGhostZipOnList = false;
+    replaceGhostArchiveOnList = false;
+    ghostFixtureArchive = std::string(dir) + "/display.tar";
+    const auto tarRoot = "archive://" + EncodePath(ghostFixtureArchive) + "!/";
+    files[tarRoot + "shared"] = {"", 1, 0, true, "tar-directory"};
+    files[tarRoot + "shared/member"] = {"member bytes"};
+    files[tarRoot + "absent"] = {"member bytes"};
+    for (bool fromRight : {false, true}) {
+      CompareRequest tar{fromRight ? right : tarRoot, fromRight ? tarRoot : right};
+      tar.collectGhosts = true;
+      tar.rightToLeft = fromRight;
+      const auto shown = CompareFolders(tar);
+      check(shown.complete && !shown.CanCopy() && !shown.HasPlan() &&
+                hasGhost(shown, destination, "absent") &&
+                hasGhost(shown, destination + "/shared", "member") &&
+                shown.ghosts->archive && shown.ghosts->archive->files.front().path == ghostFixtureArchive &&
+                std::all_of(shown.entries.begin(), shown.entries.end(), [](const auto &entry) {
+                  return entry.plan == ComparePlan::None && !entry.copyFile;
+                }), "TAR contributes only read-only labels on the chosen local destination");
+      tar.rightToLeft = !fromRight;
+      check(!CompareFolders(tar).ghosts, "local-to-TAR direction cannot publish missing labels");
+    }
+    CompareRequest tar{tarRoot, right};
+    tar.collectGhosts = true;
+    replaceGhostArchiveOnList = true;
+    const auto staleTar = CompareFolders(tar);
+    check(!staleTar.complete && !staleTar.ghosts && !staleTar.CanCopy(),
+          "changed TAR during comparison cannot publish a partial inventory");
+    replaceGhostArchiveOnList = false;
+    tar.entryLimit = 1;
+    const auto limitedTar = CompareFolders(tar);
+    check(!limitedTar.complete && !limitedTar.ghosts && !fs::exists(right + "/absent"),
+          "limited TAR inventory creates neither placeholders nor destination files");
+    ghostFixtureArchive.clear();
     reset();
     {
       const auto hashed = CompareFolders({left, right, true});

@@ -1480,6 +1480,14 @@ current GitHub access. Logging out closes GitHub comparisons and prevents
 further publication. An interrupted write cleans up its own incomplete output
 when the local target still identifies that file. The repository is never modified.
 
+To see what is missing locally from an uncompressed **.tar**, open the TAR in
+one panel and the local folder in the other. Choose **Compare folders** and
+set the direction **from the TAR to the local folder**. After a complete
+comparison, **Missing here:** labels show absent files and folders. Enter an
+existing local subfolder to see its missing children. The labels disappear
+when the names appear locally or the archive is replaced. This preview offers
+no copy or delete action. Compressed TARs do not supply these labels.
+
 An open local .zip archive (including an internal folder) can be the source
 for a local destination. Choose the direction from the ZIP panel and compare.
 The local panel shows the same subdued **Missing here:** labels for confirmed
