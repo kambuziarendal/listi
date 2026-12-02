@@ -6,6 +6,7 @@
 #include <Button.h>
 #include <CheckBox.h>
 #include <File.h>
+#include <fs_attr.h>
 #include <ListView.h>
 #include <String.h>
 #include <StringView.h>

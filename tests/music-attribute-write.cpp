@@ -3,6 +3,7 @@
 #include "MusicRecognitionStore.h"
 #include <Application.h>
 #include <File.h>
+#include <fs_attr.h>
 #include <String.h>
 #include <algorithm>
 #include <cassert>
