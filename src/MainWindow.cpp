@@ -10,6 +10,7 @@
 #include <sys/utsname.h>
 #include "MainWindow.h"
 #include "PhotoCalendar.h"
+#include "SelectionQuickView.h"
 #include <DiskDeviceRoster.h>
 #include "GitHubAccount.h"
 #include "GitHubEpoch.h"
@@ -745,7 +746,12 @@ class MainWindow : public Listi::WorkingWindow {
 
   bool HandleWorkspace(BMessage *m) {
     switch (m->what) {
+    case Listi::kBrowseSelection:
+      if (!PromptBlocksCommand() && !split->OpenSelectionView())
+        panes[split->Source()]->ShowStatus("Select local files to browse in Quick view.");
+      break;
     case kQuickView:
+      if (split->CloseSelectionView()) break;
       if (!actionArea->Pending()) {
         if (split->InspectorDetached())
           split->OpenFloatingInspector({});
@@ -756,6 +762,7 @@ class MainWindow : public Listi::WorkingWindow {
       }
       break;
     case kCloseQuickView:
+      if (split->CloseSelectionView()) break;
       if (split->QuickView() && !actionArea->Pending())
         SetQuickView(false);
       break;
@@ -995,6 +1002,9 @@ public:
     return BWindow::ResolveSpecifier(msg, index, spec, what, property);
   }
   void DispatchMessage(BMessage *message, BHandler *target) override {
+    if (message->what == B_KEY_DOWN && !actionArea->Pending() && split->SelectionView() &&
+        split->SelectionView()->StepKey(*message, CurrentFocus()))
+      return;
     if (message->what == B_MOUSE_DOWN || message->what == B_KEY_DOWN) {
       auto *receiver = message->what == B_MOUSE_DOWN
                            ? dynamic_cast<BView *>(target) : CurrentFocus();
@@ -1027,6 +1037,8 @@ public:
     const bool flat = page == PanelPage::Flat;
     const auto &bar = split->Panel(split->Source()).FolderBar();
     const bool filePage = page == PanelPage::Files;
+    menu->FindItem(Listi::kBrowseSelection)->SetEnabled(filePage && !split->SelectionView() &&
+        !actionArea->Pending() && Listi::SelectionQuickView::CanOpen(pane));
     menu->FindItem(kPhotoCalendar)->SetEnabled(filePage && pane.LocationValid() && !pane.IsSearchList() && path[0] == '/');
     for (uint32 preset : {kMusicColumns, kMailColumns}) {
       auto *item = menu->FindItem(preset);
@@ -1521,6 +1533,7 @@ public:
         split->Focus();
       break;
     case kInlineCancel:
+      if (!actionArea->Pending() && split->CloseSelectionView()) break;
       if (pane.CancelSelectionGesture())
         break;
       if (actionArea->Pending())

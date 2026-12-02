@@ -4,6 +4,7 @@
 #include "CommandPalette.h"
 #include "GitHubAccount.h"
 #include "WorkspaceSplit.h"
+#include "SelectionQuickView.h"
 #include "Common.h"
 #include "FlatView.h"
 #include "PathListPanel.h"
@@ -182,6 +183,7 @@ void MainWindowMenu::AddViewMenu() {
   previewMenu = AddCommand(viewMenu, "Inspector panel", kPreviewToggle, 'P');
   inspectorDockItem = AddCommand(viewMenu, "Detach Inspector", Listi::kDetachInspector);
   quickViewMenu = AddCommand(viewMenu, "Quick view", kQuickView, 'P', B_SHIFT_KEY);
+  AddCommand(viewMenu, "Browse selection in Quick view…", Listi::kBrowseSelection);
   treeToggle = AddCommand(viewMenu, "Folder tree", kToggleTree);
   viewMenu->AddSeparatorItem();
   fileView = new BMenu("Active pane view");

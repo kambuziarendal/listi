@@ -49,6 +49,11 @@ Input::Input(const std::string &path, off_t limit)
   throw std::runtime_error("Preview requires a readable regular file within the size limit");
 }
 
+bool Input::MatchesNode(int64 device, int64 inode) const {
+  struct stat st{};
+  return fstat(fd, &st) == 0 && st.st_dev == device && st.st_ino == inode;
+}
+
 Input::~Input() { close(fd); }
 ssize_t Input::ReadAt(off_t offset, void *data, size_t size) {
   if (offset < 0)

@@ -28,6 +28,7 @@ public:
   off_t Seek(off_t, uint32) override;
   off_t Position() const override;
   status_t GetSize(off_t *) const override;
+  bool MatchesNode(int64 device, int64 inode) const;
 
 private:
   int fd;
