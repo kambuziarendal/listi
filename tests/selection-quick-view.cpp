@@ -38,6 +38,8 @@ void Key(BWindow &window, char key) {
   char bytes[] = {key, 0};
   BMessage down(B_KEY_DOWN);
   down.AddString("bytes", bytes);
+  down.AddInt8("byte", key);
+  down.AddInt32("key", 0);
   down.AddInt32("raw_char", key);
   down.AddInt32("modifiers", 0);
   Check(window.PostMessage(&down, window.CurrentFocus()) == B_OK, "post key");
@@ -144,6 +146,20 @@ void Run(const fs::path &root) {
     pane.FocusList();
     Check(!Menu(*window)->IsEnabled(), "empty selection must not open Quick view");
     pane.Sort({0, false});
+  }
+  // Details sorts its native rows asynchronously. Let the window looper run
+  // between observations; matching the model's sort flag is not sufficient.
+  std::vector<std::string> expected;
+  for (int n = 6; n >= 1; --n)
+    expected.push_back((folder / ("pick" + std::to_string(n) + ".jpg")).string());
+  Wait(*window, "six JPEG rows visibly sorted by descending name", [&] {
+    std::vector<std::string> displayed;
+    for (const auto *row : pane.DisplayedRows())
+      if (fs::path(row->path).extension() == ".jpg") displayed.push_back(row->path);
+    return displayed == expected;
+  });
+  {
+    BAutolock lock(window);
     Check(pane.MatchPattern("*.jpg", true) == 6, "six selected pictures");
     pane.RestoreScroll({0, 150});
     focus = window->CurrentFocus();
@@ -151,9 +167,7 @@ void Run(const fs::path &root) {
     focusedRow = pane.ExportModel().Focused()->path;
     selected = pane.Selected();
     Check(scroll.y > 0 && selected.size() == 6, "nonzero source scroll and selection");
-    for (size_t i = 0; i < 6; ++i)
-      Check(selected[i] == (folder / ("pick"+std::to_string(6-i)+".jpg")).string(),
-            "descending display order");
+    Check(selected == expected, "selection follows the displayed rows");
     permanentInspector = dynamic_cast<ImagePreview *>(window->FindView("inspector"));
     Check(permanentInspector && !permanentInspector->IsHidden(), "permanent Inspector visible");
   }

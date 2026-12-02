@@ -526,6 +526,8 @@ public:
           Deselect(row);
         else
           AddToSelection(row);
+        // Programmatic row selection does not trigger the native callback.
+        SelectionChanged();
       }
       return;
     }
