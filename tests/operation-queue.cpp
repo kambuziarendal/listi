@@ -7,6 +7,7 @@
 #include "JobSnapshot.h"
 #include "VirtualFile.h"
 #include <Application.h>
+#include <Autolock.h>
 #include <Button.h>
 #include <ColumnTypes.h>
 #include <ColumnListView.h>
@@ -372,6 +373,41 @@ int main(){
           !summary->IsHidden() && std::string(summary->Text()).find("item0") != std::string::npos &&
           window->FindView("history")->IsHidden() && window->FindView("progress")->IsHidden();
  }), "compact conflict shows its question and choices, not duplicate progress or history");
+ window->Lock();
+ window->queue->SetSeparateWindow(true);
+ auto *compactWindow = operationsView->Window();
+ if (!compactWindow || compactWindow == window || !compactWindow->Lock()) return 2;
+ window->Unlock();
+ compactWindow->Unlock();
+ auto frames = [&] {
+   BAutolock lock(compactWindow);
+   if (!lock.IsLocked()) return false;
+   auto frame = [&](const char *name) {
+     auto *v = compactWindow->FindView(name);
+     return v->ConvertToScreen(v->Bounds());
+   };
+   const auto first = frame("Keep both"), second = frame("Skip"), last = frame("Abort");
+   const auto header = frame("queue count"), pauseFrame = frame("pause");
+   const auto foldFrame = frame("queue fold"), detail = frame("operation details");
+   const auto gap = [](BRect left, BRect right) { return right.left - left.right - 1; };
+   const auto close = [&](BRect left, BRect right) { return gap(left, right) >= 5 && gap(left, right) <= 8; };
+   if (detail.right > compactWindow->Frame().right || last.bottom > compactWindow->Frame().bottom) return false;
+   std::cout << "Compact " << compactWindow->Bounds().Width() << "x" << compactWindow->Bounds().Height()
+             << ": answer gaps " << gap(first, second) << ", " << gap(second, last)
+             << "; view controls gap " << gap(foldFrame, detail) << std::endl;
+   return close(first, second) && close(second, last) && first.top == last.top &&
+          first.left == frame("summary").left && first.top > frame("summary").bottom &&
+          pauseFrame.top == foldFrame.top && close(header, pauseFrame) && close(foldFrame, detail) &&
+          detail.right <= compactWindow->Frame().right;
+ };
+ check(wait(frames), "ordinary window packs answer buttons and groups header controls");
+ compactWindow->Lock();
+ compactWindow->ResizeTo(380, compactWindow->Bounds().Height());
+ compactWindow->Unlock();
+ check(wait(frames), "narrow window preserves native control spacing and placement");
+ window->Lock();
+ window->queue->SetSeparateWindow(false);
+ window->Unlock();
  check(wait(foldQueue) && wait([&] { return rowBar(active) && rowBar(active)->IsHidden() &&
        queuedCount("1 running · 2 waiting") && !skip->IsHidden() && !summary->IsHidden(); }), "fold hides rows but not the live count");
  window->Lock();

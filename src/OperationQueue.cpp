@@ -330,7 +330,7 @@ class ProgressView : public BView {
     auto message = new BMessage(kAnswer);
     message->AddInt32("decision", int(decision));
     button = new BButton(label, label, message);
-    choices->AddChild(button);
+    choices->GroupLayout()->AddView(button, 0.0f);
   }
   BStringView *comparison[3];
   BView *details;
@@ -392,7 +392,7 @@ public:
     cancelAllButton->SetEnabled(false);
     file->Hide();
     bar->Hide();
-    choices = new BGroupView(B_HORIZONTAL, 4);
+    choices = new BGroupView(B_HORIZONTAL, 6);
     previewChoice = new BButton("preview identical conflicts", "Preview identical files…", new BMessage(kPreviewIdentical));
     previewNewer = new BButton("preview newer destinations", "Preview newer destinations…", new BMessage(kPreviewNewer));
     sizeRules = new ConflictSizeMenuBar();
@@ -409,6 +409,7 @@ public:
     AddChoice(skipChoice, "Skip", Listi::Decision::Skip);
     AddChoice(replaceChoice, "Replace", Listi::Decision::Replace);
     AddChoice(abortChoice, "Abort", Listi::Decision::Abort);
+    BLayoutBuilder::Group<>(choices).AddGlue();
     repeat = new BCheckBox("repeat-conflict", "Repeat Replace or Skip for remaining conflicts", nullptr);
     repeat->Hide();
     choices->Hide();
@@ -459,10 +460,11 @@ public:
     BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
         .SetInsets(8, 4, 8, 6)
         .Add(errorRow)
-        .AddGroup(B_HORIZONTAL, 6).Add(queueHeading).AddGlue().Add(fold).Add(detailsButton).End()
+        .AddGroup(B_HORIZONTAL, 6)
+        .Add(queueHeading, 0).Add(pause, 0).Add(cancelButton, 0)
+        .AddGlue().Add(fold, 0).Add(detailsButton, 0).End()
         .Add(queueScroll)
         .Add(title)
-        .AddGroup(B_HORIZONTAL, 4).Add(pause).Add(cancelButton).AddGlue().End()
         .Add(summary)
         .Add(choices)
         .Add(details);
@@ -913,6 +915,8 @@ public:
         view(view) {
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0).Add(view).AddGlue();
     GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
+    const auto minimum = GetLayout()->MinSize();
+    ResizeTo(std::max(minimum.width, 44 * be_plain_font->Size()), minimum.height);
     CenterIn(owner->Frame());
     MoveOnScreen();
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
