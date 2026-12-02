@@ -4,13 +4,10 @@
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
-#include <spawn.h>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-extern char **environ;
 
 namespace Listi {
 namespace {
@@ -47,44 +44,87 @@ struct Channel {
   }
 };
 
-pid_t Start(const std::string &python, const std::string &helper, Channel &channel) {
+void CheckCancelled(const std::atomic<bool> &cancel) {
+  if (cancel.load())
+    throw std::runtime_error("Music recognition cancelled.");
+}
+
+// The child may not have reached setpgid yet when startup is cancelled.
+// Its PID stays ours until waitpid, so both targets are safe here.
+void Stop(pid_t child) {
+  kill(child, SIGKILL);
+  kill(-child, SIGKILL);
+  while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
+}
+
+pid_t Start(const std::string &python, const std::string &helper, Channel &channel,
+            const std::atomic<bool> &cancel) {
   if (access(python.c_str(), X_OK) != 0)
     throw std::runtime_error("Install Python 3 in HaikuDepot to use music recognition.");
   if (access(helper.c_str(), R_OK) != 0)
     throw std::runtime_error("The Listi music lookup helper is missing. Reinstall the Listi package.");
-  posix_spawn_file_actions_t actions;
-  if (posix_spawn_file_actions_init(&actions))
+  // Haiku's posix_spawn with fd actions uses vfork, without the allocator
+  // repair hooks of fork(). exec can then deadlock before Python even starts.
+  int statusPipe[2];
+  if (pipe2(statusPipe, O_CLOEXEC) < 0)
     throw std::runtime_error("Cannot prepare the music helper.");
-  int error = posix_spawn_file_actions_adddup2(&actions, channel.fd[1], STDIN_FILENO);
-  if (!error)
-    error = posix_spawn_file_actions_adddup2(&actions, channel.fd[1], STDOUT_FILENO);
-  if (!error)
-    error = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
-
-  pid_t child = -1;
-  posix_spawnattr_t attributes;
-  if (!error && !(error = posix_spawnattr_init(&attributes))) {
-    error = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
-    if (!error)
-      error = posix_spawnattr_setpgroup(&attributes, 0);
-    if (!error) {
-      char isolated[] = "-I";
-      char *const argv[] = {const_cast<char *>(python.c_str()), isolated,
-                            const_cast<char *>(helper.c_str()), nullptr};
-      error = posix_spawn(&child, python.c_str(), &actions, &attributes, argv, environ);
+  if (statusPipe[1] <= STDERR_FILENO) {
+    const int moved = fcntl(statusPipe[1], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+    close(statusPipe[1]);
+    if (moved < 0) {
+      close(statusPipe[0]);
+      throw std::runtime_error("Cannot prepare the music helper.");
     }
-    posix_spawnattr_destroy(&attributes);
+    statusPipe[1] = moved;
   }
-  posix_spawn_file_actions_destroy(&actions);
-  if (error)
-    throw std::runtime_error("Could not start Python 3 for music recognition.");
-  channel.CloseChildEnd();
-  return child;
-}
 
-void CheckCancelled(const std::atomic<bool> &cancel) {
-  if (cancel.load())
-    throw std::runtime_error("Music recognition cancelled.");
+  const char* executable = python.c_str();
+  char isolated[] = "-I";
+  char* const argv[] = {const_cast<char*>(executable), isolated,
+                        const_cast<char*>(helper.c_str()), nullptr};
+  const pid_t child = fork();
+  if (child == 0) {
+    close(statusPipe[0]);
+    close(channel.fd[0]);
+    if (setpgid(0, 0) == 0 && dup2(channel.fd[1], STDIN_FILENO) >= 0 &&
+        dup2(channel.fd[1], STDOUT_FILENO) >= 0) {
+      close(channel.fd[1]);
+      close(STDERR_FILENO);
+      if (open("/dev/null", O_WRONLY) == STDERR_FILENO)
+        execv(executable, argv);
+    }
+    const char failed = 1;
+    while (write(statusPipe[1], &failed, 1) < 0 && errno == EINTR) {}
+    _exit(127);
+  }
+  close(statusPipe[1]);
+  channel.CloseChildEnd();
+  try {
+    if (child < 0)
+      throw std::runtime_error("Could not start Python 3 for music recognition.");
+    // EOF on the CLOEXEC pipe means exec completed. An explicit failure byte
+    // is distinct from a successfully launched helper returning exit code 127.
+    for (;;) {
+      CheckCancelled(cancel);
+      pollfd watch{statusPipe[0], POLLIN, 0};
+      const int ready = poll(&watch, 1, 100);
+      if (ready == 0 || (ready < 0 && errno == EINTR))
+        continue;
+      char failed;
+      if (ready > 0) {
+        const auto count = read(statusPipe[0], &failed, 1);
+        if (count == 0) break;
+        if (count < 0 && errno == EINTR) continue;
+      }
+      throw std::runtime_error("Could not start Python 3 for music recognition.");
+    }
+  } catch (...) {
+    close(statusPipe[0]);
+    if (child > 0) Stop(child);
+    throw;
+  }
+  close(statusPipe[0]);
+  return child;
 }
 
 } // namespace
@@ -96,7 +136,7 @@ MusicLookupReply RunMusicLookup(const std::string &python, const std::string &he
   const int flags = fcntl(channel.fd[0], F_GETFL);
   if (flags < 0 || fcntl(channel.fd[0], F_SETFL, flags | O_NONBLOCK) < 0)
     throw std::runtime_error("Cannot configure communication with the music helper.");
-  const auto child = Start(python, helper, channel);
+  const auto child = Start(python, helper, channel, cancel);
   bool owned = true;
   try {
     std::string reply;
@@ -156,8 +196,7 @@ MusicLookupReply RunMusicLookup(const std::string &python, const std::string &he
   } catch (...) {
     if (owned) {
       // The group includes the local fingerprint decoder, not just Python.
-      kill(-child, SIGKILL);
-      while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
+      Stop(child);
     }
     throw;
   }

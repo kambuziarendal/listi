@@ -75,18 +75,24 @@ else:
     try { Listi::RunMusicLookup(python, helper, R"({"client":"large"})", cancel); }
     catch (const std::exception& e) { diagnostic = e.what(); }
     Check(diagnostic.find("fewer tracks") != std::string::npos, "oversized response rejected");
+    std::chrono::steady_clock::time_point requested;
     std::thread interrupt([&] {
       const auto deadline = std::chrono::steady_clock::now() + 8s;
       while (!fs::exists(fixture.dir / "ready") && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(10ms);
+      requested = std::chrono::steady_clock::now();
       cancel = true;
     });
     diagnostic.clear();
     try { Listi::RunMusicLookup(python, helper, R"({"client":"cancel"})", cancel); }
     catch (const std::exception& e) { diagnostic = e.what(); }
     interrupt.join();
+    const auto latency = std::chrono::steady_clock::now() - requested;
     Check(fs::exists(fixture.dir / "ready") && diagnostic.find("cancelled") != std::string::npos,
           "cancelled a running lookup after its child decoder acquired the fixture lock");
+    std::cout << "Cancellation returned in "
+              << std::chrono::duration_cast<std::chrono::milliseconds>(latency).count() << " ms\n";
+    Check(latency < 2s, "returned on cancellation, not the decoder's natural exit");
     const auto lock = open((fixture.dir / "lock").c_str(), O_RDWR);
     struct flock claim{};
     claim.l_type = F_WRLCK;
@@ -99,6 +105,16 @@ else:
     }
     if (lock >= 0) close(lock);
     Check(released, "cancellation stopped the decoder, not only its parent");
+    // The access check passes, but the truncated ELF header cannot be executed.
+    const auto invalid = fixture.dir / "broken-python";
+    std::ofstream(invalid) << "\177ELF";
+    fs::permissions(invalid, fs::perms::owner_all);
+    cancel = false;
+    diagnostic.clear();
+    try { Listi::RunMusicLookup(invalid, helper, "{}", cancel); }
+    catch (const std::exception& e) { diagnostic = e.what(); }
+    Check(diagnostic.find("Could not start") != std::string::npos,
+          "exec failure reported separately from a helper exit");
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "FAIL " << e.what() << std::endl;
