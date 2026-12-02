@@ -99,8 +99,17 @@ public:
         path(entry.path), expected{int32(entry.device), entry.node} {
     AddToSubset(&owner);
     const auto frame = BScreen(&owner).Frame();
+    // Haiku dismisses its discovery tooltip on a delay. Leave the pointer
+    // and its one-line hint clear even when it flips above the pointer.
+    const float tipGap = std::max(64.f, 24.f + 3 * be_plain_font->Size());
+    const float above = screen.y - frame.top;
+    const float below = frame.bottom - screen.y;
+    const float height = Bounds().Height();
+    const bool putAbove = above >= height + tipGap ||
+                          (below < height + tipGap && above > below);
+    const float desiredY = putAbove ? screen.y - tipGap - height : screen.y + tipGap;
     MoveTo(std::clamp(screen.x + 16, frame.left, std::max(frame.left, frame.right - Bounds().Width())),
-           std::clamp(screen.y + 16, frame.top, std::max(frame.top, frame.bottom - Bounds().Height())));
+           std::clamp(desiredY, frame.top, std::max(frame.top, frame.bottom - height)));
     auto title = new BStringView("peek title", DisplayPathBytes(entry.path).c_str());
     title->SetTruncation(B_TRUNCATE_MIDDLE);
     title->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, title->PreferredSize().height));

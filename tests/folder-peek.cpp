@@ -7,6 +7,7 @@
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
 #include <TextView.h>
+#include <Screen.h>
 #include <WindowScreen.h>
 #include <cassert>
 #include <cstdlib>
@@ -125,6 +126,15 @@ int main() {
           last.y += height - 1;
           visible = contents->Bounds().Contains(contents->PointAt(int32(0))) &&
                     contents->Bounds().Contains(last);
+          BPoint pointer;
+          uint32 pressed;
+          surface->GetMouse(&pointer, &pressed, false);
+          pointer = surface->ConvertToScreen(pointer);
+          const auto screen = BScreen(window).Frame();
+          const float h = popup->Frame().Height();
+          if (pointer.y - screen.top >= h + 64 || screen.bottom - pointer.y >= h + 64)
+            visible &= popup->Frame().bottom <= pointer.y - 64 ||
+                       popup->Frame().top >= pointer.y + 64;
         }
         if (!wanted || visible) ++count;
         popup->Unlock();
