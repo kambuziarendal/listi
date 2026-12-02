@@ -9,6 +9,7 @@ actual picker and physical mouse (or QMP) for selection and Save/Cancel.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -192,6 +193,14 @@ def check_player(playlist):
     expected = {"file://" + str(playlist.parent / name) for name in SELECTED}
     require(count == 2 and set(uris) == expected, f"Unexpected player queue: {uris!r}")
     print(f"PASS real player resolved exactly two local files: {uris!r}", flush=True)
+    def position():
+        # hey -o does not support MediaPlayer's B_INT64_TYPE reply on Haiku.
+        reply = subprocess.check_output(["hey", PLAYER, "get", "Position", *map(str, route)],
+                                        encoding="utf-8", timeout=4)
+        match = re.search(r'"result" \(B_INT64_TYPE\) : (-?\d+)', reply)
+        require(match is not None, f"Missing player position: {reply!r}")
+        return int(match.group(1))
+
     played = set()
     for _ in uris:
         def current():
@@ -199,10 +208,10 @@ def check_player(playlist):
             return uri if uri in expected - played else None
         uri = wait_for(current, "the next selected track")
         hey(PLAYER, "do", "Play", *route)
-        first = int(hey(PLAYER, "get", "Position", *route))
+        first = position()
         def advanced():
-            position = int(hey(PLAYER, "get", "Position", *route))
-            return position if position > first and current() == uri else None
+            now = position()
+            return now if now > first and current() == uri else None
         last = wait_for(advanced, f"advancing playback time for {uri}")
         played.add(uri)
         print(f"PASS playing {uri} ({first} → {last} microseconds)", flush=True)
