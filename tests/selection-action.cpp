@@ -13,6 +13,9 @@
 #include <Autolock.h>
 #include <Button.h>
 #include <File.h>
+#include <ListView.h>
+#include <ListItem.h>
+#include <StringView.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <TabView.h>
@@ -20,6 +23,8 @@
 #include <Window.h>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <sys/stat.h>
 #include <iostream>
 #include <thread>
 #include <unistd.h>
@@ -29,11 +34,13 @@ static fs::path dir;
 static void Check(bool ok, const char *label) {
   if (!ok) { std::cerr << "FAIL " << label << std::endl; std::_Exit(2); }
 }
-template<class F> static void Wait(const char *label, F f) {
+template<class F> static void Wait(const char *label, F f,
+                                   std::function<void()> diagnose = {}) {
   for (int i = 0; i < 200; ++i) {
     if (f()) return;
     snooze(50000);
   }
+  if (diagnose) diagnose();
   Check(false, label);
 }
 static std::string Read(const fs::path &p) {
@@ -108,12 +115,13 @@ static void Exercise(bool restart, bool named) {
   const int side=restart?1:0;
   const auto source=dir/(side?"right":"left");
   const auto other=dir/(side?"left":"right");
-  Pane *pane;
+  Pane *pane, *target;
   {
     BAutolock lock(win);
     auto &left=dynamic_cast<Listi::PanelTools*>(win->FindView("first panel tools"))->Files();
     auto &right=dynamic_cast<Listi::PanelTools*>(win->FindView("second panel tools"))->Files();
     pane=side?&right:&left;
+    target=side?&left:&right;
     left.Navigate((dir/"left").c_str()); right.Navigate((dir/"right").c_str());
   }
   Wait("selected panel ready",[&]{
@@ -162,23 +170,63 @@ static void Exercise(bool restart, bool named) {
     return Read(dir/"right"/"transfer-only.bin")=="toolbar transfer fixture";
   });
   if (named) {
-    Wait("ready to begin one conflicting copy", [&] {
-      BAutolock lock(win);
-      if (pane->IsScanning()) return false;
-      Check(pane->MatchPattern("ignored.bin", true)==1, "select conflict fixture");
-      auto *copy=dynamic_cast<BButton*>(win->FindView("Transfer"));
-      Check(copy && copy->Invoke()==B_OK,"start conflicting copy");
-      return true;
-    });
-    int64 request = -1;
     auto skipButton=[&]{return dynamic_cast<BButton*>(win->FindView("Skip"));};
-    Wait("real copy paused for a decision",[&] {
+    auto text=[&](const char *name) -> std::string {
+      auto *view=dynamic_cast<BStringView*>(win->FindView(name));
+      return view ? view->Text() : "<missing>";
+    };
+    auto activity=[&] {
+      std::string rows;
+      auto *list=dynamic_cast<BListView*>(win->FindView("recent events"));
+      if (list) for (int32 i=0; i<list->CountItems(); ++i)
+        if (auto *item=dynamic_cast<BStringItem*>(list->ItemAt(i)))
+          rows += std::string(item->Text()) + "\n";
+      return rows;
+    };
+    auto diagnose=[&] {
       BAutolock lock(win);
       auto *skip=skipButton();
-      if (!skip || skip->IsHidden() || !skip->Message()) return false;
+      std::cerr << "source=" << pane->Path() << " active=" << pane->IsSource()
+                << " revision=" << pane->SelectionRevision() << " selected=" << pane->SelectedPath()
+                << " destination=" << target->Path() << " revision=" << target->SelectionRevision()
+                << " operation=" << text("operation") << " summary=" << text("summary")
+                << " file=" << text("current-file") << " skip-visible=" << (skip && !skip->IsHidden())
+                << " request=" << (skip && skip->Message() ? skip->Message()->GetInt64("request",-1) : -1)
+                << "\n" << activity() << std::flush;
+    };
+    // Destination bytes appear before kJobDone. That event reloads both panes
+    // and can clear a second selection before the toolbar invocation dispatches.
+    Wait("completed transfer receipt and both post-job listings", [&] {
+      BAutolock lock(win);
+      return activity().find("Copy: transfer-only.bin · completed") != std::string::npos &&
+             pane->SelectionRevision()>=0 && target->SelectionRevision()>=0 &&
+             source==pane->Path() && other==target->Path() &&
+             target->MatchPattern("transfer-only.bin",false)==1;
+    }, diagnose);
+    {
+      BAutolock lock(win);
+      const auto conflict=source/"ignored.bin";
+      struct stat st{};
+      Check(pane->IsSource() && pane->MatchPattern("ignored.bin",true)==1 &&
+            pane->SelectedPath()==conflict, "exact conflict selection on active source");
+      const auto ids=pane->SelectedLocalIdentities();
+      auto id=ids.find(conflict.string());
+      Check(lstat(conflict.c_str(),&st)==0 && ids.size()==1 && id!=ids.end() &&
+            id->second.device==st.st_dev && id->second.inode==int64_t(st.st_ino),
+            "selected source still has its listed identity");
+      auto *copy=dynamic_cast<BButton*>(win->FindView("Transfer"));
+      Check(copy && !copy->IsHidden() && copy->IsEnabled() && copy->Invoke()==B_OK,
+            "start conflicting copy with the visible enabled toolbar button");
+    }
+    int64 request = -1;
+    Wait("real ignored.bin copy paused with an enabled Skip decision",[&] {
+      BAutolock lock(win);
+      auto *skip=skipButton();
+      if (!skip || skip->IsHidden() || !skip->IsEnabled() || !skip->Message() ||
+          fs::path(text("current-file")).filename()!="ignored.bin") return false;
       request=skip->Message()->GetInt64("request",-1);
       return request>=0;
-    });
+    }, diagnose);
     win->PostMessage(kOpenWorkspaceEditor);
     Wait("open toolbar draft during pending job",[&] {
       for (int i=0; i<be_app->CountWindows(); ++i) {
@@ -210,8 +258,9 @@ static void Exercise(bool restart, bool named) {
     });
     Wait("single answer releases pending conflict",[&] {
       BAutolock lock(win);
-      return skipButton() && skipButton()->IsHidden();
-    });
+      return skipButton() && skipButton()->IsHidden() &&
+             activity().find("Copy: ignored.bin · 1 skipped")!=std::string::npos;
+    }, diagnose);
     Check(Read(dir/"right"/"ignored.bin")=="rightignored.bin","original destination retained");
   }
   if (restart) {
