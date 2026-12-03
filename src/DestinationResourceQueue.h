@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -49,10 +50,7 @@ public:
     for (;;) {
       std::unique_lock<std::mutex> lock(mutex);
       const auto claim = [&](int32_t device) {
-        if (!busy.insert(device).second) return false;
-        lease.owner = this;
-        lease.device = device;
-        return true;
+        return TryClaim(device, lease);
       };
       if (ready(claim)) return;
       windowLock.unlock();
@@ -62,14 +60,29 @@ public:
     }
   }
 
-  // Called after changing local dispatch state (under its window lock).
-  // Taking the dispatch lock makes notification race-free with wait setup.
+  // For a standalone worker which already has a confirmed destination.
+  // Cancellation must call WakeDispatch after setting closed.
+  bool WaitForDestination(int32_t device, Lease &lease, const std::atomic<bool> &closed) {
+    std::unique_lock<std::mutex> lock(mutex);
+    changed.wait(lock, [&] { return closed.load() || TryClaim(device, lease); });
+    return lease.owner != nullptr;
+  }
+
+  // Called after changing local dispatch state. Taking the dispatch lock
+  // makes notification race-free with wait setup.
   void WakeDispatch() {
     std::lock_guard<std::mutex> lock(mutex);
     changed.notify_all();
   }
 
 private:
+  bool TryClaim(int32_t device, Lease &lease) {
+    if (!busy.insert(device).second) return false;
+    lease.owner = this;
+    lease.device = device;
+    return true;
+  }
+
   std::mutex mutex;
   std::condition_variable changed;
   std::set<int32_t> busy;

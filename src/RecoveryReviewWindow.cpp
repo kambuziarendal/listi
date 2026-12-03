@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "RecoveryReviewWindow.h"
 #include "AdaptiveScrollView.h"
+#include "DestinationResourceQueue.h"
 #include "FileOperation.h"
 #include "RecoveryInventory.h"
 #include "ReadWorker.h"
@@ -22,10 +23,15 @@ constexpr uint32 kReviewPartial = 'rcvp', kConfirmPartial = 'rccp';
 // A stuck identity probe must not exhaust the slots for reading journals.
 std::atomic<unsigned> journalReaders{0}, identityReaders{0}, resumeReaders{0};
 struct ReviewRead {
-  std::atomic<bool> closed{false}, done{false};
+  std::atomic<bool> closed{false}, done{false}, started{false};
   std::string text, error;
   std::optional<PartialCopyReview> partial;
   bool resuming = false;
+
+  void Cancel() {
+    closed.store(true);
+    if (resuming) DestinationResourceQueue::Instance().WakeDispatch();
+  }
 };
 
 std::string DisplayPath(std::string path) {
@@ -54,7 +60,17 @@ public:
       if (read->resuming) {
         Hooks hooks;
         hooks.proceed = [&] { return !read->closed.load(); };
+        DestinationResourceQueue::Lease destination;
+        const bool acquired = DestinationResourceQueue::Instance().WaitForDestination(
+            read->partial->parentIdentity.st_dev, destination, read->closed);
+        if (!acquired || read->closed.load()) {
+          read->text = "Resume cancelled before starting. Check local paths to review the saved part again.";
+          read->done.store(true);
+          return;
+        }
+        read->started.store(true);
         const auto result = RunPartialCopy(*read->partial, hooks);
+        destination.Release();
         if (result.completed == 1 && result.errors.empty() && !result.cancelled) {
           read->text = "Resumed copy delivered: " + DisplayPath(read->partial->destination);
           if (!result.outcomes.empty()) read->text += "\n" + result.outcomes.front().detail;
@@ -84,8 +100,12 @@ class ReviewWindow : public BWindow {
   bool hasJournal = false, confirming = false;
 
   void Collect() {
-    if (!pending || !pending->done.load())
+    if (!pending) return;
+    if (!pending->done.load()) {
+      if (pending->started.exchange(false) && !pending->closed.load())
+        status->SetText("Verifying and resuming…");
       return;
+    }
     if (pending->error.empty()) {
       report->SetText(pending->text.c_str());
       hasJournal = true;
@@ -135,7 +155,7 @@ class ReviewWindow : public BWindow {
     resume->SetEnabled(false);
     check->SetEnabled(resuming);
     if (resuming) check->SetLabel("Cancel resume");
-    status->SetText(resuming ? "Verifying and resuming…" :
+    status->SetText(resuming ? "Waiting for destination volume…" :
         hasJournal ? "Checking local paths…" : "Reading recovery journal…");
     SetPulseRate(100000);
   }
@@ -180,13 +200,13 @@ public:
   }
   ~ReviewWindow() override {
     if (pending)
-      pending->closed.store(true);
+      pending->Cancel();
     RetireReadWorker(worker);
   }
   void MessageReceived(BMessage *message) override {
     if (message->what == kCheckPaths) {
       if (pending && pending->resuming) {
-        pending->closed.store(true);
+        pending->Cancel();
         check->SetEnabled(false);
         status->SetText("Cancelling resume…");
       } else Load();
