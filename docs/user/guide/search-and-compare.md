@@ -106,8 +106,10 @@ Date filters apply to current files, not historical snapshots.
 ## Use a local search as a file list
 
 In **Listi > Find files…**, choose the search folder and criteria, or load a
-saved search, then choose **Open as file list**. The query replaces the file
-list in the originating panel; **Back** returns to the previous location.
+saved search, then choose **Open as file list**. This runs the current
+criteria again in the originating panel, including **Search file contents**
+when selected. Choose **Refresh** to check current contents again, or **Back**
+to return to the previous location.
 Each row refers to its original file and shows its original folder in Details.
 Use normal multiple selection, Copy, preview or Add to Shelf. For a live BFS
 predicate, additions and removals update the list without transferring a

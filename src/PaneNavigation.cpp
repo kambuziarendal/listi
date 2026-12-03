@@ -20,7 +20,8 @@ std::string Pane::LocationLabel() const {
   if (query == queries.end())
     return path.String();
   const auto &search = query->second;
-  return "Search: " + (search.name.empty() ? search.request.expression : search.name) +
+  const char *kind = search.request.content ? "Content search: " : "Search: ";
+  return kind + (search.name.empty() ? search.request.expression : search.name) +
          " in " + search.request.root;
 }
 

@@ -272,6 +272,7 @@ public:
                     "Select a result to see its full original path.");
     start = new BButton("start search", "Search", new BMessage(kStart));
     openList = new BButton("open search list", "Open as file list", new BMessage(kOpenSearchList));
+    openList->SetToolTip("Run the current criteria in a file panel to select and act on the matching originals.");
     stop = new BButton("stop search", "Stop", new BMessage(kStop));
     show = new BButton("show original",
                        compact ? "Show original" : "Show original in panel",

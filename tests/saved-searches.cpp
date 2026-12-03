@@ -37,6 +37,19 @@ int main() {
   invalid.live = false; saved.Put(invalid, false);
   check(saved.Find("bad") && !saved.Find("bad")->request.predicate, "literal snapshot criteria supported");
   saved.Remove("bad"); check(!saved.Find("bad") && saved.Items().size() == 1, "forget removes definition only");
+  SavedSearches literals;
+  SavedSearch textSearch{"Text", {"/boot/home", "a.[b]*"}, false};
+  literals.Put(textSearch, false);
+  const auto oldCriteria = SavedSearches::FromMessage(literals.Message());
+  check(!oldCriteria.Find("Text")->request.content, "legacy literal criteria still search names");
+  textSearch.request.content = true;
+  literals.Put(textSearch, true);
+  const auto textCriteria = SavedSearches::FromMessage(literals.Message());
+  check(textCriteria.Find("Text")->request.content &&
+        textCriteria.Find("Text")->request.expression == "a.[b]*",
+        "literal contents mode roundtrips in saved criteria");
+  textSearch.request.predicate = true;
+  rejects([&] { literals.Put(textSearch, true); }, "BFS formula cannot also search literal contents");
   rejects([&] { saved.Remove("missing"); }, "missing forget refused");
   BMessage wrong = saved.Message(); wrong.ReplaceInt32("version", 3);
   rejects([&] { SavedSearches::FromMessage(wrong); }, "unknown format preserved by refusal");
