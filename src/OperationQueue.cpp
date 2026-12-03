@@ -2,6 +2,7 @@
 #include "OperationQueue.h"
 #include <Beep.h>
 #include "DeferredCopy.h"
+#include "DestinationResourceQueue.h"
 #include <DiskDeviceRoster.h>
 #include <VolumeRoster.h>
 #include <Volume.h>
@@ -54,7 +55,7 @@ constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp', kAwaitReconnect = '
                  kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
                  kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
 
-bool IsMeasuredCopy(const Listi::Job &job) {
+bool IsOrdinaryLocalCopy(const Listi::Job &job) {
   return job.action == Listi::Action::Copy && !job.copyForArchiveMove &&
       !job.adapterStage && job.expectedDestination.device >= 0 &&
       !Listi::IsVirtual(job.destination) &&
@@ -348,7 +349,7 @@ class ProgressView : public BView {
       delete group;
       it = rowBars.erase(it);
     }
-    // Deferred jobs can be bypassed. Keep the active row first in that case.
+    // Waiting jobs can be bypassed. Keep the active row first in that case.
     if (rowOperation) {
       auto *group = rowBars.at(rowOperation)->Parent();
       if (queueRows->ChildAt(0) != group) {
@@ -1104,6 +1105,7 @@ OperationQueue::~OperationQueue() {
     paused = false;
     discarded.swap(jobs);
     count -= discarded.size();
+    Listi::DestinationResourceQueue::Instance().WakeDispatch();
   }
   changed.notify_all();
   for (const auto &queued : discarded)
@@ -1315,7 +1317,7 @@ void OperationQueue::MountsChanged() {
   std::lock_guard<std::mutex> lock(mutex);
   if (std::any_of(jobs.begin(), jobs.end(), [](const QueuedJob &q) { return q.deferred && !q.ready; })) {
     checkMounts = true;
-    changed.notify_all();
+    Listi::DestinationResourceQueue::Instance().WakeDispatch();
   }
 }
 int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct stat> retry,
@@ -1337,7 +1339,8 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   }
   if (Listi::JobReportStore::IsFtpToLocalCopy(j)) title = "FTP download";
   accepted.AddString("title", title.c_str());
-  if (IsMeasuredCopy(j)) accepted.AddString("rateDestination", j.destination.c_str());
+  const bool ordinaryLocalCopy = IsOrdinaryLocalCopy(j);
+  if (ordinaryLocalCopy) accepted.AddString("rateDestination", j.destination.c_str());
   if (deferred) accepted.AddBool("deferred", true);
   events.push_back(accepted);
   std::string names = retry ? "Retry copy" : HistoryVerb(j.action, direction);
@@ -1352,8 +1355,12 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   }
   jobs.push_back({operation, j, retry, std::move(deferred), direction});
   jobs.back().displayName = std::make_shared<const RowNames>(RowNames{std::move(brief), std::move(names)});
+  // Coordinate ordinary copies by frozen volume, including different target
+  // folders or aliases on that volume. Run still validates the target folder.
+  if (ordinaryLocalCopy && !retry && !jobs.back().deferred)
+    jobs.back().destinationResource = j.expectedDestination.device;
   count++;
-  changed.notify_all();
+  Listi::DestinationResourceQueue::Instance().WakeDispatch();
   return operation;
 }
 bool OperationQueue::Pause(int64 operation) {
@@ -1819,14 +1826,19 @@ void OperationQueue::Loop() {
   Listi::LoadCopyTimings();
   for (;;) {
     QueuedJob queued;
+    Listi::DestinationResourceQueue::Lease destination;
     {
       std::unique_lock<std::mutex> l(mutex);
-      auto runnable = [&] {
-        return std::find_if(jobs.begin(), jobs.end(), [](const QueuedJob &item) {
-          return !item.deferred || item.ready;
+      auto next = jobs.end();
+      Listi::DestinationResourceQueue::Instance().WaitForDispatch(l, destination,
+          [&](const auto &claim) {
+        if (stopping || checkMounts) return true;
+        next = std::find_if(jobs.begin(), jobs.end(), [&](const QueuedJob &item) {
+          if (item.deferred) return item.ready;
+          return item.destinationResource < 0 || claim(item.destinationResource);
         });
-      };
-      changed.wait(l, [&] { return stopping || checkMounts || runnable() != jobs.end(); });
+        return next != jobs.end();
+      });
       if (stopping) return;
       if (checkMounts) {
         checkMounts = false;
@@ -1834,7 +1846,6 @@ void OperationQueue::Loop() {
         CheckDeferred();
         continue;
       }
-      auto next = runnable();
       queued = std::move(*next);
       jobs.erase(next);
       runningOperation = queued.operation;
@@ -1868,7 +1879,7 @@ void OperationQueue::Loop() {
       else
         title << Listi::DisplayPathBytes(Listi::LocationLeaf(job.sources.empty() ? job.destination : job.sources.front())).c_str();
     }
-    const bool localCopy = IsMeasuredCopy(job);
+    const bool localCopy = IsOrdinaryLocalCopy(job);
     Listi::CopyRateSampler rate(job.expectedDestination.device);
     BMessage start(kJobUpdate);
     if (localCopy) start.AddString("rateDestination", job.destination.c_str());
@@ -2030,8 +2041,12 @@ void OperationQueue::Loop() {
         for (const auto &row : job.localHistory->rows)
           result.outcomes.push_back({row.source, row.target, "unprocessed", ""});
     }
-    if (!result.interruptedCopyFolder.empty()) {
+    if (!result.interruptedCopyFolder.empty())
       Listi::InterruptedVolumes().Block(result.interruptedCopyFolder);
+    // Keep the volume until copy I/O, cleanup and interruption registration
+    // finish, but do not delay the next owner for report persistence or UI.
+    destination.Release();
+    if (!result.interruptedCopyFolder.empty()) {
       BMessage unavailable(kVolumeUnavailable);
       be_app_messenger.SendMessage(&unavailable, static_cast<BHandler *>(nullptr), 50000);
     }

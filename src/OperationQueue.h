@@ -81,6 +81,7 @@ private:
     bool ready = false;
     std::string preparationError;
     std::shared_ptr<const RowNames> displayName;
+    int32_t destinationResource = -1;
   };
   int64 EnqueueLocked(const Listi::Job &, std::optional<struct stat> retry = {},
                       std::shared_ptr<Listi::DeferredCopy> deferred = {},
