@@ -33,7 +33,7 @@ constexpr uint32 kPathsChanged = 'cmpc';
 constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone = 'cmdn',
                  kTick = 'cmtk', kCancel = 'cmca', kFilter = 'cmfi',
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
-                 kConfirmCopy = 'cmcf', kDirection = 'cmdr';
+                 kProject = 'cmpr', kConfirmCopy = 'cmcf', kDirection = 'cmdr';
 BTextView *Text(const char *name, float height) {
   auto v =
       new ThemeTextView(name, B_PANEL_BACKGROUND_COLOR, B_PANEL_TEXT_COLOR);
@@ -83,7 +83,7 @@ struct WorkState {
 };
 class CompareWindow : public BWindow {
   BTextControl *left, *right;
-  BButton *copy, *confirm, *quick, *hash, *cancel, *browseLeft, *browseRight;
+  BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
   BCheckBox *matches, *fromRight;
   BTextView *summary, *detail;
   Listi::AdaptiveColumnList *rows;
@@ -109,7 +109,7 @@ class CompareWindow : public BWindow {
   std::string summaryBeforePreview;
   void EnableCopy() {
     bool eligible = false;
-    if (!busy && result.CanCopy()) {
+    if (!busy && result.CanCopy() && !result.projectCopies) {
       for (auto *row = rows->CurrentSelection(); row; row = rows->CurrentSelection(row)) {
         const auto index = static_cast<Row *>(row)->index;
         if (index < result.entries.size() && result.entries[index].copyFile && result.entries[index].copyOutcome.empty()) {
@@ -146,6 +146,8 @@ class CompareWindow : public BWindow {
     const bool idle = !busy && pendingCopy.empty();
     for (auto b : {quick, hash, browseLeft, browseRight})
       b->SetEnabled(idle);
+    project->SetEnabled(idle && left->Text()[0] == '/' && right->Text()[0] == '/' &&
+                        !Listi::IsVirtual(left->Text()) && !Listi::IsVirtual(right->Text()));
     fromRight->SetEnabled(idle && !gitHubPlan);
     left->SetEnabled(idle);
     right->SetEnabled(idle);
@@ -228,6 +230,8 @@ class CompareWindow : public BWindow {
         text += "\nSelect missing GitHub files to download. Review and confirm the local destination before copying.";
       else
         text += "\nIncomplete GitHub plan. No downloads confirmed.";
+    } else if (result.projectCopies && result.complete) {
+      text += "\nRun Review project copies again to prepare a new plan.";
     } else if (result.HasCopyPlan()) {
       text += result.complete
                   ? std::string("\nSelect missing files to copy ") + (result.rightToLeft ? "right to left." : "left to right.") + " Existing targets are never replaced."
@@ -237,7 +241,7 @@ class CompareWindow : public BWindow {
     if (result.ghosts && result.ghosts->Current()) text += "\nMissing entries are marked in the destination panel.";
     summary->SetText(text.c_str());
   }
-  void Start(bool checksum) {
+  void Start(bool checksum, bool projectCopies = false) {
     if (busy || !pendingCopy.empty())
       return;
     picker.reset();
@@ -249,7 +253,8 @@ class CompareWindow : public BWindow {
     ShowPlanColumn(false);
     try {
       Listi::CompareRequest request{left->Text(), right->Text(), checksum};
-      request.collectGhosts = leftPane || rightPane;
+      request.projectCopies = projectCopies;
+      request.collectGhosts = !projectCopies && (leftPane || rightPane);
       request.rightToLeft = fromRight->Value() == B_CONTROL_ON;
       comparedLeft = request.left;
       comparedRight = request.right;
@@ -282,6 +287,33 @@ class CompareWindow : public BWindow {
     ++activeComparisons;
     Controls();
     summary->SetText((heading + "Reading folders recursively...").c_str());
+  }
+
+  void ReviewProjectCopies() {
+    std::string preview = "Source: " + Listi::DisplayPathBytes(result.Source().canonical) +
+        "\nDestination: " + Listi::DisplayPathBytes(result.Destination().canonical) +
+        "\nExisting files are never replaced or deleted. Only the following outputs will be created:";
+    std::set<std::string> folders;
+    std::string omitted;
+    for (size_t i = 0; i < result.entries.size(); ++i) {
+      const auto &entry = result.entries[i];
+      if (entry.copyFile) {
+        pendingCopy.push_back(i);
+        preview += "\n" + Listi::DisplayPathBytes(entry.relative) + " → " + Listi::DisplayPathBytes(entry.OutputRelative());
+        folders.insert(entry.copyFile->missingFolders.begin(), entry.copyFile->missingFolders.end());
+      } else if (entry.plan == Listi::ComparePlan::Review || entry.plan == Listi::ComparePlan::Conflict) {
+        omitted += "\n" + Listi::DisplayPathBytes(entry.relative) + ": " +
+            (entry.detail.empty() ? Listi::ComparePlanLabel(entry.plan) : Listi::DisplayPathBytes(entry.detail));
+      }
+    }
+    if (!folders.empty()) preview += "\nNew parent folders:";
+    for (const auto &folder : folders) preview += "\n" + Listi::DisplayPathBytes(folder);
+    if (!omitted.empty()) preview += "\nNot planned:" + omitted;
+    summaryBeforePreview = summary->Text();
+    summary->SetText(pendingCopy.empty() ? "No project files are ready to copy." :
+        "Review the project copies below, then choose Confirm copy or Cancel. Nothing has been written.");
+    detail->SetText(preview.c_str());
+    detail->ScrollTo(0, 0);
   }
 
   void CopySelection(bool confirmed) {
@@ -385,6 +417,7 @@ public:
     fromRight = new BCheckBox("compare direction", "Copy from right to left", new BMessage(kDirection));
     confirm = new BButton("confirm compared copy", "Confirm copy", new BMessage(kConfirmCopy));
     quick = new BButton("compare by size", "Compare names and sizes", new BMessage(kQuick));
+    project = new BButton("review project copies", "Review project copies…", new BMessage(kProject));
     hash = new BButton("compare by hash", "Compare with SHA-256", new BMessage(kHash));
     cancel = new BButton("compare cancel", "Cancel", new BMessage(kCancel));
     matches = new BCheckBox("Show matching entries", new BMessage(kFilter));
@@ -441,6 +474,7 @@ public:
                              "Attributes and permissions are not compared."))
         .AddGroup(B_HORIZONTAL, 8)
         .AddGlue()
+        .Add(project)
         .Add(copy)
         .Add(confirm)
         .Add(new BButton("Close", new BMessage(B_QUIT_REQUESTED)))
@@ -503,6 +537,9 @@ public:
     case kQuick:
       Start(false);
       return;
+    case kProject:
+      if (project->IsEnabled()) Start(true, true);
+      return;
     case kHash:
       Start(true);
       return;
@@ -553,6 +590,7 @@ public:
         }
         if (!copying) PublishGhosts(&result);
         Render();
+        if (!copying && result.projectCopies && result.CanCopy()) ReviewProjectCopies();
         if (copying) {
           summary->SetText((report + " Select a row for its outcome.").c_str());
           copying = false;

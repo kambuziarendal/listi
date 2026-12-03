@@ -203,6 +203,19 @@ current GitHub access. Logging out closes GitHub comparisons and prevents
 further publication. An interrupted write cleans up its own incomplete output
 when the local target still identifies that file. The repository is never modified.
 
+**Update a local project without replacing files.** In **View > Compare folders...**,
+check the two local folders and the copy direction, then choose **Review project copies…**.
+Listi compares regular files by content (hashing equal-size pairs). For example,
+if both folders contain different versions of `notes.txt`, the plan proposes
+`notes.txt.incoming` beside the existing destination file. A source-only file
+keeps its name. Review the source, destination, relative output names and new
+parent folders, then choose **Confirm copy** or **Cancel**. Identical files,
+destination-only entries and empty folders are left alone. This is not a mirror
+or an in-place replacement. Compare the two versions yourself before discarding either.
+If the proposed name is occupied or the original destination or source revision
+changes, Listi does not overwrite anything for that row. Other rows can still
+succeed; check each outcome before planning another update.
+
 To see what is missing locally from an uncompressed **.tar**, open the TAR in
 one panel and the local folder in the other. Choose **Compare folders** and
 set the direction **from the TAR to the local folder**, whichever panel contains the TAR. After a complete

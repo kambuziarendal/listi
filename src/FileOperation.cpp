@@ -2434,7 +2434,8 @@ struct Runner {
   void Execute(const Job &job) {
     guardedJob = &job;
     const bool named =
-        job.action == Action::Duplicate || job.action == Action::Link;
+        job.action == Action::Duplicate || job.action == Action::Link ||
+        (comparedFile && job.action == Action::Copy && !job.entryName.empty());
     for (const auto &source : job.sources) {
       std::string target;
       if (job.action == Action::Rename)

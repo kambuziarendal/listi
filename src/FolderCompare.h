@@ -25,6 +25,7 @@ enum class CompareState {
 enum class ComparePlan {
   None,
   CopyFile,
+  CopyAlongside,
   MissingFolder,
   MissingLocalFile,
   LocalNotListed,
@@ -43,7 +44,7 @@ struct ComparedFolder {
 class PinnedDirectory;
 struct ComparedFile {
   FileEntry remoteEntry;
-  struct stat revision {};
+  struct stat revision {}, originalTarget {};
   std::vector<std::shared_ptr<const PinnedDirectory>> sourceParents, destinationParents;
   std::vector<std::string> missingFolders; // Relative to the destination comparison root.
 };
@@ -54,18 +55,19 @@ struct CompareEntry {
   ComparePlan plan = ComparePlan::None;
   std::shared_ptr<const ComparedFile> copyFile;
   std::string copyOutcome;
+  std::string OutputRelative() const { return plan == ComparePlan::CopyAlongside ? relative + ".incoming" : relative; }
 };
 struct CompareRequest {
   std::string left, right;
   bool checksum = false;
   size_t entryLimit = 100000;
-  bool rightToLeft = false, collectGhosts = false;
+  bool rightToLeft = false, collectGhosts = false, projectCopies = false;
 };
 struct CompareResult {
   std::vector<CompareEntry> entries;
   ComparedFolder leftFolder, rightFolder;
   GhostSnapshot ghosts;
-  bool rightToLeft = false;
+  bool rightToLeft = false, projectCopies = false;
   bool ftpRowsValidated = false; // Both visible inventories were read and rechecked.
   bool CanCopy() const { return HasCopyPlan() && (complete || ftpRowsValidated); }
   bool HasPlan() const { return HasCopyPlan() || planScope == ComparePlanScope::GitHubToLocal; }

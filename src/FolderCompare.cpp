@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FolderCompare.h"
+#include "NamedEntry.h"
 #include "GitHubFile.h"
 #include "GitHubEpoch.h"
 #include "ArchiveVolumes.h"
@@ -73,6 +74,17 @@ std::vector<std::shared_ptr<const PinnedDirectory>> HoldParents(Tree &tree,
 struct HeldComparedFile : ComparedFile {
   PreviewPinBudget budget;
   ManifestFiles::Descriptor source;
+  struct OriginalPin {
+    PreviewPinBudget budget;
+    ManifestFiles::Descriptor node;
+    explicit OriginalPin(const Item &file)
+        : node(open(file.entry.path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)) {
+      struct stat current;
+      Need(node.fd >= 0 && !fstat(node.fd, &current) && Stable(file.native, current),
+           "Cannot retain the compared destination identity.");
+    }
+  };
+  std::unique_ptr<OriginalPin> original;
   HeldComparedFile(const Item &file, Tree &left, Tree &right,
                    const std::string &immediate, const std::string &existing)
       : source(file.local ? open(file.entry.path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) : -1) {
@@ -354,6 +366,8 @@ const char *ComparePlanLabel(ComparePlan plan) {
   switch (plan) {
   case ComparePlan::CopyFile:
     return "Copy candidate";
+  case ComparePlan::CopyAlongside:
+    return "Copy alongside (.incoming)";
   case ComparePlan::MissingFolder:
     return "Missing folder";
   case ComparePlan::MissingLocalFile:
@@ -404,10 +418,14 @@ CompareResult CompareFolders(const CompareRequest &r,
   control.sftpSessions = &sessions;
   CompareResult result;
   result.checksum = r.checksum;
+  result.projectCopies = r.projectCopies;
   result.rightToLeft = r.rightToLeft;
   bool finalChecksPassed = false;
   try {
     const auto leftLocation = ParseLocation(r.left), rightLocation = ParseLocation(r.right);
+    if (r.projectCopies)
+      Need(r.checksum && leftLocation.Local() && rightLocation.Local(),
+           "Choose two local folders for a project copy plan.");
     const bool gitHubPlan = (leftLocation.GitHub() && rightLocation.Local()) ||
                             (rightLocation.GitHub() && leftLocation.Local());
     if (gitHubPlan) {
@@ -460,6 +478,11 @@ CompareResult CompareFolders(const CompareRequest &r,
         (ContainsNestedRoot(left, right.at("").native) ||
          ContainsNestedRoot(right, left.at("").native)))
       result.planScope = ComparePlanScope::Overlapping;
+    if (r.projectCopies)
+      Need(result.planScope == ComparePlanScope::Local &&
+               (left.at("").native.st_dev != right.at("").native.st_dev ||
+                left.at("").native.st_ino != right.at("").native.st_ino),
+           "Choose separate, non-overlapping project folders.");
     if (source.Archive() && destination.Local() && source.archive.size() > 4 &&
         !strcasecmp(source.archive.c_str() + source.archive.size() - 4, ".zip")) {
       auto probe = control;
@@ -601,6 +624,26 @@ CompareResult CompareFolders(const CompareRequest &r,
         }
         if (result.HasPlan())
           e.plan = PlanForPair(e.state);
+        if (r.projectCopies && S_ISREG(x.native.st_mode) && S_ISREG(y.native.st_mode) &&
+            (e.state == CompareState::ContentDifferent || e.state == CompareState::SizeDifferent)) {
+          auto &from = result.rightToLeft ? right : left;
+          auto &to = result.rightToLeft ? left : right;
+          const auto slash = name.rfind('/');
+          const auto parent = slash == std::string::npos ? "" : name.substr(0, slash);
+          try {
+            e.plan = ComparePlan::CopyAlongside;
+            const auto output = e.OutputRelative();
+            Need(!from.count(output), "The proposed .incoming name is also a source entry.");
+            ValidateNewEntryName(to.at(parent).entry.path, Leaf(output));
+            auto file = std::make_shared<HeldComparedFile>(from.at(name), from, to, parent, parent);
+            file->original = std::make_unique<HeldComparedFile::OriginalPin>(to.at(name));
+            file->originalTarget = to.at(name).native;
+            e.copyFile = std::move(file);
+          } catch (const std::runtime_error &error) {
+            e.plan = ComparePlan::Review;
+            e.detail = error.what();
+          }
+        }
       }
       if (e.state == CompareState::Verified)
         ++result.verified;

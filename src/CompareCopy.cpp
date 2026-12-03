@@ -26,7 +26,7 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
   if (!plan.CanCopy() || !plan.HasCopyPlan() || index >= plan.entries.size())
     return "Skipped: no complete copy plan.";
   const auto &row = plan.entries[index];
-  if (row.plan != ComparePlan::CopyFile || !row.copyFile)
+  if (!row.copyFile || (row.plan != ComparePlan::CopyFile && row.plan != ComparePlan::CopyAlongside))
     return "Skipped: " + (row.detail.empty() ? std::string("not a confirmed file candidate.") : row.detail);
 
   ComparedCopyBatch single;
@@ -64,6 +64,10 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
       for (const auto &parent : parents)
         parent->Verify();
       struct stat current;
+      if (row.plan == ComparePlan::CopyAlongside &&
+          (fstatat(parents.back()->Descriptor(), Leaf(row.relative).c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
+           !ManifestFiles::SameRevision(file.originalTarget, current)))
+        throw std::runtime_error(row.relative + ": original destination changed since comparison.");
       if (!remote && (lstat(path.c_str(), &current) || !ManifestFiles::SameRevision(src, current)))
         throw std::runtime_error(path + ": source changed since comparison.");
     };
@@ -123,6 +127,8 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     if (fstat(parents.back()->Descriptor(), &target))
       ManifestFiles::SystemError("Inspect " + dest);
     Job job{Action::Copy, {path}, dest};
+    if (row.plan == ComparePlan::CopyAlongside)
+      job.entryName = Leaf(row.OutputRelative());
     if (zip) {
       job.expectedArchiveSets.emplace(archive, plan.zipVersion);
       job.expectedRemoteSources.emplace(path, file.remoteEntry);
