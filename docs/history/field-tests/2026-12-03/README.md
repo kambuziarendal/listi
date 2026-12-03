@@ -93,3 +93,7 @@ Candidate `2f05cab`. For one regular file of at least 8 MiB between fixed local 
 ### Copy preview: distinguish copying an entry onto itself
 
 Candidate `7ba8644`. The read-only preview now distinguishes an ordinary name conflict from selecting the same file as both source and destination. Linux host tests passed for identical folders, hard-link aliases, ordinary conflicts, unused names, symlinks and stale selections; destination names and content remained unchanged. The previous candidate failed the new same-folder check. Native Haiku UI and BFS/FAT behavior were not tested.
+
+### Recursive folder copy preview
+
+At `8135827adbf7aec9924620ac4f5b39786471d136`, a Linux host adapter verified that the preview warns before copying a directory into itself or a descendant, including through a destination alias. A similarly named sibling did not trigger the warning, and previewing left the fixture unchanged. The prior revision failed the new warning check. Native Haiku UI and installed-package behavior remain untested.
