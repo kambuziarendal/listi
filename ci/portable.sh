@@ -8,6 +8,7 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 printf 'Commit: '; git rev-parse HEAD
 git diff --check "$base" HEAD
+python3 -I ci/check-docs.py .
 python3 - <<'PY'
 import ast
 import subprocess

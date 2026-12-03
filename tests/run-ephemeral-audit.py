@@ -36,7 +36,7 @@ def main():
     parser.add_argument("--qualify-package", action="store_true",
                         help="require the complete suite and test the exact newly installed HPKG")
     parser.add_argument("--extended-fixture", type=Path, metavar="DIRECTORY",
-                        help="run opt-in local storage and network qualification; see docs/CI.md")
+                        help="run opt-in local storage and network qualification; see docs/development/CI.md")
     parser.add_argument("tests", nargs="*", help="leave empty for the full native suite")
     args = parser.parse_args()
     if args.jobs < 1:
@@ -261,9 +261,11 @@ cmp "$1" "$active"
 cmp src/objects.*-release/Listi /boot/system/apps/Listi
 catattr -r META:FILE_TYPES /boot/system/data/mime_db/application/x-vnd.kambuzi-lister > /dev/null
 build/check-folder-handler "$folder_preference"
-for doc in README.md CHANGELOG.md docs/SCRIPTING.md docs/VERIFICATION.md docs/ROADMAP.md; do
-    cmp "$doc" "/boot/system/documentation/packages/listi/$doc"
+docdir=/boot/system/documentation/packages/listi
+for doc in LICENSE README.md CHANGELOG.md CONTRIBUTING.md; do
+    cmp "$doc" "$docdir/$doc"
 done
+diff -r docs "$docdir/docs"
 echo "Installed release and safety documentation matches source."
 sha256sum "$1" "$active" /boot/system/apps/Listi
 echo "TEST installed Listi --self-test"

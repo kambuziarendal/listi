@@ -1,0 +1,11 @@
+# Licenses and third-party material
+
+Kambuzi EDB licenses its own Listi code under the [MIT license](../../LICENSE). That license does not replace the terms for the components and media below.
+
+- **Listi artwork:** The original two-panel emblem (SVG and native HVIF) and its generator are Kambuzi EDB work under the project MIT license. Listi’s own screenshot documentation is covered by the same license; it does not relicense Haiku UI artwork, third-party images or trademarks visible in a capture. See the [image credits](../screenshots/CREDITS.md).
+- **Terminal:** Listi compiles libvterm 0.3.3 into the application. It has its own [MIT copyright and permission notice](../../src/vendor/libvterm/LICENSE) from Paul Evans.
+- **7-Zip interfaces:** Listi includes interface headers from p7zip 17.05, not the compression or decompression engine. The upstream terms are [LGPL 2.1 or later](../../src/vendor/p7zip/copying.txt); individual file notices are retained, including the public-domain notice in `7zTypes.h`. The HPKG includes the headers and notices under `documentation/packages/listi/reference/p7zip/`, and the libvterm notice under `reference/libvterm/` alongside it.
+- **RAR:** When installed separately, Haiku’s p7zip package supplies the RAR decoder at runtime. Its RAR decoder code carries the LGPL **and** the [upstream unRAR restriction](../../src/vendor/p7zip/License.txt): unRAR sources may not be used to recreate the proprietary RAR compression algorithm. Listi does not ship that decoder. Listi’s own RAR5 writer implements **Store** from the published format description: it writes uncompressed data, not RAR compression.
+- **Test archives and screenshots:** The libarchive-derived fixtures retain their [sevenzip](../../tests/fixtures/sevenzip/LICENSE-libarchive.txt) and [multipart](../../tests/fixtures/multipart/LICENSE-libarchive.txt) notices. See the [screenshot notes](../screenshots/CREDITS.md) for the origin of the images in the current documentation.
+
+If you redistribute Listi with additional codecs or tools, check the terms of the versions you actually bundle. A separately installed system dependency is not the same distribution as a decoder shipped inside the application.

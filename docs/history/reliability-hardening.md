@@ -1,6 +1,6 @@
 # Listi reliability hardening
 
-This historical report covers the revision 10 baseline and its pinned successors. For current test commands and newer results, see [qualification gates](CI.md) and [verification](VERIFICATION.md).
+This historical report covers the revision 10 baseline and its pinned successors. For current test commands and newer results, see [qualification gates](../development/CI.md) and [verification](../VERIFICATION.md).
 
 ## Baseline and scope
 
@@ -49,7 +49,7 @@ of physical-media or power-loss durability based on VM results.
 * CI: qualification.yml, ci/ and the native, ephemeral and interruption
   runners require explicit case selection/results, fail on missing cases,
   record the source SHA and separate first-party native execution from
-  untrusted hosted execution. See [CI setup and reproduction](CI.md).
+  untrusted hosted execution. See [CI setup and reproduction](../development/CI.md).
 
 ## Publication and failure semantics
 

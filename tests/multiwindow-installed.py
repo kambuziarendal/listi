@@ -124,7 +124,7 @@ def named_entries(root, browser):
 
 
 def installed_scripting_examples(browser, folder, expected):
-    guide = Path("/boot/system/documentation/packages/listi/docs/SCRIPTING.md").read_text()
+    guide = Path("/boot/system/documentation/packages/listi/docs/user/SCRIPTING.md").read_text()
     assert guide.splitlines()[0] == "# Scripting Listi with hey"
     discover, navigate, collect = re.findall(r"^```sh\n(.*?)^```$", guide, re.M | re.S)
     destination = folder.parent / "script destination"
@@ -146,6 +146,12 @@ def installed_scripting_examples(browser, folder, expected):
     assert b"suite/vnd.Kambuzi-Lister" in result
     opts, mode, *paths, terminator = receipt.read_bytes().split(b"\0")
     assert (opts, mode, terminator) == (b"-ld", b"--", b"") and sorted(paths) == expected
+    # Keep the order check from the original single-entry recipe: the script
+    # must pass exactly the indexed panel selection, including filename newlines.
+    for index, path in enumerate(paths):
+        raw = subprocess.check_output(["hey", "-o", SIGNATURE, "get", "SourceSelection",
+                                       str(index), "of", "Window", str(browser)], timeout=4)
+        assert raw == path + b"\n"
     # Navigation clears the selection; exercise it after the three-file recipe.
     result = subprocess.check_output(["sh", "-c", discover + navigate], env=env, timeout=30)
     assert b"Selected rows: 0" in result.splitlines()
@@ -215,21 +221,6 @@ def selection_properties(browser, other, folder):
     assert selected(browser, "SourceSelection") == left
     assert selected(browser, "DestinationSelection") == right
     assert selected(other, "SourceSelection") == separate
-
-    # Run the documented shell, changing only the window and fixture folder.
-    # The ls probe checks the argument boundary, records the bytes, then runs ls.
-    guide = (Path(__file__).resolve().parents[1] / "docs/GUIDE.md").read_text()
-    section = guide.split("### Read a file selection with Haiku hey", 1)[1]
-    example = section.split("```sh\n", 1)[1].split("```", 1)[0]
-    example = example.replace("w=0\n", 'w=$1\n').replace("folder=/boot/home/Music\n", 'folder=$2\n')
-    record = folder.parent / "ls-argument"
-    probe = 'ls() { [ "$#" = 3 ] && [ "$1" = -ld ] && [ "$2" = -- ] || exit 1; ' \
-            'printf %s "$3" > "$receipt"; command ls "$@"; }; receipt=$3\n'
-    subprocess.run(["sh", "-c", probe + example, "guide", str(browser), folder, record],
-                   check=True, timeout=20)
-    first = subprocess.check_output(["hey", "-o", SIGNATURE, "get", "SourceSelection", "0",
-                                     "of", "Window", str(browser)], timeout=4)
-    assert record.read_bytes() in left and first == record.read_bytes() + b"\n"
 
     refused("get", "SourceSelection", 3, *pane)
     refused("get", "SourceSelection", *pane)

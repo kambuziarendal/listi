@@ -1,6 +1,6 @@
 # Integrity audit follow-up
 
-This record lists the questions raised against `255a06f` and the test baseline at `14d782f` (revision 5). The table describes that review, not the behaviour of the current branch. See the [hardening results](RELIABILITY-HARDENING.md) and [later verification](VERIFICATION.md) for outcomes.
+This record lists the questions raised against `255a06f` and the test baseline at `14d782f` (revision 5). The table describes that review, not the behaviour of the current branch. See the [hardening results](reliability-hardening.md) and [later verification](../VERIFICATION.md) for outcomes.
 
 | Item | Initial evidence / question | Acceptance evidence needed |
 | --- | --- | --- |

@@ -4,7 +4,7 @@ These historical diagnostic reproductions target the Listi 0.30.0 baseline
 (`65178b1`). They are **not** normal passing regression tests and are not
 included in `run-native-audit.py`. Their original exit meanings are retained.
 Use the current regressions listed below to test the fixes; see the
-[testing guide](../../docs/VERIFICATION.md) for the main test entry points.
+[testing guide](../../docs/development/TESTING.md) for the main test entry points.
 
 Run only in an owned disposable Haiku VM with app_server available. Each creates
 its own temporary fixture. A successful normal run removes its fixture; on early

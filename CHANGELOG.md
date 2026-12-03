@@ -1,20 +1,26 @@
 # Changelog
 
-The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
+The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Private candidates between revisions 24 and 48 are retained for traceability; revision 37 also had a public release. Only entries with a corresponding release record identify published downloads. Dates below are GitHub publication dates (UTC).
 
 ## 0.38.2-1 alpha
 
+Published 2026-12-03.
+
 Changes since the [0.38.0-51 public alpha](#0380-51-public-alpha). The intermediate 0.38.1-1 candidate was not released separately. See the [qualification notes](docs/VERIFICATION.md#0382-1-alpha-qualification); the [release record](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1) is the source for the published package and its SHA-256.
 
+### File workflows
+
 - In **Files**, undo or redo up to ten jobs per window, including bulk renames. Eligible ordinary renames and same-volume moves on the boot BFS volume do not read the file contents to record history. A grouped job is one step. Listi identifies the file again before replay and refuses occupied names; if only some completed files are covered, it asks before acting.
-- Use Haiku’s [`hey` scripting interface](docs/SCRIPTING.md) to address a particular browser window, distinguish its source and destination panels, and pass selected local paths to another tool without splitting filenames at spaces.
+- Use Haiku’s [`hey` scripting interface](docs/user/SCRIPTING.md) to address a particular browser window, distinguish its source and destination panels, and pass selected local paths to another tool without splitting filenames at spaces.
 - Compare a plain local TAR with a local folder on either side. After a complete inventory, **Missing here** rows identify missing files and folders without extracting them, creating a copy plan or writing to the destination.
 - Reopen an interrupted FTP download under **Operations > Details > Saved copies** to see which files were copied, cancelled or not processed. To continue, start a new panel copy; **Skip** preserves an unfamiliar file at the target. For a failed *local* copy, **Preview retry…** and **Confirm retry** can start a separate job for one eligible file. Reading a report never resumes a transfer.
 - Browse a public GitHub repository without cloning it, or explicitly sign in for read-only access to an authorized private repository. FTP and implicit FTPS can upload a local regular file with a server-assigned unique name when **Server name (keep both)** is available. This is not folder upload, remote rename or Move.
 - Review duplicate candidates, verify SHA-256 or SFV manifests, and split or combine local files. Each tool is a separate action, not a side effect of browsing.
 - Package activation refreshes Listi’s Folder support without taking over the user’s preferred folder application.
 
-- Play visible audio and video from a local folder with an optional detachable player. Double-click still uses the preferred Haiku application. Audiobook and Podcast views remember listening positions; EPUB books open as pages in Inspector and Quick view.
+### Media and usability
+
+- Play visible audio and video from a local folder with an optional detachable player. Double-click still uses the preferred Haiku application. Audiobooks remember listening positions; Podcasts track played and unplayed episodes; EPUB books open as pages in Inspector and Quick view.
 - Mark local BFS folders as Music, Podcast, Audiobook, Ebook, Video, Movies or Series. Movie and series hints are optional. Preview organizing loose media by tags or into folders with matching subtitles before applying changes.
 - Download a selected subtitle from Wikimedia Commons or Internet Archive directly beside a local video. Search by title, choose the edition and language, then save without replacing an existing subtitle. You can also supply your own SRT, VTT or ASS file.
 - Optionally show the active keyboard shortcut after a mouse command. The hint disappears without taking focus. It is off by default, including on upgrades.
@@ -23,11 +29,15 @@ Changes since the [0.38.0-51 public alpha](#0380-51-public-alpha). The intermedi
 
 ## [0.38.0-51 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51)
 
+Published 2026-12-02.
+
 - The owning browser shows one current action notice. Operations keeps selectable, newest-first receipts with timestamps and full details; failed rows name the recorded cause, and partial transfers begin with the actual counts.
 - If Haiku treats an ordinary text document as an executable and refuses to launch it, Listi can hand the confirmed text to its assigned document application. If the assignment is missing or the file changes, Listi reports the problem rather than opening a different file. Archive guidance and real executable launching are separate paths.
 - The detached Operations window makes room for the active job, a pending choice and the selected receipt without reserving space for hidden controls.
 
 ## [0.38.0-50 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-50)
+
+Published 2026-12-01.
 
 - Moving a BFS file to FAT verifies the final copy before moving the original to Trash. If attributes cannot be preserved, choose Copy without attributes to retain the original or Cancel move. Unsupported Trash messages explain the copy alternative.
 - Ordinary successful moves stay in the background. Errors and decisions remain visible; the Operations log lists timestamped notices newest first without duplicating errors. Read and write failures retain the affected paths and report what was delivered.
@@ -37,6 +47,8 @@ Changes since the [0.38.0-51 public alpha](#0380-51-public-alpha). The intermedi
 See the [package verification record and limitations](docs/VERIFICATION.md#0380-50-public-alpha).
 
 ## [0.38.0-49 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-49)
+
+Published 2026-12-01.
 
 The download is the exact HPKG from the [November 30 BFS qualification](docs/VERIFICATION.md#0380-49-public-alpha). It includes the changes below and those in the earlier revision 49 test builds. Physical FAT/USB disconnects remain unqualified.
 
@@ -159,6 +171,8 @@ Concurrent naming remains a limitation for ordinary copy, rename, same-volume mo
 
 ## [0.38.0-37 alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37)
 
+Published 2026-11-25.
+
 This public package includes the changes in revisions 24 through 37 listed below. Interrupted FAT writes can still crash Haiku; finish the copy and unmount before disconnecting the drive.
 
 - Suspended folder tabs no longer reopen a retired location after Haiku reports its volume was unmounted.
@@ -212,6 +226,8 @@ This public package includes the changes in revisions 24 through 37 listed below
 
 ## [0.38.0-23 alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-23)
 
+Published 2026-11-25.
+
 - Added local BFS folder versions and an optional low-priority Deskbar history helper. Browse saved points by date in a window or in the opposite panel. Restore a single regular file or an entire folder into a new path.
 - Added named working sets with a preview, Copy to window, guided setup, compact Einn transitions and Mini icons. Restored searches stay out of Recent folders; unchanged results still report a stopped live search.
 - Copy and Move show their destination. Conflict choices are per item unless explicitly applied to the batch. Trash restore shows original paths. For an ordinary copy to FAT, Listi can request consent to omit unsupported Haiku attributes without relaxing Move safeguards.
@@ -220,9 +236,13 @@ This public package includes the changes in revisions 24 through 37 listed below
 
 ## [0.38.0-13 test candidate](https://github.com/kambuziarendal/listi/releases/tag/test-4515)
 
+Published 2026-11-24.
+
 Added independent windows and tabs, search as a file list, Keep both for local copy conflicts, and selection/list export. See the release record for that candidate.
 
 ## [0.38.0-12 alpha test candidate](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-12)
+
+Published 2026-11-23.
 
 - An open destination folder now shows newly copied files in batches. Finishing or cancelling a job still refreshes the final listing.
 - Recording recoverable file operations costs less during small-file copies. The journal is still written; this is not a fast mode that skips safety checks.
@@ -255,6 +275,8 @@ Added independent windows and tabs, search as a file list, Keep both for local c
 
 ## [0.37.1-2 alpha test candidate](https://github.com/kambuziarendal/listi/releases/tag/v0.37.1-2)
 
+Published 2026-11-21.
+
 - Connect suggests the first readable standard SSH identity in your home directory. You can still enter a custom path. Connect prompts locally to unlock encrypted SSH keys. Text entry opens with a blinking insertion point.
 - Panel errors wrap at the available width. A failed folder or SFTP address keeps its error visible; press Enter in the address field to retry it.
 - Settings categories remain accessible in a narrow window, and short windows can scroll the current page without hiding Save or Cancel.
@@ -269,6 +291,8 @@ Added independent windows and tabs, search as a file list, Keep both for local c
 This is still an alpha. The physical USB disconnect test has not been run. Use Copy for transfers between disks and check the destination after remounting before removing originals.
 
 ## [0.37.0-1 alpha test candidate](https://github.com/kambuziarendal/listi/releases/tag/v0.37.0-1)
+
+Published 2026-11-19.
 
 - **Open with** can open a local file once or set Haiku's default application
   for its file type. A file's own preferred application still takes precedence.
@@ -288,6 +312,8 @@ when a virtual USB disk was disconnected during a copy in 0.36.1-3.
 The corresponding physical USB test has not been run.
 
 ## [0.36.1-3 test candidate](https://github.com/kambuziarendal/listi/releases/tag/v0.36.1-3)
+
+Published 2026-11-19.
 
 - In Smiðja, switching a file panel to Search no longer leaves a hidden
   file available for editing in Inspector or Quick view.
@@ -310,6 +336,8 @@ The corresponding physical USB test has not been run.
 - Open the layout editor directly from Settings, or move the running shell from its own header.
 
 ## [0.35.0 alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.35.0)
+
+Published 2026-11-19.
 
 Download `Listi-0.35.0-1-x86_64.hpkg` and its checksum from the release. See [what was tested](docs/VERIFICATION.md#0350-package-results).
 
@@ -342,10 +370,12 @@ Download `Listi-0.35.0-1-x86_64.hpkg` and its checksum from the release. See [wh
 - Settings writes preserve the previous file on reported write, file-sync,
   close or rename failures. This is not a guarantee against sudden power loss.
 - Large remote folders may still take time to show their first entries.
-  Archive support depends on installed engines. See the [workflow guide](docs/GUIDE.md)
+  Archive support depends on installed engines. See the [workflow guide](docs/user/guide/index.md)
   and [verification limits](docs/VERIFICATION.md#verification-limits).
 
 ## [0.32.1 alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.32.1)
+
+Published 2026-11-18.
 
 - Corrected device-icon scanning and retained shared ancestor columns when
   navigating in Einn.

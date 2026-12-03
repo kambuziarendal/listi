@@ -7,6 +7,18 @@ build **0.38.0-9171**. The screenshots below do not show the installed package
 revision or digest. The original observations and the later revision 9172
 retest are recorded separately below. Neither is an emulator result.
 
+## Findings at a glance
+
+These numbers identify private field builds, not public releases. “Retest needed” means there is no later physical result in this report.
+
+| Observation | Last reported on the physical PC | Outcome |
+| --- | --- | --- |
+| FAT32 move and return | 9168 to the 9172 round | The later receipt distinguished “copied instead” from “moved”; no independent byte/attribute comparison was reported. Double-clicking text failed; **Open with** worked. |
+| ZIP member guidance and notifications | 9172 | The message identified the member and how to open it. Placement across windows still needed a retest. |
+| Picture and video thumbnails | 9172 | Both appeared for the supplied fixtures. This checks thumbnail display, not playback. |
+| Focus and conflict layout | 9173 | The tester observed a difference between stacked and detached Operations and found conflict choices hard to scan. The proposed retest below is not a pass. |
+| Archived HPKG and single-panel Move action | Earlier round | No post-fix physical result recorded. |
+
 ## Moving a text file to FAT32 and back
 
 1. On `-9168`, the tester **moved** `TEST.TXT` from Haiku to the FAT32 test

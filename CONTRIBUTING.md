@@ -1,13 +1,13 @@
 # Contributing
 
 Listi is a native Haiku development alpha. Small, focused changes with clear
-behaviour and reproducible tests are welcome.
+behavior and reproducible tests are welcome.
 
 ## Where to start
 
 Use `haiku-native`, the default branch, as the base for pull requests. The
-[qualification guide](docs/CI.md) explains how to run the portable and native
-checks and how they differ from [package qualification](docs/RELEASE.md).
+[qualification guide](docs/development/CI.md) explains how to run the portable and native
+checks and how they differ from [package qualification](docs/development/RELEASE.md).
 For a documentation-only change, check links, anchors, package names and
 commands against the version the page describes.
 
@@ -31,39 +31,11 @@ checks do not replace native compilation or regression tests.
 
 ## Bugs and testing
 
-For a release package, include the tag and whether its checksum matched. Include the Listi and Haiku versions, reproduction steps and whether files were
-affected. Use disposable fixtures and independent backups when testing file
-operations. Never attach passwords, private files or personal filenames to a
-public issue. For the inspector, say whether you used Quick view, the panel
-inspector or the separate viewer. For an editor save issue, note the file
-encoding and line endings if known. For a photo issue, use a synthetic or
-openly licensed example without personal GPS tags. See the
-[testing guide](docs/VERIFICATION.md).
-
-### Bug hunts: test the transition, not just the feature
-
-For each affected user journey, use the installed application and follow at
-least one realistic sequence **without resetting the window between steps**.
-Include the relevant non-happy path (for example Discard, conflicting files
-or unsupported metadata), then perform the next ordinary action. Verify both
-the resulting data and what the user actually sees. A successful exit, a
-correct filename or a responsive window does not prove the preview rendered.
-
-- For Inspector: capture the initial text preview, edit and discard, select a
-  known PNG, switch back to the same text and hide/show Inspector. Compare
-  content, margins and scrollbars at the same panel width, and verify the file
-  on disk did not change. Use real menu/pointer/keyboard input for the path
-  being evaluated; scripting that bypasses the control is not UI evidence.
-- For removable media: use representative files **with** native attributes,
-  not just plain bytes. Check the source, destination and visible job outcome,
-  including a successful job after a failed one. Distinguish VM coverage from
-  physical hardware and explicitly list any untested combination.
-- When a user finds something a hunt missed, retain the shortest sequence and
-  a failure criterion in the relevant regression set. Report which steps were
-  actually observed; do not extrapolate from an isolated feature test.
+Use the [bug report template](https://github.com/kambuziarendal/listi/issues/new?template=bug_report.md). Protect personal filenames and test file operations with disposable data. The [testing guide](docs/development/TESTING.md#bug-hunts-test-the-transition-not-just-the-feature) explains how to verify real workflows and recovery.
 
 ## Public documentation
 
+- Use relative links to documents that ship together. Write menu paths as **Menu > Item**, match visible labels exactly, and use US English and “panel” in prose. Keep detailed instructions in one guide and link there from summaries.
 - Write documentation, issue summaries and release notes in English. Product
   names and third-party credits retain their original spelling.
 - Say how a result was obtained: distinguish hands-on hardware testing from
@@ -74,7 +46,7 @@ correct filename or a responsive window does not prove the preview rendered.
 - Distinguish what is in the source tree from what is in the downloadable
   package and from proposed features. Link a release by tag and use the exact
   HPKG asset name in installation examples.
-- Use real, version-labelled screenshots, descriptive alternative text and
+- Use real, version-labeled screenshots, descriptive alternative text and
   attribution for the images they contain. Preserve reproducible tests and
   useful limitations alongside feature descriptions.
 - Keep documentation links and package staging valid when moving or removing
