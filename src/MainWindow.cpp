@@ -1107,6 +1107,10 @@ public:
     }
     menu->FindItem(kFileBoard)->SetEnabled(filePage && pane.LocationValid() &&
         !pane.IsSearchList() && path[0] == '/');
+    auto *filterSelection = menu->FindItem(kSelectFilter);
+    auto *useFilter = new BMessage(kSelectFilter);
+    filterSelection->SetEnabled(filePage && pane.BindFilterSelection(*useFilter));
+    filterSelection->SetMessage(useFilter);
     menu->SetTabDestinations(WindowId(), split->Source(), bar.ActiveId(), filePage);
     const auto &other = *panes[1 - split->Source()];
     menu->FindItem(kCheckCopy)->SetEnabled(!prefs.SinglePane() && split->AllowsCommand(kCheckCopy) &&

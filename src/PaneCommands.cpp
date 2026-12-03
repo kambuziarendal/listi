@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Pane.h"
+#include "QuickNameFilter.h"
 #include "UnavailableVolume.h"
 #include <Window.h>
 #include <Entry.h>
@@ -35,9 +36,37 @@ void Pane::BindTransferDestination(Listi::Job &job) const {
   }
 }
 
+bool Pane::HasActiveLocalNameFilter() const {
+  return GlobFilterAvailable() && !einn && SelectionRevision() >= 0 &&
+      !directoryRefreshPending && !refreshPending && !mediaReadSuspended &&
+      filter->Text()[0] != '\0';
+}
+
+bool Pane::BindFilterSelection(BMessage &command) const {
+  return HasActiveLocalNameFilter() &&
+      command.AddInt32("pane", id) == B_OK &&
+      command.AddInt64("revision", SelectionRevision()) == B_OK &&
+      command.AddString("filter", filter->Text()) == B_OK &&
+      command.AddBool("glob", GlobFilterEnabled()) == B_OK;
+}
+
 bool Pane::HandleSelectionCommand(const BMessage &request, InlineAction &prompt,
                                   OperationQueue &queue) {
   switch (request.what) {
+  case kSelectFilter:
+    if (!HasActiveLocalNameFilter() || request.GetInt32("pane", -1) != id ||
+        request.GetInt64("revision", -1) != SelectionRevision() ||
+        std::string_view(request.GetString("filter", "")) != filter->Text() ||
+        request.GetBool("glob", false) != GlobFilterEnabled()) {
+      SetStatus("The panel or filter changed. Selection unchanged.");
+    } else if (!entries.SelectFilteredLocal(CurrentNameFilter())) {
+      SetStatus("No selectable local matches. Filter and selection unchanged.");
+    } else {
+      filter->SetText("");
+      ApplyFilter();
+      FocusList();
+    }
+    return true;
   case kSelectPattern:
   case kPreviewPattern:
   case Listi::kApplyPattern:

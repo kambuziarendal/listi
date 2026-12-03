@@ -13,6 +13,8 @@ public:
       literal = query;
   }
 
+  bool Active() const { return pattern.has_value() || !literal.empty(); }
+
   bool Matches(const std::string &name, bool parent = false) const {
     if (pattern) return parent || pattern->Matches(name);
     return MatchesNameFilter(name.c_str(), literal.c_str(), parent);

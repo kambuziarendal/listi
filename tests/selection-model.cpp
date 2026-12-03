@@ -85,6 +85,49 @@ int main() {
   quick.Filter("*.txt");
   check(quick.Visible().size() == 2 && quick.Visible().back()->name == "literal*.txt",
         "returning to literal mode keeps the same filter text literal");
+  PaneModel transfer;
+  transfer.Add(row("/fixture", true));
+  const auto addLocal = [&](const char *name, int node, const char *path = nullptr) {
+    auto entry = row(name);
+    entry->path = path ? path : std::string("/fixture/") + name;
+    entry->device = 7;
+    entry->node = node;
+    transfer.Add(std::move(entry));
+  };
+  addLocal("one.txt", 10);
+  addLocal("literal*.txt", 11);
+  addLocal("ONE.TXT", 12);
+  addLocal("other.txt.bak", 13);
+  addLocal("unverified.txt", -1);
+  addLocal("remote.txt", 14, "sftp://test/remote.txt");
+  addLocal("duplicate.txt", 15);
+  addLocal("hidden alternate", 16, "/fixture/duplicate.txt");
+  const Listi::QuickNameFilter literalTextFiles("*.txt");
+  transfer.Filter(literalTextFiles);
+  check(transfer.SelectFilteredLocal(literalTextFiles), "use literal filter without converting it to a glob");
+  transfer.Filter("");
+  const auto literalNodes = transfer.SelectedLocalIdentities();
+  check(transfer.Selected() == std::vector<std::string>{"/fixture/literal*.txt"} &&
+            literalNodes.at("/fixture/literal*.txt").inode == 11,
+        "clearing a converted literal filter reveals rows without expanding the selection");
+  transfer.Filter(textFiles);
+  check(transfer.SelectFilteredLocal(textFiles), "use visible glob matches as a local selection");
+  transfer.Filter("");
+  const auto globNodes = transfer.SelectedLocalIdentities();
+  check(transfer.Visible().size() == 9 && transfer.Visible().front()->parent &&
+            transfer.Selected() == std::vector<std::string>{"/fixture/literal*.txt", "/fixture/one.txt"} &&
+            globNodes.at("/fixture/literal*.txt").device == 7 &&
+            globNodes.at("/fixture/literal*.txt").inode == 11 &&
+            globNodes.at("/fixture/one.txt").inode == 10 &&
+            transfer.Focused()->path == "/fixture/literal*.txt",
+        "conversion preserves verified identities and focused match without selecting hidden duplicates");
+  check(!transfer.SelectFilteredLocal(Listi::QuickNameFilter("")) &&
+            !transfer.SelectFilteredLocal(Listi::QuickNameFilter("absent*", true)) &&
+            transfer.SelectedLocalIdentities().size() == globNodes.size(),
+        "empty criterion and no matches do not change the selected identities");
+  transfer.searchRowsStale = true;
+  check(!transfer.SelectFilteredLocal(textFiles) && transfer.SelectedLocalIdentities().empty(),
+        "stale rows cannot be converted into local operation inputs");
   PaneModel model;
   std::vector<std::string> paths;
   for (int i = 0; i < 10000; ++i) {

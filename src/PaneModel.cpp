@@ -45,6 +45,35 @@ bool PaneModel::SelectSameFileType() {
   anchor = focused;
   return true;
 }
+bool PaneModel::SelectFilteredLocal(const Listi::QuickNameFilter &filter) {
+  if (searchRowsStale || !filter.Active())
+    return false;
+  std::map<std::string, const PaneEntry *> matches;
+  for (const auto *entry : visible)
+    if (!entry->parent && !entry->unmountedDisk && !entry->path.empty() &&
+        entry->path.front() == '/' && entry->device >= 0 &&
+        entry->device <= std::numeric_limits<int32_t>::max() && entry->node >= 0 &&
+        filter.Matches(entry->name))
+      matches.emplace(entry->path, entry);
+
+  // Selection uses path keys. Do not mark a second row via a duplicate key
+  // when clearing the filter exposes previously hidden rows.
+  for (const auto &entry : entries) {
+    if (entry->parent) continue;
+    auto match = matches.find(entry->path);
+    if (match != matches.end() && match->second != entry.get())
+      matches.erase(match);
+  }
+  if (matches.empty())
+    return false;
+
+  std::vector<std::string> paths;
+  for (const auto *entry : visible)
+    if (!entry->parent && matches.count(entry->path))
+      paths.push_back(entry->path);
+  SetSelection(paths, matches.count(focused) ? focused : paths.front());
+  return true;
+}
 size_t PaneModel::MatchPattern(const char *pattern, bool apply) {
   const Listi::NamePattern matcher(pattern);
   size_t matches = 0;

@@ -177,6 +177,7 @@ void MainWindowMenu::AddSelectMenu() {
   AddCommand(select, "Invert", kInvert, 'I');
   AddCommand(select, "Same file type", kSelectType);
   AddCommand(select, "By pattern…", kSelectPattern);
+  AddCommand(select, "Use filter as selection", kSelectFilter);
   AddItem(select);
 }
 

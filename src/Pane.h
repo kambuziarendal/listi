@@ -71,6 +71,7 @@ public:
   void Select(int mode);
   bool HandleSelectionCommand(const BMessage &, InlineAction &,
                               OperationQueue &);
+  bool BindFilterSelection(BMessage &) const;
   bool HandleOpenCommand(uint32, const BString &editor,
                          const std::function<void(const std::string &)> &openPreview);
   int64 SelectionRevision() const {
@@ -244,6 +245,7 @@ private:
   BMessage columnAction;
   Listi::SearchHit reveal;
   bool GlobFilterAvailable() const { return path[0] == '/' && !IsSearchList(); }
+  bool HasActiveLocalNameFilter() const;
   bool GlobFilterEnabled() const;
   Listi::QuickNameFilter CurrentNameFilter() const;
   void ApplyFilter();

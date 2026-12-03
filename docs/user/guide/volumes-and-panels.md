@@ -145,8 +145,13 @@ mark matches one character: `?.pdf` matches `å.pdf`. The command
 includes matching files, folders, links and visible dotfiles, never the
 parent row. Choose **Select** to replace the panel selection, or **Cancel**
 to keep it. Zero matches leave the selection alone. Changing the panel or
-its listing invalidates the preview. This command neither changes the
-literal name filter nor searches inside folders.
+its listing invalidates the preview. This command neither changes the name
+filter nor searches inside folders.
+
+In a local Files panel with a name filter applied, **Select > Use filter as selection**
+selects the visible matches and clears the filter so you can see the rest of the
+folder. It uses the current literal or Glob mode without asking for another pattern.
+If there are no selectable matches, it leaves the filter and selection alone.
 
 Panels offer details, icon and thumbnail views, history, saved places and optional
 folder trees. Switching workspace retains the panel objects rather than
