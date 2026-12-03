@@ -6,7 +6,7 @@ Pick a task below to see how it works on Haiku. If you're new to Listi, start wi
 
 This tour covers **Listi 0.38.2-1**. To try the file workflows, start with copies on BFS. The screenshots illustrate earlier revisions (23 and 49); they are not test evidence for this build. [Screenshot notes and credits](screenshots/CREDITS.md) · [Verification records and field limits](VERIFICATION.md)
 
-[Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Restore versions](#go-back-to-an-earlier-version) · [Preview and edit](#look-inside-a-file) · [Organise](#organise-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
+[Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Folder history](#keep-history-of-selected-folders) · [Preview and edit](#look-inside-a-file) · [Organise](#organise-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
 
 ## Browse in a window that fits
 
@@ -60,7 +60,7 @@ Type the start of a name to focus an entry; Space toggles selection. Filtered-ou
 
 **Getting something back:** Trash Restore previews original destinations and does not replace existing files. Permanent deletion is separate. After a stopped job, **Review interrupted operations…** shows recorded paths without first probing a missing disk; it does not replay or delete anything. [Transfer results and recovery](GUIDE.md#panels-and-jobs)
 
-## Go back to an earlier version
+## Keep history of selected folders
 
 Open a local BFS folder and choose **Files > Folder history…**. Choose a dedicated BFS history folder outside the source and save a version. To save changed trees periodically instead, use **Automatic history settings…**: enable the helper for up to three source/store pairs. Its clock in Deskbar opens settings, even with Listi closed.
 
@@ -77,8 +77,8 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 **Quick view** (Command+Shift+P) uses the space of the opposite pane without navigating it. **View > Inspector panel** keeps a preview beside the panes, while **Files > View** opens a separate viewer.
 
 - **Images:** fit, zoom to actual pixels or pan. Read recognised JPEG EXIF data locally; showing GPS coordinates is a separate choice. Drop an image on a local panel and choose **Convert here** for a new file. JPEG turns transparency white; choose PNG to retain it.
-- **PDF, audio and video:** turn PDF pages or play a short media sample with installed Haiku codecs. In the Thumbnails grid a supported local video shows a still frame. If Haiku cannot decode it, the file keeps its normal icon. Use Quick view to preview the clip. Selecting the file does not start playback. Open a local file in MediaPlayer for full playback.
-- **Books, tracks and subtitles:** Use Previous and Next in Inspector for an unprotected reflowable [EPUB](GUIDE.md#photos-pdf-and-media). Choose [Play from this folder…](GUIDE.md#folder-player) to play supported tracks in panel order, or [Download subtitles…](GUIDE.md#organize-media) to choose an available track for a local video before saving it.
+- **PDF, audio and video:** turn PDF pages or play a short media sample with installed Haiku codecs. In the Thumbnails grid a supported local video shows a still frame. If Haiku cannot decode it, the file keeps its normal icon. Use Quick view to preview the clip. Selecting the file does not start playback. For full playback in Listi, select a local audio or video file and choose [**View > Play from this folder…**](GUIDE.md#folder-player). **MediaPlayer** opens it in a separate app.
+- **Books and subtitles:** Use Previous and Next in Inspector for an unprotected reflowable [EPUB](GUIDE.md#photos-pdf-and-media). Choose [Download subtitles…](GUIDE.md#organize-media) to choose an available track for a local video before saving it.
 - **Text and code:** Markdown and HTML are shown as source. Choose **Edit** for supported writable local UTF-8 files up to 256 KiB. Find and replace, jump to a line, wrap text, undo or detach the draft. Save checks for external changes; Discard leaves the original alone. **Edit in external editor** is a separate command.
 
 ![Listi editing palette.py beside the project files, with syntax colours, Detach and Done controls](screenshots/source-editor.png)
