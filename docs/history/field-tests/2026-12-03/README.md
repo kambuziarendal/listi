@@ -77,3 +77,7 @@ Linux host: 100/100 modeled close-and-restore runs passed. Active and queued cop
 ### Waiting copy priority (00fb446)
 
 Linux host: 100/100 queue tests passed. Promoting a waiting copy or retry preserved the other jobs’ order and did not interrupt active work. An independent volume could still dispatch while the promoted destination was busy. Syntax checks against Haiku headers passed; installed UI behavior and file I/O were not tested.
+
+### Reconnected backup disk shares the destination queue (15aa552)
+
+On Linux, both host probes passed in 100/100 paired runs. With a simulated disk roster, a deferred copy waited behind an ordinary copy on the verified returning volume. Cancellation, a missing disk or a swapped disk left no destination file; after valid admission the output matched the source byte for byte. Physical reconnect, native staged copying and installed Haiku queue rendering were not tested.
