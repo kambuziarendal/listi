@@ -69,7 +69,7 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   included in that byte total. The status bar also shows the oldest and newest
   local modification dates among the selected visible entries. A single day is
   shown once; missing dates are marked rather than treated as January 1970.
-- **Filter this folder** matches literal text without regard to case, including letters such as Å and Æ. It filters only the visible names in this panel. Use **Listi > Find files…** to search subfolders. Clear or Escape removes the filter; Enter returns to the list.
+- **Filter this folder** matches literal text without regard to case, including letters such as Å and Æ. In a local Files panel, check **Glob** to match whole names with wildcards such as `*.txt`, `file?.pdf`, or `[ab]*`. With Glob on, case matters. With it off, `*.txt` is literal text. Neither mode searches subfolders; use **Listi > Find files…** for that. Clear or Escape removes the filter text; Enter returns to the list.
   The filter is a literal name match, not a wildcard expression.
 - **Keyboard selection:** Space toggles the focused entry; icon views also
   support arrows, Shift+arrows for range selection, Home/End and Enter to open.

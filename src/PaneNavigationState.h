@@ -24,6 +24,7 @@ struct PaneNavigationState {
   std::string sortAttribute; // Custom Details column slots are pane-local.
   int32 view = -1, folderView = -1;
   bool workingSetView = false;
+  bool filterGlob = false;
   BPoint scroll{0, 0};
   std::string archiveVersion;
 };

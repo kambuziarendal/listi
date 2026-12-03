@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "RenameDate.h"
 #include "NamePattern.h"
+#include "QuickNameFilter.h"
 #include <limits>
 #include <tuple>
 #include <stdexcept>
@@ -104,7 +105,11 @@ void PaneModel::Add(std::unique_ptr<PaneEntry> entry) {
 }
 void PaneModel::AddScanned(std::unique_ptr<PaneEntry> entry, const char *query,
                            bool restoreSelection) {
-  if (Listi::MatchesNameFilter(entry->name.c_str(), query, entry->parent)) {
+  AddScanned(std::move(entry), Listi::QuickNameFilter(query), restoreSelection);
+}
+void PaneModel::AddScanned(std::unique_ptr<PaneEntry> entry,
+                           const Listi::QuickNameFilter &filter, bool restoreSelection) {
+  if (filter.Matches(entry->name, entry->parent)) {
     visible.push_back(entry.get());
     if (restoreSelection && !entry->parent)
       selection.insert(entry->path);
@@ -112,10 +117,12 @@ void PaneModel::AddScanned(std::unique_ptr<PaneEntry> entry, const char *query,
   entries.push_back(std::move(entry));
 }
 void PaneModel::Filter(const std::string &query) {
+  Filter(Listi::QuickNameFilter(query.c_str()));
+}
+void PaneModel::Filter(const Listi::QuickNameFilter &filter) {
   visible.clear();
   for (auto &entry : entries) {
-    if (Listi::MatchesNameFilter(entry->name.c_str(), query.c_str(),
-                                 entry->parent))
+    if (filter.Matches(entry->name, entry->parent))
       visible.push_back(entry.get());
     else {
       selection.erase(entry->path);

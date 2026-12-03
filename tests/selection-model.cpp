@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "PaneModel.h"
+#include "QuickNameFilter.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -45,6 +46,45 @@ int main() {
             unicode.MatchPattern("å\\*.pdf", false) == 1 &&
             unicode.MatchPattern("*.pdf", false) == 2,
         "Unicode patterns support single characters, sets, ranges, escaping and stars");
+  PaneModel quick;
+  const auto row = [](const std::string &name, bool parent = false) {
+    auto result = std::make_unique<PaneEntry>();
+    result->name = result->path = name;
+    result->parent = parent;
+    return result;
+  };
+  quick.Add(row("..", true));
+  for (auto name : {"notes.txt", "literal*.txt", "NOTES.TXT", "notes.txt.bak", "å.pdf"})
+    quick.Add(row(name));
+  quick.Filter("*.txt");
+  check(quick.Visible().size() == 2 && quick.Visible().front()->parent &&
+            quick.Visible().back()->name == "literal*.txt",
+        "legacy quick filter treats *.txt literally and retains the parent row");
+  quick.Filter("");
+  quick.SetSelection({"NOTES.TXT", "notes.txt", "notes.txt.bak"}, "NOTES.TXT");
+  const Listi::QuickNameFilter textFiles("*.txt", true);
+  quick.Filter(textFiles);
+  check(quick.Visible().size() == 3 && quick.Visible().front()->parent &&
+            quick.Selected() == std::vector<std::string>{"notes.txt"} &&
+            quick.Focused() && quick.Focused()->name == "notes.txt" &&
+            !quick.IsSelected("NOTES.TXT"),
+        "opt-in glob matches whole case-sensitive names and removes hidden selection and focus");
+  quick.AddScanned(row("arrived.txt"), textFiles, true);
+  quick.AddScanned(row("arrived.txt.bak"), textFiles, true);
+  check(quick.Selected() == std::vector<std::string>{"notes.txt", "arrived.txt"} &&
+            !quick.IsSelected("arrived.txt.bak") && quick.HiddenCount() == 4 &&
+            !textFiles.Matches("ghost.txt.bak") && textFiles.Matches("ghost.txt"),
+        "arriving rows and comparison names share the compiled glob");
+  quick.Filter(Listi::QuickNameFilter("?.pdf", true));
+  check(quick.Visible().size() == 2 && quick.Visible().back()->name == "å.pdf" &&
+            quick.Selected().empty(),
+        "glob question mark matches a single Unicode character");
+  quick.Filter(Listi::QuickNameFilter("", true));
+  check(quick.Visible().size() == 8 && quick.Selected().empty(),
+        "clearing glob restores all rows without restoring hidden selections");
+  quick.Filter("*.txt");
+  check(quick.Visible().size() == 2 && quick.Visible().back()->name == "literal*.txt",
+        "returning to literal mode keeps the same filter text literal");
   PaneModel model;
   std::vector<std::string> paths;
   for (int i = 0; i < 10000; ++i) {

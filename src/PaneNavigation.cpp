@@ -4,6 +4,7 @@
 #include "FileDetails.h"
 #include "FileGrid.h"
 #include "MillerColumns.h"
+#include "QuickNameFilter.h"
 #include "SearchWorker.h"
 #include "VirtualFile.h"
 #include <MessageRunner.h>
@@ -104,6 +105,7 @@ Listi::PaneNavigationState Pane::CaptureNavigation() {
   state.pendingVisit = pendingVisit;
   state.queries = queries;
   state.filter = filter->Text();
+  state.filterGlob = GlobFilterEnabled();
   state.view = mode;
   state.workingSetView = workingSetView >= 0;
   state.folderView = restoredView >= 0 ? restoredView : prefs.PaneMode(id);
@@ -247,12 +249,13 @@ bool Pane::HandleQueryReply(BMessage &message) {
   if (rebuild) {
     ClearRows();
     std::string focus;
+    const auto matcher = CurrentNameFilter();
     for (auto &row : queryRows) {
       const auto selected = state.selection.find(row->path);
       const auto identity = IdentityOf(*row);
       if (row->path == state.focused && identity == state.focusIdentity)
         focus = row->path;
-      entries.AddScanned(std::move(row), einn ? "" : filter->Text(),
+      entries.AddScanned(std::move(row), matcher,
                          selected != state.selection.end() && selected->second == identity);
     }
     Listi::RestoreWorkingMarks(entries, state);

@@ -25,6 +25,7 @@ class PaneSidebar;
 class MillerColumns;
 class WrappedLabel;
 class BCardView;
+class BCheckBox;
 class BGroupView;
 class BSplitView;
 class BMenuField;
@@ -201,6 +202,7 @@ private:
                        int64 connectionAttempt = 0, bool showMusic = false);
   void UpdateNavigation();
   BTextControl *filter;
+  BCheckBox *globFilter;
   BButton *clearFilter, *clearEmptyFilter;
   WrappedLabel *status;
   bool navigationFailed = false;
@@ -241,6 +243,9 @@ private:
   std::map<std::string, std::pair<int64_t, int64_t>> savedSelection;
   BMessage columnAction;
   Listi::SearchHit reveal;
+  bool GlobFilterAvailable() const { return path[0] == '/' && !IsSearchList(); }
+  bool GlobFilterEnabled() const;
+  Listi::QuickNameFilter CurrentNameFilter() const;
   void ApplyFilter();
   void ClearRows();
 };

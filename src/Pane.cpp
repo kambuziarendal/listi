@@ -18,7 +18,7 @@
 #include "ImagePreview.h"
 #include "MillerColumns.h"
 #include "MainWindow.h"
-#include "NameFilter.h"
+#include "QuickNameFilter.h"
 #include "Trash.h"
 #include "VirtualFile.h"
 #include "ViewVisibility.h"
@@ -29,6 +29,7 @@
 #include <Bitmap.h>
 #include <CardLayout.h>
 #include <CardView.h>
+#include <CheckBox.h>
 #include <Directory.h>
 #include <Entry.h>
 #include <LayoutBuilder.h>
@@ -146,8 +147,10 @@ Pane::Pane(int32 number, const Preferences &p,
   filter = new BTextControl("filter", "Filter this folder:", "", new BMessage(kFilterDone));
   filter->SetModificationMessage(new BMessage(kFilterChanged));
   filter->SetExplicitMinSize(BSize(120, B_SIZE_UNSET));
-  filter->SetToolTip("Show names containing this text. Enter returns to the "
-                     "list; Escape clears.");
+  filter->SetToolTip("Type to filter names. Enter returns to the list; Escape clears.");
+  globFilter = new BCheckBox("glob-filter", "Glob", new BMessage(kFilterChanged));
+  globFilter->SetToolTip("Match whole names with wildcards like *.txt. "
+                         "Case matters with Glob on; with it off, text is literal and case does not matter.");
   clearFilter =
       new BButton("clear filter", "Clear", new BMessage(kClearFilter));
   clearFilter->SetEnabled(false);
@@ -223,6 +226,7 @@ Pane::Pane(int32 number, const Preferences &p,
   filterRow = new BGroupView(B_HORIZONTAL, 5);
   filterRow->SetName("filter toolbar");
   filterRow->AddChild(filter);
+  filterRow->AddChild(globFilter);
   filterRow->AddChild(clearFilter);
   BLayoutBuilder::Group<>(this, B_VERTICAL, 5)
       .SetInsets(6)
@@ -284,6 +288,7 @@ void Pane::AttachedToWindow() {
   back->SetTarget(this);
   forward->SetTarget(this);
   filter->SetTarget(this);
+  globFilter->SetTarget(this);
   clearFilter->SetTarget(this);
   clearEmptyFilter->SetTarget(this);
   filter->TextView()->AddFilter(new PaneInput(this));
@@ -555,10 +560,17 @@ void Pane::ClearRows() {
   columns->Refresh();
   columns->SyncSelection();
 }
+bool Pane::GlobFilterEnabled() const {
+  return GlobFilterAvailable() && globFilter->Value() == B_CONTROL_ON;
+}
+Listi::QuickNameFilter Pane::CurrentNameFilter() const {
+  return Listi::QuickNameFilter(einn ? "" : filter->Text(), GlobFilterEnabled());
+}
 void Pane::ApplyFilter() {
-  missing->Filter(einn ? "" : filter->Text());
+  const auto matcher = CurrentNameFilter();
+  missing->Filter(matcher);
   ++selectionRevision;
-  entries.Filter(einn ? "" : filter->Text());
+  entries.Filter(matcher);
   list->Refresh();
   grid->Update();
   columns->Refresh();
@@ -822,11 +834,14 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   }
   if (trash || path != request.c_str()) {
     filter->SetText("");
+    globFilter->SetValue(B_CONTROL_OFF);
     clearFilter->SetEnabled(false);
   }
   path = request.c_str();
+  Listi::SetViewVisible(globFilter, GlobFilterAvailable());
   if (restoring) {
     filter->SetText(restoring->filter.c_str());
+    globFilter->SetValue(restoring->filterGlob && GlobFilterAvailable() ? B_CONTROL_ON : B_CONTROL_OFF);
     savedSelection = restoring->selection;
   }
   edit->SetText(LocationLabel().c_str());
@@ -1117,7 +1132,7 @@ void Pane::MessageReceived(BMessage *m) {
     ClearStaleComparison();
     if (m->GetInt64("serial", -1) == serial && m->GetInt64("version", -1) == ghostFeed->Read().first &&
         !scanning && !directoryRefreshPending && locationValid && !navigationFailed)
-      missing->Present(*m, einn ? "" : filter->Text());
+      missing->Present(*m, CurrentNameFilter());
     break;
   case Listi::kOpenSearchList:
     try {
@@ -1606,6 +1621,7 @@ void Pane::MessageReceived(BMessage *m) {
       break;
     scanDelivery->ReleaseBatch(serial);
     const size_t first = entries.Visible().size();
+    const auto matcher = CurrentNameFilter();
     receivedRows.Read(*m, "entry", [&](const BMessage &e) {
       auto row = std::make_unique<PaneEntry>();
       row->name = e.GetString("name", "");
@@ -1660,7 +1676,7 @@ void Pane::MessageReceived(BMessage *m) {
           length == pixels * pixels * 4) {
         row->icon = icons.Get(bits, length, pixels);
       }
-      entries.AddScanned(std::move(row), einn ? "" : filter->Text(), restore);
+      entries.AddScanned(std::move(row), matcher, restore);
     });
     if (mode == 0)
       list->Append(first);

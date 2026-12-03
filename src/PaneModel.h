@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 class BBitmap;
+namespace Listi { class QuickNameFilter; }
 struct AttributeCellPreview {
   std::string text;
   uint32_t type = 0;
@@ -60,7 +61,10 @@ public:
   // Scans expose matching rows immediately, then sort once at completion.
   void AddScanned(std::unique_ptr<PaneEntry> entry, const char *query,
                   bool restoreSelection);
+  void AddScanned(std::unique_ptr<PaneEntry> entry, const Listi::QuickNameFilter &filter,
+                  bool restoreSelection);
   void Filter(const std::string &query);
+  void Filter(const Listi::QuickNameFilter &filter);
   void Sort(PaneSort value);
   PaneSort Sorting() const { return sorting; }
   const std::vector<PaneEntry *> &Visible() const { return visible; }
