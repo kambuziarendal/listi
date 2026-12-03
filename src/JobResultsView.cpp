@@ -26,6 +26,8 @@ constexpr uint32 kSelectReport = 'jslr', kPreviousPage = 'jprp',
 constexpr uint32 kLoadSaved = 'jlds', kPreviewRetry = 'jprr', kConfirmRetry = 'jcrr',
                  kCancelRetry = 'jcnr', kChooseRetry = 'jchr', kReviewRemainder = 'jrrm', kConfirmRemainder = 'jcrm';
 
+constexpr uint32 kRemainderSelection = 'jrsl';
+
 constexpr size_t kPageSize = Listi::JobReportStore::kPageSize;
 constexpr int32 kRecentLimit = 64;
 class ResultItem : public BStringItem {
@@ -139,6 +141,11 @@ JobResultsView::JobResultsView(OperationQueue *owner)
   text->MakeEditable(false);
   text->MakeSelectable(true);
   text->SetWordWrap(true);
+  remainderFiles = new BListView("resume-files", B_MULTIPLE_SELECTION_LIST);
+  remainderFiles->SetSelectionMessage(new BMessage(kRemainderSelection));
+  remainderScroll = new Listi::AdaptiveScrollView("resume-files-scroll", remainderFiles, true);
+  remainderScroll->SetExplicitMinSize(BSize(260, 85));
+  remainderScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 105));
   auto scroll = new Listi::AdaptiveScrollView("history-scroll", text, false);
   scroll->SetExplicitMinSize(BSize(260, 85));
   scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 135));
@@ -154,7 +161,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
       .AddGroup(B_HORIZONTAL, 6).Add(rateLabel).Add(rateGraph).End();
   detailGroup = new BGroupView(B_VERTICAL, 2);
   BLayoutBuilder::Group<>(detailGroup)
-      .Add(ratePanel).Add(scroll)
+      .Add(ratePanel).Add(scroll).Add(remainderScroll)
       .AddGroup(B_HORIZONTAL, 4).Add(receipt).Add(previewRetry).Add(reviewRemainder).Add(retryField)
       .Add(confirmRetry).Add(cancelRetry).AddGlue().End()
       .AddGroup(B_HORIZONTAL, 4)
@@ -179,6 +186,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
 JobResultsView::~JobResultsView() {
   active->MakeEmpty();
   recent->MakeEmpty();
+  ClearRemainderFiles();
   for (auto &row : rows)
     delete row.second.item;
 }
@@ -192,6 +200,7 @@ void JobResultsView::AttachedToWindow() {
   jobs->SetTargetForItems(this);
   active->SetTarget(this);
   recent->SetTarget(this);
+  remainderFiles->SetTarget(this);
   for (auto button : {previous, next, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, reviewRemainder, cancelRetry, confirmRetry})
     button->SetTarget(this);
 }
@@ -382,10 +391,18 @@ void JobResultsView::DisplayRate() {
   rateGraph->SetHistory(rates);
 }
 
+void JobResultsView::ClearRemainderFiles() {
+  while (auto *item = remainderFiles->RemoveItem(int32(0)))
+    delete item;
+}
+
 void JobResultsView::Display() {
   DisplayRate();
   ++previewSerial;
   candidates.clear();
+  Listi::SetViewVisible(remainderScroll, false);
+  ClearRemainderFiles();
+  confirmRetry->SetEnabled(true);
   confirmRetry->SetLabel("Confirm retry");
   Listi::SetViewVisible(reviewRemainder, false);
   Listi::SetViewVisible(retryField, false);
@@ -556,13 +573,22 @@ void JobResultsView::PreviewRemainder() {
   try {
     auto preview = Listi::ReviewCopyRemainder(*report->details);
     candidates = std::move(preview.eligible);
+    if (!candidates.empty())
+      preview.description.insert(0, "Select the files to copy below. The list includes ready files from all report pages.\n\n");
     text->SetText(preview.description.c_str());
-    for (auto *button : {receipt, previewRetry, reviewRemainder}) Listi::SetViewVisible(button, false);
+    text->Select(0, 0);
+    text->ScrollToSelection();
+    for (auto *button : {receipt, previewRetry, reviewRemainder, previous, next}) Listi::SetViewVisible(button, false);
     if (!candidates.empty()) {
       auto message = new BMessage(kConfirmRemainder);
       message->AddInt64("preview", previewSerial);
       confirmRetry->SetMessage(message);
-      confirmRetry->SetLabel("Copy ready files");
+      for (const auto &plan : candidates) {
+        const auto label = Listi::DisplayPathBytes(plan.source);
+        remainderFiles->AddItem(new BStringItem(label.c_str()));
+      }
+      Listi::SetViewVisible(remainderScroll, true);
+      UpdateRemainderSelection();
       confirmRetry->Show();
     }
     cancelRetry->Show();
@@ -571,15 +597,31 @@ void JobResultsView::PreviewRemainder() {
   }
 }
 
+void JobResultsView::UpdateRemainderSelection() {
+  int32 count = 0;
+  while (remainderFiles->CurrentSelection(count) >= 0)
+    ++count;
+  const auto label = count ? "Copy selected (" + std::to_string(count) + ")" : "Copy selected";
+  confirmRetry->SetLabel(label.c_str());
+  confirmRetry->SetEnabled(count > 0);
+}
+
 void JobResultsView::MessageReceived(BMessage *m) {
   switch (m->what) {
   case kLoadSaved: LoadSaved(); break;
   case kPreviewRetry: PreviewRetry(); break;
   case kReviewRemainder: PreviewRemainder(); break;
+  case kRemainderSelection:
+    if (!remainderScroll->IsHidden()) UpdateRemainderSelection();
+    break;
   case kConfirmRemainder: {
-    if (m->GetInt64("preview", -1) != previewSerial || candidates.empty()) break;
+    if (m->GetInt64("preview", -1) != previewSerial || remainderScroll->IsHidden()) break;
+    std::vector<Listi::CopyRetry> selection;
+    for (int32 i = 0, index; (index = remainderFiles->CurrentSelection(i)) >= 0; ++i)
+      selection.push_back(candidates.at(index));
+    if (selection.empty()) break;
     try {
-      const auto job = Listi::PrepareCopyRemainder(candidates);
+      const auto job = Listi::PrepareCopyRemainder(selection);
       const auto id = queue->Enqueue(job);
       Display();
       text->SetText(id ? ("Queued " + std::to_string(job.sources.size()) + " files as job #" +
@@ -625,13 +667,13 @@ void JobResultsView::MessageReceived(BMessage *m) {
     ClearFinished();
     break;
   case kPreviousPage:
-    if (previous->IsEnabled()) {
+    if (!previous->IsHidden() && previous->IsEnabled()) {
       first -= kPageSize;
       Display();
     }
     break;
   case kNextPage:
-    if (next->IsEnabled()) {
+    if (!next->IsHidden() && next->IsEnabled()) {
       first += kPageSize;
       Display();
     }

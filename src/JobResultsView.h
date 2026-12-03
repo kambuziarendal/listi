@@ -56,6 +56,10 @@ private:
   BStringView *destinationLabel, *rateLabel;
   CopyRateGraph *rateGraph;
   void PreviewRemainder();
+  void ClearRemainderFiles();
+  void UpdateRemainderSelection();
+  BListView *remainderFiles;
+  BView *remainderScroll;
   void PreviewRetry();
   std::shared_ptr<const OperationQueue::JobReport> Report(int64);
   std::map<int64, std::shared_ptr<const OperationQueue::JobReport>> saved;

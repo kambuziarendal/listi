@@ -280,8 +280,10 @@ hashes or a snapshot of lost source data.
 After restarting Listi, choose **Listi > Review saved jobs…** and select the
 interrupted copy in the **Job** menu. Opening the list does not touch the
 source or destination. Choose **Review remaining files…** to check the entire
-recorded selection, not just the displayed page. **Copy ready files** submits
-the listed eligible files together as one new job. **Cancel** queues nothing.
+recorded selection, not just the displayed page. In the ready-files list,
+select only the files you want. **Copy selected** submits those files together
+as one new job. It stays disabled until you select at least one file.
+**Cancel** queues nothing.
 
 This applies to selected local regular files that had not started, or failed
 before publication with a verified source revision. Listi requires the
