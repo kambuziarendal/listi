@@ -3,8 +3,10 @@
 #include "NameFilter.h"
 #include "VirtualFile.h"
 #include <algorithm>
+#include "RenameDate.h"
 #include "NamePattern.h"
 #include <limits>
+#include <tuple>
 #include <stdexcept>
 #include <strings.h>
 std::string FileTypeKey(const std::string &name) {
@@ -232,6 +234,22 @@ const PaneEntry *PaneModel::OnlySelected() const {
   return match;
 }
 
+// Render local calendar dates, not epoch zero for a missing timestamp.
+std::string SelectionSummary::ModifiedDateRange() const {
+  if (!selected)
+    return {};
+  if (!dated)
+    return "modified date unknown";
+  const auto first = Listi::FormatCalendarDate(oldestModified);
+  const auto last = Listi::FormatCalendarDate(newestModified);
+  std::string range = "modified " + first;
+  if (first != last)
+    range += " – " + last;
+  if (dated != selected)
+    range += " + unknown dates";
+  return range;
+}
+
 SelectionSummary PaneModel::Summary() const {
   SelectionSummary result;
   // Cached listing metadata only: no filesystem/network calls during selection.
@@ -242,6 +260,16 @@ SelectionSummary PaneModel::Summary() const {
     if (!IsSelected(entry->path))
       continue;
     ++result.selected;
+    std::tm local{};
+    if (entry->HasModified() && Listi::LocalCalendarTime(entry->modified, local)) {
+      // Epoch order can disagree with calendar order when clocks cross midnight.
+      auto day = [](const std::tm &t) { return std::tie(t.tm_year, t.tm_yday); };
+      if (!result.dated || day(local) < day(result.oldestModified))
+        result.oldestModified = local;
+      if (!result.dated || day(local) > day(result.newestModified))
+        result.newestModified = local;
+      ++result.dated;
+    }
     if (entry->kind == 2) {
       ++result.links;
       continue;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "BoardStatus.h"
 #include "Pane.h"
 #include "UnavailableVolume.h"
 #include "HistoryPaneHint.h"
@@ -22,6 +23,9 @@
 #include "VirtualFile.h"
 #include "ViewVisibility.h"
 #include "WrappedLabel.h"
+#include "FolderReadmeHeader.h"
+#include "MediaFolderHintStrip.h"
+#include "ComparisonMissingRows.h"
 #include <Bitmap.h>
 #include <CardLayout.h>
 #include <CardView.h>
@@ -53,6 +57,21 @@
 namespace {
 constexpr uint32 kRefreshDirectory = 'rdir';
 constexpr bigtime_t kRefreshInterval = 250000;
+
+// Haiku's audio and mail MIME definitions use these exact attribute types.
+struct PresetColumn {
+  const char *key, *title;
+  type_code type;
+};
+using PresetFields = std::vector<PresetColumn>;
+const PresetFields &FieldsForPreset(uint32 preset) {
+  static const PresetFields music = {{"Audio:Artist", "Artist", B_STRING_TYPE},
+      {"Media:Title", "Title", B_STRING_TYPE}, {"Audio:Album", "Album", B_STRING_TYPE},
+      {"Audio:Track", "Track", B_INT32_TYPE}};
+  static const PresetFields mail = {{"MAIL:from", "Sender", B_STRING_TYPE},
+      {"MAIL:subject", "Subject", B_STRING_TYPE}, {"MAIL:when", "Date", B_TIME_TYPE}};
+  return preset == kMailColumns ? mail : music;
+}
 
 bool ColumnEntryUnchanged(const BMessage &action) {
   const char *path = action.GetString("clickedPath", nullptr);
@@ -160,6 +179,10 @@ Pane::Pane(int32 number, const Preferences &p,
   modes->AddItem(new BMenuItem("Use workspace default", workspaceView));
   modes->AddItem(new BMenuItem("Clear attribute columns",
                                new BMessage(kClearAttributeColumns)));
+  auto music = new BMessage(kMusicColumns);
+  music->AddInt32("pane", id);
+  music->AddInt64("scan", -1);
+  modes->AddItem(new BMenuItem("Music columns (Artist, Title, Album, Track)", music));
   modes->SetRadioMode(false);
   modes->SetLabelFromMarked(false);
   display = new BMenuField("display mode", "View:", modes);
@@ -172,7 +195,14 @@ Pane::Pane(int32 number, const Preferences &p,
   content = new BSplitView(B_HORIZONTAL, 4);
   contentSplitterSize = content->SplitterSize();
   content->AddChild(sidebar);
-  content->AddChild(cards);
+  auto listArea = new BGroupView(B_VERTICAL, 3);
+  readme = new Listi::FolderReadmeHeader;
+  mediaHint = new Listi::MediaFolderHintStrip;
+  missing = new Listi::ComparisonMissingRows;
+  BLayoutBuilder::Group<>(listArea, B_VERTICAL, 3)
+      .Add(mediaHint, 0).Add(readme, 0).Add(cards)
+      .Add(missing->TimeLabel(), 0).Add(missing->Scroll(), 0);
+  content->AddChild(listArea);
   content->SetItemWeight(0, 0.24f, false);
   content->SetItemWeight(1, 0.76f, true);
   content->SetCollapsible(0, false);
@@ -212,6 +242,7 @@ Pane::Pane(int32 number, const Preferences &p,
   SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
 }
 Pane::~Pane() {
+  if (ftpSourceView) ftpSourceView->Leave();
   generation->store(-1);
   Listi::RetireReadWorker(queryWorker);
   if (directoryWatch)
@@ -220,6 +251,16 @@ Pane::~Pane() {
   stop_watching(this);
   Listi::RetireReadWorker(scanner);
   Listi::RetireReadWorker(iconReader);
+}
+int64 Pane::MediaHintRevision() const {
+  return !scanning && !refreshPending && !directoryRefreshPending && locationValid &&
+         suggestedMediaKind != Listi::MediaFolderKind::None &&
+         (einn || !*filter->Text()) ? serial : -1;
+}
+void Pane::ShowMediaHint(bool allowed) {
+  const int64 revision = MediaHintRevision();
+  mediaHint->Update(allowed && revision >= 0 ? suggestedMediaKind : Listi::MediaFolderKind::None,
+                    id, revision);
 }
 bool Pane::HasHistoryHint() const { return !historyButton->IsHidden(historyButton); }
 void Pane::SetHistoryHint(bool visible, bool enabled, int32 versions) {
@@ -258,7 +299,7 @@ void Pane::StartDirectoryReader() {
   scanDelivery = std::make_shared<DirectoryScanDelivery>(32);
   if (!directoryWatch)
     directoryWatch = std::make_shared<DirectoryWatch>();
-  scanner = CreateDirectoryScanner(BMessenger(this), generation, scanDelivery, directoryWatch);
+  scanner = CreateDirectoryScanner(BMessenger(this), generation, scanDelivery, directoryWatch, ghostFeed);
   Listi::StartReadWorker(scanner);
 }
 void Pane::AfterInterruptedCopy() {
@@ -416,6 +457,11 @@ void Pane::SetDisplayMode(int32 value, bool appendedDetails) {
   for (int i = 0; i < ViewModeCount; ++i)
     menu->ItemAt(i)->SetMarked(mode == i);
   menu->ItemAt(FlatMode)->SetEnabled(path[0] == '/' && !Listi::IsVirtual(path.String()));
+  auto music = menu->FindItem(kMusicColumns);
+  const int64 revision = ColumnPresetRevision(kMusicColumns);
+  music->SetEnabled(revision >= 0);
+  music->SetMarked(activePreset == kMusicColumns);
+  music->Message()->ReplaceInt64("scan", revision);
   menu->Superitem()->SetLabel(menu->ItemAt(mode)->Label());
   menu->ItemAt(kRememberViewItem)
       ->SetMarked(prefs.folderModes.count(path.String()));
@@ -439,6 +485,17 @@ void Pane::FocusList() {
   else
     grid->MakeFocus(true);
 }
+bool Pane::FileListContains(const BView *view) const {
+  const BView *surface = grid;
+  if (mode == 0)
+    surface = list;
+  else if (mode == MillerMode)
+    surface = columns;
+  for (; view; view = view->Parent())
+    if (view == surface)
+      return true;
+  return false;
+}
 void Pane::ToggleTreeFocus() { sidebar->ToggleFocus(); }
 bool Pane::CanToggleTree() const {
   return !einn && (prefs.HasConfigurableSidebar() || mode != MillerMode);
@@ -450,7 +507,44 @@ void Pane::FocusFilter() {
   filter->MakeFocus(true);
   filter->TextView()->SelectAll();
 }
+Listi::GhostPublisher Pane::BeginComparison(Pane &other) {
+  if (other.ftpSourceView) other.ftpSourceView->Leave();
+  other.ftpSourceView.reset();
+  if (other.locationValid && !other.navigationFailed) {
+    const auto source = Listi::ParseLocation(other.Path());
+    if (source.scheme == "ftp")
+      other.ftpSourceView = std::make_shared<Listi::FtpSourceView>(source);
+  }
+  const int64 owner = ghostFeed->Begin();
+  missing->Clear();
+  return [owner, source = other.ftpSourceView, feed = std::weak_ptr<Listi::GhostFeed>(ghostFeed), pane = BMessenger(this)](
+      Listi::GhostSnapshot plan) {
+    if (plan && plan->ftp && !plan->ftp->Bind(source)) plan.reset();
+    if (auto slot = feed.lock(); slot && slot->Publish(owner, std::move(plan)))
+      pane.SendMessage(kGhostPlanChanged);
+  };
+}
+void Pane::ClearStaleComparison() {
+  auto plan = ghostFeed->Read().second;
+  if (plan && !plan->Current() && ghostFeed->Revoke(plan)) missing->Clear();
+}
+void Pane::RequestMissingRows() {
+  missing->Clear();
+  const auto [version, plan] = ghostFeed->Read();
+  if (!plan || !plan->Current() || !scanner || scanning || directoryRefreshPending || navigationFailed || !locationValid)
+    return;
+  const auto folder = plan->folders.find(path.String());
+  if (folder == plan->folders.end() || folderIdentity.first != folder->second.device ||
+      folderIdentity.second != folder->second.node) return;
+  BMessage request(kReadComparisonGhosts);
+  request.AddInt64("serial", serial);
+  request.AddInt64("version", version);
+  request.AddString("path", path);
+  scanner->PostMessage(&request);
+}
 void Pane::ClearRows() {
+  missing->Clear();
+  readme->SetNote();
   SetFilterEmptyState(false);
   ++selectionRevision;
   pendingIcons.clear();
@@ -462,6 +556,7 @@ void Pane::ClearRows() {
   columns->SyncSelection();
 }
 void Pane::ApplyFilter() {
+  missing->Filter(einn ? "" : filter->Text());
   ++selectionRevision;
   entries.Filter(einn ? "" : filter->Text());
   list->Refresh();
@@ -595,6 +690,7 @@ void Pane::RejectAddress(const char *text) {
   SetStatus(text);
 }
 void Pane::SetNavigationError(const char *text) {
+  if (ftpSourceView) ftpSourceView->Leave();
   navigationFailed = true;
   status->SetMessage(text);
 }
@@ -605,8 +701,73 @@ void Pane::UpdateNavigation() {
   back->SetEnabled(history.Back() >= 0);
   forward->SetEnabled(history.Forward() >= 0);
 }
+int64 Pane::ColumnPresetRevision(uint32 preset) const {
+  if (scanning || !locationValid || mode != 0 || path[0] != '/' || IsSearchList())
+    return -1;
+  if (activePreset == preset)
+    return serial;
+  if (suggestedPreset != preset)
+    return -1;
+  // The four music fields are display overlays, not saved custom slots.
+  if (preset == kMusicColumns)
+    return serial;
+  size_t missing = 0;
+  for (const auto &field : FieldsForPreset(preset))
+    if (std::find(attributeColumns.begin(), attributeColumns.end(), field.key) == attributeColumns.end())
+      ++missing;
+  return missing && attributeColumns.size() + missing <= 4 ? serial : -1;
+}
+
+void Pane::ShowMusicColumns() {
+  if (path[0] != '/' || IsSearchList() || Listi::IsVirtual(path.String()))
+    return;
+  activePreset = kMusicColumns;
+  if (mode != 0) workingSetView = 0;
+  ConfigureDetails();
+  Reload();
+}
+
+void Pane::ConfigureDetails(BMessage *scan) {
+  if (IsSearchList()) {
+    if (!scan) list->SetAttributes({"Original folder"});
+    return;
+  }
+  std::vector<PresetColumn> fields;
+  for (const auto &key : attributeColumns)
+    fields.push_back({key.c_str(), key.c_str(), 0});
+  if (activePreset)
+    for (const auto &field : FieldsForPreset(activePreset))
+      if (std::find(attributeColumns.begin(), attributeColumns.end(), field.key) == attributeColumns.end())
+        fields.push_back(field);
+
+  if (LocationMode() == 0 && path[0] == '/' && !Listi::IsVirtual(path.String()) &&
+      std::find(attributeColumns.begin(), attributeColumns.end(), Listi::kBoardStatus) == attributeColumns.end())
+    fields.push_back({Listi::kBoardStatus, "Board status", B_STRING_TYPE});
+
+  std::vector<std::string> titles;
+  for (const auto &field : fields) {
+    if (scan) {
+      scan->AddString("attribute", field.key);
+      type_code expected = field.type;
+      if (activePreset == kMusicColumns && !expected) {
+        // Keep a matching custom header/width in place. Use music values only
+        // while the preset is active; toggling it off restores the raw column.
+        for (const auto &music : FieldsForPreset(kMusicColumns))
+          if (!strcmp(music.key, field.key)) expected = music.type;
+      }
+      scan->AddUInt32("expectedType", expected);
+    } else {
+      // A manually chosen attribute can itself be named "Artist", etc.
+      const bool ambiguous = field.type &&
+          std::find(attributeColumns.begin(), attributeColumns.end(), field.title) != attributeColumns.end();
+      titles.emplace_back(ambiguous ? field.key : field.title);
+    }
+  }
+  if (!scan) list->SetAttributes(titles);
+}
+
 void Pane::StartNavigation(const std::string &request, int target, bool trash,
-                           bool restore, bool refresh, int64 connectionAttempt) {
+                           bool restore, bool refresh, int64 connectionAttempt, bool showMusic) {
   try {
     const auto query = queries.find(request);
     if (Listi::InterruptedVolumes().Contains(
@@ -631,11 +792,18 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     if (path != request.c_str())
       workingSetView = -1;
   }
-  const bool wasQuery = IsSearchList();
   queryRevision = 0;
   Listi::RetireReadWorker(queryWorker);
   queryRows.clear();
   const bool sameDirectory = !trash && path == request.c_str();
+  const bool leavePreset = activePreset && (!sameDirectory || restore);
+  if (leavePreset) activePreset = 0;
+  if (showMusic) {
+    activePreset = kMusicColumns;
+    workingSetView = 0;
+  }
+  suggestedPreset = 0;
+  if (ftpSourceView && (!sameDirectory || restore)) ftpSourceView->Leave();
   directoryRefreshPending = false;
   mediaReadSuspended = false;
   reveal = {};
@@ -669,9 +837,12 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   if (!scanner && !IsSearchList())
     StartDirectoryReader();
   receivedRows = {};
+  // Refreshing the rows does not change the confirmed destination directory.
+  // Keep its identity for transfer preflight, never for a new or failed visit.
+  if (!(refresh && sameDirectory && locationValid && path[0] == '/'))
+    folderIdentity = {-1, -1};
   scanning = true;
   locationValid = false;
-  folderIdentity = {-1, -1};
   sidebar->UpdateLocation();
   refreshPending = false;
   serial++;
@@ -685,8 +856,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     ClearRows();
     hasQuerySnapshot = false;
   }
-  if (IsSearchList() != wasQuery || restore)
-    list->SetAttributes(IsSearchList() ? std::vector<std::string>{"Original folder"} : attributeColumns);
+  ConfigureDetails();
   SetDisplayMode(LocationMode());
   navigationFailed = false;
   SetStatus("Reading directory...");
@@ -695,13 +865,17 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   m.AddInt64("serial", serial);
   m.AddBool("icons", false);
   m.AddBool("firstScreen", true);
+  m.AddBool("readme", !trash);
+  m.AddBool("checkMediaHint", !trash && prefs.showMediaFolderHints);
   const bool attachedAttempt = !connectionAttempt ||
       m.AddInt64("connectionAttempt", connectionAttempt) == B_OK;
   m.AddInt32("iconSize", mode == 0 || mode == MillerMode || mode == MiniIconMode ? 16 : 96);
   m.AddBool("trash", trash);
-  if (mode == 0)
-    for (auto &name : attributeColumns)
-      m.AddString("attribute", name.c_str());
+  if (mode == 0) {
+    m.AddBool("checkColumnPresets", !trash);
+    m.AddBool("musicFields", activePreset == kMusicColumns);
+    ConfigureDetails(&m);
+  }
   BMessage check(kCheckScanDelivery);
   check.AddInt64("serial", serial);
   scanTimer.reset(new BMessageRunner(BMessenger(this), &check, 250000));
@@ -734,6 +908,7 @@ void Pane::ScheduleDirectoryRefresh() {
   if (mediaReadSuspended)
     return;
   directoryRefreshPending = true;
+  missing->Clear();
   // Arm once per burst rather than postponing on every event: a long
   // transfer should still show newly published files as it runs.
   if (!directoryRefreshTimer) {
@@ -769,6 +944,17 @@ void Pane::RequestVisibleIcon(PaneEntry &row) {
   if (iconReader->PostMessage(&request) == B_OK) {
     row.iconRequested = true;
     pendingIcons[row.path] = &row;
+  }
+}
+void Pane::ForgetGitHub() {
+  history.ForgetGitHub();
+  sidebar->ForgetGitHub();
+  if (Listi::GitHubPath(Path())) {
+    locationValid = false;
+    Navigate("/boot/home");
+  } else {
+    sidebar->UpdateLocation();
+    UpdateNavigation();
   }
 }
 void Pane::Reload() {
@@ -845,7 +1031,8 @@ bool Pane::CancelSelectionGesture() {
 }
 void Pane::SendSelection(bool gesture) {
   BString s;
-  const auto summary = entries.Summary();
+  lastSummary = entries.Summary();
+  const auto &summary = lastSummary;
   s << uint64(summary.selected) << " selected";
   if (summary.selected) {
     s << ": ";
@@ -882,6 +1069,8 @@ void Pane::SendSelection(bool gesture) {
       << " entries (filtered)";
   else
     s << " entries";
+  if (summary.selected)
+    s << " · " << summary.ModifiedDateRange().c_str();
   if (!scanning && locationValid) {
     const bool noMatches = !summary.visible && !einn && filter->Text()[0] &&
                            entries.HiddenCount() != 0;
@@ -914,14 +1103,6 @@ void Pane::SendSelection(bool gesture) {
   if (Window() && !gesture) {
     BMessage changed(kPreviewSelection);
     changed.AddInt32("pane", id);
-    if (auto *entry = entries.OnlySelected()) {
-      auto found = transfers.find(entry->path);
-      if (found != transfers.end() && !found->second.error.empty()) {
-        changed.AddString("operationError", found->second.error.c_str());
-        changed.AddInt64("operation", found->second.operation);
-        changed.AddString("path", entry->path.c_str());
-      }
-    }
     Window()->PostMessage(&changed);
   }
 }
@@ -929,6 +1110,15 @@ void Pane::MessageReceived(BMessage *m) {
   if (HandleQueryReply(*m))
     return;
   switch (m->what) {
+  case kGhostPlanChanged:
+    RequestMissingRows();
+    break;
+  case kComparisonGhostRows:
+    ClearStaleComparison();
+    if (m->GetInt64("serial", -1) == serial && m->GetInt64("version", -1) == ghostFeed->Read().first &&
+        !scanning && !directoryRefreshPending && locationValid && !navigationFailed)
+      missing->Present(*m, einn ? "" : filter->Text());
+    break;
   case Listi::kOpenSearchList:
     try {
       OpenSearchList(Listi::SavedSearch::FromMessage(*m));
@@ -1089,13 +1279,33 @@ void Pane::MessageReceived(BMessage *m) {
     PublishDisplay();
     break;
   }
+  case kMusicRecognitionApplied: {
+    const std::string folder = m->GetString("folder", "");
+    if (!folder.empty() && folder == path.String()) {
+      ShowMusicColumns();
+    } else if (!folder.empty() && folder.front() == '/' && locationValid &&
+               !scanning && !IsSearchList() && SelectedFolder() == folder) {
+      StartNavigation(folder, -1, false, false, false, 0, true);
+    }
+    break;
+  }
+  case kMusicColumns: case kMailColumns:
+    if (m->GetInt32("pane", -1) == id && m->GetInt64("scan", -1) == serial &&
+        ColumnPresetRevision(m->what) == serial) {
+      activePreset = activePreset == m->what ? 0 : m->what;
+      ConfigureDetails();
+      Reload();
+    }
+    break;
   case kShowAttributeColumn:
   case kClearAttributeColumns: {
     std::string name = m->GetString("attribute", "");
     BMessage reply(B_REPLY);
     if (m->what == kClearAttributeColumns) {
-      if (attributeColumns.empty())
+      if (attributeColumns.empty() && !activePreset)
         break;
+      if (!IsSearchList())
+        list->Sort({0, true}); // Explicit Clear restores the regular name sort.
       attributeColumns.clear();
       attributeDetails = false;
     } else if (path[0] != '/' || Listi::IsVirtual(path.String())) {
@@ -1117,8 +1327,9 @@ void Pane::MessageReceived(BMessage *m) {
         attributeColumns.push_back(name);
       attributeDetails = true;
     }
+    activePreset = 0; // A subsequent explicit column choice takes precedence.
     if (!IsSearchList()) {
-      list->SetAttributes(attributeColumns);
+      ConfigureDetails();
       StartNavigation(path.String());
     }
     if (m->IsSourceWaiting())
@@ -1483,6 +1694,14 @@ void Pane::MessageReceived(BMessage *m) {
       restoring->focused.clear();
     }
     locationValid = error == nullptr;
+    suggestedPreset = locationValid ? m->GetUInt32("columnPreset", 0) : 0;
+    suggestedMediaKind = locationValid && !m->GetBool("watchFailed", false)
+        ? Listi::MediaFolderKind(m->GetInt32("mediaHint", int32(Listi::MediaFolderKind::None)))
+        : Listi::MediaFolderKind::None;
+    if (locationValid)
+      readme->SetNote(m->GetString("readmeName", ""), m->GetString("readmeText", ""));
+    if (locationValid && restoring)
+      Listi::RestoreWorkingMarks(entries, *restoring);
     folderIdentity = {m->GetInt64("folderDevice", -1), m->GetInt64("folderNode", -1)};
     if (!locationValid) pendingVisit.reset();
     if (locationValid && mode != 0)
@@ -1569,6 +1788,7 @@ void Pane::MessageReceived(BMessage *m) {
     }
     if (locationValid && m->HasString("inspectionWarning"))
       SetNavigationError(m->GetString("inspectionWarning", ""));
+    RequestMissingRows();
     if (refreshPending) {
       directoryRefreshTimer.reset();
       directoryRefreshPending = false;

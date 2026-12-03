@@ -4,6 +4,7 @@
 #include "InspectorContent.h"
 #include "InspectorPhoto.h"
 #include <View.h>
+#include <Node.h>
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -32,6 +33,7 @@ public:
   void SetQuickViewCloseVisible(bool visible);
   void SetDockControl(bool floating);
   bool ShowFile(const std::string &);
+  void ShowSelectedFile(const std::string &, const node_ref &);
   bool HasEditor() const { return editor != nullptr; }
   bool BeginEditing(const std::string &);
   bool CloseEditor();
@@ -64,12 +66,14 @@ private:
   BButton *reload, *fileAction, *closeQuickView, *dockControl;
   BButton *detachEditor, *doneEditing;
   BView *editor = nullptr;
+  std::optional<node_ref> selectedNode;
   bool submissionFailed = false;
   bool ready = false, canEdit = false;
   Inspector::Kind kind = Inspector::Kind::Unknown;
   const bool standalone;
   int page = 1, lastPage = 0;
   bool playing = false;
+  uint64_t gitHubPreviewEpoch = 0;
   std::string path, caption = "Select a file to inspect";
   std::optional<std::string> pendingFile;
 };

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "SelectionDocument.h"
+#include <Message.h>
 #include <Entry.h>
 #include <File.h>
 #include <string>
@@ -10,6 +12,10 @@ struct OpenApplication {
   std::string path, name, signature;
   struct stat identity {};
 };
+constexpr uint32 kSendSelection = 'usnd';
+BMessage ConfigureSelectionAction(const std::string &label, const std::string &path,
+                                  const BMessage &previous);
+void SendSelection(const BMessage &config, const std::vector<SelectionDocument> &files);
 struct OpenTypeInfo {
   std::string mime, description, preferred;
   std::string filePreferred, typePreferred;
@@ -26,6 +32,8 @@ public:
   OpenTypeInfo Inspect();
   void Validate();
   void Launch(const OpenApplication &application);
+  bool LaunchPreferredText(const entry_ref &requested,
+                           const struct stat &before);
   void SetTypeDefault(const OpenApplication &application,
                       const std::string &displayedType);
 

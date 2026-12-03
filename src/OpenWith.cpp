@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstring>
 #include <set>
+#include <OS.h>
 #include <strings.h>
 #include <stdexcept>
 namespace Listi {
@@ -16,12 +17,14 @@ void Require(status_t status, const char *context) {
   if (status != B_OK)
     throw std::runtime_error(std::string(context) + ": " + strerror(status));
 }
-bool Same(const struct stat &a, const struct stat &b) {
+bool SameFileData(const struct stat &a, const struct stat &b) {
   return a.st_dev == b.st_dev && a.st_ino == b.st_ino &&
          a.st_mode == b.st_mode && a.st_size == b.st_size &&
          a.st_mtim.tv_sec == b.st_mtim.tv_sec &&
-         a.st_mtim.tv_nsec == b.st_mtim.tv_nsec &&
-         a.st_ctim.tv_sec == b.st_ctim.tv_sec &&
+         a.st_mtim.tv_nsec == b.st_mtim.tv_nsec;
+}
+bool Same(const struct stat &a, const struct stat &b) {
+  return SameFileData(a, b) && a.st_ctim.tv_sec == b.st_ctim.tv_sec &&
          a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
 }
 void LocalFile(const std::string &path, struct stat &info) {
@@ -70,6 +73,70 @@ OpenApplication InspectApplication(const std::string &path) {
         "Application changed while reading it. Choose it again.");
   return app;
 }
+namespace {
+std::string AppStamp(const OpenApplication &app) {
+  BFile executable(app.path.c_str(), B_READ_ONLY);
+  unsigned char magic[4];
+  if (executable.ReadAt(0, magic, sizeof(magic)) != sizeof(magic) ||
+      memcmp(magic, "\x7f" "ELF", sizeof(magic)) != 0)
+    throw std::runtime_error("Choose a native executable, not a script or document.");
+  const auto &s = app.identity;
+  return app.signature + ":" + std::to_string(s.st_dev) + ":" + std::to_string(s.st_ino) +
+         ":" + std::to_string(s.st_size) + ":" + std::to_string(s.st_ctim.tv_sec) +
+         ":" + std::to_string(s.st_ctim.tv_nsec);
+}
+}
+
+BMessage ConfigureSelectionAction(const std::string &label, const std::string &path,
+                                  const BMessage &previous) {
+  if (label.empty() && path.empty()) return BMessage();
+  if (label.find_first_not_of(" ") == label.npos || label.size() > 80 ||
+      std::any_of(label.begin(), label.end(), [](unsigned char c){return c < 32 || c == 127;}))
+    throw std::runtime_error("Use a button name of 1 to 80 bytes without control characters.");
+  if (path.empty() || path.front() != '/')
+    throw std::runtime_error("Enter the full path to a native application.");
+  BMessage result(previous);
+  if (path != previous.GetString("path", "")) {
+    const auto app = InspectApplication(path);
+    Require(result.SetString("path", app.path.c_str()), "Store selection action");
+    Require(result.SetString("stamp", AppStamp(app).c_str()), "Store selection action");
+  }
+  Require(result.SetString("label", label.c_str()), "Store selection action");
+  if (!result.HasInt64("id")) Require(result.SetInt64("id", real_time_clock_usecs()), "Store selection action");
+  return result;
+}
+
+void SendSelection(const BMessage &config, const std::vector<SelectionDocument> &files) {
+  if (!config.HasInt64("id") || files.empty())
+    throw std::runtime_error("Select local regular files in the active file panel.");
+  const auto app = InspectApplication(config.GetString("path", ""));
+  if (AppStamp(app) != config.GetString("stamp", ""))
+    throw std::runtime_error("The configured application changed. Remove and configure it again.");
+  BMessage refs(B_REFS_RECEIVED);
+  std::vector<struct stat> snapshots;
+  for (const auto &file : files) {
+    const auto info = file.Inspect();
+    const auto &path = file.path;
+    entry_ref ref;
+    Require(get_ref_for_path(path.c_str(), &ref), "Find selected file");
+    Require(refs.AddRef("refs", &ref), "Prepare file references");
+    snapshots.push_back(info);
+  }
+  entry_ref target;
+  Require(get_ref_for_path(app.path.c_str(), &target), "Find application");
+  for (size_t i = 0; i < files.size(); ++i) {
+    auto now = files[i].Inspect();
+    if (!Same(now, snapshots[i])) throw std::runtime_error("Selected file changed: " + files[i].path);
+  }
+  if (AppStamp(InspectApplication(app.path)) != AppStamp(app))
+    throw std::runtime_error("Application changed before launch.");
+  app_info running;
+  if (be_roster->GetAppInfo(app.signature.c_str(), &running) == B_OK && running.ref != target)
+    throw std::runtime_error("Another installation of the selected application is running.");
+  const auto status = be_roster->Launch(&target, &refs);
+  if (status != B_ALREADY_RUNNING) Require(status, "Send files to application");
+}
+
 OpenWithSession::OpenWithSession(const std::string &p) : path(p) {
   LocalFile(path, identity);
   Require(file.SetTo(path.c_str(), B_READ_ONLY), "Read selected file");
@@ -97,11 +164,12 @@ bool OpenTypeInfo::CanSetTypeDefault() const {
          strcasecmp(mime.c_str(), "application/octet-stream") != 0;
 }
 namespace {
-OpenTypeInfo ReadType(BFile &file, const entry_ref &ref) {
+OpenTypeInfo ReadType(BFile &file, const entry_ref &ref, bool inferGeneric = false) {
   OpenTypeInfo result;
   char type[B_MIME_TYPE_LENGTH] = {}, preferred[B_MIME_TYPE_LENGTH] = {};
   BNodeInfo info(&file);
-  if (info.GetType(type) == B_OK && BMimeType::IsValid(type))
+  if (info.GetType(type) == B_OK && BMimeType::IsValid(type) &&
+      !(inferGeneric && SameMimeName(type, "application/octet-stream")))
     result.mime = type;
   else {
     BMimeType guess;
@@ -179,6 +247,70 @@ void OpenWithSession::Launch(const OpenApplication &application) {
   status_t status = be_roster->Launch(&appRef, &refs);
   if (status != B_OK && status != B_ALREADY_RUNNING)
     Require(status, "Open file with application");
+}
+bool OpenWithSession::LaunchPreferredText(const entry_ref &requested,
+                                          const struct stat &before) {
+  Validate();
+  // BRoster may have set BEOS:TYPE during its initial open. That changes
+  // ctime on BFS but not the entry, mode, size or modification time. Use
+  // the current association below; Validate still guards the pinned session.
+  if (ref != requested || !SameFileData(identity, before))
+    throw std::runtime_error("The selected file changed. Select it again.");
+  // FAT can synthesize application/octet-stream for an extensionless file.
+  // Only the refused document-open path treats this placeholder as unknown;
+  // the reference and the bytes below must independently identify text.
+  const auto type = ReadType(file, ref, true);
+  if (strncasecmp(type.mime.c_str(), "text/", 5) != 0)
+    return false;
+
+  // Sniff bytes, not a filename. A .txt suffix or a stale text attribute is
+  // not sufficient evidence to hand arbitrary data to an editor.
+  char bytes[8192];
+  const auto length = std::min<off_t>(sizeof(bytes), identity.st_size);
+  const auto read = file.ReadAt(0, bytes, length);
+  if (read < 0 || read != length)
+    throw std::runtime_error("Could not read the document to check its type.");
+  if (!length && type.inferred)
+    return false;
+  if (length) {
+    BMimeType content;
+    if ((length >= 2 && bytes[0] == '#' && bytes[1] == '!') ||
+        std::any_of(bytes, bytes + length,
+                    [](unsigned char c) {
+                      return c == 127 || (c < 32 && c != '\t' && c != '\n' &&
+                                          c != '\r' && c != '\f');
+                    }) ||
+        BMimeType::GuessMimeType(bytes, length, &content) != B_OK ||
+        !content.IsValid() || strncasecmp(content.Type(), "text/", 5) != 0)
+      return false;
+  }
+
+  // A normal Haiku text/plain installation may assign the editor on "text"
+  // rather than "text/plain". Never substitute another supporting app when
+  // the selected file or MIME type names an unavailable handler.
+  auto preferred = type.preferred;
+  if (preferred.empty()) {
+    BMimeType mime(type.mime.c_str()), parent;
+    char signature[B_MIME_TYPE_LENGTH] = {};
+    if (mime.GetSupertype(&parent) == B_OK &&
+        parent.GetPreferredApp(signature) == B_OK)
+      preferred = signature;
+  }
+  if (preferred.empty())
+    throw std::runtime_error(
+        "No application is assigned to this text document.");
+  entry_ref handler;
+  Require(be_roster->FindApp(preferred.c_str(), &handler),
+          "Find the assigned document application");
+  BPath applicationPath(&handler);
+  Require(applicationPath.InitCheck(),
+          "Resolve the assigned document application");
+  const auto application = InspectApplication(applicationPath.Path());
+  if (!SameMimeName(application.signature, preferred))
+    throw std::runtime_error(
+        "The assigned document application is unavailable.");
+  Launch(application);
+  return true;
 }
 void OpenWithSession::SetTypeDefault(const OpenApplication &application,
                                      const std::string &displayedType) {

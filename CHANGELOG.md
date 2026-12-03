@@ -2,6 +2,31 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Source and private test revisions below do not imply a public HPKG.
 
+## 0.38.2-1 alpha
+
+Changes since the [0.38.0-51 public alpha](#0380-51-public-alpha). The intermediate 0.38.1-1 candidate was not released separately. See the [qualification notes](docs/VERIFICATION.md#0382-1-alpha-qualification); the [release record](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1) is the source for the published package and its SHA-256.
+
+- In **Files**, undo or redo up to ten jobs per window, including bulk renames. Eligible ordinary renames and same-volume moves on the boot BFS volume do not read the file contents to record history. A grouped job is one step. Listi identifies the file again before replay and refuses occupied names; if only some completed files are covered, it asks before acting.
+- Use Haiku’s [`hey` scripting interface](docs/SCRIPTING.md) to address a particular browser window, distinguish its source and destination panels, and pass selected local paths to another tool without splitting filenames at spaces.
+- Compare a plain local TAR with a local folder on either side. After a complete inventory, **Missing here** rows identify missing files and folders without extracting them, creating a copy plan or writing to the destination.
+- Reopen an interrupted FTP download under **Operations > Details > Saved copies** to see which files were copied, cancelled or not processed. To continue, start a new panel copy; **Skip** preserves an unfamiliar file at the target. For a failed *local* copy, **Preview retry…** and **Confirm retry** can start a separate job for one eligible file. Reading a report never resumes a transfer.
+- Browse a public GitHub repository without cloning it, or explicitly sign in for read-only access to an authorized private repository. FTP and implicit FTPS can upload a local regular file with a server-assigned unique name when **Server name (keep both)** is available. This is not folder upload, remote rename or Move.
+- Review duplicate candidates, verify SHA-256 or SFV manifests, and split or combine local files. Each tool is a separate action, not a side effect of browsing.
+- Package activation refreshes Listi’s Folder support without taking over the user’s preferred folder application.
+
+- Play visible audio and video from a local folder with an optional detachable player. Double-click still uses the preferred Haiku application. Audiobook and Podcast views remember listening positions; EPUB books open as pages in Inspector and Quick view.
+- Mark local BFS folders as Music, Podcast, Audiobook, Ebook, Video, Movies or Series. Movie and series hints are optional. Preview organizing loose media by tags or into folders with matching subtitles before applying changes.
+- Download a selected subtitle from Wikimedia Commons or Internet Archive directly beside a local video. Search by title, choose the edition and language, then save without replacing an existing subtitle. You can also supply your own SRT, VTT or ASS file.
+- Optionally show the active keyboard shortcut after a mouse command. The hint disappears without taking focus. It is off by default, including on upgrades.
+- On a writable EXT volume, a newly created file may store only whole-second modification times. A plain copy verifies the delivered bytes and reports that limitation instead of reporting an unchanged file as replaced. Move checks are unchanged.
+- Browse a selection of photos in display order, review photos by capture date, and update a file's board status from Details. Copy details show per-destination speed; an optional sound marks completion of a copy job.
+
+## [0.38.0-51 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51)
+
+- The owning browser shows one current action notice. Operations keeps selectable, newest-first receipts with timestamps and full details; failed rows name the recorded cause, and partial transfers begin with the actual counts.
+- If Haiku treats an ordinary text document as an executable and refuses to launch it, Listi can hand the confirmed text to its assigned document application. If the assignment is missing or the file changes, Listi reports the problem rather than opening a different file. Archive guidance and real executable launching are separate paths.
+- The detached Operations window makes room for the active job, a pending choice and the selected receipt without reserving space for hidden controls.
+
 ## [0.38.0-50 public alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-50)
 
 - Moving a BFS file to FAT verifies the final copy before moving the original to Trash. If attributes cannot be preserved, choose Copy without attributes to retain the original or Cancel move. Unsupported Trash messages explain the copy alternative.
@@ -31,7 +56,7 @@ The download is the exact HPKG from the [November 30 BFS qualification](docs/VER
 - BFS queries count entries in the selected folder separately from work on the entire volume. If a volume-wide scan hits its own limit, Listi warns that matches in the selected folder may be missing.
 
 - Local Copy and Move offer Keep both rather than replacing an occupied file. Network uploads refuse an existing target. Archive changes, including external-editor saves, can be written to a new sibling archive; the original stays at its original name. Moves requiring an archive rewrite are refused.
-- Rename one local file or folder using ordinary Haiku behaviour. An occupied name is refused without a Replace prompt. If another program creates the name between Haiku’s check and the rename, its entry can be overwritten. Bulk rename remains preview-only.
+- Rename one local file or folder using ordinary Haiku behaviour. An occupied name is refused without a Replace prompt. If another program creates the name between Haiku’s check and the rename, its entry can be overwritten. For batches of local regular files, **Files > Bulk rename** can now apply the preview and undo the last successful batch without replacing an occupied name.
 - FTP and FTPS are read-only. Browsing and downloads remain available; use a writable protocol such as SFTP for uploads.
 
 ## Earlier revision 49 test builds

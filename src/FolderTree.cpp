@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ReadWorker.h"
 #include "FolderTree.h"
+#include "GitHubEpoch.h"
 #include "Common.h"
 #include "VirtualFile.h"
 #include <LayoutBuilder.h>
@@ -186,6 +187,9 @@ void FolderTree::ShowPath(const std::string &path) {
     Follow();
   } catch (const std::exception &) {
   }
+}
+void FolderTree::ForgetGitHub() {
+  if (Listi::GitHubPath(root)) Reset();
 }
 void FolderTree::Reset() {
   ++*generation;

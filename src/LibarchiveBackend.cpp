@@ -39,7 +39,8 @@ struct Reader {
   unsigned passwordAttempts = 0;
   ArchiveSecretPtr password;
   std::vector<char> buffer = std::vector<char>(131072);
-  explicit Reader(const std::string &path, const TransferControl &c)
+  explicit Reader(const std::string &path, const TransferControl &c,
+                  bool plainTarProbe = false)
       : control(c), path(path) {
     if (!lib.Available())
       throw std::runtime_error(
@@ -64,7 +65,8 @@ struct Reader {
       CheckOpenedArchiveVersion(path, identity, c);
       LIBCALL(lib, archive_read_set_passphrase_callback)
       (handle, this, &Passphrase);
-      LIBCALL(lib, archive_read_support_filter_all)(handle);
+      if (!plainTarProbe)
+        LIBCALL(lib, archive_read_support_filter_all)(handle);
       // Compressed single files must not be guessed as mtree (ordinary text
       // can look like an mtree manifest). Explicit tar containers still use
       // format detection; standalone compression exposes one decoded file.
@@ -79,7 +81,9 @@ struct Reader {
                         extension == ".lz" || extension == ".lzma" ||
                         extension == ".lz4" || extension == ".z";
       bool tar = stem.size() >= 4 && stem.substr(stem.size() - 4) == ".tar";
-      if (!compressed || tar)
+      if (plainTarProbe)
+        LIBCALL(lib, archive_read_support_format_tar)(handle);
+      else if (!compressed || tar)
         LIBCALL(lib, archive_read_support_format_all)(handle);
       LIBCALL(lib, archive_read_support_format_raw)(handle);
       LIBCALL(lib, archive_read_set_seek_callback)(handle, &Seek);
@@ -238,6 +242,13 @@ std::string EntryName(Reader &reader, struct archive_entry *entry,
 }
 } // namespace
 bool LibarchiveAvailable() { return Library().Available(); }
+bool LibarchiveIsZip(const std::string &path, const TransferControl &control) {
+  ArchiveTextLocale locale;
+  Reader reader(path, control);
+  reader.Next();
+  return (LIBCALL(reader.lib, archive_format)(reader.handle) & ARCHIVE_FORMAT_BASE_MASK)
+         == ARCHIVE_FORMAT_ZIP;
+}
 std::string LibarchiveOpen(const std::string &path, const TransferControl &c) {
   ArchiveTextLocale locale;
   if (IsVirtual(path))
@@ -385,6 +396,45 @@ void VerifyReader(Reader &reader) {
     throw std::runtime_error(
         "Archive changed during reading. Source entries were retained.");
 }
+}
+bool LibarchiveIsCompletePlainTar(const std::string &path, const TransferControl &control) {
+  ArchiveTextLocale locale;
+  Reader reader(path, control, /*plainTarProbe=*/true);
+  auto entry = reader.Next();
+  if ((LIBCALL(reader.lib, archive_format)(reader.handle) & ARCHIVE_FORMAT_BASE_MASK) !=
+      ARCHIVE_FORMAT_TAR) return false;
+  for (size_t count = 0; entry; entry = reader.Next()) {
+    if (++count > 200000)
+      throw std::runtime_error("Archive has too many entries for this view");
+    if (SafeArchivePath(LIBCALL(reader.lib, archive_entry_pathname)(entry)).empty() &&
+        LIBCALL(reader.lib, archive_entry_filetype)(entry) != AE_IFDIR)
+      throw std::runtime_error("TAR contains a non-directory entry at its root.");
+    // Explicitly consume each member, so header_position at EOF points
+    // immediately after its data rather than before an implicit skip.
+    if (LIBCALL(reader.lib, archive_read_data_skip)(reader.handle) != ARCHIVE_OK)
+      reader.Error();
+  }
+  constexpr off_t blockSize = 512;
+  const auto end = LIBCALL(reader.lib, archive_read_header_position)(reader.handle);
+  struct stat opened;
+  if (fstat(reader.fd, &opened) || end < 0 || end % blockSize != 0 ||
+      end > opened.st_size || opened.st_size - end < 2 * blockSize ||
+      opened.st_size % blockSize != 0)
+    throw std::runtime_error("TAR does not have a complete end marker.");
+  // Libarchive also accepts physical EOF, one zero block and data after
+  // an end marker. None of those proves a complete, unambiguous inventory.
+  for (off_t at = end; at < opened.st_size;) {
+    control.Check();
+    const auto size = size_t(std::min<off_t>(opened.st_size - at, reader.buffer.size()));
+    const auto read = pread(reader.fd, reader.buffer.data(), size, at);
+    if (read < 0 && errno == EINTR) continue;
+    if (read <= 0 || std::any_of(reader.buffer.begin(), reader.buffer.begin() + read,
+                                [](char byte) { return byte != 0; }))
+      throw std::runtime_error("TAR does not have a complete end marker.");
+    at += read;
+  }
+  VerifyReader(reader);
+  return true;
 }
 void ClearLibarchiveReadCache() { sequentialReader.reset(); }
 void LibarchiveRead(const Location &location, const DataSink &sink,

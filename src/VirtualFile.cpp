@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "VirtualFile.h"
+#include "FtpSnapshot.h"
 #include "UnavailableVolume.h"
 #include <algorithm>
 #include <cctype>
@@ -78,7 +79,7 @@ FileEntry Entry(const std::string &p, const struct stat &st) {
 } // namespace
 bool SetConnection(const std::string &url, const Connection &auth) {
   const auto location = ParseLocation(url);
-  if (location.Local() || location.Archive())
+  if (location.Local() || location.Archive() || location.GitHub())
     return false;
   std::lock_guard<std::mutex> guard(connectionsMutex);
   const auto [it, inserted] = connections.try_emplace(location.CanonicalAuthority(), auth);
@@ -86,12 +87,12 @@ bool SetConnection(const std::string &url, const Connection &auth) {
 }
 void RequireConnection(const std::string &url) {
   const auto location = ParseLocation(url);
-  if (!location.Local() && !location.Archive())
+  if (!location.Local() && !location.Archive() && !location.GitHub())
     BoundConnection(location);
 }
 int64_t BeginConnectionAttempt(const std::string &url, const Connection &auth) {
   const auto location = ParseLocation(url);
-  if (location.Local() || location.Archive())
+  if (location.Local() || location.Archive() || location.GitHub())
     throw std::runtime_error("Not a network address.");
   const auto route = location.CanonicalAuthority();
   std::lock_guard<std::mutex> guard(connectionsMutex);
@@ -141,6 +142,20 @@ std::vector<FileEntry> ListFiles(const std::string &p,
   auto l = ParseLocation(p);
   if (l.Archive())
     return ListArchive(l, c);
+  if (l.scheme == "ftp") {
+    const auto observers = FtpSnapshot::Watching(l);
+    ListingMethod observed = ListingMethod::Provider;
+    try {
+      auto rows = ListNetwork(l, c, &observed);
+      if (method) *method = observed;
+      const bool typed = observed == ListingMethod::FtpMlsd && (!c.listingWarning || c.listingWarning->empty());
+      FtpSnapshot::Listed(observers, l, rows, typed, c.ftpSnapshot);
+      return rows;
+    } catch (...) {
+      FtpSnapshot::Failed(observers);
+      throw;
+    }
+  }
   if (!l.Local())
     return ListNetwork(l, c, method);
   DIR *dir = opendir(p.c_str());

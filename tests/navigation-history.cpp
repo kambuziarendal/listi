@@ -98,6 +98,22 @@ int main() {
   copy.Complete(4, "B", true);
   copy.SavePosition(partial);
   check(repeated.PositionAt(1)->focus == "1", "tab snapshot owns its visit positions");
+  NavigationHistory signedIn;
+  for (const auto *path : {"/left", "https://github.com/owner/private/internal", "/right"}) {
+    signedIn.Begin(++serial, path);
+    signedIn.Complete(serial, path, true);
+  }
+  signedIn.ForgetGitHub();
+  check(signedIn.Size() == 2 && signedIn.At(signedIn.Back()) == "/left" &&
+        signedIn.At(signedIn.Position()) == "/right" &&
+        signedIn.RecentFolders() == std::vector<std::string>({"/right", "/left"}),
+        "logout forgets GitHub visits without losing unrelated navigation");
+  const auto identity = std::string(40, 'a') + Listi::GitHubRowSuffix();
+  Listi::CheckGitHubRow(identity);
+  ++Listi::gitHubEpoch;
+  bool stale = false;
+  try { Listi::CheckGitHubRow(identity); } catch (const std::runtime_error &) { stale = true; }
+  check(stale, "selected Git blob cannot inherit authority from another sign-in");
   NavigationHistory bounded;
   for (int i = 0; i < 65; ++i) {
     bounded.Begin(i + 1, std::to_string(i));

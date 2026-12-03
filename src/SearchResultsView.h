@@ -11,12 +11,13 @@ constexpr uint32 kSearchResultPicked = 'spik', kShowSearchResult = 'sshw';
 
 class SearchResultsView : public Listi::AdaptiveColumnList {
 public:
-  SearchResultsView(BMessenger target, int32 pane);
+  SearchResultsView(BMessenger target, int32 pane, bool imported = false);
   void SetReceiver(BHandler *target);
   void Add(const SearchHit &hit);
   void Order(int32 next);
   void Reconcile(const std::vector<SearchHit> &hits);
   const SearchHit *SelectedHit();
+  std::vector<SearchHit> SelectedHits();
   void ShowOriginal(const SearchHit &hit);
   void UpdateColors();
 
@@ -29,6 +30,7 @@ private:
 
   BMessenger owner, receiver;
   int32 pane;
+  bool imported;
   int64 sequence = 0;
   int32 order = 0;
   BColumn *columns[2];

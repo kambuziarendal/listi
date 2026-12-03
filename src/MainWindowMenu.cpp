@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: MIT
+#include "ShortcutHintInput.h"
 #include "MainWindowMenu.h"
+#include "MediaFolderKindWindow.h"
+#include "MediaOrganizer.h"
+#include "SubtitleDownloadWindow.h"
+#include "DuplicateReview.h"
+#include "CommandPalette.h"
+#include "GitHubAccount.h"
 #include "WorkspaceSplit.h"
+#include "SelectionQuickView.h"
 #include "Common.h"
 #include "FlatView.h"
+#include "PathListPanel.h"
 #include "FolderTabs.h"
+#include "AlbumWindow.h"
+#include "SpokenCommands.h"
+#include "FolderPlayer.h"
 #include "FolderHistory.h"
 #include "AutomaticHistory.h"
 #include "MainWindow.h"
@@ -13,14 +25,26 @@
 #include "WorkspaceEditor.h"
 #include "WorkingSets.h"
 #include <MenuItem.h>
+#include <cstring>
 #include "WindowOverview.h"
 
 namespace {
 BMenuItem *AddCommand(BMenu *menu, const char *label, uint32 action,
                       char shortcut = 0, uint32 modifiers = 0) {
-  auto *item = new BMenuItem(label, new BMessage(action), shortcut, modifiers);
+  auto *item = new Listi::ShortcutMenuItem(label, new BMessage(action), shortcut, modifiers);
   menu->AddItem(item);
   return item;
+}
+
+void SetHistoryItem(BMenuItem &item, const char *fallback,
+                    const std::string &label, int64 step) {
+  const char *text = label.empty() ? fallback : label.c_str();
+  if (strcmp(item.Label(), text))
+    item.SetLabel(text);
+  BMessage *command = item.Message();
+  const bool bound = command->GetInt64("displayedHistoryStep", 0) == step
+                     || command->SetInt64("displayedHistoryStep", step) == B_OK;
+  item.SetEnabled(!label.empty() && bound);
 }
 }
 
@@ -29,14 +53,14 @@ MainWindowMenu::MainWindowMenu() : BMenuBar("menu") {
   AddSelectMenu();
   AddViewMenu();
   AddListiMenu();
-  auto *windows = new BMenu("Window");
+  auto *windows = new Listi::ShortcutMenu<BMenu>("Window");
   AddCommand(windows, "Name window…", Listi::kNameWindow);
   AddCommand(windows, "Use folder name", Listi::kUseFolderName);
   windows->AddSeparatorItem();
   AddCommand(windows, "Save working set…", Listi::kSaveWorkingSet);
   AddCommand(windows, "Open working set…", Listi::kOpenWorkingSet);
   AddCommand(windows, "Open windows…", Listi::kOpenWindowOverview);
-  auto *tabs = new BMenu("Folder tabs");
+  auto *tabs = new Listi::ShortcutMenu<BMenu>("Folder tabs");
   AddCommand(tabs, "New tab here or in selected folder", Listi::kTabNew);
   AddCommand(tabs, "Duplicate tab", Listi::kTabDuplicate);
   AddCommand(tabs, "Previous tab", Listi::kTabPrevious);
@@ -45,7 +69,7 @@ MainWindowMenu::MainWindowMenu() : BMenuBar("menu") {
   AddCommand(tabs, "Move tab left", Listi::kTabLeft);
   AddCommand(tabs, "Move tab right", Listi::kTabRight);
   AddCommand(windows, "Detach tab to Einn window", Listi::kTabDetach);
-  tabDestinations = new BMenu("Move tab to window");
+  tabDestinations = new Listi::ShortcutMenu<BMenu>("Move tab to window");
   windows->AddItem(tabDestinations);
   AddCommand(tabs, "Close tab", Listi::kTabClose);
   AddCommand(tabs, "Reopen closed tab", Listi::kTabReopen);
@@ -53,7 +77,7 @@ MainWindowMenu::MainWindowMenu() : BMenuBar("menu") {
   AddCommand(tabs, "Always show folder tabs", Listi::kTabAlways);
   windows->AddItem(tabs);
   AddItem(windows);
-  auto *help = new BMenu("Help");
+  auto *help = new Listi::ShortcutMenu<BMenu>("Help");
   AddCommand(help, "About Listi…", kAboutListi);
   AddCommand(help, "Layout introduction…", Listi::kShowLayoutGuide);
   AddItem(help);
@@ -77,22 +101,30 @@ void MainWindowMenu::SetTabDestinations(int64 sourceWindow, int side, int64 tab,
 }
 
 void MainWindowMenu::AddFilesMenu() {
-  auto files = new BMenu("Files");
+  auto files = new Listi::ShortcutMenu<BMenu>("Files");
   AddCommand(files, "New window", kNewBrowser, 'N', B_SHIFT_KEY);
   AddCommand(files, "Open in new window", kSelectedBrowser);
+  files->AddSeparatorItem();
+  undoFileItem = AddCommand(files, "Undo file action", kUndoFileAction, 'Z');
+  redoFileItem = AddCommand(files, "Redo file action", kRedoFileAction, 'Z', B_SHIFT_KEY);
+  undoFileItem->SetEnabled(false);
+  redoFileItem->SetEnabled(false);
   files->AddSeparatorItem();
   AddCommand(files, "Copy", kClipboardCopy, 'C');
   AddCommand(files, "Cut", kClipboardCut, 'X');
   AddCommand(files, "Paste into active folder", kClipboardPaste, 'V');
-  auto clipboard = new BMenu("Save clipboard as");
+  auto clipboard = new Listi::ShortcutMenu<BMenu>("Save clipboard as");
   saveClipboardTextItem = AddCommand(clipboard, "Save clipboard text as file...", kClipboardSaveText);
   saveClipboardImageItem = AddCommand(clipboard, "Save clipboard image as PNG...", kClipboardSaveImage);
   files->AddItem(clipboard);
   files->AddSeparatorItem();
   AddCommand(files, "View", kView, 'V', B_SHIFT_KEY);
+  AddCommand(files, "View as hex", kHexView);
   AddCommand(files, "Edit", kEdit, 'E');
   AddCommand(files, "Edit in external editor", kEditExternally);
   AddCommand(files, "Copy to window…", kCopyToWindow);
+  AddCommand(files, "Copy when backup disk reconnects", kDeferCopy);
+  AddCommand(files, "Check before copying…", kCheckCopy);
   AddCommand(files, "Copy to other panel", kCopy, 'C', B_SHIFT_KEY);
   AddCommand(files, "Move to other panel", kMove, 'M');
   AddCommand(files, "Rename", kRename, 'R');
@@ -100,20 +132,21 @@ void MainWindowMenu::AddFilesMenu() {
   AddCommand(files, "New folder", kMkdir, 'N');
   AddCommand(files, "Move to Trash", kDelete, 'D');
   AddCommand(files, "Restore from Trash", kRestore);
+  AddCommand(files, "Organize media…", Listi::kOrganizeMedia);
+  AddCommand(files, "Download subtitles…", Listi::kDownloadSubtitles);
+  AddCommand(files, "Media type of current folder…", Listi::kInspectMediaFolder);
   AddCommand(files, "Folder history…", Listi::kFolderHistory);
   AddCommand(files, "Open saved folder history…", Listi::kOpenSavedFolderHistory);
   AddCommand(files, "Automatic history settings…", Listi::kAutomaticHistorySettings);
   AddCommand(files, "Delete permanently...", kPermanentDelete);
-  undoBulkRenameItem = AddCommand(files, "Undo last bulk rename", kUndoBulkRename);
-  undoBulkRenameItem->SetEnabled(false);
   AddCommand(files, "Open with...", kOpenWith, 'O', B_SHIFT_KEY);
   AddCommand(files, "Open with system application", kOpenSystem);
   AddCommand(files, "Add to Shelf", Listi::kAddToShelf, 'Y', B_SHIFT_KEY);
-  auto more = new BMenu("More file actions");
+  auto more = new Listi::ShortcutMenu<BMenu>("More file actions");
   AddCommand(more, "Duplicate...", kDuplicate, 'D', B_SHIFT_KEY);
   AddCommand(more, "Create symbolic link...", kCreateLink, 'L', B_SHIFT_KEY);
   files->AddItem(more);
-  auto archives = new BMenu("Archives");
+  auto archives = new Listi::ShortcutMenu<BMenu>("Archives");
   AddCommand(archives, "Create archive...", kCreateArchive, 'B', B_SHIFT_KEY);
   AddCommand(archives, "Extract to folder...", kExtractArchive, 'E', B_SHIFT_KEY);
   AddCommand(archives, "Resume archive edits...", kResumeArchiveEdits);
@@ -122,6 +155,12 @@ void MainWindowMenu::AddFilesMenu() {
   archives->AddSeparatorItem();
   AddCommand(archives, "Forget archive passwords", 'apfg');
   files->AddItem(archives);
+  AddCommand(files, "Create SHA-256 manifest…", kCreateChecksumManifest);
+  AddCommand(files, "Verify SHA-256 manifest", kVerifyChecksumManifest);
+  AddCommand(files, "Create SFV manifest…", kCreateSfvManifest);
+  AddCommand(files, "Verify SFV manifest", kVerifySfvManifest);
+  AddCommand(files, "Split file…", kSplitFile);
+  AddCommand(files, "Combine file parts…", kCombineParts);
   AddCommand(files, "Export file list…", kExportFileList);
   AddCommand(files, "File type and icon…", kFileTypeIcon);
   AddCommand(files, "Properties...", kProperties, 'I', B_SHIFT_KEY);
@@ -132,7 +171,7 @@ void MainWindowMenu::AddFilesMenu() {
 }
 
 void MainWindowMenu::AddSelectMenu() {
-  auto select = new BMenu("Select");
+  auto select = new Listi::ShortcutMenu<BMenu>("Select");
   AddCommand(select, "All", kAll, 'A');
   AddCommand(select, "None", kNone, 'A', B_SHIFT_KEY);
   AddCommand(select, "Invert", kInvert, 'I');
@@ -142,8 +181,9 @@ void MainWindowMenu::AddSelectMenu() {
 }
 
 void MainWindowMenu::AddViewMenu() {
-  auto viewMenu = new BMenu("View");
-  auto workspace = new BMenu("Workspace");
+  auto viewMenu = new Listi::ShortcutMenu<BMenu>("View");
+  AddCommand(viewMenu, "Command palette…", Listi::kCommandPalette, 'K', B_SHIFT_KEY);
+  auto workspace = new Listi::ShortcutMenu<BMenu>("Workspace");
   auto einnMessage = new BMessage(kWorkspace);
   einnMessage->AddInt32("workspace", int32(Workspace::einn));
   auto askrMessage = new BMessage(kWorkspace);
@@ -163,12 +203,16 @@ void MainWindowMenu::AddViewMenu() {
   workspace->AddSeparatorItem();
   AddCommand(workspace, "Customize workspace…", kOpenWorkspaceEditor);
   viewMenu->AddItem(workspace);
+  AddCommand(viewMenu, "File board…", kFileBoard);
+  AddCommand(viewMenu, "Compare folders...", kCompareFolders);
+  AddCommand(viewMenu, "Find duplicate files…", Listi::kFindDuplicates);
   previewMenu = AddCommand(viewMenu, "Inspector panel", kPreviewToggle, 'P');
   inspectorDockItem = AddCommand(viewMenu, "Detach Inspector", Listi::kDetachInspector);
   quickViewMenu = AddCommand(viewMenu, "Quick view", kQuickView, 'P', B_SHIFT_KEY);
+  AddCommand(viewMenu, "Browse selection in Quick view…", Listi::kBrowseSelection);
   treeToggle = AddCommand(viewMenu, "Folder tree", kToggleTree);
   viewMenu->AddSeparatorItem();
-  fileView = new BMenu("Active pane view");
+  fileView = new Listi::ShortcutMenu<BMenu>("Active pane view");
   for (int32 i = 0; i < ViewModeCount; ++i) {
     auto choice = new BMessage(kGridMode);
     choice->AddInt32("mode", i);
@@ -180,29 +224,39 @@ void MainWindowMenu::AddViewMenu() {
   fileView->AddSeparatorItem();
   fileView->AddItem(new BMenuItem("Use workspace default", resetView));
   viewMenu->AddItem(fileView);
+  AddCommand(viewMenu, "Play from this folder…", Listi::kFolderPlay);
+  AddCommand(viewMenu, "Album view…", Listi::kAlbumView);
+  AddCommand(viewMenu, "Audiobooks…", Listi::kAudiobooksView);
+  AddCommand(viewMenu, "Podcasts…", Listi::kPodcastsView);
+  AddCommand(viewMenu, "Music columns (Artist, Title, Album, Track)", kMusicColumns)->SetEnabled(false);
+  AddCommand(viewMenu, "Mail columns (Sender, Subject, Date)", kMailColumns)->SetEnabled(false);
   bankToggle = AddCommand(viewMenu, "Show function buttons", kToggleBank);
   fullBankToggle = AddCommand(viewMenu, "Full action buttons", kToggleFullBank);
-  compactActions = new BMenu("Function actions");
+  compactActions = new Listi::ShortcutMenu<BMenu>("Function actions");
   viewMenu->AddItem(compactActions);
   AddItem(viewMenu);
 }
 
 void MainWindowMenu::AddListiMenu() {
-  auto view = new BMenu("Listi");
+  auto view = new Listi::ShortcutMenu<BMenu>("Listi");
   AddCommand(view, "Switch panel", kSwitch, 'S');
   AddCommand(view, "Same folder in other panel", kSame, 'S', B_SHIFT_KEY);
+  AddCommand(view, "Sign in to GitHub…", Listi::kGitHubAccount);
   AddCommand(view, "Connect to server...", kNetwork, 'K');
   AddCommand(view, "Add to Haiku file panel favorites…", kFilePanelFavorite);
   AddCommand(view, "Refresh", kRefresh, 'L');
   AddCommand(view, "Filter names", kFilter, 'F');
   AddCommand(view, "Find files...", kSearch, 'F', B_SHIFT_KEY);
+  AddCommand(view, "Find similar files…", kFindSimilar);
+  AddCommand(view, "Import selected line-separated path list…", Listi::kImportLineList);
+  AddCommand(view, "Import selected NUL path list…", Listi::kImportPathList);
   AddCommand(view, "Compare folders...", kCompareFolders);
-  auto terminalMenu = new BMenu("Terminal here");
+  auto terminalMenu = new Listi::ShortcutMenu<BMenu>("Terminal here");
   AddCommand(terminalMenu, "Active lister", kTerminal, 'T');
   AddCommand(terminalMenu, "Left CLI", Listi::kLeftCLI);
   AddCommand(terminalMenu, "Right CLI", Listi::kRightCLI);
   terminalMenu->AddSeparatorItem();
-  auto dockMenu = new BMenu("Dock position");
+  auto dockMenu = new Listi::ShortcutMenu<BMenu>("Dock position");
   AddCommand(dockMenu, "Below file panels", Listi::kTerminalBelow);
   AddCommand(dockMenu, "Right of file panels", Listi::kTerminalBeside);
   AddCommand(dockMenu, "Above file panels", Listi::kTerminalAbove);
@@ -211,6 +265,8 @@ void MainWindowMenu::AddListiMenu() {
   AddCommand(terminalMenu, "Detached Listi CLI", Listi::kShowFloatingTerminal, 'T', B_SHIFT_KEY);
   AddCommand(terminalMenu, "External terminal window", Listi::kTerminalWindow);
   view->AddItem(terminalMenu);
+  AddCommand(view, "Peek inside folder…", kPeekFolder);
+  AddCommand(view, "Photo calendar…", kPhotoCalendar);
   AddCommand(view, "Operations", kShowJobs, 'O');
   AddCommand(view, "Review interrupted operations…", kReviewRecovery);
   AddCommand(view, "Show Shelf", Listi::kShowShelf);
@@ -219,7 +275,7 @@ void MainWindowMenu::AddListiMenu() {
   AddItem(view);
 }
 
-void MainWindowMenu::SetTransferDirection(const char *direction) {
+void MainWindowMenu::SetTransferDirection(const char *direction, const char *estimate) {
   for (auto action : {kCopy, kMove}) {
     if (auto item = FindItem(action)) {
       BString label(action == kCopy ? "Copy" : "Move");
@@ -227,6 +283,7 @@ void MainWindowMenu::SetTransferDirection(const char *direction) {
         label << ' ' << direction;
       else
         label << " to other panel";
+      if (action == kCopy && *estimate) label << " · " << estimate;
       if (label != item->Label())
         item->SetLabel(label);
       const bool available = direction != nullptr;
@@ -271,14 +328,16 @@ void MainWindowMenu::SetPreview(const WorkspaceLayout &layout, bool showingQuick
 }
 
 void MainWindowMenu::SetFileActions(int32 viewMode, bool flat, bool canOpenFlatView,
-                                    bool canSaveClipboard, bool canUndoBulkRename) {
+                                    bool canSaveClipboard, const std::string &undo, int64 undoStep,
+                                    const std::string &redo, int64 redoStep) {
   for (int32 i = 0; i < ViewModeCount; ++i)
     fileView->ItemAt(i)->SetMarked(!flat && i == viewMode);
   flatViewItem->SetMarked(flat);
   flatViewItem->SetEnabled(canOpenFlatView);
   saveClipboardTextItem->SetEnabled(canSaveClipboard);
   saveClipboardImageItem->SetEnabled(canSaveClipboard);
-  undoBulkRenameItem->SetEnabled(canUndoBulkRename);
+  SetHistoryItem(*undoFileItem, "Undo file action", undo, undoStep);
+  SetHistoryItem(*redoFileItem, "Redo file action", redo, redoStep);
 }
 
 void MainWindowMenu::SetFunctionButtonState(bool available, bool requested, bool overflow,

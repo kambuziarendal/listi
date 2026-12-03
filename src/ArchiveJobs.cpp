@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "ArchiveJobs.h"
+#include "ExtractionHistory.h"
+#include "ArchiveCreationHistory.h"
+#include "JobReportStore.h"
 #include "ArchiveJobChecks.h"
 #include "DataIsoVerification.h"
 #include "DirectoryFinalization.h"
@@ -152,7 +155,7 @@ Hooks InnerCopyHooks(const Hooks &hooks, bool privateDestination) {
 
 void PublishNewArchive(Stage &stage, const Job &job, BEntry &published,
                        node_ref &identity, const struct stat &written,
-                       const std::function<void()> &check) {
+                       const std::function<void()> &check, JobReportStore *report) {
   PinnedDirectory stagedFolder(stage.path, stage.identity.device, stage.identity.node);
   try {
     stagedFolder.Flush(check);
@@ -171,7 +174,12 @@ void PublishNewArchive(Stage &stage, const Job &job, BEntry &published,
   stage.namespaceParent->Verify();
   FD out(openat(parent, job.entryName.c_str(), O_WRONLY | O_CREAT | O_EXCL |
                 O_NOFOLLOW | O_CLOEXEC, 0600));
-  Require(out.n >= 0, "Cannot reserve the new archive name. No file was replaced.");
+  if (out.n < 0) {
+    if (report)
+      report->CreationReached(errno == EEXIST ? CreationPhase::Occupied : CreationPhase::ReservationUnconfirmed);
+    throw std::runtime_error("Cannot reserve the new archive name. No file was replaced.");
+  }
+  if (report) report->CreationReached(CreationPhase::Reserved);
   // The name now exists. Never unlink an uncertain destination or discard the
   // completed stage if a write, device check or directory flush fails.
   stage.retainRecovery = true;
@@ -197,6 +205,7 @@ void PublishNewArchive(Stage &stage, const Job &job, BEntry &published,
               final.st_dev == reserved.st_dev && final.st_ino == reserved.st_ino &&
               final.st_size == staged.st_size,
           "The new archive changed during publication. Check the destination and retained stage.");
+  if (report) report->CreationReached(CreationPhase::Written);
   identity.device = reserved.st_dev;
   identity.node = reserved.st_ino;
   Require(published.SetTo(&stage.parent, job.entryName.c_str(), false) == B_OK,
@@ -732,6 +741,7 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
   std::set<std::string> completedPaths;
   std::string lastProgressPath;
   Hooks tracked = hooks;
+  tracked.report.reset(); // Inner writers do not report public input/member deliveries.
   if (hooks.fileDone)
     tracked.progress = [&](const std::string &path, uint64_t bytes) {
       if (completedPaths.empty() || path != lastProgressPath) {
@@ -751,9 +761,12 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
     Require(!job.destinationFolder.empty() && !job.entryName.empty(),
             "Archive destination is missing.");
     struct stat target;
-    Require(
-        lstat(job.destination.c_str(), &target) != 0 && errno == ENOENT,
-        "The destination already exists or is unavailable. Choose another name; nothing was replaced.");
+    const bool occupied = lstat(job.destination.c_str(), &target) == 0;
+    const bool missing = !occupied && errno == ENOENT;
+    if (occupied && job.action == Action::CreateArchive && hooks.report)
+      hooks.report->CreationReached(CreationPhase::Occupied);
+    Require(missing,
+            "The destination already exists or is unavailable. Choose another name; nothing was replaced.");
     std::string resolvedFolder;
     for (const auto &source : job.sources) {
       if (IsVirtual(source))
@@ -788,6 +801,7 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
       FD output(
           open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600));
       Require(output.n >= 0, "Cannot create archive output.");
+      if (hooks.report) hooks.report->CreationReached(CreationPhase::PrivateStaging);
       auto secret = TakeArchiveCreationPassword(job.archivePasswordToken);
       Require(
           !secret || job.archiveFormat == "zip" || job.archiveFormat == "7z",
@@ -829,11 +843,20 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
       copy.sources = selected;
       copy.destination = PathOf(stage.dir);
       auto guarded = InnerCopyHooks(tracked, true);
-      // Defer all member completion notifications until atomic publication.
-      // Otherwise the UI leaves successfully extracted members marked failed.
-      if (hooks.fileDone)
-        guarded.fileDone = [&](const std::string &path, const std::string &) {
-          completedPaths.insert(path);
+      // A staged completion is evidence about the private tree only. Resolve
+      // it to a delivery only after the single public directory commit.
+      if (hooks.report) {
+        for (const auto &path : selected)
+          hooks.report->ExtractionMember(path, LocationLeaf(path), "not confirmed");
+        guarded.fileFailed = [&](const std::string &path, const std::string &) {
+          hooks.report->ExtractionMember(path, LocationLeaf(path), "failed");
+        };
+      }
+      if (hooks.fileDone || hooks.report)
+        guarded.fileDone = [&](const std::string &path, const std::string &destination) {
+          if (hooks.fileDone) completedPaths.insert(path);
+          if (hooks.report && destination.compare(0, copy.destination.size() + 1, copy.destination + "/") == 0)
+            hooks.report->ExtractionMember(path, destination.substr(copy.destination.size() + 1), "staged");
         };
       guarded.proceed = [&] {
         check();
@@ -881,12 +904,16 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
     verifyOutput();
     if (job.action == Action::CreateArchive) {
       PublishNewArchive(stage, job, publish, publishIdentity, writtenArchive,
-                        check);
+                        check, hooks.report.get());
     } else {
       // Haiku checks a directory's destination separately from its rename.
-      Require(publish.MoveTo(&stage.parent, job.entryName.c_str(), false) == B_OK,
-              "Could not publish the extracted folder. Check the destination.");
+      if (hooks.report) hooks.report->ExtractionPublished(ExtractionPublication::Attempted);
+      const status_t moved = publish.MoveTo(&stage.parent, job.entryName.c_str(), false);
+      if (hooks.report && moved == B_FILE_EXISTS)
+        hooks.report->ExtractionPublished(ExtractionPublication::NotPublished);
+      Require(moved == B_OK, "Could not publish the extracted folder. Check the destination.");
       stage.published = true;
+      if (hooks.report) hooks.report->ExtractionPublished(ExtractionPublication::Published);
     }
     stage.retainRecovery = true;
     try {
@@ -904,6 +931,12 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
     stage.recovery->Advance(RecoveryPhase::Published);
     stage.retainRecovery = false;
     result.completed = 1;
+    if (hooks.report) {
+      if (job.action == Action::CreateArchive)
+        hooks.report->CreationReached(CreationPhase::Confirmed);
+      else
+        hooks.report->ExtractionPublished(ExtractionPublication::Confirmed);
+    }
     if (hooks.fileDone) {
       completedPaths.insert(job.sources.begin(), job.sources.end());
       for (const auto &source : completedPaths)

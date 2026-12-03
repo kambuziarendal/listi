@@ -209,10 +209,10 @@ int SelfTest() {
   if (getenv("LISTI_TEST_FTP_AUDIT")) {
     try {
       TestLoopbackTransfer(root);
-      check(true, "loopback FTP upload refusal and private download modes");
+      check(true, "loopback FTP folder-upload refusal and private download modes");
     } catch (const std::exception &e) {
       std::cerr << e.what() << std::endl;
-      check(false, "loopback FTP upload refusal and private download modes");
+      check(false, "loopback FTP folder-upload refusal and private download modes");
     }
   }
   check(MatchesNameFilter("notes.txt", ""), "empty filter shows all names");

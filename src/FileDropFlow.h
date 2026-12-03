@@ -2,7 +2,7 @@
 #pragma once
 
 #include <Messenger.h>
-#include "FileOperation.h"
+#include "ImageConvert.h"
 #include <optional>
 
 class InlineAction;
@@ -24,6 +24,14 @@ private:
   InlineAction &actionArea;
   OperationQueue &queue;
   BMessenger owner, service;
+  void ProbeNextImage();
+  void ReceiveImageFormats(const BMessage &);
+  void ForgetImageDrop();
+  size_t probeIndex = 0;
+  int64 imageQuestion = -1;
+  bool probing = false;
+  std::optional<Job> imageJob;
+  std::vector<ImageOutput> imageFormats;
   std::optional<Job> missingParent;
   std::string missingLeaf;
   int64 serial = 0;

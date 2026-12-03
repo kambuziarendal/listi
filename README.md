@@ -1,36 +1,51 @@
 # Listi
 
-Listi is a native file manager for Haiku, inspired by Directory Opus. Open a source folder on the left and a destination on the right. You can compare what is already there, copy just the files you need, and keep browsing while the job runs.
+A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see exactly where your files will go, and keep browsing while a copy runs.
 
-**[Download Listi 0.38.0-51 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.0-51/Listi-0.38.0-51-x86_64.hpkg)** · [Illustrated tour](docs/FEATURES.md) · [Workflow guide](docs/GUIDE.md)
+**[Download the 0.38.2-1 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg)** · [Release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1)
 
-## Which version should I try?
+[First launch](#first-launch) · [Features in pictures](docs/FEATURES.md) · [Keyboard shortcuts](#keyboard-shortcuts) · [Scripting with hey](docs/SCRIPTING.md) · [Workflow guide](docs/GUIDE.md) · [Roadmap](docs/ROADMAP.md) · [Test results and known limits](docs/VERIFICATION.md)
 
-- **Packaged alpha:** Start with the HPKG above if you want to try Listi without building it. Each release has its own test results. [Revision 51](docs/VERIFICATION.md#0380-51-public-alpha) passed all 103 required test suites on emulated Haiku and all 62 self-checks in the installed package.
-- **[Development branch](https://github.com/kambuziarendal/listi/tree/integration/roadmap-5506):** [Build this branch from source](#build-from-source) to try features before they're packaged. See the [tested milestone index](https://github.com/kambuziarendal/listi/blob/docs/reviewed-roadmap-5415/docs/ROADMAP.md#in-development) for features available there but not in the HPKG. Changes get targeted tests, including GUI checks on emulated Haiku, but not every commit goes through the full test suite and installed-package checks used for a release. Use copies of your files with either version.
+## First launch
 
-![Listi on Haiku with the Lunar atlas folder on the left and Issue 01 on the right. The Copy and Move buttons name Issue 01 as their destination.](docs/screenshots/two-panels.png)
+1. **Install.** Open the downloaded HPKG in HaikuDepot (or run `pkgman install ./Listi-0.38.2-1-x86_64.hpkg` in the download folder). Launch **Listi** from Deskbar → Applications.
+2. **Choose a layout.** On a fresh profile, **Listi setup** offers four layouts. Pick **Tvískipt** for two file panels, then **Apply setup**. Prefer one folder? Pick **Einn**. **Skip** leaves the current layout alone. Reopen the introduction from **Help → Layout introduction…**, or switch directly from **View → Workspace**.
+3. **Try a copy.** Open a folder of test files in one panel and a different folder in the other. Click a file in the first panel; it is now the source. Check the destination named on the copy button, then choose **Files → Copy to other panel**. Read the result under **Details**. Switching tabs does not redirect a job you already started.
 
-*Preparing an issue of the Lunar atlas: the folders stay in view, and the copy button names the destination. [Screenshot from revision 23.](docs/screenshots/CREDITS.md)*
+![A Listi window showing the Lunar atlas folder and the Issue 01 destination.](docs/screenshots/two-panels.png)
+
+*The copy button names the destination. This [older screenshot](docs/screenshots/CREDITS.md) illustrates the two-panel workflow, not the exact appearance of this alpha.*
+
+## Keyboard shortcuts
+
+| In a file window | Shortcut |
+| --- | --- |
+| Find an action, place or working set by name | **Command+Shift+K** |
+| Copy selected files to the opposite panel | **Command+Shift+C** |
+| Rename the selection | **Command+R** |
+| Undo / redo a supported file action | **Command+Z** / **Command+Shift+Z** |
+| Preview the selected file in Quick view | **Command+Shift+P** |
+| Open another file window | **Command+Shift+N** |
+
+Want shortcut hints as you go? Turn on **Show keyboard shortcuts after mouse actions** in **Listi → Settings… → Workflow**. The optional Commander function keys are configured there too; they are off by default.
 
 ## Basic workflow
 
-Choose **View > Workspace > Tvískipt** for two panels. Open a folder in each, select files in the source, check the destination named on the copy button, then choose **Copy to other panel**. Switching tabs afterwards does not redirect the job. If a file already exists, you can decide what to do with that file rather than applying one answer to the whole queue.
-
-Other ways to work:
-
-- **Assemble a selection across folders.** Use recursive search or a live BFS query to find originals, then collect entries on the Shelf. The Shelf holds references; adding a file there doesn't move it.
-- **Compare before copying.** Compare two folder trees and use SHA-256 to check file contents. Comparison reports differences without synchronising or deleting either side.
-- **Work where the files are.** Open an archive in one panel and a local folder in the other, or connect to an SMB, SFTP, FTP or FTPS server. [The guide](docs/GUIDE.md) explains which operations each format or server supports.
-- **Recover an earlier version.** On a local BFS volume, save versions of a folder manually or enable scheduled history through Deskbar. Restore an older file or tree to a new name without replacing the working copy. History isn't a substitute for a backup.
-
-If you only need one folder, choose **Einn**. For a longer session, **Smiðja** keeps a shell or Inspector beside your files. [See the workspaces in use.](docs/FEATURES.md)
+- **Compare before copying.** [Compare two folders](docs/GUIDE.md#folder-comparison), or compare a TAR and a folder in either panel order to see what is missing. TAR comparison is read-only; it does not queue a copy or synchronise anything.
+- **Recover from an interruption.** An [interrupted FTP download report](docs/GUIDE.md#read-an-interrupted-ftp-download-report) distinguishes files copied, cancelled and not processed; simply reading it does not reconnect. A new copy is an explicit action: use **Skip** if the destination should keep a file already there.
+- **Undo a local change.** The [file Undo/Redo history](docs/GUIDE.md#undo-and-redo-file-actions) keeps up to ten jobs per open window, including supported group renames and moves. It is not a general undo for copies, deletions or USB transfers. [Folder history](docs/GUIDE.md#manual-folder-history) is a separate way to restore an earlier saved version under a new name.
+- **Collect or preview files.** Find originals with recursive search or a live BFS query, then collect references on the Shelf without moving them. Preview images, text, EPUB pages and media; or use **Smiðja** to put more tools beside your files. [Illustrated feature tour](docs/FEATURES.md).
+- **Work in archives and on servers.** Open an archive in one panel and a local folder in the other, or connect to SMB, SFTP, FTP or FTPS. [The guide](docs/GUIDE.md) distinguishes what each backend can read and write.
 
 ## Install
 
-Open the [HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.0-51/Listi-0.38.0-51-x86_64.hpkg) in HaikuDepot. For archive browsing on a stock installation, you may need `pkgman install libarchive`. The [release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-51) identify the download; the [test results](docs/VERIFICATION.md#0380-51-public-alpha) describe what was checked.
+The [versioned HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg) is for **Haiku x86_64**. If archive browsing is unavailable on a stock installation, install libarchive with `pkgman install libarchive`. The installed README, illustrated tour, [scripting guide](docs/SCRIPTING.md), workflow guide and roadmap are also available offline under `/boot/system/documentation/packages/listi/` on a system-wide installation.
 
-**Test on copies of your files.** Disconnecting a FAT USB drive during a write can crash Haiku and leave data incomplete. Wait for the transfer to finish and unmount the volume before removal. This is not a beta or a fix for [the USB issue](docs/VERIFICATION.md#physical-usb-disconnect-during-copy).
+**Use copies of your files for alpha testing.** A physical FAT/USB disconnect during a write has crashed Haiku. Finish the transfer and unmount normally before removal. This alpha does not claim to fix [the physical USB issue](docs/VERIFICATION.md#physical-usb-disconnect-during-copy).
+
+### Which version should I try?
+
+Use the linked HPKG to try the last alpha before the next round of hands-on testing. For a source checkout, follow [Build from source](#build-from-source); a commit or roadmap entry is not proof a feature shipped. The [roadmap](docs/ROADMAP.md) separates available work from open decisions. This release is not a beta or a feature freeze.
 
 ## Build from source
 

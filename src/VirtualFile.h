@@ -58,6 +58,8 @@ struct SftpSessions {
   // invalidate the evidence used to distinguish their source and destination.
   std::map<std::string, SftpPeer> boundPeers;
 };
+class FtpSnapshot;
+struct GitHubSnapshot;
 struct TransferControl {
   std::function<bool()> proceed;
   std::function<void(uint64_t)> progress;
@@ -71,6 +73,9 @@ struct TransferControl {
   std::string *listingWarning = nullptr;
   bool requireExactName = false; // SFTP mutation guards also need exact spelling.
   int64_t connectionAttempt = 0; // Provisional credentials for one browsing scan only.
+  FtpSnapshot *ftpSnapshot = nullptr; // Observe only full MLSD reads made by this comparison.
+  GitHubSnapshot *gitSnapshot = nullptr; // First validated HEAD observed by a panel comparison.
+  const FileEntry *gitBlob = nullptr; // Read the immutable blob identified before staging.
   void RequireArchiveVersion(const std::string &actual) const {
     if (archiveVersion && *archiveVersion != actual)
       throw std::runtime_error("Archive changed after selection. Reload and select again.");
@@ -90,11 +95,16 @@ struct TransferControl {
 struct Location {
   std::string scheme, host, path, archive;
   unsigned port = 0;
+  std::string repository; // owner/repo, separate from the path inside a GitHub tree.
+  bool GitHub() const { return scheme == "https"; }
+  bool Ftp() const { return scheme == "ftp" || scheme == "ftps"; }
   bool Local() const { return scheme.empty(); }
   bool Archive() const { return scheme == "archive"; }
   void RequireNetworkWrite() const {
-    if (scheme == "ftp" || scheme == "ftps")
-      throw std::runtime_error("FTP and FTPS are read-only. Use SFTP or SMB to change server files.");
+    if (GitHub())
+      throw std::runtime_error("GitHub repositories are read-only.");
+    if (Ftp())
+      throw std::runtime_error("This FTP operation is read-only. Use Copy to upload local files; use SFTP or SMB for other changes.");
   }
   std::string URL() const;
   std::string Authority() const;
@@ -105,6 +115,7 @@ struct Connection {
 };
 Location ParseLocation(const std::string &);
 bool IsVirtual(const std::string &);
+bool IsFtpLocation(const std::string &);
 void RegisterArchiveStage(const std::string &path, dev_t device, ino_t inode);
 void ForgetArchiveStage(const std::string &path);
 bool IsListiPrivateEntry(const std::string &path);
@@ -117,7 +128,7 @@ std::string ResolveVirtualRelativePath(const std::string &base,
 std::string ParentLocation(const std::string &);
 std::string LocationLeaf(const std::string &);
 void CheckNetworkTransferDestination(const std::vector<std::string> &sources,
-                                     const Location &destination);
+                                     const Location &destination, bool copying);
 // Interim single-account mode: a normalized route can be registered only
 // once per process. Existing panes and queued work never adopt new credentials.
 bool SetConnection(const std::string &url, const Connection &);
@@ -168,10 +179,15 @@ std::vector<FileEntry> ListNetwork(const Location &, const TransferControl &,
                                    ListingMethod *method = nullptr);
 bool StatNetwork(const Location &, FileEntry &, const TransferControl &,
                  const FileEntry *discovered = nullptr);
+enum class FtpLookup { Found, Missing, Unsupported };
+FtpLookup LookupFtpName(const Location &, FileEntry &, const TransferControl &);
 bool RecheckFtpListingEntry(const Location &, FileEntry &, const TransferControl &);
 void ReadNetwork(const Location &, const DataSink &, const TransferControl &);
 void UploadNetwork(const std::string &, const Location &,
                    const TransferControl &);
+// STOU returns the server-assigned URL as soon as it is known, even on failure.
+void UploadFtpUnique(const std::string &local, const Location &requested, const TransferControl &,
+                     std::string &assigned, bool &submitted);
 void ChangeNetwork(const Location &, const char *action, const std::string &,
                    const TransferControl &);
 } // namespace Listi

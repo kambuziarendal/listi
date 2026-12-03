@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "ShortcutHintInput.h"
 #include "FunctionButtonBank.h"
 
 #include "MainWindowMenu.h"
@@ -42,7 +43,7 @@ void FunctionButtonBank::SetActions(const std::vector<int32> &actions,
     BString label(action.label);
     if (!compact && action.message != kNone && *action.shortcut)
       label << " [" << action.shortcut << "]";
-    auto button = new BButton(label, new BMessage(action.message));
+    auto button = new ShortcutButton(label, new BMessage(action.message));
     BString hint("Command+");
     hint << action.shortcut
          << " (normally Alt). File shortcuts apply outside text fields.";

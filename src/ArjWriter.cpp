@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ArjWriter.h"
+#include "Crc32.h"
 #include "StagingSpace.h"
 #include "PrivateScratch.h"
 #include "ArchiveBackend.h"
@@ -45,25 +46,6 @@ uint32_t Get(const unsigned char *bytes, size_t count) {
   for (size_t i = 0; i < count; ++i)
     value |= uint32_t(bytes[i]) << (i * 8);
   return value;
-}
-
-constexpr auto CrcTable() {
-  std::array<uint32_t, 256> table{};
-  for (uint32_t index = 0; index < table.size(); ++index) {
-    auto value = index;
-    for (unsigned bit = 0; bit < 8; ++bit)
-      value = (value >> 1) ^ ((value & 1) ? 0xedb88320 : 0);
-    table[index] = value;
-  }
-  return table;
-}
-
-uint32_t Crc(uint32_t crc, const unsigned char *bytes, size_t count) {
-  static constexpr auto table = CrcTable();
-  crc = ~crc;
-  for (size_t i = 0; i < count; ++i)
-    crc = table[(crc ^ bytes[i]) & 255] ^ (crc >> 8);
-  return ~crc;
 }
 
 void Write(int fd, const unsigned char *bytes, size_t count) {
@@ -137,7 +119,7 @@ Header Block(uint8_t type, const std::string &name, uint32_t stamp,
     Put(fields + 26, type == kDirectory ? 0x10 : 0x20, 2);
   }
   memcpy(fields + kFixed, name.data(), name.size());
-  Put(fields + basic, Crc(0, fields, basic), 4);
+  Put(fields + basic, UpdateCrc32(0, fields, basic), 4);
   return block;
 }
 
@@ -204,7 +186,7 @@ struct Compression {
       ReadAt(file.value, header.data(), header.size(), at + 4);
       const auto *h = header.data();
       Require(h[0] >= kFixed && h[0] < basic &&
-                  Get(h + basic, 4) == Crc(0, h, basic) &&
+                  Get(h + basic, 4) == UpdateCrc32(0, h, basic) &&
                   Get(h + basic + 4, 2) == 0,
               "Unexpected ARJ codec header extensions.");
       at += 4 + header.size();
@@ -302,7 +284,7 @@ struct Encoder {
         continue;
       Require(got > 0,
               "ARJ source was truncated or became unreadable: " + name);
-      crc = Crc(crc, bytes.data(), got);
+      crc = UpdateCrc32(crc, bytes.data(), got);
       Write(compression ? staged.value : output, bytes.data(), got);
       left -= got;
       if (hooks.progress)

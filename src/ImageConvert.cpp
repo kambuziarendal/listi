@@ -2,6 +2,9 @@
 #include "ImageConvert.h"
 #include "ExclusiveFileOutput.h"
 #include "LeafName.h"
+#include "FileRevisionKey.h"
+#include "DisplayPathBytes.h"
+#include <fs_info.h>
 
 #include <DataIO.h>
 #include <Bitmap.h>
@@ -129,12 +132,17 @@ struct Input {
   FD fd;
   struct stat snapshot{};
 
-  explicit Input(const Job &job)
-      : path(job.sources.front()), identity(job.expectedSources.at(path)),
+  Input(const Job &job, const std::string &selected)
+      : path(selected), identity(job.expectedSources.at(path)),
         fd(open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW)) {
     if (fd.value < 0 || fstat(fd.value, &snapshot) ||
         !S_ISREG(snapshot.st_mode) || !Matches(snapshot, identity))
       throw std::runtime_error("The dropped image changed or is unavailable.");
+    if (!job.imageRevisions.empty()) {
+      const auto it = job.imageRevisions.find(path);
+      if (it == job.imageRevisions.end() || FileRevisionKey(snapshot) != it->second)
+        throw std::runtime_error("The dropped image changed since the preview.");
+    }
     if (snapshot.st_size <= 0 || snapshot.st_size > kLimit)
       throw std::runtime_error(
           "Image conversion requires a nonempty file up to 256 MiB.");
@@ -327,34 +335,46 @@ void VerifyFolder(const Job &job, int directory) {
 }
 } // namespace
 
-bool CanProbeImageDrop(const Job &job) {
-  if (job.sources.size() != 1 || job.sources.front().empty() ||
-      job.sources.front()[0] != '/' || job.destination.empty() ||
-      job.destination[0] != '/' || job.expectedDestination.device < 0)
+bool CanProbeImageDrop(const Job &job, std::map<std::string, std::string> *revisions) {
+  if (job.sources.empty() || job.destination.empty() || job.destination.front() != '/' ||
+      job.expectedDestination.device < 0 || job.expectedSources.size() != job.sources.size())
     return false;
-  const auto &path = job.sources.front();
-  auto expected = job.expectedSources.find(path);
-  struct stat st;
-  return expected != job.expectedSources.end() && lstat(path.c_str(), &st) == 0 &&
-         S_ISREG(st.st_mode) && Matches(st, expected->second);
+  std::map<std::string, std::string> frozen;
+  for (const auto &path : job.sources) {
+    auto expected = job.expectedSources.find(path);
+    struct stat st;
+    if (path.empty() || path.front() != '/' || expected == job.expectedSources.end() ||
+        lstat(path.c_str(), &st) || !S_ISREG(st.st_mode) || !Matches(st, expected->second))
+      return false;
+    if (revisions) frozen.emplace(path, FileRevisionKey(st));
+  }
+  if (revisions) revisions->swap(frozen);
+  return true;
 }
 
 std::vector<ImageOutput> ImageOutputs(const Job &job) {
   if (!CanProbeImageDrop(job))
-    throw std::runtime_error("Drop a single local image file to convert it.");
+    throw std::runtime_error("Conversion requires an unchanged selection of local regular files.");
   const Hooks hooks;
-  Input source(job);
-  TempFile scratch;
-  ConversionIO input(source.fd.value, hooks, source.snapshot.st_size);
-  ConversionIO bitmap(scratch.Descriptor(), hooks, 0, true);
   BTranslatorRoster roster;
   Require(roster.AddTranslators(), "Could not load installed image translators");
-  auto identified = Decode(roster, input, bitmap, hooks);
-  source.Verify();
-  std::vector<ImageOutput> outputs;
-  for (auto &format : FindOutputs(roster, identified, bitmap, hooks))
-    outputs.push_back(std::move(format.output));
-  return outputs;
+  if (job.sources.size() != 1)
+    throw std::runtime_error("Probe one image at a time.");
+  const auto &path = job.sources.front();
+  try {
+    Input source(job, path);
+    TempFile scratch;
+    ConversionIO input(source.fd.value, hooks, source.snapshot.st_size);
+    ConversionIO bitmap(scratch.Descriptor(), hooks, 0, true);
+    auto identified = Decode(roster, input, bitmap, hooks);
+    auto formats = FindOutputs(roster, identified, bitmap, hooks);
+    source.Verify();
+    std::vector<ImageOutput> outputs;
+    for (auto &format : formats) outputs.push_back(std::move(format.output));
+    return outputs;
+  } catch (const std::exception &e) {
+    throw std::runtime_error(DisplayPathBytes(path) + ": " + e.what());
+  }
 }
 
 std::string ImageOutputName(const std::string &source,
@@ -366,80 +386,153 @@ std::string ImageOutputName(const std::string &source,
   return SuffixedLeafName(name, "." + extension);
 }
 
+std::string CheckImagePlan(const Job &job, const std::string &extension, std::string *preview) {
+  if (!ValidExtension(extension)) throw std::runtime_error("Invalid image output extension.");
+  FD folder(open(job.destination.c_str(), O_RDONLY | O_NOFOLLOW | O_DIRECTORY));
+  VerifyFolder(job, folder.value);
+  fs_info volume{};
+  if (fs_stat_dev(job.expectedDestination.device, &volume) || (volume.flags & B_FS_IS_READONLY) ||
+      access(job.destination.c_str(), W_OK | X_OK))
+    throw std::runtime_error("The drop destination is not writable.");
+  // FAT-family volumes do not distinguish ASCII case. On other volumes
+  // leave less predictable aliases to the filesystem's exclusive create.
+  const bool fold = !strcmp(volume.fsh_name, "fat") || !strcmp(volume.fsh_name, "exfat");
+  std::map<std::string, std::string> claims;
+  std::string firstError;
+  if (preview) preview->clear();
+  for (const auto &path : job.sources) {
+    const auto leaf = ImageOutputName(path, extension);
+    const auto dest = Join(job.destination, leaf);
+    auto key = leaf;
+    if (fold)
+      for (char &c : key) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    auto [other, inserted] = claims.emplace(key, path);
+    std::string error;
+    struct stat st;
+    const auto id = job.expectedSources.find(path);
+    const auto rev = job.imageRevisions.find(path);
+    if (lstat(path.c_str(), &st) || !S_ISREG(st.st_mode) || id == job.expectedSources.end() ||
+        !Matches(st, id->second) || rev == job.imageRevisions.end() || FileRevisionKey(st) != rev->second)
+      error = "Source changed or is unavailable: " + DisplayPathBytes(path);
+    else if (!inserted)
+      error = "Same output name as " + DisplayPathBytes(other->second) + ": " + DisplayPathBytes(dest);
+    else if (!fstatat(folder.value, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+      error = "Output already exists or is unavailable: " + DisplayPathBytes(dest);
+    if (preview) {
+      *preview += DisplayPathBytes(path) + " → " + DisplayPathBytes(dest) + "\n";
+      if (!error.empty()) *preview += error + "\n";
+    }
+    if (firstError.empty() && !error.empty()) firstError = std::move(error);
+  }
+  VerifyFolder(job, folder.value);
+  return firstError;
+}
+
+namespace {
+std::string ConvertOne(const Job &job, const std::string &path, int folder,
+                       BTranslatorRoster &roster, const Hooks &hooks) {
+  Input source(job, path);
+  ConversionIO input(source.fd.value, hooks, source.snapshot.st_size);
+  TempFile decodedFile, encodedFile;
+  ConversionIO bitmap(decodedFile.Descriptor(), hooks, 0, true);
+  ConversionIO encoded(encodedFile.Descriptor(), hooks, 0, true);
+  auto identified = Decode(roster, input, bitmap, hooks);
+  auto choices = FindOutputs(roster, identified, bitmap, hooks);
+  auto choice =
+      std::find_if(choices.begin(), choices.end(), [&](const auto &encoding) {
+        return encoding.output.type == job.imageFormat &&
+               encoding.output.mime == job.imageMime &&
+               (job.imageExtension.empty() || encoding.output.extension == job.imageExtension);
+      });
+  if (choice == choices.end())
+    throw std::runtime_error("The chosen image output is no longer available.");
+  std::unique_ptr<TempFile> matteFile;
+  std::unique_ptr<ConversionIO> matte;
+  ConversionIO *pixels = &bitmap;
+  if (job.imageMime == "image/jpeg") {
+    matteFile = std::make_unique<TempFile>();
+    matte = std::make_unique<ConversionIO>(matteFile->Descriptor(), hooks, 0, true);
+    if (WhiteMatteForJPEG(bitmap, *matte, hooks))
+      pixels = matte.get();
+  }
+  Require(pixels->Seek(0, SEEK_SET), "Could not rewind the decoded image");
+  auto status = roster.Translate(choice->translator, pixels, nullptr,
+                                 &encoded, choice->output.type);
+  Check(hooks);
+  Require(status, "Could not encode the selected image format");
+  if (!encoded.Length())
+    throw std::runtime_error("The image translator produced an empty file.");
+  source.Verify();
+  VerifyFolder(job, folder);
+  auto leaf = ImageOutputName(source.path, choice->output.extension);
+  auto destination = Join(job.destination, leaf);
+  // BFS cannot publish a staged file with hard links or atomic no-replace
+  // rename. Reserve the final leaf exclusively, then copy the staged bytes.
+  const mode_t outputMode = source.snapshot.st_mode & 0666;
+  SaveExclusiveFile(folder, leaf, outputMode, [&](int fd) {
+    std::array<char, 64 * 1024> buffer;
+    for (off_t offset = 0; offset < encoded.Length();) {
+      Check(hooks);
+      const ssize_t n = encoded.ReadAt(offset, buffer.data(), buffer.size());
+      if (n <= 0)
+        throw std::runtime_error("Could not read the staged converted image.");
+      WriteOutputBytes(fd, buffer.data(), n);
+      offset += n;
+    }
+    // Filesystems without attributes still receive a valid image and suffix.
+    fs_write_attr(fd, "BEOS:TYPE", B_MIME_STRING_TYPE, 0,
+                  choice->output.mime.c_str(), choice->output.mime.size() + 1);
+    Check(hooks);
+    VerifyFolder(job, folder);
+    source.Verify();
+  }, [&] { VerifyFolder(job, folder); });
+  return destination;
+}
+} // namespace
+
 Result RunImageConversion(const Job &job, const Hooks &hooks) {
   Result result;
+  for (const auto &path : job.sources) {
+    const auto dest = job.imageExtension.empty() ? "" :
+        Join(job.destination, ImageOutputName(path, job.imageExtension));
+    result.outcomes.push_back({path, dest, "unprocessed", ""});
+  }
+  EntryOutcome *active = nullptr;
   try {
     Check(hooks);
-    if (!CanProbeImageDrop(job))
+    if (job.sources.empty() || (job.sources.size() > 1 && job.imageExtension.empty()))
+      throw std::runtime_error("Missing image conversion plan.");
+    if (!job.imageExtension.empty()) {
+      auto problem = CheckImagePlan(job, job.imageExtension);
+      if (!problem.empty()) throw std::runtime_error(problem);
+    } else if (!CanProbeImageDrop(job)) {
       throw std::runtime_error("The dropped image changed or is unavailable.");
+    }
     FD folder(open(job.destination.c_str(), O_RDONLY | O_NOFOLLOW | O_DIRECTORY));
     VerifyFolder(job, folder.value);
-    Input source(job);
-    ConversionIO input(source.fd.value, hooks, source.snapshot.st_size);
-    TempFile decodedFile, encodedFile;
-    ConversionIO bitmap(decodedFile.Descriptor(), hooks, 0, true);
-    ConversionIO encoded(encodedFile.Descriptor(), hooks, 0, true);
     BTranslatorRoster roster;
     Require(roster.AddTranslators(), "Could not load installed image translators");
-    auto identified = Decode(roster, input, bitmap, hooks);
-    auto choices = FindOutputs(roster, identified, bitmap, hooks);
-    auto choice =
-        std::find_if(choices.begin(), choices.end(), [&](const auto &encoding) {
-          return encoding.output.type == job.imageFormat &&
-                 encoding.output.mime == job.imageMime;
-        });
-    if (choice == choices.end())
-      throw std::runtime_error("The chosen image output is no longer available.");
-    std::unique_ptr<TempFile> matteFile;
-    std::unique_ptr<ConversionIO> matte;
-    ConversionIO *pixels = &bitmap;
-    if (job.imageMime == "image/jpeg") {
-      matteFile = std::make_unique<TempFile>();
-      matte = std::make_unique<ConversionIO>(matteFile->Descriptor(), hooks, 0, true);
-      if (WhiteMatteForJPEG(bitmap, *matte, hooks))
-        pixels = matte.get();
-    }
-    Require(pixels->Seek(0, SEEK_SET), "Could not rewind the decoded image");
-    auto status = roster.Translate(choice->translator, pixels, nullptr,
-                                   &encoded, choice->output.type);
-    Check(hooks);
-    Require(status, "Could not encode the selected image format");
-    if (!encoded.Length())
-      throw std::runtime_error("The image translator produced an empty file.");
-    source.Verify();
-    VerifyFolder(job, folder.value);
-    auto leaf = ImageOutputName(source.path, choice->output.extension);
-    auto destination = Join(job.destination, leaf);
-    // BFS cannot publish a staged file with hard links or atomic no-replace
-    // rename. Reserve the final leaf exclusively, then copy the staged bytes.
-    const mode_t outputMode = source.snapshot.st_mode & 0666;
-    SaveExclusiveFile(folder.value, leaf, outputMode, [&](int fd) {
-      std::array<char, 64 * 1024> buffer;
-      for (off_t offset = 0; offset < encoded.Length();) {
-        Check(hooks);
-        const ssize_t n = encoded.ReadAt(offset, buffer.data(), buffer.size());
-        if (n <= 0)
-          throw std::runtime_error("Could not read the staged converted image.");
-        WriteOutputBytes(fd, buffer.data(), n);
-        offset += n;
-      }
-      // Filesystems without attributes still receive a valid image and suffix.
-      fs_write_attr(fd, "BEOS:TYPE", B_MIME_STRING_TYPE, 0,
-                    choice->output.mime.c_str(), choice->output.mime.size() + 1);
+    for (auto &row : result.outcomes) {
       Check(hooks);
+      active = &row;
       VerifyFolder(job, folder.value);
-      source.Verify();
-    }, [&] { VerifyFolder(job, folder.value); });
-    ++result.completed;
-    result.completedRoots.emplace_back(source.path, destination);
-    if (hooks.fileDone)
-      hooks.fileDone(source.path, destination);
+      row.destination = ConvertOne(job, row.source, folder.value, roster, hooks);
+      row.status = "converted";
+      ++result.completed;
+      result.completedRoots.emplace_back(row.source, row.destination);
+      if (hooks.fileDone) hooks.fileDone(row.source, row.destination);
+      active = nullptr;
+    }
   } catch (const ConversionCancelled &) {
     result.cancelled = true;
+    if (active) active->status = "cancelled";
   } catch (const std::exception &error) {
-    result.errors.push_back(error.what());
-    if (hooks.fileFailed && !job.sources.empty())
-      hooks.fileFailed(job.sources.front(), error.what());
+    if (active) {
+      active->status = dynamic_cast<const OutputNotConfirmed *>(&error) ? "unconfirmed" : "failed";
+      active->detail = error.what();
+      result.errors.push_back(DisplayPathBytes(active->source) + ": " + error.what());
+      if (hooks.fileFailed) hooks.fileFailed(active->source, error.what());
+    } else result.errors.push_back(error.what());
   }
   return result;
 }

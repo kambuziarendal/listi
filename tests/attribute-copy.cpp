@@ -4,6 +4,7 @@
 #include <Node.h>
 #include <TypeConstants.h>
 #include <fs_attr.h>
+#include <cstdarg>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -13,6 +14,132 @@
 #include <vector>
 #include <sys/stat.h>
 #include <unistd.h>
+namespace {
+constexpr timespec kCopyTime{1700000000, 1L << 27}; // Exactly representable by BFS.
+constexpr char kFinalName[] = "test-image.png";
+enum class ExtTrial { Reduced, TruncatedAfterProbe, Substituted, AlteredBytes, AlteredTime };
+
+bool SameNode(const struct stat &a, const struct stat &b) {
+  return a.st_ino == b.st_ino && a.st_dev == b.st_dev;
+}
+
+struct ExtFixture {
+  ExtTrial trial;
+  std::string destination;
+  std::string payload;
+  struct stat directory{}, stage{}, final{};
+  unsigned finalTimeWrites = 0;
+  bool injected = false;
+};
+
+// Enabled only during a trial in its freshly created EXT subdirectory.
+ExtFixture *fixture = nullptr;
+
+void ObserveTime(struct stat &st) {
+  if (!fixture || st.st_mtim.tv_sec != kCopyTime.tv_sec)
+    return;
+  // Inode allocation on Haiku EXT is not deterministic: simulate a stage
+  // that retains the fraction without weakening identity or other metadata.
+  if (SameNode(st, fixture->stage) ||
+      (SameNode(st, fixture->final) && fixture->trial == ExtTrial::TruncatedAfterProbe &&
+       fixture->finalTimeWrites == 1))
+    st.st_mtim.tv_nsec = kCopyTime.tv_nsec;
+}
+}
+
+extern "C" int __real_openat(int, const char *, int, ...);
+extern "C" int __real_fstat(int, struct stat *);
+extern "C" int __real_fstatat(int, const char *, struct stat *, int);
+extern "C" int __real_futimens(int, const timespec *);
+extern "C" ssize_t __real_pread(int, void *, size_t, off_t);
+
+extern "C" int __wrap_openat(int parent, const char *name, int flags, ...) {
+  if (!(flags & O_CREAT))
+    return __real_openat(parent, name, flags);
+  va_list args;
+  va_start(args, flags);
+  const int mode = va_arg(args, int);
+  va_end(args);
+  const int fd = __real_openat(parent, name, flags, mode);
+  if (fixture && fd >= 0 && (flags & O_EXCL)) {
+    struct stat directory;
+    if (__real_fstat(parent, &directory) == 0 && SameNode(directory, fixture->directory)) {
+      if (strncmp(name, ".listi-copy-", 12) == 0)
+        __real_fstat(fd, &fixture->stage);
+      else if (strcmp(name, kFinalName) == 0)
+        __real_fstat(fd, &fixture->final);
+    }
+  }
+  return fd;
+}
+
+extern "C" int __wrap_fstat(int fd, struct stat *st) {
+  const int status = __real_fstat(fd, st);
+  if (status == 0)
+    ObserveTime(*st);
+  return status;
+}
+
+extern "C" int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags) {
+  const int status = __real_fstatat(fd, name, st, flags);
+  if (status == 0)
+    ObserveTime(*st);
+  return status;
+}
+
+extern "C" int __wrap_futimens(int fd, const timespec times[2]) {
+  struct stat st;
+  if (!fixture || !times || __real_fstat(fd, &st) != 0 || !SameNode(st, fixture->final))
+    return __real_futimens(fd, times);
+  // Model an inode where requested fractions are lost. In the regression
+  // trial only the first observation reports support, as though another
+  // writer then reset the fraction on a file that should still have it.
+  const timespec secondsOnly[] = {times[0], {times[1].tv_sec, 0}};
+  ++fixture->finalTimeWrites;
+  return __real_futimens(fd, secondsOnly);
+}
+
+extern "C" ssize_t __wrap_pread(int fd, void *buffer, size_t size, off_t offset) {
+  struct stat st;
+  if (!fixture || offset != 0 || fixture->injected || fixture->trial == ExtTrial::Reduced ||
+      fixture->trial == ExtTrial::TruncatedAfterProbe || __real_fstat(fd, &st) != 0 ||
+      !SameNode(st, fixture->final))
+    return __real_pread(fd, buffer, size, offset);
+
+  const timespec original[] = {st.st_atim, st.st_mtim};
+  switch (fixture->trial) {
+    case ExtTrial::Substituted: {
+      // Replace only this test's named leaf; the reader still owns its fd.
+      const auto path = Listi::Join(fixture->destination, kFinalName);
+      const auto displaced = Listi::Join(fixture->destination, "original-inode");
+      if (rename(path.c_str(), displaced.c_str()) == 0) {
+        const int replacement = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (replacement >= 0) {
+          const bool written = write(replacement, fixture->payload.data(), fixture->payload.size()) ==
+              ssize_t(fixture->payload.size());
+          const bool modeSet = fchmod(replacement, st.st_mode & 07777) == 0;
+          const bool dated = __real_futimens(replacement, original) == 0;
+          fixture->injected = close(replacement) == 0 && written && modeSet && dated;
+        }
+      }
+      break;
+    }
+    case ExtTrial::AlteredBytes:
+      // Leave size and mtime unchanged so only readback detects the byte error.
+      fixture->injected = pwrite(fd, "I", 1, 0) == 1 && __real_futimens(fd, original) == 0;
+      break;
+    case ExtTrial::AlteredTime: {
+      const timespec changed[] = {st.st_atim, {st.st_mtim.tv_sec + 1, 0}};
+      fixture->injected = __real_futimens(fd, changed) == 0;
+      break;
+    }
+    case ExtTrial::Reduced:
+    case ExtTrial::TruncatedAfterProbe:
+      break;
+  }
+  return __real_pread(fd, buffer, size, offset);
+}
+
 int main() {
   char pattern[]="/boot/home/Listi-attributes-XXXXXX";
   char *root=mkdtemp(pattern);if(!root)return 2;
@@ -159,6 +286,9 @@ int main() {
         return std::string(std::istreambuf_iterator<char>(file),
                            std::istreambuf_iterator<char>());
       };
+      const timespec whole[] = {{kCopyTime.tv_sec, 0}, {kCopyTime.tv_sec, 0}};
+      check(utimensat(AT_FDCWD, plain.c_str(), whole, 0) == 0,
+            "set exactly representable timestamp on untagged fixture");
       Listi::Job extCopy{Listi::Action::Copy, {image}, ext};
       const auto limited = Listi::Run(extCopy, {});
       check(limited.completed == 1 && limited.errors.empty() &&
@@ -190,6 +320,88 @@ int main() {
       check(untagged.completed == 1 && untagged.errors.empty() &&
                 !untagged.copyLimitations && bytes(Listi::Join(ext, "untagged")) == "untagged",
             "EXT copy of untagged file completes without metadata warning");
+
+      const timespec fractional[] = {kCopyTime, kCopyTime};
+      struct stat originalStat;
+      const bool dated = utimensat(AT_FDCWD, image.c_str(), fractional, 0) == 0 &&
+          stat(image.c_str(), &originalStat) == 0 &&
+          originalStat.st_mtim.tv_sec == kCopyTime.tv_sec &&
+          originalStat.st_mtim.tv_nsec == kCopyTime.tv_nsec;
+      check(dated, "BFS source has a fixed fractional modification time");
+      if (dated) {
+        const struct {
+          ExtTrial trial;
+          const char *directory;
+          const char *detail;
+        } trials[] = {
+            {ExtTrial::Reduced, "reduced", "whole-second precision"},
+            {ExtTrial::TruncatedAfterProbe, "truncated-later", "published file changed"},
+            {ExtTrial::Substituted, "substituted", "published file changed"},
+            {ExtTrial::AlteredBytes, "altered-bytes", "Published file bytes differ"},
+            {ExtTrial::AlteredTime, "altered-time", "published file changed"},
+        };
+        for (const auto &item : trials) {
+          ExtFixture active{item.trial, Listi::Join(ext, item.directory), payload};
+          const bool created = mkdir(active.destination.c_str(), 0755) == 0 &&
+              stat(active.destination.c_str(), &active.directory) == 0;
+          check(created, "create isolated timestamp trial directory");
+          if (!created)
+            continue;
+          fixture = &active;
+          const auto observed = Listi::Run({Listi::Action::Copy, {image}, active.destination}, {});
+          fixture = nullptr;
+          const auto delivered = Listi::Join(active.destination, kFinalName);
+          struct stat sourceNow, finalNow;
+          char sourceMime[sizeof(mime)]{};
+          check(stat(image.c_str(), &sourceNow) == 0 && SameNode(originalStat, sourceNow) &&
+                    sourceNow.st_mtim.tv_sec == kCopyTime.tv_sec &&
+                    sourceNow.st_mtim.tv_nsec == kCopyTime.tv_nsec &&
+                    sourceNow.st_mode == originalStat.st_mode && bytes(image) == payload &&
+                    imageNode.GetAttrInfo("BEOS:TYPE", &info) == B_OK &&
+                    info.type == B_MIME_STRING_TYPE && info.size == sizeof(mime) &&
+                    imageNode.ReadAttr("BEOS:TYPE", B_MIME_STRING_TYPE, 0, sourceMime,
+                                       sizeof(sourceMime)) == sizeof(sourceMime) &&
+                    memcmp(sourceMime, mime, sizeof(mime)) == 0,
+                "timestamp trial preserves source bytes and metadata");
+          const bool probeAndSet = active.finalTimeWrites >= 2;
+          bool passed;
+          if (item.trial == ExtTrial::Reduced) {
+            passed = probeAndSet && observed.completed == 1 && observed.errors.empty() &&
+                observed.firstUnconfirmedStage.empty() && observed.copyLimitations &&
+                !observed.outcomes.empty() &&
+                observed.outcomes.front().detail.find(item.detail) != std::string::npos &&
+                observed.outcomes.front().detail.find("source attributes were not copied") != std::string::npos &&
+                bytes(delivered) == payload && stat(delivered.c_str(), &finalNow) == 0 &&
+                finalNow.st_mtim.tv_sec == kCopyTime.tv_sec && finalNow.st_mtim.tv_nsec == 0;
+          } else {
+            const bool faultObserved = item.trial == ExtTrial::TruncatedAfterProbe || active.injected;
+            passed = probeAndSet && faultObserved && observed.completed == 0 &&
+                !observed.errors.empty() && observed.errors.front().find(item.detail) != std::string::npos &&
+                !observed.firstUnconfirmedStage.empty() && bytes(observed.firstUnconfirmedStage) == payload;
+            if (item.trial == ExtTrial::Substituted) {
+              struct stat displaced;
+              const auto original = Listi::Join(active.destination, "original-inode");
+              passed = passed && stat(delivered.c_str(), &finalNow) == 0 &&
+                  !SameNode(finalNow, active.final) && bytes(delivered) == payload &&
+                  stat(original.c_str(), &displaced) == 0 && SameNode(displaced, active.final);
+            } else if (item.trial == ExtTrial::AlteredBytes) {
+              auto changed = payload;
+              changed[0] = 'I';
+              passed = passed && bytes(delivered) == changed;
+            }
+          }
+          check(passed, item.directory);
+          if (!passed) {
+            std::cout << "EXT trial " << item.directory << ": final timestamp writes="
+                      << active.finalTimeWrites << ", injected=" << active.injected
+                      << ", completed=" << observed.completed << '\n';
+            for (const auto &error : observed.errors)
+              std::cout << error << '\n';
+            for (const auto &outcome : observed.outcomes)
+              std::cout << outcome.detail << '\n';
+          }
+        }
+      }
 
       Listi::Job extMove{Listi::Action::Move, {image}, ext};
       const auto moved = Listi::Run(extMove, separate);

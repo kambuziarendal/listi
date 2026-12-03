@@ -6,6 +6,7 @@
 #include <Roster.h>
 #include "ArchiveEditor.h"
 #include "ArchiveJobChecks.h"
+#include "HexWindow.h"
 #include "ImagePreview.h"
 #include "InlineAction.h"
 #include "MainWindow.h"
@@ -23,8 +24,10 @@ void Pane::BindTransferDestination(Listi::Job &job) const {
   job.destination = Path();
   if (!job.destination.empty() && job.destination.front() == '/') {
     const auto [device, node] = FolderIdentity();
-    if (!LocationValid() || device < 0 || node < 0 || IsSearchList())
+    if ((!LocationValid() && !IsScanning()) || device < 0 || node < 0 || IsSearchList())
       throw std::runtime_error("Wait for the destination folder to load, or reload it.");
+    if (Listi::InterruptedVolumes().ContainsDevice(device))
+      throw std::runtime_error(Listi::kUnavailableVolumeText);
     job.expectedDestination = {int32_t(device), node};
   } else {
     entries.BindArchiveView(job, job.destination);
@@ -121,6 +124,9 @@ bool Pane::HandleOpenCommand(
   case kFileTypeIcon:
     missingSelection = "Select one local file or folder.";
     break;
+  case kHexView:
+    missingSelection = "Select one local regular file for Hex view.";
+    break;
   case kOpenWith:
     missingSelection = "Select one local file for Open with.";
     break;
@@ -158,6 +164,12 @@ bool Pane::HandleOpenCommand(
         status = be_roster->Launch("application/x-vnd.haiku-filetypes", &refs);
       if (status != B_OK && status != B_ALREADY_RUNNING)
         PostMainWindowNotice("Could not open Haiku FileTypes for this item.");
+    }
+  } else if (action == kHexView) {
+    try {
+      Inspector::OpenHexWindow(path);
+    } catch (const std::exception &error) {
+      PostMainWindowNotice(error.what());
     }
   } else if (action == kOpenWith) {
     OpenWithFile(path);

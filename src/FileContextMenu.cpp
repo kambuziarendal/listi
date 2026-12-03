@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
+#include "ShortcutHintInput.h"
+#include "BoardStatus.h"
 #include "FileContextMenu.h"
 #include "Common.h"
+#include "RecordingMatchWindow.h"
 #include "FolderHistory.h"
 #include "MainWindow.h"
 #include "CopyTextMenu.h"
@@ -52,6 +55,8 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
     add(*views, ViewModeLabel(mode), kGridMode, true, mode, options.view == mode);
   add(*views, ViewModeLabel(FlatMode), kGridMode, options.folderLocal, FlatMode);
   views->AddSeparatorItem();
+  add(*views, "Music columns (Artist, Title, Album, Track)", kMusicColumns,
+      options.musicColumnsAvailable, 0, options.musicColumnsShown);
   add(*views, "Remember view for this folder", kRememberView, true, 0,
       options.rememberView);
   add(*views, "Use pane view for this folder", kForgetView, options.rememberView);
@@ -75,10 +80,12 @@ ContextAction Choose(BPopUpMenu &menu, BPoint screen) {
   auto chosen = menu.Go(screen, false, true, false);
   if (!chosen || !chosen->Message())
     return {};
+  auto *root = dynamic_cast<Listi::ShortcutMenu<BPopUpMenu> *>(chosen->Menu());
+  auto *submenu = dynamic_cast<Listi::ShortcutMenu<BMenu> *>(chosen->Menu());
   return {chosen->Message()->what,
           chosen->Message()->GetBool("folderContext", false),
           chosen->Message()->GetInt32("value", 0),
-          chosen->Message()->GetBool("ascending", true)};
+          chosen->Message()->GetBool("ascending", true), (root && root->MouseChoice()) || (submenu && submenu->MouseChoice())};
 }
 void FileActions(BMenu &menu, const ContextMenuOptions &options) {
   const bool single = options.selected == 1, directory = options.directory;
@@ -96,6 +103,10 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     return;
   }
   add("Open", kInvoke, single);
+  if (options.musicSelection) {
+    add("Recognize music…", kRecognizeMusic);
+    add("Find possible recording matches…", Listi::kMatchRecordings, directory || options.selected > 1);
+  }
   if (single && directory) {
     add("Open in new window", kSelectedBrowser);
     if (options.diskAction == Listi::kUnmountDisk)
@@ -108,6 +119,18 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     add(options.singlePane ? "Preview beside file list" : "Preview in other panel",
         kPreviewOtherPanel, single);
     add("Preview in window", kView, single);
+    add("View as hex", kHexView, single && local);
+    if (options.boardLane >= 0) {
+      auto lanes = new BMenu("Set board status");
+      for (size_t i = 0; i < Listi::kBoardLanes.size(); ++i) {
+        auto message = new BMessage(Listi::kSetBoardStatus);
+        message->AddInt32("value", i);
+        auto item = new BMenuItem(Listi::kBoardLanes[i], message);
+        item->SetMarked(int(i) == options.boardLane);
+        lanes->AddItem(item);
+      }
+      menu.AddItem(lanes);
+    }
     add("Edit", kEdit, single && (local || options.archiveRemove));
     const std::string typeLabel =
         options.fileType.empty()
@@ -134,7 +157,7 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
   add("Create symbolic link...", kCreateLink, single && local);
   add(options.archiveRemove ? "Delete from archive..." : "Move to Trash...",
       kDelete, local || options.archiveRemove);
-  auto archives = new BMenu("Archives");
+  auto archives = new Listi::ShortcutMenu<BMenu>("Archives");
   auto pack = new BMenuItem("Create archive...", new BMessage(kCreateArchive));
   pack->SetEnabled(local);
   archives->AddItem(pack);
@@ -168,7 +191,7 @@ void ContextSelector(BMenu &menu, bool folder, bool hasFiles) {
 }
 } // namespace
 ContextAction ShowContextMenu(BPoint point, const ContextMenuOptions &options) {
-  BPopUpMenu files("File actions", false, false),
+  Listi::ShortcutMenu<BPopUpMenu> files("File actions", false, false),
       folder("Folder actions", false, false);
   ContextSelector(files, false, options.selected != 0);
   ContextSelector(folder, true, options.selected != 0);

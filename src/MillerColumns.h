@@ -18,6 +18,7 @@ public:
   void MakeFocus(bool = true) override;
   void MessageReceived(BMessage *) override;
 
+  PaneEntry *EntryAtScreen(BPoint) const;
   PaneEntry *ScrollRow(const std::string *path, float &top);
   float ContentWidth(float viewport) const;
   BPoint ScrollPosition() const;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <MenuBar.h>
+#include <string>
 
 constexpr uint32 kMoveTabToWindow = 'mtow';
 
@@ -17,13 +18,14 @@ public:
   MainWindowMenu();
 
   void SetTabDestinations(int64 sourceWindow, int side, int64 tab, bool enabled);
-  void SetTransferDirection(const char *direction);
+  void SetTransferDirection(const char *direction, const char *estimate = "");
   void SetWorkspace(const WorkspaceLayout &layout, bool quickView);
   void SetFolderTree(bool available, bool visible);
   void SetPreview(const WorkspaceLayout &layout, bool showingQuickView,
                   bool inspectorDetached = false);
   void SetFileActions(int32 viewMode, bool flat, bool canOpenFlatView,
-                      bool canSaveClipboard, bool canUndoBulkRename);
+                      bool canSaveClipboard, const std::string &undo, int64 undoStep,
+                      const std::string &redo, int64 redoStep);
   void SetFunctionButtonState(bool available, bool requested, bool overflow,
                               bool fullAvailable, bool full);
   void ClearFunctionActions();
@@ -35,7 +37,8 @@ private:
   void AddViewMenu();
   void AddListiMenu();
 
-  BMenuItem *saveClipboardTextItem, *saveClipboardImageItem, *undoBulkRenameItem;
+  BMenuItem *saveClipboardTextItem, *saveClipboardImageItem;
+  BMenuItem *undoFileItem, *redoFileItem;
   BMenuItem *einnMenu, *askrMenu, *tviskiptMenu, *smidjaMenu;
   BMenuItem *previewMenu, *inspectorDockItem, *quickViewMenu, *flatViewItem, *bankToggle,
             *fullBankToggle, *treeToggle;

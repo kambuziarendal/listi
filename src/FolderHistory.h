@@ -24,6 +24,8 @@ public:
   const std::string &SourcePath() const;
   BMessage Points() const;
   BMessage Browse(const std::string &point) const;
+  std::string ReadSavedFile(const std::string &point, const std::string &relative, size_t limit) const;
+  std::string ReadCurrentFile(const std::string &relative, size_t limit) const;
   void Save(const std::atomic_bool &cancel) const;
   // Returns false when the newest saved tree is identical.
   bool SaveAutomatically(const std::atomic_bool &cancel,

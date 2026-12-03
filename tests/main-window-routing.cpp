@@ -34,6 +34,7 @@
 #include <MenuField.h>
 #include <MenuItem.h>
 #include <NodeMonitor.h>
+#include <StringView.h>
 #include <TextControl.h>
 #include <TextView.h>
 #include <Window.h>
@@ -42,16 +43,33 @@
 #include <StringItem.h>
 #include <atomic>
 #include <cassert>
+#include <cerrno>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
+
+// Fail reads only on the disposable checksum fixture; direct permission bits
+// are not a reliable way to force I/O failure when running as Haiku's user.
+static std::atomic<dev_t> manifestInputDevice{-1};
+static std::atomic<ino_t> unreadableManifestInput{0};
+extern "C" ssize_t __real_read(int, void *, size_t);
+extern "C" ssize_t __wrap_read(int fd, void *bytes, size_t count) {
+  const ino_t inode = unreadableManifestInput.load();
+  struct stat st;
+  if (inode && !fstat(fd, &st) && st.st_dev == manifestInputDevice.load() && st.st_ino == inode) {
+    errno = EIO;
+    return -1;
+  }
+  return __real_read(fd, bytes, count);
+}
 
 // Inject a different fixture identity at a UI message boundary, never by
 // replacing a live directory. Both fixture directories stay in place.
@@ -136,10 +154,21 @@ static void CheckToolPlacement(BWindow *window) {
   auto *bottom = window->FindView("bottom workspace tools");
   auto *bank = window->FindView("workspace action buttons");
   auto *transfer = window->FindView("panel transfer target");
-  assert(top && bottom && bank && transfer && transfer->Parent() == top &&
-         bottom->CountChildren() == 2);
-  auto *command = dynamic_cast<BTextControl *>(bottom->ChildAt(1));
+  assert(top && bottom && bank && transfer && transfer->Parent() == top && bank->Parent() == bottom);
+  BTextControl *command = nullptr;
+  for (int32 i = 0; auto *child = bottom->ChildAt(i); ++i) {
+    auto *field = dynamic_cast<BTextControl *>(child);
+    if (field && field->Label() && std::string(field->Label()) == "Command:") command = field;
+  }
   assert(command);
+  // A dock also owns optional selection actions and custom toolbar containers;
+  // they must occupy no visible space in this default layout.
+  auto checkDock = [&](BView *dock) {
+    for (int32 i = 0; auto *child = dock->ChildAt(i); ++i) {
+      if (child != bank && child != transfer && child != command)
+        assert(child->IsHidden(child));
+    }
+  };
   command->SetText("echo retained draft");
   for (bool above : {true, false}) {
     WorkspaceLayout layout;
@@ -154,8 +183,9 @@ static void CheckToolPlacement(BWindow *window) {
     window->MessageReceived(&apply);
     auto *target = above ? top : bottom;
     auto *empty = above ? bottom : top;
-    assert(target->CountChildren() == (above ? 3 : 2) &&
-           empty->CountChildren() == (above ? 0 : 1));
+    checkDock(target);
+    checkDock(empty);
+    assert(transfer->Parent() == top && bank->Parent() != empty && command->Parent() != empty);
     assert(target->GetLayout()->ItemAt(0)->View() == bank && bank->Parent() == target &&
            command->Parent() == target);
     assert(std::string(command->Text()) == "echo retained draft");
@@ -403,8 +433,27 @@ static void CheckFloatingInspector(BApplication &app) {
 }
 
 static void CheckWindowCLIQuit(BApplication &app) {
-  auto *window = CreateMainWindow(Preferences{}, BMessenger{}, {}, false, {}, false);
-  auto *other = CreateMainWindow(Preferences{}, BMessenger{}, {}, false, {}, false);
+  char temp[] = "/tmp/Listi-cli-quit-XXXXXX";
+  assert(mkdtemp(temp));
+  const auto root = std::filesystem::canonical(temp);
+  const std::string left = (root / "owner-left").string();
+  const std::string right = (root / "owner-right").string();
+  const std::string independent = (root / "survivor-left").string();
+  for (const auto &folder : {left, right, independent})
+    assert(std::filesystem::create_directory(folder));
+  Preferences prefs;
+  prefs.workspace = Workspace::tviskipt;
+  auto *window = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  auto *other = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  auto pane = [](BWindow &browser, int side) -> Pane & {
+    auto *panel = dynamic_cast<Listi::PanelTools *>(browser.FindView(
+        side == 0 ? "first panel tools" : "second panel tools"));
+    assert(panel && panel->Current() == Listi::PanelPage::Files);
+    return panel->Files();
+  };
+  pane(*window, 0).Navigate(left.c_str());
+  pane(*window, 1).Navigate(right.c_str());
+  pane(*other, 0).Navigate(independent.c_str());
   auto startCLI = [](BWindow &owner, uint32 action, int lister) {
     BMessage open(action);
     open.AddInt32("terminal lister", lister);
@@ -413,40 +462,86 @@ static void CheckWindowCLIQuit(BApplication &app) {
   BMessenger owner(window), survivor(other), detached;
   window->Show();
   other->Show();
+  auto wait = [&](const char *step, auto condition) {
+    for (int i = 0; i < 250; ++i) {
+      if (condition()) {
+        fprintf(stderr, "PASS CLI quit: %s\n", step);
+        return;
+      }
+      snooze(20000);
+    }
+    fprintf(stderr, "FAIL CLI quit: %s\n", step);
+    for (auto target : {owner, detached, survivor}) {
+      if (target.LockTargetWithTimeout(500000) != B_OK) {
+        fprintf(stderr, "  window missing or busy\n");
+        continue;
+      }
+      BLooper *looper = nullptr;
+      target.Target(&looper);
+      auto &browser = *static_cast<BWindow *>(looper);
+      auto *notice = dynamic_cast<BTextView *>(browser.FindView("operation attention text"));
+      fprintf(stderr, "  %s; notice=%s\n", browser.Title(), notice ? notice->Text() : "");
+      for (int side : {0, 1}) {
+        auto *cli = dynamic_cast<Listi::TerminalPanel *>(browser.FindView(Listi::TerminalName(side)));
+        if (cli)
+          fprintf(stderr, "    %s active=%d visible=%d start='%s'\n", cli->Name(),
+                  cli->Active(), !cli->IsHidden(), cli->StartFolder().c_str());
+      }
+      looper->Unlock();
+    }
+    assert(false && "Timed out waiting for CLI quit state");
+  };
+  auto ready = [&](BWindow &browser, int side, const std::string &path) {
+    if (browser.LockWithTimeout(500000) != B_OK)
+      return false;
+    auto &files = pane(browser, side);
+    const bool ok = files.Path() == path && files.LocationValid() && !files.IsScanning();
+    browser.Unlock();
+    return ok;
+  };
+  wait("fixture folders are listed in all three Files panes", [&] {
+    return ready(*window, 0, left) && ready(*window, 1, right) && ready(*other, 0, independent);
+  });
+  // Keep the original concurrent starts on independent window loopers.
   startCLI(*window, Listi::kLeftCLI, 0);
   startCLI(*window, Listi::kShowFloatingTerminal, 1);
   startCLI(*other, Listi::kLeftCLI, 0);
 
-  auto wait = [](auto condition) {
-    for (int i = 0; i < 250; ++i) {
-      if (condition())
-        return;
-      snooze(20000);
-    }
-    assert(false && "Timed out waiting for CLI quit state");
-  };
-  auto findWindow = [&](const std::string &title, bool prefix = false) {
+  auto findWindow = [&](const std::string &title) {
     for (int32 i = 0; i < app.CountWindows(); ++i) {
       auto *candidate = app.WindowAt(i);
-      if (candidate && candidate->Title() && (prefix ? std::string(candidate->Title()).find(title) == 0 : candidate->Title() == title))
-        return BMessenger(candidate);
+      if (!candidate)
+        continue;
+      BMessenger target(candidate);
+      if (target.LockTargetWithTimeout(0) != B_OK)
+        continue;
+      const bool matches = candidate->Title() && title == candidate->Title();
+      candidate->Unlock();
+      if (matches)
+        return target;
     }
     return BMessenger{};
   };
-  auto hasCLI = [](BMessenger target, int lister) {
+  auto hasCLI = [](BMessenger target, int lister, const std::string &folder) {
     if (target.LockTargetWithTimeout(500000) != B_OK)
       return false;
     BLooper *looper = nullptr;
     target.Target(&looper);
+    auto &browser = *static_cast<BWindow *>(looper);
     auto *terminal = dynamic_cast<Listi::TerminalPanel *>(
-        static_cast<BWindow *>(looper)->FindView(Listi::TerminalName(lister)));
-    const bool active = terminal && terminal->Active() && !terminal->IsHidden();
+        browser.FindView(Listi::TerminalName(lister)));
+    const bool active = terminal && terminal->Active() && !terminal->IsHidden() &&
+                        terminal->StartFolder() == folder;
     looper->Unlock();
     return active;
   };
-  wait([&] {
-    detached = findWindow(std::string(Listi::TerminalName(1)) + " | Tab 1: ", true);
-    return hasCLI(owner, 0) && hasCLI(detached, 1) && hasCLI(survivor, 0);
+  wait("owner left shell active and visible in owner-left", [&] { return hasCLI(owner, 0, left); });
+  wait("owner right shell detached from Tab 1 in owner-right", [&] {
+    detached = findWindow(std::string(Listi::TerminalName(1)) + " | Tab 1: owner-right");
+    return hasCLI(detached, 1, right);
+  });
+  wait("independent left shell active and visible in survivor-left", [&] {
+    return hasCLI(survivor, 0, independent);
   });
 
   auto withTabs = [](BMessenger target, auto action) {
@@ -478,13 +573,13 @@ static void CheckWindowCLIQuit(BApplication &app) {
   const auto tabsIntact = [&](BWindow &, Listi::FolderTabs &tabs) {
     return tabs.Count() == 12 && tabs.CanReopen() && tabs.ActiveId() == activeTab;
   };
-  assert(hasCLI(owner, 0) && hasCLI(detached, 1) && hasCLI(survivor, 0));
+  assert(hasCLI(owner, 0, left) && hasCLI(detached, 1, right) && hasCLI(survivor, 0, independent));
   puts("Tab overflow and background close leave docked and detached CLIs active");
 
   for (int answer : {0, 1}) {
     assert(owner.SendMessage(B_QUIT_REQUESTED) == B_OK);
     BMessenger alert;
-    wait([&] {
+    wait(answer == 0 ? "Cancel dialog presented" : "Confirm dialog presented", [&] {
       alert = findWindow("Close CLI sessions?");
       return alert.IsValid();
     });
@@ -497,16 +592,18 @@ static void CheckWindowCLIQuit(BApplication &app) {
            (answer == 0 ? "Cancel" : "Close CLI and window"));
     assert(dialog->ButtonAt(answer)->Invoke() == B_OK);
     looper->Unlock();
-    wait([&] { return !alert.IsValid(); });
+    wait(answer == 0 ? "Cancel dialog dismissed" : "Confirm dialog dismissed", [&] { return !alert.IsValid(); });
     if (answer == 0) {
-      assert(hasCLI(owner, 0) && hasCLI(detached, 1) && hasCLI(survivor, 0));
+      assert(hasCLI(owner, 0, left) && hasCLI(detached, 1, right) && hasCLI(survivor, 0, independent));
       assert(withTabs(owner, tabsIntact));
     }
   }
-  wait([&] { return !owner.IsValid() && !detached.IsValid(); });
-  assert(hasCLI(survivor, 0));
+  wait("confirmed owner and detached window closed", [&] { return !owner.IsValid() && !detached.IsValid(); });
+  assert(hasCLI(survivor, 0, independent));
   assert(other->Lock());
   other->Quit();
+  for (const auto &folder : {left, right, independent, root.string()})
+    assert(rmdir(folder.c_str()) == 0);
   puts("Window quit: Cancel preserves CLIs; confirm closes this window's CLIs only");
 }
 
@@ -672,13 +769,15 @@ int main(int argc, char **argv) {
   pane->Navigate(temp);
   window->Show();
   assert(window->Lock());
-  auto waitFor = [&](auto condition) {
+  auto waitFor = [&](auto condition, std::function<void()> onTimeout = {}) {
     for (int i = 0; i < 200 && !condition(); ++i) {
       window->Unlock();
       snooze(25000);
       assert(window->Lock());
     }
-    assert(condition());
+    const bool ready = condition();
+    if (!ready && onTimeout) onTimeout();
+    assert(ready);
   };
   waitFor([&] { return !pane->IsScanning(); });
   {
@@ -717,6 +816,266 @@ int main(int argc, char **argv) {
     }
     assert(std::filesystem::remove_all(storePath) > 0);
   }
+  // Invoke the Files menu after selecting each fixture in the actual pane.
+  {
+    char hexRoot[] = "/boot/home/Listi-hex-routing-XXXXXX";
+    assert(mkdtemp(hexRoot));
+    std::string bytes(255, 'a');
+    bytes += std::string("\x7e\0\xff!", 4);
+    for (const char *name : {"sample.txt", "sample"}) {
+      std::ofstream output(std::string(hexRoot) + "/" + name, std::ios::binary);
+      assert(output.write(bytes.data(), bytes.size()));
+    }
+    pane->Navigate(hexRoot);
+    waitFor([&] { return !pane->IsScanning(); });
+    for (const char *name : {"sample.txt", "sample"}) {
+      assert(pane->MatchPattern(name, true) == 1);
+      auto *hexAction = menu->FindItem("View as hex");
+      assert(hexAction && hexAction->Message()->what == kHexView && hexAction->IsEnabled());
+      assert(static_cast<BInvoker *>(hexAction)->Invoke() == B_OK);
+      BWindow *viewer = nullptr;
+      const std::string title = std::string("Hex view: ") + name;
+      waitFor([&] {
+        for (int32 i = 0; i < app.CountWindows(); ++i) {
+          auto *candidate = app.WindowAt(i);
+          if (candidate && candidate->Title() == title)
+            viewer = candidate;
+        }
+        return viewer != nullptr;
+      });
+      assert(viewer->Lock());
+      auto *hex = dynamic_cast<BTextView *>(viewer->FindView("hex bytes"));
+      auto *next = dynamic_cast<BButton *>(viewer->FindView("hex next"));
+      auto *previous = dynamic_cast<BButton *>(viewer->FindView("hex previous"));
+      auto *position = dynamic_cast<BStringView *>(viewer->FindView("hex position"));
+      assert(hex && !hex->IsEditable() && next && previous && position);
+      const std::string first = hex->Text();
+      assert(first.find("00000000000000F0") != std::string::npos &&
+             first.find("|aaaaaaaaaaaaaaa~|") != std::string::npos);
+      assert(!previous->IsEnabled() && next->IsEnabled() && next->Invoke() == B_OK);
+      viewer->Unlock();
+      waitFor([&] {
+        assert(viewer->Lock());
+        bool done = !next->IsEnabled();
+        viewer->Unlock();
+        return done;
+      });
+      assert(viewer->Lock());
+      const std::string last = hex->Text();
+      assert(last.find("0000000000000100  00 FF 21 ") == 0 &&
+             last.find("|..!|") != std::string::npos);
+      assert(std::string(position->Text()) == "Bytes 256 to 258 of 259");
+      assert(previous->IsEnabled() && previous->Invoke() == B_OK);
+      viewer->Unlock();
+      waitFor([&] {
+        assert(viewer->Lock());
+        bool done = first == hex->Text();
+        viewer->Unlock();
+        return done;
+      });
+      assert(viewer->Lock());
+      viewer->Quit();
+      std::ifstream original(std::string(hexRoot) + "/" + name, std::ios::binary);
+      assert(std::string(std::istreambuf_iterator<char>(original), {}) == bytes);
+    }
+    pane->Navigate(temp);
+    waitFor([&] { return !pane->IsScanning(); });
+    assert(std::filesystem::remove_all(hexRoot) == 3);
+    puts("Files > View as hex reads both pages without changing text or extensionless files");
+  }
+  {
+    char root[] = "/boot/home/Listi-checksum-routing-XXXXXX";
+    assert(mkdtemp(root));
+    const std::string folder = root, manifest = folder + "/checksums.sha256";
+    const std::map<std::string, std::string> files = {
+        {"empty selected", ""}, {"changed selected", "123456789"}, {"missing selected", "present"},
+        {"unreadable selected", "read fault"}, {"unselected", "untouched"}};
+    for (const auto &file : files)
+      assert(std::ofstream(folder + "/" + file.first) << file.second);
+    auto read = [](const std::string &path) {
+      std::ifstream stream(path, std::ios::binary);
+      assert(stream);
+      return std::string(std::istreambuf_iterator<char>(stream), {});
+    };
+    pane->Navigate(root);
+    waitFor([&] { return !pane->IsScanning(); });
+    assert(pane->MatchPattern("* selected", true) == 4);
+    auto invoke = [&](uint32 action, const char *title) {
+      auto trace = [&](const char *stage) {
+        fprintf(stderr, "Manifest %s: action=0x%08x title=%s folder=%s enabled=%d scanning=%d revision=%lld selected:",
+                stage, unsigned(action), title, pane->Path(), item(action)->IsEnabled(),
+                pane->IsScanning(), (long long)pane->SelectionRevision());
+        for (const auto &path : pane->Selected()) fprintf(stderr, " [%s]", path.c_str());
+        fprintf(stderr, "\n");
+      };
+      trace("invoke");
+      assert(static_cast<BInvoker *>(item(action))->Invoke() == B_OK);
+      BWindow *dialog = nullptr;
+      waitFor([&] {
+        for (int32 i = 0; i < app.CountWindows(); ++i) {
+          auto *candidate = app.WindowAt(i);
+          if (candidate && !strcmp(candidate->Title(), title)) dialog = candidate;
+        }
+        return dialog != nullptr;
+      }, [&] { trace("timeout"); });
+      return dialog;
+    };
+    // The dialog has frozen its inputs. Leave the watched folder before
+    // writing there; re-enter it to select from the new directory snapshot.
+    auto leaveManifestFolder = [&] {
+      pane->Navigate(temp);
+      waitFor([&] { return !pane->IsScanning() && !strcmp(pane->Path(), temp); });
+    };
+    auto createManifest = [&](uint32 action, const char *title, const std::string &targetPath) {
+      BWindow *create = invoke(action, title);
+      leaveManifestFolder();
+      assert(create->Lock());
+      auto *save = dynamic_cast<BButton *>(create->FindView("manifest run"));
+      auto *destination = dynamic_cast<BTextControl *>(create->FindView("manifest path"));
+      auto *summary = dynamic_cast<BStringView *>(create->FindView("manifest status"));
+      assert(save && destination && summary && destination->Text() == targetPath);
+      assert(static_cast<BInvoker *>(save)->Invoke() == B_OK);
+      create->Unlock();
+      waitFor([&] {
+        assert(create->Lock());
+        const bool done = !strcmp(summary->Text(), "Saved manifest for 4 files.");
+        create->Unlock();
+        return done;
+      });
+      assert(create->Lock());
+      create->Quit();
+    };
+    createManifest(kCreateChecksumManifest, "Create SHA-256 manifest", manifest);
+    pane->Navigate(root);
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("* selected", false) == 4; });
+    assert(pane->MatchPattern("* selected", true) == 4);
+    const std::string sfvPath = folder + "/checksums.sfv";
+    createManifest(kCreateSfvManifest, "Create SFV manifest", sfvPath);
+    const std::string sfvBytes = read(sfvPath);
+    assert(sfvBytes.find("changed selected CBF43926\n") != std::string::npos &&
+           sfvBytes.find("empty selected 00000000\n") != std::string::npos &&
+           sfvBytes.find("unselected") == std::string::npos);
+    const std::string saved = read(manifest);
+    assert(saved.find("unselected") == std::string::npos);
+    for (const auto &file : files)
+      if (file.first != "unselected") assert(saved.find(file.first) != std::string::npos);
+    pane->Navigate(root);
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("checksums.sha256", false) == 1; });
+    assert(pane->MatchPattern("checksums.sha256", true) == 1);
+    auto *verify = invoke(kVerifyChecksumManifest, "Verify SHA-256 manifest");
+    auto statusIs = [&](const char *expected) {
+      assert(verify->Lock());
+      auto label = dynamic_cast<BStringView *>(verify->FindView("manifest status"));
+      const bool equal = label && !strcmp(label->Text(), expected);
+      verify->Unlock();
+      return equal;
+    };
+    waitFor([&] { return statusIs("Verified: all 4 entries match."); });
+    leaveManifestFolder();
+    assert(std::ofstream(folder + "/changed selected") << "modified");
+    assert(!unlink((folder + "/missing selected").c_str()));
+    struct stat bad;
+    assert(!stat((folder + "/unreadable selected").c_str(), &bad));
+    manifestInputDevice.store(bad.st_dev);
+    unreadableManifestInput.store(bad.st_ino);
+    assert(verify->Lock());
+    auto again = dynamic_cast<BButton *>(verify->FindView("manifest run"));
+    assert(again && static_cast<BInvoker *>(again)->Invoke() == B_OK);
+    verify->Unlock();
+    waitFor([&] { return statusIs("Not verified: 1 of 4 entries match."); });
+    unreadableManifestInput.store(0);
+    assert(verify->Lock());
+    const auto checkResultsAndClose = [&] {
+      auto table = dynamic_cast<BColumnListView *>(verify->FindView("manifest rows"));
+      assert(table && table->CountRows() == 4);
+      std::map<std::string, std::string> observed;
+      for (int i = 0; i < table->CountRows(); ++i) {
+        auto *row = table->RowAt(i);
+        observed[static_cast<BStringField *>(row->GetField(0))->String()] =
+            static_cast<BStringField *>(row->GetField(1))->String();
+      }
+      const std::map<std::string, std::string> expected = {
+          {"empty selected", "Match"}, {"changed selected", "Changed"},
+          {"missing selected", "Missing"}, {"unreadable selected", "Unreadable"}};
+      assert(observed == expected);
+      verify->Quit();
+    };
+    checkResultsAndClose();
+    pane->Navigate(root);
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("checksums.sfv", false) == 1; });
+    assert(pane->MatchPattern("checksums.sfv", true) == 1);
+    unreadableManifestInput.store(bad.st_ino);
+    verify = invoke(kVerifySfvManifest, "Verify SFV manifest");
+    waitFor([&] { return statusIs("Not verified: 1 of 4 entries match."); });
+    unreadableManifestInput.store(0);
+    assert(verify->Lock());
+    checkResultsAndClose();
+    assert(read(sfvPath) == sfvBytes);
+    puts("Files menu creates and verifies SFV CRC-32 for selected files: match, changed, missing, unreadable");
+    assert(read(manifest) == saved && read(folder + "/empty selected").empty() &&
+           read(folder + "/changed selected") == "modified" &&
+           read(folder + "/unreadable selected") == "read fault" &&
+           read(folder + "/unselected") == "untouched" &&
+           access((folder + "/missing selected").c_str(), F_OK) != 0);
+    // Set up this input outside the watched checksum folder before opening it.
+    // A late refresh from the checksum writes must not consume the split selection.
+    const std::string pieces = folder + "/split-fixture";
+    assert(std::filesystem::create_directory(pieces));
+    const std::string source = pieces + "/piece source";
+    // Write outside the watched source folder so Split cannot schedule a
+    // refresh between selecting the parts manifest and dispatching Combine.
+    const std::string set = folder + "/piece source.parts";
+    const std::string bytes("ab\0cdEFGH", 9), joined = folder + "/piece result";
+    assert(std::ofstream(source, std::ios::binary).write(bytes.data(), bytes.size()));
+    pane->Navigate(pieces.c_str());
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("piece source", false) == 1; });
+    assert(pane->MatchPattern("piece source", true) == 1);
+    auto *splitFile = invoke(kSplitFile, "Split file");
+    assert(splitFile->Lock());
+    auto *size = dynamic_cast<BTextControl *>(splitFile->FindView("part size"));
+    auto *splitButton = dynamic_cast<BButton *>(splitFile->FindView("manifest run"));
+    auto *destination = dynamic_cast<BTextControl *>(splitFile->FindView("manifest path"));
+    assert(size && splitButton && destination && destination->Text() == source + ".parts");
+    destination->SetText(set.c_str());
+    size->SetText("4");
+    assert(static_cast<BInvoker *>(splitButton)->Invoke() == B_OK);
+    splitFile->Unlock();
+    auto waitStatus = [&](BWindow *dialog, const char *value) {
+      waitFor([&] {
+        assert(dialog->Lock());
+        auto *label = dynamic_cast<BStringView *>(dialog->FindView("manifest status"));
+        const bool done = label && !strcmp(label->Text(), value);
+        dialog->Unlock();
+        return done;
+      });
+    };
+    waitStatus(splitFile, "Saved 3 parts and manifest.listi-parts.");
+    assert(splitFile->Lock());
+    splitFile->Quit();
+    assert(read(set + "/part-00001") == bytes.substr(0, 4));
+    assert(read(set + "/part-00002") == bytes.substr(4, 4));
+    assert(read(set + "/part-00003") == bytes.substr(8));
+    pane->Navigate(set.c_str());
+    waitFor([&] { return !pane->IsScanning() && pane->MatchPattern("manifest.listi-parts", false) == 1; });
+    assert(pane->MatchPattern("manifest.listi-parts", true) == 1);
+    auto *combine = invoke(kCombineParts, "Combine file parts");
+    assert(combine->Lock());
+    auto *joinButton = dynamic_cast<BButton *>(combine->FindView("manifest run"));
+    destination = dynamic_cast<BTextControl *>(combine->FindView("manifest path"));
+    assert(joinButton && destination);
+    destination->SetText(joined.c_str());
+    assert(static_cast<BInvoker *>(joinButton)->Invoke() == B_OK);
+    combine->Unlock();
+    waitStatus(combine, "Saved new file. Combined SHA-256 matches the original.");
+    assert(combine->Lock());
+    combine->Quit();
+    assert(read(joined) == bytes && read(source) == bytes);
+    puts("Files menu splits a binary file into three parts and combines its manifest into one new verified file");
+    pane->Navigate(temp);
+    waitFor([&] { return !pane->IsScanning(); });
+    assert(std::filesystem::remove_all(folder) == 15);
+    puts("Files menu creates a selection-only SHA-256 manifest and checks match, changed, missing and read failure without writes");
+  }
   assert(pane->MatchPattern("visible.txt", true) == 1);
   // Haiku can resolve /tmp through an alias when loading the folder.
   const auto selected = pane->Selected();
@@ -724,7 +1083,11 @@ int main(int argc, char **argv) {
                          std::string(pane->Path()) + "/visible.txt"});
   workspace(Workspace::tviskipt);
   const std::string previousRight = rightPane->Path();
-  rightPane->Navigate(otherFolder.c_str());
+  char compareTarget[] = "/tmp/listi-compare-routing-XXXXXX";
+  assert(mkdtemp(compareTarget));
+  const std::string compareMarker = std::string(compareTarget) + "/another.zip";
+  assert(std::filesystem::copy_file(marker, compareMarker));
+  rightPane->Navigate(compareTarget);
   waitFor([&] { return !rightPane->IsScanning(); });
   for (int focus = 0; focus < 2; ++focus) {
     send(kCompareFolders);
@@ -751,7 +1114,10 @@ int main(int argc, char **argv) {
     assert(dialog->Lock());
     auto *rows = dynamic_cast<BColumnListView *>(dialog->FindView("folder comparison results"));
     auto *detail = dynamic_cast<BTextView *>(dialog->FindView("compare detail"));
+    auto *summary = dynamic_cast<BTextView *>(dialog->FindView("compare summary"));
     assert(rows && detail);
+    assert(rows->ColumnAt(4)->IsVisible() && summary &&
+           std::string(summary->Text()).find("Select missing files to copy left to right.") != std::string::npos);
     int verified = 0;
     for (int32 i = 0; i < rows->CountRows(); ++i) {
       auto *row = rows->RowAt(i);
@@ -761,12 +1127,16 @@ int main(int argc, char **argv) {
       const bool onLeft = name == "visible.txt";
       assert(std::string(static_cast<BStringField *>(row->GetField(1))->String()) ==
              (onLeft ? "Only in left" : "Only in right"));
+      const std::string expectedPlan = onLeft ? "Copy candidate" : "Keep on right";
+      assert(std::string(static_cast<BStringField *>(row->GetField(4))->String()) == expectedPlan);
       rows->DeselectAll();
       rows->AddToSelection(row);
       BMessage selectedRow('cmse');
       dialog->MessageReceived(&selectedRow);
-      const auto expected = onLeft ? "Left: " + file : "Right: " + marker;
+      const auto expected = onLeft ? "Left: " + file
+                                   : "Right: " + std::string(rightPath->Text()) + "/another.zip";
       assert(std::string(detail->Text()).find(expected) != std::string::npos);
+      assert(std::string(detail->Text()).find("Left to right plan: " + expectedPlan) != std::string::npos);
       ++verified;
     }
     assert(verified == 2);
@@ -775,7 +1145,8 @@ int main(int argc, char **argv) {
   }
   rightPane->Navigate(previousRight.c_str());
   waitFor([&] { return !rightPane->IsScanning(); });
-  puts("Folder comparison keeps paths, rows and details on their physical side with either panel active");
+  assert(std::filesystem::remove_all(compareTarget) == 2);
+  puts("Folder comparison preview keeps paths, rows and details on their physical side with either panel active");
   // Use the actual File view menu in each workspace. A recursive snapshot
   // must replace only the active file list, never open another window.
   for (auto mode : {Workspace::einn, Workspace::askr, Workspace::tviskipt,
@@ -1161,8 +1532,9 @@ int main(int argc, char **argv) {
   assert(stat(elsewhere.c_str(), &alternateFolder) == 0);
   assert(displayedFolder.st_dev == alternateFolder.st_dev &&
          displayedFolder.st_ino != alternateFolder.st_ino);
-  auto *jobHistory = dynamic_cast<BTextView *>(window->FindView("history"));
-  assert(jobHistory);
+  auto *recentEvents = dynamic_cast<BListView *>(window->FindView("recent events"));
+  auto *attention = dynamic_cast<BTextView *>(window->FindView("operation attention text"));
+  assert(recentEvents && attention);
   // Exercise the same selection, inline prompt and queue as the Rename action.
   for (const bool directory : {false, true}) {
     const std::string oldLeaf = directory ? "ui-folder" : "ui-file";
@@ -1220,18 +1592,14 @@ int main(int argc, char **argv) {
     send(test.command);
     auto *accept = promptButton(test.button);
     assert(accept);
-    const std::string previousJobs = jobHistory->Text();
+    const int32 previousEvents = recentEvents->CountItems();
     FixtureFolderIdentity accepted(test.acceptance, "destinationNode",
                                    displayedFolder.st_ino, alternateFolder.st_ino);
     window->AddFilter(&accepted);
     assert(accept->Invoke() == B_OK);
     waitFor([&] {
-      const std::string current = jobHistory->Text();
-      if (!accepted.seen || current.size() <= previousJobs.size())
-        return false;
-      const auto added = current.size() - previousJobs.size();
-      return current.compare(added, previousJobs.size(), previousJobs) == 0 &&
-             current.find("destination changed") < added;
+      return accepted.seen && recentEvents->CountItems() > previousEvents &&
+             std::string(attention->Text()).find("destination changed") != std::string::npos;
     });
     assert(window->RemoveFilter(&accepted));
     waitFor([&] { return !pane->IsScanning(); });

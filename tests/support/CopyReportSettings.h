@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <String.h>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <stdexcept>
+
+extern "C" BString __real__Z12SettingsPathPKc(const char *);
+
+// GUI tests create ordinary copy jobs. Never retain their paths in, or prune,
+// the developer's real copy history; leave unrelated settings routing alone.
+inline BString AuditSettingsPath(const char *name) {
+  if (strcmp(name, "Listi_copy_reports") != 0 && strcmp(name, "Listi_copy_timings") != 0)
+    return __real__Z12SettingsPathPKc(name);
+  struct TempDirectory {
+    std::filesystem::path path;
+    TempDirectory() {
+      char scratch[] = "/tmp/listi-audit-copy-reports-XXXXXX";
+      if (!mkdtemp(scratch)) throw std::runtime_error("Cannot isolate copy history");
+      path = std::filesystem::canonical(scratch);
+    }
+    ~TempDirectory() {
+      std::error_code ignored;
+      std::filesystem::remove_all(path, ignored);
+    }
+  };
+  static const TempDirectory temp;
+  return (temp.path / name).c_str();
+}

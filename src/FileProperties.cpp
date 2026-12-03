@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "FileProperties.h"
+#include "VirtualFile.h"
+#include "Utf8Prefix.h"
+#include "PlainUtf8.h"
 #include <Entry.h>
 #include <File.h>
 #include <FindDirectory.h>
@@ -7,6 +10,7 @@
 #include <Path.h>
 #include <fs_attr.h>
 #include <fs_index.h>
+#include <fs_info.h>
 #include <Volume.h>
 #include <Query.h>
 #include <algorithm>
@@ -68,44 +72,6 @@ bool Decode(const std::vector<uint8> &bytes, std::string &out) {
     out = std::to_string(value);
   return true;
 }
-bool ValidText(const std::string &text) {
-  // Reject malformed UTF-8 and invisible control characters, except text layout.
-  for (size_t i = 0; i < text.size();) {
-    uint8 c = text[i++];
-    if (c < 0x80) {
-      if ((c < 32 && c != '\n' && c != '\r' && c != '\t') || c == 127)
-        return false;
-      continue;
-    }
-    unsigned count;
-    uint32 code, min;
-    if (c >= 0xc2 && c <= 0xdf) {
-      count = 1;
-      code = c & 31;
-      min = 0x80;
-    } else if (c >= 0xe0 && c <= 0xef) {
-      count = 2;
-      code = c & 15;
-      min = 0x800;
-    } else if (c >= 0xf0 && c <= 0xf4) {
-      count = 3;
-      code = c & 7;
-      min = 0x10000;
-    } else
-      return false;
-    if (i + count > text.size())
-      return false;
-    while (count--) {
-      uint8 next = text[i++];
-      if ((next & 0xc0) != 0x80)
-        return false;
-      code = (code << 6) | (next & 63);
-    }
-    if (code < min || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
-      return false;
-  }
-  return true;
-}
 bool Text(FileAttribute &a) {
   switch (a.type) {
   case B_STRING_TYPE: {
@@ -118,7 +84,7 @@ bool Text(FileAttribute &a) {
       return false;
     std::string decoded(reinterpret_cast<const char *>(a.bytes.data()),
                         a.bytes.size() - 1);
-    if (!ValidText(decoded))
+    if (!ValidPlainUtf8(decoded))
       return false;
     a.text = std::move(decoded);
     return true;
@@ -143,13 +109,6 @@ bool Text(FileAttribute &a) {
   default:
     return false;
   }
-}
-std::string Date(time_t value) {
-  char out[64];
-  struct tm time {};
-  localtime_r(&value, &time);
-  strftime(out, sizeof(out), "%Y-%m-%d %H:%M:%S", &time);
-  return out;
 }
 bool Equal(const FileAttribute &a, const FileAttribute &b) {
   return a.name == b.name && a.type == b.type && a.size == b.size &&
@@ -182,7 +141,7 @@ std::string AttributeTypeName(type_code type) {
   }
 }
 std::vector<uint8> EncodeAttribute(type_code type, const std::string &text) {
-  if (text.size() > MaxText || !ValidText(text))
+  if (text.size() > MaxText || !ValidPlainUtf8(text))
     throw std::runtime_error(
         "Value exceeds 4096 bytes or is not valid plain UTF-8 text.");
   if (type == B_STRING_TYPE) {
@@ -296,31 +255,67 @@ FileAttribute PropertySession::Attribute(const std::string &name) {
   }
   return a;
 }
-std::string AttributeCell(BNode &node, const char *name, type_code *type) {
+std::string LocalFileDate(int64 seconds) {
+  const auto value = static_cast<time_t>(seconds);
+  struct tm local {};
+  char out[64];
+  if (int64(value) != seconds || !localtime_r(&value, &local) ||
+      !strftime(out, sizeof(out), "%Y-%m-%d %H:%M:%S", &local))
+    return {};
+  return out;
+}
+std::string AttributeCell(BNode &node, const char *name, type_code *type, type_code expectedType) {
   if (type)
     *type = 0;
   attr_info info;
   auto status = node.GetAttrInfo(name, &info);
+  if (expectedType && (status != B_OK || info.type != expectedType))
+    return {};
   if (status == B_ENTRY_NOT_FOUND)
     return "(missing)";
   if (status != B_OK)
     return "(unavailable)";
   FileAttribute value;
   value.type = info.type;
-  if (info.size < 0 || info.size > off_t(MaxText + 1))
-    return AttributeTypeName(info.type) + " (" + std::to_string(info.size) +
+  const bool oversized = info.size > off_t(MaxText);
+  if (info.size < 0 || (oversized && info.type != B_STRING_TYPE))
+    return expectedType ? "" : AttributeTypeName(info.type) + " (" + std::to_string(info.size) +
            " bytes)";
-  value.bytes.resize(info.size);
-  if (info.size && node.ReadAttr(name, info.type, 0, value.bytes.data(),
-                                 info.size) != info.size)
-    return "(changed)";
+  // List columns are previews, not editors. For a long string read only
+  // the visible prefix plus one byte to locate a UTF-8 boundary.
+  const size_t count = oversized ? AttributeColumnPreviewBytes + 1 : size_t(info.size);
+  value.bytes.resize(count);
+  if (count && node.ReadAttr(name, info.type, 0, value.bytes.data(), count) != ssize_t(count))
+    return expectedType ? "" : "(changed)";
+  if (oversized) {
+    std::string_view prefix(reinterpret_cast<const char *>(value.bytes.data()), count);
+    const size_t keep = Utf8PrefixBytes(prefix, AttributeColumnPreviewBytes);
+    // A valid character can straddle the cutoff by at most three bytes.
+    // Leave an invalid run intact for Text() to reject.
+    if (AttributeColumnPreviewBytes - keep <= 3)
+      value.bytes.resize(keep);
+  }
+  // Haiku Mail writes TIME attributes in both native time_t and legacy
+  // 32-bit widths. The renderer formats this signed value in local time
+  // and compares the original seconds (not the formatted date).
+  if (value.type == B_TIME_TYPE &&
+      (Decode<int32>(value.bytes, value.text) || Decode<int64>(value.bytes, value.text))) {
+    if (type) *type = B_TIME_TYPE;
+    return value.text;
+  }
+  // Native taggers can omit the CSTR terminator. Apply the same display
+  // rules to manual and suggested columns, without changing editability.
+  if (value.type == B_STRING_TYPE && (oversized || (!value.bytes.empty() && value.bytes.back() != 0)))
+    value.bytes.push_back(0);
   if (!Text(value))
-    return AttributeTypeName(info.type) + " (" + std::to_string(info.size) +
+    return expectedType ? "" : AttributeTypeName(info.type) + " (" + std::to_string(info.size) +
            " bytes)";
   if (type)
     *type = info.type;
   if (value.text.empty())
-    return "(empty)";
+    return expectedType ? "" : "(empty)";
+  if (oversized)
+    value.text += "…";
   std::replace_if(
       value.text.begin(), value.text.end(),
       [](char c) { return c == '\n' || c == '\r' || c == '\t'; }, ' ');
@@ -411,14 +406,17 @@ PropertySnapshot PropertySession::Read() {
   Require(node.GetStat(&result.stat), "Read file properties");
   result.writableKind =
       S_ISREG(result.stat.st_mode) || S_ISDIR(result.stat.st_mode);
+  fs_info volume {};
+  result.supportsFileComment = S_ISREG(result.stat.st_mode) &&
+      fs_stat_dev(result.stat.st_dev, &volume) == B_OK && !strcmp(volume.fsh_name, "bfs");
   std::ostringstream info;
   info << (S_ISDIR(result.stat.st_mode)   ? "Folder"
            : S_ISLNK(result.stat.st_mode) ? "Symbolic link"
                                           : "File")
        << " | " << result.stat.st_size << " bytes (entry size) | owner "
        << result.stat.st_uid << " | group " << result.stat.st_gid
-       << "\nModified: " << Date(result.stat.st_mtime)
-       << " | Created: " << Date(result.stat.st_crtime);
+       << "\nModified: " << LocalFileDate(result.stat.st_mtime)
+       << " | Created: " << LocalFileDate(result.stat.st_crtime);
   if (S_ISLNK(result.stat.st_mode)) {
     char link[PATH_MAX];
     auto n = readlink(path.c_str(), link, sizeof(link));
@@ -457,17 +455,51 @@ PropertySnapshot PropertySession::Read() {
   Guard();
   return result;
 }
-void PropertySession::Change(const FileAttribute *expected,
-                             const std::string &name, type_code type,
-                             const std::vector<uint8> *bytes, bool remove) {
-  if (name.empty() || name.size() >= B_ATTR_NAME_LENGTH || !ValidText(name) ||
+void ValidateAttributeName(const std::string &name) {
+  if (name.empty() || name.size() >= B_ATTR_NAME_LENGTH || !ValidPlainUtf8(name) ||
       name.find_first_of("\n\r\t") != std::string::npos || Reserved(name))
     throw std::runtime_error(
         "Choose an ordinary attribute name. Native system attributes are read-only here.");
+}
+
+std::optional<FileAttribute> PropertySession::Inspect(const std::string &name,
+                                                      int64 device, int64 inode, bool *writableKind) {
+  Guard();
+  if (identity.device != device || int64(identity.node) != inode)
+    throw std::runtime_error("Search result was replaced.");
+  if (writableKind) {
+    struct stat st;
+    Require(node.GetStat(&st), "Inspect node kind");
+    *writableKind = S_ISREG(st.st_mode) || S_ISDIR(st.st_mode);
+  }
+  BVolume volume(identity.device);
+  Require(volume.InitCheck(), "Inspect attribute volume");
+  if (!volume.KnowsAttr())
+    throw std::runtime_error("Volume does not support attributes.");
+  attr_info info;
+  const auto status = node.GetAttrInfo(name.c_str(), &info);
+  std::optional<FileAttribute> value;
+  if (status != B_ENTRY_NOT_FOUND) {
+    Require(status, "Read attribute information");
+    value = Attribute(name);
+  }
+  Guard();
+  return value;
+}
+
+struct stat PropertySession::Change(const FileAttribute *expected,
+                                    const std::string &name, type_code type,
+                                    const std::vector<uint8> *bytes, bool remove,
+                                    const struct stat *revision) {
+  if (expected && type != expected->type)
+    throw std::runtime_error("Existing attribute types cannot be changed here.");
+  ValidateAttributeName(name);
   NodeLock lock(node);
   Guard();
   struct stat st;
   Require(node.GetStat(&st), "Read file mode");
+  if (revision && !SameLocalRevision(*revision, st))
+    throw std::runtime_error("File changed since the preview. Reopen it.");
   if (!(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)))
     throw std::runtime_error("Link and special-file attributes are read-only.");
   attr_info info;
@@ -546,6 +578,16 @@ void PropertySession::Change(const FileAttribute *expected,
         "Cannot flush metadata recovery record. Nothing changed. Record: " +
         recovery);
   Guard();
+  if (revision) {
+    struct stat now;
+    Require(node.GetStat(&now), "Recheck file revision");
+    if (!SameLocalRevision(*revision, now)) {
+      // No mutation was attempted, so the old snapshot must not be offered
+      // as recovery for someone else's newer edit.
+      unlink(recovery.c_str());
+      throw std::runtime_error("The file changed since the preview. No attribute was written by this step.");
+    }
+  }
   if (expected && !Equal(*expected, Attribute(name)))
     throw std::runtime_error(
         "Attribute changed before saving. Recovery record: " + recovery);
@@ -567,8 +609,17 @@ void PropertySession::Change(const FileAttribute *expected,
       }
       if (verified) {
         Guard();
+        if (revision) {
+          struct stat after;
+          Require(node.GetStat(&after), "Verify file revision");
+          // An attribute write is allowed to advance only the change time.
+          st.st_ctim = after.st_ctim;
+          if (!SameLocalRevision(st, after))
+            throw std::runtime_error("The file changed during the attribute write.");
+          st = after;
+        }
         unlink(recovery.c_str());
-        return;
+        return st;
       }
     }
   } catch (
@@ -583,11 +634,14 @@ void PropertySession::Change(const FileAttribute *expected,
 void PropertySession::Save(const FileAttribute *expected,
                            const std::string &name, type_code type,
                            const std::string &text) {
-  if (expected && type != expected->type)
-    throw std::runtime_error(
-        "Existing attribute types cannot be changed here.");
   auto bytes = EncodeAttribute(type, text);
   Change(expected, name, type, &bytes, false);
+}
+struct stat PropertySession::SaveAtRevision(const FileAttribute *expected,
+    const std::string &name, type_code type, const std::string &text,
+    const struct stat &revision) {
+  const auto bytes = EncodeAttribute(type, text);
+  return Change(expected, name, type, &bytes, false, &revision);
 }
 void PropertySession::Remove(const FileAttribute &expected) {
   Change(&expected, expected.name, expected.type, nullptr, true);

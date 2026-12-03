@@ -1,33 +1,44 @@
 // SPDX-License-Identifier: MIT
 #include "BulkRename.h"
+#include "BulkRenameInternal.h"
 #include "JobSnapshot.h"
 #include "NamedEntry.h"
+#include "RenameDate.h"
 #include <deque>
+#include <fs_info.h>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <sys/stat.h>
 
 namespace Listi {
-namespace {
+namespace BulkRenameInternal {
 bool SameNode(const struct stat &st, const NodeIdentity &identity) {
   return st.st_dev == static_cast<dev_t>(identity.device) &&
          st.st_ino == static_cast<ino_t>(identity.inode);
 }
 
-bool InspectSource(const Job &job, const std::string &source) {
-  const auto before = Leaf(source);
-  const auto original = job.expectedSources.find(source);
-  struct stat st;
-  if (before.empty() || before == "." || before == ".." ||
-      Join(job.destinationFolder, before) != source ||
-      original == job.expectedSources.end() || lstat(source.c_str(), &st) ||
-      !SameNode(st, original->second))
-    throw std::runtime_error("The selected entry changed or is unavailable.");
-  if (S_ISDIR(st.st_mode) &&
-      st.st_dev != static_cast<dev_t>(job.expectedDestination.device))
-    throw std::runtime_error("Mounted volumes cannot be renamed.");
-  return S_ISDIR(st.st_mode);
+std::string Stamp(const struct stat &st) {
+  std::ostringstream out;
+  out << st.st_dev << ':' << st.st_ino << ':' << st.st_mode << ':' << st.st_nlink
+      << ':' << st.st_uid << ':' << st.st_gid << ':' << st.st_size
+      << ':' << st.st_mtim.tv_sec << ':' << st.st_mtim.tv_nsec
+      << ':' << st.st_ctim.tv_sec << ':' << st.st_ctim.tv_nsec
+      << ':' << st.st_crtim.tv_sec << ':' << st.st_crtim.tv_nsec;
+  return out.str();
+}
+
+void RequireRegular(const struct stat &st, const Job &job) {
+  if (!S_ISREG(st.st_mode) || st.st_dev != static_cast<dev_t>(job.expectedDestination.device))
+    throw std::runtime_error("Bulk rename supports ordinary files on the selected volume.");
+  if (st.st_nlink != 1)
+    throw std::runtime_error("Files with multiple hard links are not supported by bulk rename.");
+  fs_info volume{};
+  if (fs_stat_dev(st.st_dev, &volume) ||
+      (volume.flags & (B_FS_IS_READONLY | B_FS_IS_SHARED)) ||
+      !(volume.flags & B_FS_HAS_ATTR))
+    throw std::runtime_error("Bulk rename requires a writable local volume with Haiku attributes.");
 }
 
 void InspectFolder(const Job &job) {
@@ -40,11 +51,12 @@ void InspectFolder(const Job &job) {
     throw std::runtime_error("The selected folder changed or is unavailable.");
 }
 
-std::string NewName(const std::string &leaf, bool folder,
+std::string NewName(const std::string &path, const struct stat &source,
                     const BulkRenameOptions &options, size_t index) {
+  const auto leaf = Leaf(path);
   std::string stem = leaf, extension;
   const auto dot = leaf.find_last_of('.');
-  if (!folder && dot != std::string::npos && dot > 0 && dot + 1 < leaf.size()) {
+  if (!S_ISDIR(source.st_mode) && dot != std::string::npos && dot > 0 && dot + 1 < leaf.size()) {
     stem = leaf.substr(0, dot);
     extension = leaf.substr(dot);
   }
@@ -62,7 +74,19 @@ std::string NewName(const std::string &leaf, bool folder,
       number.insert(0, options.digits - number.size(), '0');
     number.insert(0, " ");
   }
-  return options.prefix + stem + options.suffix + number + extension;
+  std::string prefix = options.prefix, suffix = options.suffix;
+  if (options.expandDate) {
+    const auto date = S_ISREG(source.st_mode) ? LocalCalendarDate(source.st_mtime) : "";
+    prefix = ExpandRenameDate(prefix, date);
+    suffix = ExpandRenameDate(suffix, date);
+  }
+  if (options.expandCapture && (prefix.find("{exifdate}") != std::string::npos ||
+                                suffix.find("{exifdate}") != std::string::npos)) {
+    const auto date = ReadRenameCaptureDate(path, source);
+    prefix = ExpandCaptureDate(prefix, date);
+    suffix = ExpandCaptureDate(suffix, date);
+  }
+  return prefix + stem + suffix + number + extension;
 }
 
 // A target may be occupied only by the exact selected name that will move.
@@ -112,7 +136,9 @@ void CheckTargets(BulkRenamePreview &preview) {
   }
 }
 
-} // namespace
+} // namespace BulkRenameInternal
+
+using namespace BulkRenameInternal;
 
 Job FreezeBulkRename(const std::string &folder,
                      const std::vector<std::string> &selection,
@@ -134,7 +160,7 @@ Job FreezeBulkRename(const std::string &folder,
   FreezeLocalJob(job, folder);
   InspectFolder(job);
   for (const auto &source : selection)
-    InspectSource(job, source);
+    InspectRenameSource(job, source);
   return job;
 }
 
@@ -143,9 +169,11 @@ BulkRenamePreview PreviewBulkRename(const Job &job,
   BulkRenamePreview preview;
   preview.job = job;
   preview.job.bulkNames.clear();
+  preview.job.bulkMusicTemplate = options.musicTemplate;
+  preview.job.bulkSourceStamps.clear();
   try {
     InspectFolder(job);
-    if (options.number && (options.digits < 1 || options.digits > 9))
+    if (!options.musicTemplate && options.number && (options.digits < 1 || options.digits > 9))
       throw std::runtime_error("Number width must be from 1 to 9.");
   } catch (const std::runtime_error &error) {
     preview.error = error.what();
@@ -155,12 +183,20 @@ BulkRenamePreview PreviewBulkRename(const Job &job,
     const auto &source = job.sources[i];
     BulkRenameRow row{Leaf(source), "", ""};
     try {
-      const auto folder = InspectSource(job, source);
+      const auto metadata = InspectRenameSource(job, source);
       const auto override = options.overrides.find(source);
-      row.after = override == options.overrides.end()
-                      ? NewName(row.before, folder, options, i)
-                      : override->second;
+      if (options.musicTemplate)
+        row.after = MusicName(source, metadata, *options.musicTemplate);
+      else if (override != options.overrides.end())
+        row.after = override->second;
+      else
+        row.after = NewName(source, metadata, options, i);
+      if (row.before != row.after)
+        RequireRegular(metadata, job);
+      if (Stamp(InspectRenameSource(job, source)) != Stamp(metadata))
+        throw std::runtime_error("The selected entry changed during preview.");
       preview.job.bulkNames.emplace(source, row.after);
+      preview.job.bulkSourceStamps.emplace(source, Stamp(metadata));
     } catch (const std::runtime_error &error) {
       row.error = error.what();
     }
@@ -170,23 +206,4 @@ BulkRenamePreview PreviewBulkRename(const Job &job,
   return preview;
 }
 
-Result RunBulkRename(const Job &job, const Hooks &hooks) {
-  Result result;
-  if (hooks.proceed && !hooks.proceed()) {
-    result.cancelled = true;
-    return result;
-  }
-  // O_EXCL claims a name only at creation. Another writer can replace a
-  // placeholder before rename(), which would then overwrite their entry.
-  // A regular-file placeholder cannot be replaced by a directory either.
-  // Keep apply and undo read-only, including jobs from older versions.
-  result.errors.push_back(kBulkRenamePreviewOnly);
-  for (const auto &source : job.sources) {
-    const auto name = job.bulkNames.find(source);
-    const auto target = name == job.bulkNames.end() ? std::string() :
-                        Join(job.destinationFolder, name->second);
-    result.outcomes.push_back({source, target, "unprocessed", kBulkRenamePreviewOnly});
-  }
-  return result;
-}
 } // namespace Listi

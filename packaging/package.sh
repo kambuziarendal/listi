@@ -13,8 +13,31 @@ stage=$(mktemp -d build/package.XXXXXX)
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 mkdir -p "$stage/apps" "$stage/data/licenses" "$stage/data/deskbar/menu/Applications" "$stage/documentation/packages/listi"
 cp "$1" "$stage/apps/Listi"
+# Include Listi in FileTypes even before its first launch. Use Haiku's
+# system definitions for lookup, but write only to the staged MIME database.
+(
+    cd "$stage"
+    mkdir -p data/mime_db
+    mimeset -f --all --mimedb data/mime_db \
+        --mimedb "$(finddir B_SYSTEM_DATA_DIRECTORY)/mime_db" apps/Listi
+    entry=data/mime_db/application/x-vnd.kambuzi-lister
+    catattr -r META:FILE_TYPES "$entry" > /dev/null
+    # The generated app hint points into this temporary staging directory.
+    rmattr META:PPATH "$entry"
+    if [ -e data/mime_db/application/x-vnd.be-directory ]; then
+        echo 'Refusing to package a replacement for the system Folder type.' >&2
+        exit 1
+    fi
+)
 mkdir -p "$stage/lib/listi"
+private_headers="$(finddir B_SYSTEM_DEVELOP_DIRECTORY)/headers/private"
+"${CXX:-g++}" -std=c++17 -Wall -Wextra -Wno-multichar \
+    -isystem "$private_headers/app" \
+    packaging/RefreshFolderRegistration.cpp -o "$stage/lib/listi/RefreshFolderRegistration" -lbe
 cp "${1%/*}/ListiHistory" "$stage/lib/listi/ListiHistory"
+cp tools/listi-music-lookup.py tools/listi-album-edition.py tools/listi-recording-match.py tools/listi_audio_format.py "$stage/lib/listi/"
+mkdir -p "$stage/boot/post-install"
+cp packaging/register-listi-types.sh "$stage/boot/post-install/"
 cp PackageInfo "$stage/.PackageInfo"
 cp LICENSE "$stage/data/licenses/MIT"
 cp src/vendor/p7zip/copying.txt "$stage/data/licenses/LGPL-2.1"
@@ -22,6 +45,7 @@ docdir="$stage/documentation/packages/listi"
 cp README.md CHANGELOG.md CONTRIBUTING.md "$docdir/"
 mkdir -p "$docdir/docs/screenshots" "$docdir/reference"
 cp docs/*.md "$docdir/docs/"
+cp -R docs/field-tests "$docdir/docs/"
 cp docs/screenshots/CREDITS.md docs/screenshots/*.png "$docdir/docs/screenshots/"
 cp -R src/vendor/p7zip "$docdir/reference/p7zip"
 mkdir "$docdir/reference/libvterm"

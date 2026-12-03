@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "VirtualFile.h"
+#include "CompareGhosts.h"
 #include <functional>
+#include <map>
+#include <memory>
 #include <thread>
 #include <string>
 #include <vector>
@@ -19,21 +22,65 @@ enum class CompareState {
   Unverified,
   Error
 };
+enum class ComparePlan {
+  None,
+  CopyFile,
+  MissingFolder,
+  MissingLocalFile,
+  LocalNotListed,
+  KeepRight,
+  KeepLeft,
+  Conflict,
+  UncheckedContent,
+  Review
+};
+enum class ComparePlanScope { NotLocal, Local, ZipToLocal, FtpToLocal, GitHubToLocal, Overlapping };
+struct ComparedFolder {
+  std::string path, canonical;
+  dev_t device = -1;
+  ino_t node = -1;
+};
+class PinnedDirectory;
+struct ComparedFile {
+  FileEntry remoteEntry;
+  struct stat revision {};
+  std::vector<std::shared_ptr<const PinnedDirectory>> sourceParents, destinationParents;
+  std::vector<std::string> missingFolders; // Relative to the destination comparison root.
+};
 struct CompareEntry {
   std::string relative, left, right, leftHash, rightHash, detail;
   CompareState state = CompareState::Error;
   int64_t leftBytes = -1, rightBytes = -1;
+  ComparePlan plan = ComparePlan::None;
+  std::shared_ptr<const ComparedFile> copyFile;
+  std::string copyOutcome;
 };
 struct CompareRequest {
   std::string left, right;
   bool checksum = false;
   size_t entryLimit = 100000;
+  bool rightToLeft = false, collectGhosts = false;
 };
 struct CompareResult {
   std::vector<CompareEntry> entries;
+  ComparedFolder leftFolder, rightFolder;
+  GhostSnapshot ghosts;
+  bool rightToLeft = false;
+  bool ftpRowsValidated = false; // Both visible inventories were read and rechecked.
+  bool CanCopy() const { return HasCopyPlan() && (complete || ftpRowsValidated); }
+  bool HasPlan() const { return HasCopyPlan() || planScope == ComparePlanScope::GitHubToLocal; }
+  bool HasCopyPlan() const {
+    return planScope == ComparePlanScope::Local || planScope == ComparePlanScope::ZipToLocal ||
+           planScope == ComparePlanScope::FtpToLocal || (planScope == ComparePlanScope::GitHubToLocal && checksum);
+  }
+  const ComparedFolder &Source() const { return rightToLeft ? rightFolder : leftFolder; }
+  const ComparedFolder &Destination() const { return rightToLeft ? leftFolder : rightFolder; }
+  std::string gitHubTreeIdentity; // Selected folder tree ID and account generation.
+  std::string zipVersion; // Nonempty only for a ZIP-to-local plan.
   bool complete = false, cancelled = false, checksum = false;
   size_t different = 0, verified = 0, sizeOnly = 0, unverified = 0;
   std::string error;
+  ComparePlanScope planScope = ComparePlanScope::NotLocal;
 };
 struct CompareRows {
   std::vector<size_t> indices;
@@ -43,7 +90,13 @@ CompareRows SelectCompareRows(const CompareResult &, bool showMatches,
                               size_t limit);
 CompareResult CompareFolders(const CompareRequest &,
                              const TransferControl & = {});
+struct ComparedCopyBatch {
+  std::map<std::string, std::shared_ptr<const PinnedDirectory>> createdFolders;
+};
+std::string CopyComparedFile(const CompareResult &, size_t index, const TransferControl &,
+                             ComparedCopyBatch *batch = nullptr);
 const char *CompareLabel(CompareState);
+const char *ComparePlanLabel(ComparePlan);
 bool CompareMatch(CompareState);
 } // namespace Listi
 class BWindow;
@@ -52,3 +105,5 @@ using CompareThreadFactory = std::thread (*)(std::function<void()>);
 BWindow *OpenFolderCompare(const std::string &left, const std::string &right,
                            CompareThreadFactory startThread);
 bool FolderCompareBusy();
+BWindow *OpenPanelFolderCompare(const std::string &left, const std::string &right,
+                                Listi::GhostPublisher leftPane, Listi::GhostPublisher rightPane);

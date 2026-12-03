@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Park a staged-file flush without needing a particular USB driver failure.
 #include "RemovableCopy.h"
+#include "Sha256.h"
 #include "UnavailableVolume.h"
 #ifdef __HAIKU__
 #include <Errors.h>
@@ -115,13 +116,17 @@ int main() {
       if (reading)
         stallRead = in;
     }
+    Listi::Sha256 digest;
     size_t bytes = 0;
     Listi::WriteRemovableStagingFile(in, out, before, [&](size_t count) {
       bytes += count;
       std::lock_guard<std::mutex> lock(mutex);
       if (stall && entered)
         throw std::runtime_error("simulated media disconnect");
-    });
+    }, false, Listi::StagingPermissions::Preserve, false, &digest);
+    Listi::Sha256 expected;
+    expected.Update(payload.data(), payload.size());
+    Require(digest.Finish() == expected.Finish(), "completed removable stream captures the delivered SHA-256");
     return bytes;
   };
   for (int fault : {0, 1, 2}) {

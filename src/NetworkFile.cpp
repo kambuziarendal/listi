@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "DynamicLibrary.h"
 #include "CurlLibrary.h"
+#include "GitHubFile.h"
+#include "FtpSnapshot.h"
+#include "GitHubAccount.h"
+#include "GitHubSnapshot.h"
 #include "SftpFile.h"
 #include "VirtualFile.h"
 #include <algorithm>
@@ -212,25 +216,31 @@ struct CurlSession {
   DynamicLibrary &lib = Curl();
   CURL *curl = nullptr;
   Connection auth;
+  FtpSnapshot::Readers ftpObservers;
   const TransferControl &control;
   DataSink sink;
   std::exception_ptr failure;
   char error[CURL_ERROR_SIZE] = {};
   curl_slist *commands = nullptr;
   explicit CurlSession(const Location &l, const TransferControl &c)
-      : auth(GetConnection(l.URL(), c.connectionAttempt)), control(c) {
+      : control(c) {
     curl = NewCurlHandle();
     try {
       Set(CURLOPT_URL, l.URL().c_str());
-      Set(CURLOPT_USERNAME, auth.username.c_str());
-      Set(CURLOPT_PASSWORD, auth.password.c_str());
+      if (l.scheme == "ftps") UseFtpTrustStore(curl);
+      if (l.scheme == "ftp") ftpObservers = FtpSnapshot::Watching(l, true);
+      if (!l.GitHub()) {
+        auth = GetConnection(l.URL(), c.connectionAttempt);
+        Set(CURLOPT_USERNAME, auth.username.c_str());
+        Set(CURLOPT_PASSWORD, auth.password.c_str());
+      }
       Set(CURLOPT_ERRORBUFFER, error);
       Set(CURLOPT_NOSIGNAL, 1L);
       Set(CURLOPT_CONNECTTIMEOUT, 10L);
       Set(CURLOPT_LOW_SPEED_LIMIT, 1L);
       Set(CURLOPT_LOW_SPEED_TIME, 20L);
       Set(CURLOPT_FOLLOWLOCATION, 0L);
-      Set(CURLOPT_PROTOCOLS_STR, "ftp,ftps");
+      Set(CURLOPT_PROTOCOLS_STR, l.GitHub() ? "https" : "ftp,ftps");
       Set(CURLOPT_WRITEFUNCTION, &Write);
       Set(CURLOPT_WRITEDATA, this);
       Set(CURLOPT_XFERINFOFUNCTION, &Progress);
@@ -293,6 +303,15 @@ struct CurlSession {
       Set(CURLOPT_TIMEOUT_MS, control.cleanup->TimeoutMs());
     }
     auto r = LIBCALL(lib, curl_easy_perform)(curl);
+    if (r != CURLE_OK && !ftpObservers.empty() && !failure) {
+      long reply = 0;
+      LIBCALL(lib, curl_easy_getinfo)(curl, CURLINFO_RESPONSE_CODE, &reply);
+      if (reply == 421 || reply == 530 || reply == 532 || r == CURLE_LOGIN_DENIED ||
+          r == CURLE_COULDNT_CONNECT || r == CURLE_COULDNT_RESOLVE_HOST ||
+          r == CURLE_OPERATION_TIMEDOUT || r == CURLE_RECV_ERROR || r == CURLE_SEND_ERROR ||
+          r == CURLE_GOT_NOTHING || r == CURLE_PARTIAL_FILE)
+        FtpSnapshot::Failed(ftpObservers);
+    }
     if (failure)
       std::rethrow_exception(failure);
     if (r != CURLE_OK && !(missingOK && r == CURLE_REMOTE_FILE_NOT_FOUND) &&
@@ -363,7 +382,7 @@ FileEntry ParseList(const std::string &line, const Location &l, bool mlsd) {
   if (mlsd) {
     e.sizeKnown = false;
     auto at = line.find(' ');
-    if (at == std::string::npos)
+    if (at == std::string::npos || at == 0 || line[at - 1] != ';' || at + 1 == line.size())
       throw std::runtime_error("Invalid FTP MLSD response");
     e.name = line.substr(at + 1);
     std::string facts = line.substr(0, at);
@@ -375,8 +394,8 @@ FileEntry ParseList(const std::string &line, const Location &l, bool mlsd) {
         end = facts.size();
       auto fact = facts.substr(i, end - i);
       auto eq = fact.find('=');
-      auto key = fact.substr(0, eq),
-           v = eq == std::string::npos ? "" : fact.substr(eq + 1);
+      if (eq == std::string::npos || !eq) throw std::runtime_error("Invalid FTP MLSD fact");
+      auto key = fact.substr(0, eq), v = fact.substr(eq + 1);
       std::transform(key.begin(), key.end(), key.begin(),
                      [](unsigned char c) { return std::tolower(c); });
       if (key == "type") {
@@ -454,9 +473,10 @@ FileEntry ParseList(const std::string &line, const Location &l, bool mlsd) {
   e.path = ChildLocation(l.URL(), e.name);
   return e;
 }
+} // namespace
+
 // MLSD is a listing, not an exact lookup. MLST asks the server to
 // resolve the requested spelling, including on case-insensitive volumes.
-enum class FtpLookup { Found, Missing, Unsupported };
 FtpLookup LookupFtpName(const Location &l, FileEntry &entry, const TransferControl &control) {
   auto root = l;
   root.path = "/";
@@ -503,9 +523,9 @@ FtpLookup LookupFtpName(const Location &l, FileEntry &entry, const TransferContr
         last.compare(0, 4, "504 ") == 0)
       return FtpLookup::Unsupported;
   }
+  if (last.rfind("550 ", 0) == 0) FtpSnapshot::Failed(probe.ftpObservers, &l.path);
   throw std::runtime_error("FTP server did not confirm the state of this name: " + l.URL());
 }
-} // namespace
 bool RecheckFtpListingEntry(const Location &location, FileEntry &current,
                             const TransferControl &control) {
   const auto result = LookupFtpName(location, current, control);
@@ -514,6 +534,87 @@ bool RecheckFtpListingEntry(const Location &location, FileEntry &current,
   // A server can implement MLSD but not MLST. Re-read its directory rather
   // than certifying the old entry or treating command rejection as absence.
   return StatNetwork(location, current, control);
+}
+
+std::string GitHubLoginRequest(GitHubLoginEndpoint endpoint, const std::string &form,
+                               const std::string &token, const TransferControl &control) {
+  Location github;
+  github.scheme = "https";
+  CurlSession request(github, control);
+  const bool user = endpoint == GitHubLoginEndpoint::User;
+  const char *url = user ? "https://api.github.com/user" :
+      endpoint == GitHubLoginEndpoint::DeviceCode ? "https://github.com/login/device/code" :
+                                                   "https://github.com/login/oauth/access_token";
+  request.Set(CURLOPT_URL, url);
+  request.Set(CURLOPT_USERAGENT, "Listi");
+  request.Set(CURLOPT_TIMEOUT, 30L);
+  request.Command("Accept: application/json");
+  if (user)
+    request.Command("Authorization: Bearer " + token);
+  else
+    request.Set(CURLOPT_POSTFIELDS, form.c_str());
+  request.Set(CURLOPT_HTTPHEADER, request.commands);
+  std::string body;
+  request.sink = [&](const char *p, size_t n) {
+    if (n > 65536 - body.size()) throw std::runtime_error("Invalid GitHub response.");
+    body.append(p, n);
+  };
+  try {
+    request.Perform();
+  } catch (const std::runtime_error &) {
+    throw std::runtime_error("GitHub sign-in request failed. Check the connection and retry.");
+  }
+  long code = 0;
+  LIBCALL(request.lib, curl_easy_getinfo)(request.curl, CURLINFO_RESPONSE_CODE, &code);
+  if (code != 200 && !(endpoint == GitHubLoginEndpoint::Exchange && code == 400))
+    throw std::runtime_error("GitHub did not accept the sign-in request (HTTP " +
+                             std::to_string(code) + ").");
+  return body;
+}
+
+void GetGitHubObject(const Location &repository, const std::string &object, bool raw,
+                     const DataSink &sink, const TransferControl &control) {
+  const auto access = CurrentGitHubAccess();
+  auto guarded = control;
+  guarded.proceed = [&] { return access.epoch == gitHubEpoch.load() &&
+                                 (!control.proceed || control.proceed()); };
+  CurlSession request(repository, guarded);
+  const auto url = "https://api.github.com/repos/" + repository.repository + "/git/" + object;
+  request.Set(CURLOPT_URL, url.c_str());
+  request.Set(CURLOPT_USERAGENT, "Listi");
+  request.Command(raw ? "Accept: application/vnd.github.raw+json" : "Accept: application/vnd.github+json");
+  request.Set(CURLOPT_HTTPHEADER, request.commands);
+  request.Set(CURLOPT_FAILONERROR, 1L);
+  if (!access.token.empty()) {
+    request.Command("Authorization: Bearer " + access.token);
+    request.Set(CURLOPT_HTTPHEADER, request.commands);
+  }
+  request.sink = sink;
+  auto status = [&] {
+    long code = 0;
+    LIBCALL(request.lib, curl_easy_getinfo)(request.curl, CURLINFO_RESPONSE_CODE, &code);
+    return code;
+  };
+  try {
+    request.Perform();
+  } catch (const std::runtime_error &error) {
+    const long code = status();
+    if (code == 401 || code == 403 || code == 404 || code == 429)
+      GitHubObservations::Failed(repository.repository, access.epoch, !access.token.empty() && code != 429, code == 401);
+    if (code == 403 || code == 429)
+      throw std::runtime_error("GitHub denied access or limited API requests (HTTP " +
+                               std::to_string(code) + "). Try again later.");
+    if (code == 401)
+      throw std::runtime_error("GitHub no longer accepts this sign-in. Log out and sign in again (HTTP 401).");
+    if (code == 404)
+      throw std::runtime_error("GitHub repository or object is unavailable with the current GitHub access (HTTP 404).");
+    if (!access.token.empty())
+      throw std::runtime_error("GitHub request failed. Check the connection and the repository access.");
+    throw std::runtime_error(std::string("GitHub request failed: ") + error.what());
+  }
+  guarded.Check();
+  if (status() != 200)
+    throw std::runtime_error("Unexpected GitHub HTTP response: " + std::to_string(status()));
 }
 
 bool NetworkAvailable(const std::string &s) {
@@ -526,6 +627,8 @@ static std::vector<FileEntry> ListNetworkEntries(const Location &l, const Transf
   if (method)
     *method = ListingMethod::Provider;
   c.Check();
+  if (l.GitHub())
+    return ListGitHub(l, c);
   if (l.scheme == "sftp")
     return ListSftp(l, c);
   std::vector<FileEntry> out;
@@ -608,6 +711,8 @@ static std::vector<FileEntry> ListNetworkEntries(const Location &l, const Transf
     fetch(nullptr);
   if (method)
     *method = mlsd ? ListingMethod::FtpMlsd : ListingMethod::FtpList;
+  if (mlsd && !listing.empty() && listing.back() != '\n')
+    throw std::runtime_error("Incomplete final line in the FTP MLSD listing.");
   std::istringstream lines(listing);
   std::string line;
   while (std::getline(lines, line)) {
@@ -637,6 +742,8 @@ std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
 bool StatNetwork(const Location &l, FileEntry &e, const TransferControl &c,
                  const FileEntry *discovered) {
   c.Check();
+  if (l.GitHub())
+    return StatGitHub(l, e, c);
   if (l.scheme == "sftp")
     return StatSftp(l, e, c);
   if (l.scheme == "smb") {
@@ -683,6 +790,8 @@ bool StatNetwork(const Location &l, FileEntry &e, const TransferControl &c,
 }
 void ReadNetwork(const Location &l, const DataSink &sink,
                  const TransferControl &c) {
+  if (l.GitHub())
+    return ReadGitHub(l, sink, c);
   if (l.scheme == "sftp")
     return ReadSftp(l, sink, c);
   if (l.scheme == "smb") {
@@ -711,7 +820,12 @@ void ReadNetwork(const Location &l, const DataSink &sink,
     sink(p, n);
     c.Tick(n);
   };
-  s.Perform();
+  try {
+    s.Perform();
+  } catch (const std::runtime_error &) {
+    if (!s.failure) FtpSnapshot::Failed(s.ftpObservers, &l.path);
+    throw;
+  }
 }
 void UploadNetwork(const std::string &local, const Location &l,
                    const TransferControl &c) {

@@ -7,7 +7,7 @@ struct ContextAction {
   uint32 what = 0;
   bool folder = false;
   int value = 0;
-  bool ascending = true;
+  bool ascending = true, mouseChoice = false;
 };
 struct ContextMenuOptions {
   bool folder = false, history = false;
@@ -16,7 +16,9 @@ struct ContextMenuOptions {
   bool archiveAdd = false, archiveRemove = false, folderArchive = false;
   bool restoreSidebar = false, addShortcut = false;
   bool rememberView = false, addToShelf = false, singlePane = false;
+  bool musicSelection = false, musicColumnsAvailable = false, musicColumnsShown = false;
   std::string fileType;
+  int boardLane = -1;
   PaneSort sort;
   int view = 0;
   uint32 diskAction = 0;

@@ -7,6 +7,27 @@
 
 namespace Inspector {
 namespace {
+// EXIF wall time has no implied time zone. Do not normalize it via mktime.
+std::string CaptureDate(const std::string &stamp) {
+  const std::string format = "dddd:dd:dd dd:dd:dd";
+  if (stamp.size() != format.size())
+    return {};
+  for (size_t i = 0; i < format.size(); ++i) {
+    if (format[i] == 'd' ? stamp[i] < '0' || stamp[i] > '9' : stamp[i] != format[i])
+      return {};
+  }
+  const int year = std::stoi(stamp.substr(0, 4));
+  const int month = std::stoi(stamp.substr(5, 2));
+  const int day = std::stoi(stamp.substr(8, 2));
+  const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+  const int days[] = {31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (!year || month < 1 || month > 12 || day < 1 || day > days[month - 1] ||
+      std::stoi(stamp.substr(11, 2)) > 23 || std::stoi(stamp.substr(14, 2)) > 59 ||
+      std::stoi(stamp.substr(17, 2)) > 59)
+    return {};
+  return stamp.substr(0, 4) + "-" + stamp.substr(5, 2) + "-" + stamp.substr(8, 2);
+}
+
 class Tiff {
   const std::vector<uint8_t> &data;
   bool little;
@@ -102,8 +123,11 @@ public:
         gps = U32(p);
     });
     Directory(exif, [&](unsigned tag, unsigned type, size_t count, size_t p) {
-      if (type == 2 && tag == 0x9003)
+      if (type == 2 && tag == 0x9003) {
         captured = String(p, count);
+        if (count == 20 && data[p + 19] == 0)
+          photo.captureDate = CaptureDate(captured);
+      }
       if (type == 2 && tag == 0xa434)
         lens = String(p, count);
       if (type == 3 && count == 1 && tag == 0x8827)

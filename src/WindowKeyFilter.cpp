@@ -5,37 +5,81 @@
 #include "InspectorEditor.h"
 #include "Pane.h"
 #include "TerminalPanel.h"
+#include <Clipboard.h>
 #include <TextView.h>
 #include <Window.h>
 #include <cstring>
+#include <utility>
 
 namespace {
+struct TabBinding { char key; uint32 command; };
+constexpr TabBinding tabBindings[] = {{'T', Listi::kTabNew}, {'W', Listi::kTabClose},
+                                     {'[', Listi::kTabPrevious}, {']', Listi::kTabNext}};
+constexpr uint32 commanderActions[] = {kCopy, kMove, kMkdir, kDelete};
+
 Pane *OwningPane(BView *view) {
   for (; view; view = view->Parent())
     if (auto pane = dynamic_cast<Pane *>(view))
       return pane;
   return nullptr;
 }
+bool InFlatResults(const BView *view) {
+  for (; view; view = view->Parent())
+    if (view->Name() && !strcmp(view->Name(), "flat results"))
+      return true;
+  return false;
+}
 } // namespace
 
 namespace Listi {
-WindowKeyFilter::WindowKeyFilter() : BMessageFilter(B_KEY_DOWN) {}
+char WindowKeyFilter::TabShortcut(uint32 action, BView *focus) {
+  if (!OwningPane(focus) || dynamic_cast<BTextView *>(focus)) return 0;
+  for (auto binding : tabBindings)
+    if (binding.command == action) return binding.key;
+  return 0;
+}
+
+int WindowKeyFilter::CommanderFunctionKey(uint32 action, BView *focus) {
+  auto *pane = OwningPane(focus);
+  if (!(pane ? pane->FileListContains(focus) : InFlatResults(focus)))
+    return 0;
+  for (int i = 0; i < 4; ++i)
+    if (commanderActions[i] == action) return 5 + i;
+  return 0;
+}
+
+WindowKeyFilter::WindowKeyFilter(CommanderAction commanderAction)
+    : BMessageFilter(B_KEY_DOWN), commanderAction(std::move(commanderAction)) {}
 
 filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   const char *bytes = m->GetString("bytes", "");
   auto window = dynamic_cast<BWindow *>(Looper());
-  if (window && HandleInspectorEditorKey(window->CurrentFocus(), *m))
+  auto *focus = window ? window->CurrentFocus() : nullptr;
+  if (HandleInspectorEditorKey(focus, *m))
     return B_SKIP_MESSAGE;
-  for (auto view = window ? window->CurrentFocus() : nullptr; view;
-       view = view->Parent()) {
+  const int32 modifiers = m->GetInt32("modifiers", 0);
+  const int32 raw = m->GetInt32("raw_char", bytes[0]);
+  const bool historyKey = (raw == 'z' || raw == 'Z') &&
+      (modifiers & (B_COMMAND_KEY | B_OPTION_KEY | B_CONTROL_KEY)) == B_COMMAND_KEY;
+  for (auto *view = focus; view; view = view->Parent()) {
     if (auto panel = dynamic_cast<Listi::TerminalPanel *>(view)) {
       if (panel->HasFocus())
-        return panel->HandleKey(m) ? B_SKIP_MESSAGE : B_DISPATCH_MESSAGE;
+        return (panel->HandleKey(m) || historyKey) ? B_SKIP_MESSAGE : B_DISPATCH_MESSAGE;
       break;
     }
   }
-  auto text =
-      window ? dynamic_cast<BTextView *>(window->CurrentFocus()) : nullptr;
+  auto *text = dynamic_cast<BTextView *>(focus);
+  if (historyKey) {
+    const bool redo = modifiers & B_SHIFT_KEY;
+    if (text) {
+      bool isRedo = false;
+      if (text->UndoState(&isRedo) != B_UNDO_UNAVAILABLE && isRedo == redo)
+        text->Undo(be_clipboard);
+    } else if (OwningPane(focus) && !m->GetInt32("be:key_repeat", 0)) {
+      Looper()->PostMessage(redo ? kRedoFileAction : kUndoFileAction);
+    }
+    return B_SKIP_MESSAGE;
+  }
   // Window menu accelerators otherwise claim Command+A/C/V before the text
   // control can select/copy/paste. Route editing commands to the focused
   // view, not to the file panel. Explicit menu and button clicks still act on
@@ -86,26 +130,30 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
           (m->GetInt32("modifiers", 0) & B_SHIFT_KEY))
         return B_SKIP_MESSAGE;
     }
-    if (bytes[0] == B_FUNCTION_KEY)
-      return B_DISPATCH_MESSAGE;
   }
   // Browsing-only shortcuts: text fields and inline questions retain their
   // own editing keys. Resolve the actual focused pane, not a queued role.
-  int32 modifiers = m->GetInt32("modifiers", 0);
-  int32 raw = m->GetInt32("raw_char", bytes[0]);
+  if (bytes[0] == B_FUNCTION_KEY) {
+    const int32 key = m->GetInt32("key", 0);
+    if (text || (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY |
+                              B_SHIFT_KEY | B_MENU_KEY)) ||
+        key < B_F5_KEY || key > B_F8_KEY)
+      return B_DISPATCH_MESSAGE;
+    const uint32 action = commanderActions[key - B_F5_KEY];
+    if (CommanderFunctionKey(action, focus) && m->GetInt32("be:key_repeat", 0) == 0 &&
+        commanderAction(action, focus))
+      return B_SKIP_MESSAGE;
+    return B_DISPATCH_MESSAGE;
+  }
   if (!text && window && OwningPane(window->CurrentFocus()) &&
       (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY | B_SHIFT_KEY)) ==
           (B_COMMAND_KEY | B_OPTION_KEY)) {
-    uint32 tab = 0;
-    switch (raw) {
-    case 't': case 'T': tab = kTabNew; break;
-    case 'w': case 'W': tab = kTabClose; break;
-    case '[': tab = kTabPrevious; break;
-    case ']': tab = kTabNext; break;
-    }
-    if (tab) {
-      Looper()->PostMessage(tab);
-      return B_SKIP_MESSAGE;
+    const int32 key = raw >= 'a' && raw <= 'z' ? raw - 'a' + 'A' : raw;
+    for (auto binding : tabBindings) {
+      if (key == binding.key) {
+        Looper()->PostMessage(binding.command);
+        return B_SKIP_MESSAGE;
+      }
     }
   }
   if (!text &&
@@ -121,13 +169,8 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   if (!text && (modifiers & B_COMMAND_KEY) && !(modifiers & B_SHIFT_KEY) &&
       strchr("cCxXvV", raw) && raw != 0) {
     auto pane = OwningPane(window ? window->CurrentFocus() : nullptr);
-    if (!pane) {
-      for (auto *view = window ? window->CurrentFocus() : nullptr; view; view = view->Parent()) {
-        if (view->Name() && !strcmp(view->Name(), "flat results"))
-          return B_DISPATCH_MESSAGE;
-      }
+    if (!pane && !InFlatResults(focus))
       return B_SKIP_MESSAGE;
-    }
   }
   if (bytes[0] == B_TAB) {
     auto view = dynamic_cast<BView *>(*target);
@@ -139,7 +182,6 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
       view = view->Parent();
     }
   }
-  // Function keys are deliberately unassigned.
   return B_DISPATCH_MESSAGE;
 }
 } // namespace Listi

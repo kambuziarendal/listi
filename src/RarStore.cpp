@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "RarStore.h"
+#include "Crc32.h"
 #include "StagingSpace.h"
 #include "ArchiveBackend.h"
 #include "LocalMoveTree.h"
@@ -46,23 +47,6 @@ bool Same(const struct stat &a, const struct stat &b) {
          a.st_mtim.tv_nsec == b.st_mtim.tv_nsec &&
          a.st_ctim.tv_sec == b.st_ctim.tv_sec &&
          a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
-}
-constexpr auto CrcTable() {
-  std::array<uint32_t, 256> table{};
-  for (uint32_t index = 0; index < table.size(); ++index) {
-    auto value = index;
-    for (unsigned bit = 0; bit < 8; ++bit)
-      value = (value >> 1) ^ ((value & 1) ? 0xedb88320 : 0);
-    table[index] = value;
-  }
-  return table;
-}
-uint32_t Crc(uint32_t crc, const unsigned char *data, size_t size) {
-  static constexpr auto table = CrcTable();
-  crc = ~crc;
-  while (size--)
-    crc = table[(crc ^ *data++) & 255] ^ (crc >> 8);
-  return ~crc;
 }
 void Write(int fd, const unsigned char *data, size_t size) {
   while (size) {
@@ -160,7 +144,7 @@ void WriteBlock(int fd, const Bytes &body) {
   VarInt(framed, body.size());
   framed.insert(framed.end(), body.begin(), body.end());
   Bytes crc;
-  UInt32(crc, Crc(0, framed.data(), framed.size()));
+  UInt32(crc, UpdateCrc32(0, framed.data(), framed.size()));
   Write(fd, crc.data(), crc.size());
   Write(fd, framed.data(), framed.size());
 }
@@ -240,7 +224,7 @@ struct Encoder {
       if (got < 0 && errno == EINTR)
         continue;
       Require(got > 0, "RAR5 source changed or became unreadable: " + name);
-      crc = Crc(crc, bytes.data(), got);
+      crc = UpdateCrc32(crc, bytes.data(), got);
       Write(output, bytes.data(), got);
       left -= got;
       if (hooks.progress)
@@ -383,7 +367,7 @@ void RarStoreValidateEdit(int input, const Hooks &hooks) {
             kCorrupt);
     Bytes block(size + sizeBytes);
     ReadAt(input, offset, block.data(), block.size());
-    Require(Crc(0, block.data(), block.size()) == crc, kCorrupt);
+    Require(UpdateCrc32(0, block.data(), block.size()) == crc, kCorrupt);
     offset += block.size();
 
     Fields fields{block.data() + sizeBytes, block.data() + block.size()};

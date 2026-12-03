@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "HexPage.h"
 #include "ImagePreview.h"
 #include "InspectorContent.h"
 #include "VirtualFile.h"
@@ -8,6 +9,8 @@
 #include <LayoutBuilder.h>
 #include <Window.h>
 #include <cassert>
+#include <algorithm>
+#include <iterator>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -15,33 +18,7 @@
 #include <unistd.h>
 #include <vector>
 
-namespace {
-struct PdfPaint {
-  int red = -1, blue = -1;
-  std::string caption;
-};
-thread_local PdfPaint *capture = nullptr;
-}
-
-extern "C" void __real__ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_(
-    BView *, const BBitmap *, BRect, BRect);
-extern "C" void __wrap__ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_(
-    BView *view, const BBitmap *bitmap, BRect src, BRect dst) {
-  if (capture) {
-    const auto bytes = static_cast<const uint8 *>(bitmap->Bits());
-    capture->red = bytes[2];
-    capture->blue = bytes[0];
-  }
-  __real__ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_(view, bitmap, src, dst);
-}
-extern "C" void __real__ZN5BView10DrawStringEPKc6BPointP16escapement_delta(
-    BView *, const char *, BPoint, escapement_delta *);
-extern "C" void __wrap__ZN5BView10DrawStringEPKc6BPointP16escapement_delta(
-    BView *view, const char *text, BPoint point, escapement_delta *delta) {
-  if (capture)
-    capture->caption += text;
-  __real__ZN5BView10DrawStringEPKc6BPointP16escapement_delta(view, text, point, delta);
-}
+#include "support/PreviewPaint.h"
 
 namespace {
 void Write(const std::string &path, const std::string &contents) {
@@ -125,6 +102,13 @@ std::string AiffFixture() {
 }
 
 void TestText(const std::string &path) {
+  assert(Inspector::TextExcerpt("\xef\xbb\xbf  # Åpent\r\n\t Notes  ", false) == "# Åpent Notes");
+  assert(Inspector::TextExcerpt("note\xe2\x82", true) == "note…");
+  assert(Inspector::TextExcerpt(" \n\t", true).empty());
+  bool binaryNote = false;
+  try { Inspector::TextExcerpt(std::string_view("a\0b", 3), false); }
+  catch (const std::runtime_error &) { binaryNote = true; }
+  assert(binaryNote);
   const std::string html = "<script>window.alert('not run')</script>\n";
   Write(path, "\xef\xbb\xbf" + html + "Æøå\r\nlast\r");
   {
@@ -275,6 +259,89 @@ void TestPdfNavigation(const std::string &path) {
   window->Quit();
 }
 
+void TestEpubNavigation(const std::string& path) {
+  auto bytes = [](const std::string& name) -> std::string {
+    std::ifstream file(name,std::ios::binary);
+    assert(file);
+    return {std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
+  };
+  Write(path, "This is not a book.");
+  {
+    Inspector::Input misleading(path);
+    assert(Inspector::Identify("renamed.epub", misleading) != Inspector::Kind::Epub);
+  }
+  const auto book = bytes("tests/ebook/harbour.epub");
+  Write(path, book);
+  Inspector::Input source(path);
+  assert(Inspector::Identify("book-without-suffix", source) == Inspector::Kind::Epub);
+  int last = 0;
+  assert(Inspector::RenderEpub(source,1,{},last));
+  assert(last > 2 && last < 12); // Two spine items; the first must flow across real pages.
+  auto* window = new BWindow(BRect(30,30,720,480),"Book navigation",B_TITLED_WINDOW,0);
+  auto* view = new ImagePreview();
+  BLayoutBuilder::Group<>(window,B_VERTICAL).Add(view);
+  view->ShowFile(path);
+  window->Show();
+  auto state = [&](int page,const char* action = nullptr) {
+    const auto deadline = system_time()+15000000;
+    do {
+      assert(window->Lock());
+      PdfPaint painted;
+      painted.swatches = true;
+      capture = &painted;
+      view->Draw(view->Bounds());
+      capture = nullptr;
+      BButton *next = nullptr, *previous = nullptr;
+      for (int i=0; i<view->CountChildren(); ++i) {
+        auto* button = dynamic_cast<BButton*>(view->ChildAt(i));
+        if (!button) continue;
+        if (std::string(button->Label()) == "Next") next = button;
+        if (std::string(button->Label()) == "Previous") previous = button;
+      }
+      const auto label = "EPUB · page "+std::to_string(page)+" of "+std::to_string(last);
+      bool found = next && previous && !next->IsHidden(next) &&
+          next->IsEnabled() == (page<last) && previous->IsEnabled() == (page>1) &&
+          painted.caption.find(label) != std::string::npos && painted.blackInk &&
+          painted.redInk == (page==1) && painted.blueInk == (page==last);
+      if (found && action)
+        assert((std::string(action)=="Next" ? next : previous)->Invoke()==B_OK);
+      window->Unlock();
+      if (found) return;
+      snooze(20000);
+    } while (system_time()<deadline);
+    throw std::runtime_error("EPUB controls or drawn pixels disagree on page "+std::to_string(page));
+  };
+  for (int page=1; page<last; ++page) state(page,"Next");
+  state(last,"Previous");
+  state(last-1);
+  // Switch from a rendered page to a damaged book; no old pixels may remain.
+  auto broken = path+".epub";
+  Write(broken,book.substr(0,58));
+  assert(window->Lock());
+  view->ShowFile(broken);
+  window->Unlock();
+  bool failed = false;
+  for (int i=0;i<700 && !failed;++i) {
+    assert(window->Lock());
+    PdfPaint painted;
+    capture = &painted;
+    view->Draw(view->Bounds());
+    capture = nullptr;
+    assert(painted.red == -1);
+    failed = painted.caption.find("EPUB could not be rendered") != std::string::npos ||
+             painted.caption.find("No readable pages") != std::string::npos;
+    window->Unlock();
+    if (!failed) snooze(20000);
+  }
+  assert(failed && window->Lock());
+  view->ShowFile(path);
+  window->Unlock();
+  state(1);
+  assert(window->Lock());
+  window->Quit();
+  assert(bytes(path)==book && unlink(broken.c_str())==0);
+}
+
 void TestMedia(const std::string &path, bool expectNoAudio) {
   Write(path, AiffFixture());
   {
@@ -328,9 +395,16 @@ int main(int argc, char **) {
   char directory[] = "/tmp/Listi-inspector-test-XXXXXX";
   assert(mkdtemp(directory));
   std::string path = std::string(directory) + "/fixture";
+  Write(path, "");
+  {
+    Inspector::Input empty(path);
+    const auto page = Inspector::ReadHexPage(empty, 0);
+    assert(page.bytes == 0 && page.length == 0 && page.text.empty());
+  }
   TestText(path);
   TestPdf(path);
   TestPdfNavigation(path);
+  TestEpubNavigation(path);
   TestMedia(path, argc > 1);
   assert(unlink(path.c_str()) == 0);
   assert(mkfifo(path.c_str(), 0600) == 0);

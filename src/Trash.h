@@ -14,6 +14,8 @@ void CheckTrashSource(const std::string &path, const NodeIdentity *expected = nu
                       bool create = true);
 std::string MoveToTrash(const std::string &path,
                         const NodeIdentity *expected = nullptr);
+// Report a possibly applied rename if the normal Trash operation throws.
+std::string MoveToTrash(const std::string &path, const NodeIdentity *expected, bool *locationUnconfirmed);
 std::string OriginalTrashPath(const std::string &path, const NodeIdentity &expected);
 RestoreTarget CaptureRestoreTarget(const std::string &path, const NodeIdentity &expected);
 std::string RestoreFromTrash(const std::string &path, std::string *warning = nullptr,

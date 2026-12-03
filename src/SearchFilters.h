@@ -13,12 +13,12 @@ struct SearchFilters {
 };
 struct CompiledSearchFilters {
   std::string extension;
-  int64_t minimum = -1, maximum = -1, from = INT64_MIN, until = INT64_MIN;
+  int64_t minimum = -1, maximum = -1;
+  int64_t fromDay = 0, throughDay = 0; // Inclusive YYYYMMDD; zero means unbounded.
   bool active = false, created = false;
   bool Matches(const std::string &path, const struct stat &) const;
 };
-// Throws on invalid criteria. Dates are local calendar days; upper bound is
-// exclusive midnight of the following day, including DST transitions.
+// Throws on invalid criteria. Compare the file's local calendar day to both bounds.
 CompiledSearchFilters CompileSearchFilters(const SearchFilters &);
 bool WriteSearchFilters(BMessage &, const SearchFilters &);
 SearchFilters ReadSearchFilters(const BMessage &);

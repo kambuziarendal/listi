@@ -22,7 +22,7 @@ public:
   PinnedDirectory &operator=(const PinnedDirectory &) = delete;
 
   int Descriptor() const { return fd; }
-  void Verify() const;
+  void Verify(const char *role = "destination directory") const;
   // An equivalent lookup is not evidence that the stored name matches.
   bool HasExactLeaf(const std::string &leaf) const;
   void RequireExactLeaf(const std::string &leaf) const;

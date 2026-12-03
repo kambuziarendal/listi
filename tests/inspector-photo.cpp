@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "InspectorPhoto.h"
+#include "PhotoFixture.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -15,52 +16,8 @@
 #endif
 
 namespace {
-// Big-endian EXIF generated independently by Pillow's Image.Exif.tobytes().
-constexpr char exif[] =
-    "\x45\x78\x69\x66\x00\x00\x4d\x4d\x00\x2a\x00\x00\x00\x08\x00\x04"
-    "\x01\x0f\x00\x02\x00\x00\x00\x0a\x00\x00\x00\x3e\x01\x10\x00\x02"
-    "\x00\x00\x00\x0a\x00\x00\x00\x48\x87\x69\x00\x04\x00\x00\x00\x01"
-    "\x00\x00\x00\x52\x88\x25\x00\x04\x00\x00\x00\x01\x00\x00\x00\xac"
-    "\x00\x00\x00\x00\x4c\x69\x73\x74\x69\x20\x4c\x61\x62\x00\x46\x69"
-    "\x78\x74\x75\x72\x65\x20\x31\x00\x00\x04\x82\x9a\x00\x05\x00\x00"
-    "\x00\x01\x00\x00\x00\x88\x82\x9d\x00\x05\x00\x00\x00\x01\x00\x00"
-    "\x00\x90\x88\x27\x00\x03\x00\x00\x00\x01\x00\x7d\x00\x00\x90\x03"
-    "\x00\x02\x00\x00\x00\x14\x00\x00\x00\x98\x00\x00\x00\x00\x00\x00"
-    "\x00\x01\x00\x00\x00\x7d\x00\x00\x00\x0e\x00\x00\x00\x05\x32\x30"
-    "\x32\x36\x3a\x30\x31\x3a\x30\x32\x20\x30\x33\x3a\x30\x34\x3a\x30"
-    "\x35\x00\x00\x04\x00\x01\x00\x02\x00\x00\x00\x02\x53\x00\x00\x00"
-    "\x00\x02\x00\x05\x00\x00\x00\x03\x00\x00\x00\xe2\x00\x03\x00\x02"
-    "\x00\x00\x00\x02\x57\x00\x00\x00\x00\x04\x00\x05\x00\x00\x00\x03"
-    "\x00\x00\x00\xfa\x00\x00\x00\x00\x00\x00\x00\x0c\x00\x00\x00\x01"
-    "\x00\x00\x00\x1e\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x01"
-    "\x00\x00\x00\x46\x00\x00\x00\x01\x00\x00\x00\x0f\x00\x00\x00\x01"
-    "\x00\x00\x00\x00\x00\x00\x00\x01";
-
-void Segment(std::string &file, uint8_t marker, const std::string &body) {
-  unsigned length = body.size() + 2;
-  file.append({char(0xff), char(marker), char(length >> 8), char(length)});
-  file += body;
-}
-
-// Valid baseline JPEG, constant 4800 x 4000 RGB image. Each of the three
-// blocks per MCU has zero DC difference and no AC coefficients (two zero bits).
-std::string Jpeg(const std::string &metadata) {
-  std::string file("\xff\xd8", 2);
-  Segment(file, 0xe1, metadata);
-  Segment(file, 0xdb, std::string(1, 0) + std::string(64, 1));
-  Segment(file, 0xc0,
-          std::string("\x08\x0f\xa0\x12\xc0\x03\x01\x11\0\x02\x11\0\x03\x11\0",
-                      15));
-  std::string table(18, 0);
-  table[1] = 1;
-  Segment(file, 0xc4, table);
-  table[0] = 0x10;
-  Segment(file, 0xc4, table);
-  Segment(file, 0xda, std::string("\x03\x01\0\x02\0\x03\0\0\x3f\0", 10));
-  file.append(4800 / 8 * (4000 / 8) * 6 / 8, 0);
-  file.append("\xff\xd9", 2);
-  return file;
-}
+using PhotoFixture::Jpeg;
+using PhotoFixture::exif;
 
 Inspector::PhotoInfo Read(const std::string &file) {
   return Inspector::ReadPhotoInfo([&](size_t p, void *dest, size_t size) {
@@ -73,6 +30,21 @@ Inspector::PhotoInfo Read(const std::string &file) {
 
 void CheckPhoto(const std::string &metadata, const std::string &file) {
   auto photo = Read(file);
+  assert(photo.captureDate == "2026-01-02");
+  const auto dateAt = metadata.find("2026:01:02 03:04:05");
+  assert(dateAt != std::string::npos);
+  for (const char *stamp : {"1900:02:29 08:15:01", "2024:13:10 08:15:01",
+                            "2024:02:29 24:00:00", "2024:01:01 00:60:00",
+                            "0000:00:00 00:00:00", "2024-02-29 08:15:01"}) {
+    auto bad = metadata;
+    bad.replace(dateAt, 19, stamp);
+    assert(Read(Jpeg(bad)).captureDate.empty());
+  }
+  auto valid = metadata;
+  valid.replace(dateAt, 19, "2000:02:29 23:59:59");
+  assert(Read(Jpeg(valid)).captureDate == "2000-02-29");
+  valid[dateAt + 19] = 'x';
+  assert(Read(Jpeg(valid)).captureDate.empty());
   assert(photo.jpeg && photo.width == 4800 && photo.height == 4000);
   assert(photo.cameraDetails.find("Make: Listi Lab") != std::string::npos);
   assert(photo.cameraDetails.find("Captured: 2026:01:02 03:04:05") !=

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PlaybackPolicy.h"
 #include "InspectorContent.h"
 #include "ImagePreview.h"
 #include "VirtualFile.h"
@@ -17,6 +18,8 @@
 #include <cmath>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
+#include <optional>
 #include <signal.h>
 #include <spawn.h>
 #include <string_view>
@@ -47,6 +50,11 @@ Input::Input(const std::string &path, off_t limit)
   if (fd >= 0)
     close(fd);
   throw std::runtime_error("Preview requires a readable regular file within the size limit");
+}
+
+bool Input::MatchesNode(int64 device, int64 inode) const {
+  struct stat st{};
+  return fstat(fd, &st) == 0 && st.st_dev == device && st.st_ino == inode;
 }
 
 Input::~Input() { close(fd); }
@@ -134,24 +142,24 @@ std::string ReadPrefix(Input &input, size_t limit) {
   return result;
 }
 
-class ScratchPdf {
+class ScratchDocument {
 public:
-  ScratchPdf() {
-    char pattern[] = "/tmp/Listi-pdf-XXXXXX";
+  explicit ScratchDocument(bool epub = false) : epub(epub) {
+    char pattern[] = "/tmp/Listi-page-XXXXXX";
     char *created = mkdtemp(pattern);
     if (!created)
-      throw std::runtime_error("Cannot create temporary PDF preview directory");
+      throw std::runtime_error("Cannot create temporary page preview directory");
     directory = created;
   }
-  ~ScratchPdf() {
-    unlink(Source().c_str());
-    unlink(Image().c_str());
-    rmdir(directory.c_str());
+  ~ScratchDocument() {
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
   }
-  std::string Source() const { return directory + "/document.pdf"; }
+  std::string Source() const { return directory + (epub ? "/document.epub" : "/document.pdf"); }
   std::string Prefix() const { return directory + "/page"; }
   std::string Image() const { return Prefix() + ".png"; }
 private:
+  bool epub;
   std::string directory;
 };
 
@@ -185,29 +193,29 @@ private:
   int pipeFds[2];
 };
 
-void CopyPdf(Input &input, const std::string &destination,
+void CopyDocument(Input &input, const std::string &destination,
              const Listi::TransferControl &control) {
   int fd = open(destination.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
   if (fd < 0)
-    throw std::runtime_error("Cannot create temporary PDF preview");
+    throw std::runtime_error("Cannot create temporary document preview");
   try {
     constexpr off_t limit = 64 * 1024 * 1024;
     off_t length;
     input.GetSize(&length);
     if (length > limit)
-      throw std::runtime_error("PDF previews are limited to 64 MiB");
+      throw std::runtime_error("Document previews are limited to 64 MiB");
     char buffer[64 * 1024];
     for (off_t offset = 0; offset < length;) {
       control.Check();
       ssize_t n = input.ReadAt(offset, buffer, sizeof(buffer));
       if (n <= 0)
-        throw std::runtime_error("Cannot read PDF preview source");
+        throw std::runtime_error("Cannot read document preview source");
       for (ssize_t written = 0; written < n;) {
         ssize_t count = write(fd, buffer + written, n - written);
         if (count < 0 && errno == EINTR)
           continue;
         if (count <= 0)
-          throw std::runtime_error("Cannot write temporary PDF preview");
+          throw std::runtime_error("Cannot write temporary document preview");
         written += count;
       }
       offset += n;
@@ -217,8 +225,10 @@ void CopyPdf(Input &input, const std::string &destination,
     throw;
   }
   if (close(fd) < 0)
-    throw std::runtime_error("Cannot write temporary PDF preview");
+    throw std::runtime_error("Cannot write temporary document preview");
 }
+
+} // namespace
 
 bool DecodeVideoFormat(BMediaTrack &track, media_format &format) {
   format = {};
@@ -234,25 +244,32 @@ bool DecodeVideoFormat(BMediaTrack &track, media_format &format) {
 }
 
 std::unique_ptr<BBitmap> ReadVideoFrame(BMediaTrack &track,
-                                        const media_video_display_info &display) {
+                                        const media_video_display_info &display, bigtime_t* timestamp) {
   auto frame = std::make_unique<BBitmap>(
       BRect(0, 0, display.line_width - 1, display.line_count - 1), B_RGB32);
   if (frame->InitCheck() != B_OK)
     throw std::runtime_error("Cannot allocate video preview");
   int64 frames = 1;
+  media_header header{};
   if (frame->BytesPerRow() == static_cast<int32>(display.bytes_per_row)) {
-    if (track.ReadFrames(frame->Bits(), &frames) != B_OK || frames != 1)
+    if (track.ReadFrames(frame->Bits(), &frames, &header) != B_OK || frames != 1)
       return {};
   } else {
     std::vector<char> buffer(display.bytes_per_row * display.line_count);
-    if (track.ReadFrames(buffer.data(), &frames) != B_OK || frames != 1)
+    if (track.ReadFrames(buffer.data(), &frames, &header) != B_OK || frames != 1)
       return {};
     auto *dest = static_cast<char *>(frame->Bits());
     for (uint32 y = 0; y < display.line_count; ++y)
       memcpy(dest + y * frame->BytesPerRow(),
              buffer.data() + y * display.bytes_per_row, display.line_width * 4);
   }
+  if (timestamp) *timestamp = header.start_time;
   return frame;
+}
+
+namespace {
+void CheckPlayback() {
+  if (!Listi::embeddedPlaybackEnabled) throw std::runtime_error("Built-in playback is disabled.");
 }
 
 bool AudioOutputAvailable() {
@@ -311,6 +328,7 @@ struct SoundClip {
         new BSound(bytes.data(), bytes.size(), audio), release);
     if (sound->InitCheck() != B_OK)
       return;
+    CheckPlayback();
     player = std::make_unique<BSoundPlayer>(&audio, "Listi inspector");
     if (player->InitCheck() == B_OK && player->Start() == B_OK)
       id = player->StartPlaying(sound.get());
@@ -327,6 +345,7 @@ struct SoundClip {
 
 void WaitUntil(bigtime_t deadline, const Listi::TransferControl &control) {
   while (system_time() < deadline) {
+    CheckPlayback();
     control.Check();
     snooze(std::min<bigtime_t>(20000, deadline - system_time()));
   }
@@ -340,9 +359,11 @@ Kind MediaKind(media_type type) {
   return Kind::Unknown;
 }
 
+} // namespace
+
 // Probe formats, not decoded frames. Media extractors can recognise still
 // images as one-frame videos, so ask the installed image translators first.
-Kind ProbeInstalledReaders(Input &input) {
+Kind ProbeInstalledReaders(Input &input, bool rejectIncompleteAudio) {
   input.Seek(0, SEEK_SET);
   translator_info info{};
   auto *roster = BTranslatorRoster::Default();
@@ -355,24 +376,29 @@ Kind ProbeInstalledReaders(Input &input) {
   BMediaFile file(&input);
   Kind result = Kind::Unknown;
   if (file.InitCheck() == B_OK) {
-    const int32 count = std::min<int32>(file.CountTracks(), 128);
+    const int32 tracks = file.CountTracks();
+    bool incomplete = tracks > 128;
+    const int32 count = std::min<int32>(tracks, 128);
     for (int32 i = 0; i < count; ++i) {
       BMediaTrack *track = file.TrackAt(i);
-      if (!track)
+      if (!track) {
+        incomplete = true;
         continue;
+      }
       media_format format{};
-      const auto kind = track->EncodedFormat(&format) == B_OK
-                            ? MediaKind(format.type) : Kind::Unknown;
+      const status_t status = track->EncodedFormat(&format);
+      const auto kind = status == B_OK ? MediaKind(format.type) : Kind::Unknown;
       file.ReleaseTrack(track);
+      if (status != B_OK) incomplete = true;
       if (kind == Kind::Video)
         return kind;
       if (kind == Kind::Audio)
         result = kind;
     }
+    if (incomplete && rejectIncompleteAudio) return Kind::Unknown;
   }
   return result;
 }
-} // namespace
 
 bool IsVideoExtension(std::string_view ext) {
   return IsOneOf(ext, {"mp4", "m4v", "mov", "mkv", "avi", "webm", "mpg", "mpeg",
@@ -386,15 +412,23 @@ Kind Identify(const std::string &leaf, Input &input) {
     if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
   constexpr size_t probeSize = 1024;
   const auto bytes = ReadPrefix(input, probeSize + 1);
+  // EPUB OCF requires the first ZIP local header to name an uncompressed
+  // mimetype entry without extra fields. Do not hand arbitrary ZIPs to MuPDF.
+  if (bytes.size() >= 58 && bytes.compare(0, 4, "PK\003\004", 4) == 0 &&
+      !(bytes[6] & 1) && bytes[8] == 0 && bytes[9] == 0 &&
+      bytes[26] == 8 && !bytes[27] && !bytes[28] && !bytes[29] &&
+      bytes.compare(30, 28, "mimetypeapplication/epub+zip") == 0)
+    return Kind::Epub;
   if (bytes.rfind("%PDF-", 0) == 0 || ext == "pdf")
     return Kind::Pdf;
   if (IsOneOf(ext, {"png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff",
                     "svg", "heic", "avif", "ico", "tga", "ppm", "pgm", "pbm"}))
     return Kind::Image;
-  if (IsOneOf(ext, {"mp3", "wav", "flac", "aac", "aif", "aiff", "m4a", "oga",
+  if (IsOneOf(ext, {"mp3", "wav", "flac", "aac", "aif", "aiff", "m4a", "m4b", "oga",
                     "opus", "au", "wma"}))
     return Kind::Audio;
-  if (IsVideoExtension(ext))
+  // The .ogg container may carry Vorbis, Opus or video; inspect its tracks below.
+  if (ext != "ogg" && IsVideoExtension(ext))
     return Kind::Video;
   if (IsOneOf(ext, {"md", "markdown", "mdown", "mkd"}))
     return Kind::Markdown;
@@ -431,6 +465,25 @@ Kind Identify(const std::string &leaf, Input &input) {
 }
 
 void ValidateText(std::string_view text) { Utf8Length(text, false); }
+
+std::string TextExcerpt(std::string_view prefix, bool truncated) {
+  prefix = prefix.substr(0, Utf8Length(prefix, truncated));
+  if (prefix.substr(0, 3) == "\xef\xbb\xbf")
+    prefix.remove_prefix(3);
+  std::string excerpt;
+  bool space = false;
+  for (const char ch : prefix) {
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f') {
+      space = !excerpt.empty();
+    } else {
+      if (space) excerpt += ' ';
+      space = false;
+      excerpt += ch;
+    }
+  }
+  if (!excerpt.empty() && truncated) excerpt += "…";
+  return excerpt;
+}
 
 LineEndings NormalizeNewlines(std::string &text) {
   bool lf = false, crlf = false, classicCR = false;
@@ -477,27 +530,29 @@ std::string ReadText(Input &input, bool &truncated, size_t limit, LineEndings *e
   return content;
 }
 
-static std::unique_ptr<BBitmap> RenderPdfPage(ScratchPdf &files, int page,
-                                               const Listi::TransferControl &control) {
-  const std::string pageNumber = std::to_string(page);
-  const std::string source = files.Source();
-  const std::string prefix = files.Prefix();
-  const char *args[] = {"/boot/system/bin/pdftoppm", "-q", "-f", pageNumber.c_str(),
-                        "-l", pageNumber.c_str(), "-singlefile", "-png", "-scale-to", "1600",
-                        source.c_str(), prefix.c_str(), nullptr};
+static void RunRenderer(const char* const* args, int pdfPage, const Listi::TransferControl& control) {
   pid_t child;
   control.Check();
-  PdfDiagnostics diagnostics;
+  // Only Poppler needs stderr (to distinguish the last page from errors).
+  // With no file actions Haiku launches MuPDF directly via load_image;
+  // a dup2 action instead forks the multithreaded GUI before exec.
+  std::optional<PdfDiagnostics> diagnostics;
   posix_spawn_file_actions_t actions;
-  if (posix_spawn_file_actions_init(&actions) != 0)
-    throw std::runtime_error("Cannot prepare PDF renderer");
-  int result = posix_spawn_file_actions_adddup2(&actions, diagnostics.Writer(), STDERR_FILENO);
-  if (result == 0)
-    result = posix_spawn(&child, args[0], &actions, nullptr,
-                         const_cast<char *const *>(args), environ);
-  posix_spawn_file_actions_destroy(&actions);
+  if (pdfPage) {
+    diagnostics.emplace();
+    if (posix_spawn_file_actions_init(&actions) != 0)
+      throw std::runtime_error("Cannot prepare page renderer");
+    if (posix_spawn_file_actions_adddup2(&actions, diagnostics->Writer(), STDERR_FILENO) != 0) {
+      posix_spawn_file_actions_destroy(&actions);
+      throw std::runtime_error("Cannot redirect PDF renderer diagnostics");
+    }
+  }
+  int result = posix_spawn(&child, args[0], pdfPage ? &actions : nullptr, nullptr,
+                           const_cast<char *const *>(args), environ);
+  if (pdfPage)
+    posix_spawn_file_actions_destroy(&actions);
   if (result != 0)
-    throw std::runtime_error("PDF renderer unavailable (pdftoppm)");
+    throw std::runtime_error(std::string("Page renderer unavailable: ") + args[0]);
   try {
     bigtime_t deadline = system_time() + 8000000;
     int status;
@@ -505,21 +560,22 @@ static std::unique_ptr<BBitmap> RenderPdfPage(ScratchPdf &files, int page,
       pid_t done = waitpid(child, &status, WNOHANG);
       if (done == child) {
         child = -1;
-        if (WIFEXITED(status) && WEXITSTATUS(status) == 99) {
-          if (int last = diagnostics.LastPage(page))
+        if (pdfPage && WIFEXITED(status) && WEXITSTATUS(status) == 99) {
+          if (int last = diagnostics->LastPage(pdfPage))
             throw PdfEndOfDocument(last);
         }
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-          throw std::runtime_error("PDF page unavailable or document is locked");
+          throw std::runtime_error(pdfPage ? "PDF page unavailable or document is locked"
+                                           : "EPUB could not be rendered (invalid, unsupported or protected book)");
         break;
       }
       if (done < 0 && errno != EINTR) {
         child = -1;
-        throw std::runtime_error("Cannot wait for PDF renderer");
+        throw std::runtime_error("Cannot wait for page renderer");
       }
       control.Check();
       if (system_time() >= deadline)
-        throw std::runtime_error("PDF rendering timed out");
+        throw std::runtime_error("Page rendering timed out");
       snooze(20000);
     }
   } catch (...) {
@@ -529,6 +585,17 @@ static std::unique_ptr<BBitmap> RenderPdfPage(ScratchPdf &files, int page,
     }
     throw;
   }
+}
+
+static std::unique_ptr<BBitmap> RenderPdfPage(ScratchDocument &files, int page,
+                                               const Listi::TransferControl &control) {
+  const std::string pageNumber = std::to_string(page);
+  const std::string source = files.Source();
+  const std::string prefix = files.Prefix();
+  const char *args[] = {"/boot/system/bin/pdftoppm", "-q", "-f", pageNumber.c_str(),
+                        "-l", pageNumber.c_str(), "-singlefile", "-png", "-scale-to", "1600",
+                        source.c_str(), prefix.c_str(), nullptr};
+  RunRenderer(args, page, control);
   if (access(files.Image().c_str(), R_OK) != 0)
     throw std::runtime_error("PDF page unavailable");
   return std::unique_ptr<BBitmap>(LoadPreviewBitmap(files.Image(), control));
@@ -540,8 +607,8 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page, const Listi::Transfer
     *fallbackPage = 0;
   if (page < 1)
     throw std::runtime_error("Invalid PDF page");
-  ScratchPdf files;
-  CopyPdf(input, files.Source(), control);
+  ScratchDocument files;
+  CopyDocument(input, files.Source(), control);
   try {
     return RenderPdfPage(files, page, control);
   } catch (const PdfEndOfDocument &end) {
@@ -551,6 +618,37 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page, const Listi::Transfer
     *fallbackPage = end.lastPage;
     return RenderPdfPage(files, end.lastPage, control);
   }
+}
+
+std::unique_ptr<BBitmap> RenderEpub(Input& input, int page, const Listi::TransferControl& control,
+                                    int& lastPage) {
+  if (page < 1) throw std::runtime_error("Invalid EPUB page");
+  ScratchDocument files(true);
+  CopyDocument(input, files.Source(), control);
+  const auto source = files.Source();
+  const auto output = files.Prefix() + "%d.png";
+  // N is MuPDF's last reflowed page. Out-of-range requests are clamped:
+  // the emitted page numbers, not a guessed chapter count, identify the bounds.
+  const auto range = std::to_string(page) + ",N";
+  const char* args[] = {"/boot/system/bin/mutool", "draw", "-a", "-q", "-W", "480", "-H", "640",
+                        "-S", "12", "-r", "108", "-w", "960", "-h", "1280",
+                        "-F", "png", "-o", output.c_str(), source.c_str(), range.c_str(), nullptr};
+  RunRenderer(args, 0, control);
+  int last = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(source).parent_path())) {
+    const auto leaf = entry.path().filename().string();
+    if (leaf.size() <= 8 || leaf.compare(0,4,"page") || leaf.compare(leaf.size()-4,4,".png")) continue;
+    int number = 0;
+    const auto end = leaf.data() + leaf.size()-4;
+    const auto parsed = std::from_chars(leaf.data()+4,end,number);
+    if (parsed.ec == std::errc{} && parsed.ptr == end) last = std::max(last,number);
+  }
+  if (!last) throw std::runtime_error("No readable pages in EPUB");
+  auto image = std::unique_ptr<BBitmap>(LoadPreviewBitmap(
+      files.Prefix()+std::to_string(std::min(page,last))+".png",control));
+  if (!image) throw std::runtime_error("Cannot decode EPUB page");
+  lastPage = last;
+  return image;
 }
 
 std::unique_ptr<BBitmap> ReadVideoStill(Input &input, const Listi::TransferControl &control) {
@@ -619,6 +717,7 @@ std::string InspectMedia(Input &input, Kind kind, bool play,
     caption << " · " << seconds / 60 << ":" << (seconds % 60 < 10 ? "0" : "")
             << seconds % 60;
   }
+  if (play) CheckPlayback();
   SoundClip clip;
   if (play && audio) {
     const bool output = AudioOutputAvailable();

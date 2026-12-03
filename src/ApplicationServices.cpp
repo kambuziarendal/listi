@@ -2,10 +2,12 @@
 #include "ApplicationServices.h"
 #include "UnavailableVolume.h"
 #include "Common.h"
+#include "DisplayPathBytes.h"
 #include "ImageConvert.h"
 #include "JobSnapshot.h"
 #include "MessageStore.h"
 #include "PackageOpen.h"
+#include "OpenWith.h"
 #include "StoredFields.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
@@ -29,6 +31,26 @@ BString SettingsPath(const char *name) {
   return p.Path();
 }
 namespace {
+BString LaunchFailure(const BString &mode, const BString &path,
+                      status_t status) {
+  BString text;
+  if (mode == "edit")
+    text << "Could not open \"" << path << "\" in the external editor";
+  else if (mode == "terminal" || mode == "command")
+    text << (mode == "terminal" ? "Could not open a terminal in \""
+                                : "Could not start the command in \"")
+         << path << "\"";
+  else
+    text << "Could not open \"" << path << "\" with the system application";
+  text << ": " << strerror(status);
+  if ((mode == "open" || mode == "system") &&
+      status == B_LAUNCH_FAILED_EXECUTABLE)
+    text
+        << ". If this is a document, select it and choose Files > Open with... "
+           "to open it once with an application. For text, choose Files > Edit in external editor.";
+  return text;
+}
+
 template<class Store>
 void SaveNavigationEdit(const char *name, const BMessage &edit, BMessage &reply) {
   const auto path = SettingsPath(name);
@@ -70,24 +92,25 @@ public:
     }
     if (m->what == kImageDropProbe) {
       BMessenger target;
-      if (m->FindMessenger("replyTo", &target) != B_OK)
+      if (m->IsSourceRemote() || m->FindMessenger("replyTo", &target) != B_OK)
         return;
-      BMessage reply(*m);
-      reply.what = kImageDropOutputs;
+      BMessage reply(kImageDropOutputs);
+      reply.AddInt64("request", m->GetInt64("request", -1));
+      reply.AddInt32("index", m->GetInt32("index", -1));
       try {
-        auto outputs = Listi::ImageOutputs(Listi::DecodeJob(*m));
+        const auto job = Listi::DecodeJob(*m);
+        auto outputs = Listi::ImageOutputs(job);
         for (const auto &output : outputs) {
           BMessage choice;
-          choice.AddInt32("type", output.type);
-          choice.AddString("mime", output.mime.c_str());
-          choice.AddString("name", output.name.c_str());
-          choice.AddString("extension", output.extension.c_str());
-          reply.AddMessage("output", &choice);
+          Listi::RequireJobField(choice.AddInt32("type", output.type));
+          Listi::RequireJobField(choice.AddString("mime", output.mime.c_str()));
+          Listi::RequireJobField(choice.AddString("name", output.name.c_str()));
+          Listi::RequireJobField(choice.AddString("extension", output.extension.c_str()));
+          Listi::RequireJobField(reply.AddMessage("output", &choice));
         }
         if (outputs.empty())
-          reply.AddString(
-              "error",
-              "No installed translator can encode another image format.");
+          throw std::runtime_error("No installed image output format for " +
+                                   Listi::DisplayPathBytes(job.sources.front()));
       } catch (const std::exception &e) {
         reply.AddString("error", e.what());
       }
@@ -188,10 +211,15 @@ public:
         BMessage guidance(kOpenGuidance);
         guidance.AddInt64("openRequest", m->GetInt64("openRequest", 0));
         guidance.AddString("text", text);
+        guidance.AddString("caption",
+                           (Listi::LocationLeaf(path.String()) + " is inside " +
+                            Listi::LocationLeaf(location.archive))
+                               .c_str());
         origin.SendMessage(&guidance);
         return;
       }
       status_t s = B_OK;
+      BString handlerError;
       if (mode == "terminal" || mode == "command") {
         BString application =
             m->GetString("application", "/boot/system/apps/Terminal");
@@ -225,8 +253,22 @@ public:
                 &editor);
             if (s == B_OK)
               s = be_roster->Launch(&editor, &refs);
-          } else
+          } else {
+            struct stat before {};
+            const bool ordinaryFile = mode == "open" && !package &&
+                                      lstat(path.String(), &before) == 0 &&
+                                      S_ISREG(before.st_mode);
             s = be_roster->Launch(&ref);
+            if (ordinaryFile && s == B_LAUNCH_FAILED_EXECUTABLE) {
+              try {
+                if (Listi::OpenWithSession(path.String())
+                        .LaunchPreferredText(ref, before))
+                  return;
+              } catch (const std::exception &error) {
+                handlerError = error.what();
+              }
+            }
+          }
         }
       }
       if (s != B_OK && s != B_ALREADY_RUNNING) {
@@ -234,9 +276,14 @@ public:
         BMessenger origin;
         if (m->FindMessenger("origin", &origin) == B_OK)
           error.AddMessenger("origin", origin);
-        BString text("Could not open application: ");
-        text << strerror(s);
-        error.AddString("error", text);
+        BString message = LaunchFailure(mode, path, s);
+        if (!handlerError.IsEmpty())
+          message << " " << handlerError;
+        error.AddString("error", message);
+        if (mode == "open" || mode == "system")
+          error.AddString(
+              "caption",
+              ("Could not open " + Listi::LocationLeaf(path.String())).c_str());
         app.SendMessage(&error);
       }
     } catch (const Listi::Cancelled &) {

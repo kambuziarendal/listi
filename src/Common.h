@@ -9,12 +9,15 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 // Stable installed-app identity; not a display name. Retained for upgrades.
 constexpr const char *kSignature = "application/x-vnd.Kambuzi-Lister";
 enum : uint32 {
   kGridMode = 'gmod',
+  kMusicColumns = 'mcol', kMailColumns = 'emcl',
+  kRecognizeMusic = 'mrcg', kMusicRecognitionApplied = 'mrap',
   kRememberView = 'grem',
   kForgetView = 'gfor',
   kSort = 'sort',
@@ -52,6 +55,9 @@ enum : uint32 {
   kOpenWith = 'opwi',
   kClipboardCopy = 'ccpy',
   kExportFileList = 'exfl',
+  kCreateChecksumManifest = 'shcr', kVerifyChecksumManifest = 'shvf',
+  kCreateSfvManifest = 'sfcr', kVerifySfvManifest = 'sfvf',
+  kSplitFile = 'flsp', kCombineParts = 'fljp',
   kCopyPaths = 'cpat',
   kAboutListi = 'abli',
   kCopyNames = 'cpnm',
@@ -67,7 +73,10 @@ enum : uint32 {
   kAddArchive = 'arad',
   kRemoveArchive = 'arrm',
   kCopyToWindow = 'cpwi',
+  kCheckCopy = 'ckcp',
+  kPhotoCalendar = 'phcl',
   kCopy = 'copy',
+  kDeferCopy = 'dfcp',
   kMove = 'move',
   kDelete = 'dele',
   kPermanentDelete = 'pdel',
@@ -79,18 +88,23 @@ enum : uint32 {
   kBulkRename = 'brnm',
   kBulkRenameAccepted = 'brac',
   kUndoBulkRename = 'ubrn',
+  kUndoFileAction = 'fuNd',
+  kRedoFileAction = 'frDo',
   kView = 'view',
+  kHexView = 'hxvw',
   kEdit = 'edit',
   kAll = 'sall',
   kSelectType = 'styp',
   kSelectPattern = 'spat',
   kCompareFolders = 'fcmp',
+  kFileBoard = 'fbrd',
   kNone = 'snon',
   kInvert = 'sinv',
   kSwap = 'swap',
   kSame = 'same',
   kRefresh = 'rfsh',
   kSearch = 'srch',
+  kFindSimilar = 'fsim',
   kRevealSearch = 'srev',
   kFilter = 'fltr',
   kFilterChanged = 'flch',
@@ -115,6 +129,7 @@ enum : uint32 {
   kAbort = 'abor',
   kConflict = 'conf',
   kAnswer = 'answ',
+  kPeekFolder = 'pkfl',
   kShowJobs = 'jobs',
   kReviewRecovery = 'rvrc',
   kNameAccepted = 'name',
@@ -127,7 +142,13 @@ struct Preferences : WorkspaceLayout {
       "Independent window", "Folder tab", "Ask each time"};
   FolderOpening folderOpening = NewWindow;
   bool separateWindows = true;
-  bool operationsInWindow = false;
+  bool embeddedPlayback = true;
+  bool operationsInWindow = false, copyCompletionSound = false;
+  bool showMediaFolderHints = true;
+  static std::string MediaHintKey(const std::string &path, int64 node);
+  bool MediaHintDismissed(const std::string &path, int64 node) const;
+  std::set<std::string> dismissedMediaHints;
+  bool commanderKeys = false, shortcutHints = false;
   bool icons = true, size = true, date = true, alwaysFolderTabs = false;
   // Quick overrides are independent of saved layout profiles.
   int32 tviskiptButtons = -1, smidjaButtons = -1;
@@ -136,8 +157,9 @@ struct Preferences : WorkspaceLayout {
     return SinglePane() || choice < 0 ? buttons : choice == 1;
   }
   bool CanToggleFullActionButtons() const {
-    return !SinglePane() && ActionButtonsVisible() && !actionButtons.empty();
+    return !toolbars.customized && !SinglePane() && ActionButtonsVisible() && !actionButtons.empty();
   }
+  BMessage selectionAction; // Private launcher configuration, never imported from working sets.
   WorkspaceProfiles profiles;
   WorkspaceLayout CaptureLayout() const { return *this; }
   void ApplyLayout(const WorkspaceLayout &layout) {

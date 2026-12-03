@@ -207,6 +207,70 @@ int main() {
     }
     Check(unsupported, "unsupported contents do not offer output formats");
 
+    const auto first = Join(root, "01-one.png");
+    const auto second = Join(root, "02-two.png");
+    const auto third = Join(root, "03-three.png");
+    for (const auto &path : {first, second, third}) Write(path, png);
+    auto plan = [&](std::vector<std::string> paths) {
+      auto batch = PrepareFileDrop(MakeFileDrag(paths), destination);
+      Check(CanProbeImageDrop(batch, &batch.imageRevisions), "freeze every batch source");
+      batch.action = Action::ConvertImage;
+      batch.imageFormat = jpeg->type;
+      batch.imageMime = jpeg->mime;
+      batch.imageExtension = jpeg->extension;
+      return batch;
+    };
+    auto batch = plan({first, second, third});
+    auto outputOf = [&](const std::string &path) {
+      return Join(destination, ImageOutputName(path, jpeg->extension));
+    };
+    const auto one = outputOf(first), two = outputOf(second), three = outputOf(third);
+    std::string preview;
+    Check(CheckImagePlan(batch, jpeg->extension, &preview).empty() &&
+              preview.find(first + " → " + one) != std::string::npos &&
+              preview.find(second + " → " + two) != std::string::npos &&
+              preview.find(third + " → " + three) != std::string::npos &&
+              !Exists(one) && !Exists(two) && !Exists(three),
+          "preview shows all source and output paths without creating anything");
+
+    const auto namedLikeFirst = Join(root, "01-one.other");
+    Write(namedLikeFirst, png);
+    auto duplicate = plan({first, namedLikeFirst});
+    Check(!CheckImagePlan(duplicate, jpeg->extension, &preview).empty() &&
+              preview.find(first + " → " + one) != std::string::npos &&
+              preview.find(namedLikeFirst + " → " + one) != std::string::npos &&
+              Run(duplicate, {}).completed == 0 && !Exists(one),
+          "two different inputs claiming the same output block the whole batch");
+
+    Write(two, "owned by another job");
+    const auto collisionInBatch = Run(batch, {});
+    Check(!CheckImagePlan(batch, jpeg->extension, &preview).empty() &&
+              preview.find(third + " → " + three) != std::string::npos &&
+              !collisionInBatch.errors.empty() && collisionInBatch.completed == 0 &&
+              !Exists(one) && Read(two) == "owned by another job" && !Exists(three),
+          "a later occupied name stops all writes and does not hide later rows");
+    unlink(two.c_str());
+
+    Write(third, "edited after preview");
+    const auto changedBatch = Run(batch, {});
+    Check(!changedBatch.errors.empty() && changedBatch.completed == 0 &&
+              !Exists(one) && !Exists(two) && !Exists(three),
+          "later source edited in place blocks the whole queued batch");
+    Write(third, png);
+    batch = plan({first, second, third});
+    Hooks race;
+    race.fileDone = [&](const std::string &, const std::string &) {
+      Write(two, "created after first image");
+    };
+    const auto partial = Run(batch, race);
+    Check(partial.completed == 1 && partial.outcomes.size() == 3 &&
+              partial.outcomes[0].status == "converted" && partial.outcomes[0].destination == one &&
+              partial.outcomes[1].status == "failed" && partial.outcomes[1].destination == two &&
+              partial.outcomes[2].status == "unprocessed" && !partial.errors.empty() &&
+              Read(one).compare(0, 2, "\xff\xd8") == 0 && Read(two) == "created after first image" &&
+              !Exists(three) && Read(first) == png && Read(second) == png && Read(third) == png,
+          "a conflicting late arrival preserves it and reports delivered, failed and unprocessed rows");
+
     auto virtualTarget = PrepareFileDrop(drag, "sftp://example.invalid/target");
     Check(!CanProbeImageDrop(virtualTarget),
           "virtual destinations do not offer local conversion");

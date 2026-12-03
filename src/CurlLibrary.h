@@ -3,11 +3,20 @@
 #include "DynamicLibrary.h"
 #include <curl/curl.h>
 #include <mutex>
+#include <cstdlib>
 
 namespace Listi {
 inline DynamicLibrary &Curl() {
   static DynamicLibrary lib({"libcurl.so", "libcurl.so.4"});
   return lib;
+}
+// libcurl builds that set a compiled-in CA file do not consult OpenSSL's
+// SSL_CERT_FILE automatically. Use the configured trust store equally for
+// FTPS browsing, upload and verification; certificate/hostname checks stay on.
+inline void UseFtpTrustStore(CURL *handle) {
+  const char *certs = std::getenv("SSL_CERT_FILE");
+  if (certs && *certs && LIBCALL(Curl(), curl_easy_setopt)(handle, CURLOPT_CAINFO, certs) != CURLE_OK)
+    throw std::runtime_error("Cannot configure the FTPS trust store.");
 }
 inline CURL *NewCurlHandle() {
   auto &lib = Curl();

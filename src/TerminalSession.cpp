@@ -7,7 +7,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
-#include <string>
+#include <limits.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -104,22 +104,27 @@ int TerminalSession::Start(const char *directory, int rows, int columns) {
   master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
   if (master < 0)
     return errno;
-  const char *slave = nullptr;
-  if (grantpt(master) != 0 || unlockpt(master) != 0 ||
-      !(slave = ptsname(master))) {
-    const int error = errno;
+  // Each browser starts its PTY on its own looper. ptsname() returns a
+  // process-wide buffer in Haiku and another browser can overwrite it.
+  char slaveName[PATH_MAX];
+  int error = 0;
+  if (grantpt(master) != 0 || unlockpt(master) != 0)
+    error = errno;
+  else
+    error = ptsname_r(master, slaveName, sizeof(slaveName));
+  if (error) {
     Stop();
     return error;
   }
-  const std::string slaveName(slave);
+  // Another concurrent fork/exec must not keep our handshake writer alive.
   int statusPipe[2];
-  if (pipe(statusPipe) < 0) {
+  if (pipe2(statusPipe, O_CLOEXEC) < 0) {
     const int error = errno;
     Stop();
     return error;
   }
   if (statusPipe[1] <= STDERR_FILENO) {
-    const int descriptor = fcntl(statusPipe[1], F_DUPFD, STDERR_FILENO + 1);
+    const int descriptor = fcntl(statusPipe[1], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
     const int error = errno;
     close(statusPipe[1]);
     if (descriptor < 0) {
@@ -129,16 +134,13 @@ int TerminalSession::Start(const char *directory, int rows, int columns) {
     }
     statusPipe[1] = descriptor;
   }
-  int error = 0;
-  if (fcntl(statusPipe[0], F_SETFD, FD_CLOEXEC) < 0 ||
-      fcntl(statusPipe[1], F_SETFD, FD_CLOEXEC) < 0 ||
-      fcntl(master, F_SETFL, O_NONBLOCK) < 0) {
+  if (fcntl(master, F_SETFL, O_NONBLOCK) < 0) {
     error = errno;
   } else {
     shell = fork();
     if (shell == 0) {
       close(statusPipe[0]);
-      StartShell(master, slaveName.c_str(), statusPipe[1], directory, rows,
+      StartShell(master, slaveName, statusPipe[1], directory, rows,
                  columns, environment.data());
     }
     if (shell < 0)

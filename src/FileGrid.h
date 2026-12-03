@@ -7,6 +7,7 @@ class Pane;
 class PaneModel;
 class FileGrid : public BView {
 public:
+  virtual PaneEntry *EntryAtScreen(BPoint) const = 0;
   virtual PaneEntry *ScrollRow(const std::string *path, float &top) = 0;
   using BView::BView;
   virtual void SetActive(bool) = 0;

@@ -2,6 +2,7 @@
 #include "ColumnRows.h"
 #include "BulkRenameWindow.h"
 #include "BulkRename.h"
+#include "JobSnapshot.h"
 #include "Common.h"
 #include <Button.h>
 #include <CheckBox.h>
@@ -19,7 +20,7 @@
 namespace {
 constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
                  kSelectRow = 'brsr', kSetName = 'brsn', kResetName = 'brrn',
-                 kRowNameChanged = 'brne';
+                 kRowNameChanged = 'brne', kTagMode = 'brtm';
 
 unsigned Number(const BTextControl *field, const char *error) {
   unsigned value;
@@ -32,15 +33,18 @@ unsigned Number(const BTextControl *field, const char *error) {
 
 class BulkRenameWindow : public BWindow {
   const Listi::Job frozen;
+  const BMessenger owner;
+  bool submitted = false;
   Listi::BulkRenameOptions previewOptions;
   Listi::BulkRenamePreview preview;
   std::map<std::string, std::string> overrides;
   BTextControl *rowName;
   BButton *setName, *resetName, *apply;
   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
-  BCheckBox *number;
+  BCheckBox *number, *expandDate, *expandCapture, *fromTags;
+  BTextControl *musicTemplate;
   BColumnListView *rows;
-  BStringView *status;
+  BStringView *status, *hint;
   int32 editedRow = -1;
   bool previewInvalidated = false;
 
@@ -50,12 +54,34 @@ class BulkRenameWindow : public BWindow {
     return field;
   }
 
+  bool FromTags() const { return fromTags->Value() == B_CONTROL_ON; }
+
+  void UpdateRuleControls() {
+    const bool tags = FromTags();
+    for (auto field : {search, replacement, prefix, suffix})
+      field->SetEnabled(!tags);
+    expandDate->SetEnabled(!tags);
+    expandCapture->SetEnabled(!tags);
+    number->SetEnabled(!tags);
+    start->SetEnabled(!tags && number->Value() == B_CONTROL_ON);
+    digits->SetEnabled(start->IsEnabled());
+    musicTemplate->SetEnabled(tags);
+    hint->SetText(tags ? "Template fields: {track}, {title}, {artist}, {album}. File extensions are kept."
+                       : "Replacements are case-sensitive. File extensions are kept.");
+  }
+
   Listi::BulkRenameOptions Options() const {
     Listi::BulkRenameOptions options;
+    if (FromTags()) {
+      options.musicTemplate = musicTemplate->Text();
+      return options;
+    }
     options.search = search->Text();
     options.replacement = replacement->Text();
     options.prefix = prefix->Text();
     options.suffix = suffix->Text();
+    options.expandCapture = expandCapture->Value() == B_CONTROL_ON;
+    options.expandDate = expandDate->Value() == B_CONTROL_ON;
     options.number = number->Value() == B_CONTROL_ON;
     options.overrides = overrides;
     if (options.number) {
@@ -70,10 +96,13 @@ class BulkRenameWindow : public BWindow {
       return false;
     try {
       const auto current = Options();
-      return current.prefix == previewOptions.prefix &&
+      return current.musicTemplate == previewOptions.musicTemplate &&
+             current.prefix == previewOptions.prefix &&
              current.suffix == previewOptions.suffix &&
              current.search == previewOptions.search &&
              current.replacement == previewOptions.replacement &&
+             current.expandCapture == previewOptions.expandCapture &&
+             current.expandDate == previewOptions.expandDate &&
              current.number == previewOptions.number &&
              current.start == previewOptions.start &&
              current.digits == previewOptions.digits &&
@@ -92,9 +121,10 @@ class BulkRenameWindow : public BWindow {
     editedRow = SelectedRow();
     const bool selected = editedRow >= 0 && size_t(editedRow) < preview.rows.size();
     rowName->SetText(selected ? preview.rows[editedRow].after.c_str() : "");
-    rowName->SetEnabled(selected);
-    setName->SetEnabled(selected);
-    resetName->SetEnabled(selected &&
+    const bool editable = selected && !FromTags();
+    rowName->SetEnabled(editable);
+    setName->SetEnabled(editable);
+    resetName->SetEnabled(editable &&
                           overrides.count(frozen.sources[editedRow]));
   }
 
@@ -106,7 +136,7 @@ class BulkRenameWindow : public BWindow {
   void UpdateStatus() {
     const bool current = HasCurrentPreview();
     const bool pending = HasPendingName();
-    apply->SetEnabled(current && !pending && preview.HasValidChanges());
+    apply->SetEnabled(!submitted && current && !pending && preview.HasValidChanges());
     if (!preview.error.empty()) {
       status->SetText(preview.error.c_str());
     } else if (!current) {
@@ -150,18 +180,25 @@ class BulkRenameWindow : public BWindow {
   }
 
 public:
-  explicit BulkRenameWindow(Listi::Job job)
+  BulkRenameWindow(Listi::Job job, BMessenger target)
       : BWindow(BRect(130, 120, 930, 650), "Listi: Bulk rename",
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
-        frozen(std::move(job)) {
+        frozen(std::move(job)), owner(target) {
     search = Field("Find:");
     replacement = Field("Replace with:");
     prefix = Field("Prefix:");
     suffix = Field("Suffix:");
     start = Field("Start at:", "1");
     digits = Field("Minimum digits:", "1");
-    start->SetEnabled(false);
-    digits->SetEnabled(false);
+    fromTags = new BCheckBox("rename-from-tags", "Rename from tags", new BMessage(kTagMode));
+    musicTemplate = new BTextControl("music-template", "Template:", "{track} - {title}", nullptr);
+    musicTemplate->SetModificationMessage(new BMessage(kOptionsChanged));
+    expandDate = new BCheckBox("expand rename date",
+        "Expand {mtime} in prefix and suffix (file modification date, YYYY-MM-DD)",
+        new BMessage(kOptionsChanged));
+    expandCapture = new BCheckBox("expand capture date",
+        "Expand {exifdate} in prefix and suffix (JPEG capture date, DateTimeOriginal)",
+        new BMessage(kOptionsChanged));
     number = new BCheckBox("Add number", new BMessage(kOptionsChanged));
     rows = new Listi::AdaptiveColumnList("rename preview", B_WILL_DRAW | B_NAVIGABLE,
                                B_FANCY_BORDER);
@@ -181,6 +218,7 @@ public:
     setName = new BButton("set-row-name", "Set name", new BMessage(kSetName));
     resetName = new BButton("reset-row-name", "Use rules",
                             new BMessage(kResetName));
+    hint = new BStringView("rename hint", "");
     status = new BStringView("rename status", "");
     apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
     apply->SetEnabled(false);
@@ -200,9 +238,13 @@ public:
             .Add(start)
             .Add(digits)
         .End()
-        .Add(new BStringView(
-            "rename hint",
-            "Replacements are case-sensitive. File extensions are kept."))
+        .Add(expandDate)
+        .Add(expandCapture)
+        .AddGroup(B_HORIZONTAL, 10)
+            .Add(fromTags)
+            .Add(musicTemplate)
+        .End()
+        .Add(hint)
         .Add(rows, 1)
         .AddGroup(B_HORIZONTAL, 8)
             .Add(rowName)
@@ -210,7 +252,8 @@ public:
             .Add(resetName)
         .End()
         .Add(status)
-        .Add(new BStringView("rename availability", Listi::kBulkRenamePreviewOnly))
+        .Add(new BStringView("rename storage",
+            "On BFS, files are copied to new nodes. Allow time and free space for the batch."))
         .AddGroup(B_HORIZONTAL, 8)
             .Add(new BButton("update-preview", "Update preview",
                              new BMessage(kPreview)))
@@ -218,8 +261,9 @@ public:
             .Add(new BButton("Close", new BMessage(B_QUIT_REQUESTED)))
             .Add(apply)
         .End();
-    for (auto field : {search, replacement, prefix, suffix, start, digits, rowName})
+    for (auto field : {search, replacement, prefix, suffix, start, digits, musicTemplate, rowName})
       field->SetTarget(this);
+    UpdateRuleControls();
     Render();
     search->MakeFocus();
   }
@@ -229,9 +273,13 @@ public:
     case kBulkRename:
       Activate();
       break;
+    case kTagMode:
+      UpdateRuleControls();
+      Render();
+      break;
     case kOptionsChanged:
-      start->SetEnabled(number->Value() == B_CONTROL_ON);
-      digits->SetEnabled(number->Value() == B_CONTROL_ON);
+      start->SetEnabled(!FromTags() && number->Value() == B_CONTROL_ON);
+      digits->SetEnabled(start->IsEnabled());
       if (!HasCurrentPreview()) {
         previewInvalidated = true;
         preview.error.clear();
@@ -264,7 +312,7 @@ public:
     case kSetName:
     case kResetName: {
       const auto index = SelectedRow();
-      if (HasCurrentPreview() && index == editedRow && index >= 0 &&
+      if (!FromTags() && HasCurrentPreview() && index == editedRow && index >= 0 &&
           size_t(index) < preview.rows.size()) {
         const auto &source = frozen.sources[index];
         if (message->what == kSetName)
@@ -275,9 +323,23 @@ public:
       }
       break;
     }
-    case kApply:
-      status->SetText(Listi::kBulkRenamePreviewOnly);
+    case kApply: {
+      if (submitted || !HasCurrentPreview() || HasPendingName() || !preview.HasValidChanges())
+        break;
+      try {
+        auto request = Listi::EncodeJob(preview.job, kBulkRenameAccepted);
+        if (owner.SendMessage(&request) != B_OK) {
+          status->SetText("The main window is no longer available. Nothing was queued.");
+          break;
+        }
+        submitted = true;
+        apply->SetEnabled(false);
+        PostMessage(B_QUIT_REQUESTED);
+      } catch (const std::exception &error) {
+        status->SetText(error.what());
+      }
       break;
+    }
     default:
       BWindow::MessageReceived(message);
       break;
@@ -287,8 +349,8 @@ public:
 } // namespace
 
 namespace Listi {
-BMessenger OpenBulkRenameWindow(Job job) {
-  auto window = new BulkRenameWindow(std::move(job));
+BMessenger OpenBulkRenameWindow(Job job, BMessenger owner) {
+  auto window = new BulkRenameWindow(std::move(job), owner);
   BMessenger messenger(window);
   window->Show();
   return messenger;

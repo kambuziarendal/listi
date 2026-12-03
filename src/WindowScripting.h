@@ -11,5 +11,5 @@ namespace Listi {
 void AddWindowScriptingSuite(BMessage &message);
 bool IsWindowScriptProperty(const char *name);
 bool HandleWindowScript(BMessage &message, Workspace workspace, Pane &source,
-                        Pane &destination, const OperationQueue &queue);
+                        Pane &destination, const OperationQueue &queue, bool sourceFiles, bool destinationFiles);
 }
