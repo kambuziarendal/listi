@@ -1355,9 +1355,9 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   }
   jobs.push_back({operation, j, retry, std::move(deferred), direction});
   jobs.back().displayName = std::make_shared<const RowNames>(RowNames{std::move(brief), std::move(names)});
-  // Coordinate ordinary copies by frozen volume, including different target
-  // folders or aliases on that volume. Run still validates the target folder.
-  if (ordinaryLocalCopy && !retry && !jobs.back().deferred)
+  // Coordinate local copies and dedicated retries by frozen volume, including
+  // different target folders or aliases. The worker rechecks the target.
+  if (ordinaryLocalCopy && !jobs.back().deferred)
     jobs.back().destinationResource = j.expectedDestination.device;
   count++;
   Listi::DestinationResourceQueue::Instance().WakeDispatch();
