@@ -39,9 +39,10 @@ std::string SavedSearches::Put(SavedSearch item, bool replace) {
   if (r.root.empty() || r.root[0] != '/' ||
       r.root.size() >= B_PATH_NAME_LENGTH ||
       r.root.find('\0') != std::string::npos ||
-      (r.expression.empty() && (r.predicate || !filters.active)) ||
+      (r.expression.empty() && (r.predicate || r.content || !filters.active)) ||
       r.expression.size() > 4096 ||
       r.expression.find('\0') != std::string::npos ||
+      (r.content && r.predicate) ||
       (item.live && !r.predicate))
     throw std::runtime_error(
         "Use a local folder and valid search criteria. Live results require BFS.");

@@ -4,6 +4,7 @@
 #include "VirtualFile.h"
 #include <Application.h>
 #include <Entry.h>
+#include <Message.h>
 #include <FindDirectory.h>
 #include <fs_index.h>
 #include <Node.h>
@@ -61,6 +62,39 @@ int main() {
   check(hits[0].path != hits[1].path && SameSearchEntry(hits[0]), "results retain full original path and node identity");
   bool outside = false; for (const auto &h : hits) outside |= h.path.find(sibling) == 0;
   check(!outside, "directory symlink never traversed");
+  // Only the in-scope file body should match, including across a read boundary.
+  const std::string literal = "gap[42]*";
+  const auto contentFile = root + "/nested/sample";
+  const auto outsideFile = sibling + "/sample";
+  std::ofstream(contentFile) << std::string(65533, 'x') << literal;
+  std::ofstream(outsideFile) << literal;
+  symlink(outsideFile.c_str(), (root + "/outside-file-link").c_str());
+  request.expression = literal;
+  check(!run().matched, "ordinary name mode does not read file contents");
+  request.content = true;
+  result = run();
+  check(result.error.empty() && !result.skipped && result.matched == 1 &&
+            hits.size() == 1 && hits.front().path == contentFile,
+        "literal text crosses blocks, excludes external files and both symlink types");
+  request.filters.extension = "txt";
+  check(!run().matched, "file filters also restrict content matches");
+  request.filters.extension.clear();
+  request.expression = "GAP[42]*";
+  check(!run().matched, "literal file text is case sensitive");
+  request.expression.clear();
+  check(!run().error.empty(), "content mode requires nonempty text");
+  request.expression = literal;
+  BMessage stored;
+  check(request.WriteCriteria(stored) && SearchRequest::ReadCriteria(stored).content,
+        "saved criteria preserve content mode");
+  request.predicate = true;
+  check(!run().error.empty(), "content search cannot be a live BFS predicate");
+  request.predicate = false;
+  request.content = false;
+  request.expression = "same";
+  unlink((root + "/outside-file-link").c_str());
+  unlink(outsideFile.c_str());
+  unlink(contentFile.c_str());
   const auto mountpoint = root + "/other-volume";
   if (mkdir(mountpoint.c_str(), 0700) ||
       system(("mount -t ramfs " + mountpoint).c_str()) != 0)

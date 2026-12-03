@@ -65,7 +65,7 @@ class SearchView : public BGroupView {
   bool writable = true, saving = false, initial = true, hasSnapshot = false;
   BMessage shownCriteria;
   std::vector<SearchHit> pending;
-  BCheckBox *predicate, *trash, *live;
+  BCheckBox *predicate, *content, *trash, *live;
   BStringView *status, *selected, *scope, *hint;
   BButton *start, *stop, *show, *openList, *preview;
   SearchResultsView *results;
@@ -96,7 +96,8 @@ class SearchView : public BGroupView {
     stop->SetEnabled(busy);
     root->SetEnabled(!busy);
     expression->SetEnabled(!busy);
-    predicate->SetEnabled(!busy);
+    predicate->SetEnabled(!busy && !content->Value());
+    content->SetEnabled(!busy && !predicate->Value());
     trash->SetEnabled(!busy);
     for (auto field : {extension, minimum, maximum, fromDate, throughDate})
       field->SetEnabled(!busy);
@@ -121,9 +122,9 @@ class SearchView : public BGroupView {
     try {
       CompileSearchFilters(request.filters);
       if (request.expression.empty() &&
-          (request.predicate || !request.filters.Active()))
+          (request.predicate || request.content || !request.filters.Active()))
         throw std::runtime_error(
-            "Enter a name, at least one file filter, or a BFS formula.");
+            "Enter search text, a name, a file filter, or a BFS formula.");
       return true;
     } catch (const std::exception &e) {
       Status(e.what());
@@ -135,6 +136,7 @@ class SearchView : public BGroupView {
     request.root = root->Text();
     request.expression = expression->Text();
     request.predicate = predicate->Value() == B_CONTROL_ON;
+    request.content = content->Value() == B_CONTROL_ON;
     request.includeTrash = trash->Value() == B_CONTROL_ON;
     request.filters = Filters();
     return request;
@@ -230,6 +232,8 @@ public:
     expression->TextView()->SetMaxBytes(4096);
     predicate =
         new BCheckBox("bfs formula", "BFS formula", new BMessage(kMode));
+    content = new BCheckBox("content search", "Search file contents", new BMessage(kMode));
+    content->SetToolTip("Find exact, case-sensitive text in ordinary files in this folder and its subfolders.");
     live = new BCheckBox("live results", "Live", nullptr);
     trash = new BCheckBox("include trash", "Include Trash", nullptr);
     extension = new BTextControl("file extension", "Extension:", "", nullptr);
@@ -319,6 +323,7 @@ public:
     BLayoutBuilder::Group<>(sections[0], B_VERTICAL, 4)
         .Add(root)
         .Add(expression)
+        .Add(content)
         .AddGroup(B_HORIZONTAL, 4)
         .Add(start)
         .Add(stop)
@@ -387,7 +392,7 @@ public:
       auto item = SavedSearch::FromMessage(entry);
       const auto &request = item.request;
       const auto &filters = request.filters;
-      std::string label = request.predicate ? "BFS: " : "";
+      std::string label = request.predicate ? "BFS: " : request.content ? "Text: " : "";
       label += request.expression;
       if (!filters.extension.empty()) label += " ext:" + filters.extension;
       if (!filters.minimumSize.empty()) label += " min:" + filters.minimumSize;
@@ -423,7 +428,7 @@ public:
     // Controls and asynchronous updates belong to this search, not the host
     // window (which may contain a second independent search).
     for (BControl *control : std::initializer_list<BControl *>{
-             root, expression, name, predicate, start, stop, show, openList, preview, save, forget,
+             root, expression, name, predicate, content, start, stop, show, openList, preview, save, forget,
              clearFilters, remember, eraseHistory})
       control->SetTarget(this);
     savedMenu->SetTargetForItems(this);
@@ -523,12 +528,14 @@ public:
         root->SetText(item->request.root.c_str());
         expression->SetText(item->request.expression.c_str());
         predicate->SetValue(item->request.predicate);
+        content->SetValue(item->request.content);
         trash->SetValue(item->request.includeTrash);
         live->SetValue(item->live);
         Filters(item->request.filters);
       } else {
         expression->SetText("");
         predicate->SetValue(0);
+        content->SetValue(0);
         trash->SetValue(0);
         live->SetValue(0);
         Filters({});
@@ -601,7 +608,7 @@ public:
     case kClearFilters:
       if (!busy) {
         Filters({});
-        Status("File filters cleared. Name or BFS formula is unchanged.");
+        Status("File filters cleared. Search expression is unchanged.");
       }
       break;
     case kOrder:
@@ -622,10 +629,14 @@ public:
       if (!formula)
         live->SetValue(0);
       live->SetEnabled(formula && !busy);
-      expression->SetLabel(formula ? "BFS formula:" : "Name contains:");
+      const bool inFiles = content->Value() == B_CONTROL_ON;
+      predicate->SetEnabled(!inFiles && !busy);
+      content->SetEnabled(!formula && !busy);
+      expression->SetLabel(formula ? "BFS formula:" : inFiles ? "Text contains:" : "Name contains:");
       const char *text =
           formula
               ? "Example: name==\"*.txt\". Native indexed BFS syntax; Live keeps this folder updated."
+              : inFiles ? "File contents: literal, case-sensitive bytes; no link traversal."
               : "Names: literal, case-insensitive. Subfolders on this volume; no link traversal.";
       hint->SetText(text);
       hint->SetToolTip(text);
@@ -710,7 +721,7 @@ public:
       request.AddInt64("serial", serial);
       request.AddBool("live", live->Value() == B_CONTROL_ON);
       BString description(pane == 0 ? "Left panel | " : "Right panel | ");
-      description << criteria.root.c_str() << " | " << criteria.expression.c_str();
+      description << criteria.root.c_str() << (criteria.content ? " | Text: " : " | ") << criteria.expression.c_str();
       const auto &filters = criteria.filters;
       if (filters.Active()) {
         description << " | Files";

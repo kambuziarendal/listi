@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "FileSearch.h"
+#include "ArchiveJobChecks.h"
+#include <algorithm>
+#include <fcntl.h>
+#include <string_view>
 #include "UnavailableVolume.h"
 #include "VirtualFile.h"
 #include "NameFilter.h"
@@ -22,6 +26,7 @@ bool SearchRequest::WriteCriteria(BMessage &message) const {
   return message.AddString("root", root.c_str()) == B_OK &&
          message.AddString("expression", expression.c_str()) == B_OK &&
          message.AddBool("predicate", predicate) == B_OK &&
+         (!content || message.AddBool("content", true) == B_OK) &&
          message.AddBool("trash", includeTrash) == B_OK &&
          WriteSearchFilters(message, filters);
 }
@@ -31,6 +36,7 @@ SearchRequest SearchRequest::ReadCriteria(const BMessage &message) {
   request.root = message.GetString("root", "");
   request.expression = message.GetString("expression", "");
   request.predicate = message.GetBool("predicate", false);
+  request.content = message.GetBool("content", false);
   request.includeTrash = message.GetBool("trash", false);
   request.filters = ReadSearchFilters(message);
   return request;
@@ -46,6 +52,42 @@ struct Pending {
   struct stat identity;
   unsigned depth;
 };
+
+constexpr size_t contentChunk = 64 * 1024;
+enum class ContentResult { Match, Miss, Skipped, Cancelled };
+
+ContentResult SearchContents(int directory, const std::string &path,
+                             const struct stat &listed, const std::string &needle,
+                             std::string &buffer, const std::function<bool()> &proceed) {
+  const char *leaf = path.c_str() + path.rfind('/') + 1;
+  ArchiveJobChecks::FD fd(openat(directory, leaf, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+  struct stat current;
+  if (fd.n < 0 || fstat(fd.n, &current) || !ArchiveJobChecks::Unchanged(listed, current))
+    return ContentResult::Skipped;
+
+  size_t carry = 0;
+  off_t remaining = listed.st_size;
+  bool match = false;
+  while (remaining > 0 && !match) {
+    if (!proceed())
+      return ContentResult::Cancelled;
+    const auto count = read(fd.n, buffer.data() + carry, std::min<off_t>(remaining, contentChunk));
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0)
+      return ContentResult::Skipped;
+    remaining -= count;
+    const size_t length = carry + count;
+    match = std::string_view(buffer.data(), length).find(needle) != std::string_view::npos;
+    carry = std::min(length, needle.size() - 1);
+    if (!match && carry)
+      memmove(buffer.data(), buffer.data() + length - carry, carry);
+  }
+  if (lstat(path.c_str(), &current) || !ArchiveJobChecks::Unchanged(listed, current))
+    return ContentResult::Skipped;
+  return match ? ContentResult::Match : ContentResult::Miss;
+}
+
 }
 bool SameSearchEntry(const SearchHit &hit) {
   struct stat st;
@@ -73,6 +115,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
     return out;
   if (request.root.empty() || request.root[0] != '/' ||
       (request.flat && request.predicate) ||
+      (request.content && (request.flat || request.predicate || request.expression.empty())) ||
       (request.expression.empty() &&
        (request.predicate || (!request.flat && !filters.active))) ||
       request.expression.size() > 4096 ||
@@ -115,12 +158,23 @@ SearchSummary SearchFiles(const SearchRequest &request,
     out.error = "This scope is in Trash. Enable Include Trash to search it.";
     return out;
   }
+  std::string buffer;
+  if (request.content)
+    buffer.resize(contentChunk + request.expression.size() - 1);
   auto accept = [&](const std::string &path, const struct stat &st,
-                    const std::string &relativeFolder) {
+                    const std::string &relativeFolder, int directory = -1) {
     if (!alive())
       return false;
     if (!filters.Matches(path, st))
       return true;
+    if (request.content) {
+      switch (SearchContents(directory, path, st, request.expression, buffer, alive)) {
+      case ContentResult::Skipped: ++out.skipped; return true;
+      case ContentResult::Miss: return true;
+      case ContentResult::Cancelled: return false;
+      case ContentResult::Match: break;
+      }
+    }
     if (out.matched >= request.resultLimit) {
       out.limited = true;
       return false;
@@ -198,7 +252,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
     }
     return out;
   }
-  const auto needle = FoldName(request.expression.c_str());
+  const auto needle = request.content ? std::string() : FoldName(request.expression);
   std::vector<Pending> pending{{root, rootStat, 0}};
   std::set<ino_t> seen;
   while (!pending.empty() && alive() && !out.limited) {
@@ -263,10 +317,10 @@ SearchSummary SearchFiles(const SearchRequest &request,
       // A mounted volume is explicitly outside this search, not an unreadable entry.
       if (st.st_dev != rootStat.st_dev)
         continue;
-      if ((!request.flat || S_ISREG(st.st_mode)) &&
+      if (((!request.flat && !request.content) || S_ISREG(st.st_mode)) &&
           (needle.empty() ||
            FoldName(item->d_name).find(needle) != std::string::npos) &&
-          !accept(path, st, folder))
+          !accept(path, st, folder, dirfd(dir.get())))
         break;
       // Never recurse through symlinks or other mounted volumes. Bound depth,
       // visited entries and result storage, reporting all truncation explicitly.

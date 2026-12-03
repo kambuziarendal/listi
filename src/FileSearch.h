@@ -16,6 +16,7 @@ struct SearchRequest {
   // BQuery has no recursive-folder scope. Bound full-volume candidates
   // independently of entries examined inside the selected folder.
   size_t volumeVisitLimit = 1000000;
+  bool content = false; // Literal, case-sensitive bytes in ordinary local files.
 
   // Shared by saved queries and worker messages; not execution limits or flat mode.
   bool WriteCriteria(BMessage &) const;

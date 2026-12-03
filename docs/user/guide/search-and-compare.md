@@ -93,7 +93,14 @@ Search is currently limited to one persistent local volume, 5,000 displayed
 hits and 250,000 entries examined in the search scope. A BFS query also has a
 separate limit on volume-wide work: if that limit is reached, the folder may
 have matches the query did not reach.
-Content, archive-internal, remote and multi-volume search are not supported.
+Names are searched by default. For text inside files, select **Search file contents**,
+enter literal text and press **Search**. This checks ordinary files in the chosen
+folder and its subfolders, respects the file filters, and does not follow links.
+It matches case-sensitive bytes, not wildcards or regular expressions. No index,
+decoding or document-text extraction is used; this can read entire files.
+Unreadable or changing files can make the result incomplete. Turn the option off
+to return to name search. Archive-internal, remote and multi-volume search are
+not supported.
 Date filters apply to current files, not historical snapshots.
 
 ## Use a local search as a file list
