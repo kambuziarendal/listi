@@ -326,7 +326,12 @@ the checkpoint also requires a full source read during the original job.
 Publishing to a new BFS
 file writes the full verified part to an exclusively created name. The
 result shows source suffix, verification reads and publication separately.
-Listi never replaces an occupied destination in this flow.
+The review estimates free space for both the missing suffix and a new complete
+file on the same volume. The private part stays until publication is confirmed.
+This is not a reservation: Listi checks again after waiting and before writing.
+If available space is too low or cannot be checked, the saved part and journal
+remain unchanged so you can check local paths and retry. Listi never replaces
+an occupied destination in this flow.
 
 If interrupted again, check the paths again before retrying. If publication
 started but could not be confirmed, inspect both the target and the private

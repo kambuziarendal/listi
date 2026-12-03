@@ -183,13 +183,18 @@ class ReviewWindow : public WorkingWindow {
     check->SetEnabled(false);
     resume->SetEnabled(false);
     const auto &copy = *reviewed;
-    const auto description = "Source: " + DisplayPath(copy.source) +
+    auto description = "Source: " + DisplayPath(copy.source) +
         "\nDestination: " + DisplayPath(copy.destination) +
         "\nPrivate part: " + DisplayPath(copy.stage) + "\n\nListi will verify " +
         std::to_string(copy.stageIdentity.st_size) + " existing bytes, then copy the missing " +
-        std::to_string(copy.sourceIdentity.st_size - copy.stageIdentity.st_size) +
-        " source bytes. The verified part is then written to a new destination file. "
-        "The destination must remain unused.";
+        std::to_string(copy.space.suffix) +
+        " source bytes. The destination must remain unused.\n\n" + copy.space.Requirement() +
+        copy.space.ReportedFree();
+    if (copy.space.state == PartialSpaceState::Unknown)
+      description += " Available space could not be checked.";
+    else if (copy.space.state == PartialSpaceState::Insufficient)
+      description += " Not enough space was available at the last check.";
+    description += " This estimate does not reserve space. Listi checks again before writing.";
     auto *alert = new BAlert("Resume one partial copy", description.c_str(),
                             "Cancel", "Verify and resume", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetShortcut(0, B_ESCAPE);

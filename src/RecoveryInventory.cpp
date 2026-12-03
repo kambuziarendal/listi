@@ -125,11 +125,13 @@ bool ScanPartial(const BMessage &message, const fs::path &record, PartialCopyRev
   const auto &st = copy.stageIdentity;
   const bool eligible = !fstat(fd, &copy.stageIdentity) && S_ISREG(st.st_mode) &&
       st.st_uid == geteuid() && !(st.st_mode & 077) && st.st_nlink == 1 &&
-      MatchesStage(message, st) &&
+      MatchesStage(message, st) && st.st_dev == copy.parentIdentity.st_dev &&
       st.st_size >= copy.checkpoint.offset && st.st_size <= copy.sourceIdentity.st_size &&
       flock(fd, LOCK_EX | LOCK_NB) == 0;
+  const auto space = eligible ? ReadStagingSpace(fd) : std::nullopt;
   close(fd);
   if (!eligible) return false;
+  copy.space = EstimatePartialResumeSpace(copy.sourceIdentity.st_size, st.st_size, space);
   copy.record = record.string();
   copy.stageRevision = FileRevisionKey(st);
   return true;

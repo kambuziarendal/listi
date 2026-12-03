@@ -34,8 +34,10 @@ void PrivatePart(const struct stat &source, const struct stat &part) {
 // same absolute offset as the source, including short-write retries.
 std::string Stream(int input, int output, off_t begin, off_t end, uint64_t &bytes,
                    const CopyCheckpointPoll &poll = {},
-                   const std::function<void(size_t)> &progress = {}) {
+                   const std::function<void(size_t)> &progress = {},
+                   const CopyCheckpointPoll &beforeFirstWrite = {}) {
   Sha256 hash;
+  bool firstWrite = true;
   std::array<unsigned char, 65536> buffer;
   while (begin < end) {
     if (poll) poll();
@@ -49,6 +51,8 @@ std::string Stream(int input, int output, off_t begin, off_t end, uint64_t &byte
       ssize_t written = 0;
       while (written < n) {
         if (poll) poll();
+        if (firstWrite && beforeFirstWrite) beforeFirstWrite();
+        firstWrite = false;
         if (!StagingGrowthAvailable(output, begin + n)) Fail("reserve copy part growth");
         const auto count = pwrite(output, buffer.data() + written, n - written, begin + written);
         if (count < 0 && errno == EINTR) continue;
@@ -88,7 +92,7 @@ CopyCheckpointWitness CaptureCopyCheckpoint(int source, int part,
 
 ResumeCounts ResumeCopyPart(int source, int part, const CopyCheckpointWitness &witness,
     const std::string &reviewedPartRevision, const CopyCheckpointPoll &poll,
-    const std::function<void(size_t)> &progress) {
+    const std::function<void(size_t)> &progress, const CopyCheckpointPoll &beforeFirstWrite) {
   const auto src = Regular(source), saved = Regular(part);
   PrivatePart(src, saved);
   if (FileRevisionKey(src) != witness.sourceRevision || witness.offset <= 0 ||
@@ -105,7 +109,8 @@ ResumeCounts ResumeCopyPart(int source, int part, const CopyCheckpointWitness &w
     throw std::runtime_error("Current copy prefix does not match the source.");
   Unchanged(source, src);
   Unchanged(part, saved);
-  Stream(source, part, saved.st_size, src.st_size, counts.payloadBytes, poll, progress);
+  if (saved.st_size == src.st_size && beforeFirstWrite) beforeFirstWrite();
+  Stream(source, part, saved.st_size, src.st_size, counts.payloadBytes, poll, progress, beforeFirstWrite);
   if (fsync(part)) Fail("flush finished copy part");
   const auto finished = Regular(part);
   counts.verifiedSha256 = witness.sourceDigest;

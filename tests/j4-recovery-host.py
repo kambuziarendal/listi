@@ -89,6 +89,29 @@ def main():
         target.unlink()
         print("Cancellation of resumed suffix and new review/resume verified")
 
+        for percent in (50, 100):
+            part = stop(binary, inventory, source, target, percent)
+            record, = inventory.iterdir()
+            part_before, record_before = part.read_bytes(), record.read_bytes()
+            part_stat, record_stat = part.stat(), record.stat()
+            for mode, reason in (
+                ("queue-drop", "Not enough available space"),
+                ("verification-drop", "Not enough available space"),
+                ("unknown", "Cannot determine available space"),
+            ):
+                _, error = run(binary, inventory, "resume-space", mode, status=1)
+                assert reason in error and "new BFS file" in error, error
+                assert not target.exists() and part.read_bytes() == part_before
+                assert record.read_bytes() == record_before
+                assert part.stat().st_ino == part_stat.st_ino and part.stat().st_mtime_ns == part_stat.st_mtime_ns
+                assert record.stat().st_ino == record_stat.st_ino and record.stat().st_mtime_ns == record_stat.st_mtime_ns
+                assert f"candidate={target}" in run(binary, inventory, "review")[0]
+                print(f"{percent}% {mode}: {error.strip()}")
+            measured(run(binary, inventory, "resume-space", "exact-fit")[0], len(part_before))
+            assert target.read_bytes() == DATA and not part.exists() and not list(inventory.iterdir())
+            target.unlink()
+        print("One-byte shortage, changed capacity, unknown space, and exact-fit retry verified")
+
         # The inventory can surface only one candidate. The other checkpoint
         # remains untouched when the newest candidate is confirmed.
         older = root / "older-output"

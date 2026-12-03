@@ -26,6 +26,7 @@
 #include "NamespaceOutcome.h"
 #include "RemovableCopy.h"
 #include "StagingSpace.h"
+#include "PartialResumeSpace.h"
 #include "RecoveryInventory.h"
 #include "HeldEntry.h"
 #include "Trash.h"
@@ -1999,7 +2000,7 @@ struct Runner {
     }
     // Keep staging on the target volume without extending a possibly
     // maximum-length destination leaf.
-    if (!StagingSpaceAvailable(parent, 0))
+    if (!partialCopy && !StagingSpaceAvailable(parent, 0))
       Fail(parentPath);
     const bool publishNewFile =
         S_ISREG(st.st_mode) && (existed || keepBoth || !h.privateStaging);
@@ -2064,6 +2065,7 @@ struct Runner {
             FileRevisionKey(stagingIdentity) != partialCopy->stageRevision)
           throw std::runtime_error("Copy part is busy or changed. Check local paths again.");
         recovery.ConfirmCopyCheckpoint(*partialCopy);
+        RequirePartialResumeSpace(st.st_size, stagingIdentity.st_size, ReadStagingSpace(parent));
         retainedCheckpoint = true;
       }
       bound = true;
@@ -2204,11 +2206,12 @@ struct Runner {
             if (Exists(dst))
               throw std::runtime_error(dst + ": destination now exists; not replaced");
             const auto initial = stagingIdentity.st_size;
-            if (!StagingSpaceAvailable(parent, uint64_t(st.st_size) * 2 - initial))
-              Fail(tmp, stagingIdentity.st_dev);
             Tick(src, initial);
             resumeCounts = ResumeCopyPart(in.n, out.n, partialCopy->checkpoint,
-                partialCopy->stageRevision, [&] { Check(); }, [&](size_t bytes) { Tick(src, bytes); });
+                partialCopy->stageRevision, [&] { Check(); }, [&](size_t bytes) { Tick(src, bytes); },
+                [&] {
+                  RequirePartialResumeSpace(opened.st_size, initial, ReadStagingSpace(parent));
+                });
           } else {
             const auto checkpointAt = st.st_size / 4;
             off_t written = 0;
@@ -2366,6 +2369,10 @@ struct Runner {
         if (!detail.empty()) detail += " ";
         detail += std::string("Kept both by rule: ") + LabelsFor(kept->rule).matched + ".";
       }
+    } catch (const PartialResumeSpaceError &) {
+      // The estimate refused before the first change. Leave the saved
+      // journal byte-for-byte unchanged, not marked as an attempted write.
+      throw;
     } catch (const RemovableCopyInterrupted &error) {
       retrySource = {};
       if (!partialCopy || bound) recovery.NoteFailure(false);

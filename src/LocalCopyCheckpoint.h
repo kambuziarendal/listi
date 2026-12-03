@@ -27,7 +27,8 @@ CopyCheckpointWitness CaptureCopyCheckpoint(int source, int part,
     const std::string &sourceRevision, const CopyCheckpointPoll &poll = {});
 ResumeCounts ResumeCopyPart(int source, int part, const CopyCheckpointWitness &,
     const std::string &reviewedPartRevision,
-    const CopyCheckpointPoll &poll = {}, const std::function<void(size_t)> &progress = {});
+    const CopyCheckpointPoll &poll = {}, const std::function<void(size_t)> &progress = {},
+    const CopyCheckpointPoll &beforeFirstWrite = {});
 
 std::string WriteCopyCheckpoint(int source, int emptyPart, off_t offset);
 ResumeCounts FinishCopyCheckpoint(int source, int part, const std::string &ticket);

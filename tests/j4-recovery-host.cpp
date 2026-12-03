@@ -2,12 +2,14 @@
 // Linux fixture adapter. Exercises the production copy witness, recovery
 // inventory, and atomic message storage, not the Haiku UI or BFS publisher.
 #include "FileRevisionKey.h"
+#include "DestinationResourceQueue.h"
 #include "RecoveryInventory.h"
 #include "StagingSpace.h"
 #include <array>
 #include <filesystem>
 #include <fcntl.h>
 #include <iostream>
+#include <future>
 #include <stdexcept>
 #include <sys/file.h>
 #include <unistd.h>
@@ -77,7 +79,8 @@ void Copy(const std::string &inventory, const std::string &source, const std::st
   Publish(record, part, parent, destination);
 }
 
-void Resume(const PartialCopyReview &copy, const std::string &mode) {
+void Resume(const PartialCopyReview &copy, const std::string &mode,
+            const CopyCheckpointPoll &beforeFirstWrite = {}) {
   const auto folder = fs::path(copy.destination).parent_path().string();
   File input(copy.source, O_RDONLY), part(copy.stage, O_RDWR), parent(folder, O_RDONLY | O_DIRECTORY);
   Require(flock(part.fd, LOCK_EX | LOCK_NB) == 0, "Stage is busy");
@@ -93,11 +96,69 @@ void Resume(const PartialCopyReview &copy, const std::string &mode) {
   const auto counts = ResumeCopyPart(input.fd, part.fd, copy.checkpoint, copy.stageRevision, {},
       [&](size_t) {
         if (mode == "cancel") throw std::runtime_error("Cancelled after first suffix block");
-      });
+      }, beforeFirstWrite);
   Publish(record, part, parent, copy.destination);
   std::cout << "payload_bytes=" << counts.payloadBytes << " verification_bytes="
             << counts.verificationBytes << " fixture_publication_bytes=0\n";
 }
+void ResumeWithSpace(const PartialCopyReview &copy, const std::string &mode) {
+  const auto source = copy.sourceIdentity.st_size;
+  const auto part = copy.stageIdentity.st_size;
+  Require(copy.space.suffix == uint64_t(source - part) && copy.space.newTarget == uint64_t(source),
+          "Recovery review did not estimate both allocations");
+  constexpr uint64_t volumeBlocks = 16 * 1024 * 1024;
+  const uint64_t growths = part == source ? 1 : 2;
+  const uint64_t fit = uint64_t(source) + uint64_t(source - part) +
+      growths * 256 * 1024 + volumeBlocks / 400;
+  const StagingSpaceSample exact{volumeBlocks, fit, 1}, shortByOne{volumeBlocks, fit - 1, 1};
+  Require(EstimatePartialResumeSpace(source, part, exact).state == PartialSpaceState::Enough,
+          "Exact fit was refused");
+  Require(EstimatePartialResumeSpace(source, part, shortByOne).state == PartialSpaceState::Insufficient,
+          "One-byte shortage was admitted");
+  const StagingSpaceSample separateFit{200, 132, 4096}, shortByBlock{200, 131, 4096};
+  Require(EstimatePartialResumeSpace(4097, 4096, separateFit).state == PartialSpaceState::Enough &&
+          EstimatePartialResumeSpace(4097, 4096, shortByBlock).state == PartialSpaceState::Insufficient,
+          "Independent file allocations were not rounded separately");
+  const auto large = std::numeric_limits<off_t>::max();
+  Require(EstimatePartialResumeSpace(large, 1, {StagingSpaceSample{0,
+              std::numeric_limits<uint64_t>::max(), 1}}).state == PartialSpaceState::Insufficient,
+          "Required block counts wrapped");
+  const auto hugeFree = EstimatePartialResumeSpace(large, 1,
+      {StagingSpaceSample{0, std::numeric_limits<uint64_t>::max(), 4096}});
+  Require(hugeFree.state == PartialSpaceState::Enough && !hugeFree.reportedFree,
+          "Reported free bytes wrapped");
+
+  std::atomic<uint64_t> reported{fit};
+  const auto sample = [&]() -> std::optional<StagingSpaceSample> {
+    if (mode == "unknown") return std::nullopt;
+    return StagingSpaceSample{volumeBlocks, reported.load(), 1};
+  };
+  auto &scheduler = DestinationResourceQueue::Instance();
+  const auto device = copy.parentIdentity.st_dev;
+  const std::atomic<bool> open{false};
+  DestinationResourceQueue::Lease existing;
+  Require(scheduler.WaitForDestination(device, existing, open), "Cannot hold fixture volume");
+
+  std::promise<void> checking;
+  auto started = checking.get_future();
+  auto worker = std::async(std::launch::async, [&] {
+    DestinationResourceQueue::Lease lease;
+    checking.set_value();
+    Require(scheduler.WaitForDestination(device, lease, open), "Resume never acquired volume");
+    RequirePartialResumeSpace(source, part, sample());
+    Resume(copy, "confirm", [&] {
+      if (mode == "verification-drop") reported.store(fit - 1);
+      RequirePartialResumeSpace(source, part, sample());
+    });
+  });
+  started.get();
+  if (mode == "queue-drop") reported.store(fit - 1);
+  Require(worker.wait_for(std::chrono::seconds(0)) == std::future_status::timeout,
+          "Resume completed before the held volume was released");
+  existing.Release();
+  worker.get();
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -116,9 +177,11 @@ int main(int argc, char **argv) {
       std::cout << summary << '\n';
       if (copy) std::cout << "candidate=" << copy->destination << '\n';
     } else {
-      Require(command == "resume" && argc == 4, "Expected resume and mode");
+      Require((command == "resume" || command == "resume-space") && argc == 4,
+              "Expected resume and mode");
       Require(copy.has_value(), "No eligible partial copy");
-      Resume(*copy, argv[3]);
+      if (command == "resume-space") ResumeWithSpace(*copy, argv[3]);
+      else Resume(*copy, argv[3]);
     }
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

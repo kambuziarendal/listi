@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "LocalCopyCheckpoint.h"
+#include "PartialResumeSpace.h"
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -14,6 +15,7 @@ struct PartialCopyReview {
   std::string record, recordRevision, source, stage, destination, stageRevision;
   struct stat sourceIdentity{}, stageIdentity{}, parentIdentity{};
   CopyCheckpointWitness checkpoint;
+  PartialResumeSpace space;
 };
 class RecoveryRecord {
 public:
