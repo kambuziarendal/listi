@@ -3,6 +3,7 @@
 #include "Common.h"
 #include "FileActionHistory.h"
 #include "JobReportStore.h"
+#include "LiveVolumeJobs.h"
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -44,6 +45,8 @@ public:
   std::vector<BMessage> TakeEvents(bool copyCompletionSound = false);
   void PresentEvent(BMessage &);
   int64 PendingDecision(std::string *jobLabel = nullptr);
+  std::vector<Listi::LiveVolumeJob> LiveVolumeJobs();
+  bool SelectLiveVolumeJob(int64 operation);
   bool Busy() const { return count.load() > 0; }
   bool Pause(int64 operation);
   bool CancelOperation(int64 operation);
@@ -120,6 +123,8 @@ private:
   int answer = -1;
   int64 conflictSerial = 0, operationSerial = 0;
   int64 runningOperation = 0;
+  int32_t runningDestinationResource = -1;
+  std::string runningDestination;
   std::shared_ptr<const RowNames> runningName;
   bool allowKeepBoth = false, askingFat = false, askingFtpName = false, separateOnly = false;
   bool awaitingAnswer = false;

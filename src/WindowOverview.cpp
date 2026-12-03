@@ -42,6 +42,7 @@ struct WindowInfo {
   NodeIdentity copyNode;
   int64 copyRevision, pendingDecision;
   std::string decisionLabel;
+  std::vector<LiveVolumeJob> liveJobs;
 };
 std::mutex registryLock;
 std::atomic<int64> nextId{0};
@@ -114,70 +115,126 @@ public:
   }
 };
 
+const char *JobStateLabel(LiveJobState state) {
+  switch (state) {
+    case LiveJobState::Queued: return "Queued";
+    case LiveJobState::Running: return "Running";
+    case LiveJobState::Paused: return "Paused";
+    case LiveJobState::Decision: return "Waiting for decision";
+    case LiveJobState::Cancelling: return "Cancelling";
+  }
+  return "";
+}
+
 class Overview : public BWindow {
+  struct Row {
+    LiveJobKey key;
+    BMessenger target;
+    std::string label, location;
+    bool named = false;
+    int64 decision = 0;
+  };
   BListView *list;
   WrappedLabel *location;
   BButton *show, *rename, *reset;
-  std::vector<WindowInfo> rows;
+  std::vector<Row> rows;
   std::unique_ptr<BMessageRunner> timer;
   uint64 displayed = 0;
   int64 initial;
-  bool decisionsOnly;
-  const WindowInfo *Selected() const {
+  const WindowOverviewMode mode;
+  const Row *Selected() const {
     auto index = list->CurrentSelection();
     return index >= 0 && size_t(index) < rows.size() ? &rows[index] : nullptr;
   }
   void Select() {
-    auto *selected = Selected();
-    location->SetMessage(selected ? selected->location.c_str() : (decisionsOnly ? "No jobs are waiting for a decision." : ""));
-    if (!decisionsOnly) {
+    const auto *selected = Selected();
+    const char *empty = mode == WindowOverviewMode::Decisions ? "No jobs are waiting for a decision."
+        : mode == WindowOverviewMode::LiveJobs && rows.empty() ? "No active or queued local copies." : "";
+    location->SetMessage(selected ? selected->location.c_str() : empty);
+    if (mode == WindowOverviewMode::Windows) {
       reset->SetEnabled(selected && selected->named);
       rename->SetEnabled(selected != nullptr);
     }
     show->SetEnabled(selected != nullptr);
   }
   void Refresh() {
-    int64 wanted = Selected() ? Selected()->id : initial;
-    std::vector<WindowInfo> snapshot;
+    const bool first = displayed == 0;
+    const LiveJobKey wanted = Selected() ? Selected()->key : LiveJobKey{initial, 0};
+    std::vector<Row> snapshot;
     {
       std::lock_guard<std::mutex> guard(registryLock);
       if (displayed == revision)
         return;
-      for (const auto &item : windows)
-        if (!decisionsOnly || item.second.pendingDecision)
-          snapshot.push_back(item.second);
+      for (const auto &item : windows) {
+        const auto &window = item.second;
+        const auto title = "#" + std::to_string(window.id) + "  " + window.title;
+        if (mode == WindowOverviewMode::LiveJobs) {
+          for (const auto &job : window.liveJobs) {
+            auto label = std::string(JobStateLabel(job.state)) + ": " + job.label + "  ·  " + title;
+            snapshot.push_back({{window.id, job.operation}, window.target, std::move(label), job.destination});
+          }
+        } else if (mode != WindowOverviewMode::Decisions || window.pendingDecision) {
+          auto label = mode == WindowOverviewMode::Decisions
+              ? window.decisionLabel + "  ·  " + title
+              : title + "  ·  " + window.kind + "  ·  " + window.location;
+          if (!window.setName.empty())
+            label += "  ·  Set: " + window.setName;
+          snapshot.push_back({{window.id, 0}, window.target, std::move(label), window.location,
+                              window.named, window.pendingDecision});
+        }
+      }
       displayed = revision;
     }
     rows.swap(snapshot);
     while (auto *item = list->RemoveItem(int32(0)))
       delete item;
     for (size_t i = 0; i < rows.size(); ++i) {
-      const auto &row = rows[i];
-      auto label = "#" + std::to_string(row.id) + "  " + row.title + "  ·  " + row.kind + "  ·  " + row.location;
-      if (decisionsOnly) label = row.decisionLabel + "  ·  #" + std::to_string(row.id) + "  " + row.title;
-      if (!row.setName.empty())
-        label += "  ·  Set: " + row.setName;
-      list->AddItem(new BStringItem(label.c_str()));
-      if (row.id == wanted)
+      list->AddItem(new BStringItem(rows[i].label.c_str()));
+      if (rows[i].key == wanted)
         list->Select(i);
     }
-    if (list->CurrentSelection() < 0 && !rows.empty())
+    // Once a live job disappears, require a fresh selection; another
+    // window may have a job with the same local number.
+    if (list->CurrentSelection() < 0 && !rows.empty() &&
+        (mode != WindowOverviewMode::LiveJobs || first))
       list->Select(0);
     Select();
   }
+  void ShowLiveJob() {
+    const auto *row = Selected();
+    if (!row) return;
+    BMessenger target;
+    {
+      std::lock_guard<std::mutex> guard(registryLock);
+      const auto owner = FindLiveJobOwner(windows, row->key);
+      if (owner != windows.end()) target = owner->second.target;
+    }
+    BMessage command(kAttendLiveJob);
+    command.AddInt64("owner", row->key.owner);
+    command.AddInt64("operation", row->key.operation);
+    if (target.SendMessage(&command, static_cast<BHandler *>(nullptr), 50000) != B_OK) {
+      Refresh();
+      location->SetMessage("This job is no longer available.");
+    }
+    // The owner rechecks the live queue on its own looper. Keep the list
+    // open so a stale click never looks like successful navigation.
+  }
 public:
-  Overview(WorkingWindow &owner, bool decisions)
-      : BWindow(BRect(0, 0, 540, 300), decisions ? "Pending job decisions" : "Open windows", B_TITLED_WINDOW,
-                B_AUTO_UPDATE_SIZE_LIMITS), initial(owner.WindowId()), decisionsOnly(decisions) {
+  Overview(WorkingWindow &owner, WindowOverviewMode mode)
+      : BWindow(BRect(0, 0, 540, 300),
+                mode == WindowOverviewMode::Decisions ? "Pending job decisions"
+                    : mode == WindowOverviewMode::LiveJobs ? "Jobs in all windows" : "Open windows",
+                B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS), initial(owner.WindowId()), mode(mode) {
     list = new BListView("open windows");
     list->SetSelectionMessage(new BMessage(kSelectWindow));
     list->SetInvocationMessage(new BMessage(kShowWindow));
     location = new WrappedLabel("window location", "");
     rename = new BButton("Name…", new BMessage(kNameWindow));
     reset = new BButton("Use automatic name", new BMessage(kUseFolderName));
-    const char *action = decisionsOnly ? "Show decision" : "Activate";
+    const char *action = mode == WindowOverviewMode::Decisions ? "Show decision"
+        : mode == WindowOverviewMode::LiveJobs ? "Show job" : "Activate";
     show = new BButton(action, action, new BMessage(kShowWindow));
-    if (decisionsOnly) { rename->Hide(); reset->Hide(); }
+    if (mode != WindowOverviewMode::Windows) { rename->Hide(); reset->Hide(); }
     auto *scroll = new BScrollView("window list", list, 0, false, true);
     scroll->SetExplicitMinSize(BSize(260, 90));
     BLayoutBuilder::Group<>(this, B_VERTICAL)
@@ -195,12 +252,17 @@ public:
     if (m->what == kRaise) { Refresh(); Raise(*this); return; }
     if (m->what == kRefreshWindows) { Refresh(); return; }
     if (m->what == kSelectWindow) { Select(); return; }
+    if (m->what == kShowWindow && mode == WindowOverviewMode::LiveJobs) {
+      ShowLiveJob();
+      return;
+    }
     if (m->what == kNameWindow || m->what == kUseFolderName || m->what == kShowWindow) {
       // Never retarget a stale selection to the next row when a window closes.
       auto *row = Selected();
       if (row) {
-        BMessage command(m->what == kShowWindow ? (decisionsOnly ? kAttendDecision : kRaise) : m->what);
-        if (decisionsOnly) command.AddInt64("request", row->pendingDecision);
+        const bool decisions = mode == WindowOverviewMode::Decisions;
+        BMessage command(m->what == kShowWindow ? (decisions ? kAttendDecision : kRaise) : m->what);
+        if (decisions) command.AddInt64("request", row->decision);
         if (row->target.SendMessage(&command, static_cast<BHandler *>(nullptr), 50000) == B_OK &&
             m->what == kShowWindow)
           PostMessage(B_QUIT_REQUESTED);
@@ -361,6 +423,11 @@ void WorkingWindow::SetPendingDecision(int64 request, const std::string &label) 
   decisionLabel = label;
   Publish();
 }
+void WorkingWindow::SetLiveVolumeJobs(std::vector<LiveVolumeJob> jobs) {
+  if (jobs == liveJobs) return;
+  liveJobs = std::move(jobs);
+  Publish();
+}
 void WorkingWindow::Publish() {
   std::string title = alias.empty() ? automatic : alias + " · Listi";
   if (modified)
@@ -369,7 +436,7 @@ void WorkingWindow::Publish() {
     SetTitle(title.c_str());
   std::lock_guard<std::mutex> guard(registryLock);
   windows[id] = {id, BMessenger(this), title, kind, location, !alias.empty(), setName, copyFolder,
-                 {copyDevice, copyInode}, copyFolderRevision, pendingDecision, decisionLabel};
+                 {copyDevice, copyInode}, copyFolderRevision, pendingDecision, decisionLabel, liveJobs};
   ++revision;
 }
 bool WorkingWindow::HandleWindowAction(BMessage *m) {
@@ -411,10 +478,10 @@ std::vector<BrowserChoice> WorkingSetChoices() {
   }
   return choices;
 }
-BMessenger OpenWindowOverview(WorkingWindow &owner, BMessenger previous, bool decisionsOnly) {
+BMessenger OpenWindowOverview(WorkingWindow &owner, BMessenger previous, WindowOverviewMode mode) {
   if (RaiseExisting(previous))
     return previous;
-  auto *overview = new Overview(owner, decisionsOnly);
+  auto *overview = new Overview(owner, mode);
   BMessenger messenger(overview);
   overview->Show();
   return messenger;

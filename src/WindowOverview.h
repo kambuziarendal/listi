@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "LiveVolumeJobs.h"
 #include <Messenger.h>
 #include <Window.h>
 #include <memory>
@@ -8,7 +9,10 @@
 
 namespace Listi {
 inline constexpr uint32 kNameWindow = 'wnam', kUseFolderName = 'waut',
-                        kOpenWindowOverview = 'wovw', kOpenDecisions = 'wdcn', kAttendDecision = 'wsjd', kShowLayoutGuide = 'wgde';
+                        kOpenWindowOverview = 'wovw', kOpenDecisions = 'wdcn',
+                        kAttendDecision = 'wsjd', kShowLayoutGuide = 'wgde',
+                        kOpenLiveJobs = 'wljb', kAttendLiveJob = 'wajb';
+enum class WindowOverviewMode { Windows, Decisions, LiveJobs };
 
 // Only independent working surfaces participate. Prompts, popup menus and
 // background loopers are not destinations; their existing ownership is unchanged.
@@ -25,6 +29,7 @@ public:
   void SetAlias(const std::string &value) { alias = value; Publish(); }
   void SetCopyFolder(const std::string &path, const NodeIdentity &);
   void SetPendingDecision(int64 request, const std::string &label);
+  void SetLiveVolumeJobs(std::vector<LiveVolumeJob>);
   void RaiseWindow();
   void PickCopyFolder(Job job);
   bool HandleCopyFolder(BMessage &, Job &);
@@ -39,6 +44,7 @@ private:
   int64 id, pendingDecision = 0;
   bool modified = false;
   BMessenger nameDialog;
+  std::vector<LiveVolumeJob> liveJobs;
   std::unique_ptr<Job> pendingCopy;
   ReadWorker *copyProbe = nullptr;
   int64 copyRequest = 0, copyFolderRevision = 0;
@@ -49,5 +55,6 @@ private:
 
 struct BrowserChoice { std::string label; BMessenger target; int64 id; };
 std::vector<BrowserChoice> WorkingSetChoices();
-BMessenger OpenWindowOverview(WorkingWindow &, BMessenger previous, bool decisionsOnly = false);
+BMessenger OpenWindowOverview(WorkingWindow &, BMessenger previous,
+                              WindowOverviewMode = WindowOverviewMode::Windows);
 }

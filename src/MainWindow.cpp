@@ -174,7 +174,7 @@ namespace {
 constexpr uint32 kConfirmWindowCLIQuit = 'wccl';
 std::atomic<int> browserCount{0};
 class MainWindow : public Listi::WorkingWindow {
-  BMessenger overview, decisions, guide;
+  BMessenger overview, decisions, liveJobs, guide;
   uint64_t observedGitHubEpoch = Listi::gitHubEpoch.load();
   uint64_t observedFtpChanges = Listi::ftpSnapshotChanges.load();
   uint64_t observedGitHubChanges = Listi::GitHubObservations::changes.load();
@@ -1140,6 +1140,27 @@ public:
                          canSaveClipboard, undo, undoStep, redo, redoStep);
   }
 
+  void PresentQueueEvents() {
+    for (auto &done : queue.TakeEvents(prefs.copyCompletionSound)) {
+      if (done.what == kOperationErrorDismissed) {
+        for (auto *p : panes)
+          p->MessageReceived(&done);
+        continue;
+      }
+      queue.PresentEvent(done);
+      if (done.what != kJobDone)
+        continue;
+      clipboard.JobFinished(done);
+      if (queue.ErrorDismissed(done.GetInt64("operation", 0),
+                               done.GetString("onlyFailedFile", "")))
+        done.AddBool("errorDismissed", true);
+      for (auto p : panes)
+        p->MessageReceived(&done);
+      shelf.Refresh();
+    }
+    SetLiveVolumeJobs(queue.LiveVolumeJobs());
+  }
+
   bool CheckQuitBlockers() {
     if (PreferencesOpenFor(BMessenger(this))) {
       ShowQuitBlocker("Apply or close this window's preferences first.");
@@ -1508,7 +1529,7 @@ public:
       return;
     }
     if (m->what == Listi::kOpenDecisions) {
-      decisions = Listi::OpenWindowOverview(*this, decisions, true);
+      decisions = Listi::OpenWindowOverview(*this, decisions, Listi::WindowOverviewMode::Decisions);
       return;
     }
     if (m->what == Listi::kAttendDecision) {
@@ -1516,6 +1537,20 @@ public:
       if (request && request == queue.PendingDecision()) {
         RaiseWindow();
         queue.Show();
+      }
+      return;
+    }
+    if (m->what == Listi::kOpenLiveJobs) {
+      liveJobs = Listi::OpenWindowOverview(*this, liveJobs, Listi::WindowOverviewMode::LiveJobs);
+      return;
+    }
+    if (m->what == Listi::kAttendLiveJob) {
+      if (!m->IsSourceRemote() && m->GetInt64("owner", 0) == WindowId()) {
+        PresentQueueEvents();
+        if (queue.SelectLiveVolumeJob(m->GetInt64("operation", 0))) {
+          RaiseWindow();
+          queue.Show();
+        }
       }
       return;
     }
@@ -1819,23 +1854,7 @@ public:
         SetPendingDecision(request, label);
       }
       if (shortcutHintUntil && system_time() >= shortcutHintUntil) HideShortcutHint();
-      for (auto &done : queue.TakeEvents(prefs.copyCompletionSound)) {
-        if (done.what == kOperationErrorDismissed) {
-          for (auto *p : panes)
-            p->MessageReceived(&done);
-          continue;
-        }
-        queue.PresentEvent(done);
-        if (done.what != kJobDone)
-          continue;
-        clipboard.JobFinished(done);
-        if (queue.ErrorDismissed(done.GetInt64("operation", 0),
-                                 done.GetString("onlyFailedFile", "")))
-          done.AddBool("errorDismissed", true);
-        for (auto p : panes)
-          p->MessageReceived(&done);
-        shelf.Refresh();
-      }
+      PresentQueueEvents();
       break;
     case kPeekFolder:
       if (panel.Current() == PanelPage::Files) Listi::PeekSelectedFolder(*this, pane);

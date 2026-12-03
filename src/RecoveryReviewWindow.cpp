@@ -7,6 +7,9 @@
 #include "ReadWorker.h"
 #include "ReadStatus.h"
 #include "ThemeTextView.h"
+#include "WindowOverview.h"
+#include "DisplayPathBytes.h"
+#include "VirtualFile.h"
 #include <Alert.h>
 #include <Button.h>
 #include <Invoker.h>
@@ -89,7 +92,7 @@ public:
   }
 };
 
-class ReviewWindow : public BWindow {
+class ReviewWindow : public WorkingWindow {
   std::string inventory;
   std::shared_ptr<ReviewRead> pending;
   Listi::ReadWorker *worker = nullptr;
@@ -98,12 +101,21 @@ class ReviewWindow : public BWindow {
   BButton *check, *resume;
   std::optional<PartialCopyReview> reviewed;
   bool hasJournal = false, confirming = false;
+  int64 resumeOperation = 0;
+
+  void PublishResume(LiveJobState state) {
+    const auto &destination = pending->partial->destination;
+    SetLiveVolumeJobs({{resumeOperation, "Resume copy: " + DisplayPathBytes(LocationLeaf(destination)),
+                       DisplayPathBytes(destination), state}});
+  }
 
   void Collect() {
     if (!pending) return;
     if (!pending->done.load()) {
-      if (pending->started.exchange(false) && !pending->closed.load())
+      if (pending->started.exchange(false) && !pending->closed.load()) {
         status->SetText("Verifying and resuming…");
+        PublishResume(LiveJobState::Running);
+      }
       return;
     }
     if (pending->error.empty()) {
@@ -112,6 +124,7 @@ class ReviewWindow : public BWindow {
       if (!pending->resuming) reviewed = std::move(pending->partial);
     }
     status->SetText(pending->error.c_str());
+    if (pending->resuming) SetLiveVolumeJobs({});
     RetireReadWorker(worker);
     pending.reset();
     check->SetLabel(hasJournal ? "Check local paths" : "Retry journal");
@@ -154,7 +167,11 @@ class ReviewWindow : public BWindow {
     reviewed.reset();
     resume->SetEnabled(false);
     check->SetEnabled(resuming);
-    if (resuming) check->SetLabel("Cancel resume");
+    if (resuming) {
+      ++resumeOperation;
+      check->SetLabel("Cancel resume");
+      PublishResume(LiveJobState::Queued);
+    }
     status->SetText(resuming ? "Waiting for destination volume…" :
         hasJournal ? "Checking local paths…" : "Reading recovery journal…");
     SetPulseRate(100000);
@@ -180,8 +197,8 @@ class ReviewWindow : public BWindow {
   }
 public:
   explicit ReviewWindow(const std::string &folder)
-      : BWindow(BRect(0, 0, 610, 365), "Listi recovery review", B_TITLED_WINDOW,
-                B_CLOSE_ON_ESCAPE | B_AUTO_UPDATE_SIZE_LIMITS), inventory(folder) {
+      : WorkingWindow(BRect(0, 0, 610, 365), "Listi recovery review", "Recovery review",
+                      B_CLOSE_ON_ESCAPE | B_AUTO_UPDATE_SIZE_LIMITS), inventory(folder) {
     report = new ThemeTextView("recovery records", B_DOCUMENT_BACKGROUND_COLOR,
                                B_DOCUMENT_TEXT_COLOR);
     report->MakeEditable(false);
@@ -207,6 +224,7 @@ public:
     if (message->what == kCheckPaths) {
       if (pending && pending->resuming) {
         pending->Cancel();
+        PublishResume(LiveJobState::Cancelling);
         check->SetEnabled(false);
         status->SetText("Cancelling resume…");
       } else Load();
@@ -217,8 +235,13 @@ public:
       check->SetEnabled(true);
       resume->SetEnabled(reviewed.has_value());
       if (message->GetInt32("which", 0) == 1) Load(reviewed);
+    } else if (message->what == kAttendLiveJob) {
+      if (!message->IsSourceRemote() && message->GetInt64("owner", 0) == WindowId() &&
+          message->GetInt64("operation", 0) == resumeOperation &&
+          pending && pending->resuming && !pending->done.load())
+        RaiseWindow();
     } else
-      BWindow::MessageReceived(message);
+      WorkingWindow::MessageReceived(message);
   }
 };
 }

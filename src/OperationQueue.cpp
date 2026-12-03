@@ -24,6 +24,7 @@
 #include "VirtualFile.h"
 #include "ViewVisibility.h"
 #include "WrappedLabel.h"
+#include "WindowOverview.h"
 #include <private/interface/WindowStack.h>
 #include <Application.h>
 #include <Autolock.h>
@@ -362,7 +363,7 @@ class ProgressView : public BView {
     UpdateRunningBar();
   }
   BStatusBar *bar;
-  BButton *pause, *cancelButton, *cancelAllButton;
+  BButton *pause, *cancelButton, *cancelAllButton, *allWindows;
   enum class Severity { Info, Warning, Error, Decision };
   struct Notice {
     std::string entry;
@@ -509,6 +510,8 @@ public:
     previewNewer->Hide();
     sizeRules->Hide();
     results = new JobResultsView(owner);
+    allWindows = new BButton("all windows jobs", "Jobs in all windows…",
+                             new BMessage(Listi::kOpenLiveJobs));
     details = new BGroupView(B_VERTICAL, 5);
     processed = new BStringView("processed bytes", "");
     processed->Hide();
@@ -523,6 +526,7 @@ public:
         .Add(repeat)
         .Add(results)
         .AddGroup(B_HORIZONTAL)
+        .Add(allWindows)
         .AddGlue()
         .Add(cancelAllButton)
         .End();
@@ -561,6 +565,7 @@ public:
     detailsButton->SetTarget(this);
     cancelButton->SetTarget(this);
     cancelAllButton->SetTarget(this);
+    allWindows->SetTarget(owner->main);
     for (int32 i = 0; i < choices->CountChildren(); ++i)
       if (auto button = dynamic_cast<BButton *>(choices->ChildAt(i)))
         button->SetTarget(this);
@@ -1154,6 +1159,34 @@ int64 OperationQueue::PendingDecision(std::string *jobLabel) {
   if (!awaitingAnswer || cancel || stopping || answer >= 0) return 0;
   if (jobLabel && runningName) *jobLabel = runningName->brief;
   return conflictSerial;
+}
+std::vector<Listi::LiveVolumeJob> OperationQueue::LiveVolumeJobs() {
+  using State = Listi::LiveJobState;
+  std::lock_guard<std::mutex> lock(mutex);
+  std::vector<Listi::LiveVolumeJob> snapshot;
+  if (runningOperation && runningDestinationResource >= 0) {
+    const auto state = cancel ? State::Cancelling : paused ? State::Paused
+        : awaitingAnswer && answer < 0 ? State::Decision : State::Running;
+    snapshot.push_back({runningOperation, runningName->brief, runningDestination, state});
+  }
+  for (const auto &queued : jobs)
+    if (queued.destinationResource >= 0)
+      snapshot.push_back({queued.operation, queued.displayName->brief,
+                          Listi::DisplayPathBytes(queued.job.destination), State::Queued});
+  return snapshot;
+}
+bool OperationQueue::SelectLiveVolumeJob(int64 operation) {
+  std::optional<BAutolock> lock;
+  if (popup && !lock.emplace(popup).IsLocked())
+    return false;
+  // A displayed snapshot does not authorize navigating to a different job
+  // after a finish, cancellation, or owner shutdown.
+  if (!Listi::HasLiveVolumeJob(LiveVolumeJobs(), operation) ||
+      !view->results->Unfinished(operation))
+    return false;
+  view->results->ShowReceipt(operation);
+  view->Expand(true);
+  return true;
 }
 void OperationQueue::Show(bool reviewSaved) {
   std::optional<BAutolock> lock;
@@ -1849,6 +1882,9 @@ void OperationQueue::Loop() {
       queued = std::move(*next);
       jobs.erase(next);
       runningOperation = queued.operation;
+      runningDestinationResource = queued.destinationResource;
+      if (runningDestinationResource >= 0)
+        runningDestination = Listi::DisplayPathBytes(queued.job.destination);
       runningName = std::move(queued.displayName);
       cancel = false;
       paused = false;
@@ -2080,6 +2116,7 @@ void OperationQueue::Loop() {
     {
       std::lock_guard<std::mutex> l(mutex);
       runningOperation = 0;
+      runningDestination.clear();
       runningName.reset();
       --count;
     }
