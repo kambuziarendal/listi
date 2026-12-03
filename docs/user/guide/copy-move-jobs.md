@@ -335,7 +335,7 @@ not mean an in-flight write has stopped, and it does not undo completed work.
 See the [virtual USB result](../../VERIFICATION.md#0361-3-package-results) and the
 [physical USB incident record](../../VERIFICATION.md#physical-usb-disconnect-during-copy).
 
-Cancelling an upload does not start another
+Canceling an upload does not start another
 download to verify or remove temporary files. Keep the local source and inspect the destination and any reported recovery
 paths before deleting staged files or retrying.
 

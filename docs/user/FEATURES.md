@@ -23,7 +23,7 @@ Choose **View > Workspace**. Switching layouts keeps your locations, selections 
 
 *One folder, one window: the status line gives access to three saved versions.*
 
-**Choose what the folder shows.** Under **View > Active panel view**, use Details to sort a list, Thumbnails to browse pictures and supported local videos, or Miller columns to keep ancestor folders visible. Remember a view for a particular folder without changing the workspace default. Details loads large folders in batches, so you can navigate before every row appears.
+**Choose what the folder shows.** Under **View > Active pane view**, use Details to sort a list, Thumbnails to browse pictures and supported local videos, or Miller columns to keep ancestor folders visible. Remember a view for a particular folder without changing the workspace default. Details loads large folders in batches, so you can navigate before every row appears.
 
 **Keep your place.** Each panel has its own Back and Forward history. Type a path, revisit Recent folders or choose a saved Place from Go. Duplicate, name or reorder folder tabs; reopen a closed tab at the tab strip. **Window > Detach tab to Einn window** moves the active tab to its own compact window. Open another browser with **Files > New window** or **Open in new window**. Name windows and switch among them in **Window > Open windows…**.
 

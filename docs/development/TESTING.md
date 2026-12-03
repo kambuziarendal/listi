@@ -82,7 +82,7 @@ The destination-view regressions use two ZIP archives with the same path and
 different contents. Flat View transfers and incoming drops must use the version
 shown by the receiving panel or Miller column. The external-editor tests check the
 file reference handed to a simulated editor and reopen the ZIP after an automatic
-save. The archive jobs tests cover cancelling format inspection before a picker
+save. The archive jobs tests cover canceling format inspection before a picker
 or name dialog opens, and rejecting a changed archive on submission.
 
 Full package qualification builds a disposable ext2 image with real hard links

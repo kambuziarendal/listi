@@ -65,7 +65,7 @@ Select a format to preview every source path and proposed output path. Two
 images named `cover.png` and `cover.bmp`, for example, would both produce
 `cover.jpg`. A duplicate or occupied output name blocks **Convert**. Choose
 another format if that resolves the conflict, or cancel and change the
-selection or receiving folder. Cancelling the check or preview writes nothing
+selection or receiving folder. Canceling the check or preview writes nothing
 to the receiving folder.
 
 Confirm **Convert** to submit one job. Listi rechecks the sources and
@@ -316,7 +316,7 @@ Combine file parts…**, then choose a **new** output filename. Existing names
 are never replaced. Listi checks every part and the whole file before reporting
 success. This restores file contents only, not permissions or BFS attributes.
 
-Cancelling a split may leave a folder of parts without a manifest; start again
+Canceling a split may leave a folder of parts without a manifest; start again
 in a new folder. Before combining, Listi creates a sibling marker named
 `<output>.listi-incomplete` (a shorter hash-based name for very long names).
 The marker names the output. Do not use that output while the marker exists.
