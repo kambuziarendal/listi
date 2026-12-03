@@ -80,9 +80,9 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 - **Images:** fit, zoom to actual pixels or pan. Read recognized JPEG EXIF data locally; showing GPS coordinates is a separate choice. Drop an image on a local panel and choose **Convert here** for a new file. JPEG turns transparency white; choose PNG to retain it.
 - **PDF, audio and video:** turn PDF pages or play a short media sample with installed Haiku codecs. In the Thumbnails grid a supported local video shows a still frame. If Haiku cannot decode it, the file keeps its normal icon. Use Quick view to preview the clip. Selecting the file does not start playback. For full playback in Listi, select a local audio or video file and choose [**View > Play from this folder…**](guide/music-and-media.md#folder-player). **MediaPlayer** opens it in a separate app.
-- **Audiobooks and podcasts:** [Resume a book or find an unplayed episode](AUDIOBOOKS-PODCASTS.md).
+- **Audiobooks and podcasts:** [Resume an audiobook or find an unplayed episode](AUDIOBOOKS-PODCASTS.md).
 - **Music and photos:** [Show artist names, export an M3U8 playlist or browse a picture folder by date](guide/music-and-media.md).
-- **Books and subtitles:** Use Previous and Next in Inspector for an unprotected reflowable [EPUB](guide/preview-and-edit.md#photos-pdf-and-media). Choose [Download subtitles…](guide/music-and-media.md#subtitles) to choose an available track for a local video before saving it.
+- **EPUBs and subtitles:** Use Previous and Next in Inspector for an unprotected reflowable [EPUB](guide/preview-and-edit.md#photos-pdf-and-media). Choose [Download subtitles…](guide/music-and-media.md#subtitles) to choose an available track for a local video before saving it.
 - **Text and code:** Markdown and HTML are shown as source. Choose **Edit** for supported writable local UTF-8 files up to 256 KiB. Find and replace, jump to a line, wrap text, undo or detach the draft. Save checks for external changes; Discard leaves the original alone. **Edit in external editor** is a separate command.
 
 ![Listi editing palette.py beside the project files, with syntax colors, Detach and Done controls](../screenshots/source-editor.png)
