@@ -10,6 +10,8 @@ not guess their genre or subscribe to online feeds.
 
 ## Audiobooks
 
+![Audiobooks and authors in the local development build](../screenshots/audiobook-view.png)
+
 Choose an audiobook and then a part or chapter. The list uses the album title and
 author tags (album artist or artist when no author is recorded). Sources in
 different audiobook directories stay separate; numbered CD/disc subdirectories

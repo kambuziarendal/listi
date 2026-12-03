@@ -32,6 +32,10 @@ and manually saving bookmarks remain available.
 
 ## Albums and M3U8 playlists
 
+![Album view](../../screenshots/album-view.png)
+
+[Watch Album view open on Haiku (12 seconds)](../../screenshots/album-view.gif).
+
 Open a local music folder and choose **View > Album view…**. The window
 groups local music tracks by album and disc, then orders them by track
 number. It also reads immediate disc folders such as `CD1` or `Disc 2`.
@@ -247,6 +251,8 @@ not permission to replace anything. After a partial result, inspect the
 reported destinations and Trash before previewing again.
 
 ## Subtitles
+
+![Subtitle search dialog before contacting a provider](../../screenshots/subtitle-dialog.png)
 
 To add subtitles yourself, put the file beside the video. For example,
 `Island.S02E03.nb.srt` belongs next to `Island.S02E03.mp4`. SRT, VTT and ASS

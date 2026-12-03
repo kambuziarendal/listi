@@ -14,13 +14,17 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 
 2. **See what actually arrived.** A stopped FTP download can report **Copied**, **Cancelled** and **Not processed** for three different files. [Save a SHA-256 receipt](docs/user/guide/copy-move-jobs.md#save-a-copy-receipt) to check delivered files. For a failed *local* copy, [preview a retry](docs/user/guide/copy-move-jobs.md#retry-a-failed-local-copy) before starting a new job.
 
+   ![File transfer report on Haiku](docs/screenshots/transfer-result.png)
+
 3. **Keep history of selected folders.** Let the Deskbar helper save versions of a BFS folder, even with Listi closed. Pick a date on the [timeline](docs/user/guide/folder-history.md) and restore a separate copy with its saved BFS attributes, without replacing today's files.
 
    ![A saved version of Lunar atlas with a newly added file marked in the timeline](docs/screenshots/history-timeline.png)
 
 4. **Undo a job, not one file at a time.** Move two eligible files together, then choose **Undo move: 2 files** to put both back. [File history](docs/user/guide/file-actions.md#undo-and-redo-file-actions) also covers eligible renames and bulk renames, including name swaps.
 
-   ![Files menu offering to undo a two-file move](docs/screenshots/undo-two-files.png)
+   ![Two-file move before Undo](docs/screenshots/undo-before.png)
+
+   [After Undo](docs/screenshots/undo-after.png) · [Watch the 12-second recording](docs/screenshots/undo-move.gif). Both files returned with their original contents; the installed alpha incorrectly marked the first row “Failed”.
 
 5. **Compare without unpacking.** Compare a local TAR or ZIP against a folder: **Missing here** shows which names are absent without creating anything. [Folder comparison](docs/user/guide/search-and-compare.md#folder-comparison) also works with GitHub snapshots and confirmed FTP listings. TAR comparison is read-only.
 
