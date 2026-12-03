@@ -175,7 +175,8 @@ public:
     location = new WrappedLabel("window location", "");
     rename = new BButton("Name…", new BMessage(kNameWindow));
     reset = new BButton("Use automatic name", new BMessage(kUseFolderName));
-    show = new BButton(decisionsOnly ? "Show decision" : "Activate", new BMessage(kShowWindow));
+    const char *action = decisionsOnly ? "Show decision" : "Activate";
+    show = new BButton(action, action, new BMessage(kShowWindow));
     if (decisionsOnly) { rename->Hide(); reset->Hide(); }
     auto *scroll = new BScrollView("window list", list, 0, false, true);
     scroll->SetExplicitMinSize(BSize(260, 90));
