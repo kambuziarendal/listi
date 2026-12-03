@@ -27,6 +27,7 @@
 #include "RemovableCopy.h"
 #include "StagingSpace.h"
 #include "PartialResumeSpace.h"
+#include "BfsCopySpace.h"
 #include "RecoveryInventory.h"
 #include "HeldEntry.h"
 #include "Trash.h"
@@ -135,7 +136,7 @@ struct Runner {
     std::string path, mount, folder;
     NodeIdentity node;
     bool watchable = false, removable = false, ntfs = false, fat = false, attributes = false;
-    bool extSource = false, localBfs = false;
+    bool extSource = false, localBfs = false, fixedLocalBfs = false;
     bool writableExt = false, readOnlyExfat = false, shared = false, userland = false, fuseExfat = false;
   };
   std::map<dev_t, BackingDevice> backingDevices;
@@ -170,6 +171,7 @@ struct Runner {
           !strcasecmp(info.fsh_name, "ext3") || !strcasecmp(info.fsh_name, "ext4") ||
           !strcmp(info.fsh_name, "ext_priv5");
       backing.localBfs = !strcmp(info.fsh_name, "bfs") && !(info.flags & B_FS_IS_SHARED);
+      backing.fixedLocalBfs = IsFixedLocalBfs(info);
       if (strncmp(info.device_name, "/dev/disk/", 10) == 0) {
         backing.path = info.device_name;
         backing.removable = (info.flags & B_FS_IS_REMOVABLE) ||
@@ -1411,8 +1413,10 @@ struct Runner {
   }
   void CopyBytes(int input, int output, const std::string &src,
                  const std::string &dst, bool reportProgress, dev_t inputDevice, dev_t outputDevice,
-                 Sha256 *digest = nullptr, const std::function<void(size_t)> &afterWrite = {}) {
+                 Sha256 *digest = nullptr, const std::function<void(size_t)> &afterWrite = {},
+                 const std::function<void()> &beforeFirstWrite = {}) {
     std::vector<char> buffer(131072);
+    bool firstWrite = true;
     for (;;) {
       Check();
       const auto count = read(input, buffer.data(), buffer.size());
@@ -1423,6 +1427,8 @@ struct Runner {
           continue;
         Fail(src, inputDevice);
       }
+      if (firstWrite && beforeFirstWrite) beforeFirstWrite();
+      firstWrite = false;
       for (ssize_t offset = 0; offset < count;) {
         const auto written = WriteStaging(output, buffer.data() + offset, count - offset);
         if (written < 0 && errno == EINTR)
@@ -1998,23 +2004,24 @@ struct Runner {
         throw std::runtime_error(src + ": source changed before copying");
       }
     }
-    // Keep staging on the target volume without extending a possibly
-    // maximum-length destination leaf.
-    if (!partialCopy && !StagingSpaceAvailable(parent, 0))
-      Fail(parentPath);
     const bool publishNewFile =
         S_ISREG(st.st_mode) && (existed || keepBoth || !h.privateStaging);
     const auto &sourceVolume = backingDevices.at(st.st_dev);
     const auto &targetVolume = backingDevices.at(parentIdentity.st_dev);
-    const bool fixedBfs = sourceVolume.localBfs && !sourceVolume.path.empty() && !sourceVolume.removable &&
-        targetVolume.localBfs && !targetVolume.path.empty() && !targetVolume.removable;
+    const bool fixedBfs = sourceVolume.fixedLocalBfs && targetVolume.fixedLocalBfs;
     const bool eligible = PlainCopy() && !guardedJob->adapterStage && !deferred &&
         guardedJob->sources.size() == 1 && !depth && !existed && !keepBoth &&
         !retryConflict && S_ISREG(st.st_mode) && fixedBfs;
     if (partialCopy && (!eligible || src != partialCopy->source || dst != partialCopy->destination ||
         Key(parentIdentity) != Key(partialCopy->parentIdentity)))
       throw std::runtime_error("Reviewed partial copy no longer has its original local destination.");
-    const bool allowCheckpoint = eligible && !comparedFile && st.st_size >= 8 * 1024 * 1024;
+    const bool allowCheckpoint = eligible && !comparedFile && st.st_size >= kLargeBfsCopySize;
+    // Check again in the normal worker after destination admission. A
+    // known shortage does not even create a recovery record or a part.
+    if (allowCheckpoint)
+      RequireNewBfsCopySpace(st.st_size, ReadStagingSpace(parent));
+    else if (!partialCopy && !StagingSpaceAvailable(parent, 0))
+      Fail(parentPath);
     RecoveryRecord recovery = partialCopy ? RecoveryRecord(*partialCopy)
         : RecoveryRecord("copy", parentPath, ".listi-copy-", src, dst, {}, copyPlanId);
     const auto &tmp = recovery.Stage();
@@ -2228,7 +2235,16 @@ struct Runner {
                 }
               };
             }
-            CopyBytes(in.n, out.n, src, tmp, true, st.st_dev, stagingIdentity.st_dev, digest, afterWrite);
+            std::function<void()> checkSpace;
+            if (allowCheckpoint) {
+              checkSpace = [&] {
+                // Other writers might have consumed space since the empty
+                // stage was created. The normal stage cleanup still applies.
+                RequireNewBfsCopySpace(opened.st_size, ReadStagingSpace(parent));
+              };
+            }
+            CopyBytes(in.n, out.n, src, tmp, true, st.st_dev, stagingIdentity.st_dev,
+                      digest, afterWrite, checkSpace);
           }
           struct stat after;
           if (fstat(in.n, &after))

@@ -187,12 +187,12 @@ class ReviewWindow : public WorkingWindow {
         "\nDestination: " + DisplayPath(copy.destination) +
         "\nPrivate part: " + DisplayPath(copy.stage) + "\n\nListi will verify " +
         std::to_string(copy.stageIdentity.st_size) + " existing bytes, then copy the missing " +
-        std::to_string(copy.space.suffix) +
-        " source bytes. The destination must remain unused.\n\n" + copy.space.Requirement() +
+        std::to_string(copy.space.stageGrowth) +
+        " source bytes. The destination must remain unused.\n\n" + copy.space.Requirement(" remaining bytes") +
         copy.space.ReportedFree();
-    if (copy.space.state == PartialSpaceState::Unknown)
+    if (copy.space.state == BfsCopySpaceState::Unknown)
       description += " Available space could not be checked.";
-    else if (copy.space.state == PartialSpaceState::Insufficient)
+    else if (copy.space.state == BfsCopySpaceState::Insufficient)
       description += " Not enough space was available at the last check.";
     description += " This estimate does not reserve space. Listi checks again before writing.";
     auto *alert = new BAlert("Resume one partial copy", description.c_str(),

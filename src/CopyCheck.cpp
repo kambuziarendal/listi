@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "CopyCheck.h"
+#include "BfsCopySpace.h"
 #include "DirectoryFinalization.h"
 #include "DisplayPathBytes.h"
 #include "Fat32CopyCheck.h"
+#include "MountedVolumeScope.h"
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -18,6 +20,7 @@ CopyCheckReport CheckLocalCopy(const Job &job, const std::function<void()> &chec
   PinnedDirectory destination(job.destination, volume, job.expectedDestination.inode, true);
   CopyCheckReport report;
   size_t existing = 0, incompatible = 0, unchecked = 0, omitted = 0;
+  std::optional<struct stat> spaceSource;
   auto note = [&](const std::string &line) {
     // Bound the amount displayed and the message sent back to the window.
     if (report.details.size() + line.size() > 24000) { ++omitted; return; }
@@ -37,18 +40,22 @@ CopyCheckReport CheckLocalCopy(const Job &job, const std::function<void()> &chec
       note(DisplayPathBytes(source) + ": selection is missing, changed or unavailable.");
       continue;
     }
-    if (!fstatat(destination.Descriptor(), leaf.c_str(), &entry, AT_SYMLINK_NOFOLLOW)) {
+    struct stat occupied;
+    if (!fstatat(destination.Descriptor(), leaf.c_str(), &occupied, AT_SYMLINK_NOFOLLOW)) {
       ++existing;
       note(DisplayPathBytes(Join(job.destination, leaf)) + ": destination name already exists.");
     } else if (errno != ENOENT) {
       const std::string reason = strerror(errno);
       ++unchecked;
       note(DisplayPathBytes(Join(job.destination, leaf)) + ": could not check name: " + reason);
+    } else if (job.sources.size() == 1 && S_ISREG(entry.st_mode) && entry.st_size >= kLargeBfsCopySize) {
+      spaceSource = entry;
     }
   }
 
   fs_info info{};
-  if (fs_stat_dev(volume, &info) != 0) {
+  const bool knownVolume = fs_stat_dev(volume, &info) == 0;
+  if (!knownVolume) {
     report.scope = "Could not identify the destination filesystem; FAT32 rules were not checked.";
   } else if (!strcasecmp(info.fsh_name, "fat")) {
     struct stat backing;
@@ -64,13 +71,35 @@ CopyCheckReport CheckLocalCopy(const Job &job, const std::function<void()> &chec
       report.scope = "FAT32 name and size checks applied to supported entries.";
     }
   }
+  std::string space;
+  if (spaceSource && knownVolume && IsFixedLocalBfs(info)) {
+    checkpoint();
+    fs_info sourceVolume{};
+    if (fs_stat_dev(spaceSource->st_dev, &sourceVolume) == 0 && IsFixedLocalBfs(sourceVolume)) {
+      const auto estimate = EstimateNewBfsCopySpace(
+          spaceSource->st_size, ReadStagingSpace(destination.Descriptor()));
+      space = estimate.Requirement(" bytes for staging") + estimate.ReportedFree();
+      if (estimate.state == BfsCopySpaceState::Unknown)
+        space += " Available space could not be checked.";
+      else if (estimate.state == BfsCopySpaceState::Insufficient)
+        space += " Not enough space was available at the check.";
+      else
+        space += " The reported space was sufficient at the check.";
+      space += " This estimate does not reserve space.";
+    }
+  }
   destination.Verify();
   report.summary = std::to_string(job.sources.size()) + " selected · " + std::to_string(existing) +
       (existing == 1 ? " existing name" : " existing names");
   if (incompatible) report.summary += " · " + std::to_string(incompatible) + " FAT32 issues";
   if (unchecked) report.summary += " · " + std::to_string(unchecked) + " not checked";
   if (!report.scope.empty()) report.scope += "\n";
-  report.scope += "Existing names checked at the top level only. Free space and write access not checked.";
+  report.scope += "Existing names checked at the top level only. Write access not checked.\n";
+  if (space.empty())
+    report.scope += "Space not estimated. Estimates cover one regular file of at least 8 MiB "
+                    "between fixed local BFS volumes, with an unused destination name.";
+  else
+    report.scope += space;
   if (omitted) report.details += std::to_string(omitted) + " more findings not shown.";
   return report;
 }

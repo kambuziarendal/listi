@@ -104,28 +104,28 @@ void Resume(const PartialCopyReview &copy, const std::string &mode,
 void ResumeWithSpace(const PartialCopyReview &copy, const std::string &mode) {
   const auto source = copy.sourceIdentity.st_size;
   const auto part = copy.stageIdentity.st_size;
-  Require(copy.space.suffix == uint64_t(source - part) && copy.space.newTarget == uint64_t(source),
+  Require(copy.space.stageGrowth == uint64_t(source - part) && copy.space.newTarget == uint64_t(source),
           "Recovery review did not estimate both allocations");
   constexpr uint64_t volumeBlocks = 16 * 1024 * 1024;
   const uint64_t growths = part == source ? 1 : 2;
   const uint64_t fit = uint64_t(source) + uint64_t(source - part) +
       growths * 256 * 1024 + volumeBlocks / 400;
   const StagingSpaceSample exact{volumeBlocks, fit, 1}, shortByOne{volumeBlocks, fit - 1, 1};
-  Require(EstimatePartialResumeSpace(source, part, exact).state == PartialSpaceState::Enough,
+  Require(EstimatePartialResumeSpace(source, part, exact).state == BfsCopySpaceState::Enough,
           "Exact fit was refused");
-  Require(EstimatePartialResumeSpace(source, part, shortByOne).state == PartialSpaceState::Insufficient,
+  Require(EstimatePartialResumeSpace(source, part, shortByOne).state == BfsCopySpaceState::Insufficient,
           "One-byte shortage was admitted");
   const StagingSpaceSample separateFit{200, 132, 4096}, shortByBlock{200, 131, 4096};
-  Require(EstimatePartialResumeSpace(4097, 4096, separateFit).state == PartialSpaceState::Enough &&
-          EstimatePartialResumeSpace(4097, 4096, shortByBlock).state == PartialSpaceState::Insufficient,
+  Require(EstimatePartialResumeSpace(4097, 4096, separateFit).state == BfsCopySpaceState::Enough &&
+          EstimatePartialResumeSpace(4097, 4096, shortByBlock).state == BfsCopySpaceState::Insufficient,
           "Independent file allocations were not rounded separately");
   const auto large = std::numeric_limits<off_t>::max();
   Require(EstimatePartialResumeSpace(large, 1, {StagingSpaceSample{0,
-              std::numeric_limits<uint64_t>::max(), 1}}).state == PartialSpaceState::Insufficient,
+              std::numeric_limits<uint64_t>::max(), 1}}).state == BfsCopySpaceState::Insufficient,
           "Required block counts wrapped");
   const auto hugeFree = EstimatePartialResumeSpace(large, 1,
       {StagingSpaceSample{0, std::numeric_limits<uint64_t>::max(), 4096}});
-  Require(hugeFree.state == PartialSpaceState::Enough && !hugeFree.reportedFree,
+  Require(hugeFree.state == BfsCopySpaceState::Enough && !hugeFree.reportedFree,
           "Reported free bytes wrapped");
 
   std::atomic<uint64_t> reported{fit};

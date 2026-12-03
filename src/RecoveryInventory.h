@@ -15,7 +15,7 @@ struct PartialCopyReview {
   std::string record, recordRevision, source, stage, destination, stageRevision;
   struct stat sourceIdentity{}, stageIdentity{}, parentIdentity{};
   CopyCheckpointWitness checkpoint;
-  PartialResumeSpace space;
+  BfsCopySpace space;
 };
 class RecoveryRecord {
 public:
