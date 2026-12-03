@@ -15,4 +15,10 @@ struct CopyRetry {
   struct stat Check(bool requireMissing) const;
   Job Prepare(const struct stat &checkedSource) const;
 };
+struct CopyRemainderPreview {
+  std::vector<CopyRetry> eligible;
+  std::string description;
+};
+CopyRemainderPreview ReviewCopyRemainder(const JobReportStore &);
+Job PrepareCopyRemainder(const std::vector<CopyRetry> &);
 }

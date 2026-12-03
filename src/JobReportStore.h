@@ -67,6 +67,10 @@ public:
   void SaveSnapshot(const std::string &path, const std::string &title, const std::string &summary);
   static std::shared_ptr<JobReportStore> OpenSnapshot(const std::string &path,
                                                        std::string &title, std::string &summary);
+  // Written only after an observed interruption, never inferred when opening history.
+  void RecordRemainder(const EntryOutcome &, const std::string &sourceRevision);
+  RetryWitness RemainderFor(const EntryOutcome &) const;
+  bool HasCopyRemainder() const;
   void Seal();
   bool HasUnconfirmedLocalCopy() const;
   const std::string &CopyOutcomeSummary() const;

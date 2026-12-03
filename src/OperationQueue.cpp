@@ -1147,11 +1147,15 @@ void OperationQueue::SetSeparateWindow(bool value) {
     view->SetCompact(compact);
   }
 }
-void OperationQueue::Show() {
+void OperationQueue::Show(bool reviewSaved) {
   std::optional<BAutolock> lock;
   if (popup && !lock.emplace(popup).IsLocked())
     return;
   view->overviewRequested = !popup;
+  if (reviewSaved) {
+    view->Expand(true);
+    view->results->LoadSaved();
+  }
   view->UpdateVisibility();
   if (popup) {
     if (popup->IsHidden())

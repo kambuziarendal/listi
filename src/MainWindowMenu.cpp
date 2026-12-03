@@ -268,6 +268,7 @@ void MainWindowMenu::AddListiMenu() {
   AddCommand(view, "Peek inside folder…", kPeekFolder);
   AddCommand(view, "Photo calendar…", kPhotoCalendar);
   AddCommand(view, "Operations", kShowJobs, 'O');
+  AddCommand(view, "Review saved jobs…", kReviewSavedJobs);
   AddCommand(view, "Review interrupted operations…", kReviewRecovery);
   AddCommand(view, "Show Shelf", Listi::kShowShelf);
   view->AddSeparatorItem();

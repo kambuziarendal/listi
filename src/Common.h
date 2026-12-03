@@ -131,6 +131,7 @@ enum : uint32 {
   kAnswer = 'answ',
   kPeekFolder = 'pkfl',
   kShowJobs = 'jobs',
+  kReviewSavedJobs = 'jrvw',
   kReviewRecovery = 'rvrc',
   kNameAccepted = 'name',
   kOpenPaths = 'opth'

@@ -24,7 +24,7 @@ constexpr uint32 kSelectReport = 'jslr', kPreviousPage = 'jprp',
                  kNextPage = 'jnxp', kCancelWaiting = 'jcnw',
                  kClearFinished = 'jclr', kCloseDetail = 'jcld', kSaveReceipt = 'jrcp';
 constexpr uint32 kLoadSaved = 'jlds', kPreviewRetry = 'jprr', kConfirmRetry = 'jcrr',
-                 kCancelRetry = 'jcnr', kChooseRetry = 'jchr';
+                 kCancelRetry = 'jcnr', kChooseRetry = 'jchr', kReviewRemainder = 'jrrm', kConfirmRemainder = 'jcrm';
 
 constexpr size_t kPageSize = Listi::JobReportStore::kPageSize;
 constexpr int32 kRecentLimit = 64;
@@ -127,6 +127,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
   receipt = new BButton("save-copy-receipt", "Save copy receipt…", new BMessage(kSaveReceipt));
   loadSaved = new BButton("load-saved-copies", "Saved copies", new BMessage(kLoadSaved));
   previewRetry = new BButton("preview-retry", "Preview retry…", new BMessage(kPreviewRetry));
+  reviewRemainder = new BButton("review-remainder", "Review remaining files…", new BMessage(kReviewRemainder));
   confirmRetry = new BButton("confirm-retry", "Confirm retry", new BMessage(kConfirmRetry));
   cancelRetry = new BButton("cancel-retry", "Cancel", new BMessage(kCancelRetry));
   retryNames = new BPopUpMenu("Failed files");
@@ -154,7 +155,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
   detailGroup = new BGroupView(B_VERTICAL, 2);
   BLayoutBuilder::Group<>(detailGroup)
       .Add(ratePanel).Add(scroll)
-      .AddGroup(B_HORIZONTAL, 4).Add(receipt).Add(previewRetry).Add(retryField)
+      .AddGroup(B_HORIZONTAL, 4).Add(receipt).Add(previewRetry).Add(reviewRemainder).Add(retryField)
       .Add(confirmRetry).Add(cancelRetry).AddGlue().End()
       .AddGroup(B_HORIZONTAL, 4)
       .Add(previous)
@@ -191,7 +192,7 @@ void JobResultsView::AttachedToWindow() {
   jobs->SetTargetForItems(this);
   active->SetTarget(this);
   recent->SetTarget(this);
-  for (auto button : {previous, next, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, cancelRetry, confirmRetry})
+  for (auto button : {previous, next, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, reviewRemainder, cancelRetry, confirmRetry})
     button->SetTarget(this);
 }
 void JobResultsView::Label(Row &row, const std::string &label) {
@@ -385,6 +386,8 @@ void JobResultsView::Display() {
   DisplayRate();
   ++previewSerial;
   candidates.clear();
+  confirmRetry->SetLabel("Confirm retry");
+  Listi::SetViewVisible(reviewRemainder, false);
   Listi::SetViewVisible(retryField, false);
   Listi::SetViewVisible(cancelRetry, false);
   Listi::SetViewVisible(confirmRetry, false);
@@ -404,6 +407,7 @@ void JobResultsView::Display() {
     receipt->SetMessage(save);
     receipt->SetEnabled(report->details->CanSaveReceipt());
     previewRetry->SetEnabled(report->details->CanPreviewRetry());
+    Listi::SetViewVisible(reviewRemainder, report->details->HasCopyRemainder());
     const auto &outcomes = report->details->CopyOutcomeSummary();
     if (!outcomes.empty()) page += "\n" + outcomes;
     if (page.find(report->summary) == std::string::npos)
@@ -540,15 +544,53 @@ void JobResultsView::PreviewRetry() {
     confirmRetry->SetMessage(message);
     confirmRetry->Show();
   }
-  for (auto *button : {previewRetry, receipt}) Listi::SetViewVisible(button, false);
+  for (auto *button : {previewRetry, reviewRemainder, receipt}) Listi::SetViewVisible(button, false);
   cancelRetry->Show();
   previewRetry->SetEnabled(false);
   text->SetText(preview.c_str());
 }
+void JobResultsView::PreviewRemainder() {
+  const auto report = Report(selected);
+  if (!report) return;
+  Display();
+  try {
+    auto preview = Listi::ReviewCopyRemainder(*report->details);
+    candidates = std::move(preview.eligible);
+    text->SetText(preview.description.c_str());
+    for (auto *button : {receipt, previewRetry, reviewRemainder}) Listi::SetViewVisible(button, false);
+    if (!candidates.empty()) {
+      auto message = new BMessage(kConfirmRemainder);
+      message->AddInt64("preview", previewSerial);
+      confirmRetry->SetMessage(message);
+      confirmRetry->SetLabel("Copy ready files");
+      confirmRetry->Show();
+    }
+    cancelRetry->Show();
+  } catch (const std::exception &error) {
+    text->SetText(error.what());
+  }
+}
+
 void JobResultsView::MessageReceived(BMessage *m) {
   switch (m->what) {
   case kLoadSaved: LoadSaved(); break;
   case kPreviewRetry: PreviewRetry(); break;
+  case kReviewRemainder: PreviewRemainder(); break;
+  case kConfirmRemainder: {
+    if (m->GetInt64("preview", -1) != previewSerial || candidates.empty()) break;
+    try {
+      const auto job = Listi::PrepareCopyRemainder(candidates);
+      const auto id = queue->Enqueue(job);
+      Display();
+      text->SetText(id ? ("Queued " + std::to_string(job.sources.size()) + " files as job #" +
+                          std::to_string(id) + ". The original report is unchanged.").c_str()
+                       : "Not queued. Review the remaining files again.");
+    } catch (const std::exception &error) {
+      Display();
+      text->SetText((std::string("Not queued: ") + error.what()).c_str());
+    }
+    break;
+  }
   case kCancelRetry: Display(); break;
   case kChooseRetry: break; // BPopUpMenu marks the chosen item.
   case kConfirmRetry: {

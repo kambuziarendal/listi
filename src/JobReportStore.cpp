@@ -128,6 +128,7 @@ JobReportStore::JobReportStore(std::string destination, NodeIdentity folder)
           "PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF;"
           "CREATE TABLE entries(id INTEGER PRIMARY KEY, lookup TEXT UNIQUE, src TEXT NOT NULL,"
           " dst TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL, digest TEXT NOT NULL, revision TEXT NOT NULL);"
+          "CREATE TABLE remainder(src TEXT PRIMARY KEY, dst TEXT NOT NULL, status TEXT NOT NULL, revision TEXT NOT NULL);"
           "CREATE TABLE retry(src TEXT PRIMARY KEY, dst TEXT NOT NULL, revision TEXT NOT NULL, dev INTEGER, node INTEGER);"
           "CREATE TABLE errors(id INTEGER PRIMARY KEY, message TEXT NOT NULL);",
           nullptr, nullptr, nullptr) != SQLITE_OK ||
@@ -446,6 +447,38 @@ JobReportStore::RetryWitness JobReportStore::RetryFor(const EntryOutcome &row) c
       sqlite3_step(query.stmt) != SQLITE_ROW)
     return {};
   return {String(query.stmt, 0), {sqlite3_column_int(query.stmt, 1), sqlite3_column_int64(query.stmt, 2)}};
+}
+
+void JobReportStore::RecordRemainder(const EntryOutcome &row, const std::string &revision) {
+  if (copyFolder.device < 0 || copyDestination.empty() || revision.empty() ||
+      state->kind != State::Kind::LocalCopy || Incomplete() ||
+      (row.status != "unprocessed" && row.status != "failed" && row.status != "copied")) return;
+  if (row.status == "failed" && RetryFor(row).revision != revision) return;
+  Statement insert;
+  if (!insert.Prepare(state->db, "INSERT INTO remainder VALUES(?,?,?,?)") ||
+      !Bind(insert.stmt, 1, row.source) || !Bind(insert.stmt, 2, row.destination) ||
+      !Bind(insert.stmt, 3, row.status) || !Bind(insert.stmt, 4, revision) ||
+      sqlite3_step(insert.stmt) != SQLITE_DONE)
+    state->incomplete = true;
+}
+
+bool JobReportStore::HasCopyRemainder() const {
+  std::lock_guard<std::mutex> guard(state->lock);
+  Statement query;
+  return state->kind == State::Kind::LocalCopy && !Incomplete() &&
+      query.Prepare(state->db, "SELECT 1 FROM remainder WHERE status IN ('unprocessed','failed') LIMIT 1") && sqlite3_step(query.stmt) == SQLITE_ROW;
+}
+
+JobReportStore::RetryWitness JobReportStore::RemainderFor(const EntryOutcome &row) const {
+  std::lock_guard<std::mutex> guard(state->lock);
+  Statement query;
+  if (state->kind != State::Kind::LocalCopy || Incomplete() ||
+      (row.status != "failed" && row.status != "unprocessed" && row.status != "copied") ||
+      !query.Prepare(state->db, "SELECT revision FROM remainder WHERE src=? AND dst=? AND status=?") ||
+      !Bind(query.stmt, 1, row.source) || !Bind(query.stmt, 2, row.destination) ||
+      !Bind(query.stmt, 3, row.status) || sqlite3_step(query.stmt) != SQLITE_ROW)
+    return {};
+  return {String(query.stmt, 0), copyFolder};
 }
 
 namespace {

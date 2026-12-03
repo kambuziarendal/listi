@@ -128,6 +128,8 @@ struct Job {
   bool adapterStage = false;
   // Process-local inverse, never accepted from a scripting/clipboard message.
   std::shared_ptr<LocalHistoryStep> localHistory;
+  // Process-local: reviewed missing-name copies, never decoded from UI messages.
+  std::map<std::string, struct stat> resumeSources;
 };
 class JobReportStore;
 struct Hooks {

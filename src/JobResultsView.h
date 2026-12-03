@@ -37,6 +37,7 @@ public:
   bool HasActivity() const { return !rows.empty(); }
   void SetDetached(bool detached);
   void ShowRecent();
+  void LoadSaved();
   void ShowReceipt(int64 id);
   void AttachedToWindow() override;
   void MessageReceived(BMessage *) override;
@@ -54,12 +55,13 @@ private:
   BGroupView *ratePanel;
   BStringView *destinationLabel, *rateLabel;
   CopyRateGraph *rateGraph;
-  void LoadSaved();
+  void PreviewRemainder();
   void PreviewRetry();
   std::shared_ptr<const OperationQueue::JobReport> Report(int64);
   std::map<int64, std::shared_ptr<const OperationQueue::JobReport>> saved;
   std::vector<Listi::CopyRetry> candidates;
   int64 previewSerial = 0;
+  BButton *reviewRemainder;
   BButton *loadSaved, *previewRetry, *confirmRetry, *cancelRetry;
   BMenuField *retryField;
   BPopUpMenu *retryNames;

@@ -400,6 +400,22 @@ struct Runner {
   std::set<NodeKey> selectedTransferRoots;
   std::map<std::string, CopyPairRevision> previewRoots;
   CopyRuleMatches approvedMatches;
+  std::map<std::string, std::string> resumeWitnesses;
+  size_t startedRoots = 0;
+  void SaveInterruptedRemainder(const Job &job) {
+    if (resumeWitnesses.empty() || (!result.cancelled && result.interruptedCopyFolder.empty())) return;
+    std::map<std::string, size_t> targetCounts;
+    for (const auto &source : job.sources) ++targetCounts[Leaf(source)];
+    for (size_t i = 0; i < job.sources.size(); ++i) {
+      const auto &source = job.sources[i];
+      const auto witness = resumeWitnesses.find(source);
+      if (witness == resumeWitnesses.end() || targetCounts[Leaf(source)] != 1) continue;
+      const auto row = h.report->FindOutcome(source);
+      if (row.destination != Join(job.destination, Leaf(source))) continue;
+      if (row.status == "copied" || row.status == "failed" || (row.status == "unprocessed" && i >= startedRoots))
+        h.report->RecordRemainder(row, witness->second);
+    }
+  }
   void GuardTransferSelection(const Job &job) {
     if (job.action != Action::Copy && job.action != Action::Move)
       return;
@@ -429,6 +445,13 @@ struct Runner {
           throw std::runtime_error("The clipboard selection changed: " + path);
         selectedTransferRoots.emplace(st.st_dev, st.st_ino);
         available.push_back(path);
+        if (h.report && PlainCopy() && !job.adapterStage && !deferred && !comparedFile &&
+            !mixedPaste && job.expectedDestination.device >= 0 && S_ISREG(st.st_mode) &&
+            (!frozen || (st.st_dev == frozen->device && st.st_ino == frozen->inode))) {
+          const auto prior = job.resumeSources.find(path);
+          if (job.resumeSources.empty() || (prior != job.resumeSources.end() && SameEntry(prior->second, st)))
+            resumeWitnesses.emplace(path, FileRevisionKey(st));
+        }
       } else if (mixedPaste || (errno != ENOENT && errno != ENOTDIR)) {
         Fail(path);
       }
@@ -526,6 +549,9 @@ struct Runner {
       if (!matches)
         throw std::runtime_error("Selected destination changed; operation stopped.");
     }
+    if (!guardedJob->resumeSources.empty() && comparedFile &&
+        (lstat(guardedSource.c_str(), &st) || !SameEntry(st, *comparedFile)))
+      throw std::runtime_error(guardedSource + ": source changed since resume preview.");
     if (guardedJob->checkDestinationWindow)
       guardedJob->checkDestinationWindow();
   }
@@ -2482,6 +2508,7 @@ struct Runner {
     }
     for (auto &source : job.sources) {
       Check();
+      ++startedRoots;
       copied.clear();
       recoverableMove = fatFileMove = copyInstead = false;
       sourceMime.clear();
@@ -2489,6 +2516,7 @@ struct Runner {
       deferCompletion = job.action == Action::Move;
       try {
         guardedSource = source;
+        if (!job.resumeSources.empty()) comparedFile = &job.resumeSources.at(source);
         if (deferred) comparedFile = &deferred->Source(source).revision;
         const bool transfer = job.action == Action::Copy || job.action == Action::Move ||
                               job.action == Action::Duplicate;
@@ -2845,6 +2873,7 @@ static Result RunLocal(const Job &j, const Hooks &h, const struct stat *revision
       r.Problem(r.result.outcomes.front().source, e.what());
   }
   r.FlushOutcome();
+  r.SaveInterruptedRemainder(j);
   return std::move(r.result);
 }
 } // namespace Listi

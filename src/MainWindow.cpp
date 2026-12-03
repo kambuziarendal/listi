@@ -1830,6 +1830,9 @@ public:
     case kShowJobs:
       queue.Show();
       break;
+    case kReviewSavedJobs:
+      queue.Show(true);
+      break;
     case kReviewRecovery:
       if (queue.Busy())
         queue.ErrorInfo("Wait for the active operation before reviewing recovery records.");

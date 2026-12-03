@@ -273,6 +273,27 @@ separate copy job; it does not edit the original report. Source revisions use
 filesystem identity, size, modification and change times; they are not content
 hashes or a snapshot of lost source data.
 
+## Continue an interrupted local copy
+
+After restarting Listi, choose **Listi > Review saved jobs…** and select the
+interrupted copy in the **Job** menu. Opening the list does not touch the
+source or destination. Choose **Review remaining files…** to check the entire
+recorded selection, not just the displayed page. **Copy ready files** submits
+the listed eligible files together as one new job. **Cancel** queues nothing.
+
+This applies to selected local regular files that had not started, or failed
+before publication with a verified source revision. Listi requires the
+original destination folder and unused target names. Previously delivered
+files are never included; the preview distinguishes matching revisions from
+entries that need inspection. Changed or occupied names, folders, partial
+outputs and entries without resume records require a fresh decision. If a
+ready file changes before confirmation, review again. A later change while
+queued is checked by the worker; it does not authorize replacement.
+
+The original report stays unchanged. This resumes between files after the
+interruption was recorded, not at a byte offset or after a crash before a
+report was saved. Older reports do not acquire a resume selection.
+
 ## Recovery and transfer limits
 
 **Listi > Review interrupted operations…** shows recorded paths without touching

@@ -9,6 +9,72 @@
 using namespace Listi;
 namespace fs = std::filesystem;
 
+static void TestInterruptedSelection(const fs::path &base) {
+  const auto src = base / "inputs", dst = base / "outputs";
+  fs::create_directories(src);
+  fs::create_directories(dst / "B"); // Definite type conflict before publication.
+  Job copy{Action::Copy, {}, dst.string()};
+  for (char c : std::string("ABCDEF")) {
+    auto path = src / std::string(1, c);
+    std::ofstream(path) << std::string(4096, c);
+    copy.sources.push_back(path.string());
+  }
+  struct stat folder;
+  assert(lstat(dst.c_str(), &folder) == 0);
+  copy.expectedDestination = {int32_t(folder.st_dev), int64_t(folder.st_ino)};
+  bool proceed = true;
+  Hooks hooks;
+  hooks.report = JobReportStore::ForJob(copy, true);
+  hooks.captureReceipt = true;
+  hooks.proceed = [&] { return proceed; };
+  hooks.fileFailed = [&](const std::string &path, const std::string &) {
+    assert(path == (src / "B").string());
+    proceed = false;
+  };
+  const auto stopped = Run(copy, hooks);
+  assert(stopped.cancelled && stopped.completed == 1);
+  assert(hooks.report->HasCopyRemainder());
+  const auto db = base / "interrupted.sqlite";
+  std::ofstream(db).close();
+  hooks.report->SaveSnapshot(db, "Interrupted local copy", "");
+  hooks.report.reset();
+  fs::remove(dst / "B");
+  std::ofstream(src / "changed") << std::string(4096, 'X');
+  fs::rename(src / "changed", src / "C");
+  std::ofstream(dst / "D") << "unrelated";
+
+  std::string title, summary;
+  auto saved = JobReportStore::OpenSnapshot(db, title, summary);
+  auto preview = ReviewCopyRemainder(*saved);
+  assert(preview.eligible.size() == 3);
+  assert(preview.description.find("1 previous deliveries unchanged") != std::string::npos);
+  assert(preview.description.find("Source changed") != std::string::npos);
+  assert(preview.description.find("Destination exists") != std::string::npos);
+  std::ofstream(dst / "E") << "late";
+  bool refused = false;
+  try { PrepareCopyRemainder(preview.eligible); }
+  catch (const std::runtime_error &) { refused = true; }
+  assert(refused && !fs::exists(dst / "B"));
+  fs::remove(dst / "E");
+  auto resumed = PrepareCopyRemainder(ReviewCopyRemainder(*saved).eligible);
+  assert((resumed.sources == std::vector<std::string>{(src / "B").string(), (src / "E").string(),
+                                                      (src / "F").string()}));
+  std::ofstream(dst / "F") << "arrived after queueing";
+  const auto done = Run(resumed, {});
+  assert(done.completed == 2 && done.errors.size() == 1);
+  const auto read = [](const fs::path &p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  for (char c : std::string("ABE")) assert(read(dst / std::string(1, c)) == std::string(4096, c));
+  assert(read(dst / "D") == "unrelated" && read(dst / "F") == "arrived after queueing");
+  assert(!fs::exists(dst / "C"));
+  assert(ReviewCopyRemainder(*saved).eligible.empty());
+  std::ofstream(dst / "A") << "edited delivery";
+  assert(ReviewCopyRemainder(*saved).description.find("Previous delivery cannot be verified") != std::string::npos);
+  puts("PASS interrupted local copy reopened: grouped remaining files, unchanged delivery not replayed, stale inputs and occupied outputs excluded");
+}
+
 int main() {
   char scratch[] = "/tmp/listi-copy-report-XXXXXX";
   assert(mkdtemp(scratch));
@@ -35,6 +101,7 @@ int main() {
   std::string title, summary;
   auto report = JobReportStore::OpenSnapshot(snapshot.string(), title, summary);
   assert(title == "Original" && summary == "Failed nested file");
+  assert(!report->HasCopyRemainder());
   const auto details = report->Page(0, JobReportStore::kPageSize);
   bool found = false;
   for (const auto &row : details.outcomes) {
@@ -81,6 +148,7 @@ int main() {
   }
   puts("PASS simulated uncertain publication, unprocessed entry and empty historical snapshot never confirm delivery");
   report.reset();
+  TestInterruptedSelection(root);
   fs::remove_all(root);
   puts("PASS reopened nested-file failure; occupied, replaced-parent and changed-source retries refused");
 }

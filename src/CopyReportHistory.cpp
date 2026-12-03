@@ -2,6 +2,7 @@
 #include "CopyReportHistory.h"
 #include "ApplicationServices.h"
 #include "FileRevisionKey.h"
+#include "DisplayPathBytes.h"
 #include "UnavailableVolume.h"
 #include <algorithm>
 #include <cerrno>
@@ -145,6 +146,69 @@ struct stat CopyRetry::Check(bool requireMissing) const {
       throw std::runtime_error("Destination exists or cannot be checked; not replaced.");
   }
   return st;
+}
+
+CopyRemainderPreview ReviewCopyRemainder(const JobReportStore &report) {
+  CopyRemainderPreview preview;
+  if (!report.HasCopyRemainder())
+    throw std::runtime_error("No recorded resume selection.");
+  size_t copied = 0, excluded = 0;
+  for (size_t offset = 0;; offset += JobReportStore::kPageSize) {
+    const auto page = report.Page(offset, JobReportStore::kPageSize);
+    if (page.incomplete) throw std::runtime_error("Incomplete report; nothing queued.");
+    for (const auto &row : page.outcomes) {
+      const auto witness = report.RemainderFor(row);
+      if (witness.revision.empty()) {
+        preview.description += "\n" + DisplayPathBytes(row.source) + ": " + OutcomeLabel(row.status) +
+            "; no verified resume record. Not queued.";
+        ++excluded;
+        continue;
+      }
+      CopyRetry plan{row.source, row.destination, report.copyDestination, witness, report.copyFolder};
+      preview.description += "\n" + DisplayPathBytes(row.source) + " to " + DisplayPathBytes(row.destination);
+      try {
+        if (row.status == "copied") {
+          plan.Check(false);
+          struct stat delivered;
+          if (row.deliveredRevision.empty() || lstat(row.destination.c_str(), &delivered) ||
+              !S_ISREG(delivered.st_mode) || FileRevisionKey(delivered) != row.deliveredRevision)
+            throw std::runtime_error("Previous delivery cannot be verified. Inspect it before copying again.");
+          preview.description += ": already copied; recorded revisions match.";
+          ++copied;
+          continue;
+        }
+        plan.Check(true);
+        preview.eligible.push_back(std::move(plan));
+        preview.description += ": ready.";
+      } catch (const std::exception &error) {
+        preview.description += ": not eligible. " + DisplayPathBytes(error.what());
+        ++excluded;
+      }
+    }
+    if (page.total - offset <= JobReportStore::kPageSize) break;
+  }
+  preview.description = "Resume preview: " + std::to_string(preview.eligible.size()) + " ready, " +
+      std::to_string(copied) + " previous deliveries unchanged by revision (not queued), " + std::to_string(excluded) +
+      " other entries excluded. Nothing queued." + preview.description;
+  return preview;
+}
+
+Job PrepareCopyRemainder(const std::vector<CopyRetry> &plans) {
+  if (plans.empty()) throw std::runtime_error("No eligible files.");
+  const auto &first = plans.front();
+  Job job{Action::Copy, {}, first.root};
+  job.expectedDestination = first.rootIdentity;
+  for (const auto &plan : plans) {
+    const auto st = plan.Check(true);
+    if (plan.root != first.root || fs::path(plan.destination).parent_path() != first.root ||
+        plan.rootIdentity.device != first.rootIdentity.device || plan.rootIdentity.inode != first.rootIdentity.inode ||
+        !job.resumeSources.emplace(plan.source, st).second)
+      throw std::runtime_error("Resume selection does not share one verified destination.");
+    job.sources.push_back(plan.source);
+    job.expectedSources.emplace(plan.source, NodeIdentity{int32_t(st.st_dev), int64_t(st.st_ino)});
+  }
+  job.checkDestinationWindow = [root = first.root, folder = first.rootIdentity] { RequireFolder(root, folder); };
+  return job;
 }
 
 Job CopyRetry::Prepare(const struct stat &st) const {

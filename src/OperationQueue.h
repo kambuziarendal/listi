@@ -29,7 +29,7 @@ public:
   int64 EnqueueBulkRenameUndo();
   void SetCompact(bool);
   void SetSeparateWindow(bool);
-  void Show();
+  void Show(bool reviewSaved = false);
   void Collapse();
   void ErrorInfo(const char *, const char *caption = nullptr);
   void OpenGuidance(const char *, int64 request, const char *caption = nullptr);
