@@ -40,6 +40,9 @@ struct ComparedFolder {
   std::string path, canonical;
   dev_t device = -1;
   ino_t node = -1;
+#ifdef __HAIKU__
+  timespec created {};
+#endif
 };
 class PinnedDirectory;
 struct ComparedFile {

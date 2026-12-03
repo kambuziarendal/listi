@@ -496,7 +496,11 @@ CompareResult CompareFolders(const CompareRequest &r,
         if (!root.local) return ComparedFolder{root.entry.path, root.entry.path};
         char canonical[PATH_MAX];
         Need(realpath(root.entry.path.c_str(), canonical), "Cannot locate comparison root.");
-        return ComparedFolder{root.entry.path, canonical, root.native.st_dev, root.native.st_ino};
+        ComparedFolder folder{root.entry.path, canonical, root.native.st_dev, root.native.st_ino};
+#ifdef __HAIKU__
+        folder.created = root.native.st_crtim;
+#endif
+        return folder;
       };
       if (gitHubPlan)
         result.gitHubTreeIdentity = (result.rightToLeft ? right : left).at("").entry.providerIdentity;
@@ -579,6 +583,7 @@ CompareResult CompareFolders(const CompareRequest &r,
       } else {
         auto &x = a->second;
         auto &y = b->second;
+        const bool sizesDiffer = x.entry.sizeKnown && y.entry.sizeKnown && x.entry.size != y.entry.size;
         if (x.entry.directory != y.entry.directory ||
             x.entry.link != y.entry.link ||
             (x.local && y.local &&
@@ -599,8 +604,8 @@ CompareResult CompareFolders(const CompareRequest &r,
                  (y.local && !S_ISREG(y.native.st_mode))) {
           e.state = CompareState::Unverified;
           e.detail = "Special files are not opened.";
-        } else if (x.entry.sizeKnown && y.entry.sizeKnown &&
-                   x.entry.size != y.entry.size)
+        } else if (sizesDiffer &&
+                   !(r.checksum && result.planScope == ComparePlanScope::Local && !r.projectCopies))
           e.state = CompareState::SizeDifferent;
         else if (!r.checksum)
           e.state = x.entry.sizeKnown && y.entry.sizeKnown
@@ -613,7 +618,7 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.leftHash = std::move(leftHash);
             e.state = e.leftHash == e.rightHash
                           ? CompareState::Verified
-                          : CompareState::ContentDifferent;
+                          : (sizesDiffer ? CompareState::SizeDifferent : CompareState::ContentDifferent);
           } catch (const Cancelled &) {
             throw;
           } catch (const std::exception &error) {

@@ -2,6 +2,7 @@
 #include "AdaptiveScrollView.h"
 #include "ColumnRows.h"
 #include "FolderCompare.h"
+#include "ComparisonBaseline.h"
 #include "GitHubEpoch.h"
 #include "MainWindow.h"
 #include "FileOperation.h"
@@ -33,7 +34,7 @@ constexpr uint32 kPathsChanged = 'cmpc';
 constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone = 'cmdn',
                  kTick = 'cmtk', kCancel = 'cmca', kFilter = 'cmfi',
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
-                 kProject = 'cmpr', kConfirmCopy = 'cmcf', kDirection = 'cmdr';
+                 kSaveBaseline = 'cbsb', kProject = 'cmpr', kConfirmCopy = 'cmcf', kDirection = 'cmdr';
 BTextView *Text(const char *name, float height) {
   auto v =
       new ThemeTextView(name, B_PANEL_BACKGROUND_COLOR, B_PANEL_TEXT_COLOR);
@@ -66,12 +67,13 @@ public:
 
 struct Row : BRow {
   size_t index;
-  Row(const Listi::CompareEntry &e, size_t i) : index(i) {
+  Row(const Listi::CompareEntry &e, size_t i, const char *history) : index(i) {
     SetField(new BStringField(e.relative.c_str()), 0);
     SetField(new BStringField(Listi::CompareLabel(e.state)), 1);
     SetField(new ByteField(e.leftBytes), 2);
     SetField(new ByteField(e.rightBytes), 3);
     SetField(new BStringField(e.copyOutcome.empty() ? Listi::ComparePlanLabel(e.plan) : e.copyOutcome.c_str()), 4);
+    SetField(new BStringField(history), 5);
   }
 };
 struct WorkState {
@@ -87,7 +89,9 @@ class CompareWindow : public BWindow {
   BCheckBox *matches, *fromRight;
   BTextView *summary, *detail;
   Listi::AdaptiveColumnList *rows;
-  BStringColumn *planColumn;
+  BStringColumn *planColumn, *historyColumn;
+  BButton *saveBaseline;
+  Listi::ComparisonHistory history;
   std::unique_ptr<BFilePanel> picker;
   std::unique_ptr<BMessageRunner> timer, accountWatch;
   uint64_t watchedLogout = 0, watchedPurge = 0;
@@ -146,6 +150,7 @@ class CompareWindow : public BWindow {
     const bool idle = !busy && pendingCopy.empty();
     for (auto b : {quick, hash, browseLeft, browseRight})
       b->SetEnabled(idle);
+    saveBaseline->SetEnabled(idle && haveResults && Listi::BaselineEligible(result));
     project->SetEnabled(idle && left->Text()[0] == '/' && right->Text()[0] == '/' &&
                         !Listi::IsVirtual(left->Text()) && !Listi::IsVirtual(right->Text()));
     fromRight->SetEnabled(idle && !gitHubPlan);
@@ -178,6 +183,8 @@ class CompareWindow : public BWindow {
     PublishGhosts();
     UpdateGitHubPaths();
     pendingCopy.clear();
+    history = {};
+    historyColumn->SetVisible(false);
     haveResults = false;
     result = {};
     batch = {};
@@ -189,10 +196,11 @@ class CompareWindow : public BWindow {
   void Render() {
     ClearRows();
     ShowPlanColumn(result.HasPlan());
+    historyColumn->SetVisible(!history.labels.empty());
     const auto visible =
         Listi::SelectCompareRows(result, matches->Value(), 5000);
     for (const auto index : visible.indices)
-      rows->AddRow(new Row(result.entries[index], index));
+      rows->AddRow(new Row(result.entries[index], index, history.labels.empty() ? "" : history.labels[index]));
     const auto displayed = visible.indices.size();
     const auto wanted = visible.total;
     std::string text = heading;
@@ -239,6 +247,7 @@ class CompareWindow : public BWindow {
     } else if (result.planScope == Listi::ComparePlanScope::Overlapping)
       text += "\nNo copy preview: one folder is inside the other.";
     if (result.ghosts && result.ghosts->Current()) text += "\nMissing entries are marked in the destination panel.";
+    if (!history.summary.empty()) text += "\n" + history.summary;
     summary->SetText(text.c_str());
   }
   void Start(bool checksum, bool projectCopies = false) {
@@ -248,6 +257,8 @@ class CompareWindow : public BWindow {
     PublishGhosts();
     result = {};
     batch = {};
+    history = {};
+    historyColumn->SetVisible(false);
     haveResults = false;
     ClearRows();
     ShowPlanColumn(false);
@@ -419,6 +430,7 @@ public:
     quick = new BButton("compare by size", "Compare names and sizes", new BMessage(kQuick));
     project = new BButton("review project copies", "Review project copies…", new BMessage(kProject));
     hash = new BButton("compare by hash", "Compare with SHA-256", new BMessage(kHash));
+    saveBaseline = new BButton("save comparison baseline", "Save as latest baseline", new BMessage(kSaveBaseline));
     cancel = new BButton("compare cancel", "Cancel", new BMessage(kCancel));
     matches = new BCheckBox("Show matching entries", new BMessage(kFilter));
     matches->SetName("compare show matches");
@@ -427,6 +439,9 @@ public:
     rows->AddColumn(
         new BStringColumn("Relative path", 280, 120, 2000, B_TRUNCATE_MIDDLE),
         0);
+    historyColumn = new BStringColumn("Since baseline", 260, 110, 550, B_TRUNCATE_END);
+    rows->AddColumn(historyColumn, 5);
+    historyColumn->SetVisible(false);
     rows->AddColumn(new BStringColumn("Result", 240, 120, 1000, B_TRUNCATE_END),
                     1);
     rows->AddColumn(new ByteColumn("Left bytes"), 2);
@@ -466,7 +481,11 @@ public:
         .End()
         .Add(summary)
         .Add(rows)
+        .AddGroup(B_HORIZONTAL, 8)
         .Add(matches)
+        .AddGlue()
+        .Add(saveBaseline)
+        .End()
         .Add(scroll)
         .Add(new BStringView("compare scope",
                              "Read-only comparison. Includes subfolders "
@@ -534,6 +553,18 @@ public:
     case kConfirmCopy:
       CopySelection(true);
       return;
+    case kSaveBaseline:
+      if (saveBaseline->IsEnabled() && comparedLeft == left->Text() && comparedRight == right->Text()) {
+        try {
+          Listi::SaveComparisonBaseline(result);
+          history = {};
+          history.summary = "Saved this comparison as the latest baseline. Compare with SHA-256 again to see changes.";
+          Render();
+        } catch (const std::exception &error) {
+          summary->SetText(error.what());
+        }
+      }
+      return;
     case kQuick:
       Start(false);
       return;
@@ -588,7 +619,10 @@ public:
           PostMessage(B_QUIT_REQUESTED);
           return;
         }
-        if (!copying) PublishGhosts(&result);
+        if (!copying) {
+          history = Listi::ReviewComparisonBaseline(result);
+          PublishGhosts(&result);
+        }
         Render();
         if (!copying && result.projectCopies && result.CanCopy()) ReviewProjectCopies();
         if (copying) {
@@ -618,6 +652,7 @@ public:
       std::string s = e.relative + "\nLeft: " + leftPath + "\nRight: " + rightPath;
       if (e.plan != Listi::ComparePlan::None)
         s += std::string(result.rightToLeft ? "\nRight to left plan: " : "\nLeft to right plan: ") + Listi::ComparePlanLabel(e.plan);
+      if (!history.labels.empty()) s += std::string("\nSince saved baseline: ") + history.labels[row->index];
       if (!e.copyOutcome.empty()) s += "\n" + e.copyOutcome;
       if (e.copyFile) {
         std::string folders;

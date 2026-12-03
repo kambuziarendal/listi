@@ -121,6 +121,20 @@ Size mode does not verify equal content; SHA-256 mode reads content on both
 sides. Comparison is read-only: it does not repair or synchronize anything.
 Permissions, ownership and BFS attributes are not compared.
 
+**See which side changed.** For two separate local folders, choose **Compare with
+SHA-256**, then **Save as latest baseline**. This remembers the contents of
+regular files present on both sides, by relative path. Listi keeps one baseline
+in your settings, not in either folder. Saving another comparison replaces it;
+running a comparison does not. Open the same folders in the same left/right
+order and choose **Compare with SHA-256** again, even after restarting Listi.
+
+The **Since baseline** column distinguishes a left-only or right-only edit from
+a conflict: both contents changed and still differ. If both changed to identical
+bytes, they converged. Use **Show matching entries** to see those rows. A new
+path, a missing counterpart, or an unrecognized folder pair has no paired
+history. Listi neither chooses a winner nor changes either original. This is
+content history, not a record of renames, deletions, timestamps or attributes.
+
 For two local folders, the **Copy plan** column shows regular files missing
 at the destination as copy candidates, marks missing folders separately and
 keeps destination-only entries. The default source is the left folder. To use
