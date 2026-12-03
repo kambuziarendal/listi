@@ -212,7 +212,7 @@ class SpokenWindow final : public BWindow {
         Controls(); Status("Playback ended. Episode marked played.");
         return;
       }
-      // Do not mark the book finished if the decoder unexpectedly stopped
+      // Do not mark the audiobook finished if the decoder unexpectedly stopped
       // short of this file's known duration.
       const auto& group = Group();
       size_t next = static_cast<size_t>(partIndex) + 1;
@@ -229,7 +229,7 @@ class SpokenWindow final : public BWindow {
         Start(Part().startMs);
       } else {
         Save(ListeningStatus::Finished, duration > 0 ? duration : ms);
-        Status("End of book. Marked finished.");
+        Status("End of audiobook. Marked finished.");
       }
       return;
     }
@@ -327,7 +327,7 @@ public:
     status->SetExplicitMinSize(BSize(1,B_SIZE_UNSET));
     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(B_USE_WINDOW_INSETS)
       .AddGroup(B_HORIZONTAL)
-        .AddGroup(B_VERTICAL).Add(new BStringView(nullptr, mode ? "Shows" : "Books and authors")).Add(groupScroll).End()
+        .AddGroup(B_VERTICAL).Add(new BStringView(nullptr, mode ? "Shows" : "Audiobooks and authors")).Add(groupScroll).End()
         .AddGroup(B_VERTICAL).Add(new BStringView(nullptr, mode ? "Episodes (newest first)" : "Parts and chapters")).Add(partScroll).End()
       .End()
       .Add(summary)
@@ -381,14 +381,14 @@ public:
           if (partIndex >= 0 && !playback) {
             auto state = podcasts && Played(Part()) ? ListeningStatus::NotStarted : ListeningStatus::Finished;
             Save(state, podcasts ? 0 : EnteredTime(false)); Controls();
-            Status(podcasts ? PartLabel(Part()) : "Book marked finished.");
+            Status(podcasts ? PartLabel(Part()) : "Audiobook marked finished.");
           }
           break;
         case kReset:
           if (!podcasts && partIndex >= 0 && !playback) {
             partIndex = 0; parts->Select(0); parts->ScrollToSelection();
             Save(ListeningStatus::NotStarted, Part().startMs);
-            Present(Part().startMs); Status("Book reset to not started.");
+            Present(Part().startMs); Status("Audiobook reset to not started.");
           }
           break;
         default: BWindow::MessageReceived(msg); break;

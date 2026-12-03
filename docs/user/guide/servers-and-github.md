@@ -4,6 +4,8 @@
 
 ## Browse a public GitHub repository
 
+![Browsing the public Listi repository in a file panel](../../screenshots/github-browse.png)
+
 Enter the repository URL, for example `https://github.com/github/gitignore`,
 in a panel’s path field and press Enter. Open folders as usual; Listi reads
 the default branch through GitHub’s public API. No clone, token or sign-in is

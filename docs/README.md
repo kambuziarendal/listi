@@ -6,7 +6,7 @@
 - [Illustrated tour](user/FEATURES.md): see Listi's main workflows in real Haiku windows.
 - [Workflow guide](user/guide/index.md): find a task, from browsing a folder to checking a transfer.
 - [Audiobooks and podcasts](user/AUDIOBOOKS-PODCASTS.md): choose a chapter, resume listening or mark an episode played.
-- [Keyboard shortcuts](user/SHORTCUTS.md): file windows, editors, the terminal and optional Commander keys.
+- [Keyboard shortcuts](user/SHORTCUTS.md): file windows, editors and the terminal.
 - [Scripting with hey](user/SCRIPTING.md): address the intended window and pass a selection safely.
 - [Glossary](user/GLOSSARY.md): workspace names and terms used in menus.
 - [Known limits](user/KNOWN-LIMITS.md): open risks, workarounds and the evidence behind them.

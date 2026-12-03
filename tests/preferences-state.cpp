@@ -15,8 +15,6 @@ int main() {
   Preferences live;
   Preferences other;
   other.Load(BMessage());
-  check(!live.commanderKeys && !other.commanderKeys,
-        "new and older settings both leave Commander shortcuts off");
   check(!live.copyCompletionSound && !other.copyCompletionSound, "new and legacy preferences are silent");
   check(!live.shortcutHints && !other.shortcutHints, "new and legacy settings leave shortcut hints off");
   Preferences hints = live;
@@ -43,20 +41,12 @@ int main() {
   check(reopenedSound.copyCompletionSound, "copy completion sound survives reopening");
   other.ApplyShared(live.SharedChanges(&audible));
   check(!other.copyCompletionSound, "disabling copy sound propagates");
-  auto commander = other;
-  commander.commanderKeys = true;
-  other.ApplyShared(commander.SharedChanges(&other));
-  Preferences withCommander;
-  withCommander.Load(other.Save());
-  check(withCommander.commanderKeys, "Commander shortcuts survive restart");
-  auto unchangedDialog = commander.Save();
-  BMessage noChanges = commander.SharedChanges(&commander);
-  unchangedDialog.AddMessage("sharedChanges", &noChanges);
-  commander.commanderKeys = false;
-  other.ApplyShared(commander.SharedChanges(&other));
-  other.ApplyDialog(unchangedDialog);
-  check(!other.commanderKeys,
-        "turning off Commander shortcuts survives an unrelated stale dialog");
+  BMessage legacyKeys;
+  legacyKeys.AddBool("commanderKeys", true);
+  other.Load(legacyKeys);
+  other.ApplyShared(legacyKeys);
+  check(!other.Save().HasBool("commanderKeys"),
+        "obsolete function-key option is discarded on load and on shared updates");
   check(other.separateWindows, "older archives default to separate windows");
   check(!other.operationsInWindow, "older settings keep integrated operations");
   Preferences popupSettings = other;

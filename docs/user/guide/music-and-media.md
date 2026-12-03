@@ -5,7 +5,7 @@
 - **Play a folder:** Select a local song or video and choose [View > Play from this folder…](#folder-player). The player continues in panel order. To keep a list for later, export a playlist from Album view instead.
 - **Make a playlist:** In [View > Album view…](#albums-and-m3u8-playlists), Command-click the tracks you want and choose **Export Selected Tracks…**. The M3U8 lists them in display order and points to the original files.
 - **See artist names:** In a local Details folder containing mostly audio, choose [View > Music columns (Artist, Title, Album, Track)](#music-and-mail-columns). Listi reads Haiku attributes and local tags without looking anything up online.
-- **Resume a book or find an episode:** Open your library folder and choose [View > Audiobooks… or View > Podcasts…](../AUDIOBOOKS-PODCASTS.md). Resume a book at its saved part and time, choose an embedded chapter when available, or find unplayed episodes.
+- **Resume an audiobook or find an episode:** Open your library folder and choose [View > Audiobooks… or View > Podcasts…](../AUDIOBOOKS-PODCASTS.md). Resume an audiobook at its saved part and time, choose an embedded chapter when available, or find unplayed episodes.
 - **Find subtitles:** [Add a subtitle beside a video](#subtitles) or choose **Files > Download subtitles…** to look for timed captions on Wikimedia Commons or Internet Archive.
 - **Browse pictures by date:** Open a local picture folder and choose [Listi > Photo calendar…](#photo-calendar). Browse by day, month or year using JPEG capture dates. Photos without a usable date appear under **Unknown**.
 
@@ -31,6 +31,10 @@ and **Play from time** in spoken views. External opening, reading metadata
 and manually saving bookmarks remain available.
 
 ## Albums and M3U8 playlists
+
+![Album view](../../screenshots/album-view.png)
+
+[Watch Album view open on Haiku (12 seconds)](../../screenshots/album-view.gif).
 
 Open a local music folder and choose **View > Album view…**. The window
 groups local music tracks by album and disc, then orders them by track
@@ -184,8 +188,8 @@ For a folder of EPUB books, choose **Ebook** instead of **Audiobook**.
 Listi checks the EPUB ZIP, package and reading order, not the filename or
 title. Recognition needs the local libarchive and Expat readers. Encrypted
 books, archives over 256 MiB and unsupported packages are not offered. A folder mixing
-an EPUB with a spoken recording cannot take either book label. Nothing is
-marked automatically. To read a book, reopen the folder type command,
+an EPUB with a spoken recording cannot be labeled **Ebook** or **Audiobook**. Nothing is
+marked automatically. To read an EPUB, reopen the folder type command,
 select a title and choose **Open in Inspector**. **Audiobook** opens the
 listening library instead. Neither choice changes normal file double-clicks.
 
@@ -247,6 +251,8 @@ not permission to replace anything. After a partial result, inspect the
 reported destinations and Trash before previewing again.
 
 ## Subtitles
+
+![Subtitle search dialog before contacting a provider](../../screenshots/subtitle-dialog.png)
 
 To add subtitles yourself, put the file beside the video. For example,
 `Island.S02E03.nb.srt` belongs next to `Island.S02E03.mp4`. SRT, VTT and ASS

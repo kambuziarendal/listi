@@ -322,7 +322,6 @@ public:
       return {};
     return Listi::FolderDropTarget(pane->Path(), EntryAt(point));
   }
-  PaneEntry *EntryAtScreen(BPoint screen) const override { return EntryAt(ConvertFromScreen(screen)); }
   PaneEntry *EntryAt(BPoint point) const {
     if (!Bounds().Contains(point))
       return nullptr;

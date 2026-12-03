@@ -68,6 +68,8 @@ A successful count of **0** means a usable panel with no selected rows. A failed
 
 ## 3. Pass the current selection to a local tool
 
+![Reading the selection with hey in Terminal](../screenshots/hey-selection.png)
+
 Select several local entries in the intended file window, then start with recipe 1 using its current source folder. This fragment builds one argument per selected entry and calls `ls -ld` **once**. If an entry cannot be read, it exits without invoking the tool on a partial list.
 
 ```sh

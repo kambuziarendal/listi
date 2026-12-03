@@ -35,6 +35,8 @@ def main():
     parser.add_argument("--preflight", action="store_true", help="boot and verify an exported tree only")
     parser.add_argument("--qualify-package", action="store_true",
                         help="require the complete suite and test the exact newly installed HPKG")
+    parser.add_argument("--capture-screenshots", action="store_true",
+                        help="export installed Undo before/after PNGs during package qualification")
     parser.add_argument("--extended-fixture", type=Path, metavar="DIRECTORY",
                         help="run opt-in local storage and network qualification; see docs/development/CI.md")
     parser.add_argument("tests", nargs="*", help="leave empty for the full native suite")
@@ -45,6 +47,8 @@ def main():
         parser.error("Package qualification requires the full suite.")
     if args.extended_fixture:
         args.qualify_package = True
+    if args.capture_screenshots and not args.qualify_package:
+        parser.error("--capture-screenshots requires --qualify-package")
     if args.qualify_package:
         if Path.cwd().resolve() != Path(__file__).resolve().parents[1]:
             parser.error("Run package qualification from this checkout's root.")
@@ -195,6 +199,22 @@ def run_guest_phase(ssh, command, log_path, *, timeout=None):
                        stderr=subprocess.STDOUT, check=True, timeout=timeout)
 
 
+def export_screenshots(ssh, output):
+    # Keep incomplete captures out of the published evidence directory.
+    with tempfile.TemporaryDirectory(dir=output) as temporary:
+        staging = Path(temporary) / "screenshots"
+        staging.mkdir()
+        for name in ("before-undo.png", "after-undo.png"):
+            path = "~/listi-ephemeral/build/release-screenshots/" + name
+            data = subprocess.check_output([*ssh, "cat " + path], timeout=20)
+            if not data.startswith(b"\x89PNG\r\n\x1a\n") or not data.endswith(b"IEND\xaeB`\x82"):
+                raise RuntimeError("Incomplete PNG exported: " + name)
+            (staging / name).write_bytes(data)
+        if (staging / "before-undo.png").read_bytes() == (staging / "after-undo.png").read_bytes():
+            raise RuntimeError("Installed Undo captures are identical")
+        staging.rename(output / "screenshots")
+
+
 def audit(args, output, ssh, archive):
     # Quote user-supplied test names for the remote shell. Makefile TESTS is
     # interpolated in a recipe, so admit only native fixture names here.
@@ -286,10 +306,15 @@ echo "TEST installed Listi --self-test"
         digest = hashlib.sha256((output / name).read_bytes()).hexdigest()
         if f"{digest}  {guest_path}" not in installed:
             raise RuntimeError("Exported package differs from the installed artifact")
-        run_guest_phase(ssh, "cd ~/listi-ephemeral && python3 -u tests/multiwindow-installed.py",
+        workflow = "cd ~/listi-ephemeral && python3 -u tests/multiwindow-installed.py"
+        if args.capture_screenshots:
+            workflow += " --screenshots build/release-screenshots"
+        run_guest_phase(ssh, workflow,
                         output / "installed-multiwindow.log", timeout=240)
         multiwindow = (output / "installed-multiwindow.log").read_text().splitlines()
         receipts["validate_installed_multiwindow"](multiwindow)
+        if args.capture_screenshots:
+            export_screenshots(ssh, output)
         selection_log = output / "installed-selection.log"
         run_guest_phase(ssh, "cd ~/listi-ephemeral && python3 -u tests/multiwindow-installed.py --selection-only",
                         selection_log, timeout=240)
