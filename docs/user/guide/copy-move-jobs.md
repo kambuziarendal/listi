@@ -295,9 +295,16 @@ outputs and entries without resume records require a fresh decision. If a
 ready file changes before confirmation, review again. A later change while
 queued is checked by the worker; it does not authorize replacement.
 
-The original report stays unchanged. This resumes between files after the
-interruption was recorded, not at a byte offset or after a crash before a
-report was saved. Older reports do not acquire a resume selection.
+For a selection of two or more regular files on fixed local BFS volumes,
+Listi saves the copy plan before it starts copying. If Listi quits unexpectedly
+before it saves the final report, look for **Interrupted copy plan** in the
+same Job menu. A file that had started but had no confirmed outcome is not
+offered for another copy, even if its target name is now free. Inspect it
+separately. If Listi cannot save the initial plan, it does not start the copy.
+
+Continuing creates a new job and leaves the original report unchanged.
+This resumes between files, not from a byte offset inside a file.
+Older reports do not acquire a resume selection.
 
 ## Recovery and transfer limits
 

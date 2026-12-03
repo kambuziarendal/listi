@@ -115,7 +115,8 @@ RecoveryRecord::RecoveryRecord(const std::string &kind, const std::string &entry
 
 RecoveryRecord::RecoveryRecord(const std::string &kind, const std::string &folder,
                                const std::string &prefix, const std::string &source,
-                               const std::string &destination, const std::string &inventory)
+                               const std::string &destination, const std::string &inventory,
+                               const std::string &copyPlanId)
     : message(std::make_unique<BMessage>(kRecovery)) {
   Reserve(Directory(inventory, true));
   const auto id = path.substr(path.rfind('-') + 1);
@@ -132,6 +133,7 @@ RecoveryRecord::RecoveryRecord(const std::string &kind, const std::string &folde
   Field(message->AddString("path", stage.c_str()));
   Field(message->AddString("source", source.c_str()));
   Field(message->AddString("destination", destination.c_str()));
+  if (!copyPlanId.empty()) Field(message->AddString("copy_plan_id", copyPlanId.c_str()));
   Field(message->AddInt32("phase", static_cast<int32>(phase)));
   if (kind == "copy") {
     struct stat st;

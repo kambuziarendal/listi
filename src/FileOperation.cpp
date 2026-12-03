@@ -402,6 +402,7 @@ struct Runner {
   CopyRuleMatches approvedMatches;
   std::map<std::string, std::string> resumeWitnesses;
   size_t startedRoots = 0;
+  std::string copyPlanId;
   void SaveInterruptedRemainder(const Job &job) {
     if (resumeWitnesses.empty() || (!result.cancelled && result.interruptedCopyFolder.empty())) return;
     std::map<std::string, size_t> targetCounts;
@@ -1993,7 +1994,7 @@ struct Runner {
       Fail(parentPath);
     const bool publishNewFile =
         S_ISREG(st.st_mode) && (existed || keepBoth || !h.privateStaging);
-    RecoveryRecord recovery("copy", parentPath, ".listi-copy-", src, dst);
+    RecoveryRecord recovery("copy", parentPath, ".listi-copy-", src, dst, {}, copyPlanId);
     const auto &tmp = recovery.Stage();
     const auto leaf = Leaf(tmp);
     FD out(-1), stagedInput(-1);
@@ -2507,8 +2508,16 @@ struct Runner {
       Outcome("").status = "completed";
       return;
     }
+    if (h.saveCopyPlan && job.sources.size() > 1 &&
+        resumeWitnesses.size() == job.sources.size() &&
+        backingDevices.at(job.expectedDestination.device).localBfs &&
+        std::all_of(backingDevices.begin(), backingDevices.end(), [](const auto &entry) {
+          return entry.second.localBfs && !entry.second.removable;
+        }))
+      copyPlanId = h.saveCopyPlan(resumeWitnesses);
     for (auto &source : job.sources) {
       Check();
+      if (!copyPlanId.empty()) h.beginPlannedRoot(source);
       ++startedRoots;
       copied.clear();
       recoverableMove = fatFileMove = copyInstead = false;
@@ -2695,6 +2704,7 @@ struct Runner {
           }
           result.completedRoots.emplace_back(source, destination);
           result.completed++;
+          if (!copyPlanId.empty()) h.confirmPlannedRoot(Outcome(source));
           if (h.fileDone)
             for (auto &entry : copied)
               h.fileDone(entry.first, entry.second.destination);

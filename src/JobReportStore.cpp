@@ -488,7 +488,7 @@ struct ConnectionHandle {
 };
 }
 void JobReportStore::SaveSnapshot(const std::string &path, const std::string &title,
-                                  const std::string &summary) {
+                                  const std::string &summary, int planVersion) {
   ConnectionHandle output;
   if (Incomplete() || sqlite3_open_v2(path.c_str(), &output.db,
       SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nullptr) != SQLITE_OK)
@@ -502,6 +502,9 @@ void JobReportStore::SaveSnapshot(const std::string &path, const std::string &ti
       sqlite3_exec(output.db, "PRAGMA synchronous=FULL; CREATE TABLE report(title,summary,folder,dev,node,ftp_download,report_kind,move_roots);",
                    nullptr, nullptr, nullptr) != SQLITE_OK)
     throw std::runtime_error("Could not save complete copy details.");
+  if (planVersion && sqlite3_exec(output.db, ("PRAGMA user_version=" + std::to_string(planVersion)).c_str(),
+                                 nullptr, nullptr, nullptr) != SQLITE_OK)
+    throw std::runtime_error("Could not record the copy plan version.");
   Statement header;
   if (!header.Prepare(output.db, "INSERT INTO report VALUES(?,?,?,?,?,?,?,?)")
       || !Bind(header.stmt, 1, title) || !Bind(header.stmt, 2, summary)
@@ -516,15 +519,20 @@ void JobReportStore::SaveSnapshot(const std::string &path, const std::string &ti
 }
 
 std::shared_ptr<JobReportStore> JobReportStore::OpenSnapshot(const std::string &path,
-                                               std::string &title, std::string &summary) {
+                                               std::string &title, std::string &summary, int planVersion) {
   ConnectionHandle input;
   Statement header;
-  if (sqlite3_open_v2(path.c_str(), &input.db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW,
+  if (sqlite3_open_v2(path.c_str(), &input.db, (planVersion ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY) | SQLITE_OPEN_NOFOLLOW,
                       nullptr) != SQLITE_OK ||
       !header.Prepare(input.db, "SELECT title,summary,folder,dev,node,(SELECT count(*) FROM entries),"
                                 "(SELECT count(*) FROM errors) FROM report") ||
       sqlite3_step(header.stmt) != SQLITE_ROW)
     throw std::runtime_error("Saved copy report could not be read: " + path);
+  Statement version;
+  if (planVersion && (!version.Prepare(input.db, "PRAGMA user_version") ||
+                      sqlite3_step(version.stmt) != SQLITE_ROW ||
+                      sqlite3_column_int(version.stmt, 0) != planVersion))
+    throw std::runtime_error("Unsupported saved copy plan version.");
   title = String(header.stmt, 0);
   summary = String(header.stmt, 1);
   NodeIdentity folder{sqlite3_column_int(header.stmt, 3), sqlite3_column_int64(header.stmt, 4)};

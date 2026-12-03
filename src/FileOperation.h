@@ -132,6 +132,7 @@ struct Job {
   std::map<std::string, struct stat> resumeSources;
 };
 class JobReportStore;
+struct EntryOutcome;
 struct Hooks {
   std::function<bool()> proceed;
   std::function<void(const std::string &, uint64_t)> progress;
@@ -146,6 +147,9 @@ struct Hooks {
   std::function<void(const std::string &, const struct stat &)> discardStagedMember;
   // Optional disk-backed detail stream owned by the operation queue.
   std::shared_ptr<JobReportStore> report;
+  std::function<std::string(const std::map<std::string, std::string> &)> saveCopyPlan;
+  std::function<void(const std::string &)> beginPlannedRoot;
+  std::function<void(const EntryOutcome &)> confirmPlannedRoot;
   // Only for regular-file collisions in a user-facing local copy.
   std::function<Decision(const CopyConflict &)> copyConflict;
   // Offered only by ordinary Copy, never Move or private staging.

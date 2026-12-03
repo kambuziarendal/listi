@@ -16,7 +16,8 @@ public:
   // also used in the stage name; stage creation must still be exclusive.
   RecoveryRecord(const std::string &kind, const std::string &folder,
                  const std::string &prefix, const std::string &source,
-                 const std::string &destination, const std::string &inventory = {});
+                 const std::string &destination, const std::string &inventory = {},
+                 const std::string &copyPlanId = {});
   ~RecoveryRecord();
   RecoveryRecord(const RecoveryRecord &) = delete;
   const std::string &Stage() const { return stage; }

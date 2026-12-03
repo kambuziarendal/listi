@@ -64,9 +64,9 @@ public:
                    const struct stat &revision, NodeIdentity parent);
   struct RetryWitness { std::string revision; NodeIdentity parent; };
   RetryWitness RetryFor(const EntryOutcome &) const;
-  void SaveSnapshot(const std::string &path, const std::string &title, const std::string &summary);
+  void SaveSnapshot(const std::string &path, const std::string &title, const std::string &summary, int planVersion = 0);
   static std::shared_ptr<JobReportStore> OpenSnapshot(const std::string &path,
-                                                       std::string &title, std::string &summary);
+                                                       std::string &title, std::string &summary, int planVersion = 0);
   // Written only after an observed interruption, never inferred when opening history.
   void RecordRemainder(const EntryOutcome &, const std::string &sourceRevision);
   RetryWitness RemainderFor(const EntryOutcome &) const;

@@ -504,7 +504,7 @@ void JobResultsView::LoadSaved() {
       std::string title, summary;
       std::shared_ptr<Listi::JobReportStore> details;
       try {
-        details = Listi::JobReportStore::OpenSnapshot(*it, title, summary);
+        details = Listi::JobReportStore::OpenSnapshot(*it, title, summary, Listi::Leaf(*it) == "plan.sqlite" ? 1 : 0);
       } catch (const std::exception &error) {
         warning += std::string("\n") + error.what();
         continue;

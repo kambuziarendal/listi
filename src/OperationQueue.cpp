@@ -1489,7 +1489,7 @@ void OperationQueue::Finish(BMessage &done, std::shared_ptr<Listi::JobReportStor
   if (done.HasString("saveCopyTitle")) {
     try {
       std::string warning;
-      savedPath = Listi::SaveCopyReport(*details, done.GetString("saveCopyTitle", ""), reportSummary, warning);
+      savedPath = Listi::SaveCopyReport(*details, done.GetString("saveCopyTitle", ""), reportSummary, warning, done.GetString("copyPlanDirectory", ""));
       if (!warning.empty()) {
         reportSummary += "\n" + warning;
         done.AddString("error", warning.c_str());
@@ -1905,6 +1905,12 @@ void OperationQueue::Loop() {
       hooks.reclaimFileHistoryBudget = [this] { return fileHistory.ReclaimPin(); };
     hooks.captureReceipt = job.action == Listi::Action::Copy && !Listi::IsVirtual(job.destination);
     hooks.report = NewJobReport(job, hooks.captureReceipt);
+    Listi::CopyPlanJournal copyPlan;
+    if (localCopy && hooks.captureReceipt) {
+      hooks.saveCopyPlan = [&](const auto &revisions) { return copyPlan.Start(job, revisions); };
+      hooks.beginPlannedRoot = [&](const auto &source) { copyPlan.Begin(source); };
+      hooks.confirmPlannedRoot = [&](const auto &row) { copyPlan.Confirm(row); };
+    }
     bigtime_t waiting = 0;
     if (localCopy) {
       hooks.activeCopyClock = [&waiting] { return system_time() - waiting; };
@@ -2247,6 +2253,8 @@ void OperationQueue::Loop() {
     if (details.ErrorCount() > sample.errors.size() || details.Incomplete())
       done.AddString("error", "See the job report for available details.");
     done.AddBool("idle", count.load() == 0);
+    if (!copyPlan.DirectoryPath().empty())
+      done.AddString("copyPlanDirectory", copyPlan.DirectoryPath().c_str());
     Finish(done, std::move(hooks.report));
   }
 }
