@@ -53,3 +53,7 @@ does not imply the whole candidate passed qualification.
 On candidate `f70a072`, separate processes recovered a 2 MiB fixture after interruption at 25%, 50% and 75%. With explicit confirmation, recovery wrote only the remaining 1.5, 1 or 0.5 MiB to the partial file, respectively. Verification read 5.5, 6.5 or 7.5 MiB. Changed source or partial data was rejected, and an occupied destination was preserved.
 
 The fixture exercises production journal and checkpoint code, not the Haiku GUI or normal copy job. The native path targets single files of at least 8 MiB on fixed local BFS volumes and additionally writes the complete verified file at publication. Native build, GUI recovery and BFS metadata remain unverified.
+
+### Queue local copies by destination volume — Linux host only
+
+On candidate `6436721`, a harness using the production scheduler passed 100/100 runs. A copy waiting for the same volume produced no output when cancelled. A copy to a different volume finished while the first volume was busy; after release, the surviving same-volume job completed with matching bytes. This covers ordinary local Copy within one process, not retries, moves or network jobs. Native Haiku compilation and installed multiwindow behavior remain unverified.
