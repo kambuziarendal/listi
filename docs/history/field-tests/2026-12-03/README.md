@@ -85,3 +85,7 @@ On Linux, both host probes passed in 100/100 paired runs. With a simulated disk 
 ### Interrupted copy: space check before resuming (454ec11)
 
 Three Linux host trials with simulated free-space readings passed. When available space fell while queued or during verification, or could not be measured, the partial file and journal remained unchanged. One byte below the required space was rejected; retrying at the exact threshold produced a byte-identical destination. The estimate includes both the remaining bytes and space for publishing the complete file. Native dialog rendering and actual allocation on Haiku BFS were not tested.
+
+### Ordinary copy: space for staging and publication
+
+Candidate `2f05cab`. For one regular file of at least 8 MiB between fixed local BFS volumes, with an unused destination name, the preview counts both the stage and final file. The worker checks again after queue admission. On Linux with simulated free-space readings, the preview handled exact fit, shortage and unknown space without writing. The queue fixture passed 50/50 runs: refusal left no stage, journal or target; retry with sufficient space produced matching bytes. The existing Linux resume regression passed. Native Haiku UI, BFS allocation and end-to-end copying were not tested.
