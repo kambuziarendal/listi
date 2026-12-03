@@ -4,7 +4,7 @@ Pick a task below to see how it works on Haiku. If you're new to Listi, start wi
 
 [Install on Haiku](../../README.md#install) · [Detailed workflow guide](guide/index.md) · [Release history](../../CHANGELOG.md)
 
-This tour covers **Listi 0.38.2-1**. To try the file workflows, start with copies on BFS. The screenshots illustrate earlier revisions (23 and 49); they are not test evidence for this build. [Screenshot notes and credits](../screenshots/CREDITS.md) · [Verification records and field limits](../VERIFICATION.md)
+This tour covers **Listi 0.38.2-1**. To try the file workflows, start with copies on BFS. The copy example shows this version. Other images are from revisions 23 and 49. [Screenshot notes and credits](../screenshots/CREDITS.md) · [Verification records and field limits](../VERIFICATION.md)
 
 [Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Folder history](#keep-history-of-selected-folders) · [Preview and edit](#look-inside-a-file) · [Organize](#organize-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
 
@@ -50,9 +50,9 @@ Type the start of a name to focus an entry; Space toggles selection. Filtered-ou
 2. On a name conflict, choose for **this file** unless you explicitly apply the choice to the rest. **Keep both** proposes a numbered name when a local copy or move would replace an existing regular file. Dragging onto a highlighted local subfolder offers Copy or Move; clipboard Paste targets the active folder.
 3. Read the one-line result. **Listi > Operations > Details** shows paths and results; recent activity lists the newest event first with its time. Pause/resume, cancel a running or waiting job, or cancel the queue. Cancellation does not undo completed files.
 
-![Lunar atlas in Details on the left; Issue 01 in Icons on the right, with Copy and Move buttons naming Issue 01](../screenshots/two-panels.png)
+![Two files selected in Field notes, with Issue 01 named as their copy destination](../screenshots/copy-destination.png)
 
-*Same workspace, different views: the buttons identify Issue 01 as the transfer destination.*
+*Check the destination before starting the copy: the button names Issue 01, and the direction line shows its path.*
 
 **Moving between disks:** Listi copies and checks a root before sending its original to the source volume's Trash. If no supported source Trash is available, use Copy. If FAT cannot store a selected file's Haiku attributes during a move, choose **Copy without attributes** or **Cancel move**. Copying this way leaves the original in its folder with its attributes. The receipt counts a copy, not a move. Verify important copies after remounting. Unmount a FAT drive before removal; see [known limits](KNOWN-LIMITS.md).
 

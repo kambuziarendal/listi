@@ -12,9 +12,9 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 2. **Choose a layout.** On a fresh profile, **Listi setup** offers four layouts. Pick **Tvískipt** for two file panels, then **Apply setup**. Prefer one folder? Pick **Einn**. **Skip** leaves the current layout alone. Reopen the introduction from **Help > Layout introduction…**, or switch directly from **View > Workspace**.
 3. **Try a copy.** Open a folder of test files in one panel and a different folder in the other. Click a file in the first panel; it is now the source. Check the destination named on the copy button, then choose **Files > Copy to other panel**. Read the result under **Details**. Switching tabs does not redirect a job you already started.
 
-![A Listi window showing the Lunar atlas folder and the Issue 01 destination.](docs/screenshots/two-panels.png)
+![Two files selected in Field notes, ready to copy to Issue 01.](docs/screenshots/copy-destination.png)
 
-*The copy button names the destination. This [older screenshot](docs/screenshots/CREDITS.md) illustrates the two-panel workflow, not the exact appearance of this alpha.*
+*The copy button names the destination. Here the selected files will go to Issue 01.*
 
 ## Keyboard shortcuts
 

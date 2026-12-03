@@ -211,6 +211,10 @@ existing local subfolder to see its missing children. The labels disappear
 when the names appear locally or the archive is replaced. This preview offers
 no copy or delete action. Compressed TARs do not supply these labels.
 
+![TAR on the left and a local folder on the right, labeling Illustrations and Star chart.txt as missing](../../screenshots/tar-missing-entries.png)
+
+*Published edition already contains Contents.txt. The two gray labels describe what is absent; they are not local files.*
+
 An open local .zip archive (including an internal folder) can be the source
 for a local destination. Choose the direction from the ZIP panel and compare.
 The local panel shows the same subdued **Missing here:** labels for confirmed

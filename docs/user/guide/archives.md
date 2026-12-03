@@ -4,7 +4,7 @@
 
 ## Archive controls
 
-- Favourite formats appear directly; others are grouped under **More formats**.
+- Favorite formats appear directly; others are grouped under **More formats**.
   Under **Change format…**, use **Format preferences…** to set a favorite, a default or **Ask for a format every time**. Choose a compression level per
   format where supported. Changing format updates the proposed extension.
   Open dialogs can save different preferences independently. If two dialogs choose

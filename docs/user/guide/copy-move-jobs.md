@@ -13,9 +13,9 @@ after a successful copy** in **Listi > Settings… > Workflow**. It is off by
 default. Skipped, canceled or partial jobs stay silent. The job report is
 still available whether or not the system can play the sound.
 
-![Copy and Move buttons point from the active list to Issue 01](../../screenshots/two-panels.png)
+![Two files selected in Field notes, with the Copy button naming Issue 01 and the direction line showing its full path](../../screenshots/copy-destination.png)
 
-*Read the destination on the button before copying. Here it is Issue 01, not the folder containing the selection.*
+*Copy → Issue 01 sends the two selected files to the folder on the right. Check the full path above the panels before starting.*
 
 In a writable local folder, use ordinary **Paste** (Command+V in the file
 panel or **Paste here** in its context menu). File references keep their

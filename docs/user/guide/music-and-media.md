@@ -261,7 +261,7 @@ For a public film with timed captions, select one local video and choose
 - **Internet Archive:** search by film title, select the edition by title and item ID,
   then find its tracks and select an original SRT or VTT in your language.
   If you already know the public item ID, you can skip the title search. For
-  example, `Sintel` > `sintel_esp` > `sintel_es.srt` gives the Spanish track.
+  example, search for `Sintel`, choose `sintel_esp`, then select `sintel_es.srt` for the Spanish track.
 
 Choose **Download** to check the timed text, then **Save subtitle** to create
 the displayed `Video.language.vtt` beside the video without replacing an

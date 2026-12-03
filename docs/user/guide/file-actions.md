@@ -119,6 +119,10 @@ the text instead. Wait for Operations to finish first. Each window remembers
 up to ten jobs until it closes. One move of several files, or one bulk rename,
 is one step. A new successful file action after Undo discards the redo branch.
 
+![Open Files menu with Undo move: 2 files enabled and Redo disabled](../../screenshots/undo-two-files.png)
+
+*Cover notes.txt and Observations.txt were moved together. Choose Undo once to return both to Field notes.*
+
 History covers safe bulk renames and eligible local file renames and
 same-volume moves. It does not recover deletions, replaced contents,
 cross-volume moves or remote operations. Only files Listi can still identify
