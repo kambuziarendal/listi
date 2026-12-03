@@ -57,3 +57,7 @@ The fixture exercises production journal and checkpoint code, not the Haiku GUI 
 ### Queue local copies by destination volume — Linux host only
 
 On candidate `6436721`, a harness using the production scheduler passed 100/100 runs. A copy waiting for the same volume produced no output when cancelled. A copy to a different volume finished while the first volume was busy; after release, the surviving same-volume job completed with matching bytes. This covers ordinary local Copy within one process, not retries, moves or network jobs. Native Haiku compilation and installed multiwindow behavior remain unverified.
+
+### Retry a local copy on a busy volume — Linux host only
+
+On candidate `04b37ee`, a retry waited behind ordinary Copy to the same volume. In 30/30 host runs, cancelling while waiting created no file. After release, the retry checks rejected a changed source or replaced parent, preserved a newly occupied name, and allowed an unchanged source to be copied byte for byte. The harness used the production scheduler and retry checks with host-side exclusive copying; it did not exercise installed Haiku, native publication or the receipt UI.
