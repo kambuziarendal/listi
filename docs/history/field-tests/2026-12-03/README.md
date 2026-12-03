@@ -1,0 +1,49 @@
+# Listi candidate test results · December 3, 2026
+
+These are automated tests of development candidates, not a qualification of a
+downloadable release. The Haiku results below used installed test packages in a
+VM; the byte-offset test used a Linux command-line tool. Neither is a physical
+hardware test. This report was compiled with AI assistance from test measurements
+and readbacks.
+
+## Resuming one partially copied file — Linux host
+
+Candidate: `533852be77d0882e53d666b41672894420409cc8`. One process saved a
+prefix of a 2 MiB regular file. A new process validated that prefix and finished
+the copy. Each output was byte-identical to the fixture.
+
+| Saved before restart | Payload bytes written after restart | Bytes read for verification after restart |
+| --- | ---: | ---: |
+| 25% | 1,572,864 | 5,242,880 |
+| 50% | 1,048,576 | 6,291,456 |
+| 75% | 524,288 | 7,340,032 |
+
+The reads cover both prefixes and both complete files. At 50%, a separate
+write trace recorded 16 consecutive 65,536-byte writes starting at offset
+1,048,576: none touched the saved prefix. The counts exclude the first process
+and the test driver's independent readback.
+
+- A change to the source beyond the checkpoint, or to the partial file inside
+  the prefix, was rejected even with the same size and restored modification time.
+- An occupied destination was not overwritten. After the obstruction was
+  removed, the original checkpoint still worked. Replaying it after success
+  was rejected.
+- This test did not exercise Listi's Haiku copy queue, BFS attributes, power
+  loss or recovery from a second interruption while writing the remaining bytes.
+
+## Installed Haiku candidate results
+
+Each row names the candidate that was actually tested. Passing one user workflow
+does not imply the whole candidate passed qualification.
+
+| Workflow | Candidate | Observed outcome |
+| --- | --- | --- |
+| Resume from a saved job after restarting Listi | `ba135d5` | Of five files, only D and E were copied by the new job (8,192 bytes). A was not recopied, B was not overwritten and the changed C was omitted. |
+| Find a pending copy decision from a second window | `326dda1` | Closing the second window left the decision pending in its owner. Choosing **Skip** there continued the copy and produced one report. |
+| Undo a File Board status drag | `0477703` | Undo restored the original attribute value or removed the newly added field. It refused to overwrite a later edit or act on a replacement file. |
+| Review project copies before confirming | `40932bd` | Cancel wrote nothing. Confirm created only the new file and the changed file's `.incoming` copy. A later three-file stale plan copied zero files; originals were preserved. |
+| Identify changes on either side of a folder comparison | `2384b57` | After restart, a saved SHA-256 baseline identified a two-sided conflict despite unchanged sizes and modification times. The readback found no changes to the compared files. All 56 folder-compare checks passed. |
+| Use content search results as a file selection | `f0369e2` | A literal match spanning a 64 KiB boundary appeared in the results. Refresh dropped a stale match; ordinary copy delivered only the remaining selection. The full native `file-search` test timed out after 90 seconds at a BFS size filter. |
+| Reuse a bulk-rename recipe after restart | `b3ec2c4` | A name collision blocked Apply. Once cleared, exactly two selected files in the new folder were renamed; file contents and the original batch were unchanged. |
+| Resume selected files across two report pages | `fd0bd25` | Of 54 original files, only the two selected rows were copied, in one job. A destination occupied after preview blocked the whole confirmation without overwriting it. All 62 self-tests passed on this candidate. |
+| Recover after a process crash before the final copy report | `dc1387d` | Both GUI cases (published file and conflict) resumed only D. Independent readback found the same nodes and bytes for A, any visible B, untouched originals and the original journal. The native `copy-report-history` test timed out at 90 seconds; full qualification remains open. |
