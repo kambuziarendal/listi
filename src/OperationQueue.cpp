@@ -53,7 +53,7 @@ constexpr uint32 kOperationInfo = 'join';
 constexpr uint32 kOpenAttention = 'joat';
 constexpr uint32 kDismissOperationInfo = 'joix';
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp', kAwaitReconnect = 'awrc',
-                 kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
+                 kJobOrderChanged = 'jord', kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
                  kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
 
 bool IsOrdinaryLocalCopy(const Listi::Job &job) {
@@ -350,14 +350,20 @@ class ProgressView : public BView {
       delete group;
       it = rowBars.erase(it);
     }
-    // Waiting jobs can be bypassed. Keep the active row first in that case.
-    if (rowOperation) {
-      auto *group = rowBars.at(rowOperation)->Parent();
-      if (queueRows->ChildAt(0) != group) {
+    // Show actual dispatch order in both presentations. Track rows by
+    // operation ID; a priority change must not rebuild another job's row.
+    std::vector<int64> order;
+    order.reserve(items.size());
+    for (size_t i = 0; i < items.size(); ++i) {
+      const auto id = items[i].first;
+      order.push_back(id);
+      auto *group = rowBars.at(id)->Parent();
+      if (queueRows->ChildAt(i) != group) {
         group->RemoveSelf();
-        queueRows->GroupLayout()->AddView(int32(0), group);
+        queueRows->GroupLayout()->AddView(int32(i), group);
       }
     }
+    results->SetQueueOrder(order);
     Listi::SetViewVisible(title, (folded && rowOperation) || (!rowOperation && hasCompletion));
     queueScroll->InvalidateLayout();
     UpdateRunningBar();
@@ -829,7 +835,8 @@ public:
       break;
     case kJobAccepted:
       results->Accepted(m->GetInt64("operation", 0), m->GetString("title", ""),
-                        m->GetBool("deferred", false), m->GetString("rateDestination", ""));
+                        m->GetBool("deferred", false), m->GetString("rateDestination", ""),
+                        m->GetBool("canPrioritize", false));
       break;
     case kJobUpdate: {
       const auto operation = m->GetInt64("operation", 0);
@@ -1417,6 +1424,8 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   if (Listi::JobReportStore::IsFtpToLocalCopy(j)) title = "FTP download";
   accepted.AddString("title", title.c_str());
   const bool ordinaryLocalCopy = IsOrdinaryLocalCopy(j);
+  const bool canPrioritize = ordinaryLocalCopy && !deferred;
+  if (canPrioritize) accepted.AddBool("canPrioritize", true);
   if (ordinaryLocalCopy) accepted.AddString("rateDestination", j.destination.c_str());
   if (deferred) accepted.AddBool("deferred", true);
   events.push_back(accepted);
@@ -1434,7 +1443,7 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   jobs.back().displayName = std::make_shared<const RowNames>(RowNames{std::move(brief), std::move(names)});
   // Coordinate local copies and dedicated retries by frozen volume, including
   // different target folders or aliases. The worker rechecks the target.
-  if (ordinaryLocalCopy && !jobs.back().deferred)
+  if (canPrioritize)
     jobs.back().destinationResource = j.expectedDestination.device;
   count++;
   Listi::DestinationResourceQueue::Instance().WakeDispatch();
@@ -1455,6 +1464,19 @@ bool OperationQueue::CancelOperation(int64 operation) {
 }
 bool OperationQueue::CancelWaiting(int64 operation) {
   return CancelOne(operation, true);
+}
+Listi::QueuePromotion OperationQueue::PrioritizeWaitingCopy(int64 operation) {
+  Listi::QueuePromotion result;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!operation || stopping) return Listi::QueuePromotion::NotWaiting;
+    result = Listi::PromoteWaitingCopy(jobs, operation);
+    if (result == Listi::QueuePromotion::Moved)
+      Listi::DestinationResourceQueue::Instance().WakeDispatch();
+  }
+  if (result == Listi::QueuePromotion::Moved)
+    Publish(BMessage(kJobOrderChanged));
+  return result;
 }
 bool OperationQueue::CancelOne(int64 operation, bool waitingOnly) {
   QueuedJob discarded;
@@ -1647,6 +1669,10 @@ void OperationQueue::PresentEvent(BMessage &event) {
   }
   if (event.what == kRefreshAttention) {
     RefreshAttention();
+    return;
+  }
+  if (event.what == kJobOrderChanged) {
+    view->RefreshQueue();
     return;
   }
   const auto previousStart = view->lastStarted;
@@ -1910,10 +1936,7 @@ void OperationQueue::Loop() {
       Listi::DestinationResourceQueue::Instance().WaitForDispatch(l, destination,
           [&](const auto &claim) {
         if (stopping || checkMounts) return true;
-        next = std::find_if(jobs.begin(), jobs.end(), [&](const QueuedJob &item) {
-          if (item.deferred) return item.ready;
-          return item.destinationResource < 0 || claim(item.destinationResource);
-        });
+        next = Listi::FindRunnableJob(jobs, claim);
         return next != jobs.end();
       });
       if (stopping) return;

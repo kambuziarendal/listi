@@ -22,7 +22,7 @@
 namespace {
 constexpr uint32 kSelectReport = 'jslr', kPreviousPage = 'jprp',
                  kNextPage = 'jnxp', kCancelWaiting = 'jcnw',
-                 kClearFinished = 'jclr', kCloseDetail = 'jcld', kSaveReceipt = 'jrcp';
+                 kPrioritizeWaiting = 'jpri', kClearFinished = 'jclr', kCloseDetail = 'jcld', kSaveReceipt = 'jrcp';
 constexpr uint32 kLoadSaved = 'jlds', kPreviewRetry = 'jprr', kConfirmRetry = 'jcrr',
                  kCancelRetry = 'jcnr', kChooseRetry = 'jchr', kReviewRemainder = 'jrrm', kConfirmRemainder = 'jcrm';
 
@@ -39,7 +39,31 @@ public:
 class ResultList : public BListView {
 public:
   explicit ResultList(const char *name) : BListView(name) {}
+  void SetOrder(const std::vector<BListItem *> &order) {
+    const int32 selectedIndex = CurrentSelection();
+    auto *selection = ItemAt(selectedIndex);
+    for (size_t i = 0; i < order.size(); ++i) {
+      if (ItemAt(i) == order[i]) continue;
+      const int32 from = IndexOf(order[i]);
+      // Moving a different item across the selection can change its index.
+      // Restore by item identity without sending intermediate selection events.
+      if (!reordering) {
+        reordering = true;
+        DeselectAll();
+      }
+      MoveItem(from, i);
+    }
+    if (reordering) {
+      if (selection) {
+        const auto index = IndexOf(selection);
+        Select(index);
+        if (index != selectedIndex) ScrollToSelection();
+      }
+      reordering = false;
+    }
+  }
   void SelectionChanged() override {
+    if (reordering) return;
     auto *item = static_cast<ResultItem *>(ItemAt(CurrentSelection()));
     if (item) {
       BMessage select(kSelectReport);
@@ -48,6 +72,9 @@ public:
     }
     BListView::SelectionChanged();
   }
+
+private:
+  bool reordering = false;
 };
 }
 
@@ -120,6 +147,9 @@ JobResultsView::JobResultsView(OperationQueue *owner)
   previous =
       new BButton("previous-results", "Previous", new BMessage(kPreviousPage));
   next = new BButton("next-results", "Next", new BMessage(kNextPage));
+  prioritize = new BButton("prioritize-waiting", "Move to front", new BMessage(kPrioritizeWaiting));
+  prioritize->SetToolTip("Move this copy ahead of waiting jobs in this window. Running jobs "
+                         "continue, and other jobs may start first if this destination is busy.");
   cancelWaiting = new BButton("cancel-waiting", "Cancel queued job",
                               new BMessage(kCancelWaiting));
   clear = new BButton("clear-finished", "Clear finished",
@@ -168,6 +198,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
       .AddGroup(B_HORIZONTAL, 4)
       .Add(previous)
       .Add(next)
+      .Add(prioritize)
       .Add(cancelWaiting)
       .AddGlue()
       .Add(close)
@@ -202,7 +233,7 @@ void JobResultsView::AttachedToWindow() {
   active->SetTarget(this);
   recent->SetTarget(this);
   remainderFiles->SetTarget(this);
-  for (auto button : {previous, next, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, reviewRemainder, cancelRetry, confirmRetry})
+  for (auto button : {previous, next, prioritize, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, reviewRemainder, cancelRetry, confirmRetry})
     button->SetTarget(this);
 }
 void JobResultsView::Label(Row &row, const std::string &label) {
@@ -221,7 +252,8 @@ void JobResultsView::IndexJob(int64 id, Row& row) {
   jobs->AddItem(row.pickerItem, 1);
   row.pickerItem->SetTarget(this);
 }
-void JobResultsView::Accepted(int64 id, const char *title, bool deferred, const char *destination) {
+void JobResultsView::Accepted(int64 id, const char *title, bool deferred,
+                              const char *destination, bool canPrioritize) {
   if (rows.count(id))
     return;
   auto *item = new ResultItem(id);
@@ -229,11 +261,22 @@ void JobResultsView::Accepted(int64 id, const char *title, bool deferred, const 
                                    "", "", false, true})
                   .first->second;
   row.rateDestination = destination;
+  row.canPrioritize = canPrioritize;
   IndexJob(id, row);
   active->AddItem(item);
   Label(row, (deferred ? "Recording sources: " : "Queued: ") + row.title);
   if (deferred) ShowReceipt(id);
   Listi::SetViewVisible(activeGroup, true);
+}
+void JobResultsView::SetQueueOrder(const std::vector<int64> &ids) {
+  std::vector<BListItem *> order;
+  order.reserve(ids.size());
+  for (const auto id : ids) {
+    const auto row = rows.find(id);
+    if (row != rows.end() && !row->second.recent)
+      order.push_back(row->second.item);
+  }
+  static_cast<ResultList *>(active)->SetOrder(order);
 }
 bool JobResultsView::Unfinished(int64 id) const {
   auto it = rows.find(id);
@@ -462,6 +505,14 @@ void JobResultsView::Display() {
     Listi::SetViewVisible(button, hasPrevious || hasNext);
   previous->SetEnabled(hasPrevious);
   next->SetEnabled(hasNext);
+  const bool promotable = row.waiting && row.canPrioritize;
+  Listi::SetViewVisible(prioritize, promotable);
+  prioritize->SetEnabled(promotable);
+  if (promotable) {
+    auto *move = new BMessage(kPrioritizeWaiting);
+    move->AddInt64("operation", selected);
+    prioritize->SetMessage(move);
+  }
   Listi::SetViewVisible(cancelWaiting, row.waiting);
   cancelWaiting->SetEnabled(row.waiting);
   if (row.waiting) {
@@ -686,10 +737,28 @@ void JobResultsView::MessageReceived(BMessage *m) {
       Display();
     }
     break;
+  case kPrioritizeWaiting:
+    if (prioritize->IsEnabled() && m->GetInt64("operation", 0) == selected) {
+      switch (queue->PrioritizeWaitingCopy(selected)) {
+        case Listi::QueuePromotion::Moved:
+          text->SetText("Moved to the front of this window's queue. If the destination is busy, another job may start first.");
+          break;
+        case Listi::QueuePromotion::AlreadyFirst:
+          text->SetText("Already first in this window's waiting queue.");
+          break;
+        case Listi::QueuePromotion::NotWaiting:
+          prioritize->SetEnabled(false);
+          text->SetText("This copy is no longer waiting.");
+          break;
+      }
+    }
+    break;
   case kCancelWaiting:
     if (cancelWaiting->IsEnabled() && m->GetInt64("operation", 0) == selected &&
-        queue->CancelWaiting(selected))
+        queue->CancelWaiting(selected)) {
       cancelWaiting->SetEnabled(false);
+      prioritize->SetEnabled(false);
+    }
     break;
   default:
     BGroupView::MessageReceived(m);

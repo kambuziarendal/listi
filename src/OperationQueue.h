@@ -5,6 +5,7 @@
 #include "FileActionHistory.h"
 #include "JobReportStore.h"
 #include "LiveVolumeJobs.h"
+#include "OperationQueueOrder.h"
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -55,6 +56,7 @@ public:
   bool Pause(int64 operation);
   bool CancelOperation(int64 operation);
   bool CancelWaiting(int64 operation);
+  Listi::QueuePromotion PrioritizeWaitingCopy(int64 operation);
   struct JobReport {
     std::string summary;
     std::shared_ptr<const Listi::JobReportStore> details;
