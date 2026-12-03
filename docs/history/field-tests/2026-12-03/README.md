@@ -61,3 +61,7 @@ On candidate `6436721`, a harness using the production scheduler passed 100/100 
 ### Retry a local copy on a busy volume — Linux host only
 
 On candidate `04b37ee`, a retry waited behind ordinary Copy to the same volume. In 30/30 host runs, cancelling while waiting created no file. After release, the retry checks rejected a changed source or replaced parent, preserved a newly occupied name, and allowed an unchanged source to be copied byte for byte. The harness used the production scheduler and retry checks with host-side exclusive copying; it did not exercise installed Haiku, native publication or the receipt UI.
+
+### Confirmed partial-copy resume shares the destination queue
+
+Candidate: bab3df67b069b3aec4b33cb4ccdc91dc84c0fd2c. A Linux host probe passed six scenarios ten times each. Cancelling while waiting preserved both the partial file and its journal. After waiting, resume rejected a changed source, partial file or parent directory and preserved a newly occupied target. An unchanged job finished byte-identically and removed its recovery data. The probe used host substitutes for identity checks and exclusive publication; the Haiku GUI and native BFS publication remain untested.
