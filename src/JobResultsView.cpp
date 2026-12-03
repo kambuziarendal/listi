@@ -286,6 +286,13 @@ void JobResultsView::AwaitReconnect(int64 id) {
   auto it = rows.find(id);
   if (it != rows.end()) Label(it->second, "Waiting for reconnect: " + it->second.title);
 }
+void JobResultsView::ReconnectQueued(int64 id, const BMessage &event) {
+  auto row = rows.find(id);
+  if (row == rows.end() || !row->second.waiting) return;
+  Label(row->second, "Backup disk verified; queued: " + row->second.title);
+  UpdateRate(id, event);
+  if (selected == id) Display();
+}
 void JobResultsView::Started(int64 id) {
   auto found = rows.find(id);
   if (found == rows.end())

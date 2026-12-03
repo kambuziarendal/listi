@@ -190,10 +190,12 @@ If a job is waiting for an answer in another browser window, choose **Listi > Pe
   it ends the job: an image reopened by filename could be a different disk.
   Labels, mount paths and USB ports are not identities. Disks without a supported
   identity can still be copied to immediately.
-- When that disk is mounted again, even at a different path, Listi checks the
-  original folder and every selected source revision, fingerprint and target
-  name before copying. A changed source, replaced folder or occupied name stops
-  the selection. Files are never replaced; a race or cancellation during the
+- When Listi verifies the returning disk, **Backup disk verified; queued**
+  means the copy is waiting its turn on that volume, including behind copies
+  from other windows. You can still cancel it before it starts. Before copying,
+  Listi rechecks the disk, original folder, selected source revisions and
+  fingerprints, and target names. A removed or changed disk, changed source,
+  replaced folder or occupied name stops the selection. Files are never replaced; a race or cancellation during the
   copy can leave already delivered files. See **Operations > Details** for the
   actual outcome. A job is single-use and belongs to this window. It is not
   saved or replayed when Listi or Haiku restarts. Cancel waiting jobs before

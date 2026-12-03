@@ -32,6 +32,7 @@ public:
   void UpdateRate(int64 id, const BMessage &);
   bool Unfinished(int64 id) const;
   void AwaitReconnect(int64 id);
+  void ReconnectQueued(int64 id, const BMessage &);
   void Started(int64 id);
   void Finished(const BMessage &event);
   int64 AddActivity(const std::string &entry, int64 operation,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "DestinationResourceQueue.h"
+#include "DeferredReconnect.h"
 #include "OperationQueueOrder.h"
 
 #include <cassert>
@@ -16,7 +17,8 @@ namespace {
 struct Job {
   int64_t operation;
   int32_t destinationResource;
-  bool deferred = false, ready = false;
+  bool deferred = false;
+  DeferredReconnect reconnect;
   std::string confirmation;
 };
 
@@ -32,12 +34,12 @@ int main() {
   constexpr int32_t shared = 5, independent = 9;
   constexpr int64_t active = 1, earlierCopy = 2, independentCopy = 3, retry = 4,
                     unrelated = 5, reconnect = 6, cancelled = 7;
-  std::deque<Job> waiting{{earlierCopy, shared, false, false, "earlier witness"},
-                          {independentCopy, independent, false, false, "independent witness"},
-                          {retry, shared, false, false, "original retry witness"},
-                          {unrelated, -1, false, false, "non-copy"},
-                          {reconnect, shared, true, false, "reconnect witness"},
-                          {cancelled, independent, false, false, "cancelled witness"}};
+  std::deque<Job> waiting{{earlierCopy, shared, false, {}, "earlier witness"},
+                          {independentCopy, independent, false, {}, "independent witness"},
+                          {retry, shared, false, {}, "original retry witness"},
+                          {unrelated, -1, false, {}, "non-copy"},
+                          {reconnect, shared, true, {}, "reconnect witness"},
+                          {cancelled, independent, false, {}, "cancelled witness"}};
   const auto original = Order(waiting);
   assert(PromoteWaitingCopy(waiting, active) == QueuePromotion::NotWaiting);
   assert(PromoteWaitingCopy(waiting, unrelated) == QueuePromotion::NotWaiting);
@@ -94,9 +96,9 @@ int main() {
     std::lock_guard lock(ownerWindow);
     assert((dispatched == std::vector<int64_t>{active, independentCopy, unrelated}));
     assert((Order(waiting) == std::vector<int64_t>{retry, earlierCopy, reconnect}));
-    waiting.back().ready = true;
-    // Make both conditions visible together to the waiting owner, even if
-    // its condition variable wakes spuriously.
+    waiting.back().reconnect.error = "reconnect probe failed";
+    // Make the reconnect failure and resource release visible together,
+    // even if the waiting owner's condition variable wakes spuriously.
     otherOwner.Release();
   }
   owner.join();

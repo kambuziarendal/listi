@@ -23,11 +23,15 @@ QueuePromotion PromoteWaitingCopy(Queue &waiting, int64_t operation) {
 }
 
 // Priority selects order among runnable jobs, not a grant to use a busy
-// destination. Reconnect jobs keep their independent readiness check.
+// destination. Reconnect failures are reported without a lease; a unique
+// verified return uses that mount's device, never the original device.
 template<class Queue, class Claim>
 auto FindRunnableJob(Queue &waiting, const Claim &claim) {
   return std::find_if(waiting.begin(), waiting.end(), [&](const auto &job) {
-    if (job.deferred) return job.ready;
+    if (job.deferred) {
+      if (!job.reconnect.error.empty()) return true;
+      return job.reconnect.destination && claim(job.reconnect.destination->device);
+    }
     return job.destinationResource < 0 || claim(job.destinationResource);
   });
 }

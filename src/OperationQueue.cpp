@@ -53,7 +53,7 @@ constexpr uint32 kOperationInfo = 'join';
 constexpr uint32 kOpenAttention = 'joat';
 constexpr uint32 kDismissOperationInfo = 'joix';
 constexpr uint32 kCancelAll = 'jcab', kJobAccepted = 'jacp', kAwaitReconnect = 'awrc',
-                 kJobOrderChanged = 'jord', kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
+                 kJobOrderChanged = 'jord', kReconnectQueued = 'jrcq', kDismissError = 'jder', kPreviewIdentical = 'jpvi', kPreviewNewer = 'jpvn',
                  kPreviewSize = 'jpvs', kApplyCopyRule = 'japr';
 
 bool IsOrdinaryLocalCopy(const Listi::Job &job) {
@@ -833,6 +833,9 @@ public:
     case kAwaitReconnect:
       results->AwaitReconnect(m->GetInt64("operation", 0));
       break;
+    case kReconnectQueued:
+      results->ReconnectQueued(m->GetInt64("operation", 0), *m);
+      break;
     case kJobAccepted:
       results->Accepted(m->GetInt64("operation", 0), m->GetString("title", ""),
                         m->GetBool("deferred", false), m->GetString("rateDestination", ""),
@@ -1399,7 +1402,7 @@ void OperationQueue::DeferCopy(Listi::Job job) {
 }
 void OperationQueue::MountsChanged() {
   std::lock_guard<std::mutex> lock(mutex);
-  if (std::any_of(jobs.begin(), jobs.end(), [](const QueuedJob &q) { return q.deferred && !q.ready; })) {
+  if (std::any_of(jobs.begin(), jobs.end(), [](const QueuedJob &q) { return q.deferred && !q.reconnect.Ready(); })) {
     checkMounts = true;
     Listi::DestinationResourceQueue::Instance().WakeDispatch();
   }
@@ -1884,7 +1887,7 @@ void OperationQueue::CheckDeferred() {
   {
     std::lock_guard<std::mutex> lock(mutex);
     for (const auto &q : jobs)
-      if (q.deferred && !q.ready) waiting.push_back(q);
+      if (q.deferred && !q.reconnect.Ready()) waiting.push_back(q);
   }
   for (auto &q : waiting) {
     auto stillWaiting = [&] {
@@ -1901,24 +1904,28 @@ void OperationQueue::CheckDeferred() {
       }
       BVolumeRoster roster;
       BVolume volume;
-      while (stillWaiting() && roster.GetNextVolume(&volume) == B_OK) {
-        auto folder = q.deferred->ReturningFolder(volume.Device());
-        if (!folder) continue;
-        if (q.ready) throw std::runtime_error("More than one mounted volume matches this backup disk.");
-        q.job.destination = q.job.destinationFolder = *folder;
-        q.job.expectedDestination.device = volume.Device();
-        q.ready = true;
-      }
+      q.reconnect.destination = Listi::FindReconnectedDestination(
+          [&]() -> std::optional<int32_t> {
+            if (roster.GetNextVolume(&volume) != B_OK) return std::nullopt;
+            return volume.Device();
+          },
+          [&](int32_t device) { return q.deferred->ReturningFolder(device); }, stillWaiting);
     } catch (const std::exception &error) {
-      q.preparationError = error.what();
-      q.ready = true;
+      q.reconnect.error = error.what();
     }
     std::lock_guard<std::mutex> lock(mutex);
     auto live = std::find_if(jobs.begin(), jobs.end(),
         [&](const QueuedJob &item) { return item.operation == q.operation; });
     if (live == jobs.end()) continue; // Cancelled while checking.
-    if (q.ready) *live = std::move(q);
-    else if (armed) {
+    if (q.reconnect.Ready()) {
+      if (q.reconnect.destination) {
+        BMessage state(kReconnectQueued);
+        state.AddInt64("operation", q.operation);
+        state.AddString("rateDestination", q.reconnect.destination->folder.c_str());
+        events.push_back(state);
+      }
+      live->reconnect = std::move(q.reconnect);
+    } else if (armed) {
       BMessage state(kAwaitReconnect);
       state.AddInt64("operation", q.operation);
       events.push_back(state);
@@ -1957,6 +1964,11 @@ void OperationQueue::Loop() {
       paused = false;
     }
     Listi::ArchiveListingScope listingScope;
+    if (queued.reconnect.destination) {
+      const auto &returning = *queued.reconnect.destination;
+      queued.job.destination = queued.job.destinationFolder = returning.folder;
+      queued.job.expectedDestination.device = returning.device;
+    }
     const auto &job = queued.job;
     const auto *verb = HistoryVerb(job.action, queued.direction);
     const int64 operation = queued.operation;
@@ -1964,7 +1976,7 @@ void OperationQueue::Loop() {
     // volume, but jobs with independent endpoints may continue.
     std::string unavailable;
     try {
-      if (!queued.preparationError.empty()) throw std::runtime_error(queued.preparationError);
+      if (!queued.reconnect.error.empty()) throw std::runtime_error(queued.reconnect.error);
       RequireAvailableEndpoints(job, true);
     } catch (const std::runtime_error &error) {
       unavailable = error.what();

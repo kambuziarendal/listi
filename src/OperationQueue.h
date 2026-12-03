@@ -2,6 +2,7 @@
 #pragma once
 #include "BackgroundCopyClose.h"
 #include "Common.h"
+#include "DeferredReconnect.h"
 #include "FileActionHistory.h"
 #include "JobReportStore.h"
 #include "LiveVolumeJobs.h"
@@ -87,8 +88,7 @@ private:
     std::optional<struct stat> retryRevision;
     std::shared_ptr<Listi::DeferredCopy> deferred;
     Listi::HistoryDirection direction = Listi::HistoryDirection::Forward;
-    bool ready = false;
-    std::string preparationError;
+    Listi::DeferredReconnect reconnect;
     std::shared_ptr<const RowNames> displayName;
     int32_t destinationResource = -1;
   };
