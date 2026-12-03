@@ -184,8 +184,8 @@ For a folder of EPUB books, choose **Ebook** instead of **Audiobook**.
 Listi checks the EPUB ZIP, package and reading order, not the filename or
 title. Recognition needs the local libarchive and Expat readers. Encrypted
 books, archives over 256 MiB and unsupported packages are not offered. A folder mixing
-an EPUB with a spoken recording cannot take either book label. Nothing is
-marked automatically. To read a book, reopen the folder type command,
+an EPUB with a spoken recording cannot be labeled **Ebook** or **Audiobook**. Nothing is
+marked automatically. To read an EPUB, reopen the folder type command,
 select a title and choose **Open in Inspector**. **Audiobook** opens the
 listening library instead. Neither choice changes normal file double-clicks.
 
