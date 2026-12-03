@@ -165,9 +165,11 @@ discards both. **Reset layout**, followed by **Save**, restores the standard lay
 without deleting named profiles, folder-specific views, colors or application
 choices.
 
-## Commander shortcuts
+<a id="commander-shortcuts"></a>
 
-Select a local folder and choose **Listi > Panels and folders > Peek inside folder…**; close the preview with Escape or its close button. With Commander shortcuts enabled and the file list focused, point at a local folder and hold **F3** to peek at up to 12 immediate entries. Release F3 to dismiss the preview without navigating, selecting the folder or moving the list. Folder links are not followed.
+## Peek inside a folder
+
+Select a local folder and choose **Listi > Panels and folders > Peek inside folder…** to see up to 12 immediate entries without opening it. Close the preview with Escape or its close button. Folder links are not followed.
 
 Peek shows a small album cover beside that same list when it finds usable local
 artwork. It checks cover, folder and front images before supported embedded
@@ -182,10 +184,3 @@ the files.
 To learn keyboard equivalents, enable **Show keyboard shortcuts after mouse actions** in
 **Listi > Settings… > Workflow**. A short hint appears in the browser after you click a
 supported command with a shortcut. It does not take focus. The option is off by default.
-
-Enable **Commander shortcuts (F3, F5 to F8)** in **Listi > Settings… > Workflow**.
-In the focused file list, F5 copies to the other panel, F6 moves to the other
-panel, F7 opens the new-folder prompt, and F8 opens the normal **Move to
-Trash** flow. The same selection, destination and confirmation rules apply as
-for the Files menu. The option is off by default and leaves modified keys,
-text fields and focused terminals unchanged.
