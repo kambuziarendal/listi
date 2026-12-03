@@ -8,7 +8,7 @@ hardware passed. Keep the outcome for each separate lane.
 
 In a clean checkout with Git, Bash, Python 3, Make and a C++17 compiler with
 ASan/UBSan and SQLite, libarchive and Expat development packages, run `bash ci/portable.sh BASE`, replacing BASE with the commit on
-which the change is based. This checks changed-line whitespace, Python syntax,
+which the change is based. This checks documentation links and versions, changed-line whitespace, Python syntax,
 the native test inventory, deliberate runner failures, the F12 history tests, the POSIX transfer
 fault suite and seeded parser/digest tests. It also runs the offline Python
 music tests. Install FFmpeg (with AAC, MP3, Vorbis and Opus encoders) and
@@ -18,7 +18,7 @@ against its base SHA. Logs record the checkout SHA, not just a branch name.
 The hosted workflow budgets up to 60 minutes for package installation and a
 separate 15 minutes for the test step. A provisioning failure is not a test
 pass; inspect `portable-provision.log` separately from `portable.log`.
-For changed C++ lines also see the [contributing guide](../CONTRIBUTING.md).
+For changed C++ lines also see the [contributing guide](../../CONTRIBUTING.md).
 
 The gate-contract check runs the actual native runner with a tiny substitute
 build tree on Linux. It asserts that a positive control exits zero, a compiler
@@ -29,80 +29,7 @@ explicitly classified as special/optional.
 
 ## Native (Haiku x86_64 in a disposable overlay)
 
-Use a clean checkout, Python 3, QEMU, OpenSSH, zstd, e2fsprogs and dosfstools on a disposable Linux host.
-Never use an unreviewed checkout on a persistent workstation or runner: the
-orchestration scripts themselves run on the host. The public CI workflow uses
-GitHub-hosted throwaway runners only, never a persistent self-hosted runner,
-never pull_request_target. No deployment rights, write tokens, secrets,
-agent forwarding, caches or reusable host credentials are needed.
-
-Hosted CI needs no repository variables: it fetches the public x86_64 beta6
-guest and its public guest-only SSH test identity from
-[anyvm-org/haiku-builder v2.0.3](https://github.com/anyvm-org/haiku-builder/releases/tag/v2.0.3).
-Both SHA-256 digests are pinned in `ci/fetch-public-fixtures.sh`. Never use
-this identity for other guests or services. The first boot of the disposable
-overlay has outbound NAT to install test dependencies; that script, like the
-rest of the PR, is not trusted host code. After a clean poweroff the same
-overlay boots with restricted networking for source export, build and tests.
-The workflow uploads an early preflight log even if fixture validation fails.
-Package versions resolved at provisioning time are recorded in the native audit.
-
-To run this same lane locally in a clean checkout on a disposable Linux host:
-
-```sh
-fixture=$(mktemp -d)
-bash ci/fetch-public-fixtures.sh "$fixture" &&
-python3 tests/run-ephemeral-audit.py --base "$fixture/haiku.qcow2" \
-  --key "$fixture/guest-identity" --output "$fixture/evidence" \
-  --provision-public-fixture --qualify-package
-```
-
-Alternatively prepare a powered-off **test-only** standalone qcow2 image (no backing file)
-with a fresh Haiku x86_64 installation, GUI app_server, OpenSSH, GCC, Python
-3, Make, Haiku build tools, development headers and required optional codecs.
-See [verification](VERIFICATION.md#native-regression-audit-and-smoke-test).
-Enable SSH for account `user` with a dedicated key pair for this image only.
-The base should not contain Listi, prior checkouts, personal credentials,
-host mounts or user data. Verify locally before using it as a public fixture:
-
-```sh
-test -z "$(git status --porcelain)" && \
-python3 tests/run-ephemeral-audit.py --base /path/to/haiku.qcow2 \
-  --key /path/to/fixture-only-key --output /path/to/new-evidence --qualify-package
-```
-
-This exports committed source, compares the source-file SHA-256 manifest in
-the guest, builds and runs the full native audit with its built-in self-test,
-rejects explicit skipped cases, builds a new HPKG, installs it *in the overlay*,
-compares both installed package and executable byte-for-byte with the build,
-checks that Listi supports Folder without becoming its default handler, compares
-the packaged release and safety documents, and reruns the installed self-test.
-The installed multiwindow test covers startup and relaunch, a window's
-`hey` selection, a grouped file Undo/Redo, detach and closing the last window.
-The installed selection test reads all three shell recipes from the packaged
-[scripting guide](SCRIPTING.md). It discovers one of two windows, navigates,
-and passes three local paths as separate arguments to the real `ls`, including
-a filename with a trailing newline.
-Keep source.txt (host, QEMU, commit and source archive digest), source.sha256,
-verify.log, audit.log, installed.log, installed-multiwindow.log, installed-selection.log, the tested HPKG
-and result.txt. The wrapper requires one
-completion per selected program, rejects failed/skipped receipts and checks the
-built and installed self-test counts against the PASS lines (at least 58 each).
-A missing, incomplete, failed, focused or preflight result is not an installed
-package pass. Preserve the process exit status as well as those logs. A timed-out GitHub job is not green. For local automation wrap
-the command in an appropriate process-group timeout (e.g. GNU timeout 150m).
-Focused or preflight-only runs are not accepted for package qualification.
-Package qualification generates a prelinked ext2 image without mounting it on the
-host. The native runner mounts a fresh copy for each of `archive-copy-inputs`
-and `file-operation-faults`, and for the shared-file Inspector document and editor
-checks. A separate disposable FAT32 image is used by `fat-move-choice`. The
-archive and file-operation logs must show that both archive aliases
-were tested and that refusing Trash for two linked names preserved the third.
-The test records whether the Tracker string actually exists on the three-link
-inode, separately from checking its value on the normal Trash volume. An absent
-attribute on ext2 does not prove that a present attribute was preserved there.
-
-Qualification artifacts are retained for 14 days and are not published as releases. Power-loss and physical USB behavior are not tested here.
+The hosted job uses a disposable Haiku guest on a GitHub-hosted runner. For required tools, fixture validation, exact local reproduction, pass criteria and artifacts, see [Run the installed package gate](TESTING.md#run-the-installed-package-gate). A successful source-only run does not qualify the installed HPKG.
 
 ## Extended (explicitly configured disposable environment only)
 
@@ -135,7 +62,7 @@ virtual test with SMB, FTP, SFTP and certificate-verified FTPS over loopback.
 It then requires 22 real-protocol cases with server-side checks: nine interruption/control
 cases each for SMB and SFTP, plus four FTP cases covering refusal at free and occupied names,
 interrupted downloads and cancellation. The FTP fixture checks that no mutation command was sent. FTPS is covered by the installed virtual test.
-Recovery and filesystem fault injection cases are in the full native suite.
+Use `python3 tests/run-network-interruptions.py --list` for the current case names. The [historical 27-case matrix](../history/reliability-hardening.md) tested different FTP behavior; its count is not a target for this runner. Recovery and filesystem fault injection cases are in the full native suite.
 Data files, shares, configured keys and raw images are not Actions artifacts.
 Use a dedicated host; the legacy fixture has fixed ports. The extended lane
 is **not** a required hosted check and its absence does not qualify it.
@@ -168,7 +95,7 @@ For focused SFTP checks, use the same fixture with these environment variables:
 - `LISTI_SFTP_AUTH_CASE=agent` needs a disposable SSH agent with the fixture's
   client key loaded. It checks cancellation followed by a successful transfer.
 - `LISTI_SFTP_AUTH_CASE=agent-password` uses a silent fixture agent. It checks
-  that cancelling does not fall back to a password, but a timeout does.
+  that canceling does not fall back to a password, but a timeout does.
 - `LISTI_SFTP_TRANSFER_ONLY=1` includes the sparse-directory comparison. Start
   a fresh fixture to trigger the change in an already-hashed file.
 

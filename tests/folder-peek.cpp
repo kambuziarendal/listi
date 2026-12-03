@@ -48,6 +48,22 @@ public:
   }
 };
 
+// WindowAt() does not keep a transient window alive. Inspect only the
+// looper locked by its port; it may already have closed since enumeration.
+static BWindow *LockPeekWindow(const BMessenger &target) {
+  if (!target.LockTarget()) {
+    assert(!target.IsValid());
+    return nullptr;
+  }
+  BLooper *looper = nullptr;
+  target.Target(&looper);
+  auto *window = dynamic_cast<BWindow *>(looper);
+  if (window && !strcmp(window->Title(), "Listi: Folder peek"))
+    return window;
+  looper->Unlock();
+  return nullptr;
+}
+
 int main(int argc, char **argv) {
   BApplication app("application/x-vnd.Listi-folder-peek-test");
   char temp[] = "/boot/home/listi-peek-XXXXXX";
@@ -135,9 +151,8 @@ int main(int argc, char **argv) {
   auto popups = [&](const char *wanted, bool wantCover = false) {
     int count = 0;
     for (int i = 0; i < app.CountWindows(); ++i) {
-      auto *popup = app.WindowAt(i);
-      if (popup && !strcmp(popup->Title(), "Listi: Folder peek")) {
-        assert(popup->Lock());
+      BMessenger target(nullptr, app.WindowAt(i));
+      if (auto *popup = LockPeekWindow(target)) {
         auto contents = dynamic_cast<BTextView *>(popup->FindView("peek contents"));
         auto *art = popup->FindView("peek cover");
         bool visible = contents && wanted && !strcmp(contents->Text(), wanted) &&
@@ -200,11 +215,20 @@ int main(int argc, char **argv) {
   auto *peekItem = dynamic_cast<BMenuBar *>(window->FindView("menu"))->FindItem(kPeekFolder);
   assert(peekItem && peekItem->IsEnabled() && static_cast<BInvoker *>(peekItem)->Invoke() == B_OK);
   wait("menu opens the selected folder, not the hovered folder", [&] { return popups("Empty folder.") == 1; });
+  BMessenger closing;
   for (int i = 0; i < app.CountWindows(); ++i) {
-    auto *popup = app.WindowAt(i);
-    if (popup && !strcmp(popup->Title(), "Listi: Folder peek")) popup->PostMessage(B_QUIT_REQUESTED);
+    BMessenger target(nullptr, app.WindowAt(i));
+    if (auto *popup = LockPeekWindow(target)) {
+      closing = target;
+      assert(popup->PostMessage(B_QUIT_REQUESTED) == B_OK);
+      popup->Unlock();
+      break;
+    }
   }
-  wait("menu preview closed", [&] { return popups(nullptr) == 0; });
+  assert(closing.IsTargetLocal());
+  wait("menu preview closed", [&] { return !closing.IsValid() && popups(nullptr) == 0; });
+  // Force the closing-between-discovery-and-lock case for this specific popup.
+  assert(LockPeekWindow(closing) == nullptr);
   BMessage enable(kSharedPreferences);
   enable.AddBool("commanderKeys", true);
   window->MessageReceived(&enable);

@@ -1,6 +1,6 @@
 # Usability review: 0.38.0-23
 
-This historical checklist records the behaviour reviewed in revision 23, not an open backlog or 25 independent physical-device passes. For current actions, see the [workflow guide](GUIDE.md). See the [alpha release notes](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-23) for the checks performed on the shipped package.
+This historical checklist records the behaviour reviewed in revision 23, not an open backlog or 25 independent physical-device passes. For current actions, see the [workflow guide](../user/guide/index.md). See the [alpha release notes](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-23) for the checks performed on the shipped package.
 
 | # | What to try in the alpha |
 | --- | --- |
@@ -36,9 +36,19 @@ On the target hardware, repeat the attributed FAT copy and the Inspector sequenc
 
 References: [Haiku Tracker](https://www.haiku-os.org/docs/userguide/en/tracker.html), [Haiku shortcuts](https://www.haiku-os.org/docs/userguide/en/keyboard-shortcuts.html), [usability heuristics](https://www.nngroup.com/articles/ten-usability-heuristics/), [GNOME feedback guidance](https://developer.gnome.org/hig/patterns/feedback/notifications.html).
 
+## What happened to the unchecked items?
+
+| Item recorded at revision 30 | Later evidence |
+| --- | --- |
+| Error feedback after USB removal | Partial: revisions 50 and 51 improved job receipts and the owning window’s notices. The physical removal sequence was not requalified. |
+| Stop accessing a disconnected volume | Partial: revisions 31 and 34 block affected paths and stop scans; revisions 36 and 37 cover normal unmount and suspended tabs. This is not a fix for the physical FAT incident. |
+| “Open in Listi” in Tracker | The package registers optional Folder support without changing the preferred app. That is not a dedicated Tracker context-menu command; no such add-on is documented in this build. |
+
+See [known limits](../user/KNOWN-LIMITS.md) for safe use and the [roadmap](../user/ROADMAP.md#field-follow-up) for remaining work. The checkboxes below have not been retrospectively changed.
+
 ## Feedback recorded against 0.38.0-30
 
-The checkboxes below record the status at that revision, not the current backlog. Later [VM and hardware evidence](VERIFICATION.md#physical-usb-disconnect-during-copy) distinguishes clean unmount handling from the unresolved interrupted FAT write.
+The checkboxes below record the status at that revision, not the current backlog. Later [VM and hardware evidence](../VERIFICATION.md#physical-usb-disconnect-during-copy) distinguishes clean unmount handling from the unresolved interrupted FAT write.
 
 - [x] Remove the “Inspector” heading inside both the docked panel and the detached window. Keep the detached window title.
 - [x] Keep “Select a file to inspect” when nothing is selected, aligned near the bottom edge with a small inset.

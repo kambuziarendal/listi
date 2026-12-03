@@ -2,7 +2,7 @@
 
 Listi is a native Haiku file manager inspired by Directory Opus-style
 source/destination file work. It is an independent implementation, not a port.
-Its interface uses Haiku controls, system colours, MIME icons and Layout Kit.
+Its interface uses Haiku controls, system colors, MIME icons and Layout Kit.
 
 ## Design principles
 
@@ -11,15 +11,15 @@ Its interface uses Haiku controls, system colours, MIME icons and Layout Kit.
   their selected paths and target when focus, navigation or workspace changes.
 - **Shared actions.** Menus, buttons and shortcuts should use the same validation
   and file-operation logic.
-- **Native keyboard behaviour.** Use Haiku's Command modifier and preserve text
+- **Native keyboard behavior.** Use Haiku's Command modifier and preserve text
   editing and list type-ahead. Inside the terminal, function keys are sent to
-  the running program. See [navigation and selection](GUIDE.md#navigation-selection-and-native-tools).
+  the running program. See [navigation and selection](../user/guide/volumes-and-panels.md#navigation-selection-and-native-tools).
 - **Optional by design.** Useful defaults come first. Advanced views, inspectors,
   rules and integrations should be opt-in rather than required for ordinary
   browsing. Workspace layout profiles contain layout state, not paths,
   credentials, selections, running jobs or pending confirmations. Configurability must not
   disable safety checks or hide operation targets.
-- **Folder versions, not snapshots.** Local BFS history reuses objects for unchanged file bytes. Browsing a saved manifest is read-only. The optional Deskbar helper runs bounded checks outside the file manager; restoring publishes a new copy rather than rolling back a live directory. See the [history guide](GUIDE.md#manual-folder-history).
+- **Folder versions, not snapshots.** Local BFS history reuses objects for unchanged file bytes. Browsing a saved manifest is read-only. The optional Deskbar helper runs bounded checks outside the file manager; restoring publishes a new copy rather than rolling back a live directory. See the [history guide](../user/guide/folder-history.md#manual-folder-history).
 - **Honest outcomes.** Report cancellation, errors and partial completion.
   Cancellation is not rollback, and a job log is not a backup.
 
@@ -28,7 +28,7 @@ Its interface uses Haiku controls, system colours, MIME icons and Layout Kit.
 - Panels use asynchronous directory scanning and node monitoring. Scan
   generations distinguish current results from obsolete replies.
 - `OperationQueue` runs file work on a worker thread and communicates with the
-  native progress interface. A window's [Undo/Redo history](GUIDE.md#undo-and-redo-file-actions)
+  native progress interface. A window's [Undo/Redo history](../user/guide/file-actions.md#undo-and-redo-file-actions)
   records the verified inverse of eligible completed file actions, not commands
   to replay after a restart. Saved copy reports and SHA-256 receipts do not
   authorize a rename or move. The filesystem engine does not manipulate widgets.
@@ -77,8 +77,8 @@ Unsupported volumes fail rather than falling back to permanent deletion.
 Permanent deletion is a separate, confirmed action.
 
 Listi is not a transactional backup system. See the
-[workflow guide](GUIDE.md) for operation limits and the
-[testing guide](VERIFICATION.md) for verification boundaries.
+[workflow guide](../user/guide/index.md) for operation limits and the
+[testing guide](../VERIFICATION.md) for verification boundaries.
 
 ## Names and compatibility
 
@@ -94,7 +94,7 @@ package ID are `listi`.
 
 The native `Workspace` scripting property returns the display name. Scripts
 comparing that value must account for the 0.31.1 rename. The
-[native scripting guide](SCRIPTING.md) shows how to
+[native scripting guide](../user/SCRIPTING.md) shows how to
 address a window and read a panel's selected paths.
 
 Existing numeric workspace values and legacy settings aliases are retained.
@@ -108,4 +108,4 @@ aliases. No manual settings migration is required by the rename.
 Listi targets Haiku. Some non-UI code is tested on portable runners; those
 checks are not a port of the file manager to another operating system. Tracker coexistence remains
 the default; replacing the desktop is outside the current scope. See the
-[roadmap](ROADMAP.md).
+[roadmap](../user/ROADMAP.md).
