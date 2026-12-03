@@ -89,3 +89,7 @@ Three Linux host trials with simulated free-space readings passed. When availabl
 ### Ordinary copy: space for staging and publication
 
 Candidate `2f05cab`. For one regular file of at least 8 MiB between fixed local BFS volumes, with an unused destination name, the preview counts both the stage and final file. The worker checks again after queue admission. On Linux with simulated free-space readings, the preview handled exact fit, shortage and unknown space without writing. The queue fixture passed 50/50 runs: refusal left no stage, journal or target; retry with sufficient space produced matching bytes. The existing Linux resume regression passed. Native Haiku UI, BFS allocation and end-to-end copying were not tested.
+
+### Copy preview: distinguish copying an entry onto itself
+
+Candidate `7ba8644`. The read-only preview now distinguishes an ordinary name conflict from selecting the same file as both source and destination. Linux host tests passed for identical folders, hard-link aliases, ordinary conflicts, unused names, symlinks and stale selections; destination names and content remained unchanged. The previous candidate failed the new same-folder check. Native Haiku UI and BFS/FAT behavior were not tested.
