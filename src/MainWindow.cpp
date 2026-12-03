@@ -387,10 +387,6 @@ class MainWindow : public Listi::WorkingWindow {
       if (Listi::WindowKeyFilter::CanUseDeleteShortcut(action, focus))
         keys += (keys.empty() ? "" : " or ") + std::string(shortcut);
     }
-    if (prefs.commanderKeys) {
-      int number = Listi::WindowKeyFilter::CommanderFunctionKey(action, focus);
-      if (number) keys += (keys.empty() ? "F" : " or F") + std::to_string(number);
-    }
     if (keys.empty()) return;
     shortcutHint->SetMessage((std::string(item->Label()) + ": " + keys).c_str());
     Listi::SetViewVisible(shortcutHint, true);
@@ -1062,7 +1058,6 @@ class MainWindow : public Listi::WorkingWindow {
       changes.RemoveName("alwaysFolderTabs");
       changes.RemoveName("operationsInWindow");
       changes.RemoveName("popupFeedback");
-      changes.RemoveName("commanderKeys");
       changes.RemoveName("renameBinding");
       changes.RemoveName("menuPlacement");
       changes.RemoveName("shortcutHints");
@@ -1138,8 +1133,7 @@ public:
     // Suspended tabs outlive the active panes' per-directory subscriptions.
     watch_node(nullptr, B_WATCH_MOUNT, BMessenger(this));
     queue.Start();
-    AddCommonFilter(Listi::CreateFolderPeekFilter(prefs.commanderKeys));
-    AddCommonFilter(new Listi::WindowKeyFilter(prefs.commanderKeys,
+    AddCommonFilter(new Listi::WindowKeyFilter(
         [this](uint32 action, BView *focus) {
           return RunFileKeyAction(action, focus);
         }));

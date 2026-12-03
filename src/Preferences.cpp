@@ -141,7 +141,6 @@ void Preferences::Load(const BMessage &m) {
   operationsInWindow = m.GetBool("operationsInWindow", false);
   popupFeedback = m.GetBool("popupFeedback", false);
   shortcutHints = m.GetBool("shortcutHints", false);
-  commanderKeys = m.GetBool("commanderKeys", false);
   renameBinding = ReadRenameBinding(m, 0);
   icons = m.GetBool("icons", true);
   size = m.GetBool("size", true);
@@ -257,8 +256,6 @@ BMessage Preferences::SharedChanges(const Preferences *before) const {
     m.AddBool("shortcutHints", shortcutHints);
   if (!before || renameBinding != before->renameBinding)
     m.AddInt32("renameBinding", renameBinding);
-  if (!before || commanderKeys != before->commanderKeys)
-    m.AddBool("commanderKeys", commanderKeys);
   if (!before || alwaysFolderTabs != before->alwaysFolderTabs)
     m.AddBool("alwaysFolderTabs", alwaysFolderTabs);
   if (!before || icons != before->icons)
@@ -305,7 +302,6 @@ void Preferences::ApplyShared(const BMessage &m) {
   operationsInWindow = m.GetBool("operationsInWindow", operationsInWindow);
   popupFeedback = m.GetBool("popupFeedback", popupFeedback);
   shortcutHints = m.GetBool("shortcutHints", shortcutHints);
-  commanderKeys = m.GetBool("commanderKeys", commanderKeys);
   renameBinding = ReadRenameBinding(m, renameBinding);
   alwaysFolderTabs = m.GetBool("alwaysFolderTabs", alwaysFolderTabs);
   icons = m.GetBool("icons", icons);
@@ -341,7 +337,7 @@ class PreferencesWindow : public BWindow {
                            sizeof(kSettingsWorkspaces[0])];
   BPopUpMenu *folderOpening, *operationsPresentation, *feedbackPresentation, *renameShortcut;
   BCheckBox *icons, *size, *date, *buttons, *command, *separateWindows,
-            *commanderKeys, *embeddedPlayback, *copySound, *mediaHints, *shortcutHints;
+            *embeddedPlayback, *copySound, *mediaHints, *shortcutHints;
   BTextControl *family, *fontSize, *folders, *files, *links, *editor, *terminal;
 
   std::map<uint32, BCheckBox *> menuChecks;
@@ -516,9 +512,6 @@ public:
     copySound->SetValue(p.copyCompletionSound);
     mediaHints = new BCheckBox("show media folder hints", B_TRANSLATE("Show media folder suggestions"), nullptr);
     mediaHints->SetValue(p.showMediaFolderHints);
-    commanderKeys = new BCheckBox("commander keys", B_TRANSLATE("Commander shortcuts (F3, F5 to F8)"),
-                                  nullptr);
-    commanderKeys->SetValue(p.commanderKeys);
     shortcutHints = new BCheckBox("shortcut hints", B_TRANSLATE("Show keyboard shortcuts after mouse actions"), nullptr);
     shortcutHints->SetValue(p.shortcutHints);
     renameShortcut = new BPopUpMenu("Rename shortcut");
@@ -536,9 +529,7 @@ public:
         .Add(new BMenuField("feedback presentation", B_TRANSLATE("Errors and questions:"),
                             feedbackPresentation))
         .Add(copySound).Add(embeddedPlayback).Add(mediaHints)
-        .Add(shortcutHints).Add(commanderKeys)
-        .Add(new WrappedLabel("commander keys help",
-                              B_TRANSLATE("Hold F3 over a folder to peek. F5 Copy, F6 Move, F7 New folder, F8 Move to Trash.")), 0)
+        .Add(shortcutHints)
         .AddGlue();
     AddPage(workflow);
 
@@ -641,7 +632,6 @@ public:
     prefs.showMediaFolderHints = mediaHints->Value();
     prefs.shortcutHints = shortcutHints->Value();
     prefs.renameBinding = renameShortcut->IndexOf(renameShortcut->FindMarked());
-    prefs.commanderKeys = commanderKeys->Value();
     prefs.font = selectedFont;
     prefs.font.SetSize(n);
     prefs.icons = icons->Value();

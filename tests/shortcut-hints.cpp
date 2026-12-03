@@ -118,9 +118,9 @@ int main() {
     window->MessageReceived(&commander);
   }
   activate(true, kMkdir);
-  Wait(*window, "mouse New folder offers the active Commander equivalent", [&] {
+  Wait(*window, "mouse New folder hints only its menu shortcut even with legacy settings", [&] {
     return window->FindView("question") && !hint->IsHidden() &&
-           std::string(hint->Text()) == "New folder: Command+N or F7";
+           std::string(hint->Text()) == "New folder: Command+N";
   });
   setting(false);
   {
