@@ -69,3 +69,7 @@ Candidate: bab3df67b069b3aec4b33cb4ccdc91dc84c0fd2c. A Linux host probe passed s
 ### Live volume jobs across windows — a92eaf1
 
 100/100 Linux host runs passed with the destination scheduler and modeled window snapshots. Jobs with identical local IDs resolved to their respective owners; selection survived dispatch and stale selections were rejected after owner removal. Five application translation units passed host syntax checks against Haiku headers. Native window navigation, rendering and installed-package behavior remain untested.
+
+### Continue local copies in Operations — 2702c65
+
+Linux host: 100/100 modeled close-and-restore runs passed. Active and queued copies retained their job IDs, conflict response and receipts when the browser was hidden. Whole-app quit remains blocked during work. Syntax checks against Haiku headers passed; native window focus, last-browser close and receipt rendering were not exercised on Haiku.
