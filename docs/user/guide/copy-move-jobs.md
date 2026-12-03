@@ -158,9 +158,10 @@ If a job is waiting for an answer in another browser window, choose **Listi > Pe
 - **Files > Check before copying…** checks the local selection against the folder
   in the other panel without copying anything. Open **Show details** for names
   and reasons. At the top level, the check distinguishes an occupied name from
-  a destination that is the source entry itself and cannot be copied. On confirmed
-  FAT32, Listi also applies the copy worker’s name and file-size checks. This is a
-  snapshot, not a reservation. For an unused destination name and one regular
+  a destination that is the source entry itself and cannot be copied. It also
+  warns when the destination folder is a selected folder or one of its subfolders.
+  On confirmed FAT32, Listi applies the copy worker’s name and file-size checks.
+  This is a snapshot, not a reservation. For an unused destination name and one regular
   file of at least 8 MiB between fixed local BFS volumes, it also estimates
   space for both the staging copy and the complete final file. The ordinary
   Copy command rechecks that space after waiting in the queue, before writing.

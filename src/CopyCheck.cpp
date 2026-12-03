@@ -4,6 +4,7 @@
 #include "DirectoryFinalization.h"
 #include "DisplayPathBytes.h"
 #include "Fat32CopyCheck.h"
+#include "LocalCopyPaths.h"
 #include "MountedVolumeScope.h"
 #include <cerrno>
 #include <cstring>
@@ -12,6 +13,21 @@
 #include <strings.h>
 
 namespace Listi {
+namespace {
+std::string CurrentDirectoryPath(const std::string &path, dev_t device, ino_t inode) {
+  try {
+    const auto resolved = CanonicalLocalCopyPath(path);
+    struct stat entry;
+    if (!lstat(resolved.c_str(), &entry) && S_ISDIR(entry.st_mode) &&
+        entry.st_dev == device && entry.st_ino == inode)
+      return resolved;
+  } catch (const FilesystemError &) {
+    // A path that could not be resolved cannot prove or disprove containment.
+  }
+  return {};
+}
+} // namespace
+
 CopyCheckReport CheckLocalCopy(const Job &job, const std::function<void()> &checkpoint) {
   if (job.sources.empty() || job.destination.empty() || job.destination.front() != '/' ||
       job.expectedDestination.device < 0)
@@ -19,8 +35,10 @@ CopyCheckReport CheckLocalCopy(const Job &job, const std::function<void()> &chec
   const auto volume = job.expectedDestination.device;
   PinnedDirectory destination(job.destination, volume, job.expectedDestination.inode, true);
   CopyCheckReport report;
-  size_t existing = 0, sameEntry = 0, incompatible = 0, unchecked = 0, omitted = 0;
+  size_t existing = 0, sameEntry = 0, insideSource = 0;
+  size_t incompatible = 0, unchecked = 0, omitted = 0;
   std::optional<struct stat> spaceSource;
+  std::optional<std::string> resolvedDestination;
   auto note = [&](const std::string &line) {
     // Bound the amount displayed and the message sent back to the window.
     if (report.details.size() + line.size() > 24000) { ++omitted; return; }
@@ -39,6 +57,19 @@ CopyCheckReport CheckLocalCopy(const Job &job, const std::function<void()> &chec
       ++unchecked;
       note(DisplayPathBytes(source) + ": selection is missing, changed or unavailable.");
       continue;
+    }
+    if (S_ISDIR(entry.st_mode)) {
+      if (!resolvedDestination)
+        resolvedDestination = CurrentDirectoryPath(job.destination, volume,
+                                                   job.expectedDestination.inode);
+      const auto resolvedSource = CurrentDirectoryPath(source, entry.st_dev, entry.st_ino);
+      if (resolvedDestination->empty() || resolvedSource.empty()) {
+        ++unchecked;
+        note(DisplayPathBytes(source) + ": could not resolve whether the destination is inside this folder.");
+      } else if (IsCopyIntoSource(*resolvedDestination, resolvedSource)) {
+        ++insideSource;
+        note(DisplayPathBytes(source) + ": cannot copy a folder into itself or one of its subfolders.");
+      }
     }
     struct stat occupied;
     if (!fstatat(destination.Descriptor(), leaf.c_str(), &occupied, AT_SYMLINK_NOFOLLOW)) {
@@ -100,6 +131,9 @@ CopyCheckReport CheckLocalCopy(const Job &job, const std::function<void()> &chec
   if (sameEntry)
     report.summary += " · " + std::to_string(sameEntry) +
         (sameEntry == 1 ? " same entry" : " same entries");
+  if (insideSource)
+    report.summary += " · " + std::to_string(insideSource) +
+        (insideSource == 1 ? " folder would copy inside itself" : " folders would copy inside themselves");
   if (incompatible) report.summary += " · " + std::to_string(incompatible) + " FAT32 issues";
   if (unchecked) report.summary += " · " + std::to_string(unchecked) + " not checked";
   if (!report.scope.empty()) report.scope += "\n";

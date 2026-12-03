@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FileOperation.h"
+#include "LocalCopyPaths.h"
 #include "LocalFileHistory.h"
 #include "FilesystemError.h"
 #include "EmptyAttribute.h"
@@ -79,12 +80,6 @@ struct FD {
   }
 };
 using Dir = std::unique_ptr<DIR, decltype(&closedir)>;
-std::string Canonical(const std::string &p) {
-  char out[PATH_MAX];
-  if (!realpath(p.c_str(), out))
-    throw FilesystemError(p, errno);
-  return out;
-}
 void Fail(const std::string &p, dev_t device = -1, const char *detail = nullptr) {
   const int error = errno;
   throw FilesystemError(p, error, device, detail ? p + ": " + detail : p);
@@ -2746,13 +2741,13 @@ struct Runner {
           result.completed++;
           continue;
         }
-        std::string destination = Join(Canonical(job.destination), named ? job.entryName : leaf);
+        std::string destination = Join(CanonicalLocalCopyPath(job.destination),
+                                       named ? job.entryName : leaf);
         if (S_ISDIR(sourceStat.st_mode)) {
           const auto slash = destination.find_last_of('/');
-          const auto parent = Canonical(slash == 0 ? "/" : destination.substr(0, slash));
-          const auto from = Canonical(source);
-          if (parent == from ||
-              parent.compare(0, from.size() + 1, from + "/") == 0)
+          const auto parent = CanonicalLocalCopyPath(slash == 0 ? "/" : destination.substr(0, slash));
+          const auto from = CanonicalLocalCopyPath(source);
+          if (IsCopyIntoSource(parent, from))
             throw std::runtime_error(
                 "Cannot copy or move a directory inside itself");
         }
