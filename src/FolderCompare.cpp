@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 #include "FolderCompare.h"
-#include "NamedEntry.h"
 #include "GitHubFile.h"
 #include "GitHubEpoch.h"
 #include "ArchiveVolumes.h"
@@ -634,7 +633,10 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.plan = ComparePlan::CopyAlongside;
             const auto output = e.OutputRelative();
             Need(!from.count(output), "The proposed .incoming name is also a source entry.");
-            ValidateNewEntryName(to.at(parent).entry.path, Leaf(output));
+            struct stat existing;
+            const auto target = to.at(name).entry.path + ".incoming";
+            Need(lstat(target.c_str(), &existing) < 0 && errno == ENOENT,
+                 "The proposed .incoming name is occupied or cannot be checked.");
             auto file = std::make_shared<HeldComparedFile>(from.at(name), from, to, parent, parent);
             file->original = std::make_unique<HeldComparedFile::OriginalPin>(to.at(name));
             file->originalTarget = to.at(name).native;
