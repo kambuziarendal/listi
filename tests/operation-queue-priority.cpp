@@ -41,23 +41,41 @@ int main() {
                           {reconnect, shared, true, {}, "reconnect witness"},
                           {cancelled, independent, false, {}, "cancelled witness"}};
   const auto original = Order(waiting);
-  assert(PromoteWaitingCopy(waiting, active) == QueuePromotion::NotWaiting);
-  assert(PromoteWaitingCopy(waiting, unrelated) == QueuePromotion::NotWaiting);
-  assert(PromoteWaitingCopy(waiting, reconnect) == QueuePromotion::NotWaiting);
-  assert(PromoteWaitingCopy(waiting, 0) == QueuePromotion::NotWaiting);
+  assert(ReorderWaitingCopy(waiting, active, QueuePosition::Front) == QueueReorder::NotWaiting);
+  assert(ReorderWaitingCopy(waiting, unrelated, QueuePosition::Front) == QueueReorder::NotWaiting);
+  assert(ReorderWaitingCopy(waiting, reconnect, QueuePosition::Front) == QueueReorder::NotWaiting);
+  assert(ReorderWaitingCopy(waiting, 0, QueuePosition::Front) == QueueReorder::NotWaiting);
   assert(Order(waiting) == original);
-  assert(PromoteWaitingCopy(waiting, independentCopy) == QueuePromotion::Moved);
+  assert(ReorderWaitingCopy(waiting, earlierCopy, QueuePosition::Back) == QueueReorder::Moved);
+  assert((Order(waiting) == std::vector<int64_t>{independentCopy, retry, unrelated,
+                                                reconnect, cancelled, earlierCopy}));
+  assert(waiting.back().confirmation == "earlier witness");
+  assert(ReorderWaitingCopy(waiting, earlierCopy, QueuePosition::Front) == QueueReorder::Moved);
+  assert(Order(waiting) == original);
+  assert(ReorderWaitingCopy(waiting, independentCopy, QueuePosition::Front) == QueueReorder::Moved);
   assert((Order(waiting) == std::vector<int64_t>{independentCopy, earlierCopy, retry,
                                                 unrelated, reconnect, cancelled}));
-  assert(PromoteWaitingCopy(waiting, earlierCopy) == QueuePromotion::Moved);
+  assert(ReorderWaitingCopy(waiting, earlierCopy, QueuePosition::Front) == QueueReorder::Moved);
   assert(Order(waiting) == original);
-  assert(PromoteWaitingCopy(waiting, retry) == QueuePromotion::Moved);
+  assert(ReorderWaitingCopy(waiting, retry, QueuePosition::Front) == QueueReorder::Moved);
   assert((Order(waiting) == std::vector<int64_t>{retry, earlierCopy, independentCopy,
                                                 unrelated, reconnect, cancelled}));
   assert(waiting.front().confirmation == "original retry witness");
-  assert(PromoteWaitingCopy(waiting, retry) == QueuePromotion::AlreadyFirst);
+  assert(ReorderWaitingCopy(waiting, retry, QueuePosition::Front) == QueueReorder::AlreadyThere);
   waiting.pop_back();
-  assert(PromoteWaitingCopy(waiting, cancelled) == QueuePromotion::NotWaiting);
+  assert(ReorderWaitingCopy(waiting, cancelled, QueuePosition::Front) == QueueReorder::NotWaiting);
+
+  for (auto operation : {active, unrelated, reconnect, cancelled, int64_t{0}})
+    assert(ReorderWaitingCopy(waiting, operation, QueuePosition::Back) == QueueReorder::NotWaiting);
+  assert((Order(waiting) == std::vector<int64_t>{retry, earlierCopy, independentCopy,
+                                                unrelated, reconnect}));
+  assert(ReorderWaitingCopy(waiting, retry, QueuePosition::Back) == QueueReorder::Moved);
+  assert((Order(waiting) == std::vector<int64_t>{earlierCopy, independentCopy,
+                                                unrelated, reconnect, retry}));
+  assert(waiting.back().confirmation == "original retry witness");
+  assert(ReorderWaitingCopy(waiting, retry, QueuePosition::Back) == QueueReorder::AlreadyThere);
+  std::deque<Job> single{waiting.front()};
+  assert(ReorderWaitingCopy(single, earlierCopy, QueuePosition::Back) == QueueReorder::AlreadyThere);
 
   auto &scheduler = DestinationResourceQueue::Instance();
   std::mutex otherWindow, ownerWindow;
@@ -95,15 +113,18 @@ int main() {
   {
     std::lock_guard lock(ownerWindow);
     assert((dispatched == std::vector<int64_t>{active, independentCopy, unrelated}));
-    assert((Order(waiting) == std::vector<int64_t>{retry, earlierCopy, reconnect}));
-    waiting.back().reconnect.error = "reconnect probe failed";
+    assert((Order(waiting) == std::vector<int64_t>{earlierCopy, reconnect, retry}));
+    waiting[1].reconnect.error = "reconnect probe failed";
     // Make the reconnect failure and resource release visible together,
     // even if the waiting owner's condition variable wakes spuriously.
     otherOwner.Release();
   }
   owner.join();
   assert((dispatched == std::vector<int64_t>{active, independentCopy, unrelated,
-                                            retry, earlierCopy, reconnect}));
-  assert(waiting.empty() && PromoteWaitingCopy(waiting, retry) == QueuePromotion::NotWaiting);
-  std::cout << "PASS: stable priority, stale targets refused, busy destination skipped, retry wins after release\n";
+                                            earlierCopy, reconnect, retry}));
+  assert(waiting.empty() && ReorderWaitingCopy(waiting, retry, QueuePosition::Front) == QueueReorder::NotWaiting);
+  std::cout << "PASS: stable front/back, stale targets refused, busy destination skipped, demoted retry runs after release. Dispatch:";
+  for (auto operation : dispatched)
+    std::cout << ' ' << operation;
+  std::cout << '\n';
 }

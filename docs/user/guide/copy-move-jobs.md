@@ -113,6 +113,10 @@ If a job is waiting for an answer in another browser window, choose **Listi > Pe
   Conflict questions and their answer buttons stay visible even with the queue folded.
   Use **Show details** for full paths, conflict previews, repeat choices and
   finished jobs in **Recent activity**.
+- To reorder a waiting local copy, select it in **Active and queued** and
+  choose **Queue order > Move to front** or **Queue order > Move to back**.
+  This affects only the owning window's waiting queue. The running job
+  continues, and a job whose destination is busy may still be passed over.
 - At a local Copy file conflict, choose **Preview identical files…** to
   inspect the pending source and destination pairs, including files in folders
   that can merge. Only **Verified identical** matches the proposed skip rule:

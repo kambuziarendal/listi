@@ -839,7 +839,7 @@ public:
     case kJobAccepted:
       results->Accepted(m->GetInt64("operation", 0), m->GetString("title", ""),
                         m->GetBool("deferred", false), m->GetString("rateDestination", ""),
-                        m->GetBool("canPrioritize", false));
+                        m->GetBool("canReorder", false));
       break;
     case kJobUpdate: {
       const auto operation = m->GetInt64("operation", 0);
@@ -1427,8 +1427,8 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   if (Listi::JobReportStore::IsFtpToLocalCopy(j)) title = "FTP download";
   accepted.AddString("title", title.c_str());
   const bool ordinaryLocalCopy = IsOrdinaryLocalCopy(j);
-  const bool canPrioritize = ordinaryLocalCopy && !deferred;
-  if (canPrioritize) accepted.AddBool("canPrioritize", true);
+  const bool canReorder = ordinaryLocalCopy && !deferred;
+  if (canReorder) accepted.AddBool("canReorder", true);
   if (ordinaryLocalCopy) accepted.AddString("rateDestination", j.destination.c_str());
   if (deferred) accepted.AddBool("deferred", true);
   events.push_back(accepted);
@@ -1446,7 +1446,7 @@ int64 OperationQueue::EnqueueLocked(const Listi::Job &j, std::optional<struct st
   jobs.back().displayName = std::make_shared<const RowNames>(RowNames{std::move(brief), std::move(names)});
   // Coordinate local copies and dedicated retries by frozen volume, including
   // different target folders or aliases. The worker rechecks the target.
-  if (canPrioritize)
+  if (canReorder)
     jobs.back().destinationResource = j.expectedDestination.device;
   count++;
   Listi::DestinationResourceQueue::Instance().WakeDispatch();
@@ -1468,16 +1468,16 @@ bool OperationQueue::CancelOperation(int64 operation) {
 bool OperationQueue::CancelWaiting(int64 operation) {
   return CancelOne(operation, true);
 }
-Listi::QueuePromotion OperationQueue::PrioritizeWaitingCopy(int64 operation) {
-  Listi::QueuePromotion result;
+Listi::QueueReorder OperationQueue::ReorderWaitingCopy(int64 operation, Listi::QueuePosition position) {
+  Listi::QueueReorder result;
   {
     std::lock_guard<std::mutex> lock(mutex);
-    if (!operation || stopping) return Listi::QueuePromotion::NotWaiting;
-    result = Listi::PromoteWaitingCopy(jobs, operation);
-    if (result == Listi::QueuePromotion::Moved)
+    if (!operation || stopping) return Listi::QueueReorder::NotWaiting;
+    result = Listi::ReorderWaitingCopy(jobs, operation, position);
+    if (result == Listi::QueueReorder::Moved)
       Listi::DestinationResourceQueue::Instance().WakeDispatch();
   }
-  if (result == Listi::QueuePromotion::Moved)
+  if (result == Listi::QueueReorder::Moved)
     Publish(BMessage(kJobOrderChanged));
   return result;
 }

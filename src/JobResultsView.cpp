@@ -22,7 +22,8 @@
 namespace {
 constexpr uint32 kSelectReport = 'jslr', kPreviousPage = 'jprp',
                  kNextPage = 'jnxp', kCancelWaiting = 'jcnw',
-                 kPrioritizeWaiting = 'jpri', kClearFinished = 'jclr', kCloseDetail = 'jcld', kSaveReceipt = 'jrcp';
+                 kMoveWaitingFront = 'jpri', kMoveWaitingBack = 'jbak',
+                 kClearFinished = 'jclr', kCloseDetail = 'jcld', kSaveReceipt = 'jrcp';
 constexpr uint32 kLoadSaved = 'jlds', kPreviewRetry = 'jprr', kConfirmRetry = 'jcrr',
                  kCancelRetry = 'jcnr', kChooseRetry = 'jchr', kReviewRemainder = 'jrrm', kConfirmRemainder = 'jcrm';
 
@@ -147,9 +148,14 @@ JobResultsView::JobResultsView(OperationQueue *owner)
   previous =
       new BButton("previous-results", "Previous", new BMessage(kPreviousPage));
   next = new BButton("next-results", "Next", new BMessage(kNextPage));
-  prioritize = new BButton("prioritize-waiting", "Move to front", new BMessage(kPrioritizeWaiting));
-  prioritize->SetToolTip("Move this copy ahead of waiting jobs in this window. Running jobs "
-                         "continue, and other jobs may start first if this destination is busy.");
+  auto *orderMenu = new BPopUpMenu("Queue order", false, false);
+  queueOrder = new BMenuField("queue-order", nullptr, orderMenu);
+  moveFront = new BMenuItem("Move to front", nullptr);
+  moveBack = new BMenuItem("Move to back", nullptr);
+  orderMenu->AddItem(moveFront);
+  orderMenu->AddItem(moveBack);
+  queueOrder->SetToolTip("Reorder this copy among waiting jobs in this window. The running job "
+                         "continues, and jobs with a busy destination may still have to wait.");
   cancelWaiting = new BButton("cancel-waiting", "Cancel queued job",
                               new BMessage(kCancelWaiting));
   clear = new BButton("clear-finished", "Clear finished",
@@ -198,7 +204,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
       .AddGroup(B_HORIZONTAL, 4)
       .Add(previous)
       .Add(next)
-      .Add(prioritize)
+      .Add(queueOrder)
       .Add(cancelWaiting)
       .AddGlue()
       .Add(close)
@@ -233,7 +239,8 @@ void JobResultsView::AttachedToWindow() {
   active->SetTarget(this);
   recent->SetTarget(this);
   remainderFiles->SetTarget(this);
-  for (auto button : {previous, next, prioritize, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, reviewRemainder, cancelRetry, confirmRetry})
+  queueOrder->Menu()->SetTargetForItems(this);
+  for (auto button : {previous, next, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, reviewRemainder, cancelRetry, confirmRetry})
     button->SetTarget(this);
 }
 void JobResultsView::Label(Row &row, const std::string &label) {
@@ -253,7 +260,7 @@ void JobResultsView::IndexJob(int64 id, Row& row) {
   row.pickerItem->SetTarget(this);
 }
 void JobResultsView::Accepted(int64 id, const char *title, bool deferred,
-                              const char *destination, bool canPrioritize) {
+                              const char *destination, bool canReorder) {
   if (rows.count(id))
     return;
   auto *item = new ResultItem(id);
@@ -261,7 +268,7 @@ void JobResultsView::Accepted(int64 id, const char *title, bool deferred,
                                    "", "", false, true})
                   .first->second;
   row.rateDestination = destination;
-  row.canPrioritize = canPrioritize;
+  row.canReorder = canReorder;
   IndexJob(id, row);
   active->AddItem(item);
   Label(row, (deferred ? "Recording sources: " : "Queued: ") + row.title);
@@ -512,13 +519,16 @@ void JobResultsView::Display() {
     Listi::SetViewVisible(button, hasPrevious || hasNext);
   previous->SetEnabled(hasPrevious);
   next->SetEnabled(hasNext);
-  const bool promotable = row.waiting && row.canPrioritize;
-  Listi::SetViewVisible(prioritize, promotable);
-  prioritize->SetEnabled(promotable);
-  if (promotable) {
-    auto *move = new BMessage(kPrioritizeWaiting);
-    move->AddInt64("operation", selected);
-    prioritize->SetMessage(move);
+  const bool reorderable = row.waiting && row.canReorder;
+  Listi::SetViewVisible(queueOrder, reorderable);
+  queueOrder->SetEnabled(reorderable);
+  if (reorderable) {
+    auto *front = new BMessage(kMoveWaitingFront);
+    front->AddInt64("operation", selected);
+    moveFront->SetMessage(front);
+    auto *back = new BMessage(kMoveWaitingBack);
+    back->AddInt64("operation", selected);
+    moveBack->SetMessage(back);
   }
   Listi::SetViewVisible(cancelWaiting, row.waiting);
   cancelWaiting->SetEnabled(row.waiting);
@@ -744,17 +754,23 @@ void JobResultsView::MessageReceived(BMessage *m) {
       Display();
     }
     break;
-  case kPrioritizeWaiting:
-    if (prioritize->IsEnabled() && m->GetInt64("operation", 0) == selected) {
-      switch (queue->PrioritizeWaitingCopy(selected)) {
-        case Listi::QueuePromotion::Moved:
-          text->SetText("Moved to the front of this window's queue. If the destination is busy, another job may start first.");
+  case kMoveWaitingFront:
+  case kMoveWaitingBack:
+    if (selected > 0 && queueOrder->IsEnabled() && m->GetInt64("operation", 0) == selected) {
+      const bool front = m->what == kMoveWaitingFront;
+      const auto position = front ? Listi::QueuePosition::Front : Listi::QueuePosition::Back;
+      switch (queue->ReorderWaitingCopy(selected, position)) {
+        case Listi::QueueReorder::Moved:
+          text->SetText(front
+              ? "Moved to the front of this window's waiting queue. Jobs on free destinations may still start first."
+              : "Moved to the back of this window's waiting queue. Jobs on busy destinations may still have to wait.");
           break;
-        case Listi::QueuePromotion::AlreadyFirst:
-          text->SetText("Already first in this window's waiting queue.");
+        case Listi::QueueReorder::AlreadyThere:
+          text->SetText(front ? "Already first in this window's waiting queue."
+                              : "Already last in this window's waiting queue.");
           break;
-        case Listi::QueuePromotion::NotWaiting:
-          prioritize->SetEnabled(false);
+        case Listi::QueueReorder::NotWaiting:
+          queueOrder->SetEnabled(false);
           text->SetText("This copy is no longer waiting.");
           break;
       }
@@ -764,7 +780,7 @@ void JobResultsView::MessageReceived(BMessage *m) {
     if (cancelWaiting->IsEnabled() && m->GetInt64("operation", 0) == selected &&
         queue->CancelWaiting(selected)) {
       cancelWaiting->SetEnabled(false);
-      prioritize->SetEnabled(false);
+      queueOrder->SetEnabled(false);
     }
     break;
   default:

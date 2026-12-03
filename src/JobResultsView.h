@@ -27,7 +27,7 @@ public:
   explicit JobResultsView(OperationQueue *);
   ~JobResultsView() override;
   void Accepted(int64 id, const char *title, bool deferred = false,
-                const char *destination = "", bool canPrioritize = false);
+                const char *destination = "", bool canReorder = false);
   void SetQueueOrder(const std::vector<int64> &);
   void UpdateRate(int64 id, const BMessage &);
   bool Unfinished(int64 id) const;
@@ -53,7 +53,7 @@ private:
     std::string rateDestination;
     Listi::CopyRateHistory rates;
     BMenuItem *pickerItem = nullptr;
-    bool canPrioritize = false;
+    bool canReorder = false;
   };
   void DisplayRate();
   BGroupView *ratePanel;
@@ -85,7 +85,9 @@ private:
   OperationQueue *queue;
   BListView *active, *recent;
   BGroupView *activeGroup, *recentGroup, *detailGroup;
-  BButton *previous, *next, *prioritize, *cancelWaiting, *clear, *close;
+  BMenuField *queueOrder;
+  BMenuItem *moveFront, *moveBack;
+  BButton *previous, *next, *cancelWaiting, *clear, *close;
   BTextView *text;
   std::map<int64, Row> rows;
   int64 selected = 0, nextNotice = -1;

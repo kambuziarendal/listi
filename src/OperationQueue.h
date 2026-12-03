@@ -57,7 +57,7 @@ public:
   bool Pause(int64 operation);
   bool CancelOperation(int64 operation);
   bool CancelWaiting(int64 operation);
-  Listi::QueuePromotion PrioritizeWaitingCopy(int64 operation);
+  Listi::QueueReorder ReorderWaitingCopy(int64 operation, Listi::QueuePosition);
   struct JobReport {
     std::string summary;
     std::shared_ptr<const Listi::JobReportStore> details;
