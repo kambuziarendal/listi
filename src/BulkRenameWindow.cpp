@@ -3,12 +3,16 @@
 #include "BulkRenameWindow.h"
 #include "BulkRename.h"
 #include "JobSnapshot.h"
+#include "MessageStore.h"
+#include "StoredFields.h"
 #include "Common.h"
 #include <Button.h>
 #include <CheckBox.h>
 #include "AdaptiveColumnList.h"
 #include <ColumnTypes.h>
+#include <FindDirectory.h>
 #include <LayoutBuilder.h>
+#include <Path.h>
 #include <String.h>
 #include <StringView.h>
 #include <TextControl.h>
@@ -20,7 +24,72 @@
 namespace {
 constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
                  kSelectRow = 'brsr', kSetName = 'brsn', kResetName = 'brrn',
-                 kRowNameChanged = 'brne', kTagMode = 'brtm';
+                 kRowNameChanged = 'brne', kTagMode = 'brtm',
+                 kSaveRecipe = 'brsv', kLoadRecipe = 'brld',
+                 kRecipeFormat = 'br01';
+
+std::string RecipeFile() {
+  BPath path;
+  if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK ||
+      path.Append("Listi_rename_recipe") != B_OK)
+    throw std::runtime_error("Cannot find user settings.");
+  return path.Path();
+}
+
+void SaveRecipe(const Listi::BulkRenameOptions &rules) {
+  if (rules.number && (rules.digits < 1 || rules.digits > 9))
+    throw std::runtime_error("Number width must be from 1 to 9.");
+  if (rules.musicTemplate && rules.musicTemplate->empty())
+    throw std::runtime_error("Enter a music name template.");
+
+  using Listi::CheckStoredField;
+  BMessage message(kRecipeFormat);
+  CheckStoredField(message.AddString("find", rules.search.c_str()));
+  CheckStoredField(message.AddString("replace", rules.replacement.c_str()));
+  CheckStoredField(message.AddString("prefix", rules.prefix.c_str()));
+  CheckStoredField(message.AddString("suffix", rules.suffix.c_str()));
+  CheckStoredField(message.AddBool("number", rules.number));
+  CheckStoredField(message.AddBool("mtime", rules.expandDate));
+  CheckStoredField(message.AddBool("exifdate", rules.expandCapture));
+  CheckStoredField(message.AddUInt32("start", rules.start));
+  CheckStoredField(message.AddUInt32("digits", rules.digits));
+  CheckStoredField(message.AddBool("fromTags", rules.musicTemplate.has_value()));
+  CheckStoredField(message.AddString("template", rules.musicTemplate.value_or("").c_str()));
+  Listi::SaveMessageStore(RecipeFile(), message);
+}
+
+Listi::BulkRenameOptions LoadRecipe() {
+  const auto message = Listi::LoadMessageStore(RecipeFile(), true);
+  if (message.what == 'none')
+    throw std::runtime_error("No saved rename recipe.");
+
+  Listi::BulkRenameOptions rules;
+  const char *find, *replace, *prefix, *suffix, *musicTemplate;
+  bool fromTags;
+  if (message.what != kRecipeFormat ||
+      message.FindString("find", &find) != B_OK ||
+      message.FindString("replace", &replace) != B_OK ||
+      message.FindString("prefix", &prefix) != B_OK ||
+      message.FindString("suffix", &suffix) != B_OK ||
+      message.FindString("template", &musicTemplate) != B_OK ||
+      message.FindBool("fromTags", &fromTags) != B_OK ||
+      message.FindBool("number", &rules.number) != B_OK ||
+      message.FindBool("mtime", &rules.expandDate) != B_OK ||
+      message.FindBool("exifdate", &rules.expandCapture) != B_OK ||
+      message.FindUInt32("start", &rules.start) != B_OK ||
+      message.FindUInt32("digits", &rules.digits) != B_OK ||
+      rules.digits < 1 || rules.digits > 9 ||
+      (fromTags && !*musicTemplate))
+    throw std::runtime_error("Invalid rename recipe.");
+
+  rules.search = find;
+  rules.replacement = replace;
+  rules.prefix = prefix;
+  rules.suffix = suffix;
+  if (fromTags)
+    rules.musicTemplate = musicTemplate;
+  return rules;
+}
 
 unsigned Number(const BTextControl *field, const char *error) {
   unsigned value;
@@ -44,7 +113,7 @@ class BulkRenameWindow : public BWindow {
   BCheckBox *number, *expandDate, *expandCapture, *fromTags;
   BTextControl *musicTemplate;
   BColumnListView *rows;
-  BStringView *status, *hint;
+  BStringView *status, *hint, *recipeStatus;
   int32 editedRow = -1;
   bool previewInvalidated = false;
 
@@ -89,6 +158,23 @@ class BulkRenameWindow : public BWindow {
       options.digits = Number(digits, "Enter a number width from 1 to 9.");
     }
     return options;
+  }
+
+  void RestoreRules(const Listi::BulkRenameOptions &rules) {
+    overrides.clear();
+    search->SetText(rules.search.c_str());
+    replacement->SetText(rules.replacement.c_str());
+    prefix->SetText(rules.prefix.c_str());
+    suffix->SetText(rules.suffix.c_str());
+    number->SetValue(rules.number ? B_CONTROL_ON : B_CONTROL_OFF);
+    expandDate->SetValue(rules.expandDate ? B_CONTROL_ON : B_CONTROL_OFF);
+    expandCapture->SetValue(rules.expandCapture ? B_CONTROL_ON : B_CONTROL_OFF);
+    start->SetText(std::to_string(rules.start).c_str());
+    digits->SetText(std::to_string(rules.digits).c_str());
+    fromTags->SetValue(rules.musicTemplate ? B_CONTROL_ON : B_CONTROL_OFF);
+    musicTemplate->SetText(rules.musicTemplate.value_or("{track} - {title}").c_str());
+    UpdateRuleControls();
+    Render();
   }
 
   bool HasCurrentPreview() const {
@@ -220,6 +306,7 @@ public:
                             new BMessage(kResetName));
     hint = new BStringView("rename hint", "");
     status = new BStringView("rename status", "");
+    recipeStatus = new BStringView("recipe status", "One recipe; rules only.");
     apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
     apply->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
@@ -244,6 +331,12 @@ public:
             .Add(fromTags)
             .Add(musicTemplate)
         .End()
+        .AddGroup(B_HORIZONTAL, 8)
+            .Add(new BButton("save-recipe", "Save recipe", new BMessage(kSaveRecipe)))
+            .Add(new BButton("load-recipe", "Load recipe", new BMessage(kLoadRecipe)))
+            .Add(recipeStatus)
+            .AddGlue()
+        .End()
         .Add(hint)
         .Add(rows, 1)
         .AddGroup(B_HORIZONTAL, 8)
@@ -258,7 +351,7 @@ public:
             .Add(new BButton("update-preview", "Update preview",
                              new BMessage(kPreview)))
             .AddGlue()
-            .Add(new BButton("Close", new BMessage(B_QUIT_REQUESTED)))
+            .Add(new BButton("close-rename", "Close", new BMessage(B_QUIT_REQUESTED)))
             .Add(apply)
         .End();
     for (auto field : {search, replacement, prefix, suffix, start, digits, musicTemplate, rowName})
@@ -287,6 +380,22 @@ public:
         UpdateRowEditor();
       }
       UpdateStatus();
+      break;
+    case kSaveRecipe:
+      try {
+        SaveRecipe(Options());
+        recipeStatus->SetText("Rules saved. Files are unchanged.");
+      } catch (const std::runtime_error &error) {
+        recipeStatus->SetText(error.what());
+      }
+      break;
+    case kLoadRecipe:
+      try {
+        RestoreRules(LoadRecipe());
+        recipeStatus->SetText("Recipe loaded. Review the new preview.");
+      } catch (const std::runtime_error &error) {
+        recipeStatus->SetText(error.what());
+      }
       break;
     case kPreview: {
       // A refresh checks the filesystem again; it does not submit or discard

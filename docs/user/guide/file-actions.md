@@ -161,6 +161,14 @@ on that row, without substituting the modification date. Update the preview
 to reread the files and check for occupied names. Original filenames, replacement text and
 individual **Set name** overrides stay literal.
 
+**Save recipe** keeps one local set of rules and replaces the previously saved
+recipe. It does not save selected files or individual **Set name** edits.
+In a new batch, **Load recipe** replaces the current rules and any individual
+edits, then checks a fresh preview for that batch's selection. The recipe
+survives a restart; the current file selection does not travel with it.
+**Close** leaves the files unchanged. Use **Apply rename** only after reviewing
+the new names and making sure no rows are blocked.
+
 For two or more supported local music tracks, turn on **Rename from tags** in
 the same dialog. The default template `{track} - {title}` previews a name
 such as `2 - Blue Hour.FLAC`, keeping the original extension exactly. Edit the
