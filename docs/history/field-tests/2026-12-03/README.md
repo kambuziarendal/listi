@@ -65,3 +65,7 @@ On candidate `04b37ee`, a retry waited behind ordinary Copy to the same volume. 
 ### Confirmed partial-copy resume shares the destination queue
 
 Candidate: bab3df67b069b3aec4b33cb4ccdc91dc84c0fd2c. A Linux host probe passed six scenarios ten times each. Cancelling while waiting preserved both the partial file and its journal. After waiting, resume rejected a changed source, partial file or parent directory and preserved a newly occupied target. An unchanged job finished byte-identically and removed its recovery data. The probe used host substitutes for identity checks and exclusive publication; the Haiku GUI and native BFS publication remain untested.
+
+### Live volume jobs across windows — a92eaf1
+
+100/100 Linux host runs passed with the destination scheduler and modeled window snapshots. Jobs with identical local IDs resolved to their respective owners; selection survived dispatch and stale selections were rejected after owner removal. Five application translation units passed host syntax checks against Haiku headers. Native window navigation, rendering and installed-package behavior remain untested.
