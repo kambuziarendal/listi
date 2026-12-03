@@ -73,3 +73,7 @@ Candidate: bab3df67b069b3aec4b33cb4ccdc91dc84c0fd2c. A Linux host probe passed s
 ### Continue local copies in Operations — 2702c65
 
 Linux host: 100/100 modeled close-and-restore runs passed. Active and queued copies retained their job IDs, conflict response and receipts when the browser was hidden. Whole-app quit remains blocked during work. Syntax checks against Haiku headers passed; native window focus, last-browser close and receipt rendering were not exercised on Haiku.
+
+### Waiting copy priority (00fb446)
+
+Linux host: 100/100 queue tests passed. Promoting a waiting copy or retry preserved the other jobs’ order and did not interrupt active work. An independent volume could still dispatch while the promoted destination was busy. Syntax checks against Haiku headers passed; installed UI behavior and file I/O were not tested.
