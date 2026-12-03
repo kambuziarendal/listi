@@ -19,7 +19,7 @@ CopyCheckReport CheckLocalCopy(const Job &job, const std::function<void()> &chec
   const auto volume = job.expectedDestination.device;
   PinnedDirectory destination(job.destination, volume, job.expectedDestination.inode, true);
   CopyCheckReport report;
-  size_t existing = 0, incompatible = 0, unchecked = 0, omitted = 0;
+  size_t existing = 0, sameEntry = 0, incompatible = 0, unchecked = 0, omitted = 0;
   std::optional<struct stat> spaceSource;
   auto note = [&](const std::string &line) {
     // Bound the amount displayed and the message sent back to the window.
@@ -42,8 +42,14 @@ CopyCheckReport CheckLocalCopy(const Job &job, const std::function<void()> &chec
     }
     struct stat occupied;
     if (!fstatat(destination.Descriptor(), leaf.c_str(), &occupied, AT_SYMLINK_NOFOLLOW)) {
-      ++existing;
-      note(DisplayPathBytes(Join(job.destination, leaf)) + ": destination name already exists.");
+      const auto path = DisplayPathBytes(Join(job.destination, leaf));
+      if (entry.st_dev == occupied.st_dev && entry.st_ino == occupied.st_ino) {
+        ++sameEntry;
+        note(path + ": source and destination are the same entry; cannot copy.");
+      } else {
+        ++existing;
+        note(path + ": destination name already exists.");
+      }
     } else if (errno != ENOENT) {
       const std::string reason = strerror(errno);
       ++unchecked;
@@ -91,10 +97,13 @@ CopyCheckReport CheckLocalCopy(const Job &job, const std::function<void()> &chec
   destination.Verify();
   report.summary = std::to_string(job.sources.size()) + " selected · " + std::to_string(existing) +
       (existing == 1 ? " existing name" : " existing names");
+  if (sameEntry)
+    report.summary += " · " + std::to_string(sameEntry) +
+        (sameEntry == 1 ? " same entry" : " same entries");
   if (incompatible) report.summary += " · " + std::to_string(incompatible) + " FAT32 issues";
   if (unchecked) report.summary += " · " + std::to_string(unchecked) + " not checked";
   if (!report.scope.empty()) report.scope += "\n";
-  report.scope += "Existing names checked at the top level only. Write access not checked.\n";
+  report.scope += "Existing names and same entries checked at the top level only. Write access not checked.\n";
   if (space.empty())
     report.scope += "Space not estimated. Estimates cover one regular file of at least 8 MiB "
                     "between fixed local BFS volumes, with an unused destination name.";
