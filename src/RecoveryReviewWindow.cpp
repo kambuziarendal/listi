@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 #include "RecoveryReviewWindow.h"
 #include "AdaptiveScrollView.h"
+#include "FileOperation.h"
 #include "RecoveryInventory.h"
 #include "ReadWorker.h"
 #include "ReadStatus.h"
 #include "ThemeTextView.h"
+#include <Alert.h>
 #include <Button.h>
+#include <Invoker.h>
 #include <LayoutBuilder.h>
 #include <Messenger.h>
 #include <StringView.h>
@@ -15,12 +18,21 @@
 namespace Listi {
 namespace {
 constexpr uint32 kCheckPaths = 'rcch';
+constexpr uint32 kReviewPartial = 'rcvp', kConfirmPartial = 'rccp';
 // A stuck identity probe must not exhaust the slots for reading journals.
-std::atomic<unsigned> journalReaders{0}, identityReaders{0};
+std::atomic<unsigned> journalReaders{0}, identityReaders{0}, resumeReaders{0};
 struct ReviewRead {
   std::atomic<bool> closed{false}, done{false};
   std::string text, error;
+  std::optional<PartialCopyReview> partial;
+  bool resuming = false;
 };
+
+std::string DisplayPath(std::string path) {
+  for (char &byte : path)
+    if (static_cast<unsigned char>(byte) < ' ' || byte == 127) byte = '?';
+  return path;
+}
 
 class JournalWorker : public ReadWorker {
   std::string folder;
@@ -39,7 +51,21 @@ public:
       return;
     }
     try {
-      read->text = ReviewRecovery(folder, mode, &read->closed);
+      if (read->resuming) {
+        Hooks hooks;
+        hooks.proceed = [&] { return !read->closed.load(); };
+        const auto result = RunPartialCopy(*read->partial, hooks);
+        if (result.completed == 1 && result.errors.empty() && !result.cancelled) {
+          read->text = "Resumed copy delivered: " + DisplayPath(read->partial->destination);
+          if (!result.outcomes.empty()) read->text += "\n" + result.outcomes.front().detail;
+        } else {
+          read->text = result.cancelled ? "Resume cancelled." : "Resume did not confirm delivery.";
+          for (const auto &error : result.errors) read->text += "\n" + error;
+          read->text += "\nCheck local paths again before retrying. If publication was already attempted, inspect both names.";
+        }
+      } else {
+        read->text = ReviewRecovery(folder, mode, &read->closed, &read->partial);
+      }
     } catch (const std::exception &error) {
       read->error = error.what();
     }
@@ -53,8 +79,9 @@ class ReviewWindow : public BWindow {
   Listi::ReadWorker *worker = nullptr;
   ThemeTextView *report;
   BStringView *status;
-  BButton *check;
-  bool hasJournal = false;
+  BButton *check, *resume;
+  std::optional<PartialCopyReview> reviewed;
+  bool hasJournal = false, confirming = false;
 
   void Collect() {
     if (!pending || !pending->done.load())
@@ -62,27 +89,32 @@ class ReviewWindow : public BWindow {
     if (pending->error.empty()) {
       report->SetText(pending->text.c_str());
       hasJournal = true;
+      if (!pending->resuming) reviewed = std::move(pending->partial);
     }
     status->SetText(pending->error.c_str());
     RetireReadWorker(worker);
     pending.reset();
     check->SetLabel(hasJournal ? "Check local paths" : "Retry journal");
     check->SetEnabled(true);
+    resume->SetEnabled(reviewed.has_value());
     SetPulseRate(0);
   }
 
-  void Load() {
-    if (pending)
+  void Load(std::optional<PartialCopyReview> confirmed = {}) {
+    if (pending || confirming)
       return;
+    const bool resuming = confirmed.has_value();
     auto mode = hasJournal ? RecoveryReview::CheckLocalPaths : RecoveryReview::JournalOnly;
-    auto &readers = hasJournal ? identityReaders : journalReaders;
-    if (readers.fetch_add(1) >= 2) {
+    auto &readers = resuming ? resumeReaders : hasJournal ? identityReaders : journalReaders;
+    if (readers.fetch_add(1) >= (resuming ? 1u : 2u)) {
       --readers;
       status->SetText("Other recovery reads are still pending. Try again later.");
       return;
     }
     try {
       pending = std::make_shared<ReviewRead>();
+      pending->partial = std::move(confirmed);
+      pending->resuming = resuming;
       worker = new JournalWorker(inventory, pending, mode, readers);
     } catch (const std::exception &error) {
       --readers;
@@ -99,9 +131,32 @@ class ReviewWindow : public BWindow {
       status->SetText("Cannot start a recovery reader. Try again later.");
       return;
     }
-    check->SetEnabled(false);
-    status->SetText(hasJournal ? "Checking local paths…" : "Reading recovery journal…");
+    reviewed.reset();
+    resume->SetEnabled(false);
+    check->SetEnabled(resuming);
+    if (resuming) check->SetLabel("Cancel resume");
+    status->SetText(resuming ? "Verifying and resuming…" :
+        hasJournal ? "Checking local paths…" : "Reading recovery journal…");
     SetPulseRate(100000);
+  }
+
+  void Confirm() {
+    if (!reviewed || pending || confirming) return;
+    confirming = true;
+    check->SetEnabled(false);
+    resume->SetEnabled(false);
+    const auto &copy = *reviewed;
+    const auto description = "Source: " + DisplayPath(copy.source) +
+        "\nDestination: " + DisplayPath(copy.destination) +
+        "\nPrivate part: " + DisplayPath(copy.stage) + "\n\nListi will verify " +
+        std::to_string(copy.stageIdentity.st_size) + " existing bytes, then copy the missing " +
+        std::to_string(copy.sourceIdentity.st_size - copy.stageIdentity.st_size) +
+        " source bytes. The verified part is then written to a new destination file. "
+        "The destination must remain unused.";
+    auto *alert = new BAlert("Resume one partial copy", description.c_str(),
+                            "Cancel", "Verify and resume", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+    alert->SetShortcut(0, B_ESCAPE);
+    alert->Go(new BInvoker(new BMessage(kConfirmPartial), BMessenger(this)));
   }
 public:
   explicit ReviewWindow(const std::string &folder)
@@ -116,9 +171,11 @@ public:
     scroll->SetExplicitMinSize(BSize(320, 140));
     status = new ReadStatus("recovery status", "", [this] { Collect(); });
     check = new BButton("check paths", "Retry journal", new BMessage(kCheckPaths));
+    resume = new BButton("review partial", "Review partial copy…", new BMessage(kReviewPartial));
+    resume->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(8)
         .Add(scroll)
-        .AddGroup(B_HORIZONTAL).Add(status).AddGlue().Add(check).End();
+        .AddGroup(B_HORIZONTAL).Add(status).AddGlue().Add(resume).Add(check).End();
     Load();
   }
   ~ReviewWindow() override {
@@ -127,9 +184,20 @@ public:
     RetireReadWorker(worker);
   }
   void MessageReceived(BMessage *message) override {
-    if (message->what == kCheckPaths)
-      Load();
-    else
+    if (message->what == kCheckPaths) {
+      if (pending && pending->resuming) {
+        pending->closed.store(true);
+        check->SetEnabled(false);
+        status->SetText("Cancelling resume…");
+      } else Load();
+    } else if (message->what == kReviewPartial) {
+      Confirm();
+    } else if (message->what == kConfirmPartial && confirming && !message->IsSourceRemote()) {
+      confirming = false;
+      check->SetEnabled(true);
+      resume->SetEnabled(reviewed.has_value());
+      if (message->GetInt32("which", 0) == 1) Load(reviewed);
+    } else
       BWindow::MessageReceived(message);
   }
 };

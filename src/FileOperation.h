@@ -220,6 +220,8 @@ struct Result {
   bool fat32PreflightBlocked = false; // Whole local selection stopped before staging.
 };
 Result Run(const Job &, const Hooks &);
+struct PartialCopyReview;
+Result RunPartialCopy(const PartialCopyReview &, const Hooks &);
 std::string Join(const std::string &, const std::string &);
 std::string Leaf(const std::string &);
 int SelfTest();

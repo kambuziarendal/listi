@@ -310,8 +310,27 @@ Older reports do not acquire a resume selection.
 
 **Listi > Review interrupted operations…** shows recorded paths without touching
 the affected volumes. Choose **Check local paths** for an optional identity
-check. You can close the review while a check is pending. It never resumes
-the job or deletes a file.
+check. Opening the window or checking paths never starts a copy. You can
+close the review while a check is pending.
+
+An ordinary copy of one regular file of at least 8 MiB between fixed local
+BFS volumes can keep a private checkpoint when interrupted. The target must
+have been unused when the copy started. If the source, part and target still
+qualify, **Check local paths** makes one checkpoint available for review.
+Choose **Review partial copy…**, check the exact paths, then choose **Verify
+and resume**. Listi checks the source revision, its complete SHA-256 and the
+saved bytes before copying the remaining source bytes into the part. Saving
+the checkpoint also requires a full source read during the original job.
+Publishing to a new BFS
+file writes the full verified part to an exclusively created name. The
+result shows source suffix, verification reads and publication separately.
+Listi never replaces an occupied destination in this flow.
+
+If interrupted again, check the paths again before retrying. If publication
+started but could not be confirmed, inspect both the target and the private
+part rather than resuming automatically. This does not apply to moves,
+folders, multiple selections, replacements, removable disks or network jobs.
+Use **Review saved jobs…** for the separate option to resume between files.
 
 **Moving between local volumes:** Listi copies and checks each root before
 moving its intact original into the source volume's Trash. If the source

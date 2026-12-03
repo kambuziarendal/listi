@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "RecoveryInventory.h"
+#include "FileRevisionKey.h"
 #include "MessageStore.h"
 #include <FindDirectory.h>
 #include <Path.h>
@@ -9,6 +10,7 @@
 #include <filesystem>
 #include <fcntl.h>
 #include <stdexcept>
+#include <sys/file.h>
 #include <unistd.h>
 #include <vector>
 
@@ -79,9 +81,99 @@ void IdentifyParent(BMessage &message, const std::string &entry) {
   Field(message.SetInt64("parent_device", st.st_dev));
   Field(message.SetInt64("parent_node", st.st_ino));
 }
+bool MatchesStage(const BMessage &message, const struct stat &st) {
+  return int64(st.st_dev) == message.GetInt64("device", -1) &&
+      int64(st.st_ino) == message.GetInt64("node", -1) &&
+      int64(st.st_crtime) == message.GetInt64("created", -1);
+}
+bool MatchesParent(const BMessage &message, const struct stat &st) {
+  return int64(st.st_dev) == message.GetInt64("parent_device", -1) &&
+      int64(st.st_ino) == message.GetInt64("parent_node", -1);
+}
+
+bool ScanPartial(const BMessage &message, const fs::path &record, PartialCopyReview &copy) {
+  if (message.GetInt64("checkpoint_offset", 0) <= 0 ||
+      message.GetInt32("phase", -1) != int(RecoveryPhase::Writing) ||
+      message.HasString("copy_plan_id") || message.HasInt64("original_device"))
+    return false;
+  copy.source = message.GetString("source", "");
+  copy.stage = message.GetString("path", "");
+  copy.destination = message.GetString("destination", "");
+  copy.checkpoint = {message.GetString("checkpoint_source", ""),
+                     message.GetString("checkpoint_digest", ""),
+                     message.GetString("checkpoint_full_digest", ""),
+                     message.GetInt64("checkpoint_offset", 0)};
+  const auto stage = fs::path(copy.stage), destination = fs::path(copy.destination);
+  const auto target = destination.filename().string();
+  const auto expectedStage = ".listi-copy-" + record.filename().string().substr(7) + ".tmp";
+  if (copy.source.empty() || copy.source.front() != '/' || target.empty() ||
+      target == "." || target == ".." || copy.source == copy.destination ||
+      !destination.is_absolute() || destination == stage || copy.source == copy.stage ||
+      stage.filename() != expectedStage || stage.parent_path() != destination.parent_path())
+    return false;
+  if (copy.checkpoint.prefixDigest.size() != 64 || copy.checkpoint.sourceDigest.size() != 64 ||
+      lstat(copy.source.c_str(), &copy.sourceIdentity) || !S_ISREG(copy.sourceIdentity.st_mode) ||
+      FileRevisionKey(copy.sourceIdentity) != copy.checkpoint.sourceRevision ||
+      lstat(stage.parent_path().c_str(), &copy.parentIdentity) || !S_ISDIR(copy.parentIdentity.st_mode) ||
+      !MatchesParent(message, copy.parentIdentity))
+    return false;
+  struct stat existing;
+  if (!lstat(copy.destination.c_str(), &existing) || errno != ENOENT)
+    return false;
+  const int fd = open(copy.stage.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return false;
+  const auto &st = copy.stageIdentity;
+  const bool eligible = !fstat(fd, &copy.stageIdentity) && S_ISREG(st.st_mode) &&
+      st.st_uid == geteuid() && !(st.st_mode & 077) && st.st_nlink == 1 &&
+      MatchesStage(message, st) &&
+      st.st_size >= copy.checkpoint.offset && st.st_size <= copy.sourceIdentity.st_size &&
+      flock(fd, LOCK_EX | LOCK_NB) == 0;
+  close(fd);
+  if (!eligible) return false;
+  copy.record = record.string();
+  copy.stageRevision = FileRevisionKey(st);
+  return true;
+}
 } // namespace
 
 RecoveryRecord::~RecoveryRecord() = default;
+
+RecoveryRecord::RecoveryRecord(const PartialCopyReview &copy)
+    : message(std::make_unique<BMessage>()), path(copy.record), stage(copy.stage),
+      phase(RecoveryPhase::Writing) {}
+
+void RecoveryRecord::ConfirmCopyCheckpoint(const PartialCopyReview &copy) {
+  const auto record = fs::path(path);
+  const auto directory = Directory(record.parent_path().string(), false);
+  if (directory.empty() || lstat(directory.c_str(), &inventoryIdentity) ||
+      lstat(path.c_str(), &identity) || !S_ISREG(identity.st_mode) ||
+      FileRevisionKey(identity) != copy.recordRevision)
+    throw std::runtime_error("Recovery record changed since review. Check local paths again.");
+  *message = LoadMessageStore(path, true);
+  struct stat after;
+  if (message->what != kRecovery || lstat(path.c_str(), &after) ||
+      FileRevisionKey(after) != copy.recordRevision ||
+      message->GetInt32("phase", -1) != int(RecoveryPhase::Writing) ||
+      std::string(message->GetString("kind", "")) != "copy" ||
+      message->GetString("source", "") != copy.source ||
+      message->GetString("path", "") != copy.stage ||
+      message->GetString("destination", "") != copy.destination ||
+      message->GetInt64("checkpoint_offset", 0) != copy.checkpoint.offset ||
+      message->GetString("checkpoint_source", "") != copy.checkpoint.sourceRevision ||
+      message->GetString("checkpoint_digest", "") != copy.checkpoint.prefixDigest ||
+      message->GetString("checkpoint_full_digest", "") != copy.checkpoint.sourceDigest)
+    throw std::runtime_error("Recovery record changed since review. Check local paths again.");
+}
+
+void RecoveryRecord::SaveCopyCheckpoint(const CopyCheckpointWitness &checkpoint) {
+  if (phase != RecoveryPhase::Writing || std::string(message->GetString("kind", "")) != "copy")
+    throw std::logic_error("Cannot checkpoint a copy outside its writing phase.");
+  Field(message->SetInt64("checkpoint_offset", checkpoint.offset));
+  Field(message->SetString("checkpoint_source", checkpoint.sourceRevision.c_str()));
+  Field(message->SetString("checkpoint_digest", checkpoint.prefixDigest.c_str()));
+  Field(message->SetString("checkpoint_full_digest", checkpoint.sourceDigest.c_str()));
+  Save();
+}
 
 void RecoveryRecord::Reserve(const std::string &directory) {
   if (lstat(directory.c_str(), &inventoryIdentity) || !S_ISDIR(inventoryIdentity.st_mode) ||
@@ -199,9 +291,10 @@ void RecoveryRecord::Retire() {
 }
 
 std::string ReviewRecovery(const std::string &inventory, RecoveryReview mode,
-                           const std::atomic<bool> *closed) {
+                           const std::atomic<bool> *closed, std::optional<PartialCopyReview> *partial) {
   auto cancelled = [&] { return closed && closed->load(); };
   const auto directory = Directory(inventory, false);
+  if (partial) partial->reset();
   if (directory.empty())
     return "No pending recovery records.";
   std::vector<std::pair<fs::file_time_type, fs::path>> records;
@@ -223,6 +316,9 @@ std::string ReviewRecovery(const std::string &inventory, RecoveryReview mode,
       return {};
     const auto &record = records[i].second;
     try {
+      struct stat opened;
+      if (lstat(record.c_str(), &opened) || !S_ISREG(opened.st_mode))
+        throw std::runtime_error("Invalid recovery record.");
       const auto message = LoadMessageStore(record, true);
       const std::string kind = message.GetString("kind", "");
       const std::string path = message.GetString("path", "");
@@ -265,13 +361,23 @@ std::string ReviewRecovery(const std::string &inventory, RecoveryReview mode,
       struct stat st, parent;
       const bool matched = !cancelled() && !lstat(path.c_str(), &st) && !cancelled() &&
           !stat(fs::path(path).parent_path().c_str(), &parent) &&
-          st.st_dev == message.GetInt64("device", -1) &&
-          st.st_ino == message.GetInt64("node", -1) &&
-          st.st_crtime == message.GetInt64("created", -1) &&
-          parent.st_dev == message.GetInt64("parent_device", -1) &&
-          parent.st_ino == message.GetInt64("parent_node", -1);
-      review += matched ? "\nRecorded identity matches. Review only.\n"
-                        : "\nMissing or identity changed. Do not reuse this path.\n";
+          MatchesStage(message, st) && MatchesParent(message, parent);
+      bool canReview = false;
+      if (matched && kind == "copy" && partial && !*partial && !cancelled()) {
+        PartialCopyReview candidate;
+        struct stat after;
+        if (ScanPartial(message, record, candidate) && !lstat(record.c_str(), &after) &&
+            FileRevisionKey(after) == FileRevisionKey(opened)) {
+          candidate.recordRevision = FileRevisionKey(opened);
+          *partial = std::move(candidate);
+          canReview = true;
+        }
+      }
+      if (canReview)
+        review += "\nRecorded identity matches. Partial copy available for review; contents not verified yet.\n";
+      else
+        review += matched ? "\nRecorded identity matches. Review only.\n"
+                          : "\nMissing or identity changed. Do not reuse this path.\n";
     } catch (const std::exception &) {
       review += "Unreadable recovery record: " + Printable(record) + "\n";
     }

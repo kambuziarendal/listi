@@ -2,6 +2,7 @@
 #include "LocalCopyCheckpoint.h"
 #include "FileRevisionKey.h"
 #include "Sha256.h"
+#include "StagingSpace.h"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -31,10 +32,13 @@ void PrivatePart(const struct stat &source, const struct stat &part) {
 }
 // A negative output descriptor means verification only. All writes use the
 // same absolute offset as the source, including short-write retries.
-std::string Stream(int input, int output, off_t begin, off_t end, uint64_t &bytes) {
+std::string Stream(int input, int output, off_t begin, off_t end, uint64_t &bytes,
+                   const CopyCheckpointPoll &poll = {},
+                   const std::function<void(size_t)> &progress = {}) {
   Sha256 hash;
   std::array<unsigned char, 65536> buffer;
   while (begin < end) {
+    if (poll) poll();
     const size_t want = std::min<off_t>(end - begin, buffer.size());
     const ssize_t n = pread(input, buffer.data(), want, begin);
     if (n < 0 && errno == EINTR) continue;
@@ -44,6 +48,8 @@ std::string Stream(int input, int output, off_t begin, off_t end, uint64_t &byte
     if (output >= 0) {
       ssize_t written = 0;
       while (written < n) {
+        if (poll) poll();
+        if (!StagingGrowthAvailable(output, begin + n)) Fail("reserve copy part growth");
         const auto count = pwrite(output, buffer.data() + written, n - written, begin + written);
         if (count < 0 && errno == EINTR) continue;
         if (count < 0) Fail("write");
@@ -53,12 +59,62 @@ std::string Stream(int input, int output, off_t begin, off_t end, uint64_t &byte
     }
     begin += n;
     bytes += n;
+    if (progress) progress(n);
   }
   return hash.Finish();
 }
 std::string Ticket(const struct stat &src, const struct stat &part, const std::string &digest) {
   return "v1/" + FileRevisionKey(src) + "/" + FileRevisionKey(part) + "/" + digest;
 }
+}
+
+CopyCheckpointWitness CaptureCopyCheckpoint(int source, int part,
+    const std::string &sourceRevision, const CopyCheckpointPoll &poll) {
+  const auto src = Regular(source), saved = Regular(part);
+  PrivatePart(src, saved);
+  if (FileRevisionKey(src) != sourceRevision || saved.st_size <= 0 || saved.st_size >= src.st_size)
+    throw std::runtime_error("Source or part cannot be checkpointed.");
+  if (poll) poll();
+  if (fsync(part)) Fail("flush copy checkpoint");
+  uint64_t ignored = 0;
+  const auto prefix = Stream(part, -1, 0, saved.st_size, ignored, poll);
+  if (Stream(source, -1, 0, saved.st_size, ignored, poll) != prefix)
+    throw std::runtime_error("Checkpoint readback did not match the source.");
+  const auto sourceDigest = Stream(source, -1, 0, src.st_size, ignored, poll);
+  Unchanged(source, src);
+  Unchanged(part, saved);
+  return {sourceRevision, prefix, sourceDigest, saved.st_size};
+}
+
+ResumeCounts ResumeCopyPart(int source, int part, const CopyCheckpointWitness &witness,
+    const std::string &reviewedPartRevision, const CopyCheckpointPoll &poll,
+    const std::function<void(size_t)> &progress) {
+  const auto src = Regular(source), saved = Regular(part);
+  PrivatePart(src, saved);
+  if (FileRevisionKey(src) != witness.sourceRevision || witness.offset <= 0 ||
+      saved.st_size < witness.offset || saved.st_size > src.st_size ||
+      FileRevisionKey(saved) != reviewedPartRevision)
+    throw std::runtime_error("Source or part no longer matches the checkpoint.");
+  ResumeCounts counts;
+  if (Stream(source, -1, 0, src.st_size, counts.verificationBytes, poll) != witness.sourceDigest)
+    throw std::runtime_error("Source bytes do not match the saved copy revision.");
+  if (Stream(part, -1, 0, witness.offset, counts.verificationBytes, poll) != witness.prefixDigest)
+    throw std::runtime_error("Saved copy prefix has changed.");
+  if (Stream(source, -1, 0, saved.st_size, counts.verificationBytes, poll) !=
+      Stream(part, -1, 0, saved.st_size, counts.verificationBytes, poll))
+    throw std::runtime_error("Current copy prefix does not match the source.");
+  Unchanged(source, src);
+  Unchanged(part, saved);
+  Stream(source, part, saved.st_size, src.st_size, counts.payloadBytes, poll, progress);
+  if (fsync(part)) Fail("flush finished copy part");
+  const auto finished = Regular(part);
+  counts.verifiedSha256 = witness.sourceDigest;
+  if (finished.st_size != src.st_size ||
+      counts.verifiedSha256 != Stream(part, -1, 0, src.st_size, counts.verificationBytes, poll))
+    throw std::runtime_error("Finished copy part does not match the source.");
+  Unchanged(source, src);
+  Unchanged(part, finished);
+  return counts;
 }
 
 std::string WriteCopyCheckpoint(int source, int part, off_t offset) {
