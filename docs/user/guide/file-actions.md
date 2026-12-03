@@ -343,6 +343,12 @@ Files without a status start in **Draft**. Drag a card to **In review** or
 unrecognized status is left out and counted in the notice. **Refresh** rereads
 the folder if another program changes it.
 
+On the startup BFS volume, **Undo status change** reverses the last successful
+drag in this board window. If the file had no status, Undo removes the status
+attribute rather than writing “Draft”. It refuses a replaced file or a status
+that no longer matches. Closing the board discards the undo step. Other
+volumes are not held open for undo.
+
 The board stores the column on the file itself in the string attribute
 `Listi:Status`. It does not move, rename or rewrite the file. Close the board
 and open it again to see the saved status. If a status cannot be saved, the
