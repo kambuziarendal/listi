@@ -29,7 +29,6 @@
 #include <Bitmap.h>
 #include <CardLayout.h>
 #include <CardView.h>
-#include <CheckBox.h>
 #include <Directory.h>
 #include <Entry.h>
 #include <LayoutBuilder.h>
@@ -148,9 +147,13 @@ Pane::Pane(int32 number, const Preferences &p,
   filter->SetModificationMessage(new BMessage(kFilterChanged));
   filter->SetExplicitMinSize(BSize(120, B_SIZE_UNSET));
   filter->SetToolTip("Type to filter names. Enter returns to the list; Escape clears.");
-  globFilter = new BCheckBox("glob-filter", "Glob", new BMessage(kFilterChanged));
-  globFilter->SetToolTip("Match whole names with wildcards like *.txt. "
-                         "Case matters with Glob on; with it off, text is literal and case does not matter.");
+  auto *filterModes = new BPopUpMenu("Literal");
+  for (const auto *label : {"Literal", "Glob", "Regex"})
+    filterModes->AddItem(new BMenuItem(label, new BMessage(kFilterChanged)));
+  filterModes->ItemAt(0)->SetMarked(true);
+  filterMode = new BMenuField("filter-mode", nullptr, filterModes);
+  filterMode->SetToolTip("Literal ignores case. Glob matches whole names, and Regex searches names "
+                         "using a POSIX extended expression. Glob and Regex are case-sensitive.");
   clearFilter =
       new BButton("clear filter", "Clear", new BMessage(kClearFilter));
   clearFilter->SetEnabled(false);
@@ -226,7 +229,7 @@ Pane::Pane(int32 number, const Preferences &p,
   filterRow = new BGroupView(B_HORIZONTAL, 5);
   filterRow->SetName("filter toolbar");
   filterRow->AddChild(filter);
-  filterRow->AddChild(globFilter);
+  filterRow->AddChild(filterMode);
   filterRow->AddChild(clearFilter);
   BLayoutBuilder::Group<>(this, B_VERTICAL, 5)
       .SetInsets(6)
@@ -288,7 +291,7 @@ void Pane::AttachedToWindow() {
   back->SetTarget(this);
   forward->SetTarget(this);
   filter->SetTarget(this);
-  globFilter->SetTarget(this);
+  filterMode->Menu()->SetTargetForItems(this);
   clearFilter->SetTarget(this);
   clearEmptyFilter->SetTarget(this);
   filter->TextView()->AddFilter(new PaneInput(this));
@@ -560,21 +563,36 @@ void Pane::ClearRows() {
   columns->Refresh();
   columns->SyncSelection();
 }
-bool Pane::GlobFilterEnabled() const {
-  return GlobFilterAvailable() && globFilter->Value() == B_CONTROL_ON;
+Listi::NameFilterMode Pane::FilterMode() const {
+  auto *modes = filterMode->Menu();
+  if (FilterModesAvailable()) {
+    if (auto *marked = modes->FindMarked())
+      return static_cast<Listi::NameFilterMode>(modes->IndexOf(marked));
+  }
+  return Listi::NameFilterMode::Literal;
 }
-Listi::QuickNameFilter Pane::CurrentNameFilter() const {
-  return Listi::QuickNameFilter(einn ? "" : filter->Text(), GlobFilterEnabled());
+void Pane::SetFilterMode(Listi::NameFilterMode mode) {
+  const auto index = FilterModesAvailable() ? static_cast<int32>(mode) : 0;
+  filterMode->Menu()->ItemAt(index)->SetMarked(true);
+}
+const Listi::QuickNameFilter &Pane::CurrentNameFilter() const {
+  static const Listi::QuickNameFilter noFilter("");
+  return einn ? noFilter : nameFilter.Applied();
 }
 void Pane::ApplyFilter() {
-  const auto matcher = CurrentNameFilter();
+  clearFilter->SetEnabled(filter->Text()[0] != 0);
+  if (!einn && !nameFilter.Update(filter->Text(), FilterMode())) {
+    SetFilterEmptyState(false);
+    SetStatus(nameFilter.Error().c_str());
+    return;
+  }
+  const auto &matcher = CurrentNameFilter();
   missing->Filter(matcher);
   ++selectionRevision;
   entries.Filter(matcher);
   list->Refresh();
   grid->Update();
   columns->Refresh();
-  clearFilter->SetEnabled(filter->Text()[0] != 0);
   if (!scanning)
     SendSelection();
 }
@@ -834,16 +852,20 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   }
   if (trash || path != request.c_str()) {
     filter->SetText("");
-    globFilter->SetValue(B_CONTROL_OFF);
+    SetFilterMode(Listi::NameFilterMode::Literal);
+    nameFilter.Update("", Listi::NameFilterMode::Literal);
     clearFilter->SetEnabled(false);
   }
   path = request.c_str();
-  Listi::SetViewVisible(globFilter, GlobFilterAvailable());
+  Listi::SetViewVisible(filterMode, FilterModesAvailable());
   if (restoring) {
+    nameFilter.Update("", Listi::NameFilterMode::Literal);
     filter->SetText(restoring->filter.c_str());
-    globFilter->SetValue(restoring->filterGlob && GlobFilterAvailable() ? B_CONTROL_ON : B_CONTROL_OFF);
+    SetFilterMode(restoring->filterMode);
     savedSelection = restoring->selection;
   }
+  nameFilter.Update(filter->Text(), FilterMode());
+  clearFilter->SetEnabled(filter->Text()[0] != 0);
   edit->SetText(LocationLabel().c_str());
   if (!pendingIcons.empty())
     Listi::RetireReadWorker(iconReader);
@@ -1079,7 +1101,7 @@ void Pane::SendSelection(bool gesture) {
     }
   }
   s << " / " << uint64(summary.visible);
-  if (!einn && filter->Text()[0])
+  if (CurrentNameFilter().Active())
     s << " of " << uint64(summary.visible + entries.HiddenCount())
       << " entries (filtered)";
   else
@@ -1087,7 +1109,8 @@ void Pane::SendSelection(bool gesture) {
   if (summary.selected)
     s << " · " << summary.ModifiedDateRange().c_str();
   if (!scanning && locationValid) {
-    const bool noMatches = !summary.visible && !einn && filter->Text()[0] &&
+    const bool noMatches = !summary.visible && CurrentNameFilter().Active() &&
+                           nameFilter.Error().empty() &&
                            entries.HiddenCount() != 0;
     SetFilterEmptyState(noMatches);
     if (noMatches)
@@ -1096,6 +1119,8 @@ void Pane::SendSelection(bool gesture) {
       s = IsSearchList() ? "No search results" : "This folder is empty";
     if (IsSearchList()) s << " · " << LocationLabel().c_str();
   }
+  if (!einn && !nameFilter.Error().empty())
+    s = nameFilter.Error().c_str();
   SetStatus(s);
   if (!navigationFailed && summary.selected) {
     BString tip(s);
@@ -1621,7 +1646,7 @@ void Pane::MessageReceived(BMessage *m) {
       break;
     scanDelivery->ReleaseBatch(serial);
     const size_t first = entries.Visible().size();
-    const auto matcher = CurrentNameFilter();
+    const auto &matcher = CurrentNameFilter();
     receivedRows.Read(*m, "entry", [&](const BMessage &e) {
       auto row = std::make_unique<PaneEntry>();
       row->name = e.GetString("name", "");

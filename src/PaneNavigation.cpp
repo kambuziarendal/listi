@@ -104,8 +104,8 @@ Listi::PaneNavigationState Pane::CaptureNavigation() {
   state.history = history;
   state.pendingVisit = pendingVisit;
   state.queries = queries;
-  state.filter = filter->Text();
-  state.filterGlob = GlobFilterEnabled();
+  state.filter = nameFilter.Applied().Query();
+  state.filterMode = nameFilter.Applied().Mode();
   state.view = mode;
   state.workingSetView = workingSetView >= 0;
   state.folderView = restoredView >= 0 ? restoredView : prefs.PaneMode(id);
@@ -249,7 +249,7 @@ bool Pane::HandleQueryReply(BMessage &message) {
   if (rebuild) {
     ClearRows();
     std::string focus;
-    const auto matcher = CurrentNameFilter();
+    const auto &matcher = CurrentNameFilter();
     for (auto &row : queryRows) {
       const auto selected = state.selection.find(row->path);
       const auto identity = IdentityOf(*row);

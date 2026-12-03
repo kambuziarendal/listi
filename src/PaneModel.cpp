@@ -46,7 +46,7 @@ bool PaneModel::SelectSameFileType() {
   return true;
 }
 bool PaneModel::SelectFilteredLocal(const Listi::QuickNameFilter &filter) {
-  if (searchRowsStale || !filter.Active())
+  if (searchRowsStale || !filter.Active() || !filter.Error().empty())
     return false;
   std::map<std::string, const PaneEntry *> matches;
   for (const auto *entry : visible)
@@ -149,6 +149,8 @@ void PaneModel::Filter(const std::string &query) {
   Filter(Listi::QuickNameFilter(query.c_str()));
 }
 void PaneModel::Filter(const Listi::QuickNameFilter &filter) {
+  if (!filter.Error().empty())
+    return;
   visible.clear();
   for (auto &entry : entries) {
     if (filter.Matches(entry->name, entry->parent))

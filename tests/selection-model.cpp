@@ -128,6 +128,64 @@ int main() {
   transfer.searchRowsStale = true;
   check(!transfer.SelectFilteredLocal(textFiles) && transfer.SelectedLocalIdentities().empty(),
         "stale rows cannot be converted into local operation inputs");
+  PaneModel regex;
+  regex.Add(row("..", true));
+  const auto image = [&](const char *name, int node) {
+    auto entry = row(name);
+    entry->path = std::string("/fixture/") + name;
+    entry->device = 8;
+    entry->node = node;
+    return entry;
+  };
+  regex.Add(image("cover.jpg", 20));
+  regex.Add(image("thumbnail.png", 21));
+  regex.Add(image("COVER.JPG", 22));
+  regex.Add(image("image.png.bak", 23));
+  regex.Add(image("notes.txt", 24));
+  using Listi::NameFilterMode;
+  Listi::QuickNameFilterState draft;
+  check(draft.Update(R"(\.(jpg|png)$)", NameFilterMode::Regex), "POSIX regex compiles");
+  regex.Filter(draft.Applied());
+  check(regex.Visible().size() == 3 && regex.Visible().front()->parent &&
+            regex.SelectFilteredLocal(draft.Applied()),
+        "case-sensitive regex filters filenames and converts its visible matches");
+  const auto selectedImages = regex.SelectedLocalIdentities();
+  check(selectedImages.size() == 2 && selectedImages.at("/fixture/cover.jpg").inode == 20 &&
+            selectedImages.at("/fixture/thumbnail.png").inode == 21,
+        "regex selection retains the matching stored identities");
+  const auto *applied = &draft.Applied();
+  check(draft.Update(R"(\.(jpg|png)$)", NameFilterMode::Regex) && &draft.Applied() == applied,
+        "unchanged regex reuses its compiled criterion");
+  check(!draft.Update(R"(\.(jpg|)", NameFilterMode::Regex) && !draft.Error().empty() &&
+            &draft.Applied() == applied, "unfinished regex leaves the last compiled criterion in place");
+  const Listi::QuickNameFilter invalid("[", NameFilterMode::Regex);
+  regex.Filter(invalid);
+  check(!invalid.Matches("cover.jpg") && !regex.SelectFilteredLocal(invalid) &&
+            regex.Visible().size() == 3 && regex.SelectedLocalIdentities().size() == 2,
+        "invalid regex is not match-all and changes neither rows nor marks");
+  regex.AddScanned(image("arriving.jpg", 25), draft.Applied(), false);
+  regex.AddScanned(image("new.txt", 26), draft.Applied(), false);
+  check(regex.Visible().size() == 4 && regex.SelectedLocalIdentities().size() == 2,
+        "scan batches during an invalid edit share the last valid regex");
+  check(draft.Update(R"(\.png$)", NameFilterMode::Regex) && draft.Error().empty(),
+        "correcting the regex clears the error");
+  regex.Filter(draft.Applied());
+  check(regex.Visible().size() == 2 && regex.SelectFilteredLocal(draft.Applied()) &&
+            regex.SelectedLocalIdentities().at("/fixture/thumbnail.png").inode == 21,
+        "corrected regex applies normally and converts only its visible match");
+  check(draft.Update("", NameFilterMode::Regex) && !draft.Applied().Active(),
+        "clearing regex text is a valid unfiltered state");
+  regex.Filter(draft.Applied());
+  check(regex.Visible().size() == 8 &&
+            regex.Selected() == std::vector<std::string>{"/fixture/thumbnail.png"},
+        "clearing after regex conversion reveals the folder and preserves only confirmed marks");
+  check(draft.Update(std::string(128, 'x'), NameFilterMode::Regex) &&
+            !draft.Update(std::string(129, 'x'), NameFilterMode::Regex) &&
+            !draft.Update("x{10}", NameFilterMode::Regex) &&
+            !draft.Update(R"((x)\1)", NameFilterMode::Regex),
+        "length, counted repeats and backreferences are rejected before compilation");
+  check(draft.Update(R"(x\{10\})", NameFilterMode::Regex) && draft.Applied().Matches("x{10}"),
+        "escaped braces in regex match literal text");
   PaneModel model;
   std::vector<std::string> paths;
   for (int i = 0; i < 10000; ++i) {

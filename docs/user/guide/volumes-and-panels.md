@@ -69,7 +69,7 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   included in that byte total. The status bar also shows the oldest and newest
   local modification dates among the selected visible entries. A single day is
   shown once; missing dates are marked rather than treated as January 1970.
-- **Filter this folder** matches literal text without regard to case, including letters such as Å and Æ. In a local Files panel, check **Glob** to match whole names with wildcards such as `*.txt`, `file?.pdf`, or `[ab]*`. With Glob on, case matters. With it off, `*.txt` is literal text. Neither mode searches subfolders; use **Listi > Find files…** for that. Clear or Escape removes the filter text; Enter returns to the list.
+- **Filter this folder** defaults to **Literal**, which matches text without regard to case, including letters such as Å and Æ. In a local Files panel, choose **Glob** to match whole names with case-sensitive wildcards such as `*.txt`, `file?.pdf`, or `[ab]*`. In Literal mode, `*.txt` is literal text. Choose **Regex** to search names with a case-sensitive POSIX extended expression, for example `\.(jpg|png)$`. Regex allows up to 128 bytes and does not support counted repeats or backreferences. A draft expression that cannot be applied leaves the previous list and selection in place. Clear or Escape removes the filter text; Enter returns to the list. No mode searches subfolders; use **Listi > Find files…** for that.
   The filter is a literal name match, not a wildcard expression.
 - **Keyboard selection:** Space toggles the focused entry; icon views also
   support arrows, Shift+arrows for range selection, Home/End and Enter to open.
@@ -150,7 +150,7 @@ filter nor searches inside folders.
 
 In a local Files panel with a name filter applied, **Select > Use filter as selection**
 selects the visible matches and clears the filter so you can see the rest of the
-folder. It uses the current literal or Glob mode without asking for another pattern.
+folder. It uses the current Literal, Glob, or Regex mode without asking for another pattern.
 If there are no selectable matches, it leaves the filter and selection alone.
 
 Panels offer details, icon and thumbnail views, history, saved places and optional

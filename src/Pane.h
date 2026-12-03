@@ -7,6 +7,7 @@
 #include "PaneModel.h"
 #include "ScanRows.h"
 #include "PaneNavigationState.h"
+#include "QuickNameFilter.h"
 #include "SavedPlaces.h"
 #include "FileSearch.h"
 #include <Button.h>
@@ -25,7 +26,6 @@ class PaneSidebar;
 class MillerColumns;
 class WrappedLabel;
 class BCardView;
-class BCheckBox;
 class BGroupView;
 class BSplitView;
 class BMenuField;
@@ -203,7 +203,8 @@ private:
                        int64 connectionAttempt = 0, bool showMusic = false);
   void UpdateNavigation();
   BTextControl *filter;
-  BCheckBox *globFilter;
+  BMenuField *filterMode;
+  Listi::QuickNameFilterState nameFilter;
   BButton *clearFilter, *clearEmptyFilter;
   WrappedLabel *status;
   bool navigationFailed = false;
@@ -244,10 +245,11 @@ private:
   std::map<std::string, std::pair<int64_t, int64_t>> savedSelection;
   BMessage columnAction;
   Listi::SearchHit reveal;
-  bool GlobFilterAvailable() const { return path[0] == '/' && !IsSearchList(); }
+  bool FilterModesAvailable() const { return path[0] == '/' && !IsSearchList(); }
   bool HasActiveLocalNameFilter() const;
-  bool GlobFilterEnabled() const;
-  Listi::QuickNameFilter CurrentNameFilter() const;
+  Listi::NameFilterMode FilterMode() const;
+  void SetFilterMode(Listi::NameFilterMode);
+  const Listi::QuickNameFilter &CurrentNameFilter() const;
   void ApplyFilter();
   void ClearRows();
 };

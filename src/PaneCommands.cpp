@@ -37,9 +37,11 @@ void Pane::BindTransferDestination(Listi::Job &job) const {
 }
 
 bool Pane::HasActiveLocalNameFilter() const {
-  return GlobFilterAvailable() && !einn && SelectionRevision() >= 0 &&
+  const auto &applied = CurrentNameFilter();
+  return FilterModesAvailable() && !einn && SelectionRevision() >= 0 &&
       !directoryRefreshPending && !refreshPending && !mediaReadSuspended &&
-      filter->Text()[0] != '\0';
+      nameFilter.Error().empty() && applied.Active() &&
+      applied.Query() == filter->Text() && applied.Mode() == FilterMode();
 }
 
 bool Pane::BindFilterSelection(BMessage &command) const {
@@ -47,7 +49,7 @@ bool Pane::BindFilterSelection(BMessage &command) const {
       command.AddInt32("pane", id) == B_OK &&
       command.AddInt64("revision", SelectionRevision()) == B_OK &&
       command.AddString("filter", filter->Text()) == B_OK &&
-      command.AddBool("glob", GlobFilterEnabled()) == B_OK;
+      command.AddInt32("filterMode", static_cast<int32>(FilterMode())) == B_OK;
 }
 
 bool Pane::HandleSelectionCommand(const BMessage &request, InlineAction &prompt,
@@ -57,7 +59,7 @@ bool Pane::HandleSelectionCommand(const BMessage &request, InlineAction &prompt,
     if (!HasActiveLocalNameFilter() || request.GetInt32("pane", -1) != id ||
         request.GetInt64("revision", -1) != SelectionRevision() ||
         std::string_view(request.GetString("filter", "")) != filter->Text() ||
-        request.GetBool("glob", false) != GlobFilterEnabled()) {
+        request.GetInt32("filterMode", -1) != static_cast<int32>(FilterMode())) {
       SetStatus("The panel or filter changed. Selection unchanged.");
     } else if (!entries.SelectFilteredLocal(CurrentNameFilter())) {
       SetStatus("No selectable local matches. Filter and selection unchanged.");
