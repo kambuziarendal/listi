@@ -43,6 +43,7 @@ public:
   // only wakeups; a lost message must not strand a clipboard lease.
   std::vector<BMessage> TakeEvents(bool copyCompletionSound = false);
   void PresentEvent(BMessage &);
+  int64 PendingDecision(std::string *jobLabel = nullptr);
   bool Busy() const { return count.load() > 0; }
   bool Pause(int64 operation);
   bool CancelOperation(int64 operation);

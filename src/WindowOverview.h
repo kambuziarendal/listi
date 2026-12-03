@@ -8,7 +8,7 @@
 
 namespace Listi {
 inline constexpr uint32 kNameWindow = 'wnam', kUseFolderName = 'waut',
-                        kOpenWindowOverview = 'wovw', kShowLayoutGuide = 'wgde';
+                        kOpenWindowOverview = 'wovw', kOpenDecisions = 'wdcn', kAttendDecision = 'wsjd', kShowLayoutGuide = 'wgde';
 
 // Only independent working surfaces participate. Prompts, popup menus and
 // background loopers are not destinations; their existing ownership is unchanged.
@@ -24,6 +24,8 @@ public:
   const std::string &Alias() const { return alias; }
   void SetAlias(const std::string &value) { alias = value; Publish(); }
   void SetCopyFolder(const std::string &path, const NodeIdentity &);
+  void SetPendingDecision(int64 request, const std::string &label);
+  void RaiseWindow();
   void PickCopyFolder(Job job);
   bool HandleCopyFolder(BMessage &, Job &);
   void Describe(const std::string &automaticTitle, const std::string &location,
@@ -32,9 +34,9 @@ public:
   bool HandleWindowAction(BMessage *);
 
 private:
-  std::string automatic, location, alias, setName, copyFolder;
+  std::string automatic, location, alias, setName, copyFolder, decisionLabel;
   const std::string kind;
-  int64 id;
+  int64 id, pendingDecision = 0;
   bool modified = false;
   BMessenger nameDialog;
   std::unique_ptr<Job> pendingCopy;
@@ -47,5 +49,5 @@ private:
 
 struct BrowserChoice { std::string label; BMessenger target; int64 id; };
 std::vector<BrowserChoice> WorkingSetChoices();
-BMessenger OpenWindowOverview(WorkingWindow &, BMessenger previous);
+BMessenger OpenWindowOverview(WorkingWindow &, BMessenger previous, bool decisionsOnly = false);
 }

@@ -97,6 +97,8 @@ archive, member and destination names, not passwords, staged paths or tool outpu
 
 ## Operations and copy conflicts
 
+If a job is waiting for an answer in another browser window, choose **Listi > Pending job decisions…** in any browser. Select the job and choose **Show decision** to bring its original Operations controls forward. Opening the list does not answer the question or enqueue the job again. You can close the browsing window you used to find the job; the window that started it still owns its queue.
+
 - **Operations:** file jobs appear at the bottom of the browser by default. To make progress, errors and conflict prompts easier to see, choose the separate window in Settings. You can stack, tile or minimize it. A decision appears at the top of its browser. Choose **Review decision** to answer it. A stacked Operations tab may come forward; a detached window does not take focus. The same job controls are available in either location: pause/resume,
   cancel, skip a conflict or choose **Keep both** when offered. For a local copy
   or move onto an existing regular file, Keep both gives the incoming file a

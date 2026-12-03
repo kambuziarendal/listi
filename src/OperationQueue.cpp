@@ -1147,6 +1147,12 @@ void OperationQueue::SetSeparateWindow(bool value) {
     view->SetCompact(compact);
   }
 }
+int64 OperationQueue::PendingDecision(std::string *jobLabel) {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!awaitingAnswer || cancel || stopping || answer >= 0) return 0;
+  if (jobLabel && runningName) *jobLabel = runningName->brief;
+  return conflictSerial;
+}
 void OperationQueue::Show(bool reviewSaved) {
   std::optional<BAutolock> lock;
   if (popup && !lock.emplace(popup).IsLocked())
