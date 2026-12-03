@@ -350,26 +350,10 @@ class MainWindow : public Listi::WorkingWindow {
     }
     if (char tab = Listi::WindowKeyFilter::TabShortcut(action, focus))
       keys = std::string("Command+Option+") + tab;
-    if (prefs.commanderKeys) {
-      int number = Listi::WindowKeyFilter::CommanderFunctionKey(action, focus);
-      if (number) keys += (keys.empty() ? "F" : " or F") + std::to_string(number);
-    }
     if (keys.empty()) return;
     shortcutHint->SetMessage((std::string(item->Label()) + ": " + keys).c_str());
     Listi::SetViewVisible(shortcutHint, true);
     shortcutHintUntil = system_time() + 2500000;
-  }
-  bool RunCommanderAction(uint32 action, BView *focus) {
-    if (!prefs.commanderKeys || actionArea->Pending())
-      return false;
-    // Run synchronously: another focus or selection must not retarget the key.
-    split->FollowFocus(focus);
-    UpdateTransferTarget();
-    if (split->AllowsCommand(action) && menu->FindItem(action)->IsEnabled()) {
-      BMessage command(action);
-      MessageReceived(&command);
-    }
-    return true;
   }
   void ApplyWorkspace() {
     const bool einn = prefs.workspace == Workspace::einn;
@@ -889,7 +873,6 @@ class MainWindow : public Listi::WorkingWindow {
       changes.RemoveName("separateWindows");
       changes.RemoveName("alwaysFolderTabs");
       changes.RemoveName("operationsInWindow");
-      changes.RemoveName("commanderKeys");
       changes.RemoveName("shortcutHints");
       if (!prefs.shortcutHints) HideShortcutHint();
       changes.RemoveName("dismissMediaHint"); // Visibility only; no directory rescan needed.
@@ -957,11 +940,7 @@ public:
     // Suspended tabs outlive the active panes' per-directory subscriptions.
     watch_node(nullptr, B_WATCH_MOUNT, BMessenger(this));
     queue.Start();
-    AddCommonFilter(Listi::CreateFolderPeekFilter(prefs.commanderKeys));
-    AddCommonFilter(new Listi::WindowKeyFilter(
-        [this](uint32 action, BView *focus) {
-          return RunCommanderAction(action, focus);
-        }));
+    AddCommonFilter(new Listi::WindowKeyFilter);
 
     Apply();
     PublishPlaces();

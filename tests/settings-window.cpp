@@ -123,11 +123,7 @@ int main() {
     auto *hints = dynamic_cast<BCheckBox *>(window->FindView("shortcut hints"));
     check(hints && hints->Value() == B_CONTROL_OFF, "Workflow leaves shortcut hints off by default");
     if (hints) hints->SetValue(B_CONTROL_ON);
-    auto *commander = dynamic_cast<BCheckBox *>(window->FindView("commander keys"));
-    check(commander && commander->Value() == B_CONTROL_OFF,
-          "Workflow leaves Commander shortcuts off by default");
-    if (commander)
-      commander->SetValue(B_CONTROL_ON);
+    check(!window->FindView("commander keys"), "Workflow has no function-key option");
     check(select(3, "Applications"),
           "Applications can be opened at narrow width");
     auto editor =
@@ -206,6 +202,5 @@ int main() {
         "corrected font family and retained size are applied together");
   check(prefs.operationsInWindow, "the separate operations option survives Settings Save");
   check(prefs.shortcutHints, "Workflow saves the chosen shortcut hints setting");
-  check(prefs.commanderKeys, "Commander shortcuts survive Settings Save");
   return failures ? 1 : 0;
 }

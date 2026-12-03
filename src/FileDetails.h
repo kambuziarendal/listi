@@ -8,7 +8,6 @@ class PaneModel;
 struct Preferences;
 class FileDetails : public BView {
 public:
-  virtual PaneEntry *EntryAtScreen(BPoint) const = 0;
   virtual PaneEntry *ScrollRow(const std::string *path, float &top) = 0;
   using BView::BView;
   virtual std::vector<PaneEntry *> DisplayedRows() const = 0;

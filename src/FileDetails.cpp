@@ -569,12 +569,6 @@ public:
     list = new DetailsList(pane, state, p);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0).Add(list);
   }
-  PaneEntry *EntryAtScreen(BPoint screen) const override {
-    auto *surface = list->ScrollView();
-    const auto point = surface->ConvertFromScreen(screen);
-    auto *row = surface->Bounds().Contains(point) ? static_cast<FileRow *>(list->RowAt(point)) : nullptr;
-    return row ? row->entry : nullptr;
-  }
   ~DetailsView() { list->syncing = true; }
   std::vector<PaneEntry *> DisplayedRows() const override {
     std::vector<PaneEntry *> result;

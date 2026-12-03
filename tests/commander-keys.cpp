@@ -165,6 +165,11 @@ int main() {
       const auto paths = pane.Selected();
       return paths.size() == 1 && fs::path(paths.front()).filename() == leaf;
     };
+    auto invoke = [&](uint32 action) {
+      window->MenusBeginning();
+      auto *item = static_cast<BMenuBar *>(window->FindView("menu"))->FindItem(action);
+      return item && item->IsEnabled() && static_cast<BInvoker *>(item)->Invoke() == B_OK;
+    };
     // A synchronous reply queued behind the keystrokes makes negative checks
     // observe the window after its actual key filter has run.
     auto barrier = [&] {
@@ -178,7 +183,7 @@ int main() {
                    Key(*window, B_F7_KEY);
           }) && barrier() && with([&] { return !window->FindView("question"); }) &&
           !fs::exists(rightPath / "copy.txt") && !fs::exists(leftPath / "New folder"),
-          "normal function keys do nothing with the default setting");
+          "function keys never trigger file actions on a fresh profile");
 
     BMessage setting(kSharedPreferences);
     setting.AddBool("commanderKeys", true);
@@ -210,29 +215,35 @@ int main() {
           !fs::exists(rightPath / "copy.txt") &&
           Read(leftPath / trashName) == "trash payload",
           "empty selection cannot copy or trash files");
-    Check(with([&] { return select(left, "copy.txt") && Key(*window, B_F5_KEY); }) &&
+    Check(with([&] {
+            return select(left, "copy.txt") && Key(*window, B_F5_KEY) &&
+                   Key(*window, B_F6_KEY) && Key(*window, B_F7_KEY) && Key(*window, B_F8_KEY);
+          }) && barrier() && with([&] { return !window->FindView("question"); }) &&
+          Read(leftPath / "copy.txt") == "copy payload" && !fs::exists(rightPath / "copy.txt"),
+          "an old enabled preference cannot copy, move, prompt or trash the selected file");
+    Check(with([&] { return select(left, "copy.txt") && invoke(kCopy); }) &&
           Await([&] { return completed("Copy: 1 completed, 0 skipped, 0 errors"); }) &&
           Read(rightPath / "copy.txt") == "copy payload" &&
           Read(leftPath / "copy.txt") == "copy payload",
-          "F5 copies from the focused file list and preserves the original");
+          "Files > Copy copies from the focused file list and preserves the original");
     const std::string moveSummary =
         "Move: 1 completed, 0 skipped, 0 errors\nHistorical local move. Destination folder: " +
         leftPath.string() +
         "\nSelected entries: 1. Source and destination have not been checked again.";
-    Check(whenReady([&] { return select(right, "move.txt") && Key(*window, B_F6_KEY); }) &&
+    Check(whenReady([&] { return select(right, "move.txt") && invoke(kMove); }) &&
           Await([&] { return completed(moveSummary.c_str()); }) &&
           !fs::exists(rightPath / "move.txt") && Read(leftPath / "move.txt") == "move payload",
-          "F6 follows the focused right file list and moves into the left folder");
+          "Move follows the focused right file list and moves into the left folder");
 
     Check(whenReady([&] {
             right.FocusList();
-            return Key(*window, B_F7_KEY);
+            return invoke(kMkdir);
           }) && Await([&] {
             return with([&] {
               return PromptContains(*window, "Create in: " + rightPath.string());
             });
           }) && !fs::exists(rightPath / "New folder"),
-          "F7 uses the normal new-folder prompt without an early write");
+          "New folder uses the normal new-folder prompt without an early write");
     Check(with([&] {
             return select(left, trashName) && Key(*window, B_F8_KEY);
           }) && barrier() && with([&] {
@@ -250,11 +261,11 @@ int main() {
           }) && Await([&] { return completed("Create directory: 1 completed, 0 skipped, 0 errors"); }) &&
           fs::is_directory(rightPath / "commander folder") &&
           !fs::exists(leftPath / "commander folder"),
-          "confirming F7 creates only the requested directory");
+          "confirming New folder creates only the requested directory");
 
     auto showTrash = [&] {
       return whenReady([&] {
-        return select(left, trashName) && Key(*window, B_F8_KEY);
+        return select(left, trashName) && invoke(kDelete);
       }) && Await([&] {
         return with([&] { return PromptContains(*window, "You can restore from Trash"); });
       });
@@ -262,11 +273,11 @@ int main() {
     Check(showTrash() && Read(leftPath / trashName) == "trash payload" &&
           with([&] { return Click(*window, "Cancel"); }) && barrier() &&
           Read(leftPath / trashName) == "trash payload" && !fs::exists(trashed),
-          "F8 opens the ordinary reversible confirmation; Cancel leaves the file put");
+          "Move to Trash opens the ordinary reversible confirmation; Cancel leaves the file put");
     Check(showTrash() && with([&] { return Click(*window, "Move to Trash"); }) &&
           Await([&] { return completed("Move to Trash: 1 completed, 0 skipped, 0 errors"); }) &&
           !fs::exists(leftPath / trashName) && Read(trashed) == "trash payload",
-          "accepting F8 moves the exact file to Trash without deleting its data");
+          "accepting Move to Trash moves the exact file to Trash without deleting its data");
     Check(Listi::RestoreFromTrash(trashed.string()) == (leftPath / trashName).string(),
           "restore only the disposable Trash fixture");
 
@@ -279,7 +290,7 @@ int main() {
                   window->FindView(Listi::TerminalName(0)));
               return terminal && terminal->Active() && terminal->HasFocus();
             });
-          }), "focus the normal docked terminal with Commander enabled");
+          }), "focus the normal docked terminal with a legacy setting");
     Check(with([&] {
             auto *screen = terminal->FindView("terminal screen");
             BMessage command(B_KEY_DOWN), enter(B_KEY_DOWN);
@@ -299,7 +310,7 @@ int main() {
           }) && Await([&] { return Read(terminalBytes) == "\x1b[19~\x1b[24~"; }) &&
           with([&] { return !window->FindView("question"); }) &&
           Read(leftPath / trashName) == "trash payload",
-          "F8 (Commander on) and F12 (off) reach the terminal child without invoking Listi actions");
+          "F8 and F12 reach the terminal child without invoking Listi actions");
     Check(with([&] {
             window->MessageReceived(&setting);
             BMessage close(Listi::kCloseTerminal);
@@ -343,7 +354,7 @@ int main() {
             return field;
       return nullptr;
     };
-    auto offer = [&](bool useKey, const char *expected) {
+    auto offer = [&](const char *expected) {
       auto *menu = static_cast<BMenuBar *>(window->FindView("menu"));
       auto *item = menu->FindItem(kMkdir);
       // The worker can publish the directory before the pane finishes its
@@ -352,28 +363,28 @@ int main() {
         if (!item->IsEnabled() || window->FindView("question"))
           return false;
         active.FocusList();
-        return useKey ? Key(*window, B_F7_KEY) : static_cast<BInvoker *>(item)->Invoke() == B_OK;
+        return invoke(kMkdir);
       }) && Await([&] { return with([&] {
         auto *field = nameField();
         return field && !strcmp(field->Text(), expected) &&
                PromptContains(*window, "Create in: " + empty.string());
       }); });
       if (!offered) with([&] {
-        fprintf(stderr, "%s New folder: expected=%s actual=%s folder=%s enabled=%d scanning=%d selected=%zu\n",
-                useKey ? "F7" : "Files >", expected, nameField() ? nameField()->Text() : "(no prompt)",
+        fprintf(stderr, "Files > New folder: expected=%s actual=%s folder=%s enabled=%d scanning=%d selected=%zu\n",
+                expected, nameField() ? nameField()->Text() : "(no prompt)",
                 active.Path(), item->IsEnabled(), active.IsScanning(), active.Selected().size());
         return true;
       });
       return offered;
     };
-    Check(offer(false, "New folder") && fs::is_empty(empty) &&
+    Check(offer("New folder") && fs::is_empty(empty) &&
           with([&] { return Click(*window, "Create folder"); }) &&
           Await([&] { return fs::is_directory(empty / "New folder"); }),
           "Files > New folder offers the base name in an empty folder and creates it only on confirmation");
     std::ofstream(empty / "New folder 2") << "occupied";
     fs::create_symlink("absent", empty / "New folder 3");
     fs::create_directory(empty / "New folder 5"); // A gap, not highest plus one.
-    Check(offer(true, "New folder 4"), "F7 skips a directory, a file and a dangling link");
+    Check(offer("New folder 4"), "New folder skips a directory, a file and a dangling link");
     std::ofstream(empty / "New folder 4") << "concurrent";
     Check(with([&] { return Click(*window, "Create folder"); }) &&
           Await([&] { return with([&] {
@@ -392,7 +403,7 @@ int main() {
           Read(empty / "New folder 4") == "concurrent" && fs::is_empty(empty / "New folder 5") &&
           !fs::exists(empty / "New folder 6"),
           "edited name is created verbatim; all original entries and competing bytes survive");
-    Check(offer(false, "New folder 6") && with([&] { return Click(*window, "Create folder"); }) &&
+    Check(offer("New folder 6") && with([&] { return Click(*window, "Create folder"); }) &&
           Await([&] { return fs::is_directory(empty / "New folder 6"); }),
           "confirming the next numbered suggestion creates exactly that directory");
     Check(window->Lock(), "close the disposable Commander browser");

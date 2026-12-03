@@ -9,13 +9,11 @@
 #include <TextView.h>
 #include <Window.h>
 #include <cstring>
-#include <utility>
 
 namespace {
 struct TabBinding { char key; uint32 command; };
 constexpr TabBinding tabBindings[] = {{'T', Listi::kTabNew}, {'W', Listi::kTabClose},
                                      {'[', Listi::kTabPrevious}, {']', Listi::kTabNext}};
-constexpr uint32 commanderActions[] = {kCopy, kMove, kMkdir, kDelete};
 
 Pane *OwningPane(BView *view) {
   for (; view; view = view->Parent())
@@ -39,17 +37,7 @@ char WindowKeyFilter::TabShortcut(uint32 action, BView *focus) {
   return 0;
 }
 
-int WindowKeyFilter::CommanderFunctionKey(uint32 action, BView *focus) {
-  auto *pane = OwningPane(focus);
-  if (!(pane ? pane->FileListContains(focus) : InFlatResults(focus)))
-    return 0;
-  for (int i = 0; i < 4; ++i)
-    if (commanderActions[i] == action) return 5 + i;
-  return 0;
-}
-
-WindowKeyFilter::WindowKeyFilter(CommanderAction commanderAction)
-    : BMessageFilter(B_KEY_DOWN), commanderAction(std::move(commanderAction)) {}
+WindowKeyFilter::WindowKeyFilter() : BMessageFilter(B_KEY_DOWN) {}
 
 filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   const char *bytes = m->GetString("bytes", "");
@@ -133,18 +121,6 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   }
   // Browsing-only shortcuts: text fields and inline questions retain their
   // own editing keys. Resolve the actual focused pane, not a queued role.
-  if (bytes[0] == B_FUNCTION_KEY) {
-    const int32 key = m->GetInt32("key", 0);
-    if (text || (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY |
-                              B_SHIFT_KEY | B_MENU_KEY)) ||
-        key < B_F5_KEY || key > B_F8_KEY)
-      return B_DISPATCH_MESSAGE;
-    const uint32 action = commanderActions[key - B_F5_KEY];
-    if (CommanderFunctionKey(action, focus) && m->GetInt32("be:key_repeat", 0) == 0 &&
-        commanderAction(action, focus))
-      return B_SKIP_MESSAGE;
-    return B_DISPATCH_MESSAGE;
-  }
   if (!text && window && OwningPane(window->CurrentFocus()) &&
       (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY | B_SHIFT_KEY)) ==
           (B_COMMAND_KEY | B_OPTION_KEY)) {
