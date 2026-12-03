@@ -8,12 +8,22 @@ This guide covers **Listi 0.38.2-1 for Haiku**. For the earlier public alpha, se
 - [Open two folders or save a working set](#window-names-and-layouts) · [Move a tab to another window](#folder-tabs)
 - [Copy or move a selection and check the result](#panels-and-jobs) · [Compare two folders](#folder-comparison)
 - [Find files across folders](#filtering-and-search) · [Collect originals on the Shelf](#navigation-selection-and-native-tools)
+- [Music, video, audiobooks and photos](#music-video-audiobooks-and-photos)
 - [Preview or edit a file](#inspect-and-edit-a-file) · [Work inside an archive](#archives) · [Connect to a server](#network-locations)
 - [Save and restore a folder version](#manual-folder-history) · [Set up automatic history](#automatic-folder-history-optional)
 - [Read an interrupted FTP download report](#read-an-interrupted-ftp-download-report) · [Undo or redo a file action](#undo-and-redo-file-actions)
 - [Read a panel selection with hey](#read-a-file-selection-with-haiku-hey) · [Complete scripting guide](SCRIPTING.md)
 
 For a shorter introduction, see the [feature tour](FEATURES.md). The [screenshot notes](screenshots/CREDITS.md) identify the builds shown; some controls differ between versions.
+
+## Music, video, audiobooks and photos
+
+- **Play a folder:** Select a local song or video and choose [View → Play from this folder…](#folder-player). The player continues in pane order. To keep a list for later, export a playlist from Album view instead.
+- **Make a playlist:** In [View → Album view…](#albums-and-m3u8-playlists), Command-click the tracks you want and choose **Export Selected Tracks…**. The M3U8 lists them in display order and points to the original files.
+- **See artist names:** In a local Details folder containing mostly audio, choose [View → Music columns (Artist, Title, Album, Track)](#music-and-mail-columns). Listi reads Haiku attributes and local tags without looking anything up online.
+- **Resume a book or find an episode:** Open your library folder and choose [View → Audiobooks… or View → Podcasts…](SPOKEN.md). Resume a book at its saved part and time, choose an embedded chapter when available, or find unplayed episodes.
+- **Find subtitles:** [Add a subtitle beside a video](#subtitles) or choose **Files → Download subtitles…** to look for timed captions on Wikimedia Commons or Internet Archive.
+- **Browse pictures by date:** Open a local picture folder and choose [View → Photo calendar…](#photo-calendar). Browse by day, month or year using JPEG capture dates. Photos without a usable date appear under **Unknown**.
 
 ## Window names and layouts
 
@@ -1166,6 +1176,8 @@ unavailable values sort before numbers, which sort before text. Numbers sort
 by value; numeric-looking strings remain text. Long values are previews, not
 editors.
 
+### Albums and M3U8 playlists
+
 Open a local music folder and choose **View → Album view…**. The window
 groups local music tracks by album and disc, then orders them by track
 number. It also reads immediate disc folders such as `CD1` or `Disc 2`.
@@ -1232,6 +1244,8 @@ in display order, not click order. Its absolute paths still work if you move
 the playlist, but not if you move the music. Pick a new filename: cancelling
 writes nothing, and even confirming replacement cannot overwrite an existing
 file. A changed track or a path that cannot fit on a UTF-8 line is rejected.
+
+### Music and mail columns
 
 Two **View** commands offer columns suited to the current local Details
 panel. Neither applies automatically:
@@ -1953,6 +1967,8 @@ cannot read it. Those versions preserve the file and disable saved-search change
 upgrading restores access. Do not replace the store with a stale backup merely
 to make an older version read it.
 
+### Photo calendar
+
 In a local picture folder, choose **View → Photo calendar…**. Group by Day,
 Month or Year, then choose a date and a filename to see its image. The calendar
 reads this folder only. It uses the JPEG EXIF capture date, not the file's
@@ -1999,6 +2015,8 @@ Collect makes exclusive copies and keeps the confirmed originals in Haiku
 Trash. Allow space for the copies. An occupied target or stale preview is
 not permission to replace anything. After a partial result, inspect the
 reported destinations and Trash before previewing again.
+
+### Subtitles
 
 To add subtitles yourself, put the file beside the video. For example,
 `Island.S02E03.nb.srt` belongs next to `Island.S02E03.mp4`. SRT, VTT and ASS
