@@ -8,6 +8,8 @@ Published 2026-12-03.
 
 Changes since the [0.38.0-51 public alpha](#0380-51-public-alpha). The intermediate 0.38.1-1 candidate was not released separately. See the [qualification notes](docs/VERIFICATION.md#0382-1-alpha-qualification); the [release record](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1) is the source for the published package and its SHA-256.
 
+**Upgrading from 0.38.0-51?** You can now undo local file jobs, script selections with `hey`, and compare a TAR with a folder without extracting it. Transfer reports, duplicate checks and checksum tools help you verify results; the folder player handles full audio and video without leaving Listi.
+
 ### File workflows
 
 - In **Files**, undo or redo up to ten jobs per window, including bulk renames. Eligible ordinary renames and same-volume moves on the boot BFS volume do not read the file contents to record history. A grouped job is one step. Listi identifies the file again before replay and refuses occupied names; if only some completed files are covered, it asks before acting.
