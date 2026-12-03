@@ -608,7 +608,7 @@ public:
       EnableCopy();
       auto row = static_cast<Row *>(rows->CurrentSelection());
       if (!row || row->index >= result.entries.size()) {
-        detail->SetText("");
+        if (!result.projectCopies) detail->SetText("");
         return;
       }
       auto &e = result.entries[row->index];

@@ -20,7 +20,7 @@ def click(control):
 def text(control):
     view = ("of", "View", control, *dialog)
     length = int(hey("count", "Text", *view) or 0)
-    return hey("get", "Text", "[0", "to", f"{length - 1}]", *view) if length else ""
+    return hey("get", "Text", "[0", "to", f"{length}]", *view) if length else ""
 
 
 def review():
@@ -57,7 +57,10 @@ def check_project(root):
         hey("set", "DestinationPath", "of", "Window", window, "to", destination)
         wait(lambda: hey("get", "DestinationPath", "of", "Window", window) == str(destination)
              and hey("get", "PathReady", "of", "Window", window) == "true", "both panels ready")
-        menu(window, "Compare folders...", "View")
+        bar = ("of", "MenuBar", "of", "Window", window)
+        view = next(i for i in range(int(hey("count", "MenuItem", *bar)))
+                    if hey("get", "Label", "of", "MenuItem", i, *bar) == "View")
+        menu(window, "Compare folders...", view)
         wait(lambda: hey("get", "Enabled", "of", "View", "review project copies", *dialog) == "true",
              "project plan available from View menu")
         with ExitStack() as stack:
@@ -99,6 +102,12 @@ def check_project(root):
         assert set(destination.iterdir()) == set(before)
         for path, (stat, content) in before.items():
             assert os.path.samestat(path.stat(), stat) and path.read_bytes() == content
+        for name in ["stale-source.incoming", "stale-target.incoming"]:
+            (destination / name).write_bytes(b"already reviewed")
+        click("review project copies")
+        receipt("No project files are ready to copy.")
+        assert hey("get", "Enabled", "of", "View", "confirm compared copy", *dialog) == "false"
+        assert "Not planned:" in text("compare detail")
         print("PASS original bytes, identities, attributes and unrelated files; late name and changed revisions preserved")
     finally:
         if process.poll() is None:
