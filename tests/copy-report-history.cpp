@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include "CopyReportHistory.h"
 #include "ComparedCopyJob.h"
+#include "FileRevisionKey.h"
+#include <algorithm>
 #include <cassert>
+#include <csignal>
+#include <sys/wait.h>
+#include <sqlite3.h>
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
@@ -73,6 +78,104 @@ static void TestInterruptedSelection(const fs::path &base) {
   std::ofstream(dst / "A") << "edited delivery";
   assert(ReviewCopyRemainder(*saved).description.find("Previous delivery cannot be verified") != std::string::npos);
   puts("PASS interrupted local copy reopened: grouped remaining files, unchanged delivery not replayed, stale inputs and occupied outputs excluded");
+}
+
+static void TestCrashPlan(const fs::path &base) {
+  const auto source = base / "plan-source", target = base / "plan-target";
+  fs::create_directory(source);
+  fs::create_directory(target);
+  Job job{Action::Copy, {}, target.string()};
+  std::map<std::string, std::string> revisions;
+  struct stat observed;
+  assert(lstat(target.c_str(), &observed) == 0);
+  job.expectedDestination = {int32_t(observed.st_dev), int64_t(observed.st_ino)};
+  for (const auto name : {"A", "B", "C", "D"}) {
+    auto path = source / name;
+    job.sources.push_back(path.string());
+    std::ofstream(path) << name;
+    assert(lstat(path.c_str(), &observed) == 0);
+    revisions.emplace(path.string(), FileRevisionKey(observed));
+  }
+
+  // The native runner lazily allocates a private settings directory. Both
+  // sides of the fork must observe the same directory and lock file.
+  (void)SavedCopyReports();
+  int boundary[2];
+  assert(pipe(boundary) == 0);
+  const auto child = fork();
+  assert(child >= 0);
+  if (child == 0) {
+    close(boundary[0]);
+    CopyPlanJournal journal;
+    assert(!journal.Start(job, revisions).empty());
+    journal.Begin(job.sources[0]);
+    std::ofstream(target / "A") << "A";
+    assert(lstat((target / "A").c_str(), &observed) == 0);
+    journal.Confirm({job.sources[0], (target / "A").string(), "copied", "", {}, "",
+                     FileRevisionKey(observed)});
+    journal.Begin(job.sources[1]);
+    // The final name exists, but the writer dies before its confirmation record.
+    std::ofstream(target / "B") << "B";
+    const auto path = journal.DirectoryPath() + "/plan.sqlite";
+    // Spill an uncommitted receipt to force a hot rollback journal. A killed
+    // writer's attempted confirmation must not replace the committed state.
+    sqlite3 *db = nullptr;
+    assert(sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+    assert(sqlite3_exec(db, "BEGIN IMMEDIATE; UPDATE entries SET status='copied' WHERE id=2;",
+                       nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(sqlite3_db_cacheflush(db) == SQLITE_OK && fs::exists(path + "-journal"));
+    assert(write(boundary[1], path.data(), path.size()) == ssize_t(path.size()));
+    close(boundary[1]);
+    for (;;) pause();
+  }
+
+  close(boundary[1]);
+  std::string path;
+  char chunk[256];
+  ssize_t length;
+  while ((length = read(boundary[0], chunk, sizeof(chunk))) > 0)
+    path.append(chunk, length);
+  close(boundary[0]);
+  const auto active = SavedCopyReports();
+  const bool writerHidden = std::find(active.begin(), active.end(), path) == active.end();
+  assert(kill(child, SIGKILL) == 0);
+  int status;
+  assert(waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+  assert(writerHidden && length == 0 && !path.empty());
+  const auto saved = SavedCopyReports();
+  assert(std::find(saved.begin(), saved.end(), path) != saved.end());
+  const auto folder = fs::path(path).parent_path();
+  assert(!fs::exists(folder / "report.sqlite"));
+
+  std::string title, summary;
+  assert(fs::exists(path + "-journal"));
+  auto plan = JobReportStore::OpenSnapshot(path, title, summary, 1);
+  assert(!fs::exists(path + "-journal"));
+  const auto receipt = plan->Page(0, 4);
+  assert(!receipt.incomplete && receipt.total == 4 && receipt.outcomes.size() == 4);
+  assert(receipt.outcomes[0].status == "copied");
+  assert(receipt.outcomes[1].status == "outcome unknown");
+  assert(receipt.outcomes[2].status == "unprocessed");
+  assert(receipt.outcomes[3].status == "unprocessed");
+  // An uncertain entry has no authority even if its name is empty again.
+  fs::rename(target / "B", target / "B-inspected");
+  std::ofstream(source / "C", std::ios::app) << "changed";
+  auto preview = ReviewCopyRemainder(*plan);
+  assert(preview.eligible.size() == 1 && preview.eligible[0].source == job.sources[3]);
+  assert(preview.description.find("1 previous deliveries unchanged") != std::string::npos);
+  assert(preview.description.find("Outcome unknown") != std::string::npos);
+  assert(preview.description.find("Source changed") != std::string::npos);
+  assert(!fs::exists(target / "B") && !fs::exists(target / "D"));
+  assert(Run(PrepareCopyRemainder(preview.eligible), {}).completed == 1);
+  const auto read = [](const fs::path &entry) {
+    std::ifstream data(entry);
+    return std::string(std::istreambuf_iterator<char>(data), {});
+  };
+  assert(read(target / "A") == "A" && read(target / "B-inspected") == "B");
+  assert(!fs::exists(target / "B") && !fs::exists(target / "C") && read(target / "D") == "D");
+  plan.reset();
+  fs::remove_all(folder);
+  puts("PASS dead writer exposes original copy plan, blocks uncertain and stale rows, resumes only the untouched row");
 }
 
 int main() {
@@ -149,6 +252,7 @@ int main() {
   puts("PASS simulated uncertain publication, unprocessed entry and empty historical snapshot never confirm delivery");
   report.reset();
   TestInterruptedSelection(root);
+  TestCrashPlan(root);
   fs::remove_all(root);
   puts("PASS reopened nested-file failure; occupied, replaced-parent and changed-source retries refused");
 }
