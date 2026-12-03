@@ -8,10 +8,11 @@
 
 extern "C" BString __real__Z12SettingsPathPKc(const char *);
 
-// GUI tests create ordinary copy jobs. Never retain their paths in, or prune,
-// the developer's real copy history; leave unrelated settings routing alone.
+// GUI tests create copy jobs and comparison baselines. Keep their paths out
+// of the developer's saved history; leave unrelated settings routing alone.
 inline BString AuditSettingsPath(const char *name) {
-  if (strcmp(name, "Listi_copy_reports") != 0 && strcmp(name, "Listi_copy_timings") != 0)
+  if (strcmp(name, "Listi_copy_reports") != 0 && strcmp(name, "Listi_copy_timings") != 0 &&
+      strcmp(name, "Listi_compare_baseline") != 0)
     return __real__Z12SettingsPathPKc(name);
   struct TempDirectory {
     std::filesystem::path path;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ArchiveJobs.h"
 #include "FolderCompare.h"
+#include "ComparisonBaseline.h"
 #include "Sha256.h"
 #include "UnavailableVolume.h"
 #include <Application.h>
@@ -102,7 +103,12 @@ bool NumericSizeOrder(const std::string &left,
       auto list = dynamic_cast<BColumnListView *>(window->FindView("folder comparison results"));
       if (list && list->CountRows() == 2) {
         if (!requested) {
-          list->SetSortColumn(list->ColumnAt(2), false, true);
+          for (int32 col = 0; col < list->CountColumns(); ++col) {
+            auto *column = list->ColumnAt(col);
+            BString title;
+            column->GetColumnName(&title);
+            if (title == "Left bytes") list->SetSortColumn(column, false, true);
+          }
           requested = true;
         }
         const auto first = static_cast<BStringField *>(list->RowAt(0)->GetField(2));
@@ -116,6 +122,49 @@ bool NumericSizeOrder(const std::string &left,
   }
   target.SendMessage(B_QUIT_REQUESTED);
   return sorted;
+}
+bool HistoryRowsWithoutSelection(const std::string &left, const std::string &right) {
+  const std::map<std::string, std::string> labels = {
+      {"conflict", "Conflict: both changed and contents differ"}, {"one", "Only left content changed"},
+      {"two", "Only right content changed"}, {"match", "Both changed; contents now match"},
+      {"same", "No content change"}, {"new", "No baseline for this file pair"}};
+  for (const auto &row : labels) {
+    if (row.first == "new") continue;
+    put(left + "/" + row.first, "base");
+    put(right + "/" + row.first, "base");
+  }
+  SaveComparisonBaseline(CompareFolders({left, right, true}));
+  for (const char *name : {"conflict", "match", "one", "new"}) put(left + "/" + name, "left");
+  for (const char *name : {"conflict", "two", "new"}) put(right + "/" + name, "right");
+  put(right + "/match", "left");
+  auto window = OpenFolderCompare(left, right);
+  if (!window) return false;
+  BMessenger target(window);
+  if (window->Lock()) {
+    static_cast<BCheckBox *>(window->FindView("compare show matches"))->SetValue(B_CONTROL_ON);
+    window->Unlock();
+  }
+  target.SendMessage('cmha');
+  bool shown = false;
+  for (int i = 0; i < 250 && !shown; ++i) {
+    if (window->LockWithTimeout(20000) == B_OK) {
+      auto *list = static_cast<BColumnListView *>(window->FindView("folder comparison results"));
+      if (list->CountRows() == int32(labels.size()) && !list->CurrentSelection()) {
+        std::map<std::string, std::string> actual;
+        for (int32 j = 0; j < list->CountRows(); ++j) {
+          const auto *row = list->RowAt(j);
+          const auto *name = dynamic_cast<const BStringField *>(row->GetField(0));
+          const auto *history = dynamic_cast<const BStringField *>(row->GetField(5));
+          if (name && history) actual.emplace(name->String(), history->String());
+        }
+        shown = actual == labels;
+      }
+      window->Unlock();
+    }
+    snooze(10000);
+  }
+  target.SendMessage(B_QUIT_REQUESTED);
+  return shown;
 }
 bool ShowsIncompletePath(const std::string &left,
                          const std::string &right, const std::string &blocked) {
@@ -231,6 +280,11 @@ int main() {
           "comparison byte column sorts 2 before 10 and preserves exact displayed bytes");
     unlink((l + "/a").c_str());
     unlink((l + "/b").c_str());
+    std::string historyLeft = root + "/history-left", historyRight = root + "/history-right";
+    mkdir(historyLeft.c_str(), 0700);
+    mkdir(historyRight.c_str(), 0700);
+    check(HistoryRowsWithoutSelection(historyLeft, historyRight),
+          "history column identifies each changed side, conflicts and unknown pairs without selecting a row");
     put(l + "/single", "checked");
     put(r + "/single", "checked");
     auto boundary = CompareFolders({l + "/", r, true, 1});
