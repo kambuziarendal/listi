@@ -1023,11 +1023,15 @@ private:
 
 class OperationWindow : public BWindow {
 public:
-  OperationWindow(BWindow *owner, ProgressView *view)
+  OperationWindow(BWindow *owner, ProgressView *view, BMessenger browser)
       : BWindow(BRect(0, 0, 775, 285), "Listi operations", B_TITLED_WINDOW,
                 B_CLOSE_ON_ESCAPE | B_AUTO_UPDATE_SIZE_LIMITS, owner->Workspaces()),
-        view(view) {
-    BLayoutBuilder::Group<>(this, B_VERTICAL, 0).Add(view);
+        view(view), browser(browser) {
+    restore = new BButton("restore browser", "Show browser", new BMessage(kRestoreCopyOwner));
+    restore->SetTarget(browser);
+    restore->Hide();
+    BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
+        .AddGroup(B_HORIZONTAL).AddGlue().Add(restore).End().Add(view);
     GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     const auto minimum = GetLayout()->MinSize();
     ResizeTo(std::max(minimum.width, 44 * be_plain_font->Size()), minimum.height);
@@ -1040,10 +1044,33 @@ public:
     // Application shutdown calls QuitRequested directly and must not be
     // vetoed by the behavior of the title-bar close button.
     if (message->what == B_QUIT_REQUESTED && target == this) {
-      HidePresentation();
+      if (backgroundOwner) {
+        BMessage restoreBrowser(kRestoreCopyOwner);
+        restoreBrowser.AddBool("dismissOperations", true);
+        browser.SendMessage(&restoreBrowser, static_cast<BHandler *>(nullptr), 0);
+      } else {
+        HidePresentation();
+      }
       return;
     }
     BWindow::DispatchMessage(message, target);
+  }
+
+  bool SetOwnerBackgrounded(bool value) {
+    if (backgroundOwner == value) return true;
+    backgroundOwner = value;
+    Listi::SetViewVisible(restore, value);
+    if (value) {
+      if (IsMinimized()) Minimize(false);
+      if (IsHidden()) Show();
+      if (IsHidden()) {
+        backgroundOwner = false;
+        Listi::SetViewVisible(restore, false);
+        return false;
+      }
+      Activate();
+    }
+    return true;
   }
 
   void ShowInBackground() {
@@ -1060,12 +1087,15 @@ public:
   void HidePresentation() {
     // Closing the presentation never cancels work or loses its reports;
     // keep a decision visible until it is explicitly answered.
-    if (!view->WaitingForDecision() && !IsHidden())
+    if (!backgroundOwner && !view->WaitingForDecision() && !IsHidden())
       Hide();
   }
 
 private:
   ProgressView *view;
+  BMessenger browser;
+  BButton *restore;
+  bool backgroundOwner = false;
 };
 
 OperationQueue::OperationQueue(BMessenger m)
@@ -1134,7 +1164,7 @@ void OperationQueue::SetSeparateWindow(bool value) {
     view->RemoveSelf();
     view->SetCompact(false);
     view->results->SetDetached(true);
-    popup = new OperationWindow(dock->Window(), view);
+    popup = new OperationWindow(dock->Window(), view, main);
     RefreshAttention();
     if (show) {
       popup->Show();
@@ -1153,6 +1183,20 @@ void OperationQueue::SetSeparateWindow(bool value) {
     RefreshAttention();
     view->SetCompact(compact);
   }
+}
+bool OperationQueue::SetOwnerBackgrounded(bool value) {
+  if (!popup) return !value;
+  BAutolock lock(popup);
+  return lock.IsLocked() && popup->SetOwnerBackgrounded(value);
+}
+Listi::CloseWork OperationQueue::WorkForWindowClose() {
+  using Listi::CloseWork;
+  std::lock_guard<std::mutex> lock(mutex);
+  if ((runningOperation && runningDestinationResource < 0) ||
+      std::any_of(jobs.begin(), jobs.end(),
+                  [](const QueuedJob &job) { return job.destinationResource < 0; }))
+    return CloseWork::Other;
+  return runningOperation || !jobs.empty() ? CloseWork::LocalCopies : CloseWork::Idle;
 }
 int64 OperationQueue::PendingDecision(std::string *jobLabel) {
   std::lock_guard<std::mutex> lock(mutex);

@@ -36,7 +36,7 @@ struct WindowInfo {
   int64 id;
   BMessenger target;
   std::string title, kind, location;
-  bool named;
+  bool named, backgroundOperations;
   std::string setName;
   std::string copyFolder;
   NodeIdentity copyNode;
@@ -177,6 +177,8 @@ class Overview : public BWindow {
           auto label = mode == WindowOverviewMode::Decisions
               ? window.decisionLabel + "  ·  " + title
               : title + "  ·  " + window.kind + "  ·  " + window.location;
+          if (window.backgroundOperations)
+            label += "  ·  Background operations";
           if (!window.setName.empty())
             label += "  ·  Set: " + window.setName;
           snapshot.push_back({{window.id, 0}, window.target, std::move(label), window.location,
@@ -357,8 +359,8 @@ void WorkingWindow::PickCopyFolder(Job job) {
   {
     std::lock_guard<std::mutex> guard(registryLock);
     for (const auto &item : windows)
-      if (item.first != id && !item.second.copyFolder.empty() &&
-          item.second.copyNode.inode >= 0)
+      if (item.first != id && !item.second.backgroundOperations &&
+          !item.second.copyFolder.empty() && item.second.copyNode.inode >= 0)
         snapshot.push_back(item.second);
   }
   if (snapshot.empty())
@@ -417,6 +419,12 @@ bool WorkingWindow::HandleCopyFolder(BMessage &message, Job &job) {
 }
 
 void WorkingWindow::RaiseWindow() { Raise(*this); }
+
+void WorkingWindow::SetBackgroundOperations(bool value) {
+  if (backgroundOperations == value) return;
+  backgroundOperations = value;
+  Publish();
+}
 void WorkingWindow::SetPendingDecision(int64 request, const std::string &label) {
   if (request == pendingDecision) return;
   pendingDecision = request;
@@ -435,14 +443,15 @@ void WorkingWindow::Publish() {
   if (title != Title())
     SetTitle(title.c_str());
   std::lock_guard<std::mutex> guard(registryLock);
-  windows[id] = {id, BMessenger(this), title, kind, location, !alias.empty(), setName, copyFolder,
+  windows[id] = {id, BMessenger(this), title, kind, location, !alias.empty(), backgroundOperations,
+                 setName, copyFolder,
                  {copyDevice, copyInode}, copyFolderRevision, pendingDecision, decisionLabel, liveJobs};
   ++revision;
 }
 bool WorkingWindow::HandleWindowAction(BMessage *m) {
   switch (m->what) {
   case kRaise:
-    Raise(*this);
+    RaiseWindow();
     return true;
   case kNameWindow:
     if (!RaiseExisting(nameDialog)) {

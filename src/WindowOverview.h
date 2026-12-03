@@ -30,7 +30,8 @@ public:
   void SetCopyFolder(const std::string &path, const NodeIdentity &);
   void SetPendingDecision(int64 request, const std::string &label);
   void SetLiveVolumeJobs(std::vector<LiveVolumeJob>);
-  void RaiseWindow();
+  virtual void RaiseWindow();
+  void SetBackgroundOperations(bool);
   void PickCopyFolder(Job job);
   bool HandleCopyFolder(BMessage &, Job &);
   void Describe(const std::string &automaticTitle, const std::string &location,
@@ -42,7 +43,7 @@ private:
   std::string automatic, location, alias, setName, copyFolder, decisionLabel;
   const std::string kind;
   int64 id, pendingDecision = 0;
-  bool modified = false;
+  bool modified = false, backgroundOperations = false;
   BMessenger nameDialog;
   std::vector<LiveVolumeJob> liveJobs;
   std::unique_ptr<Job> pendingCopy;

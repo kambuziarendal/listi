@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "BackgroundCopyClose.h"
 #include "Common.h"
 #include "FileActionHistory.h"
 #include "JobReportStore.h"
@@ -13,6 +14,7 @@ class BView;
 class BGroupView;
 class BMessageRunner;
 constexpr uint32 kOpenGuidanceDismissed = 'ogad';
+constexpr uint32 kRestoreCopyOwner = 'rcow';
 class OperationQueue {
 public:
   explicit OperationQueue(BMessenger main);
@@ -30,6 +32,8 @@ public:
   int64 EnqueueBulkRenameUndo();
   void SetCompact(bool);
   void SetSeparateWindow(bool);
+  bool SetOwnerBackgrounded(bool);
+  Listi::CloseWork WorkForWindowClose();
   void Show(bool reviewSaved = false);
   void Collapse();
   void ErrorInfo(const char *, const char *caption = nullptr);

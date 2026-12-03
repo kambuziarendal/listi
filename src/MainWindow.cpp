@@ -118,16 +118,12 @@ void ShowQuitBlocker(const char *text) {
 }
 
 namespace {
-class CLIQuitAlert : public BAlert {
+class CloseAlert : public BAlert {
 public:
-  CLIQuitAlert(BMessenger recipient, uint32 command, bool wholeApp)
-      : BAlert("Close CLI sessions?",
-               wholeApp
-                   ? "Listi has open CLI sessions. Closing them stops their shells and may interrupt running commands."
-                   : "This window has open CLI sessions. Closing them stops their shells and may interrupt running commands.",
-               "Cancel", wholeApp ? "Close CLI and quit" : "Close CLI and window",
-               nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT),
-        result(new BMessage(command), recipient) {
+  CloseAlert(BMessenger recipient, BMessage *message, const char *title,
+             const char *description, const char *action)
+      : BAlert(title, description, "Cancel", action, nullptr,
+               B_WIDTH_AS_USUAL, B_WARNING_ALERT), result(message, recipient) {
     SetShortcut(0, B_ESCAPE);
     SetDefaultButton(ButtonAt(0));
   }
@@ -140,7 +136,11 @@ private:
 } // namespace
 
 BMessenger ConfirmClosingCLIs(BMessenger recipient, uint32 command, bool wholeApp) {
-  auto *alert = new CLIQuitAlert(recipient, command, wholeApp);
+  auto *alert = new CloseAlert(recipient, new BMessage(command), "Close CLI sessions?",
+      wholeApp
+          ? "Listi has open CLI sessions. Closing them stops their shells and may interrupt running commands."
+          : "This window has open CLI sessions. Closing them stops their shells and may interrupt running commands.",
+      wholeApp ? "Close CLI and quit" : "Close CLI and window");
   BMessenger target(alert);
   alert->ShowPrompt();
   return target;
@@ -171,7 +171,7 @@ bool CheckSharedQuitBlockers() {
 }
 
 namespace {
-constexpr uint32 kConfirmWindowCLIQuit = 'wccl';
+constexpr uint32 kConfirmWindowCLIQuit = 'wccl', kConfirmBackgroundCopy = 'wcbc';
 std::atomic<int> browserCount{0};
 class MainWindow : public Listi::WorkingWindow {
   BMessenger overview, decisions, liveJobs, guide;
@@ -212,6 +212,7 @@ class MainWindow : public Listi::WorkingWindow {
   BMessenger cliQuitAlert;
   bool closeCLIOnQuit = false;
   bool operationsWindowSuspended = false;
+  Listi::BackgroundCopyClose backgroundCopyClose;
 
   void PublishPlaces() {
     for (auto pane : panes)
@@ -383,7 +384,7 @@ class MainWindow : public Listi::WorkingWindow {
     split->ApplyWorkspace();
     terminalDock->SetPositionAvailable(!prefs.IsEinn());
     queue.SetCompact(prefs.SinglePane());
-    queue.SetSeparateWindow(prefs.operationsInWindow && !operationsWindowSuspended);
+    ApplyOperationsPresentation();
     if (switchSize) {
       const auto saved = einn ? einnFrame : wideFrame;
       if (saved.IsValid()) {
@@ -779,7 +780,8 @@ class MainWindow : public Listi::WorkingWindow {
         Save();
       }
       panes[which]->MessageReceived(m);
-      Activate();
+      if (backgroundCopyClose.Backgrounded()) RaiseWindow();
+      else Activate();
       split->Focus();
       break;
     }
@@ -893,7 +895,7 @@ class MainWindow : public Listi::WorkingWindow {
       changes.RemoveName("shortcutHints");
       if (!prefs.shortcutHints) HideShortcutHint();
       changes.RemoveName("dismissMediaHint"); // Visibility only; no directory rescan needed.
-      queue.SetSeparateWindow(prefs.operationsInWindow && !operationsWindowSuspended);
+      ApplyOperationsPresentation();
       if (!changes.IsEmpty())
         Apply();
       else if (before.alwaysFolderTabs != prefs.alwaysFolderTabs)
@@ -1161,7 +1163,70 @@ public:
     SetLiveVolumeJobs(queue.LiveVolumeJobs());
   }
 
-  bool CheckQuitBlockers() {
+  bool BackgroundCopyBlocked() {
+    return operationsWindowSuspended || clipboard.Busy() || HasCLIs() ||
+        actionArea->Pending() || PreferencesOpenFor(BMessenger(this)) ||
+        savedNavigation.Saving() || !EditorsAllowClose();
+  }
+
+  bool EditorsAllowClose() {
+    return split->FloatingInspectorAllowsQuit() && InspectorEditorsAllowQuit(this);
+  }
+
+  bool OfferBackgroundCopy() {
+    if (backgroundCopyClose.PromptPending()) return true;
+    const auto work = queue.WorkForWindowClose();
+    if (work != Listi::CloseWork::LocalCopies || BackgroundCopyBlocked())
+      return false;
+    const int64 ticket = backgroundCopyClose.Offer(work);
+    if (!ticket) return false;
+    auto *answer = new BMessage(kConfirmBackgroundCopy);
+    answer->AddInt64("ticket", ticket);
+    auto *alert = new CloseAlert(BMessenger(this), answer, "Continue local copies?",
+        "The file browser will be hidden. Your copies and their results will stay in "
+        "Operations. Use Show browser to reopen this window.", "Continue in Operations");
+    alert->ShowPrompt();
+    return true;
+  }
+
+  void ConfirmBackgroundCopy(BMessage &message) {
+    const auto ticket = message.GetInt64("ticket", 0);
+    if (message.IsSourceRemote() || !backgroundCopyClose.MatchesPrompt(ticket)) return;
+    const bool accepted = message.GetInt32("which", 0) == 1;
+    if (!backgroundCopyClose.Confirm(ticket, accepted, queue.WorkForWindowClose(),
+                                    accepted && BackgroundCopyBlocked(), [this] {
+          queue.SetSeparateWindow(true);
+          return queue.SetOwnerBackgrounded(true);
+        })) {
+      if (accepted) {
+        ApplyOperationsPresentation();
+        ShowQuitBlocker("This window cannot continue in Operations. Check its open work and try again.");
+      }
+      return;
+    }
+    SetBackgroundOperations(true);
+    Hide();
+  }
+
+  void ApplyOperationsPresentation() {
+    queue.SetSeparateWindow(backgroundCopyClose.SeparateOperations(prefs.operationsInWindow,
+                                                                  operationsWindowSuspended));
+    if (backgroundCopyClose.Backgrounded() && !operationsWindowSuspended)
+      queue.SetOwnerBackgrounded(true);
+  }
+
+  void RaiseWindow() override {
+    if (backgroundCopyClose.Backgrounded()) {
+      backgroundCopyClose.Restore();
+      if (IsHidden()) Show();
+      queue.SetOwnerBackgrounded(false);
+      SetBackgroundOperations(false);
+      ApplyOperationsPresentation();
+    }
+    WorkingWindow::RaiseWindow();
+  }
+
+  bool CheckQuitBlockers(bool windowClose = false) {
     if (PreferencesOpenFor(BMessenger(this))) {
       ShowQuitBlocker("Apply or close this window's preferences first.");
       return false;
@@ -1172,10 +1237,11 @@ public:
     }
     if (queue.Busy() || clipboard.Busy()) {
       queue.Show();
+      if (windowClose && OfferBackgroundCopy()) return false;
       ShowQuitBlocker("File operations are pending. Let them finish or cancel them in Operations. For a waiting job, use Cancel selected.");
       return false;
     }
-    if (!split->FloatingInspectorAllowsQuit() || !InspectorEditorsAllowQuit(this)) {
+    if (!EditorsAllowClose()) {
       ShowQuitBlocker("This window's editor has unsaved changes or is busy. Check the editor before closing this window.");
       return false;
     }
@@ -1184,7 +1250,7 @@ public:
 
   void SuspendOperationsWindow(bool suspend) {
     operationsWindowSuspended = suspend;
-    queue.SetSeparateWindow(prefs.operationsInWindow && !operationsWindowSuspended);
+    ApplyOperationsPresentation();
   }
 
   bool HasCLIs() const { return terminalDock->HasSessions(); }
@@ -1196,8 +1262,10 @@ public:
   }
 
   bool QuitRequested() override {
+    if (!operationsWindowSuspended && backgroundCopyClose.PromptPending())
+      return false;
     const bool closeCLI = std::exchange(closeCLIOnQuit, false);
-    if (!CheckQuitBlockers())
+    if (!CheckQuitBlockers(true))
       return false;
     if (browserCount == 1) {
       if (!CheckSharedQuitBlockers())
@@ -1259,6 +1327,19 @@ public:
       for (int side = 0; side < 2; ++side) {
         split->Panel(side).FolderBar().ForgetUnmountedDevice(m->GetInt32("device", -1));
         RefreshTerminalTabLabel(side);
+      }
+      return;
+    }
+    if (m->what == kConfirmBackgroundCopy) {
+      ConfirmBackgroundCopy(*m);
+      return;
+    }
+    if (m->what == kRestoreCopyOwner) {
+      if (!m->IsSourceRemote() && backgroundCopyClose.Backgrounded()) {
+        RaiseWindow();
+        if (m->GetBool("dismissOperations", false) && prefs.operationsInWindow &&
+            !operationsWindowSuspended)
+          queue.Collapse();
       }
       return;
     }
@@ -1535,7 +1616,7 @@ public:
     if (m->what == Listi::kAttendDecision) {
       auto request = m->GetInt64("request", 0);
       if (request && request == queue.PendingDecision()) {
-        RaiseWindow();
+        if (!backgroundCopyClose.Backgrounded()) RaiseWindow();
         queue.Show();
       }
       return;
@@ -1548,7 +1629,7 @@ public:
       if (!m->IsSourceRemote() && m->GetInt64("owner", 0) == WindowId()) {
         PresentQueueEvents();
         if (queue.SelectLiveVolumeJob(m->GetInt64("operation", 0))) {
-          RaiseWindow();
+          if (!backgroundCopyClose.Backgrounded()) RaiseWindow();
           queue.Show();
         }
       }
@@ -1569,8 +1650,12 @@ public:
       }
       split->Panel(side).FolderBar().OpenDirectory(path);
       RefreshTerminalTabLabel(side);
-      if (IsMinimized()) Minimize(false);
-      Activate();
+      if (backgroundCopyClose.Backgrounded()) {
+        RaiseWindow();
+      } else {
+        if (IsMinimized()) Minimize(false);
+        Activate();
+      }
       split->Focus();
       return;
     }
