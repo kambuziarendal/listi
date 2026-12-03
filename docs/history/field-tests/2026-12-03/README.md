@@ -81,3 +81,7 @@ Linux host: 100/100 queue tests passed. Promoting a waiting copy or retry preser
 ### Reconnected backup disk shares the destination queue (15aa552)
 
 On Linux, both host probes passed in 100/100 paired runs. With a simulated disk roster, a deferred copy waited behind an ordinary copy on the verified returning volume. Cancellation, a missing disk or a swapped disk left no destination file; after valid admission the output matched the source byte for byte. Physical reconnect, native staged copying and installed Haiku queue rendering were not tested.
+
+### Interrupted copy: space check before resuming (454ec11)
+
+Three Linux host trials with simulated free-space readings passed. When available space fell while queued or during verification, or could not be measured, the partial file and journal remained unchanged. One byte below the required space was rejected; retrying at the exact threshold produced a byte-identical destination. The estimate includes both the remaining bytes and space for publishing the complete file. Native dialog rendering and actual allocation on Haiku BFS were not tested.
