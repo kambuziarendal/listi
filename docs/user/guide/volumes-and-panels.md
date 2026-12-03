@@ -86,6 +86,11 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 - An incomplete local name or content search can still show matches. Its status
   gives the skipped count and, when available, the first skipped path and why it
   was skipped. Hover over the status to read the full message.
+- **Copy results report** copies the displayed paths in their current order,
+  with their count and search status. Stop a running or live search first.
+  Each path is on one line and uses percent encoding for exact filename bytes,
+  including spaces (`%20`), newlines (`%0A`), and literal percent signs
+  (`%25`). A report over the 4 MiB clipboard limit is not copied.
 - **Use creation date / Include Trash / Live:** explicit search choices where
   applicable. Clear filters removes the extension/size/date conditions without
   clearing the name, BFS formula or search root.

@@ -2,6 +2,7 @@
 #pragma once
 #include "AdaptiveColumnList.h"
 #include <Messenger.h>
+#include <string>
 #include <vector>
 
 namespace Listi {
@@ -18,6 +19,7 @@ public:
   void Reconcile(const std::vector<SearchHit> &hits);
   const SearchHit *SelectedHit();
   std::vector<SearchHit> SelectedHits();
+  std::string ResultsReport(const std::string &root, const std::string &status) const;
   void ShowOriginal(const SearchHit &hit);
   void UpdateColors();
 

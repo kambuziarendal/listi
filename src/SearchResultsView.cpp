@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "SearchResultsView.h"
+#include "SearchResultsReport.h"
 #include "PathList.h"
 #include "CopyTextMenu.h"
 #include "FileClipboard.h"
@@ -180,6 +181,12 @@ std::vector<SearchHit> SearchResultsView::SelectedHits() {
       selected.push_back(static_cast<HitRow *>(row)->hit);
   }
   return selected;
+}
+
+std::string SearchResultsView::ResultsReport(const std::string &root, const std::string &status) const {
+  return BuildSearchResultsReport(root, status, CountRows(), [this](size_t index) -> const std::string & {
+    return static_cast<const HitRow *>(RowAt(index))->hit.path;
+  }, kClipboardTextLimit);
 }
 
 void SearchResultsView::Reconcile(const std::vector<SearchHit> &hits) {

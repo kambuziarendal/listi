@@ -6,6 +6,7 @@
 #include "SearchWindow.h"
 #include "Common.h"
 #include "ExplicitSubmit.h"
+#include "FileClipboard.h"
 #include "FileSearch.h"
 #include "SearchWorker.h"
 #include "SearchResultsView.h"
@@ -37,7 +38,8 @@ constexpr uint32 kStart = 'ssrt', kStop = 'sstp', kHit = 'shit',
                  kLoad = 'sqld', kName = 'sqnm', kMode = 'smod',
                  kClearFilters = 'sclr', kDeliveryCheck = 'sdck',
                  kRemember = 'shon', kErase = 'shcl', kRecall = 'shld',
-                 kSection = 'ssec', kOrder = 'sord', kPreviewAttributes = 'spat';
+                 kSection = 'ssec', kOrder = 'sord', kPreviewAttributes = 'spat',
+                 kCopyResultsReport = 'srpt';
 class SearchView : public BGroupView {
   bool embedded;
   BPopUpMenu *sectionMenu = nullptr, *orderMenu;
@@ -64,10 +66,11 @@ class SearchView : public BGroupView {
   int64 storeRevision = 0, resultRevision = 0;
   bool writable = true, saving = false, initial = true, hasSnapshot = false;
   BMessage shownCriteria;
+  std::string reportStatus;
   std::vector<SearchHit> pending;
   BCheckBox *predicate, *content, *trash, *live;
   BStringView *status, *selected, *scope, *hint;
-  BButton *start, *stop, *show, *openList, *preview;
+  BButton *start, *stop, *show, *openList, *preview, *copyReport;
   SearchResultsView *results;
   Listi::ReadWorker *worker = nullptr;
   std::shared_ptr<std::atomic<int64>> generation;
@@ -88,6 +91,18 @@ class SearchView : public BGroupView {
     status->SetText(text.c_str());
     status->SetToolTip(text.c_str());
   }
+  void SetReportStatus(const std::string &text) {
+    reportStatus = text;
+    auto action = std::make_unique<BMessage>(kCopyResultsReport);
+    const bool bound = action->AddInt64("serial", serial) == B_OK;
+    copyReport->SetMessage(bound ? action.release() : nullptr);
+    copyReport->SetEnabled(bound && !busy);
+    Status(text);
+  }
+  void ClearReport() {
+    reportStatus.clear();
+    copyReport->SetEnabled(false);
+  }
   void Busy(bool value) {
     busy = value;
     if (!busy)
@@ -104,6 +119,7 @@ class SearchView : public BGroupView {
     createdDate->SetEnabled(!busy);
     clearFilters->SetEnabled(!busy);
     live->SetEnabled(!busy && predicate->Value() == B_CONTROL_ON);
+    if (busy) copyReport->SetEnabled(false);
   }
   SearchFilters Filters() const {
     return {extension->Text(),   minimum->Text(),
@@ -279,6 +295,9 @@ public:
                        new BMessage(kShowSearchResult));
     preview = new BButton("preview search attributes", "Preview attributes…",
                           new BMessage(kPreviewAttributes));
+    copyReport = new BButton("copy results report", "Copy results report", nullptr);
+    copyReport->SetEnabled(false);
+    copyReport->SetToolTip("Copy the displayed paths and search status as text. Stop a running or live search first.");
     results = new SearchResultsView(target, which);
     orderMenu = new BPopUpMenu("result order");
     const char *orders[] = {"As found", "Name ↑", "Name ↓", "Folder ↑", "Folder ↓"};
@@ -336,6 +355,7 @@ public:
         .AddGroup(B_HORIZONTAL, 4)
         .Add(selected)
         .Add(preview)
+        .Add(copyReport)
         .End();
     BLayoutBuilder::Group<>(sections[1], B_VERTICAL, 3)
         .Add(extension)
@@ -430,7 +450,7 @@ public:
     // window (which may contain a second independent search).
     for (BControl *control : std::initializer_list<BControl *>{
              root, expression, name, predicate, content, start, stop, show, openList, preview, save, forget,
-             clearFilters, remember, eraseHistory})
+             clearFilters, remember, eraseHistory, copyReport})
       control->SetTarget(this);
     savedMenu->SetTargetForItems(this);
     if (sectionMenu)
@@ -522,6 +542,7 @@ public:
         }
       }
       Cancel();
+      ClearReport();
       chosenChanged = false;
       chosen = requested;
       name->SetText(chosen.c_str());
@@ -704,6 +725,7 @@ public:
         break;
       }
       SelectSection(0);
+      ClearReport();
       ++serial;
       generation->store(serial);
       resultRevision = 0;
@@ -752,8 +774,8 @@ public:
       if (!worker || deliveryTimer->InitCheck() != B_OK ||
           worker->PostMessage(&request) != B_OK) {
         Busy(false);
-        Status(hasSnapshot ? "Stale: last complete snapshot. Could not start search."
-                           : "Could not start search.");
+        SetReportStatus(hasSnapshot ? "Stale: last complete snapshot. Could not start search."
+                                    : "Incomplete: could not start search.");
       } else {
         try {
           SearchHistory::Record({"", criteria, live->Value() == B_CONTROL_ON});
@@ -766,16 +788,26 @@ public:
     case kDeliveryCheck:
       if (busy && failedSerial->load() == serial) {
         Cancel();
-        Status(hasSnapshot ? "Stale: last complete snapshot. Delivery failed; start again to retry."
-                           : "Incomplete: search results could not be delivered. Start again to retry.");
+        SetReportStatus(hasSnapshot ? "Stale: last complete snapshot. Delivery failed; start again to retry."
+                                    : "Incomplete: search results could not be delivered. Start again to retry.");
       }
       break;
     case kStop:
       if (busy) {
         Cancel();
         const int32 count = results->CountRows();
-        Status(std::string(hasSnapshot ? "Stale: stopped. " : "Stopped: ") + std::to_string(count) +
-               (count == 1 ? " result kept." : " results kept."));
+        SetReportStatus(std::string(hasSnapshot ? "Stale: stopped; last complete snapshot. " : "Stopped: ") +
+                        std::to_string(count) + (count == 1 ? " result kept." : " results kept."));
+      }
+      break;
+    case kCopyResultsReport:
+      if (!busy && copyReport->IsEnabled() && m->GetInt64("serial", -1) == serial) {
+        try {
+          PutClipboardText(results->ResultsReport(shownCriteria.GetString("root", ""), reportStatus));
+          Status(reportStatus + " Report copied.");
+        } catch (const std::exception &e) {
+          Status(e.what());
+        }
       }
       break;
     case kSearchBegin:
@@ -830,10 +862,10 @@ public:
       const std::string state = !issue.empty()
           ? (hasSnapshot ? "Stale: showing the last complete snapshot" : "Incomplete search")
           : (updating ? "Live" : "Complete snapshot");
-      Status(state + ": " + std::to_string(results->CountRows()) +
-             " results; " + std::to_string(m->GetInt64("visited", 0)) +
-             " examined; " + std::to_string(m->GetInt64("skipped", 0)) +
-             " skipped." + (issue.empty() ? "" : " " + issue));
+      SetReportStatus(state + ": " + std::to_string(results->CountRows()) +
+                      " results; " + std::to_string(m->GetInt64("visited", 0)) +
+                      " examined; " + std::to_string(m->GetInt64("skipped", 0)) +
+                      " skipped." + (issue.empty() ? "" : " " + issue));
       break;
     }
     case kSearchResultPicked: {

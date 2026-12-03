@@ -4,6 +4,7 @@
 #include "SearchResultsView.h"
 #include "SearchWindow.h"
 #include "SearchWorker.h"
+#include "VirtualFile.h"
 #include <Application.h>
 #include <Button.h>
 #include <ColumnTypes.h>
@@ -339,11 +340,13 @@ int main() {
       dynamic_cast<BTextControl *>(searchWindow->FindView("search expression"));
   auto status =
       dynamic_cast<BStringView *>(searchWindow->FindView("search status"));
-  assert(expression && status);
+  auto *report = dynamic_cast<BButton *>(searchWindow->FindView("copy results report"));
+  assert(expression && status && report && !report->IsEnabled());
   expression->SetText("notes");
   BMessage start(Listi::kSearchStart);
   search->MessageReceived(&start);
   assert(std::string(status->Text()).find("Searching") == 0);
+  assert(!report->IsEnabled());
   // Deliver one batch on the window thread, before the queued worker can reply.
   BMessage begin(Listi::kSearchBegin);
   begin.AddInt64("serial", 1);
@@ -362,9 +365,12 @@ int main() {
   BMessage stop(Listi::kSearchStop);
   search->MessageReceived(&stop);
   assert(std::string(status->Text()).find("Stopped: 1 result kept.") == 0);
+  assert(report->IsEnabled() && report->Message()->GetInt64("serial", -1) == 2);
+  BMessage oldReport(*report->Message());
   // A complete A+B followed by a delivered prefix containing only A.
   // The selected B remains until absence is established by a complete update.
   search->MessageReceived(&start);
+  assert(!report->IsEnabled());
   auto *table = dynamic_cast<Listi::SearchResultsView *>(search->FindView("search results"));
   assert(table);
   auto revisionResult = [&](int64 revision, bool includeSecond, const char *failure) {
@@ -392,7 +398,7 @@ int main() {
     search->MessageReceived(&done);
   };
   revisionResult(1, true, "");
-  assert(table->CountRows() == 2);
+  assert(table->CountRows() == 2 && !report->IsEnabled());
   table->AddToSelection(table->RowAt(1));
   int64 epoch = 1;
   for (const char *failure : {"limited", "skipped", "error", "cancelled", "lost"}) {
@@ -405,6 +411,15 @@ int main() {
   revisionResult(++epoch, false, "");
   assert(table->CountRows() == 1 && !table->SelectedHit() && std::string(status->Text()).find("Live") == 0);
   search->MessageReceived(&stop);
+  assert(report->IsEnabled() && report->Message()->GetInt64("serial", -1) == 4);
+  const std::string stopped = status->Text();
+  search->MessageReceived(&oldReport);
+  assert(stopped == status->Text());
+  const auto output = table->ResultsReport("/boot/home", stopped);
+  assert(output.find("Status: Stale: stopped; last complete snapshot.") != std::string::npos &&
+         output.find("Displayed results: 1") != std::string::npos &&
+         output.find(Listi::EncodePath(first.path)) != std::string::npos &&
+         output.find(Listi::EncodePath(second.path)) == std::string::npos);
   auto *save = dynamic_cast<BButton *>(search->FindView("save search"));
   auto *forget = dynamic_cast<BButton *>(search->FindView("forget search"));
   auto *name = dynamic_cast<BTextControl *>(search->FindView("search name"));
@@ -427,6 +442,7 @@ int main() {
   BMessage load('sqld');
   load.AddString("name", "Notes");
   search->MessageReceived(&load);
+  assert(!report->IsEnabled());
   expression->SetText("unfinished work");
   auto other = savedSearch;
   other.name = "Music";
