@@ -131,9 +131,11 @@ class SearchWorker : public Listi::ReadWorker {
         (initial && !summary.error.empty()))
       Stop();
     BMessage done(kSearchDone);
+    const bool reportSkip = !request.predicate && !request.flat && !summary.firstSkipped.empty();
     if (done.AddInt64("events", events) != B_OK ||
         done.AddInt64("visited", summary.visited) != B_OK ||
         done.AddInt64("skipped", summary.skipped) != B_OK ||
+        (reportSkip && done.AddString("firstSkipped", summary.firstSkipped.c_str()) != B_OK) ||
         done.AddBool("limited", summary.limited) != B_OK ||
         done.AddBool("cancelled", summary.cancelled) != B_OK ||
         done.AddBool("live", query != nullptr) != B_OK ||

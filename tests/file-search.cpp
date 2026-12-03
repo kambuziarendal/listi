@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FileSearch.h"
+#include "DisplayPathBytes.h"
 #include "UnavailableVolume.h"
 #include "VirtualFile.h"
 #include <Application.h>
@@ -73,9 +74,46 @@ int main() {
   check(!run().matched, "ordinary name mode does not read file contents");
   request.content = true;
   result = run();
-  check(result.error.empty() && !result.skipped && result.matched == 1 &&
+  check(result.error.empty() && !result.skipped && result.firstSkipped.empty() && result.matched == 1 &&
             hits.size() == 1 && hits.front().path == contentFile,
         "literal text crosses blocks, excludes external files and both symlink types");
+  const std::string blockedFile = root + "/blocked\ntext";
+  std::ofstream(blockedFile) << literal;
+  if (chmod(blockedFile.c_str(), 0000)) return 2;
+  if (access(blockedFile.c_str(), R_OK) != 0) {
+    result = run();
+    check(result.error.empty() && result.skipped == 1 && result.matched == 1 &&
+              hits.size() == 1 && hits.front().path == contentFile &&
+              result.firstSkipped.find("Could not open file") != std::string::npos &&
+              result.firstSkipped.find(DisplayPathBytes(blockedFile)) != std::string::npos &&
+              result.firstSkipped.find('\n') == std::string::npos,
+          "blocked content is explained without dropping the valid hit");
+  } else
+    std::cout << "SKIP unreadable file fixture: current credentials can still read it\n";
+  if (chmod(blockedFile.c_str(), 0600) || unlink(blockedFile.c_str())) return 2;
+
+  const std::string blockedFolder = root + "/blocked\nfolder";
+  if (mkdir(blockedFolder.c_str(), 0700)) return 2;
+  file(blockedFolder + "/same.txt");
+  if (chmod(blockedFolder.c_str(), 0000)) return 2;
+  request.content = false;
+  request.expression = "same";
+  if (access(blockedFolder.c_str(), R_OK) != 0) {
+    result = run();
+    check(result.error.empty() && result.skipped == 1 && result.matched == 2 &&
+              result.firstSkipped.find("Could not open folder") != std::string::npos &&
+              result.firstSkipped.find(DisplayPathBytes(blockedFolder)) != std::string::npos,
+          "blocked folder explains incomplete name coverage and other matches are kept");
+  } else
+    std::cout << "SKIP unreadable folder fixture: current credentials can still read it\n";
+  if (chmod(blockedFolder.c_str(), 0700) || unlink((blockedFolder + "/same.txt").c_str()) ||
+      rmdir(blockedFolder.c_str()))
+    return 2;
+  result = run();
+  check(result.matched == 2 && !result.skipped && result.firstSkipped.empty(),
+        "a later complete search does not reuse the previous coverage issue");
+  request.content = true;
+  request.expression = literal;
   request.filters.extension = "txt";
   check(!run().matched, "file filters also restrict content matches");
   request.filters.extension.clear();

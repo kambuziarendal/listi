@@ -83,6 +83,9 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 
 - **Save / Forget search:** keep named criteria rather than frozen result rows.
 - **Show original in panel:** navigate from a search hit back to its location.
+- An incomplete local name or content search can still show matches. Its status
+  gives the skipped count and, when available, the first skipped path and why it
+  was skipped. Hover over the status to read the full message.
 - **Use creation date / Include Trash / Live:** explicit search choices where
   applicable. Clear filters removes the extension/size/date conditions without
   clearing the name, BFS formula or search root.

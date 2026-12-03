@@ -33,6 +33,8 @@ struct SearchSummary {
   bool cancelled = false, limited = false;
   std::string error;
   size_t volumeVisited = 0;
+  std::string firstSkipped; // Bounded display text, not a path for lookup.
+  void RecordSkip(const std::string &path, const char *reason, int errorCode = 0);
 };
 // Read-only snapshot. Callbacks execute on the caller's worker, never a UI thread.
 // Returning false from deliver stops the search; it never silently drops rows.

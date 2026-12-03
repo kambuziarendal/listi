@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "FileSearch.h"
 #include "ArchiveJobChecks.h"
+#include "DisplayPathBytes.h"
 #include <algorithm>
 #include <fcntl.h>
 #include <string_view>
@@ -42,6 +43,24 @@ SearchRequest SearchRequest::ReadCriteria(const BMessage &message) {
   return request;
 }
 
+void SearchSummary::RecordSkip(const std::string &path, const char *reason, int errorCode) {
+  ++skipped;
+  if (!firstSkipped.empty()) return;
+
+  // Bound the escaped result even if a failed lookup encountered a long
+  // path. Keep the leaf and don't start in the middle of a UTF-8 character.
+  constexpr size_t pathLimit = 512;
+  size_t start = path.size() > pathLimit ? path.size() - pathLimit : 0;
+  while (start && start < path.size() && (static_cast<unsigned char>(path[start]) & 0xc0) == 0x80)
+    ++start;
+  firstSkipped = reason;
+  if (errorCode)
+    firstSkipped += std::string(": ") + strerror(errorCode);
+  firstSkipped += " (";
+  if (start) firstSkipped += "…";
+  firstSkipped += DisplayPathBytes(path.substr(start)) + ")";
+}
+
 namespace {
 bool Within(const std::string &path, const std::string &root) {
   return path == root || (root == "/" && path[0] == '/') ||
@@ -58,12 +77,21 @@ enum class ContentResult { Match, Miss, Skipped, Cancelled };
 
 ContentResult SearchContents(int directory, const std::string &path,
                              const struct stat &listed, const std::string &needle,
-                             std::string &buffer, const std::function<bool()> &proceed) {
+                             std::string &buffer, const std::function<bool()> &proceed,
+                             SearchSummary &summary) {
+  auto skip = [&](const char *reason, int errorCode = 0) {
+    summary.RecordSkip(path, reason, errorCode);
+    return ContentResult::Skipped;
+  };
   const char *leaf = path.c_str() + path.rfind('/') + 1;
   ArchiveJobChecks::FD fd(openat(directory, leaf, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
   struct stat current;
-  if (fd.n < 0 || fstat(fd.n, &current) || !ArchiveJobChecks::Unchanged(listed, current))
-    return ContentResult::Skipped;
+  if (fd.n < 0)
+    return skip("Could not open file", errno);
+  if (fstat(fd.n, &current))
+    return skip("Could not verify file", errno);
+  if (!ArchiveJobChecks::Unchanged(listed, current))
+    return skip("File changed while searching");
 
   size_t carry = 0;
   off_t remaining = listed.st_size;
@@ -74,8 +102,10 @@ ContentResult SearchContents(int directory, const std::string &path,
     const auto count = read(fd.n, buffer.data() + carry, std::min<off_t>(remaining, contentChunk));
     if (count < 0 && errno == EINTR)
       continue;
-    if (count <= 0)
-      return ContentResult::Skipped;
+    if (count < 0)
+      return skip("Could not read file", errno);
+    if (!count)
+      return skip("File ended before its listed size");
     remaining -= count;
     const size_t length = carry + count;
     match = std::string_view(buffer.data(), length).find(needle) != std::string_view::npos;
@@ -83,8 +113,10 @@ ContentResult SearchContents(int directory, const std::string &path,
     if (!match && carry)
       memmove(buffer.data(), buffer.data() + length - carry, carry);
   }
-  if (lstat(path.c_str(), &current) || !ArchiveJobChecks::Unchanged(listed, current))
-    return ContentResult::Skipped;
+  if (lstat(path.c_str(), &current))
+    return skip("Could not recheck file", errno);
+  if (!ArchiveJobChecks::Unchanged(listed, current))
+    return skip("File changed while searching");
   return match ? ContentResult::Match : ContentResult::Miss;
 }
 
@@ -168,8 +200,8 @@ SearchSummary SearchFiles(const SearchRequest &request,
     if (!filters.Matches(path, st))
       return true;
     if (request.content) {
-      switch (SearchContents(directory, path, st, request.expression, buffer, alive)) {
-      case ContentResult::Skipped: ++out.skipped; return true;
+      switch (SearchContents(directory, path, st, request.expression, buffer, alive, out)) {
+      case ContentResult::Skipped:
       case ContentResult::Miss: return true;
       case ContentResult::Cancelled: return false;
       case ContentResult::Match: break;
@@ -259,7 +291,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
     Pending current = pending.back();
     pending.pop_back();
     if (InterruptedVolumes().Contains(current.path)) {
-      ++out.skipped;
+      out.RecordSkip(current.path, kUnavailableVolumeText);
       continue;
     }
     std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(current.path.c_str()),
@@ -268,13 +300,16 @@ SearchSummary SearchFiles(const SearchRequest &request,
       if (current.depth == 0)
         out.error = strerror(errno);
       else
-        ++out.skipped;
+        out.RecordSkip(current.path, "Could not open folder", errno);
       continue;
     }
     struct stat opened;
-    if (fstat(dirfd(dir.get()), &opened) || opened.st_dev != rootStat.st_dev ||
-        opened.st_ino != current.identity.st_ino) {
-      ++out.skipped;
+    if (fstat(dirfd(dir.get()), &opened)) {
+      out.RecordSkip(current.path, "Could not verify folder", errno);
+      continue;
+    }
+    if (opened.st_dev != rootStat.st_dev || opened.st_ino != current.identity.st_ino) {
+      out.RecordSkip(current.path, "Folder changed while searching");
       continue;
     }
     if (!seen.insert(opened.st_ino).second)
@@ -289,7 +324,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
       auto item = readdir(dir.get());
       if (!item) {
         if (errno)
-          ++out.skipped;
+          out.RecordSkip(current.path, "Could not read folder", errno);
         break;
       }
       if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, ".."))
@@ -304,14 +339,14 @@ SearchSummary SearchFiles(const SearchRequest &request,
       if (excluded(path))
         continue;
       if (InterruptedVolumes().Contains(path)) {
-        ++out.skipped;
+        out.RecordSkip(path, kUnavailableVolumeText);
         continue;
       }
       if (IsListiPrivateEntry(path))
         continue;
       struct stat st;
       if (lstat(path.c_str(), &st)) {
-        ++out.skipped;
+        out.RecordSkip(path, "Could not inspect entry", errno);
         continue;
       }
       // A mounted volume is explicitly outside this search, not an unreadable entry.
@@ -325,8 +360,10 @@ SearchSummary SearchFiles(const SearchRequest &request,
       // Never recurse through symlinks or other mounted volumes. Bound depth,
       // visited entries and result storage, reporting all truncation explicitly.
       if (S_ISDIR(st.st_mode)) {
-        if (current.depth >= 256 || pending.size() >= 4096)
-          ++out.skipped;
+        if (current.depth >= 256)
+          out.RecordSkip(path, "Folder depth limit reached");
+        else if (pending.size() >= 4096)
+          out.RecordSkip(path, "Pending folder limit reached");
         else
           pending.push_back({path, st, current.depth + 1});
       }
