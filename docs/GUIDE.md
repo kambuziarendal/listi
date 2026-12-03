@@ -60,7 +60,7 @@
 
 <a id="commander-shortcuts"></a>
 
-[Commander shortcuts](user/guide/windows-layouts-tabs.md#commander-shortcuts)
+[Peek inside a folder](user/guide/windows-layouts-tabs.md#peek-inside-a-folder)
 
 <a id="archive-controls"></a>
 

@@ -73,11 +73,8 @@ These are Listi’s file-window shortcuts on Haiku. **Command** means the key Ha
 | Arrows / Shift+arrows | Move the focus / extend the selection in icon views |
 | Home / End | Move to the beginning / end in icon views |
 | Escape | Clear the focused name filter or leave a selection preview |
-| Hold F3 | Peek inside the local folder under the pointer; release to dismiss |
-| F5 / F6 | Copy / move the selection to the other panel |
-| F7 / F8 | New folder / move to Trash |
 
-The function keys require **Listi > Settings… > Workflow > Commander shortcuts** and file-list focus. They use the same confirmation rules as the menu. To see hints after mouse actions, turn on **Show keyboard shortcuts after mouse actions** in the same settings.
+To see hints after mouse actions, turn on **Show keyboard shortcuts after mouse actions** in **Listi > Settings… > Workflow**.
 
 ## Editing local text
 

@@ -12,7 +12,7 @@ Its interface uses Haiku controls, system colors, MIME icons and Layout Kit.
 - **Shared actions.** Menus, buttons and shortcuts should use the same validation
   and file-operation logic.
 - **Native keyboard behavior.** Use Haiku's Command modifier and preserve text
-  editing and list type-ahead. Inside the terminal, function keys are sent to
+  editing and list type-ahead. Do not bind function keys to Listi actions. Inside the terminal, function keys are sent to
   the running program. See [navigation and selection](../user/guide/volumes-and-panels.md#navigation-selection-and-native-tools).
 - **Optional by design.** Useful defaults come first. Advanced views, inspectors,
   rules and integrations should be opt-in rather than required for ordinary
