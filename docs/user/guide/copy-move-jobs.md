@@ -281,7 +281,8 @@ After restarting Listi, choose **Listi > Review saved jobs…** and select the
 interrupted copy in the **Job** menu. Opening the list does not touch the
 source or destination. Choose **Review remaining files…** to check the entire
 recorded selection, not just the displayed page. In the ready-files list,
-select only the files you want. **Copy selected** submits those files together
+select only the files you want. Command-click to select files individually.
+**Copy selected** submits those files together
 as one new job. It stays disabled until you select at least one file.
 **Cancel** queues nothing.
 
