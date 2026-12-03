@@ -96,7 +96,7 @@
 
 <a id="navigation-selection-and-native-tools"></a>
 
-[Navigation, selection and native tools](user/guide/volumes-and-panels.md#navigation-selection-and-native-tools)
+[Select files by pattern or extension](user/guide/volumes-and-panels.md#select-files-by-pattern-or-extension)
 
 <a id="rename-one-file-or-folder"></a>
 

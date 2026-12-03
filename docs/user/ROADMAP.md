@@ -15,8 +15,6 @@ For delivered changes, see the [changelog](../../CHANGELOG.md). For unresolved s
 | Review duplicates | Local files can be compared by verified SHA-256 contents, exact filename or byte length; cross-format acoustic matches are suggestions, not byte equality. | Extend read-only matching to additional columns or metadata. Do not infer that a file should be deleted. |
 | Review file families (after beta) | Quick view steps through a selection in display order. Photo calendar groups images by known capture date or Unknown. | Start with RAW/JPEG/XMP companions. Show all names and let the user confirm or break the group before offering a copy. Grouping must not implicitly select companions for move, rename or deletion. |
 
-Several earlier proposals already have a local implementation. The [workflow guide](guide/index.md) covers the selection summary, a collapsible folder README, Folder peek, image conversion on drop and a one-shot copy on the next mount of a verified BFS backup disk. The query builder accepts a limited English phrase for an editable BFS query; it is not a general natural-language search service. [BFS columns](guide/volumes-and-panels.md#bfs-columns-and-searchable-attributes) and searchable file comments use actual typed attributes, not a portable tag catalog.
-
 ## Field follow-up
 
 - Recheck notices and pending decisions with Operations stacked and detached. Verify that the right window keeps focus and that the conflict choices remain legible in narrow windows. See [the physical field observations and retest criteria](../history/field-tests/2026-12-01/README.md#operations-focus-and-conflict-layout-after-the-9173-field-delivery).

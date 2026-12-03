@@ -4,17 +4,35 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 
 **[Download the 0.38.2-1 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg)** · [Release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1)
 
-[Documentation](docs/README.md) · [First launch](#first-launch) · [Features in pictures](docs/user/FEATURES.md) · [Keyboard shortcuts](#keyboard-shortcuts) · [Scripting with hey](docs/user/SCRIPTING.md) · [Workflow guide](docs/user/guide/index.md) · [Roadmap](docs/user/ROADMAP.md) · [Test results and known limits](docs/VERIFICATION.md)
+[First launch](#first-launch) · [Workflow guide](docs/user/guide/index.md) · [Known limits](docs/user/KNOWN-LIMITS.md)
+
+## Why Listi?
+
+1. **See where your files will go.** With *Field notes* on the left and *Issue 01* on the right, the copy button names *Issue 01*. You can change tabs after starting the copy without redirecting it.
+
+   ![Field notes selection with Issue 01 named on the copy button](docs/screenshots/copy-destination.png)
+
+2. **See what actually arrived.** A stopped FTP download can report **Copied**, **Cancelled** and **Not processed** for three different files. [Save a SHA-256 receipt](docs/user/guide/copy-move-jobs.md#save-a-copy-receipt) to check delivered files. For a failed *local* copy, [preview a retry](docs/user/guide/copy-move-jobs.md#retry-a-failed-local-copy) before starting a new job.
+
+3. **Keep history of selected folders.** Let the Deskbar helper save versions of a BFS folder, even with Listi closed. Pick a date on the [timeline](docs/user/guide/folder-history.md) and restore a separate copy with its saved BFS attributes, without replacing today's files.
+
+   ![A saved version of Lunar atlas with a newly added file marked in the timeline](docs/screenshots/history-timeline.png)
+
+4. **Undo a job, not one file at a time.** Move two eligible files together, then choose **Undo move: 2 files** to put both back. [File history](docs/user/guide/file-actions.md#undo-and-redo-file-actions) also covers eligible renames and bulk renames, including name swaps.
+
+   ![Files menu offering to undo a two-file move](docs/screenshots/undo-two-files.png)
+
+5. **Compare without unpacking.** Compare a local TAR or ZIP against a folder: **Missing here** shows which names are absent without creating anything. [Folder comparison](docs/user/guide/search-and-compare.md#folder-comparison) also works with GitHub snapshots and confirmed FTP listings. TAR comparison is read-only.
+
+   ![TAR archive beside a destination folder with missing entries marked](docs/screenshots/tar-missing-entries.png)
+
+Browse the [illustrated tour](docs/user/FEATURES.md) for more workflows, or open the [documentation index](docs/README.md).
 
 ## First launch
 
 1. **Install.** Open the downloaded HPKG in HaikuDepot (or run `pkgman install ./Listi-0.38.2-1-x86_64.hpkg` in the download folder). Launch **Listi** from Deskbar > Applications.
 2. **Choose a layout.** On a fresh profile, **Listi setup** offers four layouts. Pick **Tvískipt** for two file panels, then **Apply setup**. Prefer one folder? Pick **Einn**. **Skip** leaves the current layout alone. Reopen the introduction from **Help > Layout introduction…**, or switch directly from **View > Workspace**.
 3. **Try a copy.** Open a folder of test files in one panel and a different folder in the other. Click a file in the first panel; it is now the source. Check the destination named on the copy button, then choose **Files > Copy to other panel**. Read the result under **Details**. Switching tabs does not redirect a job you already started.
-
-![Two files selected in Field notes, ready to copy to Issue 01.](docs/screenshots/copy-destination.png)
-
-*The copy button names the destination. Here the selected files will go to Issue 01.*
 
 ## Keyboard shortcuts
 
@@ -36,7 +54,7 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 - **Undo a local change.** [Undo or redo a supported file job](docs/user/guide/file-actions.md#undo-and-redo-file-actions), or [restore a separate copy of an earlier folder version](docs/user/guide/folder-history.md#manual-folder-history).
 - **Play and organize media.** [Play full files, export a playlist or find subtitles](docs/user/guide/music-and-media.md); [resume an audiobook or find an unplayed episode](docs/user/AUDIOBOOKS-PODCASTS.md); or [browse photos by capture date](docs/user/guide/music-and-media.md#photo-calendar).
 - **Collect or preview files.** Find originals with recursive search or a live BFS query, then collect references on the Shelf without moving them. Preview images, text, EPUB pages and media; or use **Smiðja** to put more tools beside your files. [Illustrated feature tour](docs/user/FEATURES.md).
-- **Work in archives and on servers.** Open an archive in one panel and a local folder in the other, or connect to SMB, SFTP, FTP or FTPS. [The guide](docs/user/guide/index.md) distinguishes what each backend can read and write.
+- **Work in archives and on servers.** Open an archive in one panel and a local folder in the other, [browse a public GitHub repository without cloning it](docs/user/guide/servers-and-github.md#browse-a-public-github-repository), or connect to SMB, SFTP, FTP or FTPS. [The guide](docs/user/guide/index.md) distinguishes what each backend can read and write.
 
 ## Install
 
@@ -46,7 +64,7 @@ The [versioned HPKG](https://github.com/kambuziarendal/listi/releases/download/v
 
 ### Which version should I try?
 
-Use the linked HPKG to try the last alpha before the next round of hands-on testing. For a source checkout, follow [Build from source](#build-from-source); a commit or roadmap entry is not proof a feature shipped. The [roadmap](docs/user/ROADMAP.md) separates available work from open decisions. This release is not a beta or a feature freeze.
+Use the linked HPKG to try the last alpha before the next round of hands-on testing. For a source checkout, follow [Build from source](#build-from-source); a commit or roadmap entry is not proof a feature shipped. See the [roadmap](docs/user/ROADMAP.md) for proposed work and the [verification summary](docs/VERIFICATION.md) for test results. This release is not a beta or a feature freeze.
 
 ## Build from source
 
