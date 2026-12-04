@@ -1,0 +1,2 @@
+# A15 – eksplisitt gjenåpning av arbeidssett
+Installert Listi 0.38.2-1 (18caf18) besto. Før lagring var fanene Zulu, Alpha, Mike; en separat leser fant samme rekkefølge og aktiv indeks 1. Etter avslutning og ny appstart åpnet arbeidssettet på Alpha. Neste fane ga Mike, Zulu, Alpha. Dette måler ikke automatisk gjenopptak etter krasj. Lokalt bevis: a15-okt-gjenopptak/{RESULT.md,stored.log,readback.log}.
