@@ -211,6 +211,25 @@ std::vector<std::string> PaneModel::SelectedFiles(const std::vector<PaneEntry *>
   }
   return result;
 }
+std::optional<Listi::SelectedInspectionPair>
+PaneModel::SelectedFilePair(const std::vector<PaneEntry *> &ordered) const {
+  if (searchRowsStale || selection.size() != 2) return std::nullopt;
+  Listi::SelectedInspectionPair pair {};
+  size_t count = 0;
+  for (const auto *row : ordered) {
+    if (row->parent || !IsSelected(row->path)) continue;
+    if (count == pair.size() || row->directory || row->kind != 0 || row->unmountedDisk ||
+        !row->sizeKnown || row->size < 0 || row->nativeModifiedNanos < 0 || row->nativeChangedNanos < 0 ||
+        row->device < 0 || row->node < 0 ||
+        row->path.empty() || row->path.front() != '/' ||
+        (count != 0 && row->path == pair[0].path))
+      return std::nullopt;
+    pair[count++] = {row->path, row->device, row->node, row->size,
+                     {static_cast<time_t>(row->modified), row->nativeModifiedNanos},
+                     {static_cast<time_t>(row->nativeChanged), row->nativeChangedNanos}};
+  }
+  return count == pair.size() ? std::optional(std::move(pair)) : std::nullopt;
+}
 std::map<std::string, Listi::NodeIdentity>
 PaneModel::SelectedLocalIdentities(size_t limit) const {
   if (searchRowsStale) return {};

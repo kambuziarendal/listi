@@ -206,6 +206,7 @@ void MainWindowMenu::AddViewMenu() {
   viewMenu->AddItem(workspace);
   AddCommand(viewMenu, "File board…", kFileBoard);
   AddCommand(viewMenu, "Compare folders...", kCompareFolders);
+  AddCommand(viewMenu, "Inspect selected file pair…", kInspectFilePair);
   AddCommand(viewMenu, "Find duplicate files…", Listi::kFindDuplicates);
   previewMenu = AddCommand(viewMenu, "Inspector panel", kPreviewToggle, 'P');
   inspectorDockItem = AddCommand(viewMenu, "Detach Inspector", Listi::kDetachInspector);

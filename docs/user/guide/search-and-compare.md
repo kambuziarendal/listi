@@ -229,6 +229,13 @@ Neither preview edits files or shows a full diff. Each file must be no larger
 than 256 KiB, and the text view requires plain UTF-8. If either file changed
 since comparison, compare again before inspecting.
 
+To compare two files directly, select exactly two local regular files in the
+same **Files** panel and choose **View > Inspect selected file pair…**. Their
+names can differ. The first file in the panel's current display order is
+left, and the second is right. The window labels both paths, opens in text mode
+and also offers byte inspection. It leaves the selection and files unchanged.
+If either file changes, refresh the panel and select the pair again.
+
 An ordinary local comparison marks sibling names that differ only in ASCII
 letter case as **Potential case collision**, whether both spellings are in
 one folder or split between the compared folders. The exact spellings stay

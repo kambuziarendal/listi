@@ -56,6 +56,7 @@
 #include "PaneContextMenu.h"
 #include "ArchiveEditor.h"
 #include "FolderCompare.h"
+#include "SelectedFileInspectionWindow.h"
 #include "PropertiesWindow.h"
 #include "OpenWith.h"
 #include "SavedNavigationController.h"
@@ -1095,6 +1096,8 @@ public:
         !pane.IsScanning() && pane.FolderIdentity().second >= 0);
     menu->FindItem(Listi::kBrowseSelection)->SetEnabled(filePage && !split->SelectionView() &&
         !actionArea->Pending() && Listi::SelectionQuickView::CanOpen(pane));
+    menu->FindItem(kInspectFilePair)->SetEnabled(filePage && !actionArea->Pending() &&
+        Listi::SelectedPairForInspection(pane).has_value());
     for (uint32 preset : {kMusicColumns, kMailColumns}) {
       auto *item = menu->FindItem(preset);
       const int64 revision = filePage ? pane.ColumnPresetRevision(preset) : -1;
@@ -1970,6 +1973,18 @@ public:
     case kCompareFolders:
       OpenPanelFolderCompare(panes[0]->Path(), panes[1]->Path(),
                              panes[0]->BeginComparison(*panes[1]), panes[1]->BeginComparison(*panes[0]));
+      break;
+    case kInspectFilePair:
+      if (!PromptBlocksCommand()) {
+        try {
+          if (auto pair = Listi::SelectedPairForInspection(*panes[source]))
+            Listi::OpenSelectedFileInspection(std::move(*pair));
+          else
+            queue.ErrorInfo("Select exactly two local regular files in the active panel.");
+        } catch (const std::exception &error) {
+          queue.ErrorInfo(error.what());
+        }
+      }
       break;
     case kOpenPaths:
       m->AddMessenger("origin", BMessenger(this));

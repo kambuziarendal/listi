@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "FolderCompareInspection.h"
 #include "DisplayPathBytes.h"
+#include "FolderCompare.h"
 #include "PlainUtf8.h"
 #include "UnavailableVolume.h"
 #include "Utf8Prefix.h"
@@ -76,6 +77,75 @@ std::string InspectBytes(std::string_view left, std::string_view right) {
   return "First byte difference at offset " + std::to_string(offset) + " (zero-based)." +
          "\nLeft: " + ByteAt(left, offset) + "\nRight: " + ByteAt(right, offset);
 }
+void VerifyRoot(const ComparedFolder &root) {
+  struct stat current;
+  const char *error = "A compared folder changed. Run the comparison again.";
+  Need(!InterruptedVolumes().ContainsResolved(root.path) && !lstat(root.path.c_str(), &current) &&
+       S_ISDIR(current.st_mode) && current.st_dev == root.device && current.st_ino == root.node, error);
+#ifdef __HAIKU__
+  Need(current.st_crtim.tv_sec == root.created.tv_sec &&
+       current.st_crtim.tv_nsec == root.created.tv_nsec, error);
+#endif
+}
+
+struct stat SnapshotRegularFile(const std::string &path) {
+  struct stat current;
+  Need(!InterruptedVolumes().ContainsResolved(path) && !lstat(path.c_str(), &current) && S_ISREG(current.st_mode),
+       "File is unavailable or no longer regular: " + DisplayPathBytes(path) + ".");
+  return current;
+}
+
+struct stat SnapshotSelectedFile(const SelectedInspectionFile &entry) {
+  Need(!entry.path.empty() && entry.path.front() == '/', "Select two local regular files.");
+  const auto current = SnapshotRegularFile(entry.path);
+  Need(current.st_dev == entry.device && current.st_ino == entry.node &&
+       current.st_size == entry.size && current.st_mtim.tv_sec == entry.modified.tv_sec &&
+       current.st_mtim.tv_nsec == entry.modified.tv_nsec && current.st_ctim.tv_sec == entry.changed.tv_sec &&
+       current.st_ctim.tv_nsec == entry.changed.tv_nsec,
+       "Selection changed: " + DisplayPathBytes(entry.path) + ". Refresh the panel and select both files again.");
+  return current;
+}
+
+std::string InspectObservedFiles(const std::string &leftPath, const std::string &rightPath,
+                                 const ComparedFilePair &pair, CompareInspection mode,
+                                 const TransferControl &control, const char *retry) {
+  const auto verifyFile = [&](const std::string &path, const struct stat &revision) {
+    control.Check();
+    const auto current = SnapshotRegularFile(path);
+    Need(SameLocalRevision(revision, current), "File changed: " + DisplayPathBytes(path) + ". " + retry);
+  };
+  verifyFile(leftPath, pair.leftRevision);
+  verifyFile(rightPath, pair.rightRevision);
+  if (pair.leftRevision.st_size > kInspectionFileLimit || pair.rightRevision.st_size > kInspectionFileLimit)
+    return "File inspection is limited to 256 KiB per file. No file contents were read.";
+  const auto read = [&](const std::string &path, const struct stat &revision) {
+    std::string bytes;
+    ReadLocalPrefix(path, revision, static_cast<size_t>(revision.st_size),
+                    [&](const char *data, size_t size) { bytes.append(data, size); }, control);
+    return bytes;
+  };
+  const auto left = read(leftPath, pair.leftRevision);
+  const auto right = read(rightPath, pair.rightRevision);
+  const auto inspection = mode == CompareInspection::Bytes ? InspectBytes(left, right)
+                                                          : InspectText(left, right, control);
+  verifyFile(leftPath, pair.leftRevision);
+  verifyFile(rightPath, pair.rightRevision);
+  return inspection;
+}
+
+template<class Action>
+std::string InspectionReceipt(const TransferControl &control, Action action) {
+  try {
+    control.Check();
+    auto receipt = action();
+    control.Check();
+    return receipt;
+  } catch (const Cancelled &) {
+    return "File inspection cancelled.";
+  } catch (const std::exception &error) {
+    return std::string("File inspection unavailable: ") + error.what();
+  }
+}
 }
 
 std::string InspectComparedPair(const CompareResult &result, size_t index, CompareInspection mode,
@@ -83,51 +153,25 @@ std::string InspectComparedPair(const CompareResult &result, size_t index, Compa
   if (!CanInspectComparedPair(result, index))
     return "Select a regular file present in both folders after a complete local comparison.";
   const auto &entry = result.entries[index];
-  const auto &pair = *entry.inspectionPair;
-  const auto verifyRoot = [](const ComparedFolder &root) {
-    struct stat current;
-    const char *error = "A compared folder changed. Run the comparison again.";
-    Need(!InterruptedVolumes().ContainsResolved(root.path) && !lstat(root.path.c_str(), &current) &&
-         S_ISDIR(current.st_mode) && current.st_dev == root.device && current.st_ino == root.node, error);
-#ifdef __HAIKU__
-    Need(current.st_crtim.tv_sec == root.created.tv_sec &&
-         current.st_crtim.tv_nsec == root.created.tv_nsec, error);
-#endif
-  };
-  const auto verifyFile = [&](const std::string &path, const struct stat &revision) {
-    control.Check();
-    struct stat current;
-    Need(!InterruptedVolumes().ContainsResolved(path) && !lstat(path.c_str(), &current) &&
-         SameLocalRevision(revision, current),
-         "File changed or is unavailable: " + DisplayPathBytes(path) + ". Run the comparison again.");
-  };
-  try {
-    control.Check();
-    verifyRoot(result.leftFolder);
-    verifyRoot(result.rightFolder);
-    verifyFile(entry.left, pair.leftRevision);
-    verifyFile(entry.right, pair.rightRevision);
-    if (pair.leftRevision.st_size > kInspectionFileLimit || pair.rightRevision.st_size > kInspectionFileLimit)
-      return "File inspection is limited to 256 KiB per file. No file contents were read.";
-    const auto read = [&](const std::string &path, const struct stat &revision) {
-      std::string bytes;
-      ReadLocalPrefix(path, revision, static_cast<size_t>(revision.st_size),
-                      [&](const char *data, size_t size) { bytes.append(data, size); }, control);
-      return bytes;
-    };
-    const auto left = read(entry.left, pair.leftRevision);
-    const auto right = read(entry.right, pair.rightRevision);
-    const auto inspection = mode == CompareInspection::Bytes ? InspectBytes(left, right)
-                                                            : InspectText(left, right, control);
-    verifyRoot(result.leftFolder);
-    verifyRoot(result.rightFolder);
-    verifyFile(entry.left, pair.leftRevision);
-    verifyFile(entry.right, pair.rightRevision);
-    return inspection;
-  } catch (const Cancelled &) {
-    return "File inspection cancelled.";
-  } catch (const std::exception &error) {
-    return std::string("File inspection unavailable: ") + error.what();
-  }
+  return InspectionReceipt(control, [&] {
+    VerifyRoot(result.leftFolder);
+    VerifyRoot(result.rightFolder);
+    auto receipt = InspectObservedFiles(entry.left, entry.right, *entry.inspectionPair, mode, control,
+                                       "Run the comparison again.");
+    VerifyRoot(result.leftFolder);
+    VerifyRoot(result.rightFolder);
+    return receipt;
+  });
+}
+
+std::string InspectSelectedPair(const SelectedInspectionPair &selection, CompareInspection mode,
+                               const TransferControl &control) {
+  return InspectionReceipt(control, [&] {
+    const auto &left = selection[0], &right = selection[1];
+    Need(left.path != right.path, "Select two different local regular-file paths.");
+    const ComparedFilePair pair{SnapshotSelectedFile(left), SnapshotSelectedFile(right)};
+    return InspectObservedFiles(left.path, right.path, pair, mode, control,
+                               "Refresh the panel and select both files again.");
+  });
 }
 } // namespace Listi

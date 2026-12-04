@@ -2,9 +2,11 @@
 #pragma once
 #include "FileOperation.h"
 #include "DiskActions.h"
+#include "FolderCompareInspection.h"
 #include <cstdint>
 #include <ctime>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -21,6 +23,8 @@ struct PaneEntry {
   int kind = 0, transferState = 0;
   int64_t device = -1, node = -1;
   int64_t size = 0, modified = 0;
+  int64_t nativeChanged = 0;
+  int32_t nativeModifiedNanos = -1, nativeChangedNanos = -1;
   int32_t permissions = -1; // A virtual listing may omit its mode.
   bool modifiedKnown = false;
   // Older providers supply nonzero times without an explicit presence flag.
@@ -76,6 +80,7 @@ public:
   // Non-filesystem disk rows must never become file-operation sources.
   std::vector<std::string> SelectedFiles() const { return SelectedFiles(visible); }
   std::vector<std::string> SelectedFiles(const std::vector<PaneEntry *> &ordered) const;
+  std::optional<Listi::SelectedInspectionPair> SelectedFilePair(const std::vector<PaneEntry *> &ordered) const;
   std::map<std::string, Listi::NodeIdentity> SelectedLocalIdentities(size_t limit = SIZE_MAX) const;
   std::map<std::string, Listi::FileEntry> SelectedRemoteEntries() const;
   const PaneEntry *OnlySelected() const;

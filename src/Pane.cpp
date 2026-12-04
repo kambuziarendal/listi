@@ -1696,6 +1696,9 @@ void Pane::MessageReceived(BMessage *m) {
       row->modified = e.GetInt64("date", 0);
       row->permissions = e.GetInt32("permissions", -1);
       row->modifiedKnown = e.GetBool("modifiedKnown", false);
+      row->nativeModifiedNanos = e.GetInt32("nativeModifiedNanos", -1);
+      row->nativeChanged = e.GetInt64("nativeChanged", 0);
+      row->nativeChangedNanos = e.GetInt32("nativeChangedNanos", -1);
       row->modifiedFraction = e.GetString("modifiedFraction", "");
       row->providerIdentity = e.GetString("providerIdentity", "");
       auto transfer = transfers.find(row->path);

@@ -426,6 +426,9 @@ public:
           item.AddInt64("size", st.st_size) != B_OK ||
           (!link && !dir && !S_ISREG(st.st_mode) && item.AddBool("sizeKnown", false) != B_OK) ||
           item.AddInt64("date", st.st_mtime) != B_OK ||
+          item.AddInt32("nativeModifiedNanos", st.st_mtim.tv_nsec) != B_OK ||
+          item.AddInt64("nativeChanged", st.st_ctim.tv_sec) != B_OK ||
+          item.AddInt32("nativeChangedNanos", st.st_ctim.tv_nsec) != B_OK ||
           item.AddBool("modifiedKnown", true) != B_OK) {
         deliveryFailed = true;
         return;
