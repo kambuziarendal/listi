@@ -13,12 +13,14 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <iterator>
 #include <map>
 #include <limits.h>
 #include <cstdlib>
 #include <set>
 #include <strings.h>
+#include <tuple>
 #include <sys/stat.h>
 #include <unistd.h>
 namespace Listi {
@@ -258,11 +260,54 @@ ComparePlan PlanForPair(CompareState state) {
   case CompareState::SizeMatch:
     return ComparePlan::UncheckedContent;
   case CompareState::PermissionsDifferent:
+  case CompareState::ModificationTimesDifferent:
+  case CompareState::PermissionsAndModificationTimesDifferent:
   case CompareState::Unverified:
   case CompareState::Error:
     return ComparePlan::Review;
   default:
     return ComparePlan::None;
+  }
+}
+bool OutsideTimeTolerance(timespec a, timespec b, ModificationTimeCheck tolerance) {
+  if (std::tie(a.tv_sec, a.tv_nsec) > std::tie(b.tv_sec, b.tv_nsec))
+    std::swap(a, b);
+  // Subtract in unsigned space to avoid overflow on widely separated dates.
+  const auto seconds = static_cast<uint64_t>(b.tv_sec) - static_cast<uint64_t>(a.tv_sec);
+  const auto limit = static_cast<uint64_t>(tolerance);
+  return seconds > limit || (seconds == limit && b.tv_nsec > a.tv_nsec);
+}
+std::string FormatModificationTime(const timespec &time) {
+  tm utc{};
+  char calendar[48], fraction[32];
+  snprintf(fraction, sizeof(fraction), ".%09ld", static_cast<long>(time.tv_nsec));
+  if (gmtime_r(&time.tv_sec, &utc) &&
+      strftime(calendar, sizeof(calendar), "%Y-%m-%d %H:%M:%S", &utc))
+    return std::string(calendar) + fraction + " UTC";
+  return std::to_string(time.tv_sec) + " Unix seconds + " +
+         std::to_string(time.tv_nsec) + " nanoseconds";
+}
+void CompareVerifiedMetadata(CompareEntry &entry, const struct stat &left,
+                             const struct stat &right, const CompareResult &result) {
+  const auto leftMode = static_cast<unsigned>(left.st_mode & 07777);
+  const auto rightMode = static_cast<unsigned>(right.st_mode & 07777);
+  const bool modeDiffers = result.comparePermissions && leftMode != rightMode;
+  const bool timeDiffers = result.modificationTimes != ModificationTimeCheck::Off &&
+      OutsideTimeTolerance(left.st_mtim, right.st_mtim, result.modificationTimes);
+  if (modeDiffers) {
+    char modes[80];
+    snprintf(modes, sizeof(modes), "Permissions (octal): left %04o, right %04o.",
+             leftMode, rightMode);
+    entry.detail = modes;
+    entry.state = CompareState::PermissionsDifferent;
+  }
+  if (timeDiffers) {
+    if (modeDiffers)
+      entry.detail += "\n";
+    entry.detail += "Modified left: " + FormatModificationTime(left.st_mtim) +
+                    "\nModified right: " + FormatModificationTime(right.st_mtim);
+    entry.state = modeDiffers ? CompareState::PermissionsAndModificationTimesDifferent
+                              : CompareState::ModificationTimesDifferent;
   }
 }
 bool Same(const Item &a, const Item &b) {
@@ -372,6 +417,10 @@ const char *CompareLabel(CompareState s) {
     return "SHA-256 match";
   case CompareState::PermissionsDifferent:
     return "SHA-256 match, permissions differ";
+  case CompareState::ModificationTimesDifferent:
+    return "SHA-256 match, modified times differ";
+  case CompareState::PermissionsAndModificationTimesDifferent:
+    return "SHA-256 match, modes and times differ";
   case CompareState::DirectoryMatch:
     return "Folder in both";
   case CompareState::LinkMatch:
@@ -452,6 +501,14 @@ CompareResult CompareFolders(const CompareRequest &r,
       Need(leftLocation.Local() && rightLocation.Local() && !r.projectCopies && r.checksum,
            "Permission checks require an ordinary SHA-256 comparison of two local folders.");
       result.comparePermissions = true;
+    }
+    if (r.modificationTimes != ModificationTimeCheck::Off) {
+      Need(r.modificationTimes >= ModificationTimeCheck::Exact &&
+               r.modificationTimes <= ModificationTimeCheck::TwoSeconds,
+           "Choose exact, one-second or two-second modification time comparison.");
+      Need(leftLocation.Local() && rightLocation.Local() && !r.projectCopies && r.checksum,
+           "Modification time checks require an ordinary SHA-256 comparison of two local folders.");
+      result.modificationTimes = r.modificationTimes;
     }
     std::optional<NamePattern> ignore, ignoreDirectories;
     if (!r.ignoreGlob.empty() || !r.ignoreDirectoryGlob.empty()) {
@@ -678,17 +735,8 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.state = e.leftHash == e.rightHash
                           ? CompareState::Verified
                           : (sizesDiffer ? CompareState::SizeDifferent : CompareState::ContentDifferent);
-            if (result.comparePermissions && e.state == CompareState::Verified) {
-              const auto leftMode = static_cast<unsigned>(x.native.st_mode & 07777);
-              const auto rightMode = static_cast<unsigned>(y.native.st_mode & 07777);
-              if (leftMode != rightMode) {
-                e.state = CompareState::PermissionsDifferent;
-                char modes[80];
-                snprintf(modes, sizeof(modes), "Permissions (octal): left %04o, right %04o.",
-                         leftMode, rightMode);
-                e.detail = modes;
-              }
-            }
+            if (e.state == CompareState::Verified)
+              CompareVerifiedMetadata(e, x.native, y.native, result);
           } catch (const Cancelled &) {
             throw;
           } catch (const std::exception &error) {

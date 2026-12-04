@@ -137,6 +137,15 @@ does not change permissions, authorize overwrites or add permissions to the
 content baseline. Quick, remote and project copy comparisons do not compare
 permission bits.
 
+**Modified time (local SHA-256)** optionally checks the modification times of
+regular files whose SHA-256 hashes match. Choose **Exact observed time** to
+compare all reported timestamp digits, or allow up to one or two seconds of
+absolute difference. A difference equal to the tolerance is allowed. The
+tolerance affects only this comparison; Listi does not infer filesystem
+precision. Reported differences show both observed times in UTC, alongside
+any permission difference. This does not change files or add timestamps to
+the content baseline.
+
 For an ordinary comparison of two local folders, **Exclude filename glob
 (local files)** accepts one case-sensitive filename pattern, such as `*.tmp`.
 It matches the whole filename at any depth, not a folder path. Matching

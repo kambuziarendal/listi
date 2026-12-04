@@ -17,6 +17,8 @@
 #include <FilePanel.h>
 #include <LayoutBuilder.h>
 #include <MessageRunner.h>
+#include <MenuField.h>
+#include <PopUpMenu.h>
 #include <Path.h>
 #include <ScrollView.h>
 #include <StringView.h>
@@ -31,7 +33,7 @@
 namespace {
 std::atomic<int> activeComparisons{0};
 constexpr uint32 kPathsChanged = 'cmpc', kIgnoreChanged = 'cmig',
-                 kPermissionsChanged = 'cmpe';
+                 kPermissionsChanged = 'cmpe', kTimeChanged = 'cmmc';
 constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone = 'cmdn',
                  kTick = 'cmtk', kCancel = 'cmca', kFilter = 'cmfi',
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
@@ -88,6 +90,7 @@ class CompareWindow : public BWindow {
   BTextControl *left, *right, *ignore, *ignoreDirectories;
   BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
   BCheckBox *matches, *fromRight, *permissions;
+  BMenuField *modificationTimes;
   BTextView *summary, *detail;
   Listi::AdaptiveColumnList *rows;
   BStringColumn *planColumn, *historyColumn;
@@ -110,6 +113,7 @@ class CompareWindow : public BWindow {
   bool busy = false, closing = false, haveResults = false;
   std::string heading, comparedLeft, comparedRight, comparedIgnore, comparedIgnoreDirectories;
   bool copying = false, showingConfirmation = false, comparedPermissions = false;
+  Listi::ModificationTimeCheck comparedModificationTimes = Listi::ModificationTimeCheck::Off;
   std::vector<size_t> pendingCopy;
   std::string summaryBeforePreview;
   void EnableCopy() {
@@ -149,18 +153,26 @@ class CompareWindow : public BWindow {
     } else if (!gitHub)
       accountWatch.reset();
   }
+  Listi::ModificationTimeCheck SelectedModificationTimes() const {
+    const auto *selected = modificationTimes->Menu()->FindMarked();
+    if (!selected)
+      return Listi::ModificationTimeCheck::Off;
+    return static_cast<Listi::ModificationTimeCheck>(selected->Message()->GetInt32("seconds", -1));
+  }
   void Controls() {
     const bool idle = !busy && pendingCopy.empty();
-    const bool checkPermissions = localFolders && permissions->Value() == B_CONTROL_ON;
+    const bool metadata = localFolders && (permissions->Value() == B_CONTROL_ON ||
+        SelectedModificationTimes() != Listi::ModificationTimeCheck::Off);
     for (auto b : {hash, browseLeft, browseRight})
       b->SetEnabled(idle);
-    quick->SetEnabled(idle && !checkPermissions);
+    quick->SetEnabled(idle && !metadata);
     permissions->SetEnabled(idle && localFolders);
+    modificationTimes->SetEnabled(idle && localFolders);
     saveBaseline->SetEnabled(idle && haveResults && ComparedCriteriaCurrent() &&
                              Listi::BaselineEligible(result));
     project->SetEnabled(idle && localFolders && left->Text()[0] == '/' &&
                         right->Text()[0] == '/' && !*ignore->Text() && !*ignoreDirectories->Text() &&
-                        !checkPermissions);
+                        !metadata);
     ignore->SetEnabled(idle && localFolders);
     ignoreDirectories->SetEnabled(idle && localFolders);
     fromRight->SetEnabled(idle && !gitHubPlan);
@@ -192,7 +204,8 @@ class CompareWindow : public BWindow {
   bool ComparedCriteriaCurrent() const {
     return comparedLeft == left->Text() && comparedRight == right->Text() &&
            comparedIgnore == ignore->Text() && comparedIgnoreDirectories == ignoreDirectories->Text() &&
-           comparedPermissions == (permissions->Value() == B_CONTROL_ON);
+           comparedPermissions == (permissions->Value() == B_CONTROL_ON) &&
+           comparedModificationTimes == SelectedModificationTimes();
   }
   void PathsChanged(const char *message = "Folders changed. Run a new comparison for these paths.") {
     PublishGhosts();
@@ -252,6 +265,13 @@ class CompareWindow : public BWindow {
       text += "\nBaseline unavailable with exclusions.";
     if (result.comparePermissions)
       text += "\nPermissions checked for regular files with matching SHA-256.";
+    if (result.modificationTimes == Listi::ModificationTimeCheck::Exact)
+      text += "\nModification times compared exactly as reported.";
+    else if (result.modificationTimes != Listi::ModificationTimeCheck::Off)
+      text += "\nIgnoring modification time differences of up to " +
+              std::to_string(static_cast<int>(result.modificationTimes)) +
+              (result.modificationTimes == Listi::ModificationTimeCheck::OneSecond
+                   ? " second." : " seconds.");
     if (result.planScope == Listi::ComparePlanScope::FtpToLocal) {
       if (result.ftpRowsValidated)
         text += "\nSelect verified missing files to download to the local folder. Existing targets are never replaced.";
@@ -296,6 +316,9 @@ class CompareWindow : public BWindow {
       request.projectCopies = projectCopies;
       comparedPermissions = permissions->Value() == B_CONTROL_ON;
       request.comparePermissions = localFolders && comparedPermissions;
+      comparedModificationTimes = SelectedModificationTimes();
+      if (localFolders)
+        request.modificationTimes = comparedModificationTimes;
       comparedIgnore = ignore->Text();
       comparedIgnoreDirectories = ignoreDirectories->Text();
       if (localFolders) {
@@ -473,6 +496,18 @@ public:
     fromRight = new BCheckBox("compare direction", "Copy from right to left", new BMessage(kDirection));
     permissions = new BCheckBox("compare permissions", "Compare file permissions (local SHA-256)",
                                 new BMessage(kPermissionsChanged));
+    auto timeMenu = new BPopUpMenu("Modification time", true, true);
+    const char *timeLabels[] = {"Do not compare", "Exact observed time",
+                                 "Allow up to 1 second", "Allow up to 2 seconds"};
+    for (int index = 0; index < 4; ++index) {
+      auto action = new BMessage(kTimeChanged);
+      action->AddInt32("seconds", index - 1);
+      timeMenu->AddItem(new BMenuItem(timeLabels[index], action));
+    }
+    timeMenu->ItemAt(0)->SetMarked(true);
+    timeMenu->SetTargetForItems(this);
+    modificationTimes = new BMenuField("compare modification time",
+                                       "Modified time (local SHA-256):", timeMenu);
     confirm = new BButton("confirm compared copy", "Confirm copy", new BMessage(kConfirmCopy));
     quick = new BButton("compare by size", "Compare names and sizes", new BMessage(kQuick));
     project = new BButton("review project copies", "Review project copies…", new BMessage(kProject));
@@ -521,7 +556,11 @@ public:
         .End()
         .Add(ignore)
         .Add(ignoreDirectories)
+        .AddGroup(B_HORIZONTAL, 8)
         .Add(permissions)
+        .Add(modificationTimes)
+        .AddGlue()
+        .End()
         .AddGroup(B_HORIZONTAL, 8)
         .Add(fromRight)
         .Add(quick)
@@ -604,6 +643,10 @@ public:
     case kPermissionsChanged:
       if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
         PathsChanged("Permission comparison changed. Run a new comparison.");
+      return;
+    case kTimeChanged:
+      if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
+        PathsChanged("Modification time comparison changed. Run a new comparison.");
       return;
     case kCopySelected:
       CopySelection(false);

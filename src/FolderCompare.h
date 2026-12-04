@@ -21,7 +21,9 @@ enum class CompareState {
   LinkMatch,
   Unverified,
   Error,
-  PermissionsDifferent
+  PermissionsDifferent,
+  ModificationTimesDifferent,
+  PermissionsAndModificationTimesDifferent
 };
 enum class ComparePlan {
   None,
@@ -61,6 +63,7 @@ struct CompareEntry {
   std::string copyOutcome;
   std::string OutputRelative() const { return plan == ComparePlan::CopyAlongside ? relative + ".incoming" : relative; }
 };
+enum class ModificationTimeCheck { Off = -1, Exact = 0, OneSecond = 1, TwoSeconds = 2 };
 struct CompareRequest {
   std::string left, right;
   bool checksum = false;
@@ -68,6 +71,7 @@ struct CompareRequest {
   bool rightToLeft = false, collectGhosts = false, projectCopies = false;
   std::string ignoreGlob = {}, ignoreDirectoryGlob = {}; // Local name patterns.
   bool comparePermissions = false;
+  ModificationTimeCheck modificationTimes = ModificationTimeCheck::Off;
 };
 struct CompareResult {
   std::vector<CompareEntry> entries;
@@ -89,6 +93,7 @@ struct CompareResult {
   bool HasExclusions() const { return !ignoreGlob.empty() || !ignoreDirectoryGlob.empty(); }
   std::string zipVersion; // Nonempty only for a ZIP-to-local plan.
   bool complete = false, cancelled = false, checksum = false, comparePermissions = false;
+  ModificationTimeCheck modificationTimes = ModificationTimeCheck::Off;
   size_t different = 0, verified = 0, sizeOnly = 0, unverified = 0;
   std::string error;
   ComparePlanScope planScope = ComparePlanScope::NotLocal;
