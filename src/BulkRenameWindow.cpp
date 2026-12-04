@@ -2,6 +2,7 @@
 #include "ColumnRows.h"
 #include "BulkRenameWindow.h"
 #include "BulkRename.h"
+#include "BoundedNameRegex.h"
 #include "JobSnapshot.h"
 #include "MessageStore.h"
 #include "StoredFields.h"
@@ -42,10 +43,18 @@ void SaveRecipe(const Listi::BulkRenameOptions &rules) {
   if (rules.musicTemplate && rules.musicTemplate->empty())
     throw std::runtime_error("Enter a music name template.");
 
+  if (rules.regex && !rules.search.empty()) {
+    const Listi::BoundedNameRegex pattern(rules.search);
+    if (!pattern.Error().empty())
+      throw std::runtime_error("Invalid regular expression: " + pattern.Error());
+  }
+
   using Listi::CheckStoredField;
   BMessage message(kRecipeFormat);
   CheckStoredField(message.AddString("find", rules.search.c_str()));
   CheckStoredField(message.AddString("replace", rules.replacement.c_str()));
+  if (rules.regex)
+    CheckStoredField(message.AddBool("regex", true));
   CheckStoredField(message.AddString("prefix", rules.prefix.c_str()));
   CheckStoredField(message.AddString("suffix", rules.suffix.c_str()));
   CheckStoredField(message.AddBool("number", rules.number));
@@ -66,7 +75,10 @@ Listi::BulkRenameOptions LoadRecipe() {
   Listi::BulkRenameOptions rules;
   const char *find, *replace, *prefix, *suffix, *musicTemplate;
   bool fromTags;
+  bool regex = false;
+  const auto regexStatus = message.FindBool("regex", &regex);
   if (message.what != kRecipeFormat ||
+      (regexStatus != B_NAME_NOT_FOUND && regexStatus != B_OK) ||
       message.FindString("find", &find) != B_OK ||
       message.FindString("replace", &replace) != B_OK ||
       message.FindString("prefix", &prefix) != B_OK ||
@@ -82,6 +94,7 @@ Listi::BulkRenameOptions LoadRecipe() {
       (fromTags && !*musicTemplate))
     throw std::runtime_error("Invalid rename recipe.");
 
+  rules.regex = regexStatus == B_OK && regex;
   rules.search = find;
   rules.replacement = replace;
   rules.prefix = prefix;
@@ -110,7 +123,7 @@ class BulkRenameWindow : public BWindow {
   BTextControl *rowName;
   BButton *setName, *resetName, *apply;
   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
-  BCheckBox *number, *expandDate, *expandCapture, *fromTags;
+  BCheckBox *number, *expandDate, *expandCapture, *fromTags, *regex;
   BTextControl *musicTemplate;
   BColumnListView *rows;
   BStringView *status, *hint, *recipeStatus;
@@ -129,14 +142,19 @@ class BulkRenameWindow : public BWindow {
     const bool tags = FromTags();
     for (auto field : {search, replacement, prefix, suffix})
       field->SetEnabled(!tags);
+    regex->SetEnabled(!tags);
     expandDate->SetEnabled(!tags);
     expandCapture->SetEnabled(!tags);
     number->SetEnabled(!tags);
     start->SetEnabled(!tags && number->Value() == B_CONTROL_ON);
     digits->SetEnabled(start->IsEnabled());
     musicTemplate->SetEnabled(tags);
-    hint->SetText(tags ? "Template fields: {track}, {title}, {artist}, {album}. File extensions are kept."
-                       : "Replacements are case-sensitive. File extensions are kept.");
+    if (tags)
+      hint->SetText("Template fields: {track}, {title}, {artist}, {album}. File extensions are kept.");
+    else if (regex->Value() == B_CONTROL_ON)
+      hint->SetText("Regex is case-sensitive. Use $1 to $9 for groups and $$ for a dollar sign.");
+    else
+      hint->SetText("Replacements are case-sensitive. File extensions are kept.");
   }
 
   Listi::BulkRenameOptions Options() const {
@@ -145,6 +163,7 @@ class BulkRenameWindow : public BWindow {
       options.musicTemplate = musicTemplate->Text();
       return options;
     }
+    options.regex = regex->Value() == B_CONTROL_ON;
     options.search = search->Text();
     options.replacement = replacement->Text();
     options.prefix = prefix->Text();
@@ -162,6 +181,7 @@ class BulkRenameWindow : public BWindow {
 
   void RestoreRules(const Listi::BulkRenameOptions &rules) {
     overrides.clear();
+    regex->SetValue(rules.regex ? B_CONTROL_ON : B_CONTROL_OFF);
     search->SetText(rules.search.c_str());
     replacement->SetText(rules.replacement.c_str());
     prefix->SetText(rules.prefix.c_str());
@@ -185,6 +205,7 @@ class BulkRenameWindow : public BWindow {
       return current.musicTemplate == previewOptions.musicTemplate &&
              current.prefix == previewOptions.prefix &&
              current.suffix == previewOptions.suffix &&
+             current.regex == previewOptions.regex &&
              current.search == previewOptions.search &&
              current.replacement == previewOptions.replacement &&
              current.expandCapture == previewOptions.expandCapture &&
@@ -272,6 +293,8 @@ public:
         frozen(std::move(job)), owner(target) {
     search = Field("Find:");
     replacement = Field("Replace with:");
+    regex = new BCheckBox("rename-regex", "Regular expression",
+                          new BMessage(kOptionsChanged));
     prefix = Field("Prefix:");
     suffix = Field("Suffix:");
     start = Field("Start at:", "1");
@@ -315,6 +338,7 @@ public:
         .AddGroup(B_HORIZONTAL, 10)
             .Add(search)
             .Add(replacement)
+            .Add(regex)
         .End()
         .AddGroup(B_HORIZONTAL, 10)
             .Add(prefix)
@@ -371,8 +395,7 @@ public:
       Render();
       break;
     case kOptionsChanged:
-      start->SetEnabled(!FromTags() && number->Value() == B_CONTROL_ON);
-      digits->SetEnabled(start->IsEnabled());
+      UpdateRuleControls();
       if (!HasCurrentPreview()) {
         previewInvalidated = true;
         preview.error.clear();

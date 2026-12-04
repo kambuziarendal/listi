@@ -158,11 +158,21 @@ the required file date is blocked. For the camera date instead, enable **Expand
 {exifdate} in prefix and suffix** and use `{exifdate}-` as the prefix. Each
 JPEG uses its own EXIF DateTimeOriginal; a missing or invalid date is reported
 on that row, without substituting the modification date. Update the preview
-to reread the files and check for occupied names. Original filenames, replacement text and
-individual **Set name** overrides stay literal.
+to reread the files and check for occupied names. Find and replacement text
+are literal by default. Individual **Set name** overrides are always literal.
+
+Enable **Regular expression** to replace every match in the name before its
+extension. For example, find `^IMG_([0-9]+)$` and replace with `Photo-$1` to
+propose `Photo-0042.JPG` for `IMG_0042.JPG`. In the replacement, `$0` inserts
+the entire match, `$1` through `$9` insert captured groups (empty if absent),
+and `$$` inserts a dollar sign. The pattern is a case-sensitive POSIX extended
+regular expression of up to 128 bytes. Counted repeats and pattern backreferences
+are not supported. An empty Find field still skips replacement. Invalid
+patterns block **Apply rename** when you update the preview.
 
 **Save recipe** keeps one local set of rules and replaces the previously saved
-recipe. It does not save selected files or individual **Set name** edits.
+recipe. It includes the replacement mode, but not selected files or individual
+**Set name** edits.
 In a new batch, **Load recipe** replaces the current rules and any individual
 edits, then checks a fresh preview for that batch's selection. The recipe
 survives a restart; the current file selection does not travel with it.

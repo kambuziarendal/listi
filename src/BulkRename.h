@@ -10,6 +10,7 @@ struct BulkRenameOptions {
   unsigned start = 1, digits = 1;
   // When present, the template replaces the entire stem, not the extension.
   std::optional<std::string> musicTemplate;
+  bool regex = false;
 };
 struct BulkRenameRow {
   std::string before, after, error;
