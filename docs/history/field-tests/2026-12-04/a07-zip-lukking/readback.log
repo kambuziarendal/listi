@@ -1,0 +1,23 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS archive edit window closed
+after ['documents · Listi'] {0: 'archive:///boot/home/a07-close-qa/original%20%28edited%29.zip!/documents'}
+remaining source: archive:///boot/home/a07-close-qa/original%20%28edited%29.zip!/documents ready: true
+external document: note.txt
+retained working bytes: b'A07 close check.\n'
+{
+  "/boot/home/a07-close-qa/original.zip": {
+    "sha256": "9de8a3ce1ee3483c38fcd736879041fd4426c2c30840716a00c77c46125bae4d",
+    "inode": 1624217,
+    "mtime_ns": 1796390916865599488
+  },
+  "/boot/home/a07-close-qa/original (edited).zip": {
+    "sha256": "c2324a187effa934d84e1054a31e40c23363a438b011053ff368c80766979014",
+    "inode": 1624220,
+    "mtime_ns": 1796390920852492288
+  },
+  "/boot/home/config/settings/Listi_archive_edits/edit-fyUgf1/work/note.txt": {
+    "sha256": "b4c9eaaf6e4f8a6cf759ef148c18ace3d82b16602f14296dd474dadccc0c5319",
+    "inode": 8563297,
+    "mtime_ns": 1796390920395313152
+  }
+}

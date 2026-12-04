@@ -1,0 +1,23 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+Listi-0.38.2-1-x86_64.hpkg: OK
+The following changes will be made:
+  in system:
+    uninstall package listi-0.38.2-1
+Continue? [yes/no] (yes) : yes
+[system] Applying changes ...
+[system] Changes applied. Old activation state backed up in "state_2026-12-04_08:17:09"
+[system] Cleaning up ...
+[system] Done.
+[system] 1 old state(s) can be cleaned up. Use "pkgman cleanup" to remove them.
+The following changes will be made:
+  in system:
+    install package listi-0.38.2-1 from local file
+Continue? [yes/no] (yes) : yes
+[system] Applying changes ...
+[system] Changes applied. Old activation state backed up in "state_2026-12-04_13:28:33"
+[system] Cleaning up ...
+[system] Done.
+[system] 1 old state(s) can be cleaned up. Use "pkgman cleanup" to remove them.
+/boot/system/apps/Listi: OK
+c5932bc316f2c3b0c8e1335341ec084dbb9a4bdda60d925dfbe745f9a8c84cca  /boot/system/packages/listi-0.38.2-1-x86_64.hpkg
+762259a18da26aba90b32f6dcf39b687e438de38f213ada2bf879a27cb866d79  /boot/system/apps/Listi
