@@ -26,7 +26,7 @@ constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
                  kSelectRow = 'brsr', kSetName = 'brsn', kResetName = 'brrn',
                  kRowNameChanged = 'brne', kTagMode = 'brtm',
                  kSaveRecipe = 'brsv', kLoadRecipe = 'brld',
-                 kLoadNamedRecipe = 'brln';
+                 kLoadNamedRecipe = 'brln', kRenameRecipe = 'brrc';
 
 std::string RecipeFile(const char *leaf) {
   BPath path;
@@ -57,7 +57,7 @@ class BulkRenameWindow : public BWindow {
   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
   BCheckBox *number, *expandDate, *expandCapture, *fromTags, *regex;
   BTextControl *musicTemplate, *recipeName;
-  BButton *loadNamedRecipe;
+  BButton *loadNamedRecipe, *renameRecipe;
   std::optional<Listi::NamedRenameRecipe> loadedRecipe;
   BColumnListView *rows;
   BStringView *status, *hint, *recipeStatus;
@@ -131,6 +131,12 @@ class BulkRenameWindow : public BWindow {
     Render();
   }
 
+  void SelectRecipe(std::optional<Listi::NamedRenameRecipe> selected) {
+    loadedRecipe = std::move(selected);
+    renameRecipe->SetEnabled(loadedRecipe.has_value());
+    recipeName->SetText(loadedRecipe ? loadedRecipe->name.c_str() : "");
+  }
+
   void LoadNamedRecipe() {
     const auto recipes = Listi::LoadNamedRenameRecipes(RecipeFile("Listi_rename_recipes"));
     if (recipes.empty())
@@ -143,8 +149,7 @@ class BulkRenameWindow : public BWindow {
     if (const auto *selected = choices.Go(loadNamedRecipe->ConvertToScreen(anchor),
                                           false, true, false)) {
       const auto item = recipes.find(selected->Label());
-      loadedRecipe = Listi::NamedRenameRecipe{item->first, item->second};
-      recipeName->SetText(item->first.c_str());
+      SelectRecipe(Listi::NamedRenameRecipe{item->first, item->second});
       RestoreRules(item->second);
       recipeStatus->SetText("Recipe loaded. Review the new preview.");
     }
@@ -285,6 +290,8 @@ public:
     recipeName = new BTextControl("recipe-name", "Recipe name:", "", nullptr);
     loadNamedRecipe = new BButton("load-named-recipe", "Load named…",
                                   new BMessage(kLoadNamedRecipe));
+    renameRecipe = new BButton("rename-recipe", "Rename recipe", new BMessage(kRenameRecipe));
+    renameRecipe->SetEnabled(false);
     recipeStatus = new BStringView("recipe status", "Leave the name blank for the quick recipe.");
     apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
     apply->SetEnabled(false);
@@ -316,6 +323,7 @@ public:
             .Add(new BButton("save-recipe", "Save recipe", new BMessage(kSaveRecipe)))
             .Add(new BButton("load-recipe", "Load quick recipe", new BMessage(kLoadRecipe)))
             .Add(loadNamedRecipe)
+            .Add(renameRecipe)
         .End()
         .Add(recipeStatus)
         .Add(hint)
@@ -365,12 +373,11 @@ public:
       try {
         const auto rules = Options();
         if (*recipeName->Text()) {
-          loadedRecipe = Listi::SaveNamedRenameRecipe(RecipeFile("Listi_rename_recipes"),
-              recipeName->Text(), rules, loadedRecipe ? &*loadedRecipe : nullptr);
-          recipeName->SetText(loadedRecipe->name.c_str());
+          SelectRecipe(Listi::SaveNamedRenameRecipe(RecipeFile("Listi_rename_recipes"),
+              recipeName->Text(), rules, loadedRecipe ? &*loadedRecipe : nullptr));
         } else {
           Listi::SaveRenameRecipe(RecipeFile("Listi_rename_recipe"), rules);
-          loadedRecipe.reset();
+          SelectRecipe(std::nullopt);
         }
         recipeStatus->SetText("Rules saved. Files are unchanged.");
       } catch (const std::runtime_error &error) {
@@ -381,8 +388,7 @@ public:
       try {
         const auto rules = Listi::LoadRenameRecipe(RecipeFile("Listi_rename_recipe"));
         RestoreRules(rules);
-        recipeName->SetText("");
-        loadedRecipe.reset();
+        SelectRecipe(std::nullopt);
         recipeStatus->SetText("Recipe loaded. Review the new preview.");
       } catch (const std::runtime_error &error) {
         recipeStatus->SetText(error.what());
@@ -393,6 +399,20 @@ public:
         LoadNamedRecipe();
       } catch (const std::runtime_error &error) {
         recipeStatus->SetText(error.what());
+      }
+      break;
+    case kRenameRecipe:
+      if (loadedRecipe) {
+        try {
+          const auto oldName = loadedRecipe->name;
+          SelectRecipe(Listi::RenameNamedRecipe(RecipeFile("Listi_rename_recipes"),
+              *loadedRecipe, recipeName->Text()));
+          recipeStatus->SetText(oldName == loadedRecipe->name
+                                   ? "Recipe name is unchanged."
+                                   : "Recipe renamed. Rules and files are unchanged.");
+        } catch (const std::runtime_error &error) {
+          recipeStatus->SetText(error.what());
+        }
       }
       break;
     case kPreview: {

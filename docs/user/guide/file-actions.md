@@ -173,7 +173,9 @@ patterns block **Apply rename** when you update the preview.
 Enter a **Recipe name** and choose **Save recipe** to keep a named set of
 rules. Choose **Load named…** to select a saved name. To update a recipe,
 load it first and save under the same name; a change saved from another
-window requires reloading before saving again. With the name blank,
+window requires reloading before saving again. To rename a saved recipe, load
+it, edit **Recipe name**, and choose **Rename recipe**. This changes only the
+saved name, not the rules or files. With the name blank,
 **Save recipe** replaces the quick recipe. **Load quick recipe** opens
 that slot, including recipes saved by earlier versions.
 

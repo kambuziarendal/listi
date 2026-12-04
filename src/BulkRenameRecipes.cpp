@@ -42,7 +42,6 @@ BMessage EncodeRules(const BulkRenameOptions &rules) {
 }
 
 BulkRenameOptions DecodeRules(const BMessage &message) {
-
   BulkRenameOptions rules;
   const char *find, *replace, *prefix, *suffix, *musicTemplate;
   bool fromTags;
@@ -84,6 +83,26 @@ std::string RecipeName(std::string name) {
                   [](unsigned char c) { return c < 32 || c == 127; }))
     throw std::runtime_error("Use a recipe name of 1 to 80 bytes without control characters.");
   return name;
+}
+using RecipeCollection = std::map<std::string, BulkRenameOptions>;
+
+RecipeCollection::iterator RequireCurrentRecipe(RecipeCollection &recipes,
+                                                const NamedRenameRecipe &expected) {
+  const auto current = recipes.find(expected.name);
+  if (current == recipes.end() ||
+      !EncodeRules(current->second).HasSameData(EncodeRules(expected.rules), true, true))
+    throw std::runtime_error("Recipe changed in another window. Load it again.");
+  return current;
+}
+
+void SaveRecipeCollection(const std::string &file, const RecipeCollection &recipes) {
+  BMessage message(kCollectionFormat);
+  for (const auto &[name, rules] : recipes) {
+    auto entry = EncodeRules(rules);
+    CheckStoredField(entry.AddString("name", name.c_str()));
+    CheckStoredField(message.AddMessage("recipe", &entry));
+  }
+  SaveMessageStore(file, message);
 }
 } // namespace
 
@@ -127,25 +146,36 @@ NamedRenameRecipe SaveNamedRenameRecipe(const std::string &file, const std::stri
   auto savedRules = DecodeRules(encoded);
   std::lock_guard<std::mutex> lock(recipeStoreLock);
   auto recipes = LoadNamedRenameRecipes(file);
-  const auto old = recipes.find(key);
   if (expected && expected->name == key) {
-    const auto previous = EncodeRules(expected->rules);
-    if (old == recipes.end() || !EncodeRules(old->second).HasSameData(previous, true, true))
-      throw std::runtime_error("Recipe changed in another window. Load it again before saving.");
-  } else if (old != recipes.end()) {
+    RequireCurrentRecipe(recipes, *expected);
+  } else if (recipes.count(key)) {
     throw std::runtime_error("That recipe name is in use. Load it before replacing it.");
   } else if (recipes.size() >= kRecipeLimit) {
     throw std::runtime_error("Named rename recipe limit reached (64).");
   }
   recipes.insert_or_assign(key, savedRules);
 
-  BMessage message(kCollectionFormat);
-  for (const auto &[recipeName, recipeRules] : recipes) {
-    auto entry = EncodeRules(recipeRules);
-    CheckStoredField(entry.AddString("name", recipeName.c_str()));
-    CheckStoredField(message.AddMessage("recipe", &entry));
-  }
-  SaveMessageStore(file, message);
+  SaveRecipeCollection(file, recipes);
   return {std::move(key), std::move(savedRules)};
+}
+
+NamedRenameRecipe RenameNamedRecipe(const std::string &file,
+                                    const NamedRenameRecipe &expected,
+                                    const std::string &newName) {
+  const auto key = RecipeName(newName);
+  std::lock_guard<std::mutex> lock(recipeStoreLock);
+  auto recipes = LoadNamedRenameRecipes(file);
+  const auto current = RequireCurrentRecipe(recipes, expected);
+  NamedRenameRecipe renamed{key, current->second};
+  if (key == expected.name)
+    return renamed;
+  if (recipes.count(key))
+    throw std::runtime_error("That recipe name is already in use.");
+
+  auto entry = recipes.extract(current);
+  entry.key() = key;
+  recipes.insert(std::move(entry));
+  SaveRecipeCollection(file, recipes);
+  return renamed;
 }
 } // namespace Listi
