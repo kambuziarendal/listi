@@ -179,8 +179,9 @@ fresh results before selecting any files to copy.
 SHA-256**, then **Save as latest baseline**. This remembers the contents of
 regular files present on both sides, by relative path. Listi keeps one baseline
 in your settings, not in either folder. Saving another comparison replaces it;
-running a comparison does not. Open the same folders in the same left/right
-order and choose **Compare with SHA-256** again, even after restarting Listi.
+running a comparison does not. Open the same folders in either panel order
+and choose **Compare with SHA-256** again, even after restarting Listi. Left
+and right in the history refer to the folders as shown in the current comparison.
 
 The **Since baseline** column distinguishes a left-only or right-only edit from
 a conflict: both contents changed and still differ. If both changed to identical

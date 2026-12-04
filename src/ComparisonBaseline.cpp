@@ -60,20 +60,20 @@ constexpr const char *Labels[] = {"No content change", "Only left content change
   "Missing on right; left content unknown", "Missing on right; left content changed",
   "Missing on right; left content unchanged", "No baseline for this file pair"};
 
-Change Classify(const CompareEntry &entry, std::string_view prior) {
+Change Classify(const CompareEntry &entry, std::string_view priorLeft, std::string_view priorRight) {
   if (entry.regularFileWithMissingPeer) {
     if (entry.state == CompareState::OnlyRight) {
       if (entry.rightHash.empty()) return MissingLeft;
-      return entry.rightHash == prior.substr(64) ? MissingLeftUnchanged : MissingLeftChanged;
+      return entry.rightHash == priorRight ? MissingLeftUnchanged : MissingLeftChanged;
     }
     if (entry.state == CompareState::OnlyLeft) {
       if (entry.leftHash.empty()) return MissingRight;
-      return entry.leftHash == prior.substr(0, 64) ? MissingRightUnchanged : MissingRightChanged;
+      return entry.leftHash == priorLeft ? MissingRightUnchanged : MissingRightChanged;
     }
   }
   if (!KnownPair(entry)) return Unknown;
-  const bool left = prior.substr(0, 64) != entry.leftHash;
-  const bool right = prior.substr(64) != entry.rightHash;
+  const bool left = priorLeft != entry.leftHash;
+  const bool right = priorRight != entry.rightHash;
   if (left && right) return entry.leftHash == entry.rightHash ? Converged : Diverged;
   if (left) return LeftOnly;
   return right ? RightOnly : Unchanged;
@@ -124,20 +124,25 @@ namespace {
 struct SavedBaseline {
   std::string status;
   std::map<std::string, std::string, std::less<>> pairs;
+  bool reversed = false;
 };
 
 SavedBaseline LoadBaseline(const CompareResult &result) {
   SavedBaseline baseline;
   try {
     const auto saved = LoadMessageStore(SettingsPath(FileName).String(), true);
-    if (saved.what == 'none' || (saved.what == Format &&
-        (!SameRoot(saved, "left", result.leftFolder) || !SameRoot(saved, "right", result.rightFolder)))) {
+    Check(saved.what == 'none' || saved.what == Format, "Invalid comparison baseline.");
+    const bool sameOrder = saved.what == Format &&
+        SameRoot(saved, "left", result.leftFolder) && SameRoot(saved, "right", result.rightFolder);
+    baseline.reversed = !sameOrder && saved.what == Format &&
+        SameRoot(saved, "right", result.leftFolder) && SameRoot(saved, "left", result.rightFolder);
+    if (!sameOrder && !baseline.reversed) {
       baseline.status = "No saved baseline for this folder pair. Earlier changes are unknown.";
       return baseline;
     }
     const void *data;
     ssize_t size;
-    Check(saved.what == Format && saved.FindData("pairs", B_RAW_TYPE, &data, &size) == B_OK && size > 0,
+    Check(saved.FindData("pairs", B_RAW_TYPE, &data, &size) == B_OK && size > 0,
           "Invalid comparison baseline.");
     std::string_view bytes(static_cast<const char *>(data), size);
     while (!bytes.empty()) {
@@ -180,7 +185,13 @@ CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHisto
   history.labels.reserve(result.entries.size());
   for (const auto &entry : result.entries) {
     const auto found = saved.pairs.find(entry.relative);
-    const auto change = found != saved.pairs.end() ? Classify(entry, found->second) : Unknown;
+    auto change = Unknown;
+    if (found != saved.pairs.end()) {
+      const std::string_view hashes = found->second;
+      const auto storedLeft = hashes.substr(0, 64), storedRight = hashes.substr(64);
+      change = saved.reversed ? Classify(entry, storedRight, storedLeft)
+                              : Classify(entry, storedLeft, storedRight);
+    }
     history.labels.push_back(Labels[change]);
     ++counts[change];
   }

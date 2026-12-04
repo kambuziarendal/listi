@@ -52,10 +52,12 @@ def check(root):
     original = b"base"
     for folder in (left, right):
         folder.mkdir()
-        for name in ("conflict.txt", "from-left", "from-right", "converged", "unchanged"):
+        for name in ("conflict.txt", "from-left", "left-extra", "from-right",
+                     "converged", "unchanged", "missing-left"):
             (folder / name).write_bytes(original)
     # Do not mistake an existing difference for a later edit.
     (right / "unchanged").write_bytes(b"already different and longer")
+    (right / "missing-left").write_bytes(b"physical right baseline")
     before = snapshot(left, right)
     with compare_window(left, right):
         compare("Earlier changes are unknown")
@@ -66,18 +68,22 @@ def check(root):
     try:
         for path, data in [(left / "conflict.txt", b"LEFT"), (right / "conflict.txt", b"RGHT"),
                            (left / "from-left", b"a longer revision"), (right / "from-right", b"next"),
+                           (left / "left-extra", b"updated"),
                            (left / "converged", b"same"), (right / "converged", b"same")]:
             path.write_bytes(data)
             os.utime(path, ns=(before[path][2], before[path][2]))
         for folder in (left, right):
             (folder / "new-pair").write_bytes(b"new")
+        (left / "missing-left").unlink()
         expected = snapshot(left, right)
         with compare_window(left, right):
-            compare("two-sided conflicts: 1; 1 left only, 1 right only, 1 converged, 1 unchanged, 1 without paired hashes")
+            compare("two-sided conflicts: 1; 2 left only, 1 right only, 1 converged, 1 unchanged, 1 without paired hashes")
+            assert "1 on left, 0 on right" in ui["text"]("compare summary")
             assert hey("get", "Enabled", "of", "View", "confirm compared copy", *ui["dialog"]) == "false"
         assert snapshot(left, right) == expected
         with compare_window(right, left):
-            compare("Earlier changes are unknown")
+            compare("two-sided conflicts: 1; 1 left only, 2 right only, 1 converged, 1 unchanged, 1 without paired hashes")
+            assert "0 on left, 1 on right" in ui["text"]("compare summary")
         assert snapshot(left, right) == expected
         right.rename(root / "Previous right")
         right.mkdir()
