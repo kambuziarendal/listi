@@ -170,12 +170,16 @@ regular expression of up to 128 bytes. Counted repeats and pattern backreference
 are not supported. An empty Find field still skips replacement. Invalid
 patterns block **Apply rename** when you update the preview.
 
-**Save recipe** keeps one local set of rules and replaces the previously saved
-recipe. It includes the replacement mode, but not selected files or individual
-**Set name** edits.
-In a new batch, **Load recipe** replaces the current rules and any individual
-edits, then checks a fresh preview for that batch's selection. The recipe
-survives a restart; the current file selection does not travel with it.
+Enter a **Recipe name** and choose **Save recipe** to keep a named set of
+rules. Choose **Load named…** to select a saved name. To update a recipe,
+load it first and save under the same name; a change saved from another
+window requires reloading before saving again. With the name blank,
+**Save recipe** replaces the quick recipe. **Load quick recipe** opens
+that slot, including recipes saved by earlier versions.
+
+Recipes include the replacement mode but not selected files or individual
+**Set name** edits. Loading replaces the current rules and manual edits,
+then checks a fresh preview for the current selection.
 **Close** leaves the files unchanged. Use **Apply rename** only after reviewing
 the new names and making sure no rows are blocked.
 

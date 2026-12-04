@@ -2,10 +2,8 @@
 #include "ColumnRows.h"
 #include "BulkRenameWindow.h"
 #include "BulkRename.h"
-#include "BoundedNameRegex.h"
+#include "BulkRenameRecipes.h"
 #include "JobSnapshot.h"
-#include "MessageStore.h"
-#include "StoredFields.h"
 #include "Common.h"
 #include <Button.h>
 #include <CheckBox.h>
@@ -14,6 +12,7 @@
 #include <FindDirectory.h>
 #include <LayoutBuilder.h>
 #include <Path.h>
+#include <PopUpMenu.h>
 #include <String.h>
 #include <StringView.h>
 #include <TextControl.h>
@@ -27,81 +26,14 @@ constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
                  kSelectRow = 'brsr', kSetName = 'brsn', kResetName = 'brrn',
                  kRowNameChanged = 'brne', kTagMode = 'brtm',
                  kSaveRecipe = 'brsv', kLoadRecipe = 'brld',
-                 kRecipeFormat = 'br01';
+                 kLoadNamedRecipe = 'brln';
 
-std::string RecipeFile() {
+std::string RecipeFile(const char *leaf) {
   BPath path;
   if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK ||
-      path.Append("Listi_rename_recipe") != B_OK)
+      path.Append(leaf) != B_OK)
     throw std::runtime_error("Cannot find user settings.");
   return path.Path();
-}
-
-void SaveRecipe(const Listi::BulkRenameOptions &rules) {
-  if (rules.number && (rules.digits < 1 || rules.digits > 9))
-    throw std::runtime_error("Number width must be from 1 to 9.");
-  if (rules.musicTemplate && rules.musicTemplate->empty())
-    throw std::runtime_error("Enter a music name template.");
-
-  if (rules.regex && !rules.search.empty()) {
-    const Listi::BoundedNameRegex pattern(rules.search);
-    if (!pattern.Error().empty())
-      throw std::runtime_error("Invalid regular expression: " + pattern.Error());
-  }
-
-  using Listi::CheckStoredField;
-  BMessage message(kRecipeFormat);
-  CheckStoredField(message.AddString("find", rules.search.c_str()));
-  CheckStoredField(message.AddString("replace", rules.replacement.c_str()));
-  if (rules.regex)
-    CheckStoredField(message.AddBool("regex", true));
-  CheckStoredField(message.AddString("prefix", rules.prefix.c_str()));
-  CheckStoredField(message.AddString("suffix", rules.suffix.c_str()));
-  CheckStoredField(message.AddBool("number", rules.number));
-  CheckStoredField(message.AddBool("mtime", rules.expandDate));
-  CheckStoredField(message.AddBool("exifdate", rules.expandCapture));
-  CheckStoredField(message.AddUInt32("start", rules.start));
-  CheckStoredField(message.AddUInt32("digits", rules.digits));
-  CheckStoredField(message.AddBool("fromTags", rules.musicTemplate.has_value()));
-  CheckStoredField(message.AddString("template", rules.musicTemplate.value_or("").c_str()));
-  Listi::SaveMessageStore(RecipeFile(), message);
-}
-
-Listi::BulkRenameOptions LoadRecipe() {
-  const auto message = Listi::LoadMessageStore(RecipeFile(), true);
-  if (message.what == 'none')
-    throw std::runtime_error("No saved rename recipe.");
-
-  Listi::BulkRenameOptions rules;
-  const char *find, *replace, *prefix, *suffix, *musicTemplate;
-  bool fromTags;
-  bool regex = false;
-  const auto regexStatus = message.FindBool("regex", &regex);
-  if (message.what != kRecipeFormat ||
-      (regexStatus != B_NAME_NOT_FOUND && regexStatus != B_OK) ||
-      message.FindString("find", &find) != B_OK ||
-      message.FindString("replace", &replace) != B_OK ||
-      message.FindString("prefix", &prefix) != B_OK ||
-      message.FindString("suffix", &suffix) != B_OK ||
-      message.FindString("template", &musicTemplate) != B_OK ||
-      message.FindBool("fromTags", &fromTags) != B_OK ||
-      message.FindBool("number", &rules.number) != B_OK ||
-      message.FindBool("mtime", &rules.expandDate) != B_OK ||
-      message.FindBool("exifdate", &rules.expandCapture) != B_OK ||
-      message.FindUInt32("start", &rules.start) != B_OK ||
-      message.FindUInt32("digits", &rules.digits) != B_OK ||
-      rules.digits < 1 || rules.digits > 9 ||
-      (fromTags && !*musicTemplate))
-    throw std::runtime_error("Invalid rename recipe.");
-
-  rules.regex = regexStatus == B_OK && regex;
-  rules.search = find;
-  rules.replacement = replace;
-  rules.prefix = prefix;
-  rules.suffix = suffix;
-  if (fromTags)
-    rules.musicTemplate = musicTemplate;
-  return rules;
 }
 
 unsigned Number(const BTextControl *field, const char *error) {
@@ -124,7 +56,9 @@ class BulkRenameWindow : public BWindow {
   BButton *setName, *resetName, *apply;
   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
   BCheckBox *number, *expandDate, *expandCapture, *fromTags, *regex;
-  BTextControl *musicTemplate;
+  BTextControl *musicTemplate, *recipeName;
+  BButton *loadNamedRecipe;
+  std::optional<Listi::NamedRenameRecipe> loadedRecipe;
   BColumnListView *rows;
   BStringView *status, *hint, *recipeStatus;
   int32 editedRow = -1;
@@ -195,6 +129,25 @@ class BulkRenameWindow : public BWindow {
     musicTemplate->SetText(rules.musicTemplate.value_or("{track} - {title}").c_str());
     UpdateRuleControls();
     Render();
+  }
+
+  void LoadNamedRecipe() {
+    const auto recipes = Listi::LoadNamedRenameRecipes(RecipeFile("Listi_rename_recipes"));
+    if (recipes.empty())
+      throw std::runtime_error("No named rename recipes.");
+
+    BPopUpMenu choices("Named recipes", false, false);
+    for (const auto &[name, rules] : recipes)
+      choices.AddItem(new BMenuItem(name.c_str(), nullptr));
+    const auto anchor = loadNamedRecipe->Bounds().LeftBottom();
+    if (const auto *selected = choices.Go(loadNamedRecipe->ConvertToScreen(anchor),
+                                          false, true, false)) {
+      const auto item = recipes.find(selected->Label());
+      loadedRecipe = Listi::NamedRenameRecipe{item->first, item->second};
+      recipeName->SetText(item->first.c_str());
+      RestoreRules(item->second);
+      recipeStatus->SetText("Recipe loaded. Review the new preview.");
+    }
   }
 
   bool HasCurrentPreview() const {
@@ -329,7 +282,10 @@ public:
                             new BMessage(kResetName));
     hint = new BStringView("rename hint", "");
     status = new BStringView("rename status", "");
-    recipeStatus = new BStringView("recipe status", "One recipe; rules only.");
+    recipeName = new BTextControl("recipe-name", "Recipe name:", "", nullptr);
+    loadNamedRecipe = new BButton("load-named-recipe", "Load named…",
+                                  new BMessage(kLoadNamedRecipe));
+    recipeStatus = new BStringView("recipe status", "Leave the name blank for the quick recipe.");
     apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
     apply->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
@@ -356,11 +312,12 @@ public:
             .Add(musicTemplate)
         .End()
         .AddGroup(B_HORIZONTAL, 8)
+            .Add(recipeName)
             .Add(new BButton("save-recipe", "Save recipe", new BMessage(kSaveRecipe)))
-            .Add(new BButton("load-recipe", "Load recipe", new BMessage(kLoadRecipe)))
-            .Add(recipeStatus)
-            .AddGlue()
+            .Add(new BButton("load-recipe", "Load quick recipe", new BMessage(kLoadRecipe)))
+            .Add(loadNamedRecipe)
         .End()
+        .Add(recipeStatus)
         .Add(hint)
         .Add(rows, 1)
         .AddGroup(B_HORIZONTAL, 8)
@@ -406,7 +363,15 @@ public:
       break;
     case kSaveRecipe:
       try {
-        SaveRecipe(Options());
+        const auto rules = Options();
+        if (*recipeName->Text()) {
+          loadedRecipe = Listi::SaveNamedRenameRecipe(RecipeFile("Listi_rename_recipes"),
+              recipeName->Text(), rules, loadedRecipe ? &*loadedRecipe : nullptr);
+          recipeName->SetText(loadedRecipe->name.c_str());
+        } else {
+          Listi::SaveRenameRecipe(RecipeFile("Listi_rename_recipe"), rules);
+          loadedRecipe.reset();
+        }
         recipeStatus->SetText("Rules saved. Files are unchanged.");
       } catch (const std::runtime_error &error) {
         recipeStatus->SetText(error.what());
@@ -414,8 +379,18 @@ public:
       break;
     case kLoadRecipe:
       try {
-        RestoreRules(LoadRecipe());
+        const auto rules = Listi::LoadRenameRecipe(RecipeFile("Listi_rename_recipe"));
+        RestoreRules(rules);
+        recipeName->SetText("");
+        loadedRecipe.reset();
         recipeStatus->SetText("Recipe loaded. Review the new preview.");
+      } catch (const std::runtime_error &error) {
+        recipeStatus->SetText(error.what());
+      }
+      break;
+    case kLoadNamedRecipe:
+      try {
+        LoadNamedRecipe();
       } catch (const std::runtime_error &error) {
         recipeStatus->SetText(error.what());
       }
