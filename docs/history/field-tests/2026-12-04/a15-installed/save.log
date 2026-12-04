@@ -1,0 +1,7 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS open /boot/home/A15-test/Left
+PASS paired local folders
+Saved source selection ['/boot/home/A15-test/Left/A-stable.txt', '/boot/home/A15-test/Left/B-replaced.txt']
+PASS dialog closed after saving
+Listi exited
+PASS open /boot/home/A15-test/Observer

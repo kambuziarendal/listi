@@ -1,0 +1,9 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+Opens 1 new window. Your current windows stay open.
+1. /boot/home/A15-test/Left  |  /boot/home/A15-test/Right
+PASS restored window ready
+PASS only still-identical file is selected
+/boot/home/A15-test/Left/A-stable.txt b'A15 stable\n' [3, 5722936, 'd8cf366868fa670204333a7442d3a67588aa7196418c713f76a48ba1cbc69565']
+/boot/home/A15-test/Kept outside panel.txt b'A15 original\n' [3, 8146766, '15f5e9510fda272f7f86bda62d1f28c59031282b0dfd32753d1bdfb5fda24a63']
+/boot/home/A15-test/Left/B-replaced.txt b'A15 replacement\n' [3, 4600124, 'a303a90f00ba9010ae47ac265b1b74fce0bd48c4ba32c5c6958818c7839adb3e']
+window paths {0: '/boot/home/A15-test/Observer', 1: '/boot/home/A15-test/Left'} destination /boot/home/A15-test/Right selected ['/boot/home/A15-test/Left/A-stable.txt']
