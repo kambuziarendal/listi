@@ -1,0 +1,12 @@
+sha256sum -c check.sha256
+$ sha256sum -c check.sha256
+A27-verification-archive-report-for-the-same-project-and-review-date-reference-2
+026-12-04-control.txt: OK
+sha256sum: A27-verification-archive-report-for-the-same-project-and-review-date-
+reference-2026-12-04-missing.txt: No such file or directory
+A27-verification-archive-report-for-the-same-project-and-review-date-reference-2
+026-12-04-missing.txt: FAILED open or read
+sha256sum: WARNING: 1 listed file could not be read
+$ echo "exit=$?"
+exit=1
+$

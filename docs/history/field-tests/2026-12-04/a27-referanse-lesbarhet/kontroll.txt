@@ -1,0 +1,22 @@
+sha256sum (GNU coreutils) 9.7; tmux 3.5a; LC_ALL=C; pane=80x24
+
+Manifest:
+63305f2295706b9044a1b80c18fa98b67a06b40759850e9ad4250cb9e26925e8  A27-verification-archive-report-for-the-same-project-and-review-date-reference-2026-12-04-control.txt
+199aa196bf20d58f9acd72f85f6bbe4ea43903cdb4a78437e13842794cc415c1  A27-verification-archive-report-for-the-same-project-and-review-date-reference-2026-12-04-missing.txt
+
+Name lengths (ASCII): 101, 101
+Intact bytes (before = after): 696e746163742041323700ff0a
+Missing reference bytes before removal: 7265666572656e6365204132370a
+Manifest SHA-256 before = after: 72635ae2159b1773221184fde9a9312079ef77cbeb534c60263098f6cb316e05
+After check: missing path absent; only intact file and manifest remain, bytes/inodes/mtimes unchanged.
+
+Terminal capture with soft wraps joined (-J):
+sha256sum -c check.sha256
+$ sha256sum -c check.sha256
+A27-verification-archive-report-for-the-same-project-and-review-date-reference-2026-12-04-control.txt: OK
+sha256sum: A27-verification-archive-report-for-the-same-project-and-review-date-reference-2026-12-04-missing.txt: No such file or directory
+A27-verification-archive-report-for-the-same-project-and-review-date-reference-2026-12-04-missing.txt: FAILED open or read
+sha256sum: WARNING: 1 listed file could not be read
+$ echo "exit=$?"
+exit=1
+$
