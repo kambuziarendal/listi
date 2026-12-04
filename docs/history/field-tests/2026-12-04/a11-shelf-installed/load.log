@@ -1,0 +1,8 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS new browser
+PASS empty working Shelf: save disabled
+Empty Shelf ready for independent screenshot
+PASS collection loaded; two references
+Loaded “A11 East and West”. Relink any unavailable references.
+/boot/home/A11-East/Note.txt b'A11\x00\x00\xff\n' [3, 1624216, 7, 1796378596241696768, '35c40e12b7a359e703d7839fce95c4a22cdb4f48e2db9067dca6e441884eb010']
+/boot/home/A11-West/Note.txt b'A11\x00\x01\xff\n' [3, 1624220, 7, 1796378596249298944, 'd4c9c4118e59c5724de3e8f5fc93115cd1aa527a6d7cb33f6de3588e2a87cafe']
