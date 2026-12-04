@@ -1,0 +1,4 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS panel ready
+before folder: /boot/home/a28-close-qa/A28-selection selection: ['/boot/home/a28-close-qa/A28-selection/Chosen.txt']
+Listi windows: ['A28-selection · Listi']
