@@ -1,0 +1,10 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+No A25 Notes favorite. Existing favorite count: 2
+/boot/home/a25-save-qa/Places/Target/A25 Notes [('marker.txt', 17, '413235205441524745543a20363431390a', '2ddac47b7465f7484b8c49281aff750a16a33ff5d5c7d2fd0fdefbdb128805a3')]
+/boot/home/a25-save-qa/Places/Control/A25 Notes [('marker.txt', 18, '41323520434f4e54524f4c3a20323834330a', '3b5cca351c448006ddeaeb308d3231a29b424ff142192db06e5776342d7465af')]
+PASS opened control only to start editor
+PASS new untitled document
+new document: Untitled 1
+File > Save as…
+PASS Save panel visible
+['StyledEdit: Open', 'marker.txt', 'Untitled 1', 'StyledEdit: Save']

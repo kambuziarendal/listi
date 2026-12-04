@@ -1,0 +1,5 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+report.txt
+Favorites unchanged; A25 Notes absent.
+/boot/home/a25-save-qa/Places/Target/A25 Notes [('marker.txt', 17, '413235205441524745543a20363431390a', '2ddac47b7465f7484b8c49281aff750a16a33ff5d5c7d2fd0fdefbdb128805a3'), ('report.txt', 21, '41323520736176652070616e656c20343137392e0a', '61ee6556bb8f63d7838bde331718d7b1fb88e055e1572711c11fcf24b199facd')]
+/boot/home/a25-save-qa/Places/Control/A25 Notes [('marker.txt', 18, '41323520434f4e54524f4c3a20323834330a', '3b5cca351c448006ddeaeb308d3231a29b424ff142192db06e5776342d7465af')]
