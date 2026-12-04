@@ -186,9 +186,11 @@ The **Since baseline** column distinguishes a left-only or right-only edit from
 a conflict: both contents changed and still differ. If both changed to identical
 bytes, they converged. Use **Show matching entries** to see those rows. If a
 previously paired regular file is now present on only one side, the history
-names the missing side without claiming the remaining file is unchanged or
-inferring what happened. The copy plan marks it for review instead of offering
-to copy it back. A new path has no paired history. An unrecognized folder pair,
+names the missing side and compares the remaining file against that side's
+saved SHA-256. It reports the remaining content as unknown if it cannot be
+verified, and does not infer what happened to the missing file. The copy plan
+marks it for review instead of offering to copy it back. A new path has no
+paired history. An unrecognized folder pair,
 incomplete comparison, or comparison with exclusions cannot establish this history.
 Listi neither chooses a winner nor changes either original. This is content
 and presence history, not a record of renames, deletions, timestamps or attributes.

@@ -9,7 +9,8 @@ struct ComparisonHistory {
   std::vector<const char *> labels;
 };
 bool BaselineEligible(const CompareResult &result);
-// Also marks known missing counterparts for review instead of copying them back.
-ComparisonHistory ReviewComparisonBaseline(CompareResult &result);
+// Runs comparison and history together on the worker with one saved baseline.
+CompareResult CompareWithBaseline(const CompareRequest &, ComparisonHistory &,
+                                  const TransferControl & = {});
 void SaveComparisonBaseline(const CompareResult &result);
 }

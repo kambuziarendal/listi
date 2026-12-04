@@ -128,8 +128,8 @@ bool HistoryRowsWithoutSelection(const std::string &left, const std::string &rig
   const std::map<std::string, std::string> labels = {
       {"conflict", "Conflict: both changed and contents differ"}, {"one", "Only left content changed"},
       {"two", "Only right content changed"}, {"match", "Both changed; contents now match"},
-      {"missing-left", "Missing on left; right content not checked"},
-      {"missing-right", "Missing on right; left content not checked"},
+      {"missing-left", "Missing on left; right content unchanged"},
+      {"missing-right", "Missing on right; left content changed"},
       {"same", "No content change"}, {"new", "No baseline for this file pair"}};
   for (const auto &row : labels) {
     if (row.first == "new") continue;
@@ -140,6 +140,7 @@ bool HistoryRowsWithoutSelection(const std::string &left, const std::string &rig
   for (const char *name : {"conflict", "match", "one", "new"}) put(left + "/" + name, "left");
   for (const char *name : {"conflict", "two", "new"}) put(right + "/" + name, "right");
   put(right + "/match", "left");
+  put(left + "/missing-right", "changed survivor");
   if (unlink((left + "/missing-left").c_str()) || unlink((right + "/missing-right").c_str()))
     return false;
   auto window = OpenFolderCompare(left, right);

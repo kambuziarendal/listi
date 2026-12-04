@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <fs_info.h>
 #include <limits.h>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 
@@ -48,16 +49,27 @@ bool SameRoot(const BMessage &message, const char *key, const ComparedFolder &ro
          root.created.tv_nsec == value.GetInt32("nanos", -1) && CurrentVolume(root) == value.GetString("volume", "");
 }
 
-enum Change { Unchanged, LeftOnly, RightOnly, Converged, Diverged, MissingLeft, MissingRight, Unknown };
+enum Change { Unchanged, LeftOnly, RightOnly, Converged, Diverged,
+  MissingLeft, MissingLeftChanged, MissingLeftUnchanged,
+  MissingRight, MissingRightChanged, MissingRightUnchanged, Unknown };
 constexpr const char *Labels[] = {"No content change", "Only left content changed",
   "Only right content changed", "Both changed; contents now match",
-  "Conflict: both changed and contents differ", "Missing on left; right content not checked",
-  "Missing on right; left content not checked", "No baseline for this file pair"};
+  "Conflict: both changed and contents differ",
+  "Missing on left; right content unknown", "Missing on left; right content changed",
+  "Missing on left; right content unchanged",
+  "Missing on right; left content unknown", "Missing on right; left content changed",
+  "Missing on right; left content unchanged", "No baseline for this file pair"};
 
 Change Classify(const CompareEntry &entry, std::string_view prior) {
   if (entry.regularFileWithMissingPeer) {
-    if (entry.state == CompareState::OnlyRight) return MissingLeft;
-    if (entry.state == CompareState::OnlyLeft) return MissingRight;
+    if (entry.state == CompareState::OnlyRight) {
+      if (entry.rightHash.empty()) return MissingLeft;
+      return entry.rightHash == prior.substr(64) ? MissingLeftUnchanged : MissingLeftChanged;
+    }
+    if (entry.state == CompareState::OnlyLeft) {
+      if (entry.leftHash.empty()) return MissingRight;
+      return entry.leftHash == prior.substr(0, 64) ? MissingRightUnchanged : MissingRightChanged;
+    }
   }
   if (!KnownPair(entry)) return Unknown;
   const bool left = prior.substr(0, 64) != entry.leftHash;
@@ -66,13 +78,17 @@ Change Classify(const CompareEntry &entry, std::string_view prior) {
   if (left) return LeftOnly;
   return right ? RightOnly : Unchanged;
 }
-}
 
-bool BaselineEligible(const CompareResult &result) {
-  return result.complete && result.checksum && !result.projectCopies && !result.HasExclusions() &&
+bool BaselineScope(const CompareResult &result) {
+  return result.checksum && !result.projectCopies && !result.HasExclusions() &&
          result.planScope == ComparePlanScope::Local &&
          (result.leftFolder.device != result.rightFolder.device ||
           result.leftFolder.node != result.rightFolder.node);
+}
+}
+
+bool BaselineEligible(const CompareResult &result) {
+  return result.complete && BaselineScope(result);
 }
 
 void SaveComparisonBaseline(const CompareResult &result) {
@@ -104,58 +120,80 @@ void SaveComparisonBaseline(const CompareResult &result) {
   SaveMessageStore(path, message);
 }
 
-ComparisonHistory ReviewComparisonBaseline(CompareResult &result) {
-  ComparisonHistory review;
-  if (!BaselineEligible(result)) return review;
+namespace {
+struct SavedBaseline {
+  std::string status;
+  std::map<std::string, std::string, std::less<>> pairs;
+};
+
+SavedBaseline LoadBaseline(const CompareResult &result) {
+  SavedBaseline baseline;
   try {
     const auto saved = LoadMessageStore(SettingsPath(FileName).String(), true);
     if (saved.what == 'none' || (saved.what == Format &&
         (!SameRoot(saved, "left", result.leftFolder) || !SameRoot(saved, "right", result.rightFolder)))) {
-      review.summary = "No saved baseline for this folder pair. Earlier changes are unknown.";
-      return review;
+      baseline.status = "No saved baseline for this folder pair. Earlier changes are unknown.";
+      return baseline;
     }
     const void *data;
     ssize_t size;
     Check(saved.what == Format && saved.FindData("pairs", B_RAW_TYPE, &data, &size) == B_OK && size > 0,
           "Invalid comparison baseline.");
     std::string_view bytes(static_cast<const char *>(data), size);
-    std::map<std::string_view, std::string_view> pairs;
     while (!bytes.empty()) {
       const auto end = bytes.find('\0');
       Check(end != bytes.npos && end > 0 && bytes.size() - end > 128, "Incomplete comparison baseline.");
       const auto hashes = bytes.substr(end + 1, 128);
       Check(hashes.find_first_not_of("0123456789abcdef") == hashes.npos &&
-            pairs.emplace(bytes.substr(0, end), hashes).second, "Invalid saved file pair.");
+            baseline.pairs.emplace(bytes.substr(0, end), hashes).second, "Invalid saved file pair.");
       bytes.remove_prefix(end + 129);
     }
-    size_t counts[Unknown + 1] = {};
-    std::vector<size_t> missingRows;
-    review.labels.reserve(result.entries.size());
-    for (const auto &entry : result.entries) {
-      auto found = pairs.find(entry.relative);
-      auto change = found != pairs.end() ? Classify(entry, found->second) : Unknown;
-      if (change == MissingLeft || change == MissingRight)
-        missingRows.push_back(review.labels.size());
-      review.labels.push_back(Labels[change]);
-      ++counts[change];
-    }
-    review.summary = "Since saved baseline: two-sided conflicts: " + std::to_string(counts[Diverged]) + "; " +
-      std::to_string(counts[LeftOnly]) + " left only, " + std::to_string(counts[RightOnly]) + " right only, " +
-      std::to_string(counts[Converged]) + " converged, " + std::to_string(counts[Unchanged]) + " unchanged, " +
-      std::to_string(counts[Unknown]) + " without paired hashes.";
-    if (!missingRows.empty())
-      review.summary += " Previously paired files now missing: " +
-          std::to_string(counts[MissingLeft]) + " on left, " + std::to_string(counts[MissingRight]) +
-          " on right. Review these rows before restoring a file.";
-    for (const auto index : missingRows) {
-      auto &entry = result.entries[index];
-      entry.plan = ComparePlan::Review;
-      entry.copyFile.reset();
-    }
   } catch (const std::exception &error) {
-    review = {};
-    review.summary = std::string("Comparison history unavailable: ") + error.what();
+    baseline.pairs.clear();
+    baseline.status = std::string("Comparison history unavailable: ") + error.what();
   }
-  return review;
+  return baseline;
+}
+}
+
+CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHistory &history,
+                                  const TransferControl &control) {
+  history = {};
+  std::optional<SavedBaseline> baseline;
+  const auto snapshot = [&](const CompareResult &observed) -> const SavedBaseline & {
+    if (!baseline)
+      baseline = LoadBaseline(observed);
+    return *baseline;
+  };
+  auto result = CompareFolders(request, control, [&](const CompareResult &observed, std::string_view name) {
+    if (!BaselineScope(observed)) return false;
+    const auto &pairs = snapshot(observed).pairs;
+    return pairs.find(name) != pairs.end();
+  });
+  if (!BaselineEligible(result)) return result;
+  const auto &saved = snapshot(result);
+  if (!saved.status.empty()) {
+    history.summary = saved.status;
+    return result;
+  }
+  size_t counts[Unknown + 1] = {};
+  history.labels.reserve(result.entries.size());
+  for (const auto &entry : result.entries) {
+    const auto found = saved.pairs.find(entry.relative);
+    const auto change = found != saved.pairs.end() ? Classify(entry, found->second) : Unknown;
+    history.labels.push_back(Labels[change]);
+    ++counts[change];
+  }
+  history.summary = "Since saved baseline: two-sided conflicts: " + std::to_string(counts[Diverged]) + "; " +
+    std::to_string(counts[LeftOnly]) + " left only, " + std::to_string(counts[RightOnly]) + " right only, " +
+    std::to_string(counts[Converged]) + " converged, " + std::to_string(counts[Unchanged]) + " unchanged, " +
+    std::to_string(counts[Unknown]) + " without paired hashes.";
+  const auto missingLeft = counts[MissingLeft] + counts[MissingLeftChanged] + counts[MissingLeftUnchanged];
+  const auto missingRight = counts[MissingRight] + counts[MissingRightChanged] + counts[MissingRightUnchanged];
+  if (missingLeft || missingRight)
+    history.summary += " Previously paired files now missing: " +
+        std::to_string(missingLeft) + " on left, " + std::to_string(missingRight) +
+        " on right. Review these rows before restoring a file.";
+  return result;
 }
 }

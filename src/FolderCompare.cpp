@@ -421,14 +421,15 @@ std::string Digest(Item &i, const TransferControl &control) {
   auto readControl = control;
   const bool github = ParseLocation(i.entry.path).GitHub();
   if (github) readControl.gitBlob = &i.entry;
-  ReadFile(
-      i.entry.path,
-      [&](const char *p, size_t n) {
-        control.Check();
-        hash.Update(p, n);
-        count += n;
-      },
-      readControl);
+  const auto update = [&](const char *p, size_t n) {
+    control.Check();
+    hash.Update(p, n);
+    count += n;
+  };
+  if (i.local)
+    ReadLocalFile(i.entry.path, i.native, update, readControl);
+  else
+    ReadFile(i.entry.path, update, readControl);
   Need(!expected.entry.sizeKnown || count == uint64_t(expected.entry.size),
        "Byte count changed while reading: " + i.entry.path);
   if (github) return hash.Finish(); // Immutable listed blob; the tree is rechecked below.
@@ -554,7 +555,8 @@ void CompareCriteria::Validate() const {
        "Permission and modification time checks require SHA-256.");
 }
 CompareResult CompareFolders(const CompareRequest &r,
-                             const TransferControl &requestControl) {
+                             const TransferControl &requestControl,
+                             const PreviouslyPairedFile &previouslyPaired) {
   SftpSessions sessions;
   auto control = requestControl;
   control.sftpSessions = &sessions;
@@ -736,7 +738,16 @@ CompareResult CompareFolders(const CompareRequest &r,
         } else
           e.state = onlyRight ? CompareState::OnlyRight : CompareState::OnlyLeft;
         const bool ftpPlan = result.planScope == ComparePlanScope::FtpToLocal;
-        if (result.HasPlan()) {
+        if (e.regularFileWithMissingPeer && previouslyPaired && previouslyPaired(result, name)) {
+          e.plan = ComparePlan::Review;
+          try {
+            (onlyRight ? e.rightHash : e.leftHash) = Digest(present, control);
+          } catch (const std::runtime_error &error) {
+            // The scanned absence remains known even if the survivor cannot
+            // be read. A changed revision still fails the final inventory check.
+            e.detail = error.what();
+          }
+        } else if (result.HasPlan()) {
           if (onlyRight != result.rightToLeft) {
             if (ftpPlan && e.state == CompareState::Unverified && ftpExactLookup)
               CheckUnlistedFtpName(e, *parent, present.entry.name, onlyRight, ftpExactLookup, control);

@@ -88,6 +88,7 @@ struct WorkState {
   std::atomic<uint64_t> bytes{0};
   std::mutex mutex;
   Listi::CompareResult result;
+  Listi::ComparisonHistory history;
   Listi::ComparedCopyBatch batch;
 };
 class CompareWindow : public BWindow {
@@ -397,10 +398,12 @@ class CompareWindow : public BWindow {
         Listi::TransferControl control;
         control.proceed = [state] { return !state->cancel.load(); };
         control.progress = [state](uint64_t n) { state->bytes += n; };
-        auto compared = Listi::CompareFolders(request, control);
+        Listi::ComparisonHistory reviewed;
+        auto compared = Listi::CompareWithBaseline(request, reviewed, control);
         {
           std::lock_guard<std::mutex> lock(state->mutex);
           state->result = std::move(compared);
+          state->history = std::move(reviewed);
         }
         target.SendMessage(kDone);
       }).detach();
@@ -827,7 +830,7 @@ public:
           return;
         }
         if (!copying) {
-          history = Listi::ReviewComparisonBaseline(result);
+          history = std::move(work->history);
           PublishGhosts(&result);
         }
         Render();

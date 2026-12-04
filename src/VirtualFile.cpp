@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <sys/stat.h>
 #include <tuple>
 #include <unistd.h>
@@ -229,7 +230,7 @@ bool SameLocalRevision(const struct stat &a, const struct stat &b) {
 namespace {
 void ReadRegularLocalFile(const std::string &p, const DataSink &sink,
                           const TransferControl &c, const struct stat *expected,
-                          size_t prefixBytes) {
+                          std::optional<size_t> prefixBytes) {
   c.Check();
   // Opening a special file must not block a worker before cancellation can run.
   int fd = open(p.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
@@ -247,9 +248,9 @@ void ReadRegularLocalFile(const std::string &p, const DataSink &sink,
       throw std::runtime_error("Source changed before being read: " + p);
     uint64_t bytes = 0;
     std::vector<char> buf(131072);
-    while (!expected || bytes < prefixBytes) {
+    while (!prefixBytes || bytes < *prefixBytes) {
       c.Check();
-      const auto count = expected ? std::min<uint64_t>(buf.size(), prefixBytes - bytes) : buf.size();
+      const auto count = prefixBytes ? std::min<uint64_t>(buf.size(), *prefixBytes - bytes) : buf.size();
       ssize_t n = read(fd, buf.data(), count);
       if (n < 0) {
         if (errno == EINTR)
@@ -266,7 +267,7 @@ void ReadRegularLocalFile(const std::string &p, const DataSink &sink,
     if (fstat(fd, &after) || lstat(p.c_str(), &named))
       Fail(p);
     if (!SameLocalRevision(before, after) || !SameLocalRevision(before, named) ||
-        bytes != (expected ? prefixBytes : uint64_t(before.st_size)))
+        bytes != (prefixBytes ? uint64_t(*prefixBytes) : uint64_t(before.st_size)))
       throw std::runtime_error("Source changed while being read: " + p);
   } catch (...) {
     close(fd);
@@ -278,6 +279,10 @@ void ReadRegularLocalFile(const std::string &p, const DataSink &sink,
 void ReadLocalPrefix(const std::string &p, const struct stat &expected, size_t bytes,
                      const DataSink &sink, const TransferControl &c) {
   ReadRegularLocalFile(p, sink, c, &expected, bytes);
+}
+void ReadLocalFile(const std::string &p, const struct stat &expected,
+                   const DataSink &sink, const TransferControl &c) {
+  ReadRegularLocalFile(p, sink, c, &expected, std::nullopt);
 }
 void ReadFile(const std::string &p, const DataSink &sink,
               const TransferControl &c) {
@@ -291,7 +296,7 @@ void ReadFile(const std::string &p, const DataSink &sink,
     ReadNetwork(l, sink, c);
     return;
   }
-  ReadRegularLocalFile(p, sink, c, nullptr, 0);
+  ReadRegularLocalFile(p, sink, c, nullptr, std::nullopt);
 }
 void UploadFile(const std::string &src, const std::string &dst,
                 const TransferControl &c) {

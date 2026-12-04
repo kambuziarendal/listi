@@ -7,6 +7,7 @@
 #include <memory>
 #include <thread>
 #include <string>
+#include <string_view>
 #include <vector>
 namespace Listi {
 enum class CompareState {
@@ -69,7 +70,7 @@ struct CompareEntry {
   std::shared_ptr<const ComparedFile> copyFile;
   std::string copyOutcome;
   std::shared_ptr<const ComparedEmptyFolder> emptyFolder;
-  bool regularFileWithMissingPeer = false; // Ordinary local inventory; no surviving content check.
+  bool regularFileWithMissingPeer = false; // Ordinary local inventory, regardless of content verification.
   std::string OutputRelative() const { return plan == ComparePlan::CopyAlongside ? relative + ".incoming" : relative; }
 };
 enum class ModificationTimeCheck { Off = -1, Exact = 0, OneSecond = 1, TwoSeconds = 2 };
@@ -131,8 +132,10 @@ struct CompareRows {
 };
 CompareRows SelectCompareRows(const CompareResult &, bool showMatches,
                               size_t limit);
-CompareResult CompareFolders(const CompareRequest &,
-                             const TransferControl & = {});
+// Used by the baseline-aware comparison worker to hash only known survivors.
+using PreviouslyPairedFile = std::function<bool(const CompareResult &, std::string_view)>;
+CompareResult CompareFolders(const CompareRequest &, const TransferControl & = {},
+                             const PreviouslyPairedFile & = {});
 struct ComparedCopyBatch {
   std::map<std::string, std::shared_ptr<const PinnedDirectory>> createdFolders;
 };
