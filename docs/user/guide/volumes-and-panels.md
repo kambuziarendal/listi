@@ -86,9 +86,11 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 - For a local name or content search, enter another absolute folder path in
   **Second folder (optional)** to search both once. The folders share the search
   limits, and overlapping folders are not searched twice. Each hit keeps its
-  original location. Clear the second folder before saving a named search or opening
-  a file list. With **Remember recent searches** enabled, **Recent** restores both
-  folders and the criteria. BFS formulas and live updates use one folder.
+  original location. **Save**, **Recent** (with **Remember recent searches** on),
+  and **Open as file list** preserve both folders and the criteria. A file list
+  only makes matches actionable after a complete scan; use Find files to see
+  partial matches. Clear the second folder before switching to a BFS formula.
+  BFS formulas and live updates use one folder.
 - An incomplete local name or content search can still show matches. Its status
   gives the skipped count and, when available, the first skipped path and why it
   was skipped. Hover over the status to read the full message.

@@ -81,6 +81,12 @@ bool ColumnEntryUnchanged(const BMessage &action) {
       {path, action.GetInt64("device", -1), action.GetInt64("node", -1)});
 }
 
+bool SearchFoldersInterrupted(const Listi::SearchRequest &request) {
+  auto &volumes = Listi::InterruptedVolumes();
+  return volumes.ContainsResolved(request.root) ||
+      (!request.secondRoot.empty() && volumes.ContainsResolved(request.secondRoot));
+}
+
 class PaneInput : public BMessageFilter {
   Pane *pane;
   BTextControl *pathControl;
@@ -312,7 +318,10 @@ void Pane::StartDirectoryReader() {
 }
 void Pane::AfterInterruptedCopy() {
   auto &volumes = Listi::InterruptedVolumes();
-  if (!volumes.Contains(SearchRoot()) && !volumes.ContainsDevice(folderIdentity.first)) {
+  const auto query = queries.find(path.String());
+  const bool interrupted = query == queries.end() ? volumes.Contains(path.String())
+      : SearchFoldersInterrupted(query->second.request);
+  if (!interrupted && !volumes.ContainsDevice(folderIdentity.first)) {
     const auto &rows = entries.Visible();
     if (!mediaReadSuspended &&
         (path == "@disks" || std::any_of(rows.begin(), rows.end(), [&](const auto *row) {
@@ -800,8 +809,9 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
                            bool restore, bool refresh, int64 connectionAttempt, bool showMusic) {
   try {
     const auto query = queries.find(request);
-    if (Listi::InterruptedVolumes().Contains(
-            query == queries.end() ? request : query->second.request.root) ||
+    const bool interrupted = query == queries.end() ? Listi::InterruptedVolumes().Contains(request)
+        : SearchFoldersInterrupted(query->second.request);
+    if (interrupted ||
         (mediaReadSuspended && path == request.c_str()))
       throw std::runtime_error(Listi::kUnavailableVolumeText);
     if (!connectionAttempt && Listi::IsVirtual(request))
@@ -920,12 +930,12 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   if (attachedAttempt && scanTimer->InitCheck() == B_OK) {
     if (IsSearchList()) {
       SetStatus("Reading search results...");
-      queryWorker = Listi::NewSearchWorker(BMessenger(this), generation, queryFailure);
       BMessage search(Listi::kSearchStart);
-      queries.at(request).WriteTo(search);
-      search.AddInt64("serial", serial);
-      search.AddBool("paneRows", true);
-      started = Listi::StartReadWorker(queryWorker) && queryWorker->PostMessage(&search) == B_OK;
+      if (queries.at(request).WriteTo(search) && search.AddInt64("serial", serial) == B_OK &&
+          search.AddBool("paneRows", true) == B_OK) {
+        queryWorker = Listi::NewSearchWorker(BMessenger(this), generation, queryFailure);
+        started = Listi::StartReadWorker(queryWorker) && queryWorker->PostMessage(&search) == B_OK;
+      }
     } else {
       started = scanner && scanner->PostMessage(&m) == B_OK;
     }

@@ -17,9 +17,10 @@ struct SearchRequest {
   // independently of entries examined inside the selected folder.
   size_t volumeVisitLimit = 1000000;
   bool content = false; // Literal, case-sensitive bytes in ordinary local files.
-  std::string secondRoot; // Optional local scope for a one-shot search, including Recent.
+  std::string secondRoot; // Optional local scope for a non-live name or content search.
 
   // Shared by saved queries, Recent and worker messages; not execution limits or flat mode.
+  bool ValidSecondRoot() const;
   bool WriteCriteria(BMessage &) const;
   static SearchRequest ReadCriteria(const BMessage &);
 };

@@ -50,8 +50,23 @@ int main() {
         "literal contents mode roundtrips in saved criteria");
   textSearch.request.predicate = true;
   rejects([&] { literals.Put(textSearch, true); }, "BFS formula cannot also search literal contents");
+  textSearch.request.predicate = false;
+  textSearch.request.secondRoot = "/boot/home/second";
+  literals.Put(textSearch, true);
+  const auto pairedMessage = literals.Message();
+  const auto paired = SavedSearches::FromMessage(pairedMessage);
+  check(pairedMessage.GetInt32("version", 0) == 3 &&
+        paired.Find("Text")->request.secondRoot == textSearch.request.secondRoot &&
+        paired.Find("Text")->request.content,
+        "named two-folder search preserves scope and mode without downgrading the format");
+  textSearch.live = true;
+  rejects([&] { literals.Put(textSearch, true); }, "two-folder searches cannot be live");
+  textSearch.live = false;
+  textSearch.request.content = false;
+  textSearch.request.predicate = true;
+  rejects([&] { literals.Put(textSearch, true); }, "two-folder searches cannot be indexed");
   rejects([&] { saved.Remove("missing"); }, "missing forget refused");
-  BMessage wrong = saved.Message(); wrong.ReplaceInt32("version", 3);
+  BMessage wrong = saved.Message(); wrong.ReplaceInt32("version", 4);
   rejects([&] { SavedSearches::FromMessage(wrong); }, "unknown format preserved by refusal");
   BMessage malformed; malformed.AddInt32("version", 1); malformed.AddString("search", "wrong");
   rejects([&] { SavedSearches::FromMessage(malformed); }, "wrong list type refused");

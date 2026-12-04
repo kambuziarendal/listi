@@ -38,13 +38,6 @@ bool SearchHistory::Contains(const BMessage &criteria) const {
       return true;
   return false;
 }
-SavedSearch SearchHistory::Decode(const BMessage &criteria) {
-  SavedSearch entry{criteria.GetString("name", ""), SearchRequest::ReadCriteria(criteria),
-                    criteria.GetBool("live", false)};
-  if (!entry.request.secondRoot.empty() && entry.live)
-    throw std::runtime_error("A recent two-folder search cannot be live.");
-  return entry;
-}
 void SearchHistory::SetEnabled(bool value) {
   std::lock_guard<std::mutex> lock(writer);
   auto history = Read();
@@ -63,12 +56,7 @@ void SearchHistory::Record(const SavedSearch &search) {
   if (!history.enabled)
     return;
   BMessage criteria;
-  // Keep the envelope of old Recent entries but allow the common search
-  // criteria to include a second folder here, unlike a named saved search.
-  if ((!search.request.secondRoot.empty() && search.live) ||
-      criteria.AddString("name", search.name.c_str()) != B_OK ||
-      criteria.AddBool("live", search.live) != B_OK ||
-      !search.request.WriteCriteria(criteria))
+  if (!search.WriteTo(criteria))
     throw std::runtime_error("Cannot record complete search criteria.");
   auto &entries = history.entries;
   entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const BMessage &entry) {

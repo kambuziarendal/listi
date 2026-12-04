@@ -24,16 +24,13 @@
 #include <unistd.h>
 #include <vector>
 namespace Listi {
-namespace {
-bool ValidSecondRoot(const SearchRequest &request) {
-  const auto &path = request.secondRoot;
-  return path.empty() || (!request.predicate && !request.flat && path.front() == '/' &&
-                          path.size() < PATH_MAX && path.find('\0') == std::string::npos);
-}
+bool SearchRequest::ValidSecondRoot() const {
+  return secondRoot.empty() || (!predicate && !flat && secondRoot.front() == '/' &&
+      secondRoot.size() < PATH_MAX && secondRoot.find('\0') == std::string::npos);
 }
 
 bool SearchRequest::WriteCriteria(BMessage &message) const {
-  return ValidSecondRoot(*this) && message.AddString("root", root.c_str()) == B_OK &&
+  return ValidSecondRoot() && message.AddString("root", root.c_str()) == B_OK &&
          (secondRoot.empty() || message.AddString("secondRoot", secondRoot.c_str()) == B_OK) &&
          message.AddString("expression", expression.c_str()) == B_OK &&
          message.AddBool("predicate", predicate) == B_OK &&
@@ -58,7 +55,7 @@ SearchRequest SearchRequest::ReadCriteria(const BMessage &message) {
         message.FindString("secondRoot", &path) != B_OK || !*path)
       throw std::runtime_error("Invalid recorded second search folder.");
     request.secondRoot = path;
-    if (!ValidSecondRoot(request))
+    if (!request.ValidSecondRoot())
       throw std::runtime_error("A second folder requires a one-shot local name or content search.");
   }
   request.filters = ReadSearchFilters(message);
@@ -404,7 +401,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
   const auto localPath = [](const std::string &path) {
     return !path.empty() && path.front() == '/' && path.find('\0') == std::string::npos;
   };
-  if (!ValidSecondRoot(request) || (twoFolders && liveQuery)) {
+  if (!request.ValidSecondRoot() || (twoFolders && liveQuery)) {
     out.error = "A second folder requires a one-shot local name or content search.";
     return out;
   }

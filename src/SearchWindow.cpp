@@ -141,7 +141,9 @@ class SearchView : public BGroupView {
   bool ValidateFilters(const SearchRequest &request) {
     try {
       CompileSearchFilters(request.filters);
-      if (!request.secondRoot.empty() && request.secondRoot.front() != '/')
+      if (request.predicate && !request.secondRoot.empty())
+        throw std::runtime_error("Clear the second folder before using a BFS formula.");
+      if (!request.ValidSecondRoot())
         throw std::runtime_error("Enter an absolute local path for the second folder.");
       if (request.expression.empty() &&
           (request.predicate || request.content || !request.filters.Active()))
@@ -158,8 +160,7 @@ class SearchView : public BGroupView {
     request.root = root->Text();
     request.expression = expression->Text();
     request.predicate = predicate->Value() == B_CONTROL_ON;
-    if (!request.predicate)
-      request.secondRoot = secondRoot->Text();
+    request.secondRoot = secondRoot->Text();
     request.content = content->Value() == B_CONTROL_ON;
     request.includeTrash = trash->Value() == B_CONTROL_ON;
     request.filters = Filters();
@@ -212,7 +213,8 @@ class SearchView : public BGroupView {
     for (const auto &item : saved.Items()) {
       auto pick = new BMessage(kLoad);
       pick->AddString("name", item.name.c_str());
-      auto entry = new BMenuItem(item.name.c_str(), pick);
+      const auto label = item.name + (item.request.secondRoot.empty() ? "" : " (two folders)");
+      auto entry = new BMenuItem(label.c_str(), pick);
       savedMenu->AddItem(entry);
       entry->SetMarked(item.name == chosen);
     }
@@ -251,7 +253,7 @@ public:
         generation(std::make_shared<std::atomic<int64>>(0)) {
     root = new BTextControl("search scope", "Folder (including subfolders):", path, nullptr);
     secondRoot = new BTextControl("second search scope", "Second folder (optional):", "", nullptr);
-    secondRoot->SetToolTip("Search a second local folder with the same criteria. Live and named saved searches use one folder.");
+    secondRoot->SetToolTip("Search a second local folder with the same criteria. BFS formulas and live searches use one folder.");
     expression =
         new BTextControl("search expression", "Name contains:", "", nullptr);
     root->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH - 1);
@@ -422,7 +424,7 @@ public:
     eraseHistory->SetEnabled(!history.entries.empty());
     recent->SetEnabled(!history.entries.empty());
     for (const auto &entry : history.entries) {
-      auto item = SearchHistory::Decode(entry);
+      auto item = SavedSearch::FromMessage(entry);
       const auto &request = item.request;
       const auto &filters = request.filters;
       std::string label = request.predicate ? "BFS: " : request.content ? "Text: " : "";
@@ -545,7 +547,7 @@ public:
           BMessage entry;
           if (m->FindMessage("criteria", &entry) != B_OK || !SearchHistory::Read().Contains(entry))
             throw std::runtime_error("That recent search is no longer in history.");
-          historical = SearchHistory::Decode(entry);
+          historical = SavedSearch::FromMessage(entry);
           item = &historical;
           savedMenu->ItemAt(0)->SetMarked(true);
           const auto unavailable = [](const std::string &path) {
@@ -637,10 +639,6 @@ public:
         }
       } else {
         SavedSearch item{name->Text(), Criteria(), live->Value() == B_CONTROL_ON};
-        if (!item.request.secondRoot.empty()) {
-          Status("Clear the second folder before saving. Two-folder searches are one-shot.");
-          break;
-        }
         if (!ValidateFilters(item.request))
           break;
         if (!item.WriteTo(edit)) {
@@ -677,6 +675,11 @@ public:
       break;
     case kMode: {
       bool formula = predicate->Value() == B_CONTROL_ON;
+      if (formula && *secondRoot->Text()) {
+        predicate->SetValue(B_CONTROL_OFF);
+        formula = false;
+        Status("Clear the second folder before using a BFS formula.");
+      }
       if (!formula)
         live->SetValue(0);
       live->SetEnabled(formula && !busy);
@@ -920,10 +923,6 @@ public:
     }
     case kOpenSearchList: {
       auto criteria = Criteria();
-      if (!criteria.secondRoot.empty()) {
-        Status("Clear the second folder before opening a file list. Two-folder searches are one-shot.");
-        break;
-      }
       if (!ValidateFilters(criteria))
         break;
       SavedSearch query{name->Text(), criteria,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Pane.h"
+#include "DisplayPathBytes.h"
 #include "UnavailableVolume.h"
 #include "FileDetails.h"
 #include "FileGrid.h"
@@ -22,8 +23,11 @@ std::string Pane::LocationLabel() const {
     return path.String();
   const auto &search = query->second;
   const char *kind = search.request.content ? "Content search: " : "Search: ";
-  return kind + (search.name.empty() ? search.request.expression : search.name) +
-         " in " + search.request.root;
+  std::string label = kind + (search.name.empty() ? search.request.expression : search.name) +
+      " in " + Listi::DisplayPathBytes(search.request.root);
+  if (!search.request.secondRoot.empty())
+    label += " and " + Listi::DisplayPathBytes(search.request.secondRoot);
+  return label;
 }
 
 BPoint Pane::ScrollPosition() {
@@ -155,7 +159,8 @@ void Pane::RestoreNavigation(const Listi::PaneNavigationState &state) {
 
 void Pane::OpenSearchList(const Listi::SavedSearch &search) {
   if (search.request.root.empty() || search.request.root.front() != '/' ||
-      Listi::IsVirtual(search.request.root)) {
+      Listi::IsVirtual(search.request.root) || !search.request.ValidSecondRoot() ||
+      (search.live && !search.request.secondRoot.empty())) {
     ShowStatus("Choose a local folder for the search.");
     return;
   }
