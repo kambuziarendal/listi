@@ -1,0 +1,15 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS browser
+PASS 1 same-size group.
+1 same-size group. Contents were not compared.
+
+Group 1 · 3 paths · 6 bytes each
+/boot/home/A12-review/Keep/A12-control.bin    Modified: 2026-12-04 10:07:31
+/boot/home/A12-review/Keep/A12-original.bin    Modified: 2026-12-04 10:07:31
+/boot/home/A12-review/Spare/A12-copy.bin    Modified: 2026-12-04 10:07:31
+PASS 1 duplicate group verified by SHA-256.
+1 duplicate group verified by SHA-256.
+
+Group 1 · 2 paths · 6 bytes each
+/boot/home/A12-review/Keep/A12-original.bin    Modified: 2026-12-04 10:07:31
+/boot/home/A12-review/Spare/A12-copy.bin    Modified: 2026-12-04 10:07:31

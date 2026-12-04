@@ -1,0 +1,6 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS opened reviewed folder
+PASS chosen copy left its folder
+/boot/home/A12-review/Keep/A12-original.bin b'ABCD\x00\xff' [3, 5722925, 6, 'b685339fc09089a15049b828b45fdf9c3a4be4bcd5be476e100ed300a7a00b65']
+/boot/home/A12-review/Keep/A12-control.bin b'ABCD\x00\xfe' [3, 8146766, 6, '086bd5297c99cc276bdcdbc0b003aea13e9f87e8e1ddb62b1f146a14efd17b7c']
+/boot/trash/A12-copy.bin b'ABCD\x00\xff' [3, 5722936, 6, 'b685339fc09089a15049b828b45fdf9c3a4be4bcd5be476e100ed300a7a00b65']
