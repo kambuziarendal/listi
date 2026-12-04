@@ -1,0 +1,15 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+A10/Original.bin : string : Done
+Original.bin inode 3324950 bytes 23 sha256 a51a8f51a7e80d13de68d39e09dd3c7fb11599df0302be063db8c8d8ecd4b8bb
+File: /boot/home/tag-qualification/A10/Original.bin
+        Type       Size  Name                                
+----------------------------------------------------------
+        Text         5  "Listi:Status"
+
+5 bytes total in attributes.
+Bytes-only.bin inode 3324951 bytes 23 sha256 a51a8f51a7e80d13de68d39e09dd3c7fb11599df0302be063db8c8d8ecd4b8bb
+File: /boot/home/tag-qualification/A10/Bytes-only.bin
+        Type       Size  Name                                
+----------------------------------------------------------
+
+0 bytes total in attributes.
