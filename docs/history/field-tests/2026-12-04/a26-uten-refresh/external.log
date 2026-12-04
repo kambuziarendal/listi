@@ -1,0 +1,2 @@
+filesystem: {'control.txt': b'control\x00', 'match-old.txt': b'old\n', 'match-stays.txt': b'stays\n'}
+filesystem: {'control.txt': b'control\x00', 'match-new.txt': b'new\xff', 'match-stays.txt': b'stays\n'}

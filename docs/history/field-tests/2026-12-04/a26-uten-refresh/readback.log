@@ -1,0 +1,4 @@
+PASS filtered folder ready
+filter: 'match-' status: 2 selected: 10 bytes / 2 of 3 entries (filtered) · modified 2026-12-04 UI paths: ['/boot/home/a26-refresh-qa/Folder/match-new.txt', '/boot/home/a26-refresh-qa/Folder/match-stays.txt']
+filesystem: {'control.txt': b'control\x00', 'match-new.txt': b'new\xff', 'match-stays.txt': b'stays\n'}
+exact match: final UI paths and independently filtered directory
