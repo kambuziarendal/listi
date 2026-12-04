@@ -74,7 +74,7 @@ public:
 struct Row : BRow {
   size_t index;
   Row(const Listi::CompareEntry &e, size_t i, const char *history) : index(i) {
-    SetField(new BStringField(e.relative.c_str()), 0);
+    SetField(new BStringField(Listi::DisplayPathBytes(e.relative).c_str()), 0);
     SetField(new BStringField(Listi::CompareLabel(e.state)), 1);
     SetField(new ByteField(e.leftBytes), 2);
     SetField(new ByteField(e.rightBytes), 3);
@@ -423,8 +423,11 @@ class CompareWindow : public BWindow {
         preview += "\n" + Listi::DisplayPathBytes(entry.relative) + " → " + Listi::DisplayPathBytes(entry.OutputRelative());
         folders.insert(entry.copyFile->missingFolders.begin(), entry.copyFile->missingFolders.end());
       } else if (entry.plan == Listi::ComparePlan::Review || entry.plan == Listi::ComparePlan::Conflict) {
-        omitted += "\n" + Listi::DisplayPathBytes(entry.relative) + ": " +
-            (entry.detail.empty() ? Listi::ComparePlanLabel(entry.plan) : Listi::DisplayPathBytes(entry.detail));
+        omitted += "\n" + Listi::DisplayPathBytes(entry.relative) + ": ";
+        if (entry.state == Listi::CompareState::LinkTargetDifferent)
+          omitted += Listi::CompareLabel(entry.state);
+        else
+          omitted += entry.detail.empty() ? Listi::ComparePlanLabel(entry.plan) : Listi::DisplayPathBytes(entry.detail);
       }
     }
     if (!folders.empty()) preview += "\nNew parent folders:";
@@ -814,7 +817,9 @@ public:
       std::string leftPath = e.left, rightPath = e.right;
       if (e.plan == Listi::ComparePlan::CopyFile)
         (result.rightToLeft ? leftPath : rightPath) = Listi::Join(result.Destination().path, e.relative);
-      std::string s = e.relative + "\nLeft: " + leftPath + "\nRight: " + rightPath;
+      std::string s = Listi::DisplayPathBytes(e.relative) +
+                      "\nLeft: " + Listi::DisplayPathBytes(leftPath) +
+                      "\nRight: " + Listi::DisplayPathBytes(rightPath);
       if (e.plan != Listi::ComparePlan::None)
         s += std::string(result.rightToLeft ? "\nRight to left plan: " : "\nLeft to right plan: ") + Listi::ComparePlanLabel(e.plan);
       if (!history.labels.empty()) s += std::string("\nSince saved baseline: ") + history.labels[row->index];

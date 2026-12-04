@@ -23,7 +23,8 @@ enum class CompareState {
   Error,
   PermissionsDifferent,
   ModificationTimesDifferent,
-  PermissionsAndModificationTimesDifferent
+  PermissionsAndModificationTimesDifferent,
+  LinkTargetDifferent
 };
 enum class ComparePlan {
   None,

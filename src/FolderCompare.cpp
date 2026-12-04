@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FolderCompare.h"
+#include "DisplayPathBytes.h"
 #include "GitHubFile.h"
 #include "GitHubEpoch.h"
 #include "ArchiveVolumes.h"
@@ -256,6 +257,7 @@ ComparePlan PlanForPair(CompareState state) {
   case CompareState::TypeDifferent:
   case CompareState::SizeDifferent:
   case CompareState::ContentDifferent:
+  case CompareState::LinkTargetDifferent:
     return ComparePlan::Conflict;
   case CompareState::SizeMatch:
     return ComparePlan::UncheckedContent;
@@ -425,6 +427,8 @@ const char *CompareLabel(CompareState s) {
     return "Folder in both";
   case CompareState::LinkMatch:
     return "Same link target (not followed)";
+  case CompareState::LinkTargetDifferent:
+    return "Different link targets (not followed)";
   case CompareState::Unverified:
     return "Not verified";
   case CompareState::Error:
@@ -711,10 +715,11 @@ CompareResult CompareFolders(const CompareRequest &r,
              (x.native.st_mode & S_IFMT) != (y.native.st_mode & S_IFMT)))
           e.state = CompareState::TypeDifferent;
         else if (x.entry.link) {
-          if (x.local && y.local)
-            e.state = x.link == y.link ? CompareState::LinkMatch
-                                       : CompareState::ContentDifferent;
-          else {
+          if (x.local && y.local) {
+            e.state = x.link == y.link ? CompareState::LinkMatch : CompareState::LinkTargetDifferent;
+            e.detail = "Stored left link target: " + DisplayPathBytes(x.link, PathByteDisplay::QuotedLiteral) +
+                       "\nStored right link target: " + DisplayPathBytes(y.link, PathByteDisplay::QuotedLiteral);
+          } else {
             e.state = CompareState::Unverified;
             e.detail = "Link contents are not exposed by this provider. Links "
                        "are never followed.";

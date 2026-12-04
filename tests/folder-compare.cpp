@@ -375,7 +375,7 @@ int main() {
     unlink((r + "/link").c_str());
     symlink("other-target", (r + "/link").c_str());
     check(state(CompareFolders({l, r, true}), "link",
-                CompareState::ContentDifferent),
+                CompareState::LinkTargetDifferent),
           "different symlink target detected");
     mkfifo((l + "/pipe").c_str(), 0600);
     mkfifo((r + "/pipe").c_str(), 0600);

@@ -196,8 +196,14 @@ the right folder as source, select **Copy from right to left** and run the
 comparison. Changing direction discards the old plan, not the panel locations. A different type, size or checked
 content is a conflict, not a replacement suggestion. If a file or link blocks
 a destination folder, its missing descendants are conflicts too. Source-only
-links and special files are not copy candidates. Use **Show matching entries**
-to inspect equal-size pairs; in size mode their contents are unchecked.
+links and special files are not copy candidates. Paired local symbolic links
+compare their stored target strings only. A result can report different link
+targets even when both spellings would reach the same file. Select a row to
+see the physical left and right target strings, including relative or dangling
+targets. Quotes enclose the stored bytes; control and non-ASCII bytes can
+appear as escapes. Listi never follows either link or proposes overwriting
+it. Use **Show matching entries** to see matching links and equal-size file
+pairs; in size mode file contents are unchecked.
 
 After a complete local comparison, the destination panel shows subdued **Missing
 here:** rows below the real entries. Close the comparison and browse an existing
