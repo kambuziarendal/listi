@@ -1,0 +1,2 @@
+share/control.bin 10 b'control\x00\xff\n' b2edbb9f7f74a6796ee3742cd1f3bf91e83fc124aa7aba66a8faa3afe9a81aa5
+share/source/note.txt 16 b'First revision.\n' 6e4f44c771f48f5d94a05eaafe284a5f1dee4daeced63b60d82fe6ae6c48db94

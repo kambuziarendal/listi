@@ -1,0 +1,3 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+upload: /boot/home/a08-collision-qa/working/note.txt to sftp://127.0.0.1:23482/source
+Using Files → Copy Left → Right

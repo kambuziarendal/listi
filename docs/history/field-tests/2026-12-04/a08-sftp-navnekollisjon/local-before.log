@@ -1,0 +1,4 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+ 53 65 63 6f 6e 64 20 72 65 76 69 73 69 6f 6e 2e
+ 0a
+ee440a24dc13640f658c5da4f3a15219da2e25e8cf6439e119d9a057b7222e53  working/note.txt
