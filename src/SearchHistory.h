@@ -12,6 +12,7 @@ struct SearchHistory {
   static void SetEnabled(bool enabled);
   static void Clear();
   static void Record(const SavedSearch &search);
+  static SavedSearch Decode(const BMessage &criteria);
   bool Contains(const BMessage &criteria) const;
 };
 }

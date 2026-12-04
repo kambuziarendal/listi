@@ -24,8 +24,17 @@
 #include <unistd.h>
 #include <vector>
 namespace Listi {
+namespace {
+bool ValidSecondRoot(const SearchRequest &request) {
+  const auto &path = request.secondRoot;
+  return path.empty() || (!request.predicate && !request.flat && path.front() == '/' &&
+                          path.size() < PATH_MAX && path.find('\0') == std::string::npos);
+}
+}
+
 bool SearchRequest::WriteCriteria(BMessage &message) const {
-  return message.AddString("root", root.c_str()) == B_OK &&
+  return ValidSecondRoot(*this) && message.AddString("root", root.c_str()) == B_OK &&
+         (secondRoot.empty() || message.AddString("secondRoot", secondRoot.c_str()) == B_OK) &&
          message.AddString("expression", expression.c_str()) == B_OK &&
          message.AddBool("predicate", predicate) == B_OK &&
          (!content || message.AddBool("content", true) == B_OK) &&
@@ -40,6 +49,18 @@ SearchRequest SearchRequest::ReadCriteria(const BMessage &message) {
   request.predicate = message.GetBool("predicate", false);
   request.content = message.GetBool("content", false);
   request.includeTrash = message.GetBool("trash", false);
+  type_code type;
+  int32 count;
+  const auto secondScope = message.GetInfo("secondRoot", &type, &count);
+  if (secondScope != B_NAME_NOT_FOUND) {
+    const char *path;
+    if (secondScope != B_OK || type != B_STRING_TYPE || count != 1 ||
+        message.FindString("secondRoot", &path) != B_OK || !*path)
+      throw std::runtime_error("Invalid recorded second search folder.");
+    request.secondRoot = path;
+    if (!ValidSecondRoot(request))
+      throw std::runtime_error("A second folder requires a one-shot local name or content search.");
+  }
   request.filters = ReadSearchFilters(message);
   return request;
 }
@@ -383,7 +404,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
   const auto localPath = [](const std::string &path) {
     return !path.empty() && path.front() == '/' && path.find('\0') == std::string::npos;
   };
-  if (twoFolders && (!localPath(request.secondRoot) || request.predicate || request.flat || liveQuery)) {
+  if (!ValidSecondRoot(request) || (twoFolders && liveQuery)) {
     out.error = "A second folder requires a one-shot local name or content search.";
     return out;
   }

@@ -14,6 +14,7 @@
 #include "SearchHistory.h"
 #include "QueryBuilder.h"
 #include "StoredFields.h"
+#include "UnavailableVolume.h"
 #include "ViewVisibility.h"
 #include <sys/stat.h>
 #include <Application.h>
@@ -250,7 +251,7 @@ public:
         generation(std::make_shared<std::atomic<int64>>(0)) {
     root = new BTextControl("search scope", "Folder (including subfolders):", path, nullptr);
     secondRoot = new BTextControl("second search scope", "Second folder (optional):", "", nullptr);
-    secondRoot->SetToolTip("Search a second local folder with the same criteria. Two-folder searches are one-shot.");
+    secondRoot->SetToolTip("Search a second local folder with the same criteria. Live and named saved searches use one folder.");
     expression =
         new BTextControl("search expression", "Name contains:", "", nullptr);
     root->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH - 1);
@@ -421,7 +422,7 @@ public:
     eraseHistory->SetEnabled(!history.entries.empty());
     recent->SetEnabled(!history.entries.empty());
     for (const auto &entry : history.entries) {
-      auto item = SavedSearch::FromMessage(entry);
+      auto item = SearchHistory::Decode(entry);
       const auto &request = item.request;
       const auto &filters = request.filters;
       std::string label = request.predicate ? "BFS: " : request.content ? "Text: " : "";
@@ -434,7 +435,9 @@ public:
       if (filters.created) label += " (creation date)";
       if (request.includeTrash) label += " (include Trash)";
       if (item.live) label += " (live)";
-      label += " | " + item.request.root;
+      label += " | " + DisplayPathBytes(request.root);
+      if (!request.secondRoot.empty())
+        label += " | Second folder: " + DisplayPathBytes(request.secondRoot);
       auto pick = new BMessage(kRecall);
       CheckStoredField(pick->AddMessage("criteria", &entry));
       menu->AddItem(new BMenuItem(label.c_str(), pick));
@@ -542,11 +545,16 @@ public:
           BMessage entry;
           if (m->FindMessage("criteria", &entry) != B_OK || !SearchHistory::Read().Contains(entry))
             throw std::runtime_error("That recent search is no longer in history.");
-          historical = SavedSearch::FromMessage(entry);
+          historical = SearchHistory::Decode(entry);
           item = &historical;
           savedMenu->ItemAt(0)->SetMarked(true);
-          struct stat folder;
-          missing = stat(item->request.root.c_str(), &folder) || !S_ISDIR(folder.st_mode);
+          const auto unavailable = [](const std::string &path) {
+            struct stat folder;
+            return InterruptedVolumes().ContainsResolved(path) ||
+                stat(path.c_str(), &folder) || !S_ISDIR(folder.st_mode);
+          };
+          missing = unavailable(item->request.root) ||
+              (!item->request.secondRoot.empty() && unavailable(item->request.secondRoot));
         } catch (const std::exception &e) {
           Status(e.what());
           break;
@@ -560,6 +568,7 @@ public:
       name->SetText(chosen.c_str());
       if (item) {
         root->SetText(item->request.root.c_str());
+        secondRoot->SetText(item->request.secondRoot.c_str());
         expression->SetText(item->request.expression.c_str());
         predicate->SetValue(item->request.predicate);
         content->SetValue(item->request.content);
@@ -588,8 +597,12 @@ public:
       StoreControls();
       SelectSection(0);
       expression->MakeFocus();
-      Status(missing ? "Recorded folder is unavailable. Choose an existing folder before searching." :
-             "Criteria loaded. Press Search to obtain current results.");
+      if (!missing)
+        Status("Criteria loaded. Press Search to obtain current results.");
+      else if (!item->request.secondRoot.empty())
+        Status("A recorded folder is unavailable. Restore access or search the folders that are available.");
+      else
+        Status("Recorded folder is unavailable. Choose an existing folder before searching.");
       break;
     }
     case kSave:
@@ -738,8 +751,7 @@ public:
       const auto criteria = Criteria();
       if (!ValidateFilters(criteria))
         break;
-      if (!criteria.WriteCriteria(request) || (!criteria.secondRoot.empty() &&
-          request.AddString("secondRoot", criteria.secondRoot.c_str()) != B_OK)) {
+      if (!criteria.WriteCriteria(request)) {
         Status("Could not prepare complete search criteria.");
         break;
       }
@@ -798,7 +810,7 @@ public:
         Busy(false);
         SetReportStatus(hasSnapshot ? "Stale: last complete snapshot. Could not start search."
                                     : "Incomplete: could not start search.");
-      } else if (criteria.secondRoot.empty()) {
+      } else {
         try {
           SearchHistory::Record({"", criteria, live->Value() == B_CONTROL_ON});
         } catch (const std::exception &e) {

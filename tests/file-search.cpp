@@ -68,9 +68,9 @@ int main() {
   check(result.error.empty() && result.skipped == 0 && result.matched == 3 &&
             hits.back().path == sibling + "/same.txt" && SameSearchEntry(hits.back()),
         "explicit second root keeps results and their original identities from both folders");
-  BMessage oneShot;
-  check(request.WriteCriteria(oneShot) && SearchRequest::ReadCriteria(oneShot).secondRoot.empty(),
-        "one-shot second root is not part of saved criteria");
+  BMessage criteria;
+  check(request.WriteCriteria(criteria) && SearchRequest::ReadCriteria(criteria).secondRoot == sibling,
+        "common criteria preserve the one-shot second root for transport and Recent");
   request.resultLimit = 2;
   result = run();
   check(result.limited && result.matched == 2, "two roots share the result limit");

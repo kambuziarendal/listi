@@ -166,9 +166,8 @@ public:
       try {
         request = SearchRequest::ReadCriteria(*m);
         request.flat = m->GetBool("flat", false);
-        request.secondRoot = m->GetString("secondRoot", "");
-        if (paneRows && !request.secondRoot.empty())
-          throw std::runtime_error("A second folder is only supported in Find files.");
+        if (!request.secondRoot.empty() && (paneRows || m->GetBool("live", false)))
+          throw std::runtime_error("A second folder requires a one-shot Find files search.");
       } catch (const std::exception &e) {
         BMessage failed(kSearchDone);
         failed.AddString("error", e.what());

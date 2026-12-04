@@ -7,13 +7,15 @@
 #include <utility>
 namespace Listi {
 bool SavedSearch::WriteTo(BMessage &message) const {
-  return message.AddString("name", name.c_str()) == B_OK &&
+  return request.secondRoot.empty() && message.AddString("name", name.c_str()) == B_OK &&
          message.AddBool("live", live) == B_OK && request.WriteCriteria(message);
 }
 
 SavedSearch SavedSearch::FromMessage(const BMessage &message) {
-  return {message.GetString("name", ""), SearchRequest::ReadCriteria(message),
-          message.GetBool("live", false)};
+  auto request = SearchRequest::ReadCriteria(message);
+  if (!request.secondRoot.empty())
+    throw std::runtime_error("Named saved searches and saved file lists require one folder.");
+  return {message.GetString("name", ""), std::move(request), message.GetBool("live", false)};
 }
 
 const SavedSearch *SavedSearches::Find(const std::string &name) const {
@@ -35,6 +37,8 @@ std::string SavedSearches::Put(SavedSearch item, bool replace) {
     throw std::runtime_error(
         "Use a search name of 1 to 80 bytes without control characters.");
   const auto &r = item.request;
+  if (!r.secondRoot.empty())
+    throw std::runtime_error("Named saved searches require one folder.");
   auto filters = CompileSearchFilters(r.filters);
   if (r.root.empty() || r.root[0] != '/' ||
       r.root.size() >= B_PATH_NAME_LENGTH ||
