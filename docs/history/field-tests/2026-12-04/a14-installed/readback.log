@@ -1,0 +1,6 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS restore complete
+/boot/home/000-A14-Output/Restored/draft.bin b'old draft\x00\xff\n' [8564127, 1796379474956039168, '6f66a44a409da78205ae2ddeae868f51d8c3e6ac7f4f3907d8daf33e4dc63552']
+/boot/home/Desktop/A14-Live/draft.bin b'new draft\x00\xfe\n' [5722936, 1796379503055050240, 'a8aeedd32ce6b61f973d74ac9672edf9f272d248fd4033ef9ca5e487bb7fa821']
+/boot/home/000-A14-Output/Restored/control.bin b'guard\x00\x11\xff\n' [8564126, 1796379474965214208, '0df87e7114b7201af45fa4814985970e8f89e48c59667476d8a41171038156ce']
+/boot/home/Desktop/A14-Live/control.bin b'guard\x00\x11\xff\n' [8146766, 1796379474965214208, '0df87e7114b7201af45fa4814985970e8f89e48c59667476d8a41171038156ce']
