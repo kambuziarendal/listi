@@ -20,7 +20,8 @@ enum class CompareState {
   DirectoryMatch,
   LinkMatch,
   Unverified,
-  Error
+  Error,
+  PermissionsDifferent
 };
 enum class ComparePlan {
   None,
@@ -66,6 +67,7 @@ struct CompareRequest {
   size_t entryLimit = 100000;
   bool rightToLeft = false, collectGhosts = false, projectCopies = false;
   std::string ignoreGlob = {}, ignoreDirectoryGlob = {}; // Local name patterns.
+  bool comparePermissions = false;
 };
 struct CompareResult {
   std::vector<CompareEntry> entries;
@@ -86,7 +88,7 @@ struct CompareResult {
   size_t ignored = 0, ignoredDirectories = 0; // Relative paths excluded on both sides.
   bool HasExclusions() const { return !ignoreGlob.empty() || !ignoreDirectoryGlob.empty(); }
   std::string zipVersion; // Nonempty only for a ZIP-to-local plan.
-  bool complete = false, cancelled = false, checksum = false;
+  bool complete = false, cancelled = false, checksum = false, comparePermissions = false;
   size_t different = 0, verified = 0, sizeOnly = 0, unverified = 0;
   std::string error;
   ComparePlanScope planScope = ComparePlanScope::NotLocal;

@@ -11,6 +11,7 @@
 #include "UnavailableVolume.h"
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <map>
@@ -256,6 +257,7 @@ ComparePlan PlanForPair(CompareState state) {
     return ComparePlan::Conflict;
   case CompareState::SizeMatch:
     return ComparePlan::UncheckedContent;
+  case CompareState::PermissionsDifferent:
   case CompareState::Unverified:
   case CompareState::Error:
     return ComparePlan::Review;
@@ -368,6 +370,8 @@ const char *CompareLabel(CompareState s) {
     return "Same size, content unchecked";
   case CompareState::Verified:
     return "SHA-256 match";
+  case CompareState::PermissionsDifferent:
+    return "SHA-256 match, permissions differ";
   case CompareState::DirectoryMatch:
     return "Folder in both";
   case CompareState::LinkMatch:
@@ -444,6 +448,11 @@ CompareResult CompareFolders(const CompareRequest &r,
   bool finalChecksPassed = false;
   try {
     const auto leftLocation = ParseLocation(r.left), rightLocation = ParseLocation(r.right);
+    if (r.comparePermissions) {
+      Need(leftLocation.Local() && rightLocation.Local() && !r.projectCopies && r.checksum,
+           "Permission checks require an ordinary SHA-256 comparison of two local folders.");
+      result.comparePermissions = true;
+    }
     std::optional<NamePattern> ignore, ignoreDirectories;
     if (!r.ignoreGlob.empty() || !r.ignoreDirectoryGlob.empty()) {
       Need(leftLocation.Local() && rightLocation.Local() && !r.projectCopies,
@@ -669,6 +678,17 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.state = e.leftHash == e.rightHash
                           ? CompareState::Verified
                           : (sizesDiffer ? CompareState::SizeDifferent : CompareState::ContentDifferent);
+            if (result.comparePermissions && e.state == CompareState::Verified) {
+              const auto leftMode = static_cast<unsigned>(x.native.st_mode & 07777);
+              const auto rightMode = static_cast<unsigned>(y.native.st_mode & 07777);
+              if (leftMode != rightMode) {
+                e.state = CompareState::PermissionsDifferent;
+                char modes[80];
+                snprintf(modes, sizeof(modes), "Permissions (octal): left %04o, right %04o.",
+                         leftMode, rightMode);
+                e.detail = modes;
+              }
+            }
           } catch (const Cancelled &) {
             throw;
           } catch (const std::exception &error) {

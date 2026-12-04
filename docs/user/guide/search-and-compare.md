@@ -128,7 +128,14 @@ The left and right paths, result labels and details refer to the physical panels
 not to which panel is active when you open the comparison.
 Size mode does not verify equal content; SHA-256 mode reads content on both
 sides. Comparison is read-only: it does not repair or synchronize anything.
-Permissions, ownership and BFS attributes are not compared.
+Ownership and BFS attributes are not compared. To compare permission bits for
+regular files, turn on **Compare file permissions (local SHA-256)** and run
+**Compare with SHA-256** between two local folders. If the contents match but
+the permissions differ, the result row says so and its details show both modes
+in octal. Content and type differences still take precedence. This setting
+does not change permissions, authorize overwrites or add permissions to the
+content baseline. Quick, remote and project copy comparisons do not compare
+permission bits.
 
 For an ordinary comparison of two local folders, **Exclude filename glob
 (local files)** accepts one case-sensitive filename pattern, such as `*.tmp`.

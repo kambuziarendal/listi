@@ -30,7 +30,8 @@
 #include <thread>
 namespace {
 std::atomic<int> activeComparisons{0};
-constexpr uint32 kPathsChanged = 'cmpc', kIgnoreChanged = 'cmig';
+constexpr uint32 kPathsChanged = 'cmpc', kIgnoreChanged = 'cmig',
+                 kPermissionsChanged = 'cmpe';
 constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone = 'cmdn',
                  kTick = 'cmtk', kCancel = 'cmca', kFilter = 'cmfi',
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
@@ -86,7 +87,7 @@ struct WorkState {
 class CompareWindow : public BWindow {
   BTextControl *left, *right, *ignore, *ignoreDirectories;
   BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
-  BCheckBox *matches, *fromRight;
+  BCheckBox *matches, *fromRight, *permissions;
   BTextView *summary, *detail;
   Listi::AdaptiveColumnList *rows;
   BStringColumn *planColumn, *historyColumn;
@@ -108,7 +109,7 @@ class CompareWindow : public BWindow {
   Listi::ComparedCopyBatch batch;
   bool busy = false, closing = false, haveResults = false;
   std::string heading, comparedLeft, comparedRight, comparedIgnore, comparedIgnoreDirectories;
-  bool copying = false, showingConfirmation = false;
+  bool copying = false, showingConfirmation = false, comparedPermissions = false;
   std::vector<size_t> pendingCopy;
   std::string summaryBeforePreview;
   void EnableCopy() {
@@ -150,12 +151,16 @@ class CompareWindow : public BWindow {
   }
   void Controls() {
     const bool idle = !busy && pendingCopy.empty();
-    for (auto b : {quick, hash, browseLeft, browseRight})
+    const bool checkPermissions = localFolders && permissions->Value() == B_CONTROL_ON;
+    for (auto b : {hash, browseLeft, browseRight})
       b->SetEnabled(idle);
+    quick->SetEnabled(idle && !checkPermissions);
+    permissions->SetEnabled(idle && localFolders);
     saveBaseline->SetEnabled(idle && haveResults && ComparedCriteriaCurrent() &&
                              Listi::BaselineEligible(result));
     project->SetEnabled(idle && localFolders && left->Text()[0] == '/' &&
-                        right->Text()[0] == '/' && !*ignore->Text() && !*ignoreDirectories->Text());
+                        right->Text()[0] == '/' && !*ignore->Text() && !*ignoreDirectories->Text() &&
+                        !checkPermissions);
     ignore->SetEnabled(idle && localFolders);
     ignoreDirectories->SetEnabled(idle && localFolders);
     fromRight->SetEnabled(idle && !gitHubPlan);
@@ -186,7 +191,8 @@ class CompareWindow : public BWindow {
   }
   bool ComparedCriteriaCurrent() const {
     return comparedLeft == left->Text() && comparedRight == right->Text() &&
-           comparedIgnore == ignore->Text() && comparedIgnoreDirectories == ignoreDirectories->Text();
+           comparedIgnore == ignore->Text() && comparedIgnoreDirectories == ignoreDirectories->Text() &&
+           comparedPermissions == (permissions->Value() == B_CONTROL_ON);
   }
   void PathsChanged(const char *message = "Folders changed. Run a new comparison for these paths.") {
     PublishGhosts();
@@ -244,6 +250,8 @@ class CompareWindow : public BWindow {
               std::to_string(result.ignoredDirectories) + " directory paths excluded.";
     if (result.HasExclusions())
       text += "\nBaseline unavailable with exclusions.";
+    if (result.comparePermissions)
+      text += "\nPermissions checked for regular files with matching SHA-256.";
     if (result.planScope == Listi::ComparePlanScope::FtpToLocal) {
       if (result.ftpRowsValidated)
         text += "\nSelect verified missing files to download to the local folder. Existing targets are never replaced.";
@@ -286,6 +294,8 @@ class CompareWindow : public BWindow {
     try {
       Listi::CompareRequest request{left->Text(), right->Text(), checksum};
       request.projectCopies = projectCopies;
+      comparedPermissions = permissions->Value() == B_CONTROL_ON;
+      request.comparePermissions = localFolders && comparedPermissions;
       comparedIgnore = ignore->Text();
       comparedIgnoreDirectories = ignoreDirectories->Text();
       if (localFolders) {
@@ -461,6 +471,8 @@ public:
     browseRight = new BButton("Choose...", rm);
     copy = new BButton("copy selected candidates", "Copy selected left to right", new BMessage(kCopySelected));
     fromRight = new BCheckBox("compare direction", "Copy from right to left", new BMessage(kDirection));
+    permissions = new BCheckBox("compare permissions", "Compare file permissions (local SHA-256)",
+                                new BMessage(kPermissionsChanged));
     confirm = new BButton("confirm compared copy", "Confirm copy", new BMessage(kConfirmCopy));
     quick = new BButton("compare by size", "Compare names and sizes", new BMessage(kQuick));
     project = new BButton("review project copies", "Review project copies…", new BMessage(kProject));
@@ -509,6 +521,7 @@ public:
         .End()
         .Add(ignore)
         .Add(ignoreDirectories)
+        .Add(permissions)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(fromRight)
         .Add(quick)
@@ -527,7 +540,7 @@ public:
         .Add(new BStringView("compare scope",
                              "Read-only comparison. Includes subfolders "
                              "and listed hidden files; links are not followed. "
-                             "Attributes and permissions are not compared."))
+                             "BFS attributes and ownership are not compared."))
         .AddGroup(B_HORIZONTAL, 8)
         .AddGlue()
         .Add(project)
@@ -588,6 +601,10 @@ public:
       if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
         PathsChanged("Exclusions changed. Run a new comparison.");
       return;
+    case kPermissionsChanged:
+      if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
+        PathsChanged("Permission comparison changed. Run a new comparison.");
+      return;
     case kCopySelected:
       CopySelection(false);
       return;
@@ -607,7 +624,7 @@ public:
       }
       return;
     case kQuick:
-      Start(false);
+      if (quick->IsEnabled()) Start(false);
       return;
     case kProject:
       if (project->IsEnabled()) Start(true, true);
@@ -707,12 +724,12 @@ public:
         if (!folders.empty())
           s += (result.rightToLeft ? "\nRequires new folders on the left:" : "\nRequires new folders on the right:") + folders;
       }
+      if (!e.detail.empty())
+        s += "\n" + e.detail;
       if (!e.leftHash.empty())
         s += "\nLeft SHA-256: " + e.leftHash;
       if (!e.rightHash.empty())
         s += "\nRight SHA-256: " + e.rightHash;
-      if (!e.detail.empty())
-        s += "\n" + e.detail;
       detail->SetText(s.c_str());
       return;
     }
