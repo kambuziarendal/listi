@@ -1,0 +1,7 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+discarded disk: b'\xef\xbb\xbfFirst line\r\nSecond line\r\n' inode: 1624216 SHA-256: 6f7b518d4fe6c831c57e6fb7a903013c2ef06d6a31ec96146f27c66f69376ab0 attr: b'retain-me\x00'
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS built-in editor opened
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+saved disk: b'\xef\xbb\xbfsaved\r\ntext' inode: 1624216 SHA-256: 596065d9355aa54641b891c7e4065b6b30aff83187f821aab8b6d9bfc4efb276 attr: b'retain-me\x00'

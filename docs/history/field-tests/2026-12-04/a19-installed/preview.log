@@ -1,0 +1,4 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS folder open
+PASS preview shows text
+Preview: 'First line\nSecond line'

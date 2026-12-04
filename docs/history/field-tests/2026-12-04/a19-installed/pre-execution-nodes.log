@@ -1,0 +1,46 @@
+{'status': 'prelaunch', 'running': False}
+RO /home/lobster/kambuzi/reports/listi-28250/clean/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-refactor-27693/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-dual-cli-27618/guest.qcow2
+RO /tmp/verify28723/native.qcow2
+RO /home/lobster/kambuzi/reports/listi-recovery-27582/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-beta-27510/native.qcow2
+RO /home/lobster/kambuzi/reports/listi-night-4471/F00/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-auto-history-28088/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-refactor-27715/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-flat-27768/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-hunt-27764/guest.qcow2
+RO /dev/shm/listi-preview-5269.FsSjrN/overlay.qcow2
+RO /home/lobster/kambuzi/reports/listi-navigation-b/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-28681/disk.qcow2
+RO /tmp/verify28698/disk.qcow2
+RO /home/lobster/kambuzi/reports/listi-hunt-27752/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-release-27658/guest.qcow2
+RO /tmp/verify28734/native.qcow2
+RO /home/lobster/kambuzi/reports/listi-shelf-27666/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-preview-27670/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-integration-27601/guest.qcow2
+RO /tmp/verify28715/native.qcow2
+RO /home/lobster/kambuzi/reports/listi-audit-4282/finish/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-rc-27553/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-ui-27886/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-mouse-27638/guest.qcow2
+RO /tmp/verify28692/disk.qcow2
+RO /home/lobster/kambuzi/reports/listi-open-default-27611/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-refactor-27718/guest.qcow2
+RO /tmp/listi-28828-haiku/native.qcow2
+RO /home/lobster/kambuzi/reports/listi-refactor-27721/guest.qcow2
+RO /tmp/verify28728/native.qcow2
+RO /home/lobster/kambuzi/reports/listi-refactor-27709/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-ux-28193/integrated/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-night-27774/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-refactor-27724/guest.qcow2
+RO /tmp/verify28759/native.qcow2
+RO /home/lobster/kambuzi/reports/listi-sidebar-27622/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-refactor-27544/guest.qcow2
+RO /home/lobster/kambuzi/reports/listi-28670/tmp/tmp23858b0k/disk.qcow2
+RO /home/lobster/kambuzi/reports/listi-history-browser-28178/guest.qcow2
+RO /tmp/verify28809-g6/native.qcow2
+RW /tmp/listi-overview-ro.uQCHNPDi/inspection.qcow2
+Kernel fd visibility restricted; QMP storage/format node RO flags verified separately.
+resumed {'status': 'running', 'running': True}
