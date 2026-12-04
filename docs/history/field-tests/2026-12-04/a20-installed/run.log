@@ -1,0 +1,5 @@
+2026-12-04T11:41:59+01:00 MemAvailable_KiB=7258088 tmpfree_KiB=6878868 rootfree_KiB=4637688
+Formatting '/tmp/listi-overview-ro.IWRyixK0/inspection.qcow2', fmt=qcow2 cluster_size=65536 extended_l2=off compression_type=zlib size=214748364800 backing_file=/dev/shm/listi-preview-5269.FsSjrN/overlay.qcow2 backing_fmt=qcow2 lazy_refcounts=off refcount_bits=16
+2026-12-04T11:41:59+01:00 MemAvailable_KiB=7226188 tmpfree_KiB=6878672 rootfree_KiB=4637608
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+Guest off with no ACPI; original chain unchanged; temporary layer discarded

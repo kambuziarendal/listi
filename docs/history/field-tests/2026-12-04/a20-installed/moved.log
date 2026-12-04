@@ -1,0 +1,5 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS library loaded
+UI ['A20-story  /  Part 1  /  Part 1.wav', '0:00:00', 'Not started  /  /boot/home/A20-library/Moved/A20-story/Part 1.wav']
+database read-only [('/boot/home/A20-library/A20-story/Part 2.wav', 5250, 1)]
+unchanged media names/inodes/SHA-256: [['Part 1.wav', 3324950, '3af5d3d6d44ea694500507425e74155adc91117337defc80e77897fbeb6164e8'], ['Part 2.wav', 3324951, '27fb76983529f069e964fd27a3580f764dd8bc7b31e52eed88975f5e3201160b']]

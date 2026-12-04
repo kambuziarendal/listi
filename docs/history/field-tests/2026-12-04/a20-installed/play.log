@@ -1,0 +1,5 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+Play enabled: true
+UI ['A20-story  /  Part 2  /  Part 2.wav', '0:00:05.250', 'No audio output is available.']
+UI ['A20-story  /  Part 2  /  Part 2.wav', '0:00:05.250', 'No audio output is available.']
+database read-only [('/boot/home/A20-library/A20-story/Part 2.wav', 5250, 1)]

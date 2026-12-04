@@ -1,0 +1,6 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+UI ['A20-story  /  Part 2  /  Part 2.wav', '0:00:00', 'Not started  /  /boot/home/A20-library/A20-story/Part 2.wav']
+database read-only [('/boot/home/A20-library/A20-story/Part 2.wav', 5250, 1)]
+PASS saved path and exact ms
+PASS library loaded
+UI ['A20-story  /  Part 2  /  Part 2.wav', '0:00:05.250', 'In progress  /  /boot/home/A20-library/A20-story/Part 2.wav']
