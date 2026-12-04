@@ -1,0 +1,6 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS Listi opened /boot/home/A13-selection/Second
+PASS receiver opened A13 later.txt
+Selected paths ['/boot/home/A13-selection/Second/A13 later.txt']
+independent file readback: {'/boot/home/A13-selection/First/A13 first.txt': [5722925, 1796379148532414464, '434af0ffdd71317e681276a71f5dbfe1a947421eb5ba6e482eba34836b850b8d'], '/boot/home/A13-selection/First/A13 second.txt': [5722936, 1796379148536608768, '8b0670cb8bc4085ff7bea1206dcdf13b271806a2c4ce6c0889f4cb29ef657568'], '/boot/home/A13-selection/Second/A13 later.txt': [8146766, 1796379148542638080, 'cf75cf3b180c2901cf17d51d220e5f9e2dca3f01813e896fd240f0f9428c2ad9']}
+StyledEdit readback: A13 later.txt 21 b'Reused after restart\n'
