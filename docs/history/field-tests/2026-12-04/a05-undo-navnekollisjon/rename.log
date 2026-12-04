@@ -1,0 +1,13 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+{
+  "A.txt": {
+    "bytes_hex": "413035206f726967696e616c00ff0a",
+    "length": 15,
+    "inode": 3324950,
+    "mtime_ns": 1796391196907018240,
+    "sha256": "fd7fd6c74aaca101a53a1d7ee53ce5bc8ebf3b92f0e1473a3109cbf70aeb7c99"
+  }
+}
+PASS panel open
+PASS listing ready
+PASS ordinary rename complete
