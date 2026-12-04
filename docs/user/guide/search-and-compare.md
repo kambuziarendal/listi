@@ -207,6 +207,14 @@ appear as escapes. Listi never follows either link or proposes overwriting
 it. Use **Show matching entries** to see matching links and equal-size file
 pairs; in size mode file contents are unchecked.
 
+A missing, verified empty top-level folder in an ordinary local comparison
+can be selected and created at the destination. Review the scope and confirm
+first. Listi creates only the directory, with default permissions; it does
+not copy source permissions, timestamps, attributes or contents. A filtered
+listing does not make a nonempty folder eligible. If a source changes or a
+destination appears after the comparison, that creation is skipped; earlier
+completed items are kept.
+
 After a complete local comparison, the destination panel shows subdued **Missing
 here:** rows below the real entries. Close the comparison and browse an existing
 subfolder to see its own missing children. A trailing slash marks a missing folder.

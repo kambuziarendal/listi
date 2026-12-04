@@ -26,6 +26,7 @@ public:
   // An equivalent lookup is not evidence that the stored name matches.
   bool HasExactLeaf(const std::string &leaf) const;
   void RequireExactLeaf(const std::string &leaf) const;
+  bool IsEmpty() const;
   // False only for the known Haiku NTFS chmod limitation.
   bool SetCopyMode(mode_t mode, bool allowUnsupportedNtfs) const;
   // False only for the known Haiku NTFS directory-fsync limitation.
@@ -34,6 +35,7 @@ public:
   void FlushAfterCleanup(const std::function<void()> &checkpoint = {}) const;
 
 private:
+  bool ContainsEntry(const std::function<bool(const char *)> &matches) const;
   std::string path;
   dev_t device;
   ino_t inode;

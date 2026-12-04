@@ -460,6 +460,8 @@ const char *ComparePlanLabel(ComparePlan plan) {
     return "Copy alongside (.incoming)";
   case ComparePlan::MissingFolder:
     return "Missing folder";
+  case ComparePlan::CreateEmptyFolder:
+    return "Create empty folder";
   case ComparePlan::MissingLocalFile:
     return "Missing local file";
   case ComparePlan::LocalNotListed:
@@ -709,9 +711,39 @@ CompareResult CompareFolders(const CompareRequest &r,
               if (ftpPlan) ftpCandidatesChecked = false;
               e.detail = error.what();
             }
-          } else if (present.entry.directory && !present.entry.link)
+          } else if (present.entry.directory && !present.entry.link) {
             e.plan = ComparePlan::MissingFolder;
-          else {
+            if (result.planScope == ComparePlanScope::Local && !r.projectCopies &&
+                name.find('/') == std::string::npos && !present.pruned) {
+              auto &from = result.rightToLeft ? right : left;
+              auto &to = result.rightToLeft ? left : right;
+              const auto prefix = name + "/";
+              const auto child = from.lower_bound(prefix);
+              // A known child disproves emptiness. An empty visible listing does not prove it.
+              if (child == from.end() || child->first.compare(0, prefix.size(), prefix) != 0) {
+                try {
+                  const auto source = HoldParents(from, name);
+                  if (source.back()->IsEmpty()) {
+                    const auto destination = HoldParents(to, "");
+                    struct stat existing;
+                    if (!fstatat(destination.back()->Descriptor(), name.c_str(), &existing, AT_SYMLINK_NOFOLLOW)) {
+                      e.plan = ComparePlan::Conflict;
+                      e.detail = "The destination name is already occupied.";
+                    } else {
+                      if (errno != ENOENT)
+                        ManifestFiles::SystemError("Check empty-folder destination");
+                      e.emptyFolder = std::make_shared<ComparedEmptyFolder>(
+                          ComparedEmptyFolder{present.native, source.front(), source.back(), destination.back()});
+                      e.plan = ComparePlan::CreateEmptyFolder;
+                      e.detail = "Creates a new empty folder with default permissions; no source metadata is copied.";
+                    }
+                  }
+                } catch (const std::runtime_error &error) {
+                  e.detail = error.what();
+                }
+              }
+            }
+          } else {
             e.plan = ComparePlan::Review;
             e.detail = !present.entry.sizeKnown ? "File size unknown; not a copy candidate."
                                                 : "Links and special files are not copy candidates.";
@@ -929,6 +961,7 @@ CompareResult CompareFolders(const CompareRequest &r,
     for (auto &entry : result.entries) {
       entry.plan = ComparePlan::Review;
       entry.copyFile.reset();
+      entry.emptyFolder.reset();
     }
   return result;
 }

@@ -27,6 +27,7 @@
 #include <TextControl.h>
 #include <TextView.h>
 #include <Window.h>
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -120,17 +121,23 @@ class CompareWindow : public BWindow {
   std::vector<size_t> pendingCopy;
   std::string summaryBeforePreview;
   void EnableCopy() {
-    bool eligible = false;
+    bool files = false, folders = false;
     if (!busy && haveResults && ComparedCriteriaCurrent() && result.CanCopy() && !result.projectCopies) {
       for (auto *row = rows->CurrentSelection(); row; row = rows->CurrentSelection(row)) {
         const auto index = static_cast<Row *>(row)->index;
-        if (index < result.entries.size() && result.entries[index].copyFile && result.entries[index].copyOutcome.empty()) {
-          eligible = true;
-          break;
-        }
+        if (index >= result.entries.size() || !result.entries[index].copyOutcome.empty())
+          continue;
+        files |= bool(result.entries[index].copyFile);
+        folders |= bool(result.entries[index].emptyFolder);
       }
     }
-    copy->SetEnabled(pendingCopy.empty() && eligible);
+    const bool rightToLeft = fromRight->Value() == B_CONTROL_ON;
+    if (folders)
+      copy->SetLabel(files ? "Copy files and create folders"
+                           : rightToLeft ? "Create empty folders on left" : "Create empty folders on right");
+    else
+      copy->SetLabel(rightToLeft ? "Copy selected right to left" : "Copy selected left to right");
+    copy->SetEnabled(pendingCopy.empty() && (files || folders));
   }
   void UpdateGitHubPaths() {
     bool gitHub = false;
@@ -147,7 +154,6 @@ class CompareWindow : public BWindow {
       gitHub = Listi::GitHubPath(left->Text()) || Listi::GitHubPath(right->Text());
     }
     fromRight->SetLabel(gitHubPlan ? "GitHub is the source" : "Copy from right to left");
-    copy->SetLabel(fromRight->Value() ? "Copy selected right to left" : "Copy selected left to right");
     if (gitHub && !accountWatch) {
       watchedLogout = Listi::gitHubLastLogout.load();
       watchedPurge = Listi::GitHubObservations::privatePurge.load();
@@ -348,6 +354,9 @@ class CompareWindow : public BWindow {
                   : "\nCopy preview incomplete. No copy candidates confirmed.";
     } else if (result.planScope == Listi::ComparePlanScope::Overlapping)
       text += "\nNo copy preview: one folder is inside the other.";
+    if (result.complete && std::any_of(result.entries.begin(), result.entries.end(),
+                                       [](const auto &entry) { return bool(entry.emptyFolder); }))
+      text += "\nSelect verified empty top-level folders to create them without copying metadata.";
     if (result.ghosts && result.ghosts->Current()) text += "\nMissing entries are marked in the destination panel.";
     if (!history.summary.empty()) text += "\n" + history.summary;
     summary->SetText(text.c_str());
@@ -433,6 +442,7 @@ class CompareWindow : public BWindow {
     if (!folders.empty()) preview += "\nNew parent folders:";
     for (const auto &folder : folders) preview += "\n" + Listi::DisplayPathBytes(folder);
     if (!omitted.empty()) preview += "\nNot planned:" + omitted;
+    confirm->SetLabel("Confirm copy");
     summaryBeforePreview = summary->Text();
     summary->SetText(pendingCopy.empty() ? "No project files are ready to copy." :
         "Review the project copies below, then choose Confirm copy or Cancel. Nothing has been written.");
@@ -451,19 +461,23 @@ class CompareWindow : public BWindow {
     std::vector<size_t> selected;
     if (!confirmed) {
       std::set<std::string> folders;
+      bool createsEmptyFolders = false;
       for (int32 i = 0; i < rows->CountRows(); ++i) {
         auto *row = static_cast<Row *>(rows->RowAt(i));
         const auto &entry = result.entries[row->index];
-        if (!row->IsSelected() || !entry.copyFile || !entry.copyOutcome.empty())
+        if (!row->IsSelected() || (!entry.copyFile && !entry.emptyFolder) || !entry.copyOutcome.empty())
           continue;
         selected.push_back(row->index);
-        for (const auto &folder : entry.copyFile->missingFolders)
-          if (!batch.createdFolders.count(folder))
-            folders.insert(folder);
+        createsEmptyFolders |= bool(entry.emptyFolder);
+        if (entry.copyFile)
+          for (const auto &folder : entry.copyFile->missingFolders)
+            if (!batch.createdFolders.count(folder))
+              folders.insert(folder);
       }
       if (selected.empty())
         return;
-      if (!folders.empty() || result.rightToLeft || !result.zipVersion.empty() || result.ftpRowsValidated ||
+      if (createsEmptyFolders || !folders.empty() || result.rightToLeft ||
+          !result.zipVersion.empty() || result.ftpRowsValidated ||
           result.planScope == Listi::ComparePlanScope::GitHubToLocal) {
         std::string preview = "Source: " + Listi::DisplayPathBytes(result.Source().canonical) +
             "\nDestination: " + Listi::DisplayPathBytes(result.Destination().canonical);
@@ -471,12 +485,23 @@ class CompareWindow : public BWindow {
           preview += result.rightToLeft ? "\nNew folders on the left:" : "\nNew folders on the right:";
         for (const auto &folder : folders)
           preview += "\n" + Listi::DisplayPathBytes(Listi::Join(result.Destination().canonical, folder));
-        preview += "\n\nSelected files to copy:";
-        for (const auto index : selected)
-          preview += "\n" + Listi::DisplayPathBytes(result.entries[index].relative);
+        std::string files, emptyFolders;
+        for (const auto index : selected) {
+          const auto &entry = result.entries[index];
+          auto &section = entry.emptyFolder ? emptyFolders : files;
+          section += "\n" + Listi::DisplayPathBytes(entry.relative);
+        }
+        if (!files.empty())
+          preview += "\n\nSelected files to copy:" + files;
+        if (!emptyFolders.empty())
+          preview += "\n\nEmpty folders to create (default permissions):" + emptyFolders;
+        confirm->SetLabel(!createsEmptyFolders ? "Confirm copy"
+                         : files.empty() ? "Confirm creation" : "Confirm copies and creation");
         pendingCopy = std::move(selected);
         summaryBeforePreview = summary->Text();
-        summary->SetText("Review the folders and files below, then choose Confirm copy or Cancel. Nothing has been written.");
+        summary->SetText(createsEmptyFolders
+            ? "Review the selected changes, then confirm or cancel. Nothing has been written."
+            : "Review the folders and files below, then choose Confirm copy or Cancel. Nothing has been written.");
         detail->SetText(preview.c_str());
         detail->ScrollTo(0, 0);
         Controls();
@@ -484,6 +509,8 @@ class CompareWindow : public BWindow {
       }
     } else
       selected.swap(pendingCopy);
+    const bool createsFolders = std::any_of(selected.begin(), selected.end(),
+        [&](size_t index) { return bool(result.entries[index].emptyFolder); });
     try {
       work.reset();
       work = std::make_shared<WorkState>();
@@ -496,9 +523,12 @@ class CompareWindow : public BWindow {
         {
           std::lock_guard<std::mutex> lock(state->mutex);
           for (size_t index : selected) {
-            auto outcome = Listi::CopyComparedFile(state->result, index, control, &state->batch);
-            state->result.entries[index].copyOutcome = std::move(outcome);
-            state->result.entries[index].copyFile.reset();
+            auto &entry = state->result.entries[index];
+            entry.copyOutcome = entry.emptyFolder
+                ? Listi::CreateComparedEmptyFolder(state->result, index, control)
+                : Listi::CopyComparedFile(state->result, index, control, &state->batch);
+            entry.copyFile.reset();
+            entry.emptyFolder.reset();
           }
         }
         target.SendMessage(kDone);
@@ -517,7 +547,9 @@ class CompareWindow : public BWindow {
     ++activeComparisons;
     Controls();
     detail->SetText("");
-    summary->SetText("Copying selected files. Existing targets are not replaced.");
+    summary->SetText(createsFolders
+        ? "Applying selected copies and folder creations. Existing targets are not replaced."
+        : "Copying selected files. Existing targets are not replaced.");
   }
 
 public:
@@ -685,7 +717,6 @@ public:
     case kDirection:
       if (!busy && pendingCopy.empty()) {
         PathsChanged();
-        copy->SetLabel(fromRight->Value() ? "Copy selected right to left" : "Copy selected left to right");
         summary->SetText("Copy direction changed. Run a comparison to prepare the new plan.");
       }
       return;
@@ -741,7 +772,7 @@ public:
     case kCancel:
       if (work && busy) {
         work->cancel = true;
-        summary->SetText(copying ? "Stopping copy. Completed files are retained."
+        summary->SetText(copying ? "Stopping. Completed items are retained."
                                  : "Cancelling. Partial results will not be marked complete.");
       } else if (!pendingCopy.empty()) {
         pendingCopy.clear();
@@ -769,13 +800,21 @@ public:
         timer.reset();
         std::string report;
         if (copying) {
-          size_t copied = 0, other = 0;
+          size_t copied = 0, created = 0, other = 0;
+          bool folderActions = false;
           for (const auto &entry : result.entries) {
+            if (entry.copyOutcome.empty()) continue;
+            folderActions |= entry.plan == Listi::ComparePlan::CreateEmptyFolder;
             if (entry.copyOutcome.rfind("Copied:", 0) == 0) ++copied;
-            else if (!entry.copyOutcome.empty()) ++other;
+            else if (entry.copyOutcome.rfind("Created empty folder:", 0) == 0) ++created;
+            else ++other;
           }
-          report = std::to_string(copied) + " copied, " + std::to_string(other) +
-              " not confirmed copied in this plan.";
+          report = std::to_string(copied) + " copied, ";
+          if (folderActions)
+            report += std::to_string(created) +
+                      (created == 1 ? " empty folder created, " : " empty folders created, ");
+          report += std::to_string(other) + (folderActions ? " not confirmed in this plan."
+                                                         : " not confirmed copied in this plan.");
         }
         if (closing) {
           if (copying && lostGitHubAccess)
@@ -815,7 +854,7 @@ public:
       }
       auto &e = result.entries[row->index];
       std::string leftPath = e.left, rightPath = e.right;
-      if (e.plan == Listi::ComparePlan::CopyFile)
+      if (e.plan == Listi::ComparePlan::CopyFile || e.plan == Listi::ComparePlan::CreateEmptyFolder)
         (result.rightToLeft ? leftPath : rightPath) = Listi::Join(result.Destination().path, e.relative);
       std::string s = Listi::DisplayPathBytes(e.relative) +
                       "\nLeft: " + Listi::DisplayPathBytes(leftPath) +

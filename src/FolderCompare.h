@@ -37,7 +37,8 @@ enum class ComparePlan {
   KeepLeft,
   Conflict,
   UncheckedContent,
-  Review
+  Review,
+  CreateEmptyFolder
 };
 enum class ComparePlanScope { NotLocal, Local, ZipToLocal, FtpToLocal, GitHubToLocal, Overlapping };
 struct ComparedFolder {
@@ -55,6 +56,10 @@ struct ComparedFile {
   std::vector<std::shared_ptr<const PinnedDirectory>> sourceParents, destinationParents;
   std::vector<std::string> missingFolders; // Relative to the destination comparison root.
 };
+struct ComparedEmptyFolder {
+  struct stat revision {};
+  std::shared_ptr<const PinnedDirectory> sourceRoot, sourceFolder, destinationParent;
+};
 struct CompareEntry {
   std::string relative, left, right, leftHash, rightHash, detail;
   CompareState state = CompareState::Error;
@@ -62,6 +67,7 @@ struct CompareEntry {
   ComparePlan plan = ComparePlan::None;
   std::shared_ptr<const ComparedFile> copyFile;
   std::string copyOutcome;
+  std::shared_ptr<const ComparedEmptyFolder> emptyFolder;
   std::string OutputRelative() const { return plan == ComparePlan::CopyAlongside ? relative + ".incoming" : relative; }
 };
 enum class ModificationTimeCheck { Off = -1, Exact = 0, OneSecond = 1, TwoSeconds = 2 };
@@ -130,6 +136,8 @@ struct ComparedCopyBatch {
 };
 std::string CopyComparedFile(const CompareResult &, size_t index, const TransferControl &,
                              ComparedCopyBatch *batch = nullptr);
+std::string CreateComparedEmptyFolder(const CompareResult &, size_t index,
+                                      const TransferControl & = {});
 const char *CompareLabel(CompareState);
 const char *ComparePlanLabel(ComparePlan);
 bool CompareMatch(CompareState);

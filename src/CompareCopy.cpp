@@ -21,6 +21,64 @@ void CheckRoot(const ComparedFolder &root) {
 
 }
 
+std::string CreateComparedEmptyFolder(const CompareResult &plan, size_t index,
+                                      const TransferControl &control) {
+  if (!plan.complete || plan.projectCopies || plan.planScope != ComparePlanScope::Local ||
+      index >= plan.entries.size())
+    return "Skipped: no complete local folder plan.";
+  const auto &row = plan.entries[index];
+  if (row.plan != ComparePlan::CreateEmptyFolder || !row.emptyFolder)
+    return "Skipped: not a verified empty folder.";
+  bool created = false;
+  std::string target;
+  try {
+    control.Check();
+    const auto &leaf = row.relative;
+    ManifestFiles::ValidateRelative(leaf);
+    ManifestFiles::Require(leaf.find('/') == std::string::npos,
+                           "Only top-level empty folders can be created.");
+    const auto &pins = *row.emptyFolder;
+    target = ChildLocation(plan.Destination().canonical, leaf);
+    CheckRoot(plan.Source());
+    CheckRoot(plan.Destination());
+    pins.sourceRoot->Verify("source root");
+    pins.destinationParent->Verify();
+    const auto destinationFd = pins.destinationParent->Descriptor();
+    struct stat current;
+    if (!fstatat(destinationFd, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW))
+      throw std::runtime_error("Destination already exists; it was not replaced.");
+    if (errno != ENOENT)
+      ManifestFiles::SystemError("Check destination");
+
+    control.Check();
+    if (!pins.sourceFolder->IsEmpty())
+      throw std::runtime_error("Source folder is no longer empty.");
+    // Check the source name through its pinned parent after the unfiltered scan.
+    if (fstatat(pins.sourceRoot->Descriptor(), leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
+        !ManifestFiles::SameRevision(pins.revision, current))
+      throw std::runtime_error("Source folder changed since comparison.");
+    pins.destinationParent->Verify();
+    if (mkdirat(destinationFd, leaf.c_str(), 0777))
+      ManifestFiles::SystemError("Create empty folder");
+    created = true;
+
+    if (fstatat(destinationFd, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW))
+      ManifestFiles::SystemError("Inspect new folder");
+    PinnedDirectory directory(target, current.st_dev, current.st_ino);
+    pins.destinationParent->RequireExactLeaf(leaf);
+    FinalizeDirectory(directory, *pins.destinationParent);
+    if (!directory.IsEmpty())
+      throw std::runtime_error("The created folder is no longer empty.");
+    return "Created empty folder: " + target;
+  } catch (const Cancelled &) {
+    return "Skipped: cancelled before folder creation.";
+  } catch (const std::exception &error) {
+    if (created)
+      return "Check destination: folder creation occurred at " + target + "; " + error.what();
+    return std::string("Skipped: ") + error.what();
+  }
+}
+
 std::string CopyComparedFile(const CompareResult &plan, size_t index,
                              const TransferControl &control, ComparedCopyBatch *batch) {
   if (!plan.CanCopy() || !plan.HasCopyPlan() || index >= plan.entries.size())
