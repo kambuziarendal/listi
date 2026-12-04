@@ -1,0 +1,5 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS opened same explicit path
+running /boot/system/apps/Listi team 637
+PASS panel ready
+/boot/home/a09-session-qa/Sort check [('Alfa.txt', 31), ('Bravo.txt', 9), ('Charlie.txt', 20)]
