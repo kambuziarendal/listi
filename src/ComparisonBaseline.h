@@ -9,6 +9,7 @@ struct ComparisonHistory {
   std::vector<const char *> labels;
 };
 bool BaselineEligible(const CompareResult &result);
-ComparisonHistory ReviewComparisonBaseline(const CompareResult &result);
+// Also marks known missing counterparts for review instead of copying them back.
+ComparisonHistory ReviewComparisonBaseline(CompareResult &result);
 void SaveComparisonBaseline(const CompareResult &result);
 }

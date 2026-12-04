@@ -69,6 +69,7 @@ struct CompareEntry {
   std::shared_ptr<const ComparedFile> copyFile;
   std::string copyOutcome;
   std::shared_ptr<const ComparedEmptyFolder> emptyFolder;
+  bool regularFileWithMissingPeer = false; // Ordinary local inventory; no surviving content check.
   std::string OutputRelative() const { return plan == ComparePlan::CopyAlongside ? relative + ".incoming" : relative; }
 };
 enum class ModificationTimeCheck { Off = -1, Exact = 0, OneSecond = 1, TwoSeconds = 2 };

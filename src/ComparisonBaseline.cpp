@@ -48,12 +48,18 @@ bool SameRoot(const BMessage &message, const char *key, const ComparedFolder &ro
          root.created.tv_nsec == value.GetInt32("nanos", -1) && CurrentVolume(root) == value.GetString("volume", "");
 }
 
-enum Change { Unchanged, LeftOnly, RightOnly, Converged, Diverged, Unknown };
+enum Change { Unchanged, LeftOnly, RightOnly, Converged, Diverged, MissingLeft, MissingRight, Unknown };
 constexpr const char *Labels[] = {"No content change", "Only left content changed",
   "Only right content changed", "Both changed; contents now match",
-  "Conflict: both changed and contents differ", "No baseline for this file pair"};
+  "Conflict: both changed and contents differ", "Missing on left; right content not checked",
+  "Missing on right; left content not checked", "No baseline for this file pair"};
 
 Change Classify(const CompareEntry &entry, std::string_view prior) {
+  if (entry.regularFileWithMissingPeer) {
+    if (entry.state == CompareState::OnlyRight) return MissingLeft;
+    if (entry.state == CompareState::OnlyLeft) return MissingRight;
+  }
+  if (!KnownPair(entry)) return Unknown;
   const bool left = prior.substr(0, 64) != entry.leftHash;
   const bool right = prior.substr(64) != entry.rightHash;
   if (left && right) return entry.leftHash == entry.rightHash ? Converged : Diverged;
@@ -98,7 +104,7 @@ void SaveComparisonBaseline(const CompareResult &result) {
   SaveMessageStore(path, message);
 }
 
-ComparisonHistory ReviewComparisonBaseline(const CompareResult &result) {
+ComparisonHistory ReviewComparisonBaseline(CompareResult &result) {
   ComparisonHistory review;
   if (!BaselineEligible(result)) return review;
   try {
@@ -123,10 +129,13 @@ ComparisonHistory ReviewComparisonBaseline(const CompareResult &result) {
       bytes.remove_prefix(end + 129);
     }
     size_t counts[Unknown + 1] = {};
+    std::vector<size_t> missingRows;
     review.labels.reserve(result.entries.size());
     for (const auto &entry : result.entries) {
       auto found = pairs.find(entry.relative);
-      auto change = (KnownPair(entry) && found != pairs.end()) ? Classify(entry, found->second) : Unknown;
+      auto change = found != pairs.end() ? Classify(entry, found->second) : Unknown;
+      if (change == MissingLeft || change == MissingRight)
+        missingRows.push_back(review.labels.size());
       review.labels.push_back(Labels[change]);
       ++counts[change];
     }
@@ -134,6 +143,15 @@ ComparisonHistory ReviewComparisonBaseline(const CompareResult &result) {
       std::to_string(counts[LeftOnly]) + " left only, " + std::to_string(counts[RightOnly]) + " right only, " +
       std::to_string(counts[Converged]) + " converged, " + std::to_string(counts[Unchanged]) + " unchanged, " +
       std::to_string(counts[Unknown]) + " without paired hashes.";
+    if (!missingRows.empty())
+      review.summary += " Previously paired files now missing: " +
+          std::to_string(counts[MissingLeft]) + " on left, " + std::to_string(counts[MissingRight]) +
+          " on right. Review these rows before restoring a file.";
+    for (const auto index : missingRows) {
+      auto &entry = result.entries[index];
+      entry.plan = ComparePlan::Review;
+      entry.copyFile.reset();
+    }
   } catch (const std::exception &error) {
     review = {};
     review.summary = std::string("Comparison history unavailable: ") + error.what();

@@ -7,6 +7,7 @@
 #include <Application.h>
 #include <Button.h>
 #include <TextControl.h>
+#include <string_view>
 #include <thread>
 #include <system_error>
 #include <CheckBox.h>
@@ -127,6 +128,8 @@ bool HistoryRowsWithoutSelection(const std::string &left, const std::string &rig
   const std::map<std::string, std::string> labels = {
       {"conflict", "Conflict: both changed and contents differ"}, {"one", "Only left content changed"},
       {"two", "Only right content changed"}, {"match", "Both changed; contents now match"},
+      {"missing-left", "Missing on left; right content not checked"},
+      {"missing-right", "Missing on right; left content not checked"},
       {"same", "No content change"}, {"new", "No baseline for this file pair"}};
   for (const auto &row : labels) {
     if (row.first == "new") continue;
@@ -137,6 +140,8 @@ bool HistoryRowsWithoutSelection(const std::string &left, const std::string &rig
   for (const char *name : {"conflict", "match", "one", "new"}) put(left + "/" + name, "left");
   for (const char *name : {"conflict", "two", "new"}) put(right + "/" + name, "right");
   put(right + "/match", "left");
+  if (unlink((left + "/missing-left").c_str()) || unlink((right + "/missing-right").c_str()))
+    return false;
   auto window = OpenFolderCompare(left, right);
   if (!window) return false;
   BMessenger target(window);
@@ -151,13 +156,19 @@ bool HistoryRowsWithoutSelection(const std::string &left, const std::string &rig
       auto *list = static_cast<BColumnListView *>(window->FindView("folder comparison results"));
       if (list->CountRows() == int32(labels.size()) && !list->CurrentSelection()) {
         std::map<std::string, std::string> actual;
+        bool missingPlansReviewed = true;
         for (int32 j = 0; j < list->CountRows(); ++j) {
           const auto *row = list->RowAt(j);
           const auto *name = dynamic_cast<const BStringField *>(row->GetField(0));
           const auto *history = dynamic_cast<const BStringField *>(row->GetField(5));
           if (name && history) actual.emplace(name->String(), history->String());
+          if (name && std::string_view(name->String()).find("missing-") == 0) {
+            const auto *plan = dynamic_cast<const BStringField *>(row->GetField(4));
+            missingPlansReviewed &= plan &&
+                std::string_view(plan->String()) == ComparePlanLabel(ComparePlan::Review);
+          }
         }
-        shown = actual == labels;
+        shown = missingPlansReviewed && actual == labels;
       }
       window->Unlock();
     }

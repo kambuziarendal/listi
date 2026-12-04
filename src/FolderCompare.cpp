@@ -725,6 +725,11 @@ CompareResult CompareFolders(const CompareRequest &r,
       } else if (a == left.end() || b == right.end()) {
         const bool onlyRight = a == left.end();
         const auto parent = ExistingParent(onlyRight ? left : right, name);
+        auto &present = onlyRight ? b->second : a->second;
+        // A path blocked by a file or link is a type conflict, not an
+        // observed absence in a folder.
+        e.regularFileWithMissingPeer = result.planScope == ComparePlanScope::Local &&
+            !r.projectCopies && S_ISREG(present.native.st_mode) && S_ISDIR(parent->second.native.st_mode);
         if (VisibleEntriesOnly(parent->second.listing)) {
           e.state = CompareState::Unverified;
           e.detail = "Not shown by the FTP server; absence is not verified.";
@@ -732,7 +737,6 @@ CompareResult CompareFolders(const CompareRequest &r,
           e.state = onlyRight ? CompareState::OnlyRight : CompareState::OnlyLeft;
         const bool ftpPlan = result.planScope == ComparePlanScope::FtpToLocal;
         if (result.HasPlan()) {
-          auto &present = onlyRight ? b->second : a->second;
           if (onlyRight != result.rightToLeft) {
             if (ftpPlan && e.state == CompareState::Unverified && ftpExactLookup)
               CheckUnlistedFtpName(e, *parent, present.entry.name, onlyRight, ftpExactLookup, control);
