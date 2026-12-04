@@ -1,0 +1,5 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS listing ready
+PASS full listing after Clear
+filter: '' status: '0 selected / 3 entries' SourceSelection: []
+independent filesystem: {'Alpha.txt': b'Alpha.txt\n', 'Chosen.txt': b'Chosen.txt\n', 'Other.txt': b'Other.txt\n'}

@@ -1,0 +1,7 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+Reply BMessage(B_REPLY):
+   "error" (B_INT32_TYPE) : 0 (0x00000000)
+
+PASS listing ready
+Use filter as selection enabled: true
+filter: 'not-present-307' status: 'No selectable local matches. Filter and selection unchanged.' SourceSelection: []
