@@ -20,6 +20,7 @@
 #include <limits.h>
 #include <cstdlib>
 #include <set>
+#include <string_view>
 #include <strings.h>
 #include <tuple>
 #include <sys/stat.h>
@@ -199,6 +200,44 @@ Tree::const_iterator ExistingParent(const Tree &tree, std::string name) {
     auto parent = tree.find(name);
     if (parent != tree.end())
       return parent;
+  }
+}
+using CaseCollisions = std::map<std::string_view, std::string_view>;
+CaseCollisions FindCaseCollisions(const std::set<std::string> &names,
+                                  const TransferControl &control) {
+  std::map<std::string, std::string_view> firstSpelling;
+  CaseCollisions collisions;
+  for (const auto &name : names) {
+    control.Check();
+    auto key = name;
+    // Only siblings compete. Preserve the parent's exact spelling and fold
+    // only ASCII letters in the leaf, without guessing the volume's rules.
+    const auto slash = key.rfind('/');
+    for (size_t i = slash == key.npos ? 0 : slash + 1; i < key.size(); ++i) {
+      auto &c = key[i];
+      if (c >= 'A' && c <= 'Z')
+        c += 'a' - 'A';
+    }
+    const auto [first, inserted] = firstSpelling.try_emplace(std::move(key), name);
+    if (!inserted) {
+      collisions.try_emplace(first->second, name);
+      collisions.emplace(name, first->second);
+    }
+  }
+  return collisions;
+}
+CaseCollisions::const_iterator FindCaseCollision(const CaseCollisions &collisions,
+                                                std::string_view name) {
+  if (collisions.empty())
+    return collisions.end();
+  for (;;) {
+    const auto found = collisions.find(name);
+    if (found != collisions.end())
+      return found;
+    const auto slash = name.rfind('/');
+    if (slash == name.npos)
+      return collisions.end();
+    name = name.substr(0, slash);
   }
 }
 void CheckUnlistedFtpName(CompareEntry &entry, const Tree::value_type &parent,
@@ -421,6 +460,8 @@ const char *CompareLabel(CompareState s) {
     return "Only in right";
   case CompareState::TypeDifferent:
     return "Different entry types";
+  case CompareState::PotentialCaseCollision:
+    return "Potential case collision";
   case CompareState::SizeDifferent:
     return "Different sizes";
   case CompareState::ContentDifferent:
@@ -639,6 +680,8 @@ CompareResult CompareFolders(const CompareRequest &r,
     for (auto &p : right)
       if (!p.first.empty())
         names.insert(p.first);
+    const auto caseCollisions = leftLocation.Local() && rightLocation.Local() && !r.projectCopies
+        ? FindCaseCollisions(names, control) : CaseCollisions{};
     bool ftpExactLookup = true, ftpCandidatesChecked = true;
     for (auto &name : names) {
       control.Check();
@@ -669,7 +712,17 @@ CompareResult CompareFolders(const CompareRequest &r,
         if (!b->second.entry.directory && b->second.entry.sizeKnown)
           e.rightBytes = b->second.entry.size;
       }
-      if (a == left.end() || b == right.end()) {
+      const auto collision = FindCaseCollision(caseCollisions, name);
+      if (collision != caseCollisions.end()) {
+        e.state = CompareState::PotentialCaseCollision;
+        if (result.HasPlan())
+          e.plan = ComparePlan::Conflict;
+        e.detail = DisplayPathBytes(std::string(collision->first), PathByteDisplay::QuotedLiteral) +
+                   " and " + DisplayPathBytes(std::string(collision->second), PathByteDisplay::QuotedLiteral) +
+                   " differ only in ASCII case. These names can collide on a case-insensitive filesystem.";
+        if (collision->first != name)
+          e.detail += " This entry is below an affected folder.";
+      } else if (a == left.end() || b == right.end()) {
         const bool onlyRight = a == left.end();
         const auto parent = ExistingParent(onlyRight ? left : right, name);
         if (VisibleEntriesOnly(parent->second.listing)) {

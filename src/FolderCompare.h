@@ -24,7 +24,8 @@ enum class CompareState {
   PermissionsDifferent,
   ModificationTimesDifferent,
   PermissionsAndModificationTimesDifferent,
-  LinkTargetDifferent
+  LinkTargetDifferent,
+  PotentialCaseCollision
 };
 enum class ComparePlan {
   None,

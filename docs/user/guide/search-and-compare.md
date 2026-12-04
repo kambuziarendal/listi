@@ -207,6 +207,14 @@ appear as escapes. Listi never follows either link or proposes overwriting
 it. Use **Show matching entries** to see matching links and equal-size file
 pairs; in size mode file contents are unchecked.
 
+An ordinary local comparison marks sibling names that differ only in ASCII
+letter case as **Potential case collision**, whether both spellings are in
+one folder or split between the compared folders. The exact spellings stay
+separate. Select a row to see the names involved. Listi does not offer copy
+or creation actions for those names or paths below affected folders, even
+if an exclusion hides one spelling. This is a warning about names that can
+collide on a case-insensitive filesystem, not a test of either volume's rules.
+
 A missing, verified empty top-level folder in an ordinary local comparison
 can be selected and created at the destination. Review the scope and confirm
 first. Listi creates only the directory, with default permissions; it does
