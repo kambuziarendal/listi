@@ -2,6 +2,7 @@
 #include "ComparisonBaseline.h"
 #include "ApplicationServices.h"
 #include "MessageStore.h"
+#include "Sha256.h"
 #include <cstdlib>
 #include <fs_info.h>
 #include <limits.h>
@@ -34,19 +35,40 @@ std::string CurrentVolume(const ComparedFolder &root) {
   return volume.device_name;
 }
 
-void AddRoot(BMessage &message, const char *key, const ComparedFolder &root) {
+std::string PairBaselinePath(const CompareResult &result, const std::string &leftVolume,
+                             const std::string &rightVolume) {
+  Sha256 hash;
+  const auto addRoot = [&](const ComparedFolder &root, const std::string &volume) {
+    // Native paths and volume names contain no NUL. Terminate each field so
+    // neither separators in names nor varying field lengths can alias a key.
+    for (const auto &field : {root.canonical, volume, std::to_string(root.node),
+                              std::to_string(root.created.tv_sec), std::to_string(root.created.tv_nsec)})
+      hash.Update(field.c_str(), field.size() + 1);
+  };
+  if (result.leftFolder.canonical < result.rightFolder.canonical) {
+    addRoot(result.leftFolder, leftVolume);
+    addRoot(result.rightFolder, rightVolume);
+  } else {
+    addRoot(result.rightFolder, rightVolume);
+    addRoot(result.leftFolder, leftVolume);
+  }
+  const auto leaf = std::string(FileName) + "_" + hash.Finish();
+  return SettingsPath(leaf.c_str()).String();
+}
+
+void AddRoot(BMessage &message, const char *key, const ComparedFolder &root, const std::string &volume) {
   BMessage value;
   Check(value.AddString("path", root.canonical.c_str()) == B_OK &&
-        value.AddString("volume", CurrentVolume(root).c_str()) == B_OK && value.AddInt64("node", root.node) == B_OK &&
+        value.AddString("volume", volume.c_str()) == B_OK && value.AddInt64("node", root.node) == B_OK &&
         value.AddInt64("birth", root.created.tv_sec) == B_OK && value.AddInt32("nanos", root.created.tv_nsec) == B_OK &&
         message.AddMessage(key, &value) == B_OK, "Cannot encode comparison roots.");
 }
 
-bool SameRoot(const BMessage &message, const char *key, const ComparedFolder &root) {
+bool SameRoot(const BMessage &message, const char *key, const ComparedFolder &root, const std::string &volume) {
   BMessage value;
   return message.FindMessage(key, &value) == B_OK && root.canonical == value.GetString("path", "") &&
          root.node == value.GetInt64("node", -1) && root.created.tv_sec == value.GetInt64("birth", -1) &&
-         root.created.tv_nsec == value.GetInt32("nanos", -1) && CurrentVolume(root) == value.GetString("volume", "");
+         root.created.tv_nsec == value.GetInt32("nanos", -1) && volume == value.GetString("volume", "");
 }
 
 enum Change { Unchanged, LeftOnly, RightOnly, Converged, Diverged,
@@ -93,7 +115,8 @@ bool BaselineEligible(const CompareResult &result) {
 
 void SaveComparisonBaseline(const CompareResult &result) {
   Check(BaselineEligible(result), "Run a complete SHA-256 comparison of separate local folders without exclusions first.");
-  const std::string path = SettingsPath(FileName).String();
+  const auto leftVolume = CurrentVolume(result.leftFolder), rightVolume = CurrentVolume(result.rightFolder);
+  const auto path = PairBaselinePath(result, leftVolume, rightVolume);
   char resolved[PATH_MAX];
   Check(realpath(path.substr(0, path.rfind('/')).c_str(), resolved), "Cannot locate settings folder.");
   const std::string parent(resolved);
@@ -103,8 +126,8 @@ void SaveComparisonBaseline(const CompareResult &result) {
           "Cannot save a baseline inside either compared folder.");
   }
   BMessage message(Format);
-  AddRoot(message, "left", result.leftFolder);
-  AddRoot(message, "right", result.rightFolder);
+  AddRoot(message, "left", result.leftFolder, leftVolume);
+  AddRoot(message, "right", result.rightFolder, rightVolume);
   // Each record is a native relative name (without NUL), NUL, two 64-byte hex digests.
   std::string bytes;
   for (const auto &entry : result.entries) {
@@ -130,12 +153,17 @@ struct SavedBaseline {
 SavedBaseline LoadBaseline(const CompareResult &result) {
   SavedBaseline baseline;
   try {
-    const auto saved = LoadMessageStore(SettingsPath(FileName).String(), true);
+    const auto leftVolume = CurrentVolume(result.leftFolder), rightVolume = CurrentVolume(result.rightFolder);
+    auto saved = LoadMessageStore(PairBaselinePath(result, leftVolume, rightVolume), true);
+    if (saved.what == 'none')
+      saved = LoadMessageStore(SettingsPath(FileName).String(), true);
     Check(saved.what == 'none' || saved.what == Format, "Invalid comparison baseline.");
     const bool sameOrder = saved.what == Format &&
-        SameRoot(saved, "left", result.leftFolder) && SameRoot(saved, "right", result.rightFolder);
+        SameRoot(saved, "left", result.leftFolder, leftVolume) &&
+        SameRoot(saved, "right", result.rightFolder, rightVolume);
     baseline.reversed = !sameOrder && saved.what == Format &&
-        SameRoot(saved, "right", result.leftFolder) && SameRoot(saved, "left", result.rightFolder);
+        SameRoot(saved, "right", result.leftFolder, leftVolume) &&
+        SameRoot(saved, "left", result.rightFolder, rightVolume);
     if (!sameOrder && !baseline.reversed) {
       baseline.status = "No saved baseline for this folder pair. Earlier changes are unknown.";
       return baseline;

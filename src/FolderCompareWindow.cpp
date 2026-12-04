@@ -600,7 +600,7 @@ public:
     quick = new BButton("compare by size", "Compare names and sizes", new BMessage(kQuick));
     project = new BButton("review project copies", "Review project copies…", new BMessage(kProject));
     hash = new BButton("compare by hash", "Compare with SHA-256", new BMessage(kHash));
-    saveBaseline = new BButton("save comparison baseline", "Save as latest baseline", new BMessage(kSaveBaseline));
+    saveBaseline = new BButton("save comparison baseline", "Save baseline for this pair", new BMessage(kSaveBaseline));
     saveProfile = new BButton("save comparison profile", "Save profile…", new BMessage(kSaveProfile));
     loadProfile = new BButton("load comparison profile", "Load profile and compare", new BMessage(kLoadProfile));
     cancel = new BButton("compare cancel", "Cancel", new BMessage(kCancel));
@@ -756,7 +756,7 @@ public:
         try {
           Listi::SaveComparisonBaseline(result);
           history = {};
-          history.summary = "Saved this comparison as the latest baseline. Compare with SHA-256 again to see changes.";
+          history.summary = "Saved the baseline for this folder pair. Compare with SHA-256 again to see changes.";
           Render();
         } catch (const std::exception &error) {
           summary->SetText(error.what());

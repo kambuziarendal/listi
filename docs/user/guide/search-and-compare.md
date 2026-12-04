@@ -176,10 +176,12 @@ results, selections, baseline history or project copy settings. Review the
 fresh results before selecting any files to copy.
 
 **See which side changed.** For two separate local folders, choose **Compare with
-SHA-256**, then **Save as latest baseline**. This remembers the contents of
-regular files present on both sides, by relative path. Listi keeps one baseline
-in your settings, not in either folder. Saving another comparison replaces it;
-running a comparison does not. Open the same folders in either panel order
+SHA-256**, then **Save baseline for this pair**. This remembers the contents of
+regular files present on both sides, by relative path. Listi keeps the latest
+baseline for each folder pair in your settings, not in either folder. Saving
+again replaces only that pair's baseline. A baseline from an older version is
+still used for its original pair until you save a new one for that pair.
+Running a comparison does not save anything. Open the same folders in either panel order
 and choose **Compare with SHA-256** again, even after restarting Listi. Left
 and right in the history refer to the folders as shown in the current comparison.
 

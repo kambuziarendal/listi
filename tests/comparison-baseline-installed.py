@@ -10,7 +10,11 @@ import tempfile
 
 ui = run_path(str(Path(__file__).with_name("project-copies-installed.py")))
 support, hey, wait = (ui[key] for key in ("support", "hey", "wait"))
-store = Path("/boot/home/config/settings/Listi_compare_baseline")
+legacy_store = Path("/boot/home/config/settings/Listi_compare_baseline")
+
+
+def pair_stores():
+    return set(legacy_store.parent.glob(f"{legacy_store.name}_*"))
 
 
 @contextmanager
@@ -59,10 +63,12 @@ def check(root):
     (right / "unchanged").write_bytes(b"already different and longer")
     (right / "missing-left").write_bytes(b"physical right baseline")
     before = snapshot(left, right)
+    stores_before = pair_stores()
     with compare_window(left, right):
         compare("Earlier changes are unknown")
         ui["click"]("save comparison baseline")
-        ui["receipt"]("Saved this comparison as the latest baseline")
+        ui["receipt"]("Saved the baseline for this folder pair")
+    store, = pair_stores() - stores_before
     saved = store.read_bytes()
     assert snapshot(left, right) == before
     try:
@@ -102,7 +108,7 @@ def check(root):
 
 
 if __name__ == "__main__":
-    if store.exists() or store.is_symlink():
+    if legacy_store.exists() or legacy_store.is_symlink():
         raise SystemExit("Refusing to disturb an existing baseline.")
     if subprocess.run(["hey", "-o", support["SIGNATURE"], "count", "Window"],
                       capture_output=True).returncode == 0:
