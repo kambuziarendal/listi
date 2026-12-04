@@ -1,0 +1,10 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS installed main window
+PASS two local folders
+PASS Review project copies available
+PASS explicit review before writing
+Source: /boot/home/a01-mixed-qa/Source
+Destination: /boot/home/a01-mixed-qa/Project
+Existing files are never replaced or deleted. Only the following outputs will be created:
+A-stale.txt → A-stale.txt.incoming
+Z-valid.txt → Z-valid.txt.incoming

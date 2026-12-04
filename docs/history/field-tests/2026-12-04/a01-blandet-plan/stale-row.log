@@ -1,0 +1,6 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+A-stale.txt
+Left: /boot/home/a01-mixed-qa/Source/A-stale.txt
+Right: /boot/home/a01-mixed-qa/Project/A-stale.txt
+Left to right plan: Copy alongside (.incoming)
+Skipped: A-stale.txt: original destination changed since comparison.

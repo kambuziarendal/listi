@@ -1,0 +1,37 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+{
+  "Source/A-stale.txt": {
+    "hex": "4120736f7572636500ff0a",
+    "sha256": "1584605614f233437ff5cf7b82730fc52ee2a5082937c25ced720b7d34ce5540",
+    "inode": 3324950,
+    "mtime_ns": 1796392373547094528
+  },
+  "Source/Z-valid.txt": {
+    "hex": "5a20736f7572636500fe0a",
+    "sha256": "6632ea1db3a8cd18dcd2b308c055589bc7c20d0db5c5918a6e554d71f95dda0d",
+    "inode": 3324951,
+    "mtime_ns": 1796392373556793856
+  },
+  "Project/A-stale.txt": {
+    "hex": "41206c617465206564697400fd0a",
+    "sha256": "bd6aaf8344bb28dff3497dd08b5dde9dc0597b64e041290c6d28ca11b85e288f",
+    "inode": 5722925,
+    "mtime_ns": 1796392375494141440
+  },
+  "Project/Z-valid.txt": {
+    "hex": "5a206f6c64207461726765740a",
+    "sha256": "c2f425ff3f5d7521cba6273767379db085819078657f6151522cdb8514ea42eb",
+    "inode": 5722936,
+    "mtime_ns": 1796392373571211776
+  },
+  "Project/Z-valid.txt.incoming": {
+    "hex": "5a20736f7572636500fe0a",
+    "sha256": "6632ea1db3a8cd18dcd2b308c055589bc7c20d0db5c5918a6e554d71f95dda0d",
+    "inode": 8563994,
+    "mtime_ns": 1796392373556793856
+  }
+}
+Original files unchanged since confirmation: True
+New files: ['Project/Z-valid.txt.incoming']
+A-stale.txt.incoming absent
+Z-valid.txt.incoming bytes=b'Z source\x00\xfe\n'

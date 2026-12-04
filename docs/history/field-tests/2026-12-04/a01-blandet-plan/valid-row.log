@@ -1,0 +1,6 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+Z-valid.txt
+Left: /boot/home/a01-mixed-qa/Source/Z-valid.txt
+Right: /boot/home/a01-mixed-qa/Project/Z-valid.txt
+Left to right plan: Copy alongside (.incoming)
+Copied: /boot/home/a01-mixed-qa/Project/Z-valid.txt.incoming
