@@ -8,10 +8,8 @@
 #include "Sha256.h"
 #include "ManifestFiles.h"
 #include "NamePattern.h"
-#include "PlainUtf8.h"
 #include "PreviewPinBudget.h"
 #include "UnavailableVolume.h"
-#include "Utf8Prefix.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -824,7 +822,7 @@ CompareResult CompareFolders(const CompareRequest &r,
         auto &y = b->second;
         if (result.planScope == ComparePlanScope::Local && !r.projectCopies &&
             S_ISREG(x.native.st_mode) && S_ISREG(y.native.st_mode))
-          e.textPair = std::make_shared<ComparedTextPair>(ComparedTextPair{x.native, y.native});
+          e.inspectionPair = std::make_shared<ComparedFilePair>(ComparedFilePair{x.native, y.native});
         const bool sizesDiffer = x.entry.sizeKnown && y.entry.sizeKnown && x.entry.size != y.entry.size;
         if (x.entry.directory != y.entry.directory ||
             x.entry.link != y.entry.link ||
@@ -1037,105 +1035,5 @@ CompareResult CompareFolders(const CompareRequest &r,
       entry.emptyFolder.reset();
     }
   return result;
-}
-
-bool CanInspectFirstTextDifference(const CompareResult &result, size_t index) {
-  return result.complete && !result.projectCopies && result.planScope == ComparePlanScope::Local &&
-         index < result.entries.size() && bool(result.entries[index].textPair);
-}
-
-namespace {
-constexpr off_t kTextFileLimit = 256 * 1024;
-constexpr size_t kLinePreviewBytes = 180;
-
-std::string_view NextTextLine(std::string_view &remaining) {
-  const auto newline = remaining.find('\n');
-  auto line = remaining.substr(0, newline == remaining.npos ? remaining.size() : newline + 1);
-  remaining.remove_prefix(line.size());
-  return line;
-}
-
-std::string TextLinePreview(std::string_view line) {
-  if (line.empty()) return "[end of file]";
-  const bool terminated = line.back() == '\n';
-  if (terminated) line.remove_suffix(1);
-  const auto keep = Utf8PrefixBytes(line, kLinePreviewBytes);
-  auto text = "\"" + DisplayPathBytes(std::string(line.substr(0, keep))) + "\"";
-  if (keep < line.size()) text += " [line preview truncated]";
-  if (!terminated) text += " [no final newline]";
-  return text;
-}
-}
-
-std::string InspectFirstTextDifference(const CompareResult &result, size_t index,
-                                       const TransferControl &control) {
-  if (!CanInspectFirstTextDifference(result, index))
-    return "Select a regular file present in both folders after a complete local comparison.";
-  const auto &entry = result.entries[index];
-  const auto &pair = *entry.textPair;
-  const auto verifyRoot = [](const ComparedFolder &root) {
-    struct stat current;
-    const char *error = "A compared folder changed. Run the comparison again.";
-    Need(!InterruptedVolumes().ContainsResolved(root.path) && !lstat(root.path.c_str(), &current) &&
-         S_ISDIR(current.st_mode) && current.st_dev == root.device && current.st_ino == root.node, error);
-#ifdef __HAIKU__
-    Need(current.st_crtim.tv_sec == root.created.tv_sec &&
-         current.st_crtim.tv_nsec == root.created.tv_nsec, error);
-#endif
-  };
-  const auto verifyFile = [&](const std::string &path, const struct stat &revision) {
-    control.Check();
-    struct stat current;
-    Need(!InterruptedVolumes().ContainsResolved(path) && !lstat(path.c_str(), &current) &&
-         SameLocalRevision(revision, current),
-         "File changed or is unavailable: " + DisplayPathBytes(path) + ". Run the comparison again.");
-  };
-  try {
-    verifyRoot(result.leftFolder);
-    verifyRoot(result.rightFolder);
-    verifyFile(entry.left, pair.leftRevision);
-    verifyFile(entry.right, pair.rightRevision);
-    if (pair.leftRevision.st_size > kTextFileLimit || pair.rightRevision.st_size > kTextFileLimit)
-      return "Text inspection is limited to 256 KiB per file. No file contents were read.";
-    const auto read = [&](const std::string &path, const struct stat &revision) {
-      std::string bytes;
-      ReadLocalPrefix(path, revision, static_cast<size_t>(revision.st_size),
-                      [&](const char *data, size_t size) { bytes.append(data, size); }, control);
-      return bytes;
-    };
-    const auto left = read(entry.left, pair.leftRevision);
-    const auto right = read(entry.right, pair.rightRevision);
-    std::string inspection;
-    if (!ValidPlainUtf8(left) || !ValidPlainUtf8(right))
-      inspection = "Text inspection requires plain UTF-8. Binary or other encodings are not supported.";
-    else if (left == right)
-      inspection = "No text difference. The file contents are identical.";
-    else {
-      std::string_view leftRest = left, rightRest = right, previous;
-      auto leftLine = NextTextLine(leftRest), rightLine = NextTextLine(rightRest);
-      size_t line = 1;
-      while (leftLine == rightLine) {
-        control.Check();
-        previous = leftLine;
-        leftLine = NextTextLine(leftRest);
-        rightLine = NextTextLine(rightRest);
-        ++line;
-      }
-      inspection = "First text difference at line " + std::to_string(line) + ".";
-      if (line > 1) inspection += "\nPrevious shared line: " + TextLinePreview(previous);
-      inspection += "\nLeft: " + TextLinePreview(leftLine) + "\nRight: " + TextLinePreview(rightLine);
-      if (!leftRest.empty()) inspection += "\nNext on left: " + TextLinePreview(NextTextLine(leftRest));
-      if (!rightRest.empty()) inspection += "\nNext on right: " + TextLinePreview(NextTextLine(rightRest));
-    }
-    verifyRoot(result.leftFolder);
-    verifyRoot(result.rightFolder);
-    verifyFile(entry.left, pair.leftRevision);
-    verifyFile(entry.right, pair.rightRevision);
-    return inspection;
-  } catch (const Cancelled &) {
-    return "Text inspection cancelled.";
-  } catch (const std::exception &error) {
-    return std::string("Text inspection unavailable: ") + error.what();
-  }
 }
 } // namespace Listi

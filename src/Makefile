@@ -12,6 +12,7 @@ SRCS += ArchiveJobPreparation.cpp ArchiveJobChecks.cpp RecoveryInventory.cpp Rec
 SRCS += FlatView.cpp WorkspaceLayout.cpp WorkspaceEditor.cpp WorkspaceSplit.cpp WorkspaceInspector.cpp PanelTools.cpp FolderTabs.cpp InspectorContent.cpp InspectorDocument.cpp InspectorEditor.cpp InspectorPhoto.cpp PhotoCalendar.cpp SelectionQuickView.cpp
 SRCS += FolderPeek.cpp HexPage.cpp HexWindow.cpp InspectorTextView.cpp SearchResultsView.cpp PathList.cpp PathListPanel.cpp AttributePreviewWindow.cpp ReadWorker.cpp
 SRCS += FileBoardWindow.cpp
+SRCS += FolderCompareInspection.cpp
 SRCS += FileListExportWindow.cpp FileListExport.cpp ExclusiveFileOutput.cpp
 SRCS += FolderSize.cpp FileParts.cpp ChecksumManifest.cpp ChecksumManifestWindow.cpp
 SRCS += FolderHistory.cpp FolderHistoryWindow.cpp FolderHistoryListing.cpp HistoryPaneHint.cpp HistorySettings.cpp AutomaticHistoryLaunch.cpp

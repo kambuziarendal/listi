@@ -62,7 +62,7 @@ struct ComparedEmptyFolder {
   struct stat revision {};
   std::shared_ptr<const PinnedDirectory> sourceRoot, sourceFolder, destinationParent;
 };
-struct ComparedTextPair {
+struct ComparedFilePair {
   struct stat leftRevision, rightRevision;
 };
 struct CompareEntry {
@@ -73,7 +73,7 @@ struct CompareEntry {
   std::shared_ptr<const ComparedFile> copyFile;
   std::string copyOutcome;
   std::shared_ptr<const ComparedEmptyFolder> emptyFolder;
-  std::shared_ptr<const ComparedTextPair> textPair;
+  std::shared_ptr<const ComparedFilePair> inspectionPair;
   bool regularFileWithMissingPeer = false; // Ordinary local inventory, regardless of content verification.
   std::string OutputRelative() const { return plan == ComparePlan::CopyAlongside ? relative + ".incoming" : relative; }
 };
@@ -140,9 +140,6 @@ CompareRows SelectCompareRows(const CompareResult &, bool showMatches,
 using PreviouslyPairedFile = std::function<bool(const CompareResult &, std::string_view)>;
 CompareResult CompareFolders(const CompareRequest &, const TransferControl & = {},
                              const PreviouslyPairedFile & = {});
-bool CanInspectFirstTextDifference(const CompareResult &, size_t index);
-std::string InspectFirstTextDifference(const CompareResult &, size_t index,
-                                       const TransferControl & = {});
 struct ComparedCopyBatch {
   std::map<std::string, std::shared_ptr<const PinnedDirectory>> createdFolders;
 };

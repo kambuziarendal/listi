@@ -2,6 +2,7 @@
 #include "AdaptiveScrollView.h"
 #include "ColumnRows.h"
 #include "FolderCompare.h"
+#include "FolderCompareInspection.h"
 #include "ComparisonBaseline.h"
 #include "ComparisonProfile.h"
 #include "ApplicationServices.h"
@@ -43,6 +44,7 @@ constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone 
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
                  kSaveBaseline = 'cbsb', kProject = 'cmpr', kConfirmCopy = 'cmcf', kDirection = 'cmdr';
 constexpr uint32 kInspectTextDifference = 'cmtd';
+constexpr uint32 kInspectByteDifference = 'cmbd';
 BTextView *Text(const char *name, float height) {
   auto v =
       new ThemeTextView(name, B_PANEL_BACKGROUND_COLOR, B_PANEL_TEXT_COLOR);
@@ -96,7 +98,8 @@ struct WorkState {
 };
 class CompareWindow : public BWindow {
   BTextControl *left, *right, *ignore, *ignoreDirectories;
-  BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight, *inspectText;
+  BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
+  BButton *inspectText, *inspectBytes;
   BCheckBox *matches, *conflictsOnly, *fromRight, *permissions;
   BMenuField *modificationTimes;
   BTextView *summary, *detail;
@@ -124,14 +127,16 @@ class CompareWindow : public BWindow {
   Listi::ModificationTimeCheck comparedModificationTimes = Listi::ModificationTimeCheck::Off;
   std::vector<size_t> pendingCopy;
   std::string summaryBeforePreview;
-  void EnableTextInspection() {
+  void EnableInspection() {
     auto *row = static_cast<Row *>(rows->CurrentSelection());
-    inspectText->SetEnabled(!busy && pendingCopy.empty() && haveResults && ComparedCriteriaCurrent() &&
-                            row && !rows->CurrentSelection(row) &&
-                            Listi::CanInspectFirstTextDifference(result, row->index));
+    const bool enabled = !busy && pendingCopy.empty() && haveResults && ComparedCriteriaCurrent() &&
+                         row && !rows->CurrentSelection(row) &&
+                         Listi::CanInspectComparedPair(result, row->index);
+    inspectText->SetEnabled(enabled);
+    inspectBytes->SetEnabled(enabled);
   }
-  void InspectTextSelection() {
-    EnableTextInspection();
+  void InspectSelection(Listi::CompareInspection mode) {
+    EnableInspection();
     if (!inspectText->IsEnabled()) return;
     const auto *row = static_cast<Row *>(rows->CurrentSelection());
     try {
@@ -141,10 +146,10 @@ class CompareWindow : public BWindow {
       work->batch = std::move(batch);
       work->inspectedRow = row->index;
       const BMessenger target(this);
-      startThread([state = work, target] {
+      startThread([state = work, target, mode] {
         Listi::TransferControl control;
         control.proceed = [state] { return !state->cancel.load(); };
-        auto inspection = Listi::InspectFirstTextDifference(state->result, state->inspectedRow, control);
+        auto inspection = Listi::InspectComparedPair(state->result, state->inspectedRow, mode, control);
         {
           std::lock_guard<std::mutex> lock(state->mutex);
           state->inspection = std::move(inspection);
@@ -156,7 +161,7 @@ class CompareWindow : public BWindow {
         result = std::move(work->result);
         batch = std::move(work->batch);
       }
-      detail->SetText((std::string("Could not start text inspection: ") + error.what()).c_str());
+      detail->SetText((std::string("Could not start file inspection: ") + error.what()).c_str());
       return;
     }
     inspecting = busy = true;
@@ -297,7 +302,7 @@ class CompareWindow : public BWindow {
       showingConfirmation = reviewing;
     }
     EnableCopy();
-    EnableTextInspection();
+    EnableInspection();
   }
   void ClearRows() {
     Listi::ClearColumnRows(*rows);
@@ -636,6 +641,8 @@ public:
     browseRight = new BButton("Choose...", rm);
     copy = new BButton("copy selected candidates", "Copy selected left to right", new BMessage(kCopySelected));
     inspectText = new BButton("inspect text difference", "Inspect first text difference…", new BMessage(kInspectTextDifference));
+    inspectBytes = new BButton("inspect byte difference", "Inspect first byte difference…", new BMessage(kInspectByteDifference));
+    inspectBytes->SetToolTip("Compare raw bytes without interpreting the file as text.");
     fromRight = new BCheckBox("compare direction", "Copy from right to left", new BMessage(kDirection));
     permissions = new BCheckBox("compare permissions", "Compare file permissions (local SHA-256)",
                                 new BMessage(kPermissionsChanged));
@@ -732,6 +739,7 @@ public:
                              "BFS attributes and ownership are not compared."))
         .AddGroup(B_HORIZONTAL, 8)
         .Add(inspectText)
+        .Add(inspectBytes)
         .AddGlue()
         .Add(project)
         .Add(copy)
@@ -802,7 +810,10 @@ public:
       CopySelection(false);
       return;
     case kInspectTextDifference:
-      InspectTextSelection();
+      InspectSelection(Listi::CompareInspection::Text);
+      return;
+    case kInspectByteDifference:
+      InspectSelection(Listi::CompareInspection::Bytes);
       return;
     case kConfirmCopy:
       CopySelection(true);
@@ -838,7 +849,7 @@ public:
       if (work && busy) {
         work->cancel = true;
         if (inspecting)
-          detail->SetText("Cancelling text inspection…");
+          detail->SetText("Cancelling file inspection…");
         else
           summary->SetText(copying ? "Stopping. Completed items are retained."
                                    : "Cancelling. Partial results will not be marked complete.");
@@ -899,7 +910,7 @@ public:
           auto *row = static_cast<Row *>(rows->CurrentSelection());
           if (row && row->index == work->inspectedRow && !rows->CurrentSelection(row)) {
             const auto text = Listi::DisplayPathBytes(result.entries[row->index].relative) + "\n" +
-                              (work->cancel.load() ? "Text inspection cancelled." : work->inspection);
+                              (work->cancel.load() ? "File inspection cancelled." : work->inspection);
             detail->SetText(text.c_str());
             detail->ScrollTo(0, 0);
           } else {
@@ -935,7 +946,7 @@ public:
       if (busy || !pendingCopy.empty())
         return;
       EnableCopy();
-      EnableTextInspection();
+      EnableInspection();
       auto row = static_cast<Row *>(rows->CurrentSelection());
       if (!row || row->index >= result.entries.size()) {
         if (!result.projectCopies) detail->SetText("");

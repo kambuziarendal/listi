@@ -276,9 +276,9 @@ bool FilterResetsFocusedRow(const std::string &left,
   target.SendMessage(B_QUIT_REQUESTED);
   return passed;
 }
-bool InspectTextFromComparison(const std::string &left, const std::string &right) {
-  put(left + "/text", "shared\nleft\n");
-  put(right + "/text", "shared\nright\n");
+bool InspectFromComparison(const std::string &left, const std::string &right, bool binary) {
+  put(left + "/sample", binary ? std::string("A\0", 2) : "shared\nleft\n");
+  put(right + "/sample", binary ? "A\xff!" : "shared\nright\n");
   auto *window = OpenFolderCompare(left, right);
   if (!window) return false;
   BMessenger target(window);
@@ -287,7 +287,8 @@ bool InspectTextFromComparison(const std::string &left, const std::string &right
   for (int i = 0; i < 250 && !passed; ++i) {
     if (window->LockWithTimeout(20000) == B_OK) {
       auto *rows = static_cast<BColumnListView *>(window->FindView("folder comparison results"));
-      auto *inspect = static_cast<BButton *>(window->FindView("inspect text difference"));
+      auto *inspect = static_cast<BButton *>(window->FindView(binary ? "inspect byte difference"
+                                                                     : "inspect text difference"));
       auto *detail = static_cast<BTextView *>(window->FindView("compare detail"));
       if (!invoked && rows->CountRows() == 1) {
         if (!inspect->IsEnabled()) {
@@ -299,10 +300,11 @@ bool InspectTextFromComparison(const std::string &left, const std::string &right
         }
       } else if (invoked && inspect->IsEnabled()) {
         const std::string_view text(detail->Text());
-        passed = text.find("First text difference at line 2.") != text.npos &&
-                 text.find("Left: \"left\"") != text.npos &&
-                 text.find("Right: \"right\"") != text.npos &&
-                 rows->CountRows() == 1;
+        passed = rows->CountRows() == 1 && (binary
+            ? text.find("First byte difference at offset 1 (zero-based).") != text.npos &&
+              text.find("Left: 0x00") != text.npos && text.find("Right: 0xFF") != text.npos
+            : text.find("First text difference at line 2.") != text.npos &&
+              text.find("Left: \"left\"") != text.npos && text.find("Right: \"right\"") != text.npos);
       }
       window->Unlock();
     }
@@ -570,8 +572,10 @@ int main() {
     const auto textLeft = root + "/text-left", textRight = root + "/text-right";
     mkdir(textLeft.c_str(), 0700);
     mkdir(textRight.c_str(), 0700);
-    check(InspectTextFromComparison(textLeft, textRight),
+    check(InspectFromComparison(textLeft, textRight, false),
           "selected local row shows the first text difference without replacing the comparison");
+    check(InspectFromComparison(textLeft, textRight, true),
+          "selected local row shows the first binary byte difference without replacing the comparison");
     CompareResult limited;
     limited.entries.resize(5);
     limited.entries[0].state = CompareState::SizeMatch;

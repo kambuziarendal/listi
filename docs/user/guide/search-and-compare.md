@@ -221,10 +221,13 @@ pairs; in size mode file contents are unchecked.
 After an ordinary comparison of two local folders, select a single row for a
 regular file present on both sides and choose **Inspect first text difference…**.
 The detail pane shows the first differing line and nearby lines, labeled left
-and right. It distinguishes end of file and a missing final newline. This is
-a read-only preview, not a full diff or an edit tool. Each file must be plain
-UTF-8 and no larger than 256 KiB. If either file changed since comparison,
-compare again before inspecting.
+and right. It distinguishes end of file and a missing final newline. For binary
+files or an unsupported text encoding, choose **Inspect first byte difference…**.
+It shows the zero-based byte offset and each side's byte in hexadecimal, or
+end of file if one file stops there. Byte inspection does not decode text.
+Neither preview edits files or shows a full diff. Each file must be no larger
+than 256 KiB, and the text view requires plain UTF-8. If either file changed
+since comparison, compare again before inspecting.
 
 An ordinary local comparison marks sibling names that differ only in ASCII
 letter case as **Potential case collision**, whether both spellings are in
