@@ -30,7 +30,7 @@
 #include <thread>
 namespace {
 std::atomic<int> activeComparisons{0};
-constexpr uint32 kPathsChanged = 'cmpc';
+constexpr uint32 kPathsChanged = 'cmpc', kIgnoreChanged = 'cmig';
 constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone = 'cmdn',
                  kTick = 'cmtk', kCancel = 'cmca', kFilter = 'cmfi',
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
@@ -84,7 +84,7 @@ struct WorkState {
   Listi::ComparedCopyBatch batch;
 };
 class CompareWindow : public BWindow {
-  BTextControl *left, *right;
+  BTextControl *left, *right, *ignore;
   BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
   BCheckBox *matches, *fromRight;
   BTextView *summary, *detail;
@@ -96,7 +96,7 @@ class CompareWindow : public BWindow {
   std::unique_ptr<BMessageRunner> timer, accountWatch;
   uint64_t watchedLogout = 0, watchedPurge = 0;
   bool lostGitHubAccess = false;
-  bool gitHubPlan = false;
+  bool gitHubPlan = false, localFolders = false;
   CompareThreadFactory startThread;
   Listi::GhostPublisher leftPane, rightPane;
   void PublishGhosts(const Listi::CompareResult *plan = nullptr) {
@@ -107,13 +107,13 @@ class CompareWindow : public BWindow {
   Listi::CompareResult result;
   Listi::ComparedCopyBatch batch;
   bool busy = false, closing = false, haveResults = false;
-  std::string heading, comparedLeft, comparedRight;
+  std::string heading, comparedLeft, comparedRight, comparedIgnore;
   bool copying = false, showingConfirmation = false;
   std::vector<size_t> pendingCopy;
   std::string summaryBeforePreview;
   void EnableCopy() {
     bool eligible = false;
-    if (!busy && result.CanCopy() && !result.projectCopies) {
+    if (!busy && haveResults && ComparedCriteriaCurrent() && result.CanCopy() && !result.projectCopies) {
       for (auto *row = rows->CurrentSelection(); row; row = rows->CurrentSelection(row)) {
         const auto index = static_cast<Row *>(row)->index;
         if (index < result.entries.size() && result.entries[index].copyFile && result.entries[index].copyOutcome.empty()) {
@@ -127,9 +127,11 @@ class CompareWindow : public BWindow {
   void UpdateGitHubPaths() {
     bool gitHub = false;
     gitHubPlan = false;
+    localFolders = false;
     try {
       const auto a = Listi::ParseLocation(left->Text()), b = Listi::ParseLocation(right->Text());
       gitHub = a.GitHub() || b.GitHub();
+      localFolders = *left->Text() && *right->Text() && a.Local() && b.Local();
       gitHubPlan = (a.GitHub() && b.Local()) || (b.GitHub() && a.Local());
       if (gitHubPlan) fromRight->SetValue(b.GitHub() ? B_CONTROL_ON : B_CONTROL_OFF);
     } catch (const std::runtime_error &) {
@@ -150,9 +152,11 @@ class CompareWindow : public BWindow {
     const bool idle = !busy && pendingCopy.empty();
     for (auto b : {quick, hash, browseLeft, browseRight})
       b->SetEnabled(idle);
-    saveBaseline->SetEnabled(idle && haveResults && Listi::BaselineEligible(result));
-    project->SetEnabled(idle && left->Text()[0] == '/' && right->Text()[0] == '/' &&
-                        !Listi::IsVirtual(left->Text()) && !Listi::IsVirtual(right->Text()));
+    saveBaseline->SetEnabled(idle && haveResults && ComparedCriteriaCurrent() &&
+                             Listi::BaselineEligible(result));
+    project->SetEnabled(idle && localFolders && left->Text()[0] == '/' &&
+                        right->Text()[0] == '/' && !*ignore->Text());
+    ignore->SetEnabled(idle && localFolders);
     fromRight->SetEnabled(idle && !gitHubPlan);
     left->SetEnabled(idle);
     right->SetEnabled(idle);
@@ -179,7 +183,11 @@ class CompareWindow : public BWindow {
       rows->UpdateScrollBars();
     }
   }
-  void PathsChanged() {
+  bool ComparedCriteriaCurrent() const {
+    return comparedLeft == left->Text() && comparedRight == right->Text() &&
+           comparedIgnore == ignore->Text();
+  }
+  void PathsChanged(const char *message = "Folders changed. Run a new comparison for these paths.") {
     PublishGhosts();
     UpdateGitHubPaths();
     pendingCopy.clear();
@@ -190,7 +198,7 @@ class CompareWindow : public BWindow {
     batch = {};
     ClearRows();
     ShowPlanColumn(false);
-    summary->SetText("Folders changed. Run a new comparison for these paths.");
+    summary->SetText(message);
     Controls();
   }
   void Render() {
@@ -208,6 +216,8 @@ class CompareWindow : public BWindow {
       text += "Incomplete: " + result.error;
     else if (result.different)
       text += "Differences found.";
+    else if (!result.ignoreGlob.empty())
+      text += "No differences found among included entries.";
     else if (result.checksum && result.verified)
       text += "No differences found. File contents match by SHA-256.";
     else if (result.checksum)
@@ -224,6 +234,9 @@ class CompareWindow : public BWindow {
               " rows, prioritizing differences and unverified entries.";
     else
       text += std::to_string(displayed) + " rows shown.";
+    if (!result.ignoreGlob.empty())
+      text += "\nExcluded " + std::to_string(result.ignored) + " file paths matching " +
+              Listi::DisplayPathBytes(result.ignoreGlob) + " on either side. Baseline unavailable.";
     if (result.planScope == Listi::ComparePlanScope::FtpToLocal) {
       if (result.ftpRowsValidated)
         text += "\nSelect verified missing files to download to the local folder. Existing targets are never replaced.";
@@ -254,6 +267,7 @@ class CompareWindow : public BWindow {
     if (busy || !pendingCopy.empty())
       return;
     picker.reset();
+    UpdateGitHubPaths();
     PublishGhosts();
     result = {};
     batch = {};
@@ -265,6 +279,9 @@ class CompareWindow : public BWindow {
     try {
       Listi::CompareRequest request{left->Text(), right->Text(), checksum};
       request.projectCopies = projectCopies;
+      comparedIgnore = ignore->Text();
+      if (localFolders)
+        request.ignoreGlob = comparedIgnore;
       request.collectGhosts = !projectCopies && (leftPane || rightPane);
       request.rightToLeft = fromRight->Value() == B_CONTROL_ON;
       comparedLeft = request.left;
@@ -330,9 +347,9 @@ class CompareWindow : public BWindow {
   void CopySelection(bool confirmed) {
     if (busy || !haveResults || !result.CanCopy() || !(confirmed ? confirm : copy)->IsEnabled())
       return;
-    if (comparedLeft != left->Text() || comparedRight != right->Text() ||
+    if (!ComparedCriteriaCurrent() ||
         result.rightToLeft != (fromRight->Value() == B_CONTROL_ON)) {
-      PathsChanged();
+      PathsChanged("Comparison criteria changed. Run a new comparison.");
       return;
     }
     std::vector<size_t> selected;
@@ -418,6 +435,10 @@ public:
         new BTextControl("compare right", "Right folder:", b.c_str(), nullptr);
     left->SetModificationMessage(new BMessage(kPathsChanged));
     right->SetModificationMessage(new BMessage(kPathsChanged));
+    ignore = new BTextControl("compare ignore glob", "Exclude filename glob (local files):",
+                              "", nullptr);
+    ignore->SetModificationMessage(new BMessage(kIgnoreChanged));
+    ignore->SetTarget(this);
     auto lm = new BMessage(kBrowse);
     lm->AddBool("right", false);
     auto rm = new BMessage(kBrowse);
@@ -472,6 +493,7 @@ public:
         .Add(right)
         .Add(browseRight)
         .End()
+        .Add(ignore)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(fromRight)
         .Add(quick)
@@ -547,6 +569,10 @@ public:
       if (!busy)
         PathsChanged();
       return;
+    case kIgnoreChanged:
+      if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
+        PathsChanged("Filename exclusion changed. Run a new comparison.");
+      return;
     case kCopySelected:
       CopySelection(false);
       return;
@@ -554,7 +580,7 @@ public:
       CopySelection(true);
       return;
     case kSaveBaseline:
-      if (saveBaseline->IsEnabled() && comparedLeft == left->Text() && comparedRight == right->Text()) {
+      if (saveBaseline->IsEnabled() && ComparedCriteriaCurrent()) {
         try {
           Listi::SaveComparisonBaseline(result);
           history = {};
@@ -617,6 +643,10 @@ public:
           if (copying && lostGitHubAccess)
             PostMainWindowNotice(("GitHub access changed. " + report).c_str());
           PostMessage(B_QUIT_REQUESTED);
+          return;
+        }
+        if (!copying && !ComparedCriteriaCurrent()) {
+          PathsChanged("Comparison criteria changed. Run a new comparison.");
           return;
         }
         if (!copying) {

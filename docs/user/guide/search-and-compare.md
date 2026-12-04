@@ -130,6 +130,15 @@ Size mode does not verify equal content; SHA-256 mode reads content on both
 sides. Comparison is read-only: it does not repair or synchronize anything.
 Permissions, ownership and BFS attributes are not compared.
 
+For an ordinary comparison of two local folders, **Exclude filename glob
+(local files)** accepts one case-sensitive filename pattern, such as `*.tmp`.
+It matches the whole filename at any depth, not a folder path. Matching
+regular files are omitted on both sides: they do not become result rows,
+**Missing here:** labels, or copy candidates. Directories, special entries
+and file type conflicts stay visible. Clear the field and compare again to
+include all files. Filtered comparisons do not use or update the saved
+baseline and cannot start a project copy review.
+
 **See which side changed.** For two separate local folders, choose **Compare with
 SHA-256**, then **Save as latest baseline**. This remembers the contents of
 regular files present on both sides, by relative path. Listi keeps one baseline

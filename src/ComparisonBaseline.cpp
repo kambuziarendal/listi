@@ -63,14 +63,14 @@ Change Classify(const CompareEntry &entry, std::string_view prior) {
 }
 
 bool BaselineEligible(const CompareResult &result) {
-  return result.complete && result.checksum && !result.projectCopies &&
+  return result.complete && result.checksum && !result.projectCopies && result.ignoreGlob.empty() &&
          result.planScope == ComparePlanScope::Local &&
          (result.leftFolder.device != result.rightFolder.device ||
           result.leftFolder.node != result.rightFolder.node);
 }
 
 void SaveComparisonBaseline(const CompareResult &result) {
-  Check(BaselineEligible(result), "Run a complete SHA-256 comparison of separate local folders first.");
+  Check(BaselineEligible(result), "Run a complete SHA-256 comparison of separate local folders without exclusions first.");
   const std::string path = SettingsPath(FileName).String();
   char resolved[PATH_MAX];
   Check(realpath(path.substr(0, path.rfind('/')).c_str(), resolved), "Cannot locate settings folder.");

@@ -6,6 +6,7 @@
 #include "ArchiveBackend.h"
 #include "Sha256.h"
 #include "ManifestFiles.h"
+#include "NamePattern.h"
 #include "PreviewPinBudget.h"
 #include "UnavailableVolume.h"
 #include <algorithm>
@@ -422,6 +423,16 @@ CompareResult CompareFolders(const CompareRequest &r,
   bool finalChecksPassed = false;
   try {
     const auto leftLocation = ParseLocation(r.left), rightLocation = ParseLocation(r.right);
+    std::optional<NamePattern> ignore;
+    if (!r.ignoreGlob.empty()) {
+      Need(leftLocation.Local() && rightLocation.Local() && !r.projectCopies,
+           "Filename exclusions are available only for ordinary comparisons of two local folders.");
+      Need(r.ignoreGlob.size() <= 256 && r.ignoreGlob.find('/') == std::string::npos &&
+               r.ignoreGlob.find('\0') == std::string::npos,
+           "Enter one filename glob of at most 256 bytes without a slash.");
+      ignore.emplace(r.ignoreGlob);
+      result.ignoreGlob = r.ignoreGlob;
+    }
     if (r.projectCopies)
       Need(r.checksum && leftLocation.Local() && rightLocation.Local(),
            "Choose two local folders for a project copy plan.");
@@ -517,9 +528,18 @@ CompareResult CompareFolders(const CompareRequest &r,
     bool ftpExactLookup = true, ftpCandidatesChecked = true;
     for (auto &name : names) {
       control.Check();
+      const auto a = left.find(name), b = right.find(name);
+      // Keep directories, special entries and type conflicts visible. Keep
+      // the full inventory for validation and overlap checks, but exclude
+      // matching regular files before making any rows or copy candidates.
+      if (ignore && (a == left.end() || S_ISREG(a->second.native.st_mode)) &&
+          (b == right.end() || S_ISREG(b->second.native.st_mode)) &&
+          ignore->Matches((a != left.end() ? a : b)->second.entry.name)) {
+        ++result.ignored;
+        continue;
+      }
       CompareEntry e;
       e.relative = name;
-      auto a = left.find(name), b = right.find(name);
       if (a != left.end()) {
         e.left = a->second.entry.path;
         if (!a->second.entry.directory && a->second.entry.sizeKnown)
