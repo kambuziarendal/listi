@@ -188,7 +188,9 @@ and right in the history refer to the folders as shown in the current comparison
 The **Since baseline** column distinguishes a left-only or right-only edit from
 a conflict: both contents changed and still differ. If both changed to identical
 bytes, they converged. Use **Show matching entries** to see those rows. If a
-previously paired regular file is now present on only one side, the history
+saved baseline is available, **Only two-sided conflicts** shows just the files
+that changed on both sides and still differ. It does not change the copy plan.
+If a previously paired regular file is now present on only one side, the history
 names the missing side and compares the remaining file against that side's
 saved SHA-256. It reports the remaining content as unknown if it cannot be
 verified, and does not infer what happened to the missing file. The copy plan

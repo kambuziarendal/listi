@@ -3,6 +3,7 @@
 #include "ApplicationServices.h"
 #include "MessageStore.h"
 #include "Sha256.h"
+#include <algorithm>
 #include <cstdlib>
 #include <fs_info.h>
 #include <limits.h>
@@ -189,6 +190,17 @@ SavedBaseline LoadBaseline(const CompareResult &result) {
 }
 }
 
+CompareRows SelectComparisonRows(const CompareResult &result, const ComparisonHistory &history,
+                                 bool showMatches, bool conflictsOnly, size_t limit) {
+  if (!conflictsOnly || !history.hasBaseline)
+    return SelectCompareRows(result, showMatches, limit);
+  CompareRows selected;
+  selected.total = history.conflicts.size();
+  selected.indices.assign(history.conflicts.begin(),
+                          history.conflicts.begin() + std::min(limit, selected.total));
+  return selected;
+}
+
 CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHistory &history,
                                   const TransferControl &control) {
   history = {};
@@ -209,6 +221,7 @@ CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHisto
     history.summary = saved.status;
     return result;
   }
+  history.hasBaseline = true;
   size_t counts[Unknown + 1] = {};
   history.labels.reserve(result.entries.size());
   for (const auto &entry : result.entries) {
@@ -220,6 +233,8 @@ CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHisto
       change = saved.reversed ? Classify(entry, storedRight, storedLeft)
                               : Classify(entry, storedLeft, storedRight);
     }
+    if (change == Diverged)
+      history.conflicts.push_back(history.labels.size());
     history.labels.push_back(Labels[change]);
     ++counts[change];
   }

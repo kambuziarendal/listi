@@ -94,7 +94,7 @@ struct WorkState {
 class CompareWindow : public BWindow {
   BTextControl *left, *right, *ignore, *ignoreDirectories;
   BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
-  BCheckBox *matches, *fromRight, *permissions;
+  BCheckBox *matches, *conflictsOnly, *fromRight, *permissions;
   BMenuField *modificationTimes;
   BTextView *summary, *detail;
   Listi::AdaptiveColumnList *rows;
@@ -239,7 +239,10 @@ class CompareWindow : public BWindow {
     fromRight->SetEnabled(idle && !gitHubPlan);
     left->SetEnabled(idle);
     right->SetEnabled(idle);
-    matches->SetEnabled(idle && haveResults);
+    if (!history.hasBaseline)
+      conflictsOnly->SetValue(B_CONTROL_OFF);
+    conflictsOnly->SetEnabled(idle && haveResults && history.hasBaseline);
+    matches->SetEnabled(idle && haveResults && conflictsOnly->Value() == B_CONTROL_OFF);
     cancel->SetEnabled(!idle);
     const bool reviewing = !pendingCopy.empty();
     confirm->SetEnabled(reviewing);
@@ -286,8 +289,9 @@ class CompareWindow : public BWindow {
     ClearRows();
     ShowPlanColumn(result.HasPlan());
     historyColumn->SetVisible(!history.labels.empty());
+    const bool filteringConflicts = history.hasBaseline && conflictsOnly->Value() == B_CONTROL_ON;
     const auto visible =
-        Listi::SelectCompareRows(result, matches->Value(), 5000);
+        Listi::SelectComparisonRows(result, history, matches->Value(), filteringConflicts, 5000);
     for (const auto index : visible.indices)
       rows->AddRow(new Row(result.entries[index], index, history.labels.empty() ? "" : history.labels[index]));
     const auto displayed = visible.indices.size();
@@ -309,7 +313,13 @@ class CompareWindow : public BWindow {
             std::to_string(result.verified) + " SHA-256 matches, " +
             std::to_string(result.sizeOnly) + " size-only matches, " +
             std::to_string(result.unverified) + " unverified. ";
-    if (displayed < wanted)
+    if (filteringConflicts) {
+      if (!wanted)
+        text += "\nNo two-sided conflicts since the saved baseline.";
+      else
+        text += "\nShowing " + std::to_string(displayed) + " of " +
+                std::to_string(wanted) + " two-sided conflicts.";
+    } else if (displayed < wanted)
       text += "Showing " + std::to_string(displayed) + " of " +
               std::to_string(wanted) +
               " rows, prioritizing differences and unverified entries.";
@@ -606,6 +616,8 @@ public:
     cancel = new BButton("compare cancel", "Cancel", new BMessage(kCancel));
     matches = new BCheckBox("Show matching entries", new BMessage(kFilter));
     matches->SetName("compare show matches");
+    conflictsOnly = new BCheckBox("compare conflicts only", "Only two-sided conflicts", new BMessage(kFilter));
+    conflictsOnly->SetToolTip("Show files that changed on both sides and still differ. Requires a saved baseline and a complete local SHA-256 comparison.");
     rows = new Listi::AdaptiveColumnList("folder comparison results",
                                B_WILL_DRAW | B_NAVIGABLE, B_FANCY_BORDER);
     rows->AddColumn(
@@ -662,6 +674,7 @@ public:
         .Add(rows)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(matches)
+        .Add(conflictsOnly)
         .AddGlue()
         .Add(saveProfile)
         .Add(loadProfile)
@@ -843,8 +856,10 @@ public:
       }
       return;
     case kFilter:
-      if (!busy && pendingCopy.empty() && haveResults)
+      if (!busy && pendingCopy.empty() && haveResults) {
         Render();
+        Controls();
+      }
       return;
     case kSelected: {
       if (!pendingCopy.empty())

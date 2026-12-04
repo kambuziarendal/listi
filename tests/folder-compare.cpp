@@ -124,15 +124,16 @@ bool NumericSizeOrder(const std::string &left,
   target.SendMessage(B_QUIT_REQUESTED);
   return sorted;
 }
-bool HistoryRowsWithoutSelection(const std::string &left, const std::string &right) {
+bool HistoryRowsAndConflictFilter(const std::string &left, const std::string &right) {
   const std::map<std::string, std::string> labels = {
       {"conflict", "Conflict: both changed and contents differ"}, {"one", "Only left content changed"},
       {"two", "Only right content changed"}, {"match", "Both changed; contents now match"},
       {"missing-left", "Missing on left; right content unchanged"},
       {"missing-right", "Missing on right; left content changed"},
-      {"same", "No content change"}, {"new", "No baseline for this file pair"}};
+      {"same", "No content change"}, {"new", "No baseline for this file pair"},
+      {"copyable", "No baseline for this file pair"}};
   for (const auto &row : labels) {
-    if (row.first == "new") continue;
+    if (row.first == "new" || row.first == "copyable") continue;
     put(left + "/" + row.first, "base");
     put(right + "/" + row.first, "base");
   }
@@ -141,6 +142,7 @@ bool HistoryRowsWithoutSelection(const std::string &left, const std::string &rig
   for (const char *name : {"conflict", "two", "new"}) put(right + "/" + name, "right");
   put(right + "/match", "left");
   put(left + "/missing-right", "changed survivor");
+  put(left + "/copyable", "source only");
   if (unlink((left + "/missing-left").c_str()) || unlink((right + "/missing-right").c_str()))
     return false;
   auto window = OpenFolderCompare(left, right);
@@ -152,24 +154,52 @@ bool HistoryRowsWithoutSelection(const std::string &left, const std::string &rig
   }
   target.SendMessage('cmha');
   bool shown = false;
+  enum { CheckHistory, SelectCopy, CheckConflicts, CheckRestored } phase = CheckHistory;
   for (int i = 0; i < 250 && !shown; ++i) {
     if (window->LockWithTimeout(20000) == B_OK) {
       auto *list = static_cast<BColumnListView *>(window->FindView("folder comparison results"));
-      if (list->CountRows() == int32(labels.size()) && !list->CurrentSelection()) {
+      auto *filter = static_cast<BCheckBox *>(window->FindView("compare conflicts only"));
+      auto *copy = static_cast<BButton *>(window->FindView("copy selected candidates"));
+      auto *summary = static_cast<BTextView *>(window->FindView("compare summary"));
+      if (phase == CheckHistory && filter->IsEnabled() &&
+          list->CountRows() == int32(labels.size()) && !list->CurrentSelection()) {
         std::map<std::string, std::string> actual;
         bool missingPlansReviewed = true;
+        BRow *copyable = nullptr;
         for (int32 j = 0; j < list->CountRows(); ++j) {
-          const auto *row = list->RowAt(j);
+          auto *row = list->RowAt(j);
           const auto *name = dynamic_cast<const BStringField *>(row->GetField(0));
           const auto *history = dynamic_cast<const BStringField *>(row->GetField(5));
           if (name && history) actual.emplace(name->String(), history->String());
+          if (name && std::string_view(name->String()) == "copyable")
+            copyable = row;
           if (name && std::string_view(name->String()).find("missing-") == 0) {
             const auto *plan = dynamic_cast<const BStringField *>(row->GetField(4));
             missingPlansReviewed &= plan &&
                 std::string_view(plan->String()) == ComparePlanLabel(ComparePlan::Review);
           }
         }
-        shown = missingPlansReviewed && actual == labels;
+        if (missingPlansReviewed && actual == labels && copyable) {
+          list->SetFocusRow(copyable, true);
+          window->PostMessage('cmse');
+          phase = SelectCopy;
+        }
+      } else if (phase == SelectCopy && copy->IsEnabled()) {
+        filter->SetValue(B_CONTROL_ON);
+        filter->Invoke();
+        phase = CheckConflicts;
+      } else if (phase == CheckConflicts && list->CountRows() == 1) {
+        const auto *name = dynamic_cast<const BStringField *>(list->RowAt(0)->GetField(0));
+        if (name && std::string_view(name->String()) == "conflict" &&
+            std::string_view(summary->Text()).find("Showing 1 of 1 two-sided conflicts.") != std::string_view::npos &&
+            !list->CurrentSelection() && !list->FocusRow() && !copy->IsEnabled()) {
+          filter->SetValue(B_CONTROL_OFF);
+          filter->Invoke();
+          phase = CheckRestored;
+        }
+      } else if (phase == CheckRestored && list->CountRows() == int32(labels.size())) {
+        shown = !list->CurrentSelection() && !list->FocusRow() && !copy->IsEnabled() &&
+                access((right + "/copyable").c_str(), F_OK) != 0;
       }
       window->Unlock();
     }
@@ -295,8 +325,8 @@ int main() {
     std::string historyLeft = root + "/history-left", historyRight = root + "/history-right";
     mkdir(historyLeft.c_str(), 0700);
     mkdir(historyRight.c_str(), 0700);
-    check(HistoryRowsWithoutSelection(historyLeft, historyRight),
-          "history column identifies each changed side, conflicts and unknown pairs without selecting a row");
+    check(HistoryRowsAndConflictFilter(historyLeft, historyRight),
+          "history identifies changed sides without selection; the conflict filter clears an old copy selection");
     put(l + "/single", "checked");
     put(r + "/single", "checked");
     auto boundary = CompareFolders({l + "/", r, true, 1});
