@@ -19,7 +19,8 @@ public:
   void Reconcile(const std::vector<SearchHit> &hits);
   const SearchHit *SelectedHit();
   std::vector<SearchHit> SelectedHits();
-  std::string ResultsReport(const std::string &root, const std::string &status) const;
+  std::string ResultsReport(const std::string &root, const std::string &status,
+                            const std::string &secondRoot = {}) const;
   void ShowOriginal(const SearchHit &hit);
   void UpdateColors();
 

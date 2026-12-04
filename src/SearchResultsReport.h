@@ -7,14 +7,18 @@
 namespace Listi {
 inline std::string BuildSearchResultsReport(
     const std::string &root, const std::string &status, size_t rowCount,
-    const std::function<const std::string &(size_t)> &pathAt, size_t byteLimit) {
+    const std::function<const std::string &(size_t)> &pathAt, size_t byteLimit,
+    const std::string &secondRoot = {}) {
   std::string report;
   const auto append = [&](const std::string &text) {
     if (text.size() > byteLimit - report.size())
       throw std::runtime_error("The results report exceeds the clipboard text limit. Narrow the search and try again.");
     report += text;
   };
-  append("Listi Find files report\nRequested folder: " + EncodePath(root) + "\nStatus: ");
+  append("Listi Find files report\nRequested folder: " + EncodePath(root) + "\n");
+  if (!secondRoot.empty())
+    append("Requested second folder: " + EncodePath(secondRoot) + "\n");
+  append("Status: ");
   // Status can quote an inaccessible filename or a system error. Keep it
   // one line and readable even if the source contains non-text bytes.
   std::string readableStatus;

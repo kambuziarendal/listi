@@ -65,7 +65,7 @@ class SearchWorker : public Listi::ReadWorker {
     };
     SearchSummary summary;
     size_t unverifiedHits = 0;
-    const bool unavailable = Listi::InterruptedVolumes().Contains(request.root);
+    const bool unavailable = request.secondRoot.empty() && Listi::InterruptedVolumes().Contains(request.root);
     const bool changedRoot = !initial && !unavailable && !SameSearchEntry(root);
     if (unavailable)
       summary.error = Listi::kUnavailableVolumeText;
@@ -166,13 +166,16 @@ public:
       try {
         request = SearchRequest::ReadCriteria(*m);
         request.flat = m->GetBool("flat", false);
+        request.secondRoot = m->GetString("secondRoot", "");
+        if (paneRows && !request.secondRoot.empty())
+          throw std::runtime_error("A second folder is only supported in Find files.");
       } catch (const std::exception &e) {
         BMessage failed(kSearchDone);
         failed.AddString("error", e.what());
         Send(failed);
         return;
       }
-      if (request.predicate && m->GetBool("live", false) &&
+      if (request.secondRoot.empty() && request.predicate && m->GetBool("live", false) &&
           !Listi::InterruptedVolumes().ContainsResolved(request.root)) {
         char path[PATH_MAX];
         struct stat st;

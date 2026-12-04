@@ -63,6 +63,30 @@ int main() {
   check(hits[0].path != hits[1].path && SameSearchEntry(hits[0]), "results retain full original path and node identity");
   bool outside = false; for (const auto &h : hits) outside |= h.path.find(sibling) == 0;
   check(!outside, "directory symlink never traversed");
+  request.secondRoot = sibling;
+  result = run();
+  check(result.error.empty() && result.skipped == 0 && result.matched == 3 &&
+            hits.back().path == sibling + "/same.txt" && SameSearchEntry(hits.back()),
+        "explicit second root keeps results and their original identities from both folders");
+  BMessage oneShot;
+  check(request.WriteCriteria(oneShot) && SearchRequest::ReadCriteria(oneShot).secondRoot.empty(),
+        "one-shot second root is not part of saved criteria");
+  request.resultLimit = 2;
+  result = run();
+  check(result.limited && result.matched == 2, "two roots share the result limit");
+  request.resultLimit = 5000;
+  for (const auto &overlap : {root, root + "/nested"}) {
+    request.secondRoot = overlap;
+    result = run();
+    check(result.matched == 2 && !result.skipped && !result.limited,
+          "equal or nested root does not repeat already searched results");
+  }
+  request.secondRoot = root + "/missing scope";
+  result = run();
+  check(result.error.empty() && result.matched == 2 && result.skipped == 1 &&
+            result.firstSkipped.find(request.secondRoot) != std::string::npos,
+        "unavailable second root is partial coverage, not a loss of first-root results");
+  request.secondRoot.clear();
   // Only the in-scope file body should match, including across a read boundary.
   const std::string literal = "gap[42]*";
   const auto contentFile = root + "/nested/sample";

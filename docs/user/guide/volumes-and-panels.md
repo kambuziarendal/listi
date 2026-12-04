@@ -83,11 +83,16 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 
 - **Save / Forget search:** keep named criteria rather than frozen result rows.
 - **Show original in panel:** navigate from a search hit back to its location.
+- For a local name or content search, enter another absolute folder path in
+  **Second folder (optional)** to search both once. The folders share the search
+  limits, and overlapping folders are not searched twice. Each hit keeps its
+  original location. Clear the second folder before saving criteria or opening
+  a file list. BFS formulas, live updates, and recent searches use one folder.
 - An incomplete local name or content search can still show matches. Its status
   gives the skipped count and, when available, the first skipped path and why it
   was skipped. Hover over the status to read the full message.
 - **Copy results report** copies the displayed paths in their current order,
-  with their count and search status. Stop a running or live search first.
+  with their count, requested folders and search status. Stop a running or live search first.
   Each path is on one line and uses percent encoding for exact filename bytes,
   including spaces (`%20`), newlines (`%0A`), and literal percent signs
   (`%25`). A report over the 4 MiB clipboard limit is not copied.

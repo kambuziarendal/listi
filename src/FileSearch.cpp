@@ -17,6 +17,7 @@
 #include <cerrno>
 #include <cstring>
 #include <dirent.h>
+#include <map>
 #include <memory>
 #include <set>
 #include <sys/stat.h>
@@ -70,6 +71,11 @@ struct Pending {
   std::string path;
   struct stat identity;
   unsigned depth;
+};
+struct SearchIdentities {
+  using Node = std::pair<dev_t, ino_t>;
+  std::set<Node> folders;
+  std::map<std::string, Node> reportedPaths;
 };
 
 constexpr size_t contentChunk = 64 * 1024;
@@ -126,58 +132,32 @@ bool SameSearchEntry(const SearchHit &hit) {
   return !lstat(hit.path.c_str(), &st) && st.st_dev == hit.device &&
          st.st_ino == hit.node;
 }
-SearchSummary SearchFiles(const SearchRequest &request,
-                          const std::function<bool()> &proceed,
-                          const std::function<bool(const SearchHit &)> &deliver,
-                          BQuery *liveQuery) {
-  SearchSummary out;
-  CompiledSearchFilters filters;
-  try {
-    filters = CompileSearchFilters(request.filters);
-  } catch (const std::exception &e) {
-    out.error = e.what();
-    return out;
-  }
-  auto alive = [&] {
-    if (!proceed())
-      out.cancelled = true;
-    return !out.cancelled;
-  };
-  if (!alive())
-    return out;
-  if (request.root.empty() || request.root[0] != '/' ||
-      (request.flat && request.predicate) ||
-      (request.content && (request.flat || request.predicate || request.expression.empty())) ||
-      (request.expression.empty() &&
-       (request.predicate || (!request.flat && !filters.active))) ||
-      request.expression.size() > 4096 ||
-      request.expression.find('\0') != std::string::npos ||
-      request.root.find('\0') != std::string::npos || !request.resultLimit ||
-      !request.visitLimit || (request.predicate && !request.volumeVisitLimit)) {
-    out.error =
-        "Choose a local folder and a name, file filter or BFS formula (up to 4096 bytes).";
-    return out;
-  }
+static void ScanSearchRoot(const SearchRequest &request, const std::string &requestedRoot,
+                           const CompiledSearchFilters &filters,
+                           const std::function<bool()> &alive,
+                           const std::function<bool(const SearchHit &)> &deliver,
+                           BQuery *liveQuery, SearchSummary &out,
+                           SearchIdentities &seen) {
   char resolved[PATH_MAX];
   struct stat rootStat;
-  if (InterruptedVolumes().ContainsResolved(request.root)) {
+  if (InterruptedVolumes().ContainsResolved(requestedRoot)) {
     out.error = kUnavailableVolumeText;
-    return out;
+    return;
   }
-  if (!realpath(request.root.c_str(), resolved) || stat(resolved, &rootStat)) {
+  if (!realpath(requestedRoot.c_str(), resolved) || stat(resolved, &rootStat)) {
     out.error = strerror(errno);
-    return out;
+    return;
   }
   if (!S_ISDIR(rootStat.st_mode)) {
     out.error = "Search scope is not a folder.";
-    return out;
+    return;
   }
   std::string root = resolved;
   BVolume volume(rootStat.st_dev);
   if (volume.InitCheck() != B_OK || !volume.IsPersistent() ||
       volume.IsShared()) {
     out.error = "Choose a folder on a persistent local volume.";
-    return out;
+    return;
   }
   BPath trashPath;
   std::string trash;
@@ -188,7 +168,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
   };
   if (excluded(root)) {
     out.error = "This scope is in Trash. Enable Include Trash to search it.";
-    return out;
+    return;
   }
   std::string buffer;
   if (request.content)
@@ -207,6 +187,14 @@ SearchSummary SearchFiles(const SearchRequest &request,
       case ContentResult::Match: break;
       }
     }
+    if (!request.secondRoot.empty()) {
+      const auto previous = seen.reportedPaths.find(path);
+      if (previous != seen.reportedPaths.end()) {
+        if (previous->second != SearchIdentities::Node{st.st_dev, st.st_ino})
+          out.RecordSkip(path, "Entry changed while searching");
+        return true;
+      }
+    }
     if (out.matched >= request.resultLimit) {
       out.limited = true;
       return false;
@@ -215,13 +203,15 @@ SearchSummary SearchFiles(const SearchRequest &request,
       out.cancelled = true;
       return false;
     }
+    if (!request.secondRoot.empty())
+      seen.reportedPaths.emplace(path, SearchIdentities::Node{st.st_dev, st.st_ino});
     ++out.matched;
     return true;
   };
   if (request.predicate) {
     if (!volume.KnowsQuery()) {
       out.error = "This volume does not support BFS queries.";
-      return out;
+      return;
     }
     BQuery snapshot;
     BQuery &query = liveQuery ? *liveQuery : snapshot;
@@ -231,10 +221,10 @@ SearchSummary SearchFiles(const SearchRequest &request,
     if (status == B_OK && alive())
       status = query.Fetch();
     if (!alive())
-      return out;
+      return;
     if (status != B_OK) {
       out.error = std::string("BFS query: ") + strerror(status);
-      return out;
+      return;
     }
     BEntry entry;
     while (alive()) {
@@ -282,11 +272,10 @@ SearchSummary SearchFiles(const SearchRequest &request,
       if (!accept(path.Path(), st, {}))
         break;
     }
-    return out;
+    return;
   }
   const auto needle = request.content ? std::string() : FoldName(request.expression);
   std::vector<Pending> pending{{root, rootStat, 0}};
-  std::set<ino_t> seen;
   while (!pending.empty() && alive() && !out.limited) {
     Pending current = pending.back();
     pending.pop_back();
@@ -312,7 +301,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
       out.RecordSkip(current.path, "Folder changed while searching");
       continue;
     }
-    if (!seen.insert(opened.st_ino).second)
+    if (!seen.folders.emplace(opened.st_dev, opened.st_ino).second)
       continue;
     std::string folder;
     if (request.flat)
@@ -369,6 +358,62 @@ SearchSummary SearchFiles(const SearchRequest &request,
       }
     }
   }
+}
+
+SearchSummary SearchFiles(const SearchRequest &request,
+                          const std::function<bool()> &proceed,
+                          const std::function<bool(const SearchHit &)> &deliver,
+                          BQuery *liveQuery) {
+  SearchSummary out;
+  CompiledSearchFilters filters;
+  try {
+    filters = CompileSearchFilters(request.filters);
+  } catch (const std::exception &e) {
+    out.error = e.what();
+    return out;
+  }
+  auto alive = [&] {
+    if (!proceed())
+      out.cancelled = true;
+    return !out.cancelled;
+  };
+  if (!alive())
+    return out;
+  const bool twoFolders = !request.secondRoot.empty();
+  const auto localPath = [](const std::string &path) {
+    return !path.empty() && path.front() == '/' && path.find('\0') == std::string::npos;
+  };
+  if (twoFolders && (!localPath(request.secondRoot) || request.predicate || request.flat || liveQuery)) {
+    out.error = "A second folder requires a one-shot local name or content search.";
+    return out;
+  }
+  if (!localPath(request.root) ||
+      (request.flat && request.predicate) ||
+      (request.content && (request.flat || request.predicate || request.expression.empty())) ||
+      (request.expression.empty() &&
+       (request.predicate || (!request.flat && !filters.active))) ||
+      request.expression.size() > 4096 ||
+      request.expression.find('\0') != std::string::npos ||
+      !request.resultLimit ||
+      !request.visitLimit || (request.predicate && !request.volumeVisitLimit)) {
+    out.error =
+        "Choose a local folder and a name, file filter or BFS formula (up to 4096 bytes).";
+    return out;
+  }
+  // Both roots share the same result/visit budget and only verified opened
+  // directories enter the set. Nested roots on another volume are still
+  // visited when selected explicitly, rather than collapsed by path prefix.
+  SearchIdentities seen;
+  const auto scan = [&](const std::string &path) {
+    ScanSearchRoot(request, path, filters, alive, deliver, liveQuery, out, seen);
+    if (twoFolders && !out.error.empty()) {
+      out.RecordSkip(path, out.error.c_str());
+      out.error.clear();
+    }
+  };
+  scan(request.root);
+  if (twoFolders && request.secondRoot != request.root && !out.cancelled && !out.limited && alive())
+    scan(request.secondRoot);
   return out;
 }
 } // namespace Listi

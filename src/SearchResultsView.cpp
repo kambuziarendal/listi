@@ -183,10 +183,11 @@ std::vector<SearchHit> SearchResultsView::SelectedHits() {
   return selected;
 }
 
-std::string SearchResultsView::ResultsReport(const std::string &root, const std::string &status) const {
+std::string SearchResultsView::ResultsReport(const std::string &root, const std::string &status,
+                                             const std::string &secondRoot) const {
   return BuildSearchResultsReport(root, status, CountRows(), [this](size_t index) -> const std::string & {
     return static_cast<const HitRow *>(RowAt(index))->hit.path;
-  }, kClipboardTextLimit);
+  }, kClipboardTextLimit, secondRoot);
 }
 
 void SearchResultsView::Reconcile(const std::vector<SearchHit> &hits) {

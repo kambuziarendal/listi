@@ -5,6 +5,7 @@
 #include "PaneNavigationState.h"
 #include "SearchWindow.h"
 #include "Common.h"
+#include "DisplayPathBytes.h"
 #include "ExplicitSubmit.h"
 #include "FileClipboard.h"
 #include "FileSearch.h"
@@ -13,6 +14,7 @@
 #include "SearchHistory.h"
 #include "QueryBuilder.h"
 #include "StoredFields.h"
+#include "ViewVisibility.h"
 #include <sys/stat.h>
 #include <Application.h>
 #include <GroupView.h>
@@ -49,7 +51,7 @@ class SearchView : public BGroupView {
   bool initialized = false;
   BMessenger owner;
   int32 pane;
-  BTextControl *root, *expression, *name;
+  BTextControl *root, *secondRoot, *expression, *name;
   BTextControl *extension, *minimum, *maximum, *fromDate, *throughDate;
   BCheckBox *createdDate;
   BButton *clearFilters;
@@ -110,6 +112,7 @@ class SearchView : public BGroupView {
     start->SetEnabled(!busy);
     stop->SetEnabled(busy);
     root->SetEnabled(!busy);
+    secondRoot->SetEnabled(!busy && !predicate->Value());
     expression->SetEnabled(!busy);
     predicate->SetEnabled(!busy && !content->Value());
     content->SetEnabled(!busy && !predicate->Value());
@@ -137,6 +140,8 @@ class SearchView : public BGroupView {
   bool ValidateFilters(const SearchRequest &request) {
     try {
       CompileSearchFilters(request.filters);
+      if (!request.secondRoot.empty() && request.secondRoot.front() != '/')
+        throw std::runtime_error("Enter an absolute local path for the second folder.");
       if (request.expression.empty() &&
           (request.predicate || request.content || !request.filters.Active()))
         throw std::runtime_error(
@@ -152,6 +157,8 @@ class SearchView : public BGroupView {
     request.root = root->Text();
     request.expression = expression->Text();
     request.predicate = predicate->Value() == B_CONTROL_ON;
+    if (!request.predicate)
+      request.secondRoot = secondRoot->Text();
     request.content = content->Value() == B_CONTROL_ON;
     request.includeTrash = trash->Value() == B_CONTROL_ON;
     request.filters = Filters();
@@ -242,9 +249,12 @@ public:
         embedded(compact), owner(target), pane(which),
         generation(std::make_shared<std::atomic<int64>>(0)) {
     root = new BTextControl("search scope", "Folder (including subfolders):", path, nullptr);
+    secondRoot = new BTextControl("second search scope", "Second folder (optional):", "", nullptr);
+    secondRoot->SetToolTip("Search a second local folder with the same criteria. Two-folder searches are one-shot.");
     expression =
         new BTextControl("search expression", "Name contains:", "", nullptr);
     root->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH - 1);
+    secondRoot->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH - 1);
     expression->TextView()->SetMaxBytes(4096);
     predicate =
         new BCheckBox("bfs formula", "BFS formula", new BMessage(kMode));
@@ -277,7 +287,7 @@ public:
         "Unchecked: last modification. Checked: native creation time, not metadata-change time.");
     hint = Line(
         "search hint",
-        "Names: literal, case-insensitive. Subfolders on this volume; no link traversal.");
+        "Names: literal, case-insensitive. Each folder stays on its volume; no link traversal.");
     scope = Line("result scope", which == 0
                                      ? "Show original uses the left panel."
                                      : "Show original uses the right panel.");
@@ -342,6 +352,7 @@ public:
     sectionField->SetToolTip("Choose results, file filters, saved searches or the query builder");
     BLayoutBuilder::Group<>(sections[0], B_VERTICAL, 4)
         .Add(root)
+        .Add(secondRoot)
         .Add(expression)
         .Add(content)
         .AddGroup(B_HORIZONTAL, 4)
@@ -449,7 +460,7 @@ public:
     // Controls and asynchronous updates belong to this search, not the host
     // window (which may contain a second independent search).
     for (BControl *control : std::initializer_list<BControl *>{
-             root, expression, name, predicate, content, start, stop, show, openList, preview, save, forget,
+             root, secondRoot, expression, name, predicate, content, start, stop, show, openList, preview, save, forget,
              clearFilters, remember, eraseHistory, copyReport})
       control->SetTarget(this);
     savedMenu->SetTargetForItems(this);
@@ -459,7 +470,7 @@ public:
     StartWatching(BMessenger(be_app), kSearchHistoryChanged);
     results->SetReceiver(this);
     if (!initialized) {
-      for (auto field : {root, expression, extension, minimum, maximum, fromDate,
+      for (auto field : {root, secondRoot, expression, extension, minimum, maximum, fromDate,
                          throughDate})
         field->TextView()->AddFilter(
             new Listi::ExplicitSubmit(BMessenger(this), BMessage(kStart)));
@@ -543,6 +554,7 @@ public:
       }
       Cancel();
       ClearReport();
+      secondRoot->SetText("");
       chosenChanged = false;
       chosen = requested;
       name->SetText(chosen.c_str());
@@ -612,6 +624,10 @@ public:
         }
       } else {
         SavedSearch item{name->Text(), Criteria(), live->Value() == B_CONTROL_ON};
+        if (!item.request.secondRoot.empty()) {
+          Status("Clear the second folder before saving. Two-folder searches are one-shot.");
+          break;
+        }
         if (!ValidateFilters(item.request))
           break;
         if (!item.WriteTo(edit)) {
@@ -651,6 +667,8 @@ public:
       if (!formula)
         live->SetValue(0);
       live->SetEnabled(formula && !busy);
+      Listi::SetViewVisible(secondRoot, !formula);
+      secondRoot->SetEnabled(!formula && !busy);
       const bool inFiles = content->Value() == B_CONTROL_ON;
       predicate->SetEnabled(!inFiles && !busy);
       content->SetEnabled(!formula && !busy);
@@ -659,7 +677,7 @@ public:
           formula
               ? "Example: name==\"*.txt\". Native indexed BFS syntax; Live keeps this folder updated."
               : inFiles ? "File contents: literal, case-sensitive bytes; no link traversal."
-              : "Names: literal, case-insensitive. Subfolders on this volume; no link traversal.";
+              : "Names: literal, case-insensitive. Each folder stays on its volume; no link traversal.";
       hint->SetText(text);
       hint->SetToolTip(text);
       break;
@@ -720,7 +738,8 @@ public:
       const auto criteria = Criteria();
       if (!ValidateFilters(criteria))
         break;
-      if (!criteria.WriteCriteria(request)) {
+      if (!criteria.WriteCriteria(request) || (!criteria.secondRoot.empty() &&
+          request.AddString("secondRoot", criteria.secondRoot.c_str()) != B_OK)) {
         Status("Could not prepare complete search criteria.");
         break;
       }
@@ -744,7 +763,10 @@ public:
       request.AddInt64("serial", serial);
       request.AddBool("live", live->Value() == B_CONTROL_ON);
       BString description(pane == 0 ? "Left panel | " : "Right panel | ");
-      description << criteria.root.c_str() << (criteria.content ? " | Text: " : " | ") << criteria.expression.c_str();
+      description << criteria.root.c_str();
+      if (!criteria.secondRoot.empty())
+        description << " | Second folder: " << DisplayPathBytes(criteria.secondRoot).c_str();
+      description << (criteria.content ? " | Text: " : " | ") << criteria.expression.c_str();
       const auto &filters = criteria.filters;
       if (filters.Active()) {
         description << " | Files";
@@ -776,7 +798,7 @@ public:
         Busy(false);
         SetReportStatus(hasSnapshot ? "Stale: last complete snapshot. Could not start search."
                                     : "Incomplete: could not start search.");
-      } else {
+      } else if (criteria.secondRoot.empty()) {
         try {
           SearchHistory::Record({"", criteria, live->Value() == B_CONTROL_ON});
         } catch (const std::exception &e) {
@@ -803,7 +825,8 @@ public:
     case kCopyResultsReport:
       if (!busy && copyReport->IsEnabled() && m->GetInt64("serial", -1) == serial) {
         try {
-          PutClipboardText(results->ResultsReport(shownCriteria.GetString("root", ""), reportStatus));
+          PutClipboardText(results->ResultsReport(shownCriteria.GetString("root", ""), reportStatus,
+                                                  shownCriteria.GetString("secondRoot", "")));
           Status(reportStatus + " Report copied.");
         } catch (const std::exception &e) {
           Status(e.what());
@@ -885,6 +908,10 @@ public:
     }
     case kOpenSearchList: {
       auto criteria = Criteria();
+      if (!criteria.secondRoot.empty()) {
+        Status("Clear the second folder before opening a file list. Two-folder searches are one-shot.");
+        break;
+      }
       if (!ValidateFilters(criteria))
         break;
       SavedSearch query{name->Text(), criteria,
