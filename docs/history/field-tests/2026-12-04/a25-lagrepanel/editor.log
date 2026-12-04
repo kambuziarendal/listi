@@ -1,0 +1,7 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+PASS opened control only to start editor
+PASS new untitled document
+new document: Untitled 1
+File > Save as…
+PASS Save panel visible
+['StyledEdit: Open', 'marker.txt', 'Untitled 1', 'StyledEdit: Save']

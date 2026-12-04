@@ -1,0 +1,6 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)
+report.txt
+added A25 Notes [8564029, '/boot/home/a25-save-qa/Places/Target/A25 Notes'] prior unchanged 2 target inode 5722925 resolved inode 5722925 readback A25 TARGET: 6419
+
+target /boot/home/a25-save-qa/Places/Target/A25 Notes/report.txt 21 bytes b'A25 save panel 4179.\n' hex 41323520736176652070616e656c20343137392e0a
+control /boot/home/a25-save-qa/Places/Control/A25 Notes ['marker.txt'] absent: report.txt
