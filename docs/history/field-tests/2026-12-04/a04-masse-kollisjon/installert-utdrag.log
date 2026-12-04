@@ -1,0 +1,23 @@
+/boot/system/packages/listi-0.38.2-1-x86_64.hpkg: OK
+/boot/system/apps/Listi: OK
+d65c69eb398631da724ea1993b57d1af72eab0a7c30e801465e8590509bd4682  /boot/system/apps/Listi
+d4a4eb1d74a65172fea97a48f4144d0dd8e7d5c0e5dbb23b8c81825a245e7e41  /boot/system/packages/listi-0.38.2-1-x86_64.hpkg
+A04 INSTALLED USER FLOW
+PASS installed file panel ready
+PASS ordinary Bulk rename window
+PASS missing recipe is reported
+PASS rules preview the old selection
+PASS rules saved
+PASS settings bytes contain neither old names nor old paths d4429df75c7711daf53c09211f0f42452a35cf856e1e617d8c8653715fe2ef71
+PASS Close dismisses the rename window
+PASS installed file panel ready
+PASS ordinary Bulk rename window
+PASS new process loads rules and previews the two newly selected files
+PASS Close dismisses the rename window
+PASS Close leaves both batches and the saved recipe unchanged
+PASS ordinary Bulk rename window
+PASS loading checks a newly occupied target and blocks Apply
+PASS corrupt stored recipe is rejected
+PASS retry freshly previews after the conflict is removed
+PASS Apply renames only the new frozen selection
+PASS re-read exact output names and SHA-256: {'sorted-ready-C.txt': '8571278ce9d9d9e4d1b46e5df7216f7967956a23761cf993c514cedc1304bf82', 'sorted-ready-D.txt': 'f10681c360c3387fa9c216467b445cb055b8ec2989e02d8030dfe09b0f683144', 'raw-unselected.txt': '5ad0f897690ef8d0c1710345130c3c09d66712559a24cf02e2f172f71702a00f'}

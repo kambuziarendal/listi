@@ -1,0 +1,68 @@
+    29	def enabled(control):
+    30	    return hey("get", "Enabled", "of", "View", control, *dialog) == "true"
+    31	
+    32	
+    33	def snapshot(folder):
+    34	    return {path.name: (path.stat().st_ino, path.read_bytes()) for path in folder.iterdir()}
+    35	
+    36	
+    37	def open_batch(files):
+    38	    menu(0, "All", "Select")
+    39	    count = int(hey("count", "SourceSelection", *pane))
+    40	    assert {hey("get", "SourceSelection", i, *pane) for i in range(count)} == {
+    41	        str(path) for path in files
+    42	    }
+    43	    menu(0, "Bulk rename...")
+    44	    wait(lambda: text("rename status") == "0 name changes", "ordinary Bulk rename window")
+    65	def exercise(root):
+    66	    old, new = root / "old", root / "new"
+    67	    old.mkdir()
+    68	    new.mkdir()
+    69	    saved_batch = {old / "raw-A.txt": b"old A", old / "raw-B.txt": b"old B"}
+    70	    current_batch = {new / "raw-C.txt": b"new C\x00", new / "raw-D.txt": b"new D"}
+    71	    for path, data in (saved_batch | current_batch).items():
+    72	        path.write_bytes(data)
+    73	    old_before = snapshot(old)
+    74	    with browser(old):
+    75	        open_batch(saved_batch)
+    76	        click("load-recipe")
+    77	        wait(lambda: text("recipe status") == "No saved rename recipe.", "missing recipe is reported")
+    78	        assert not store.exists()
+    79	        field("Prefix:", "sorted-")
+    80	        field("Find:", "raw")
+    81	        field("Replace with:", "ready")
+    82	        click("update-preview")
+    83	        wait(lambda: text("rename status") == "2 name changes" and enabled("apply-rename"),
+    84	             "rules preview the old selection")
+    85	        click("save-recipe")
+    86	        wait(lambda: text("recipe status") == "Rules saved. Files are unchanged.", "rules saved")
+    87	        saved = store.read_bytes()
+    88	        assert all(str(path).encode() not in saved and path.name.encode() not in saved
+    89	                   for path in saved_batch)
+    90	        print("PASS settings bytes contain neither old names nor old paths",
+    91	              hashlib.sha256(saved).hexdigest())
+    92	        close_batch()
+    93	        assert snapshot(old) == old_before
+    94	
+    95	    assert store.read_bytes() == saved
+    96	    with browser(new):
+    97	        open_batch(current_batch)
+    98	        click("load-recipe")
+    99	        wait(lambda: text("recipe status") == "Recipe loaded. Review the new preview."
+   100	             and text("rename status") == "2 name changes" and enabled("apply-rename"),
+   101	             "new process loads rules and previews the two newly selected files")
+   102	        before_cancel = snapshot(new)
+   103	        close_batch()
+   104	        assert snapshot(new) == before_cancel and snapshot(old) == old_before
+   105	        assert store.read_bytes() == saved
+   106	        print("PASS Close leaves both batches and the saved recipe unchanged")
+   107	
+   108	        open_batch(current_batch)
+   109	        occupied = new / "sorted-ready-C.txt"
+   110	        occupied.write_bytes(b"someone else's target")
+   111	        collision_state = snapshot(new)
+   112	        click("load-recipe")
+   113	        wait(lambda: "blocked rows" in text("rename status") and not enabled("apply-rename"),
+   114	             "loading checks a newly occupied target and blocks Apply")
+   115	        assert snapshot(new) == collision_state
+   116	        occupied.unlink()
