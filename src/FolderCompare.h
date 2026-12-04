@@ -65,7 +65,7 @@ struct CompareRequest {
   bool checksum = false;
   size_t entryLimit = 100000;
   bool rightToLeft = false, collectGhosts = false, projectCopies = false;
-  std::string ignoreGlob = {}; // One filename pattern for a local comparison.
+  std::string ignoreGlob = {}, ignoreDirectoryGlob = {}; // Local name patterns.
 };
 struct CompareResult {
   std::vector<CompareEntry> entries;
@@ -82,8 +82,9 @@ struct CompareResult {
   const ComparedFolder &Source() const { return rightToLeft ? rightFolder : leftFolder; }
   const ComparedFolder &Destination() const { return rightToLeft ? leftFolder : rightFolder; }
   std::string gitHubTreeIdentity; // Selected folder tree ID and account generation.
-  std::string ignoreGlob;
-  size_t ignored = 0; // Relative paths excluded on both sides.
+  std::string ignoreGlob, ignoreDirectoryGlob;
+  size_t ignored = 0, ignoredDirectories = 0; // Relative paths excluded on both sides.
+  bool HasExclusions() const { return !ignoreGlob.empty() || !ignoreDirectoryGlob.empty(); }
   std::string zipVersion; // Nonempty only for a ZIP-to-local plan.
   bool complete = false, cancelled = false, checksum = false;
   size_t different = 0, verified = 0, sizeOnly = 0, unverified = 0;

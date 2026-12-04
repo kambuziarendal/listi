@@ -63,7 +63,7 @@ Change Classify(const CompareEntry &entry, std::string_view prior) {
 }
 
 bool BaselineEligible(const CompareResult &result) {
-  return result.complete && result.checksum && !result.projectCopies && result.ignoreGlob.empty() &&
+  return result.complete && result.checksum && !result.projectCopies && !result.HasExclusions() &&
          result.planScope == ComparePlanScope::Local &&
          (result.leftFolder.device != result.rightFolder.device ||
           result.leftFolder.node != result.rightFolder.node);

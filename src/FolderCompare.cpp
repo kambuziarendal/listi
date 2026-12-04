@@ -29,7 +29,7 @@ void Need(bool ok, const std::string &s) {
 struct Item {
   FileEntry entry;
   struct stat native {};
-  bool local = false;
+  bool local = false, pruned = false;
   bool fromMlsd = false;
   bool hashedSftpRevision = false;
   ListingMethod listing = ListingMethod::Provider;
@@ -129,8 +129,8 @@ Item Inspect(FileEntry e) {
   }
   return i;
 }
-Tree Scan(std::string root, size_t limit,
-          const TransferControl &control) {
+Tree Scan(std::string root, size_t limit, const TransferControl &control,
+          const std::optional<NamePattern> &ignoreDirectories) {
   // lstat("link/") follows the directory link even though lstat("link")
   // identifies the selected entry. Keep trailing slash spelling equivalent.
   const auto location = ParseLocation(root);
@@ -173,10 +173,15 @@ Tree Scan(std::string root, size_t limit,
       Need(out.size() - 1 < limit, // The root is only a validation sentinel.
            "Entry limit reached. Comparison is incomplete.");
       auto item = Inspect(e);
+      // Remember the boundary entry for final validation and file/directory
+      // conflicts, but do not list the contents of an excluded directory.
+      const bool isDirectory = e.directory && !e.link;
+      const bool pruned = isDirectory && ignoreDirectories && ignoreDirectories->Matches(e.name);
+      item.pruned = pruned;
       item.fromMlsd = directory.listing == ListingMethod::FtpMlsd;
       Need(out.emplace(relative, std::move(item)).second,
            "Duplicate name in folder listing: " + relative);
-      if (e.directory && !e.link)
+      if (isDirectory && !pruned)
         pending.push_back({e.path, relative, p.depth + 1});
     }
   }
@@ -228,6 +233,21 @@ bool ContainsNestedRoot(const Tree &tree, const struct stat &root) {
            node.st_ino == root.st_ino;
   });
 }
+bool CanonicallyNested(const Item &left, const Item &right) {
+  // The inventory cannot witness a selected root below an excluded directory.
+  const auto a = ManifestFiles::Canonical(left.entry.path);
+  const auto b = ManifestFiles::Canonical(right.entry.path);
+  const auto contains = [](const std::string &base, const std::string &child) {
+    const auto prefix = base == "/" ? base : base + "/";
+    return child.size() > base.size() && child.compare(0, prefix.size(), prefix) == 0;
+  };
+  return contains(a, b) || contains(b, a);
+}
+void ValidateExclusionGlob(const std::string &glob) {
+  Need(glob.size() <= 256 && glob.find('/') == std::string::npos &&
+           glob.find('\0') == std::string::npos,
+       "Enter one name glob per field, at most 256 bytes and without a slash.");
+}
 ComparePlan PlanForPair(CompareState state) {
   switch (state) {
   case CompareState::TypeDifferent:
@@ -275,6 +295,7 @@ void Validate(const Tree &before, const Tree &after, const TransferControl &cont
     control.Check();
     auto f = after.find(p.first);
     Need(f != after.end() && p.second.listing == f->second.listing &&
+             p.second.pruned == f->second.pruned &&
              MatchesFinalScan(p.second, f->second, control),
          "An entry changed during comparison: " + p.second.entry.path);
   }
@@ -423,15 +444,18 @@ CompareResult CompareFolders(const CompareRequest &r,
   bool finalChecksPassed = false;
   try {
     const auto leftLocation = ParseLocation(r.left), rightLocation = ParseLocation(r.right);
-    std::optional<NamePattern> ignore;
-    if (!r.ignoreGlob.empty()) {
+    std::optional<NamePattern> ignore, ignoreDirectories;
+    if (!r.ignoreGlob.empty() || !r.ignoreDirectoryGlob.empty()) {
       Need(leftLocation.Local() && rightLocation.Local() && !r.projectCopies,
-           "Filename exclusions are available only for ordinary comparisons of two local folders.");
-      Need(r.ignoreGlob.size() <= 256 && r.ignoreGlob.find('/') == std::string::npos &&
-               r.ignoreGlob.find('\0') == std::string::npos,
-           "Enter one filename glob of at most 256 bytes without a slash.");
-      ignore.emplace(r.ignoreGlob);
+           "Name exclusions are available only for ordinary comparisons of two local folders.");
+      ValidateExclusionGlob(r.ignoreGlob);
+      ValidateExclusionGlob(r.ignoreDirectoryGlob);
+      if (!r.ignoreGlob.empty())
+        ignore.emplace(r.ignoreGlob);
+      if (!r.ignoreDirectoryGlob.empty())
+        ignoreDirectories.emplace(r.ignoreDirectoryGlob);
       result.ignoreGlob = r.ignoreGlob;
+      result.ignoreDirectoryGlob = r.ignoreDirectoryGlob;
     }
     if (r.projectCopies)
       Need(r.checksum && leftLocation.Local() && rightLocation.Local(),
@@ -482,11 +506,12 @@ CompareResult CompareFolders(const CompareRequest &r,
         control.archiveVersion = &version;
       }
     }
-    auto left = Scan(r.left, r.entryLimit, control),
-         right = Scan(r.right, r.entryLimit, control);
+    auto left = Scan(r.left, r.entryLimit, control, ignoreDirectories),
+         right = Scan(r.right, r.entryLimit, control, ignoreDirectories);
     if (result.planScope == ComparePlanScope::Local &&
         (ContainsNestedRoot(left, right.at("").native) ||
-         ContainsNestedRoot(right, left.at("").native)))
+         ContainsNestedRoot(right, left.at("").native) ||
+         (ignoreDirectories && CanonicallyNested(left.at(""), right.at("")))))
       result.planScope = ComparePlanScope::Overlapping;
     if (r.projectCopies)
       Need(result.planScope == ComparePlanScope::Local &&
@@ -529,8 +554,13 @@ CompareResult CompareFolders(const CompareRequest &r,
     for (auto &name : names) {
       control.Check();
       const auto a = left.find(name), b = right.find(name);
+      if (ignoreDirectories && (a == left.end() || a->second.pruned) &&
+          (b == right.end() || b->second.pruned)) {
+        ++result.ignoredDirectories;
+        continue;
+      }
       // Keep directories, special entries and type conflicts visible. Keep
-      // the full inventory for validation and overlap checks, but exclude
+      // the scanned inventory for validation and overlap checks, but exclude
       // matching regular files before making any rows or copy candidates.
       if (ignore && (a == left.end() || S_ISREG(a->second.native.st_mode)) &&
           (b == right.end() || S_ISREG(b->second.native.st_mode)) &&
@@ -687,7 +717,7 @@ CompareResult CompareFolders(const CompareRequest &r,
     // never turn into a successful comparison of a partial scan.
     auto validateTree = [&](const Tree &tree, const std::string &path) {
       if (!ParseLocation(path).GitHub()) {
-        Validate(tree, Scan(path, r.entryLimit, control), control);
+        Validate(tree, Scan(path, r.entryLimit, control, ignoreDirectories), control);
         return;
       }
       // Tree IDs cover all descendant names, subtrees and blob revisions.

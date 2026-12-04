@@ -84,7 +84,7 @@ struct WorkState {
   Listi::ComparedCopyBatch batch;
 };
 class CompareWindow : public BWindow {
-  BTextControl *left, *right, *ignore;
+  BTextControl *left, *right, *ignore, *ignoreDirectories;
   BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
   BCheckBox *matches, *fromRight;
   BTextView *summary, *detail;
@@ -107,7 +107,7 @@ class CompareWindow : public BWindow {
   Listi::CompareResult result;
   Listi::ComparedCopyBatch batch;
   bool busy = false, closing = false, haveResults = false;
-  std::string heading, comparedLeft, comparedRight, comparedIgnore;
+  std::string heading, comparedLeft, comparedRight, comparedIgnore, comparedIgnoreDirectories;
   bool copying = false, showingConfirmation = false;
   std::vector<size_t> pendingCopy;
   std::string summaryBeforePreview;
@@ -155,8 +155,9 @@ class CompareWindow : public BWindow {
     saveBaseline->SetEnabled(idle && haveResults && ComparedCriteriaCurrent() &&
                              Listi::BaselineEligible(result));
     project->SetEnabled(idle && localFolders && left->Text()[0] == '/' &&
-                        right->Text()[0] == '/' && !*ignore->Text());
+                        right->Text()[0] == '/' && !*ignore->Text() && !*ignoreDirectories->Text());
     ignore->SetEnabled(idle && localFolders);
+    ignoreDirectories->SetEnabled(idle && localFolders);
     fromRight->SetEnabled(idle && !gitHubPlan);
     left->SetEnabled(idle);
     right->SetEnabled(idle);
@@ -185,7 +186,7 @@ class CompareWindow : public BWindow {
   }
   bool ComparedCriteriaCurrent() const {
     return comparedLeft == left->Text() && comparedRight == right->Text() &&
-           comparedIgnore == ignore->Text();
+           comparedIgnore == ignore->Text() && comparedIgnoreDirectories == ignoreDirectories->Text();
   }
   void PathsChanged(const char *message = "Folders changed. Run a new comparison for these paths.") {
     PublishGhosts();
@@ -216,7 +217,7 @@ class CompareWindow : public BWindow {
       text += "Incomplete: " + result.error;
     else if (result.different)
       text += "Differences found.";
-    else if (!result.ignoreGlob.empty())
+    else if (result.HasExclusions())
       text += "No differences found among included entries.";
     else if (result.checksum && result.verified)
       text += "No differences found. File contents match by SHA-256.";
@@ -236,7 +237,13 @@ class CompareWindow : public BWindow {
       text += std::to_string(displayed) + " rows shown.";
     if (!result.ignoreGlob.empty())
       text += "\nExcluded " + std::to_string(result.ignored) + " file paths matching " +
-              Listi::DisplayPathBytes(result.ignoreGlob) + " on either side. Baseline unavailable.";
+              Listi::DisplayPathBytes(result.ignoreGlob) + " on either side.";
+    if (!result.ignoreDirectoryGlob.empty())
+      text += "\nSkipped contents of directories matching " +
+              Listi::DisplayPathBytes(result.ignoreDirectoryGlob) + " on either side. " +
+              std::to_string(result.ignoredDirectories) + " directory paths excluded.";
+    if (result.HasExclusions())
+      text += "\nBaseline unavailable with exclusions.";
     if (result.planScope == Listi::ComparePlanScope::FtpToLocal) {
       if (result.ftpRowsValidated)
         text += "\nSelect verified missing files to download to the local folder. Existing targets are never replaced.";
@@ -280,8 +287,11 @@ class CompareWindow : public BWindow {
       Listi::CompareRequest request{left->Text(), right->Text(), checksum};
       request.projectCopies = projectCopies;
       comparedIgnore = ignore->Text();
-      if (localFolders)
+      comparedIgnoreDirectories = ignoreDirectories->Text();
+      if (localFolders) {
         request.ignoreGlob = comparedIgnore;
+        request.ignoreDirectoryGlob = comparedIgnoreDirectories;
+      }
       request.collectGhosts = !projectCopies && (leftPane || rightPane);
       request.rightToLeft = fromRight->Value() == B_CONTROL_ON;
       comparedLeft = request.left;
@@ -439,6 +449,10 @@ public:
                               "", nullptr);
     ignore->SetModificationMessage(new BMessage(kIgnoreChanged));
     ignore->SetTarget(this);
+    ignoreDirectories = new BTextControl("compare ignore directory glob",
+                                         "Exclude directory glob (local folders):", "", nullptr);
+    ignoreDirectories->SetModificationMessage(new BMessage(kIgnoreChanged));
+    ignoreDirectories->SetTarget(this);
     auto lm = new BMessage(kBrowse);
     lm->AddBool("right", false);
     auto rm = new BMessage(kBrowse);
@@ -494,6 +508,7 @@ public:
         .Add(browseRight)
         .End()
         .Add(ignore)
+        .Add(ignoreDirectories)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(fromRight)
         .Add(quick)
@@ -571,7 +586,7 @@ public:
       return;
     case kIgnoreChanged:
       if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
-        PathsChanged("Filename exclusion changed. Run a new comparison.");
+        PathsChanged("Exclusions changed. Run a new comparison.");
       return;
     case kCopySelected:
       CopySelection(false);

@@ -135,9 +135,20 @@ For an ordinary comparison of two local folders, **Exclude filename glob
 It matches the whole filename at any depth, not a folder path. Matching
 regular files are omitted on both sides: they do not become result rows,
 **Missing here:** labels, or copy candidates. Directories, special entries
-and file type conflicts stay visible. Clear the field and compare again to
-include all files. Filtered comparisons do not use or update the saved
-baseline and cannot start a project copy review.
+and file type conflicts stay visible with the filename filter.
+
+Use **Exclude directory glob (local folders)** to skip directory contents on
+both sides before scanning them. For example, `build*` matches whole directory
+names at any depth. A file named `build.log` is not excluded by the directory
+pattern. If a matching directory has a file or link at the same path on the
+other side, the type conflict remains visible. An included file under a
+missing parent can still be copied, but that plan creates only the parent
+folders it needs and never copies the excluded subtrees. The two folders
+chosen as the roots are always scanned.
+
+Each field accepts one case-sensitive name glob. Clear both fields to compare
+everything. Filtered comparisons do not use or update the saved baseline and
+cannot start a project copy review.
 
 **See which side changed.** For two separate local folders, choose **Compare with
 SHA-256**, then **Save as latest baseline**. This remembers the contents of
