@@ -42,6 +42,7 @@ constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone 
                  kTick = 'cmtk', kCancel = 'cmca', kFilter = 'cmfi',
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
                  kSaveBaseline = 'cbsb', kProject = 'cmpr', kConfirmCopy = 'cmcf', kDirection = 'cmdr';
+constexpr uint32 kInspectTextDifference = 'cmtd';
 BTextView *Text(const char *name, float height) {
   auto v =
       new ThemeTextView(name, B_PANEL_BACKGROUND_COLOR, B_PANEL_TEXT_COLOR);
@@ -90,10 +91,12 @@ struct WorkState {
   Listi::CompareResult result;
   Listi::ComparisonHistory history;
   Listi::ComparedCopyBatch batch;
+  std::string inspection;
+  size_t inspectedRow = 0;
 };
 class CompareWindow : public BWindow {
   BTextControl *left, *right, *ignore, *ignoreDirectories;
-  BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
+  BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight, *inspectText;
   BCheckBox *matches, *conflictsOnly, *fromRight, *permissions;
   BMenuField *modificationTimes;
   BTextView *summary, *detail;
@@ -117,10 +120,50 @@ class CompareWindow : public BWindow {
   Listi::ComparedCopyBatch batch;
   bool busy = false, closing = false, haveResults = false;
   std::string heading, comparedLeft, comparedRight, comparedIgnore, comparedIgnoreDirectories;
-  bool copying = false, showingConfirmation = false, comparedPermissions = false;
+  bool copying = false, inspecting = false, showingConfirmation = false, comparedPermissions = false;
   Listi::ModificationTimeCheck comparedModificationTimes = Listi::ModificationTimeCheck::Off;
   std::vector<size_t> pendingCopy;
   std::string summaryBeforePreview;
+  void EnableTextInspection() {
+    auto *row = static_cast<Row *>(rows->CurrentSelection());
+    inspectText->SetEnabled(!busy && pendingCopy.empty() && haveResults && ComparedCriteriaCurrent() &&
+                            row && !rows->CurrentSelection(row) &&
+                            Listi::CanInspectFirstTextDifference(result, row->index));
+  }
+  void InspectTextSelection() {
+    EnableTextInspection();
+    if (!inspectText->IsEnabled()) return;
+    const auto *row = static_cast<Row *>(rows->CurrentSelection());
+    try {
+      work.reset();
+      work = std::make_shared<WorkState>();
+      work->result = std::move(result);
+      work->batch = std::move(batch);
+      work->inspectedRow = row->index;
+      const BMessenger target(this);
+      startThread([state = work, target] {
+        Listi::TransferControl control;
+        control.proceed = [state] { return !state->cancel.load(); };
+        auto inspection = Listi::InspectFirstTextDifference(state->result, state->inspectedRow, control);
+        {
+          std::lock_guard<std::mutex> lock(state->mutex);
+          state->inspection = std::move(inspection);
+        }
+        target.SendMessage(kDone);
+      }).detach();
+    } catch (const std::exception &error) {
+      if (work) {
+        result = std::move(work->result);
+        batch = std::move(work->batch);
+      }
+      detail->SetText((std::string("Could not start text inspection: ") + error.what()).c_str());
+      return;
+    }
+    inspecting = busy = true;
+    ++activeComparisons;
+    Controls();
+    detail->SetText("Inspecting the selected files. No files are changed.");
+  }
   void EnableCopy() {
     bool files = false, folders = false;
     if (!busy && haveResults && ComparedCriteriaCurrent() && result.CanCopy() && !result.projectCopies) {
@@ -254,6 +297,7 @@ class CompareWindow : public BWindow {
       showingConfirmation = reviewing;
     }
     EnableCopy();
+    EnableTextInspection();
   }
   void ClearRows() {
     Listi::ClearColumnRows(*rows);
@@ -591,6 +635,7 @@ public:
     browseLeft = new BButton("Choose...", lm);
     browseRight = new BButton("Choose...", rm);
     copy = new BButton("copy selected candidates", "Copy selected left to right", new BMessage(kCopySelected));
+    inspectText = new BButton("inspect text difference", "Inspect first text difference…", new BMessage(kInspectTextDifference));
     fromRight = new BCheckBox("compare direction", "Copy from right to left", new BMessage(kDirection));
     permissions = new BCheckBox("compare permissions", "Compare file permissions (local SHA-256)",
                                 new BMessage(kPermissionsChanged));
@@ -686,6 +731,7 @@ public:
                              "and listed hidden files; links are not followed. "
                              "BFS attributes and ownership are not compared."))
         .AddGroup(B_HORIZONTAL, 8)
+        .Add(inspectText)
         .AddGlue()
         .Add(project)
         .Add(copy)
@@ -755,6 +801,9 @@ public:
     case kCopySelected:
       CopySelection(false);
       return;
+    case kInspectTextDifference:
+      InspectTextSelection();
+      return;
     case kConfirmCopy:
       CopySelection(true);
       return;
@@ -788,8 +837,11 @@ public:
     case kCancel:
       if (work && busy) {
         work->cancel = true;
-        summary->SetText(copying ? "Stopping. Completed items are retained."
-                                 : "Cancelling. Partial results will not be marked complete.");
+        if (inspecting)
+          detail->SetText("Cancelling text inspection…");
+        else
+          summary->SetText(copying ? "Stopping. Completed items are retained."
+                                   : "Cancelling. Partial results will not be marked complete.");
       } else if (!pendingCopy.empty()) {
         pendingCopy.clear();
         summary->SetText(summaryBeforePreview.c_str());
@@ -798,7 +850,7 @@ public:
       }
       return;
     case kTick:
-      if (busy && !copying && !work->cancel) {
+      if (busy && !copying && !inspecting && !work->cancel) {
         std::string s = heading + "Scanning/checking, " +
                         std::to_string(work->bytes.load()) +
                         " bytes read. No files are changed.";
@@ -838,6 +890,24 @@ public:
           PostMessage(B_QUIT_REQUESTED);
           return;
         }
+        if (inspecting) {
+          inspecting = false;
+          if (!ComparedCriteriaCurrent()) {
+            PathsChanged("Comparison criteria changed. Run a new comparison.");
+            return;
+          }
+          auto *row = static_cast<Row *>(rows->CurrentSelection());
+          if (row && row->index == work->inspectedRow && !rows->CurrentSelection(row)) {
+            const auto text = Listi::DisplayPathBytes(result.entries[row->index].relative) + "\n" +
+                              (work->cancel.load() ? "Text inspection cancelled." : work->inspection);
+            detail->SetText(text.c_str());
+            detail->ScrollTo(0, 0);
+          } else {
+            PostMessage(kSelected);
+          }
+          Controls();
+          return;
+        }
         if (!copying && !ComparedCriteriaCurrent()) {
           PathsChanged("Comparison criteria changed. Run a new comparison.");
           return;
@@ -862,9 +932,10 @@ public:
       }
       return;
     case kSelected: {
-      if (!pendingCopy.empty())
+      if (busy || !pendingCopy.empty())
         return;
       EnableCopy();
+      EnableTextInspection();
       auto row = static_cast<Row *>(rows->CurrentSelection());
       if (!row || row->index >= result.entries.size()) {
         if (!result.projectCopies) detail->SetText("");

@@ -218,6 +218,14 @@ appear as escapes. Listi never follows either link or proposes overwriting
 it. Use **Show matching entries** to see matching links and equal-size file
 pairs; in size mode file contents are unchecked.
 
+After an ordinary comparison of two local folders, select a single row for a
+regular file present on both sides and choose **Inspect first text difference…**.
+The detail pane shows the first differing line and nearby lines, labeled left
+and right. It distinguishes end of file and a missing final newline. This is
+a read-only preview, not a full diff or an edit tool. Each file must be plain
+UTF-8 and no larger than 256 KiB. If either file changed since comparison,
+compare again before inspecting.
+
 An ordinary local comparison marks sibling names that differ only in ASCII
 letter case as **Potential case collision**, whether both spellings are in
 one folder or split between the compared folders. The exact spellings stay

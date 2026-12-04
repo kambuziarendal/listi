@@ -276,6 +276,41 @@ bool FilterResetsFocusedRow(const std::string &left,
   target.SendMessage(B_QUIT_REQUESTED);
   return passed;
 }
+bool InspectTextFromComparison(const std::string &left, const std::string &right) {
+  put(left + "/text", "shared\nleft\n");
+  put(right + "/text", "shared\nright\n");
+  auto *window = OpenFolderCompare(left, right);
+  if (!window) return false;
+  BMessenger target(window);
+  target.SendMessage('cmqu');
+  bool invoked = false, passed = false;
+  for (int i = 0; i < 250 && !passed; ++i) {
+    if (window->LockWithTimeout(20000) == B_OK) {
+      auto *rows = static_cast<BColumnListView *>(window->FindView("folder comparison results"));
+      auto *inspect = static_cast<BButton *>(window->FindView("inspect text difference"));
+      auto *detail = static_cast<BTextView *>(window->FindView("compare detail"));
+      if (!invoked && rows->CountRows() == 1) {
+        if (!inspect->IsEnabled()) {
+          rows->SetFocusRow(rows->RowAt(0), true);
+          window->PostMessage('cmse');
+        } else {
+          inspect->Invoke();
+          invoked = true;
+        }
+      } else if (invoked && inspect->IsEnabled()) {
+        const std::string_view text(detail->Text());
+        passed = text.find("First text difference at line 2.") != text.npos &&
+                 text.find("Left: \"left\"") != text.npos &&
+                 text.find("Right: \"right\"") != text.npos &&
+                 rows->CountRows() == 1;
+      }
+      window->Unlock();
+    }
+    snooze(10000);
+  }
+  target.SendMessage(B_QUIT_REQUESTED);
+  return passed;
+}
 void clean(const std::string &p) {
   BDirectory d(p.c_str());
   BEntry e;
@@ -532,6 +567,11 @@ int main() {
     check(FilterResetsFocusedRow(filterLeft, filterRight),
           "showing matching entries safely clears the previous row focus and "
           "selection");
+    const auto textLeft = root + "/text-left", textRight = root + "/text-right";
+    mkdir(textLeft.c_str(), 0700);
+    mkdir(textRight.c_str(), 0700);
+    check(InspectTextFromComparison(textLeft, textRight),
+          "selected local row shows the first text difference without replacing the comparison");
     CompareResult limited;
     limited.entries.resize(5);
     limited.entries[0].state = CompareState::SizeMatch;
