@@ -252,6 +252,18 @@ void ValidateExclusionGlob(const std::string &glob) {
            glob.find('\0') == std::string::npos,
        "Enter one name glob per field, at most 256 bytes and without a slash.");
 }
+const char *LocalEntryKind(mode_t mode) {
+  switch (mode & S_IFMT) {
+  case S_IFREG: return "regular file";
+  case S_IFDIR: return "directory";
+  case S_IFLNK: return "symbolic link";
+  case S_IFIFO: return "FIFO (named pipe)";
+  case S_IFSOCK: return "socket";
+  case S_IFCHR: return "character device";
+  case S_IFBLK: return "block device";
+  default: return "other filesystem entry";
+  }
+}
 ComparePlan PlanForPair(CompareState state) {
   switch (state) {
   case CompareState::TypeDifferent:
@@ -712,9 +724,12 @@ CompareResult CompareFolders(const CompareRequest &r,
         if (x.entry.directory != y.entry.directory ||
             x.entry.link != y.entry.link ||
             (x.local && y.local &&
-             (x.native.st_mode & S_IFMT) != (y.native.st_mode & S_IFMT)))
+             (x.native.st_mode & S_IFMT) != (y.native.st_mode & S_IFMT))) {
           e.state = CompareState::TypeDifferent;
-        else if (x.entry.link) {
+          if (x.local && y.local)
+            e.detail = std::string("Types: left ") + LocalEntryKind(x.native.st_mode) +
+                       "; right " + LocalEntryKind(y.native.st_mode) + ".";
+        } else if (x.entry.link) {
           if (x.local && y.local) {
             e.state = x.link == y.link ? CompareState::LinkMatch : CompareState::LinkTargetDifferent;
             e.detail = "Stored left link target: " + DisplayPathBytes(x.link, PathByteDisplay::QuotedLiteral) +

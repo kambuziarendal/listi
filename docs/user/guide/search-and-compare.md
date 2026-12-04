@@ -194,8 +194,10 @@ at the destination as copy candidates, marks missing folders separately and
 keeps destination-only entries. The default source is the left folder. To use
 the right folder as source, select **Copy from right to left** and run the
 comparison. Changing direction discards the old plan, not the panel locations. A different type, size or checked
-content is a conflict, not a replacement suggestion. If a file or link blocks
-a destination folder, its missing descendants are conflicts too. Source-only
+content is a conflict, not a replacement suggestion. Select a local type
+conflict to see the observed entry kind on the physical left and right,
+such as a regular file, directory, symbolic link, or named pipe. If a file or
+link blocks a destination folder, its missing descendants are conflicts too. Source-only
 links and special files are not copy candidates. Paired local symbolic links
 compare their stored target strings only. A result can report different link
 targets even when both spellings would reach the same file. Select a row to
