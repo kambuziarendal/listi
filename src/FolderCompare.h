@@ -64,6 +64,13 @@ struct CompareEntry {
   std::string OutputRelative() const { return plan == ComparePlan::CopyAlongside ? relative + ".incoming" : relative; }
 };
 enum class ModificationTimeCheck { Off = -1, Exact = 0, OneSecond = 1, TwoSeconds = 2 };
+struct CompareCriteria {
+  bool checksum = false;
+  std::string ignoreGlob, ignoreDirectoryGlob;
+  bool comparePermissions = false;
+  ModificationTimeCheck modificationTimes = ModificationTimeCheck::Off;
+  void Validate() const;
+};
 struct CompareRequest {
   std::string left, right;
   bool checksum = false;
@@ -72,6 +79,17 @@ struct CompareRequest {
   std::string ignoreGlob = {}, ignoreDirectoryGlob = {}; // Local name patterns.
   bool comparePermissions = false;
   ModificationTimeCheck modificationTimes = ModificationTimeCheck::Off;
+
+  CompareCriteria Criteria() const {
+    return {checksum, ignoreGlob, ignoreDirectoryGlob, comparePermissions, modificationTimes};
+  }
+  void SetCriteria(const CompareCriteria &criteria) {
+    checksum = criteria.checksum;
+    ignoreGlob = criteria.ignoreGlob;
+    ignoreDirectoryGlob = criteria.ignoreDirectoryGlob;
+    comparePermissions = criteria.comparePermissions;
+    modificationTimes = criteria.modificationTimes;
+  }
 };
 struct CompareResult {
   std::vector<CompareEntry> entries;

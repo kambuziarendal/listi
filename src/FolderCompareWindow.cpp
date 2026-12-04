@@ -3,6 +3,8 @@
 #include "ColumnRows.h"
 #include "FolderCompare.h"
 #include "ComparisonBaseline.h"
+#include "ComparisonProfile.h"
+#include "ApplicationServices.h"
 #include "GitHubEpoch.h"
 #include "MainWindow.h"
 #include "FileOperation.h"
@@ -33,7 +35,8 @@
 namespace {
 std::atomic<int> activeComparisons{0};
 constexpr uint32 kPathsChanged = 'cmpc', kIgnoreChanged = 'cmig',
-                 kPermissionsChanged = 'cmpe', kTimeChanged = 'cmmc';
+                 kPermissionsChanged = 'cmpe', kTimeChanged = 'cmmc',
+                 kSaveProfile = 'cmpv', kLoadProfile = 'cmpl';
 constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone = 'cmdn',
                  kTick = 'cmtk', kCancel = 'cmca', kFilter = 'cmfi',
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
@@ -94,7 +97,7 @@ class CompareWindow : public BWindow {
   BTextView *summary, *detail;
   Listi::AdaptiveColumnList *rows;
   BStringColumn *planColumn, *historyColumn;
-  BButton *saveBaseline;
+  BButton *saveBaseline, *saveProfile, *loadProfile;
   Listi::ComparisonHistory history;
   std::unique_ptr<BFilePanel> picker;
   std::unique_ptr<BMessageRunner> timer, accountWatch;
@@ -159,6 +162,55 @@ class CompareWindow : public BWindow {
       return Listi::ModificationTimeCheck::Off;
     return static_cast<Listi::ModificationTimeCheck>(selected->Message()->GetInt32("seconds", -1));
   }
+  Listi::CompareCriteria CurrentCriteria(bool checksum) const {
+    return {checksum, ignore->Text(), ignoreDirectories->Text(),
+            permissions->Value() == B_CONTROL_ON, SelectedModificationTimes()};
+  }
+  void SaveProfile() {
+    if (!saveProfile->IsEnabled())
+      return;
+    UpdateGitHubPaths();
+    if (!localFolders) {
+      Controls();
+      return;
+    }
+    BPopUpMenu methods("Profile comparison method", false, false);
+    auto *quickMethod = new BMenuItem("Save names and sizes profile", nullptr);
+    const auto criteria = CurrentCriteria(false);
+    quickMethod->SetEnabled(!criteria.comparePermissions &&
+                            criteria.modificationTimes == Listi::ModificationTimeCheck::Off);
+    methods.AddItem(quickMethod);
+    methods.AddItem(new BMenuItem("Save SHA-256 profile", nullptr));
+    if (const auto *selected = methods.Go(saveProfile->ConvertToScreen(saveProfile->Bounds().LeftBottom()),
+                                          false, true, false)) {
+      try {
+        Listi::SaveComparisonProfile(SettingsPath("Listi_compare_profile").String(),
+                                     CurrentCriteria(selected != quickMethod));
+        summary->SetText("Comparison profile saved. Only criteria were stored.");
+      } catch (const std::exception &error) {
+        summary->SetText(error.what());
+      }
+    }
+  }
+  void LoadProfile() {
+    if (!loadProfile->IsEnabled())
+      return;
+    UpdateGitHubPaths();
+    if (!localFolders) {
+      Controls();
+      return;
+    }
+    try {
+      const auto criteria = Listi::LoadComparisonProfile(SettingsPath("Listi_compare_profile").String());
+      ignore->SetText(criteria.ignoreGlob.c_str());
+      ignoreDirectories->SetText(criteria.ignoreDirectoryGlob.c_str());
+      permissions->SetValue(criteria.comparePermissions ? B_CONTROL_ON : B_CONTROL_OFF);
+      modificationTimes->Menu()->ItemAt(static_cast<int>(criteria.modificationTimes) + 1)->SetMarked(true);
+      Start(criteria.checksum); // A new read-only comparison; old rows and approvals are discarded.
+    } catch (const std::exception &error) {
+      summary->SetText(error.what());
+    }
+  }
   void Controls() {
     const bool idle = !busy && pendingCopy.empty();
     const bool metadata = localFolders && (permissions->Value() == B_CONTROL_ON ||
@@ -168,6 +220,8 @@ class CompareWindow : public BWindow {
     quick->SetEnabled(idle && !metadata);
     permissions->SetEnabled(idle && localFolders);
     modificationTimes->SetEnabled(idle && localFolders);
+    saveProfile->SetEnabled(idle && localFolders);
+    loadProfile->SetEnabled(idle && localFolders);
     saveBaseline->SetEnabled(idle && haveResults && ComparedCriteriaCurrent() &&
                              Listi::BaselineEligible(result));
     project->SetEnabled(idle && localFolders && left->Text()[0] == '/' &&
@@ -314,17 +368,13 @@ class CompareWindow : public BWindow {
     try {
       Listi::CompareRequest request{left->Text(), right->Text(), checksum};
       request.projectCopies = projectCopies;
-      comparedPermissions = permissions->Value() == B_CONTROL_ON;
-      request.comparePermissions = localFolders && comparedPermissions;
-      comparedModificationTimes = SelectedModificationTimes();
+      const auto criteria = CurrentCriteria(checksum);
+      comparedPermissions = criteria.comparePermissions;
+      comparedModificationTimes = criteria.modificationTimes;
+      comparedIgnore = criteria.ignoreGlob;
+      comparedIgnoreDirectories = criteria.ignoreDirectoryGlob;
       if (localFolders)
-        request.modificationTimes = comparedModificationTimes;
-      comparedIgnore = ignore->Text();
-      comparedIgnoreDirectories = ignoreDirectories->Text();
-      if (localFolders) {
-        request.ignoreGlob = comparedIgnore;
-        request.ignoreDirectoryGlob = comparedIgnoreDirectories;
-      }
+        request.SetCriteria(criteria);
       request.collectGhosts = !projectCopies && (leftPane || rightPane);
       request.rightToLeft = fromRight->Value() == B_CONTROL_ON;
       comparedLeft = request.left;
@@ -513,6 +563,8 @@ public:
     project = new BButton("review project copies", "Review project copies…", new BMessage(kProject));
     hash = new BButton("compare by hash", "Compare with SHA-256", new BMessage(kHash));
     saveBaseline = new BButton("save comparison baseline", "Save as latest baseline", new BMessage(kSaveBaseline));
+    saveProfile = new BButton("save comparison profile", "Save profile…", new BMessage(kSaveProfile));
+    loadProfile = new BButton("load comparison profile", "Load profile and compare", new BMessage(kLoadProfile));
     cancel = new BButton("compare cancel", "Cancel", new BMessage(kCancel));
     matches = new BCheckBox("Show matching entries", new BMessage(kFilter));
     matches->SetName("compare show matches");
@@ -573,6 +625,8 @@ public:
         .AddGroup(B_HORIZONTAL, 8)
         .Add(matches)
         .AddGlue()
+        .Add(saveProfile)
+        .Add(loadProfile)
         .Add(saveBaseline)
         .End()
         .Add(scroll)
@@ -653,6 +707,12 @@ public:
       return;
     case kConfirmCopy:
       CopySelection(true);
+      return;
+    case kSaveProfile:
+      SaveProfile();
+      return;
+    case kLoadProfile:
+      LoadProfile();
       return;
     case kSaveBaseline:
       if (saveBaseline->IsEnabled() && ComparedCriteriaCurrent()) {

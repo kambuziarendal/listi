@@ -166,6 +166,15 @@ Each field accepts one case-sensitive name glob. Clear both fields to compare
 everything. Filtered comparisons do not use or update the saved baseline and
 cannot start a project copy review.
 
+**Reuse comparison criteria.** With two local folder paths, choose **Save
+profile…** and select the comparison method. This replaces the single
+saved profile, which keeps the method, both exclusion patterns, permission
+checking and modification time tolerance. **Load profile and compare** runs
+a new read-only comparison of the paths currently in the window, using the
+current copy direction. The profile does not store folder paths, direction,
+results, selections, baseline history or project copy settings. Review the
+fresh results before selecting any files to copy.
+
 **See which side changed.** For two separate local folders, choose **Compare with
 SHA-256**, then **Save as latest baseline**. This remembers the contents of
 regular files present on both sides, by relative path. Listi keeps one baseline

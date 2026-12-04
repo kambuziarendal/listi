@@ -485,6 +485,15 @@ CompareRows SelectCompareRows(const CompareResult &result, bool showMatches,
   }
   return selected;
 }
+void CompareCriteria::Validate() const {
+  ValidateExclusionGlob(ignoreGlob);
+  ValidateExclusionGlob(ignoreDirectoryGlob);
+  Need(modificationTimes >= ModificationTimeCheck::Off &&
+           modificationTimes <= ModificationTimeCheck::TwoSeconds,
+       "Choose exact, one-second or two-second modification time comparison.");
+  Need(checksum || (!comparePermissions && modificationTimes == ModificationTimeCheck::Off),
+       "Permission and modification time checks require SHA-256.");
+}
 CompareResult CompareFolders(const CompareRequest &r,
                              const TransferControl &requestControl) {
   SftpSessions sessions;
@@ -497,15 +506,13 @@ CompareResult CompareFolders(const CompareRequest &r,
   bool finalChecksPassed = false;
   try {
     const auto leftLocation = ParseLocation(r.left), rightLocation = ParseLocation(r.right);
+    r.Criteria().Validate();
     if (r.comparePermissions) {
       Need(leftLocation.Local() && rightLocation.Local() && !r.projectCopies && r.checksum,
            "Permission checks require an ordinary SHA-256 comparison of two local folders.");
       result.comparePermissions = true;
     }
     if (r.modificationTimes != ModificationTimeCheck::Off) {
-      Need(r.modificationTimes >= ModificationTimeCheck::Exact &&
-               r.modificationTimes <= ModificationTimeCheck::TwoSeconds,
-           "Choose exact, one-second or two-second modification time comparison.");
       Need(leftLocation.Local() && rightLocation.Local() && !r.projectCopies && r.checksum,
            "Modification time checks require an ordinary SHA-256 comparison of two local folders.");
       result.modificationTimes = r.modificationTimes;
@@ -514,8 +521,6 @@ CompareResult CompareFolders(const CompareRequest &r,
     if (!r.ignoreGlob.empty() || !r.ignoreDirectoryGlob.empty()) {
       Need(leftLocation.Local() && rightLocation.Local() && !r.projectCopies,
            "Name exclusions are available only for ordinary comparisons of two local folders.");
-      ValidateExclusionGlob(r.ignoreGlob);
-      ValidateExclusionGlob(r.ignoreDirectoryGlob);
       if (!r.ignoreGlob.empty())
         ignore.emplace(r.ignoreGlob);
       if (!r.ignoreDirectoryGlob.empty())
