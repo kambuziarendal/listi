@@ -4,7 +4,7 @@
 
 - [First launch and installation](../README.md): install the package, choose a layout and try a copy.
 - [Illustrated tour](user/FEATURES.md): see Listi's main workflows in real Haiku windows.
-- [Workflow guide](user/guide/index.md): find a task, from browsing a folder to checking a transfer.
+- [Workflow guide](user/guide/index.md): find a task, from browsing a folder to checking a transfer. In Listi, choose **Help > Offline workflow guide** and select a chapter to read it without a network connection.
 - [Audiobooks and podcasts](user/AUDIOBOOKS-PODCASTS.md): choose a chapter, resume listening or mark an episode played.
 - [Keyboard shortcuts](user/SHORTCUTS.md): file windows, editors, the terminal and optional Commander keys.
 - [Scripting with hey](user/SCRIPTING.md): address the intended window and pass a selection safely.

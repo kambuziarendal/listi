@@ -19,6 +19,17 @@ int main() {
         "new and older settings both leave Commander shortcuts off");
   check(!live.copyCompletionSound && !other.copyCompletionSound, "new and legacy preferences are silent");
   check(!live.shortcutHints && !other.shortcutHints, "new and legacy settings leave shortcut hints off");
+  check(!live.renameBinding && !other.renameBinding, "default Rename shortcut for new and legacy settings");
+  Preferences custom = live;
+  custom.renameBinding = 2;
+  other.ApplyShared(custom.SharedChanges(&live));
+  Preferences reopenedRename;
+  reopenedRename.Load(other.Save());
+  check(reopenedRename.renameBinding == 2, "custom Rename shortcut survives sharing and reopening");
+  BMessage invalidRename;
+  invalidRename.AddInt32("renameBinding", -1);
+  other.ApplyShared(invalidRename);
+  check(!other.renameBinding, "invalid stored Rename binding safely restores Command+R");
   Preferences hints = live;
   hints.shortcutHints = true;
   other.ApplyShared(hints.SharedChanges(&live));

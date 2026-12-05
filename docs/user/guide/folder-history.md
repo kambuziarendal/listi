@@ -30,6 +30,16 @@ the entire version. Choose the containing folder and name the new copy.
 Restore never merges, overwrites or writes into the original tree or store.
 Browsing history alone does not restore anything.
 
+To keep a particular version, select it on the timeline and click **Protect
+version**. Its label shows **Protected**. To reverse that choice, click
+**Unprotect version**. In the source folder's history window, **Clean up
+versions…** shows how many older, unprotected versions can be removed.
+Cancel keeps them all. **Remove versions** removes their timeline manifests;
+the newest and protected versions stay restorable. Refresh and review again
+if the history changed before confirmation. This is version cleanup, not
+disk-space recovery: stored content objects, which can be shared by several
+versions, are not deleted.
+
 Use a quiet source and a trusted store. This is not an atomic live filesystem
 snapshot or an in-place rollback. For optional scheduled points, see below.
 Identical file bytes share an object independently of the name and BFS attributes. The store
@@ -40,7 +50,7 @@ not ownership, hard-link relationships or volume indexes.
 
 Canceling a save before publication leaves existing points readable. An
 interrupted save can leave complete, unreferenced blobs (or private temporary
-files after a process crash); there is no removal or retention action.
+files after a process crash); version cleanup does not remove these.
 An interrupted restore can leave an incomplete **new** file or folder; Listi reports
 its path and never removes or overwrites an existing destination. Inspect an
 interrupted folder's BFS attributes (for example, with

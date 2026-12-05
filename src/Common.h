@@ -79,6 +79,7 @@ enum : uint32 {
   kCopyToWindow = 'cpwi',
   kCheckCopy = 'ckcp',
   kPhotoCalendar = 'phcl',
+  kPhotoCalendarRecursive = 'phcr',
   kCopy = 'copy',
   kDeferCopy = 'dfcp',
   kMove = 'move',
@@ -99,6 +100,7 @@ enum : uint32 {
   kEdit = 'edit',
   kAll = 'sall',
   kSelectType = 'styp',
+  kSelectDngFamily = 'sdng',
   kSelectPattern = 'spat',
   kSelectFilter = 'sflt',
   kCompareFolders = 'fcmp',
@@ -171,6 +173,22 @@ struct Preferences : WorkspaceLayout {
   std::set<std::string> dismissedMediaHints;
   bool commanderKeys = false, shortcutHints = false;
   bool icons = true, size = true, date = true, alwaysFolderTabs = false;
+  struct RenameBinding {
+    const char *label;
+    char key;
+    uint32 modifiers;
+  };
+  // Stored by index. Keep the default first and append any new choices.
+  inline static constexpr RenameBinding RenameBindings[] = {
+      {"Command+R (default)", 'R', B_COMMAND_KEY},
+      {"Command+Shift+R", 'R', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+M", 'M', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+G", 'G', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+H", 'H', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+J", 'J', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+U", 'U', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+W", 'W', B_COMMAND_KEY | B_SHIFT_KEY}};
+  uint8 renameBinding = 0;
   // Quick overrides are independent of saved layout profiles.
   int32 tviskiptButtons = -1, smidjaButtons = -1;
   bool ActionButtonsVisible() const {

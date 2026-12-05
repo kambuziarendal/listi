@@ -16,7 +16,7 @@ These are Listi’s file-window shortcuts on Haiku. **Command** means the key Ha
 | Command+E | Edit |
 | Command+Shift+C | Copy to other panel |
 | Command+M | Move to other panel |
-| Command+R | Rename |
+| Command+R | Rename (default). Choose another listed combination in **Listi > Settings… > Workflow > Rename shortcut**. |
 | Command+N | New folder |
 | Command+D | Move to Trash |
 | Command+Shift+O | Open with... |

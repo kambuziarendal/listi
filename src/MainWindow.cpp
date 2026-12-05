@@ -31,6 +31,7 @@
 #include <MenuItem.h>
 #include <PopUpMenu.h>
 #include "LayoutIntroduction.h"
+#include "OfflineGuide.h"
 #include "AlbumWindow.h"
 #include "SpokenCommands.h"
 #include "FolderPlayer.h"
@@ -415,6 +416,11 @@ class MainWindow : public Listi::WorkingWindow {
     if (!actionArea->Pending())
       split->Focus();
     Save();
+  }
+  void SyncRenameShortcut() {
+    const auto &binding = Preferences::RenameBindings[prefs.renameBinding];
+    auto *item = menu->FindItem(uint32(kRename));
+    item->SetShortcut(binding.key, binding.modifiers);
   }
   void Apply() {
     for (auto p : panes) {
@@ -956,6 +962,7 @@ class MainWindow : public Listi::WorkingWindow {
     case kSharedPreferences: {
       const Preferences before = prefs;
       prefs.ApplyShared(*m);
+      if (before.renameBinding != prefs.renameBinding) SyncRenameShortcut();
       if (!prefs.embeddedPlayback) Listi::StopFolderPlayback(folderPlayer);
       if (!before.selectionAction.HasSameData(prefs.selectionAction)) toolbar.SyncSelectionAction();
       BMessage changes = prefs.SharedChanges(&before);
@@ -963,6 +970,7 @@ class MainWindow : public Listi::WorkingWindow {
       changes.RemoveName("alwaysFolderTabs");
       changes.RemoveName("operationsInWindow");
       changes.RemoveName("commanderKeys");
+      changes.RemoveName("renameBinding");
       changes.RemoveName("shortcutHints");
       if (!prefs.shortcutHints) HideShortcutHint();
       changes.RemoveName("dismissMediaHint"); // Visibility only; no directory rescan needed.
@@ -982,6 +990,7 @@ class MainWindow : public Listi::WorkingWindow {
         be_app->PostMessage(&delta);
       }
       prefs.ApplyDialog(*m);
+      SyncRenameShortcut();
       if (!prefs.shortcutHints) HideShortcutHint();
       if (!prefs.embeddedPlayback) Listi::StopFolderPlayback(folderPlayer);
       Apply();
@@ -1036,6 +1045,7 @@ public:
           return RunCommanderAction(action, focus);
         }));
 
+    SyncRenameShortcut();
     Apply();
     PublishPlaces();
     split->Focus();
@@ -1169,6 +1179,7 @@ public:
       menu->FindItem(command)->SetEnabled(localFolder);
     menu->FindItem(Listi::kFolderPlay)->SetEnabled(localFolder && prefs.embeddedPlayback);
     menu->FindItem(kPhotoCalendar)->SetEnabled(localFolder);
+    menu->FindItem(kPhotoCalendarRecursive)->SetEnabled(localFolder);
     const bool canOrganize = localFolder && !pane.IsScanning() && pane.FolderIdentity().second >= 0;
     menu->FindItem(Listi::kOrganizeMedia)->SetEnabled(canOrganize);
     menu->FindItem(Listi::kDownloadSubtitles)->SetEnabled(canOrganize &&
@@ -1179,6 +1190,7 @@ public:
         !actionArea->Pending() && Listi::SelectionQuickView::CanOpen(pane));
     menu->FindItem(kInspectFilePair)->SetEnabled(filePage && !actionArea->Pending() &&
         Listi::SelectedPairForInspection(pane).has_value());
+    menu->FindItem(kSelectDngFamily)->SetEnabled(filePage && pane.CanSelectDngFamily());
     for (uint32 preset : {kMusicColumns, kMailColumns}) {
       auto *item = menu->FindItem(preset);
       const int64 revision = filePage ? pane.ColumnPresetRevision(preset) : -1;
@@ -1568,6 +1580,10 @@ public:
     }
     if (HandleFolderTab(*m) || HandleWindowAction(m))
       return;
+    if (m->what == Listi::kOpenOfflineGuide) {
+      Listi::OpenOfflineGuide(m->GetString("chapter", "index.md"));
+      return;
+    }
     if (m->what == kAboutListi) {
       std::string text = "Listi " LISTI_PACKAGE_VERSION "\nBuild: " LISTI_BUILD_ID;
       struct utsname os {};
@@ -2084,8 +2100,9 @@ public:
       if (panel.Current() == PanelPage::Files) Listi::PeekSelectedFolder(*this, pane);
       break;
     case kPhotoCalendar:
+    case kPhotoCalendarRecursive:
       if (panel.Current() == PanelPage::Files && pane.LocationValid() && !pane.IsSearchList() && pane.Path()[0] == '/')
-        Listi::OpenPhotoCalendar(this, pane.Path());
+        Listi::OpenPhotoCalendar(this, pane.Path(), m->what == kPhotoCalendarRecursive);
       break;
     case kShowJobs:
       queue.Show();

@@ -2,6 +2,17 @@
 
 [Workflow guide](index.md)
 
+## Select a DNG with its companions
+
+Select one DNG in a local folder and choose **Select > DNG family (JPEG and
+XMP)**. For example, selecting `IMG_1234.DNG` adds visible files named
+`IMG_1234.jpg`, `IMG_1234.jpeg` or `IMG_1234.xmp` in the same folder.
+The part before the extension must match exactly, including case. Extensions
+are case-insensitive. Hidden rows, folders and links are not added. If no
+companions match, only the DNG stays selected. Use the regular Copy command
+afterward if you want to copy the selection; selecting a DNG alone never
+includes its companions.
+
 ## Shelf and saved collections
 
 **Shelf:** Select local entries and press Command+Shift+Y

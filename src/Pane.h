@@ -73,6 +73,7 @@ public:
   bool HandleSelectionCommand(const BMessage &, InlineAction &,
                               OperationQueue &);
   bool BindFilterSelection(BMessage &) const;
+  bool CanSelectDngFamily() const;
   bool HandleOpenCommand(uint32, const BString &editor,
                          const std::function<void(const std::string &)> &openPreview);
   int64 SelectionRevision() const {
@@ -150,6 +151,8 @@ private:
   SelectionSummary lastSummary;
   int64 selectionRevision = 0;
   void SelectByPattern(const BMessage &, InlineAction &, OperationQueue &);
+  const PaneEntry *SelectedDng() const;
+  void SelectDngFamily();
   std::vector<std::string> attributeColumns;
   // Unremembered visits share these session defaults. Remembering a visit
   // promotes its current choices to that folder instead.

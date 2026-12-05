@@ -78,8 +78,18 @@ void AddFile(std::map<std::string, SpokenGroup>& groups, const fs::path& path,
   if (title.empty()) title = parent.string();
   // A show can feature different episode authors. Its series and directory
   // define it; audiobook authors, on the other hand, distinguish books.
-  const auto key = (podcasts ? "show:" : "book:") + KeyField(singleBook ? path.string() : parent.string())
-                   + KeyField(title) + KeyField(podcasts ? "" : creator);
+  std::string key;
+  if (podcasts) {
+    key = "show:" + KeyField(parent.string()) + KeyField(title) + KeyField("");
+  } else {
+    struct stat node = file;
+    if (!singleBook && (lstat(parent.c_str(), &node) || !S_ISDIR(node.st_mode)))
+      throw std::runtime_error("Audiobook folder changed during scan.");
+    // Display titles may come from the folder name. Only actual album tags
+    // distinguish books within a folder; neither a move nor a rename does.
+    key = "book-node:" + std::to_string(node.st_dev) + ":" + std::to_string(node.st_ino)
+        + ":" + KeyField(meta.tags.album) + KeyField(creator);
+  }
   auto& group = groups[key];
   group.key = key;
   group.title = title;

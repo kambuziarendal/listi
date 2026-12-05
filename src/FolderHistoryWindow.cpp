@@ -11,6 +11,7 @@
 #include "PanelTools.h"
 #include "ViewVisibility.h"
 
+#include <Alert.h>
 #include <Button.h>
 #include <Entry.h>
 #include <FilePanel.h>
@@ -44,6 +45,7 @@ namespace fs = std::filesystem;
 constexpr uint32 kOpen = 'fbop', kChoose = 'fbch', kChosen = 'fbcn', kSave = 'fbsv',
     kCompare = 'fbcm', kLoad = 'fbld', kOlder = 'fbol', kNewer = 'fbnw', kSelect = 'fbse',
     kPickFile = 'fbpf', kPickFolder = 'fbpd', kRestore = 'fbrs', kDone = 'fbdn',
+    kProtect = 'fbpt', kUnprotect = 'fbup', kClean = 'fbcl',
     kCancel = 'fbca', kRefresh = 'fbrf', kSuggest = 'fbsu', kConfirm = 'fbcf', kBack = 'fbbk';
 std::atomic_int active{0};
 
@@ -184,7 +186,7 @@ struct Task {
   std::atomic_bool cancel{false};
   std::mutex lock;
   std::shared_ptr<HistoryStore> store;
-  std::vector<std::string> points;
+  BMessage snapshot;
   HistoryRows rows;
   ComparisonSide saved, current;
   std::string notice, suggestion, file;
@@ -233,6 +235,9 @@ public:
       if (!savedOnly) {
         save = Button("Save version", kSave);
         compare = Button("Compare with current", kCompare);
+        protect = Button("Protect version", kProtect);
+        cleanup = Button("Clean up versions…", kClean);
+        controls.AddGroup(B_HORIZONTAL).Add(protect).Add(cleanup).AddGlue().End();
       }
       one = Button("Restore file…", kPickFile);
       all = Button("Restore folder…", kPickFolder);
@@ -261,11 +266,11 @@ public:
     Clear();
   }
 
-  bool Writing() const { return task && (kind == kRestore || kind == kSave); }
+  bool Writing() const { return task && (kind == kRestore || kind == kSave || kind == kProtect || kind == kUnprotect || kind == kClean); }
 
   void AttachedToWindow() override {
     BGroupView::AttachedToWindow();
-    for (auto *button : {older, newer, choose, refresh, save, compare, cancel, one, all, confirm, back})
+    for (auto *button : {older, newer, choose, refresh, save, compare, protect, cleanup, cancel, one, all, confirm, back})
       if (button) button->SetTarget(this);
     list->SetTarget(this);
     timeline->SetTarget(this);
@@ -291,6 +296,22 @@ public:
       break;
     }
     case kSave: Start(kSave); break;
+    case kProtect:
+      if (protect && protect->IsEnabled() && loaded == Wanted())
+        Start(IsProtected() ? kUnprotect : kProtect);
+      break;
+    case kClean:
+      if (cleanup && cleanup->IsEnabled()) {
+        std::string question = "Remove " + std::to_string(removable) +
+            " older unprotected version(s)? The newest and protected versions stay. "
+            "Stored content objects are retained; this is not disk-space cleanup.";
+        auto *alert = new BAlert("Clean up versions", question.c_str(), "Cancel", "Remove versions",
+                                 nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+        alert->SetShortcut(0, B_ESCAPE);
+        alert->SetDefaultButton(alert->ButtonAt(0));
+        if (alert->Go() == 1) Start(kClean);
+      }
+      break;
     case kCompare:
       if (compare && !task && !loaded.empty() && loaded == Wanted() && SelectedFile())
         Start(kCompare, {}, SelectedFile()->path);
@@ -363,6 +384,10 @@ private:
     auto i = list->CurrentSelection();
     return i >= 0 && size_t(i) < rows.size() && S_ISREG(rows[i].mode) ? &rows[i] : nullptr;
   }
+  bool IsProtected() const {
+    return !Wanted().empty() &&
+        snapshot.GetBool("protected", int32(points.size()) - 1 - timeline->Value(), false);
+  }
   void Clear() {
     while (list->CountItems()) delete list->RemoveItem(list->CountItems() - 1);
     rows.clear();
@@ -378,6 +403,7 @@ private:
       Clear();
     std::string label = id.empty() ? "Saved versions" : PointDate(id) + "  (" +
         std::to_string(i + 1) + "/" + std::to_string(points.size()) + ")";
+    if (IsProtected()) label += " · Protected";
     timeline->SetLabel(label.c_str());
     timeline->SetEnabled(browse && points.size() > 1);
     older->SetEnabled(browse && i > 0);
@@ -387,7 +413,12 @@ private:
     if (actions) {
       SetViewVisible(actions, pendingPoint.empty());
       if (save) save->SetEnabled(!task && bool(store));
-      SetViewVisible(cancel, Writing());
+      if (protect) {
+        protect->SetLabel(IsProtected() ? "Unprotect version" : "Protect version");
+        protect->SetEnabled(!task && pendingPoint.empty() && !loaded.empty() && loaded == id);
+        cleanup->SetEnabled(!task && pendingPoint.empty() && removable > 0);
+      }
+      SetViewVisible(cancel, task && (kind == kRestore || kind == kSave));
       cancel->SetEnabled(task && !task->cancel);
       all->SetEnabled(!task && !loaded.empty() && loaded == id);
       one->SetEnabled(all->IsEnabled() && SelectedFile());
@@ -416,6 +447,7 @@ private:
     auto id = Wanted();
     if (action == kLoad && id.empty()) return;
     auto work = std::make_shared<Task>();
+    if (action == kClean) work->snapshot = snapshot;
     if (active.fetch_add(1) >= 8) {
       --active;
       Status("History readers are busy. Try Refresh shortly.");
@@ -452,13 +484,14 @@ private:
               if (pair.HasString("path") && !history->FolderIdentity().HasSameData(pair))
                 throw std::runtime_error("Configured folders changed. Check automatic history settings.");
             }
-            if (action == kOpen || action == kRefresh || action == kSave) {
+            if (action == kOpen || action == kRefresh || action == kSave || action == kProtect ||
+                action == kUnprotect || action == kClean) {
               if (action == kSave) history->Save(work->cancel);
-              auto found = history->Points();
-              const char *point;
-              for (int32 i = 0; found.FindString("point", i, &point) == B_OK; ++i)
-                work->points.emplace_back(point);
-              std::reverse(work->points.begin(), work->points.end());
+              if (action == kProtect || action == kUnprotect)
+                history->SetProtected(id, action == kProtect);
+              if (action == kClean)
+                work->notice = "Removed " + std::to_string(history->CleanUp(work->snapshot)) + " saved version(s).";
+              work->snapshot = history->Points();
               work->store = std::move(history);
             } else if (action == kLoad) {
               work->rows = DescribeVersion(*history, id, previous, work->notice, work->cancel);
@@ -484,7 +517,7 @@ private:
             work->notice = error.what();
             work->rows.clear();
             work->store.reset();
-            work->points.clear();
+
             work->failed = true;
           }
         }
@@ -512,11 +545,20 @@ private:
       }
       SetViewVisible(choose, false);
       Clear();
-      points = std::move(work->points);
+      snapshot = work->snapshot;
+      points.clear();
+      removable = 0;
+      const char *point;
+      for (int32 i = 0; snapshot.FindString("point", i, &point) == B_OK; ++i) {
+        points.emplace_back(point);
+        if (i > 0 && !snapshot.GetBool("protected", i, true)) ++removable;
+      }
+      std::reverse(points.begin(), points.end());
+      if (kind == kClean) cleanupNotice = work->notice;
       timeline->SetLimits(0, std::max<int32>(1, int32(points.size()) - 1));
       // Refresh retries the selected point if it still exists. Opening a store
       // or saving a new version selects the newest point.
-      const auto selected = kind == kRefresh ? std::find(points.begin(), points.end(), loading)
+      const auto selected = (kind == kRefresh || kind == kProtect || kind == kUnprotect || kind == kClean) ? std::find(points.begin(), points.end(), loading)
                                              : points.end();
       timeline->SetValue(selected != points.end() ? int32(selected - points.begin())
                               : points.empty() ? 0 : int32(points.size()) - 1);
@@ -545,7 +587,9 @@ private:
           list->AddItem(new BStringItem(label.c_str()));
         }
         loaded = loading;
+        if (!cleanupNotice.empty()) Status(cleanupNotice + " " + work->notice);
       }
+      cleanupNotice.clear();
     } else if (kind == kOpen) {
       configuredUnavailable = !savedOnly && !work->manual && !manual;
       choose->SetLabel(configuredUnavailable ? "Automatic history settings…" : "Choose history folder…");
@@ -560,6 +604,10 @@ private:
   const bool savedOnly;
   BButton *older, *newer, *refresh, *choose, *close = nullptr, *save = nullptr,
           *compare = nullptr, *one = nullptr, *all = nullptr, *cancel = nullptr;
+  BButton *protect = nullptr, *cleanup = nullptr;
+  int32 removable = 0;
+  BMessage snapshot;
+  std::string cleanupNotice;
   BSlider *timeline;
   BListView *list;
   BStringView *header, *notice;

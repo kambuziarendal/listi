@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <iterator>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -74,6 +75,11 @@ void FolderView::StoreDetails(BMessage &message) const {
   message.AddBool("ascending", sorting->ascending);
 }
 
+static uint8 ReadRenameBinding(const BMessage &m, uint8 fallback) {
+  int32 value = m.GetInt32("renameBinding", fallback);
+  return value >= 0 && value < int32(std::size(Preferences::RenameBindings)) ? value : 0;
+}
+
 void Preferences::Load(const BMessage &m) {
   WorkspaceLayout::Load(m);
   int32 opening = m.GetInt32("folderOpening", NewWindow);
@@ -114,6 +120,7 @@ void Preferences::Load(const BMessage &m) {
   operationsInWindow = m.GetBool("operationsInWindow", false);
   shortcutHints = m.GetBool("shortcutHints", false);
   commanderKeys = m.GetBool("commanderKeys", false);
+  renameBinding = ReadRenameBinding(m, 0);
   icons = m.GetBool("icons", true);
   size = m.GetBool("size", true);
   date = m.GetBool("date", true);
@@ -209,6 +216,8 @@ BMessage Preferences::SharedChanges(const Preferences *before) const {
     m.AddBool("operationsInWindow", operationsInWindow);
   if (!before || shortcutHints != before->shortcutHints)
     m.AddBool("shortcutHints", shortcutHints);
+  if (!before || renameBinding != before->renameBinding)
+    m.AddInt32("renameBinding", renameBinding);
   if (!before || commanderKeys != before->commanderKeys)
     m.AddBool("commanderKeys", commanderKeys);
   if (!before || alwaysFolderTabs != before->alwaysFolderTabs)
@@ -256,6 +265,7 @@ void Preferences::ApplyShared(const BMessage &m) {
   operationsInWindow = m.GetBool("operationsInWindow", operationsInWindow);
   shortcutHints = m.GetBool("shortcutHints", shortcutHints);
   commanderKeys = m.GetBool("commanderKeys", commanderKeys);
+  renameBinding = ReadRenameBinding(m, renameBinding);
   alwaysFolderTabs = m.GetBool("alwaysFolderTabs", alwaysFolderTabs);
   icons = m.GetBool("icons", icons);
   size = m.GetBool("size", size);
@@ -288,7 +298,7 @@ class PreferencesWindow : public BWindow {
   BPopUpMenu *categories;
   BPopUpMenu *defaultModes[sizeof(kSettingsWorkspaces) /
                            sizeof(kSettingsWorkspaces[0])];
-  BPopUpMenu *folderOpening, *operationsPresentation;
+  BPopUpMenu *folderOpening, *operationsPresentation, *renameShortcut;
   BCheckBox *icons, *size, *date, *buttons, *command, *separateWindows,
             *commanderKeys, *embeddedPlayback, *copySound, *mediaHints, *shortcutHints;
   BTextControl *family, *fontSize, *folders, *files, *links, *editor, *terminal;
@@ -436,9 +446,14 @@ public:
     commanderKeys->SetValue(p.commanderKeys);
     shortcutHints = new BCheckBox("shortcut hints", "Show keyboard shortcuts after mouse actions", nullptr);
     shortcutHints->SetValue(p.shortcutHints);
+    renameShortcut = new BPopUpMenu("Rename shortcut");
+    for (const auto &binding : Preferences::RenameBindings)
+      renameShortcut->AddItem(new BMenuItem(binding.label, nullptr));
+    renameShortcut->ItemAt(p.renameBinding)->SetMarked(true);
     auto workflow = new BGroupView("Workflow", B_VERTICAL);
     BLayoutBuilder::Group<>(workflow)
         .SetInsets(B_USE_WINDOW_SPACING)
+        .Add(new BMenuField("rename shortcut", "Rename shortcut:", renameShortcut))
         .Add(buttons)
         .Add(command)
         .Add(new BMenuField("operations presentation", "File operations:",
@@ -532,6 +547,7 @@ public:
     prefs.copyCompletionSound = copySound->Value();
     prefs.showMediaFolderHints = mediaHints->Value();
     prefs.shortcutHints = shortcutHints->Value();
+    prefs.renameBinding = renameShortcut->IndexOf(renameShortcut->FindMarked());
     prefs.commanderKeys = commanderKeys->Value();
     prefs.font = selectedFont;
     prefs.font.SetSize(n);

@@ -225,6 +225,11 @@ Month or Year, then choose a date and a filename to see its image. The calendar
 reads this folder only. It uses the JPEG EXIF capture date, not the file's
 modification time; images without a valid capture date appear under **Unknown**.
 
+Choose **Listi > Photo calendar including subfolders…** to include images in
+nested folders. Entries show paths relative to the starting folder, so files
+with the same name in different folders remain distinct. The calendar does not
+follow symbolic links or change the source files.
+
 ## Organize media
 
 Choose **Files > Organize media…** in a local folder, including a mixed one.

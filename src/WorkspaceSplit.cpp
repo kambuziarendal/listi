@@ -211,6 +211,7 @@ bool WorkspaceSplit::AllowsCommand(uint32 action) const {
   case kBulkRename: case kNewFile: case kMkdir: case kAddArchive: case kRemoveArchive:
   case kMusicColumns: case kMailColumns:
   case kSelectType: case kSelectPattern: case kSelectFilter:
+  case kSelectDngFamily:
   case Listi::kApplyPattern: case kNetwork:
     return Panel(source).Current() == PanelPage::Files;
   case kAll: case kNone: case kInvert:

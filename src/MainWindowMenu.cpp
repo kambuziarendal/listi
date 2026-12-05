@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ShortcutHintInput.h"
 #include "MainWindowMenu.h"
+#include "OfflineGuide.h"
 #include "MediaFolderKindWindow.h"
 #include "MediaOrganizer.h"
 #include "SubtitleDownloadWindow.h"
@@ -81,6 +82,7 @@ MainWindowMenu::MainWindowMenu() : BMenuBar("menu") {
   windows->AddItem(tabs);
   AddItem(windows);
   auto *help = new Listi::ShortcutMenu<BMenu>("Help");
+  help->AddItem(Listi::MakeOfflineGuideMenu());
   AddCommand(help, "About Listi…", kAboutListi);
   AddCommand(help, "Layout introduction…", Listi::kShowLayoutGuide);
   AddItem(help);
@@ -179,6 +181,7 @@ void MainWindowMenu::AddSelectMenu() {
   AddCommand(select, "None", kNone, 'A', B_SHIFT_KEY);
   AddCommand(select, "Invert", kInvert, 'I');
   AddCommand(select, "Same file type", kSelectType);
+  AddCommand(select, "DNG family (JPEG and XMP)", kSelectDngFamily);
   AddCommand(select, "By pattern…", kSelectPattern);
   AddCommand(select, "Use filter as selection", kSelectFilter);
   collectionRules = new BMenu("Apply saved name rule");
@@ -300,6 +303,7 @@ void MainWindowMenu::AddListiMenu() {
   view->AddItem(terminalMenu);
   AddCommand(view, "Peek inside folder…", kPeekFolder);
   AddCommand(view, "Photo calendar…", kPhotoCalendar);
+  AddCommand(view, "Photo calendar including subfolders…", kPhotoCalendarRecursive);
   AddCommand(view, "Operations", kShowJobs, 'O');
   AddCommand(view, "Jobs in all windows…", Listi::kOpenLiveJobs);
   AddCommand(view, "Pending job decisions…", Listi::kOpenDecisions);

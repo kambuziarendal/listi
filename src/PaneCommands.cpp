@@ -19,6 +19,13 @@
 
 namespace {
 constexpr uint32 kPreviewPattern = 'sppv';
+
+bool IsLocalRegularRow(const PaneEntry &row) {
+  // The local scanner marks special files as size-unknown and links as kind 2.
+  return !row.parent && !row.unmountedDisk && !row.directory && row.kind == 0 &&
+      row.sizeKnown && row.device >= 0 && row.node >= 0 &&
+      !row.path.empty() && row.path.front() == '/';
+}
 }
 
 void Pane::BindTransferDestination(Listi::Job &job) const {
@@ -52,6 +59,46 @@ bool Pane::BindFilterSelection(BMessage &command) const {
       command.AddInt32("filterMode", static_cast<int32>(FilterMode())) == B_OK;
 }
 
+const PaneEntry *Pane::SelectedDng() const {
+  if (!FilterModesAvailable() || SelectionRevision() < 0 ||
+      directoryRefreshPending || refreshPending || mediaReadSuspended)
+    return nullptr;
+  const auto *row = entries.OnlySelected();
+  return row && IsLocalRegularRow(*row) && FileTypeKey(row->name) == ".dng"
+      ? row : nullptr;
+}
+
+bool Pane::CanSelectDngFamily() const {
+  return SelectedDng() != nullptr;
+}
+
+void Pane::SelectDngFamily() {
+  const auto *raw = SelectedDng();
+  if (!raw) {
+    SetStatus("Select one local DNG file. Selection unchanged.");
+    return;
+  }
+
+  const std::string_view stem = std::string_view(raw->name).substr(0, raw->name.rfind('.'));
+  std::vector<std::string> paths{raw->path};
+  for (const auto *row : entries.Visible()) {
+    const std::string_view name = row->name;
+    const size_t dot = name.rfind('.');
+    if (dot != stem.size() || name.substr(0, dot) != stem || !IsLocalRegularRow(*row))
+      continue;
+    const auto type = FileTypeKey(row->name);
+    if (type == ".jpg" || type == ".jpeg" || type == ".xmp")
+      paths.push_back(row->path);
+  }
+
+  if (paths.size() == 1) {
+    SetStatus("No visible JPEG or XMP companions. Selection unchanged.");
+    return;
+  }
+  entries.SetSelection(paths, raw->path);
+  SendSelection();
+}
+
 bool Pane::HandleSelectionCommand(const BMessage &request, InlineAction &prompt,
                                   OperationQueue &queue) {
   switch (request.what) {
@@ -81,6 +128,9 @@ bool Pane::HandleSelectionCommand(const BMessage &request, InlineAction &prompt,
       PostMainWindowNotice(
           "Choose a file with a filename extension. Only visible files of that "
           "type are selected; folders and links are excluded.");
+    return true;
+  case kSelectDngFamily:
+    SelectDngFamily();
     return true;
   case kAll:
   case kNone:

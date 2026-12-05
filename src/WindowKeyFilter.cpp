@@ -6,6 +6,8 @@
 #include "Pane.h"
 #include "TerminalPanel.h"
 #include <Clipboard.h>
+#include <MenuBar.h>
+#include <MenuItem.h>
 #include <TextView.h>
 #include <Window.h>
 #include <cstring>
@@ -121,6 +123,17 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
       if (edit) {
         Looper()->PostMessage(edit, text);
         return B_SKIP_MESSAGE;
+      }
+      // A custom Rename accelerator belongs to the file panel, not to the
+      // path/filter field. Consult the actual menu binding, not a second list.
+      constexpr uint32 chordMask = B_COMMAND_KEY | B_SHIFT_KEY | B_OPTION_KEY | B_CONTROL_KEY;
+      if ((modifiers & chordMask) == (B_COMMAND_KEY | B_SHIFT_KEY)) {
+        auto *bar = window->KeyMenuBar();
+        auto *rename = bar ? bar->FindItem(uint32(kRename)) : nullptr;
+        uint32 bound = 0;
+        const int32 upper = key >= 'a' && key <= 'z' ? key - 'a' + 'A' : key;
+        if (rename && rename->Shortcut(&bound) == upper && (bound & B_SHIFT_KEY))
+          return B_SKIP_MESSAGE;
       }
       // Do not invoke file actions while editing a path, filter or command.
       // Command+F remains available to enter the active pane's name filter.

@@ -274,9 +274,15 @@ public:
     if (VerifyingManifest(action) || action == kReceipt) {
       table = new AdaptiveColumnList("manifest rows", B_WILL_DRAW | B_NAVIGABLE, B_FANCY_BORDER);
       table->SetSortingEnabled(false);
-      table->AddColumn(new BStringColumn("File", 300, 100, 2000, B_TRUNCATE_MIDDLE), 0);
-      table->AddColumn(new BStringColumn("Result", 100, 70, 300, B_TRUNCATE_END), 1);
+      constexpr float fileWidth = 300, resultWidth = 100;
+      table->AddColumn(new BStringColumn("File", fileWidth, 100, 2000, B_TRUNCATE_MIDDLE), 0);
+      table->AddColumn(new BStringColumn("Result", resultWidth, 70, 300, B_TRUNCATE_END), 1);
       table->AddColumn(new BStringColumn("Details", 290, 100, 2000, B_TRUNCATE_END), 2);
+      if (VerifyingManifest(action)) {
+        // Keep File and Result visible together, with room for the list margin
+        // and vertical scrollbar. Details may be reached by scrolling.
+        table->SetExplicitMinSize(BSize(fileWidth + resultWidth + 40, B_SIZE_UNSET));
+      }
       layout.Add(table);
       if (VerifyingManifest(action)) PostMessage(kRun);
     }
