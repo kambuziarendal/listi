@@ -6,9 +6,11 @@ For delivered changes, see the [changelog](../../CHANGELOG.md). For unresolved s
 
 ## Next file-management work
 
+The next navigation increments are **Recently modified**, **filename search as you type**, and **linked panels**. See the [ordered implementation plan](../development/file-workflow-delivery.md) for scope, test cases, and later work; this is not a release announcement.
+
 | Task | Available now | Possible next increment |
 | --- | --- | --- |
-| Convert plain text | The local text editor preserves the existing UTF-8 encoding and line endings when saving. | Select text files in a panel and create copies with a different character encoding, line ending convention, or both. For example, convert Windows-1252 with CRLF to UTF-8 with LF without losing characters or overwriting the originals. |
+| Convert plain text | The local text editor preserves the existing UTF-8 encoding and line endings when saving. Separate installed candidates also produced verified new files in Windows-1252, UTF-8 and UTF-16 with selected line endings; this is not a claim about the published package. | Qualify the integrated conversion flow and add CSV ↔ TSV as a separate case that preserves quoted fields. |
 | Compare folders in one direction | Read-only missing rows for local folders, local ZIP or plain TAR, GitHub snapshots and positively validated FTP listings. Selected missing-file copies from eligible sources are a separate confirmed action; TAR is display-only. | Extend one safe adapter or copy case at a time, without automatic sync or deletion. |
 | Tag a selection | Search can preview typed BFS attribute changes and report outcomes for individual results. | Reuse the preview for a selection made directly in a file panel. |
 | Check a transfer | Local copy checks include known FAT32 size and filename limits. Local copy conflict previews can skip verified identical files or apply the chosen size or date rule. A preview does not reserve a name. | Add compatibility checks where the destination's actual rules are known. Never use size alone as proof of a partial or identical copy. |
