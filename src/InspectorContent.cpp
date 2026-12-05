@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "PlaybackPolicy.h"
 #include "InspectorContent.h"
+#include "DocxExcerpt.h"
+#include "XlsxExcerpt.h"
 #include "ImagePreview.h"
 #include "VirtualFile.h"
 #include <Bitmap.h>
@@ -50,6 +52,15 @@ Input::Input(const std::string &path, off_t limit)
   if (fd >= 0)
     close(fd);
   throw std::runtime_error("Preview requires a readable regular file within the size limit");
+}
+
+std::string Input::ReadOfficeExcerpt(Kind kind, const std::function<bool()> &proceed, bool &truncated) const {
+  if (kind == Kind::Xlsx) return Listi::ReadXlsxExcerpt(fd, length, proceed, truncated);
+  return Listi::ReadDocxExcerpt(fd, length, proceed, truncated);
+}
+
+Listi::SlideExcerpt Input::ReadSlide(int page, const std::function<bool()> &proceed) const {
+  return Listi::ReadPptxSlide(fd, length, page, proceed);
 }
 
 bool Input::MatchesNode(int64 device, int64 inode) const {
@@ -412,6 +423,9 @@ Kind Identify(const std::string &leaf, Input &input) {
     if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
   constexpr size_t probeSize = 1024;
   const auto bytes = ReadPrefix(input, probeSize + 1);
+  if (ext == "pptx") return Kind::Pptx;
+  if (ext == "xlsx") return Kind::Xlsx;
+  if (ext == "docx") return Kind::Docx;
   // EPUB OCF requires the first ZIP local header to name an uncompressed
   // mimetype entry without extra fields. Do not hand arbitrary ZIPs to MuPDF.
   if (bytes.size() >= 58 && bytes.compare(0, 4, "PK\003\004", 4) == 0 &&

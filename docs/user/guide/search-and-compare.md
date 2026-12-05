@@ -36,6 +36,21 @@ local volume. It does not follow symbolic links or enter Trash. **Stop scan**
 keeps the rows received so far. A stopped scan, unreadable branch or scan limit
 (5,000 results or 250,000 entries examined) is reported as incomplete.
 
+To look up filenames when their source is disconnected, choose **Listi > Offline
+file catalog...**. Check **Source folder** and click **Catalog folder**. Listi
+saves one snapshot of regular filenames, including subfolders on the same local
+volume. **Replace catalog** takes a new snapshot; an incomplete scan does not
+replace the old one. The limits are 5,000 files and 512 KiB of relative names.
+After reopening Listi, enter part of a filename in **Name contains** and click
+**Search catalog**. Results are last-known paths, not files you can open.
+An offline source stays searchable. Listi does not check each file or monitor
+the folder. Once the same source returns at its original path, **Refresh catalog**
+rescans that saved folder and reapplies your name search, regardless of the
+folder shown in **Source folder**. An unavailable or replaced source does not
+overwrite the snapshot. Across a changed mount ID, recognition requires a BFS
+snapshot with matching volume and folder identity; older snapshots do not
+contain the volume proof. Use **Replace catalog** to explicitly choose a source.
+
 Select a local regular file and choose its format explicitly: **Listi > Import selected line-separated path list…** for one LF-terminated path per line, or **Import selected NUL path list…** for NUL-terminated paths. Use NUL when a name contains a newline. Line mode preserves spaces, quotes, shell characters and carriage returns literally; it does not strip CR or interpret escapes. Pick the working folder explicitly: relative paths use that folder; absolute paths keep their location. The panel lists available entries in input order and names missing or unavailable entries separately. Newlines in names display as `\n`; names are never interpreted as commands. **Copy references** follows visible row order; **Show original** rechecks file identity. A missing final delimiter, an empty record, a NUL inside a line or a read limit makes the import incomplete. Only complete preceding records are shown. Even a complete list says nothing about the producing command's exit status. **Close list** returns to the files.
 
 In **Smiðja**, **Listi > Find files** (Command+Shift+F) opens **Search** in the active panel. Enter a name fragment and press Enter. Click **Files** to return to the same file list, then **Search** to resume without restarting. **Quick view** opens **Preview** in the opposite panel. Close a tool with **×**; closing the last tool removes the tab row. Outside Smiðja, Find files still opens its own window.
@@ -82,6 +97,13 @@ Rows show individual outcomes. A failure does not undo successful rows and
 is not counted as a verified save. Inspect any reported recovery record
 before retrying an uncertain write; preview again before applying again.
 
+In **Find files**, run a non-live search to completion, enter a new **Collection name**
+and click **Save results as collection**. This saves all displayed hits in their current
+order, not just the selected rows. It does not rerun the search, replace an existing
+collection or change the working Shelf. If any reference cannot be verified or the
+result exceeds the Shelf limit (1024 entries), nothing is saved. Reopen the saved
+set from **Show Shelf > Collections > Open in main-window tab**.
+
 Advanced BFS queries can subscribe to live changes. Search results refer to
 original files: deleting a result's file deletes the original. Right-click a result and choose **Show original in panel** to reveal that specific entry.
 
@@ -96,8 +118,29 @@ have matches the query did not reach.
 Names are searched by default. For text inside files, select **Search file contents**,
 enter literal text and press **Search**. This checks ordinary files in the chosen
 folder and its subfolders, respects the file filters, and does not follow links.
-It matches case-sensitive bytes, not wildcards or regular expressions. No index,
-decoding or document-text extraction is used; this can read entire files.
+It matches case-sensitive bytes, not wildcards or regular expressions. For local **.odt** documents it searches paragraph and heading text in the
+document body, including styled spans, links, lists and table cells. Matches
+do not cross paragraphs. Metadata, styles, filenames and embedded objects are
+not body text. Encrypted or unsupported
+documents are reported as skipped. The reader handles ordinary ZIP packages up
+to 256 MiB, with a content.xml and extracted text of at most 4 MiB each.
+Other file types use the existing literal byte search.
+
+**Use persistent content index** optionally remembers signatures of small local
+BFS files (3 bytes to 64 KiB). A new Listi process can use those signatures,
+even for a different search phrase. For ODT files within that size range, the
+signature is built from decoded paragraphs, never from raw ZIP bytes. When
+the signature rules out the phrase, Listi skips extraction; a possible match
+still requires decoding and checking the body. The search report counts ODT
+extraction attempts (including unsuccessful ones). The status counts files the index ruled
+out and files newly indexed. Possible matches are always read and checked;
+short phrases, large files, unsupported revisions or an unavailable index use
+ordinary scanning. Each search still walks the selected folders and verifies
+current file access and revision. There is no background indexing. The private
+cache stores hashed file revisions and byte-trigram signatures, not names,
+search terms or full text. It uses at most 4,096 slots (about 1.5 MiB); slots
+can be reused. Remove `Listi_content_trigrams_v1` in the user cache directory
+with Listi closed to clear it.
 Unreadable or changing files can make the result incomplete. Turn the option off
 to return to name search. Archive-internal, remote and multi-volume search are
 not supported.
@@ -396,6 +439,15 @@ Choose a match mode, then **Scan**:
 
 - **Same contents (SHA-256)** is the default. Listi reads regular files with
   a shared size and groups matching SHA-256 digests, regardless of filename.
+  Within each group, the first path whose BFS attributes can be read is the
+  reference. Each other path shows whether its attributes match in name, type
+  and value. Differences name up to eight attributes. **Not verified** does
+  not mean the attributes match. A content match alone is not a reason to
+  discard a copy. For JPEG, DNG, PNG and TIFF filenames the report also checks
+  same-folder XMP sidecars. The stem must match exactly; the extension ignores
+  case. Each verified sidecar is compared by SHA-256 to the first verified
+  sidecar in that group. Missing, ambiguous or unverified sidecars are not
+  matches. This compares sidecar bytes, not the entire photo family.
 - **Same file name (exact)** compares only the filename, including its extension.
   Names must match byte for byte, including case: `Report.txt` is different
   from `report.txt`. Files can have different sizes and bytes. This mode checks

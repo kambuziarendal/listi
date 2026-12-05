@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "DuplicateReview.h"
+#include "DuplicateAttributes.h"
+#include "DuplicateSidecars.h"
+#include <optional>
 #include "ChecksumManifest.h"
 #include "ManifestFiles.h"
 #include <dirent.h>
@@ -16,6 +19,7 @@ namespace {
 struct Scan {
   const TransferControl &control;
   DuplicateReview result;
+  DuplicateSidecars sidecars;
   std::set<std::string> directories;
   std::map<off_t, std::vector<DuplicateFile>> sizes;
   std::map<std::string, std::vector<DuplicateFile>> names;
@@ -43,12 +47,14 @@ struct Scan {
     fd.fd = -1; // fdopendir owns the descriptor.
     directories.insert(path);
     const int current = dirfd(dir.get());
+    bool complete = true;
     for (;;) {
       control.Check();
       errno = 0;
       auto *entry = readdir(dir.get());
       if (!entry) {
         if (errno) Skip(path + ": " + strerror(errno));
+        else if (complete && result.mode == DuplicateMode::Contents) sidecars.CompleteFolder(path, opened);
         break;
       }
       std::string name(entry->d_name);
@@ -58,13 +64,17 @@ struct Scan {
       struct stat st;
       if (fstatat(current, name.c_str(), &st, AT_SYMLINK_NOFOLLOW)) {
         Skip(child + ": " + strerror(errno));
-      } else if (st.st_dev != device) {
+        complete = false;
+        continue;
+      }
+      if (result.mode == DuplicateMode::Contents) sidecars.Observe(child, name, st);
+      if (st.st_dev != device) {
         Skip(child + ": mounted volume not traversed.");
       } else if (S_ISDIR(st.st_mode)) {
         List(current, name.c_str(), child, device, depth + 1);
       } else if (S_ISREG(st.st_mode)) {
         auto &bucket = result.mode == DuplicateMode::ExactName ? names[name] : sizes[st.st_size];
-        bucket.push_back({std::move(child), st});
+        bucket.push_back({std::move(child), st, {}, {}});
       }
     }
   }
@@ -127,14 +137,34 @@ DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const 
   // descriptors and compares its currently opened revision with the listing.
   // It does not read payload bytes: name and size matches are not content matches.
   for (auto &group : scan.result.groups) {
-    group.erase(std::remove_if(group.begin(), group.end(), [&](const DuplicateFile &file) {
+    std::sort(group.begin(), group.end(), [](const auto &a, const auto &b) { return a.path < b.path; });
+    std::optional<DuplicateAttributes> reference;
+    std::vector<DuplicateFile> verified;
+    for (auto &file : group) {
       control.Check();
+      std::optional<DuplicateAttributes> attrs;
+      if (mode == DuplicateMode::Contents) {
+        try { attrs = ReadDuplicateAttributes(root.fd, file, control); }
+        catch (const Cancelled &) { throw; }
+        catch (const std::exception &e) { file.attributeComparison = std::string("not verified: ") + e.what(); }
+      }
       try {
         CheckNamed(root.fd, "/", file.path.substr(1), file.revision);
-        return false;
-      } catch (const std::exception &e) { scan.Skip(file.path + ": " + e.what()); return true; }
-    }), group.end());
-    std::sort(group.begin(), group.end(), [](const auto &a, const auto &b) { return a.path < b.path; });
+      } catch (const std::exception &e) {
+        scan.Skip(file.path + ": " + e.what());
+        continue;
+      }
+      if (attrs) {
+        if (reference) file.attributeComparison = CompareDuplicateAttributes(*reference, *attrs);
+        else {
+          file.attributeComparison = "reference (" + std::to_string(attrs->size()) + " attributes)";
+          reference = std::move(attrs);
+        }
+      }
+      verified.push_back(std::move(file));
+    }
+    if (mode == DuplicateMode::Contents && verified.size() > 1) scan.sidecars.Compare(root.fd, verified, control);
+    group = std::move(verified);
   }
   auto &groups = scan.result.groups;
   groups.erase(std::remove_if(groups.begin(), groups.end(), [](const auto &g) { return g.size() < 2; }), groups.end());

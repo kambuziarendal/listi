@@ -27,14 +27,45 @@
 #include <set>
 #include <sstream>
 #include <strings.h>
+#include <utility>
 namespace {
 struct NameField : BStringField {
   PaneEntry *entry;
   explicit NameField(PaneEntry *e) : BStringField(e->name.c_str()), entry(e) {}
 };
+// Group real file rows, not selectable stand-in rows. Every sortable field
+// points at the same row-owned label, so changing the primary header (including
+// a BFS attribute) changes only the ordering within each type.
+std::string GroupLabel(const PaneEntry &entry) {
+  if (entry.parent) return {};
+  if (entry.kind == 2) return "Links";
+  if (entry.directory) return "Folders";
+  const auto suffix = FileTypeKey(entry.name);
+  return suffix.empty() ? "No extension" : suffix;
+}
 struct FileRow : BRow {
   PaneEntry *entry;
-  FileRow(PaneEntry *e, float height) : BRow(height), entry(e) {}
+  const std::string group;
+  FileRow(PaneEntry *e, float height, bool grouped)
+      : BRow(height), entry(e), group(grouped ? GroupLabel(*e) : std::string()) {}
+};
+template<class Field> struct GroupField : Field {
+  const std::string &group;
+  template<class... Args> GroupField(const std::string &label, Args&&... args)
+      : Field(std::forward<Args>(args)...), group(label) {}
+};
+template<class Column, class Field> class GroupColumn : public Column {
+public:
+  using Column::Column;
+  int CompareFields(BField *a, BField *b) override {
+    const auto &left = static_cast<GroupField<Field> *>(a)->group;
+    const auto &right = static_cast<GroupField<Field> *>(b)->group;
+    if (!left.empty() || !right.empty()) {
+      const int compared = left.compare(right);
+      if (compared) return compared < 0 ? -1 : 1;
+    }
+    return Column::CompareFields(a, b);
+  }
 };
 struct AttributeField : BStringField {
   enum Kind { Unavailable, Number, Timestamp, Text };
@@ -162,6 +193,14 @@ public:
       const float width = v->StringWidth(failed) + 8;
       v->DrawString(failed, BPoint(r.right - width, r.top + r.Height() / 2 + prefs.font.Size() / 3));
       r.right -= width;
+    }
+    const auto &group = static_cast<GroupField<NameField> *>(f)->group;
+    if (!group.empty() && r.Width() > 72) {
+      BString label(group.c_str());
+      v->TruncateString(&label, B_TRUNCATE_END, r.Width() * 0.35f);
+      const float x = r.right - 4 - v->StringWidth(label.String());
+      v->DrawString(label.String(), BPoint(x, r.top + r.Height() / 2 + prefs.font.Size() / 3));
+      r.right = x - 6;
     }
     BStringColumn::DrawField(f, r, v);
     if (hoverPath == n->entry->path)
@@ -373,11 +412,11 @@ public:
       : AdaptiveColumnList("files", B_WILL_DRAW | B_NAVIGABLE | B_DRAW_ON_CHILDREN,
                         B_FANCY_BORDER),
         pane(p), model(state) {
-    name = new NameColumn(p, state, prefs);
+    name = new GroupColumn<NameColumn, NameField>(p, state, prefs);
     name->batchTarget = ScrollView();
     AddColumn(name, 0);
-    size = new SizeColumn(prefs.font);
-    date = new DateColumn(prefs.font);
+    size = new GroupColumn<SizeColumn, SizeField>(prefs.font);
+    date = new GroupColumn<DateColumn, DateField>(prefs.font);
     AddColumn(size, 1);
     AddColumn(date, 2);
     SetSelectionMode(B_MULTIPLE_SELECTION_LIST);
@@ -688,7 +727,7 @@ public:
       attributes.pop_back();
     }
     for (size_t i = keep; i < names.size(); ++i) {
-      auto column = new AttributeColumn(names[i].c_str());
+      auto column = new GroupColumn<AttributeColumn, AttributeField>(names[i].c_str());
       list->AddColumn(column, 3 + attributes.size());
       attributes.push_back(column);
     }
@@ -734,15 +773,15 @@ public:
       auto entry = visible[i];
       if (rows.count(entry->path))
         continue;
-      auto row = new FileRow(entry, std::max(22.f, prefs.font.Size() + 9));
-      row->SetField(new NameField(entry), 0);
-      row->SetField(new SizeField(entry->directory || !entry->sizeKnown
+      auto row = new FileRow(entry, std::max(22.f, prefs.font.Size() + 9), list->pane->GroupedByType());
+      row->SetField(new GroupField<NameField>(row->group, entry), 0);
+      row->SetField(new GroupField<SizeField>(row->group, entry->directory || !entry->sizeKnown
                                       ? -1
                                       : entry->size),
                     1);
-      row->SetField(new DateField(entry->modified, entry->HasModified()), 2);
+      row->SetField(new GroupField<DateField>(row->group, entry->modified, entry->HasModified()), 2);
       for (size_t i = 0; i < attributes.size(); ++i)
-        row->SetField(new AttributeField(i < entry->attributeCells.size()
+        row->SetField(new GroupField<AttributeField>(row->group, i < entry->attributeCells.size()
                                             ? entry->attributeCells[i]
                                             : AttributeCellPreview{}),
                       3 + i);

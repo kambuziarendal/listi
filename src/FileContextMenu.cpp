@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ShortcutHintInput.h"
 #include "BoardStatus.h"
+#include "TextConvert.h"
 #include "FileContextMenu.h"
 #include "Common.h"
 #include "RecordingMatchWindow.h"
@@ -57,6 +58,7 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
   views->AddSeparatorItem();
   add(*views, "Music columns (Artist, Title, Album, Track)", kMusicColumns,
       options.musicColumnsAvailable, 0, options.musicColumnsShown);
+  add(*views, "Group by file type", kGroupByType, options.view == 0 && options.folderLocal, 0, options.groupByType && options.view == 0);
   add(*views, "Remember view for this folder", kRememberView, true, 0,
       options.rememberView);
   add(*views, "Use pane view for this folder", kForgetView, options.rememberView);
@@ -130,6 +132,16 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
         lanes->AddItem(item);
       }
       menu.AddItem(lanes);
+    }
+    if (options.convertText) {
+      auto *formats = new BMenu("Convert text to new file");
+      for (int option = 0; const char *label = Listi::TextConversionLabel(option); ++option) {
+        if (option == 4) formats->AddSeparatorItem();
+        auto *message = new BMessage(Listi::kConvertText);
+        message->AddInt32("value", option);
+        formats->AddItem(new BMenuItem(label, message));
+      }
+      menu.AddItem(formats);
     }
     add("Edit", kEdit, single && (local || options.archiveRemove));
     const std::string typeLabel =

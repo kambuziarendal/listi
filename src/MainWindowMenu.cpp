@@ -9,6 +9,8 @@
 #include "GitHubAccount.h"
 #include "WorkspaceSplit.h"
 #include "SelectionQuickView.h"
+#include "SavedSearches.h"
+#include "ShelfCollectionTab.h"
 #include "Common.h"
 #include "FlatView.h"
 #include "PathListPanel.h"
@@ -26,6 +28,7 @@
 #include "WorkingSets.h"
 #include <MenuItem.h>
 #include <cstring>
+#include <memory>
 #include "WindowOverview.h"
 
 namespace {
@@ -178,7 +181,34 @@ void MainWindowMenu::AddSelectMenu() {
   AddCommand(select, "Same file type", kSelectType);
   AddCommand(select, "By pattern…", kSelectPattern);
   AddCommand(select, "Use filter as selection", kSelectFilter);
+  collectionRules = new BMenu("Apply saved name rule");
+  collectionRules->SetEnabled(false);
+  select->AddItem(collectionRules);
+  collectionSizeRules = new BMenu("Apply saved size rule");
+  collectionSizeRules->SetEnabled(false);
+  select->AddItem(collectionSizeRules);
   AddItem(select);
+}
+
+void MainWindowMenu::SetCollectionRules(const Listi::SavedSearches &searches,
+                                        const BMessenger &collection) {
+  for (auto *menu : {collectionRules, collectionSizeRules})
+    while (auto *item = menu->RemoveItem(int32(0)))
+      delete item;
+  if (collection.IsValid()) {
+    for (const auto &rule : searches.Items()) {
+      const bool sizeRule = rule.IsCollectionSizeRule();
+      if (!sizeRule && !rule.IsCollectionNameRule()) continue;
+      BMessage criteria;
+      auto command = std::make_unique<BMessage>(Listi::kApplyCollectionRule);
+      if (!rule.WriteTo(criteria) || command->AddMessage("rule", &criteria) != B_OK ||
+          command->AddMessenger("collection", collection) != B_OK) continue;
+      auto *menu = sizeRule ? collectionSizeRules : collectionRules;
+      menu->AddItem(new BMenuItem(rule.name.c_str(), command.release()));
+    }
+  }
+  collectionRules->SetEnabled(collectionRules->CountItems() > 0);
+  collectionSizeRules->SetEnabled(collectionSizeRules->CountItems() > 0);
 }
 
 void MainWindowMenu::AddViewMenu() {
@@ -249,6 +279,7 @@ void MainWindowMenu::AddListiMenu() {
   AddCommand(view, "Refresh", kRefresh, 'L');
   AddCommand(view, "Filter names", kFilter, 'F');
   AddCommand(view, "Find files...", kSearch, 'F', B_SHIFT_KEY);
+  AddCommand(view, "Offline file catalog...", kOfflineCatalog);
   AddCommand(view, "Find similar files…", kFindSimilar);
   AddCommand(view, "Import selected line-separated path list…", Listi::kImportLineList);
   AddCommand(view, "Import selected NUL path list…", Listi::kImportPathList);

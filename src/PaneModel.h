@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "FileOperation.h"
+#include "PaneSort.h"
 #include "DiskActions.h"
 #include "FolderCompareInspection.h"
 #include <cstdint>
@@ -37,10 +38,7 @@ struct PaneEntry {
   bool unmountedDisk = false;
 };
 std::string FileTypeKey(const std::string &name);
-struct PaneSort {
-  int column = 0;
-  bool ascending = true;
-};
+
 struct SelectionSummary {
   size_t visible = 0, selected = 0, files = 0, folders = 0, links = 0,
          unknown = 0;

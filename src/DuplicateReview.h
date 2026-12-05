@@ -9,6 +9,7 @@ enum class DuplicateMode { Contents, ExactName, Size };
 struct DuplicateFile {
   std::string path;
   struct stat revision;
+  std::string attributeComparison, xmpComparison;
 };
 struct DuplicateReview {
   std::vector<std::vector<DuplicateFile>> groups;

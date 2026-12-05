@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+#include "TextEncoding.h"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+
+namespace Listi {
+namespace {
+// Unicode assignments for Windows-1252 bytes 80..9F. Zero marks an undefined byte.
+constexpr std::array<uint16_t, 32> high = {
+    0x20ac,0,0x201a,0x0192,0x201e,0x2026,0x2020,0x2021,0x02c6,0x2030,0x0160,0x2039,0x0152,0,0x017d,0,
+    0,0x2018,0x2019,0x201c,0x201d,0x2022,0x2013,0x2014,0x02dc,0x2122,0x0161,0x203a,0x0153,0,0x017e,0x0178};
+
+uint32_t Decode(FILE *in, int first, TextEncoding encoding) {
+  if (first < 0x80) return first;
+  if (encoding == TextEncoding::Windows1252) {
+    if (first >= 0xa0) return first;
+    if (high[first - 0x80]) return high[first - 0x80];
+    throw std::runtime_error("Undefined Windows-1252 input byte.");
+  }
+  if (first < 0xc2 || first > 0xf4) throw std::runtime_error("Invalid UTF-8 input.");
+  const int count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+  uint32_t cp = first & (0x7f >> (count + 1));
+  for (int i = 0; i < count; ++i) {
+    int next = getc(in);
+    if (next < 0x80 || next > 0xbf) throw std::runtime_error("Invalid or incomplete UTF-8 input.");
+    cp = (cp << 6) | (next & 63);
+  }
+  if ((count == 2 && cp < 0x800) || (count == 3 && cp < 0x10000) ||
+      (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) throw std::runtime_error("Invalid UTF-8 input.");
+  return cp;
+}
+
+void Encode(std::string &out, uint32_t cp, TextEncoding encoding) {
+  if (cp < 0x80) {
+    out += char(cp);
+  } else if (encoding == TextEncoding::Windows1252) {
+    if (cp >= 0xa0 && cp <= 0xff) {
+      out += char(cp);
+    } else {
+      const auto found = std::find(high.begin(), high.end(), cp);
+      if (found == high.end()) throw std::runtime_error("Character cannot be represented in Windows-1252.");
+      out += char(0x80 + (found - high.begin()));
+    }
+  } else {
+    const unsigned tails = cp < 0x800 ? 1 : cp < 0x10000 ? 2 : 3;
+    out += char((tails == 1 ? 0xc0 : tails == 2 ? 0xe0 : 0xf0) | (cp >> (6 * tails)));
+    for (unsigned shift = tails; shift; --shift)
+      out += char(0x80 | ((cp >> (6 * (shift - 1))) & 63));
+  }
+}
+}
+
+void TranscodeText(FILE *input, TextFormat format, const std::function<void(std::string_view)> &write) {
+  std::string out;
+  out.reserve(32772);
+  bool previousCR = false, first = true;
+  for (int byte; (byte = getc(input)) != EOF;) {
+    const uint32_t cp = Decode(input, byte, format.source);
+    if (cp == 0) throw std::runtime_error("NUL byte: input is not supported plain text.");
+    const bool signature = first && format.source == TextEncoding::Utf8 && cp == 0xfeff;
+    first = false;
+    if (signature && format.destination == TextEncoding::Windows1252) continue;
+    if (cp == '\n' && previousCR) {
+      previousCR = false;
+      continue;
+    }
+    previousCR = cp == '\r';
+    if (previousCR || cp == '\n') {
+      if (format.crlf) out += '\r';
+      out += '\n';
+    } else {
+      Encode(out, cp, format.destination);
+    }
+    if (out.size() >= 32768) {
+      write(out);
+      out.clear();
+    }
+  }
+  if (ferror(input)) throw std::runtime_error("Could not read the whole source file.");
+  if (!out.empty()) write(out);
+}
+}

@@ -134,6 +134,9 @@ class SearchWorker : public Listi::ReadWorker {
     const bool reportSkip = !request.predicate && !request.flat && !summary.firstSkipped.empty();
     if (done.AddInt64("events", events) != B_OK ||
         done.AddInt64("visited", summary.visited) != B_OK ||
+        (request.contentIndex && (done.AddInt64("indexRuledOut", summary.indexRuledOut) != B_OK ||
+                                 done.AddInt64("indexBuilt", summary.indexBuilt) != B_OK)) ||
+        (request.content && done.AddInt64("odtExtractions", summary.odtExtractions) != B_OK) ||
         done.AddInt64("skipped", summary.skipped) != B_OK ||
         (reportSkip && done.AddString("firstSkipped", summary.firstSkipped.c_str()) != B_OK) ||
         done.AddBool("limited", summary.limited) != B_OK ||

@@ -114,10 +114,8 @@ Listi::PaneNavigationState Pane::CaptureNavigation() {
   state.workingSetView = workingSetView >= 0;
   state.folderView = restoredView >= 0 ? restoredView : prefs.PaneMode(id);
   state.sorting = Sorting();
-  if (mode == 0 && !state.location.empty() && state.location.front() == '/' &&
-      state.sorting.column >= 3 && size_t(state.sorting.column - 3) < attributeColumns.size())
-    state.sortAttribute = attributeColumns[state.sorting.column - 3];
-  else if (activePreset && state.sorting.column >= 3)
+  if (mode == 0) state.sortAttribute = AttributeForSort(state.sorting);
+  if (state.sortAttribute.empty() && activePreset && state.sorting.column >= 3)
     state.sorting = {}; // A temporary preset column has no saved slot.
   state.scroll = ScrollPosition();
   state.archiveVersion = entries.archiveVersion;
@@ -140,18 +138,6 @@ void Pane::RestoreNavigation(const Listi::PaneNavigationState &state) {
   restoredView = state.folderView >= 0 ? state.folderView : state.view;
   workingSetView = state.workingSetView ? state.view : -1;
   restoring = state;
-  if (!state.sortAttribute.empty()) {
-    auto field = std::find(attributeColumns.begin(), attributeColumns.end(), state.sortAttribute);
-    if (field != attributeColumns.end())
-      restoring->sorting.column = 3 + int32(field - attributeColumns.begin());
-    else if (attributeColumns.size() < 4) {
-      restoring->sorting.column = 3 + int32(attributeColumns.size());
-      attributeColumns.push_back(state.sortAttribute);
-    } else {
-      // All four slots are occupied. Reuse only the saved sort slot.
-      attributeColumns.at(state.sorting.column - 3) = state.sortAttribute;
-    }
-  }
   const int index = history.PendingTarget() >= 0 ? history.PendingTarget() : history.Position();
   StartNavigation(state.location, index >= 0 && history.At(index) == state.location ? index : -1,
                   false, true);

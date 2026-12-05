@@ -4,6 +4,7 @@
 #include "ReadWorker.h"
 #include "PaneNavigationState.h"
 #include "SearchWindow.h"
+#include "ShelfCollections.h"
 #include "Common.h"
 #include "DisplayPathBytes.h"
 #include "ExplicitSubmit.h"
@@ -42,7 +43,7 @@ constexpr uint32 kStart = 'ssrt', kStop = 'sstp', kHit = 'shit',
                  kClearFilters = 'sclr', kDeliveryCheck = 'sdck',
                  kRemember = 'shon', kErase = 'shcl', kRecall = 'shld',
                  kSection = 'ssec', kOrder = 'sord', kPreviewAttributes = 'spat',
-                 kCopyResultsReport = 'srpt';
+                 kCopyResultsReport = 'srpt', kSaveResultCollection = 'srcl';
 class SearchView : public BGroupView {
   bool embedded;
   BPopUpMenu *sectionMenu = nullptr, *orderMenu;
@@ -52,7 +53,7 @@ class SearchView : public BGroupView {
   bool initialized = false;
   BMessenger owner;
   int32 pane;
-  BTextControl *root, *secondRoot, *expression, *name;
+  BTextControl *root, *secondRoot, *expression, *name, *collectionName;
   BTextControl *extension, *minimum, *maximum, *fromDate, *throughDate;
   BCheckBox *createdDate;
   BButton *clearFilters;
@@ -71,9 +72,9 @@ class SearchView : public BGroupView {
   BMessage shownCriteria;
   std::string reportStatus;
   std::vector<SearchHit> pending;
-  BCheckBox *predicate, *content, *trash, *live;
+  BCheckBox *predicate, *content, *contentIndex, *trash, *live;
   BStringView *status, *selected, *scope, *hint;
-  BButton *start, *stop, *show, *openList, *preview, *copyReport;
+  BButton *start, *stop, *show, *openList, *preview, *copyReport, *saveCollection;
   SearchResultsView *results;
   Listi::ReadWorker *worker = nullptr;
   std::shared_ptr<std::atomic<int64>> generation;
@@ -103,6 +104,7 @@ class SearchView : public BGroupView {
     Status(text);
   }
   void ClearReport() {
+    saveCollection->SetEnabled(false);
     reportStatus.clear();
     copyReport->SetEnabled(false);
   }
@@ -117,6 +119,7 @@ class SearchView : public BGroupView {
     expression->SetEnabled(!busy);
     predicate->SetEnabled(!busy && !content->Value());
     content->SetEnabled(!busy && !predicate->Value());
+    contentIndex->SetEnabled(!busy && content->Value());
     trash->SetEnabled(!busy);
     for (auto field : {extension, minimum, maximum, fromDate, throughDate})
       field->SetEnabled(!busy);
@@ -162,6 +165,7 @@ class SearchView : public BGroupView {
     request.predicate = predicate->Value() == B_CONTROL_ON;
     request.secondRoot = secondRoot->Text();
     request.content = content->Value() == B_CONTROL_ON;
+    request.contentIndex = request.content && contentIndex->Value() == B_CONTROL_ON;
     request.includeTrash = trash->Value() == B_CONTROL_ON;
     request.filters = Filters();
     return request;
@@ -263,6 +267,8 @@ public:
         new BCheckBox("bfs formula", "BFS formula", new BMessage(kMode));
     content = new BCheckBox("content search", "Search file contents", new BMessage(kMode));
     content->SetToolTip("Find exact, case-sensitive text in ordinary files in this folder and its subfolders.");
+    contentIndex = new BCheckBox("persistent content index", "Use persistent content index", nullptr);
+    contentIndex->SetToolTip("Remember small local BFS file signatures in your private cache to rule out nonmatches.");
     live = new BCheckBox("live results", "Live", nullptr);
     trash = new BCheckBox("include trash", "Include Trash", nullptr);
     extension = new BTextControl("file extension", "Extension:", "", nullptr);
@@ -311,6 +317,10 @@ public:
     copyReport = new BButton("copy results report", "Copy results report", nullptr);
     copyReport->SetEnabled(false);
     copyReport->SetToolTip("Copy the displayed paths and search status as text. Stop a running or live search first.");
+    collectionName = new BTextControl("result collection name", "Collection name:", "", nullptr);
+    saveCollection = new BButton("save results as collection", "Save results as collection", nullptr);
+    saveCollection->SetEnabled(false);
+    saveCollection->SetToolTip("Save all displayed hits as a new named collection, without changing the Shelf.");
     results = new SearchResultsView(target, which);
     orderMenu = new BPopUpMenu("result order");
     const char *orders[] = {"As found", "Name ↑", "Name ↓", "Folder ↑", "Folder ↓"};
@@ -357,7 +367,9 @@ public:
         .Add(root)
         .Add(secondRoot)
         .Add(expression)
-        .Add(content)
+        .AddGroup(B_HORIZONTAL, 4)
+        .Add(content).Add(contentIndex).AddGlue()
+        .End()
         .AddGroup(B_HORIZONTAL, 4)
         .Add(start)
         .Add(stop)
@@ -370,6 +382,10 @@ public:
         .Add(selected)
         .Add(preview)
         .Add(copyReport)
+        .End()
+        .AddGroup(B_HORIZONTAL, 4)
+        .Add(collectionName)
+        .Add(saveCollection)
         .End();
     BLayoutBuilder::Group<>(sections[1], B_VERTICAL, 3)
         .Add(extension)
@@ -466,7 +482,7 @@ public:
     // window (which may contain a second independent search).
     for (BControl *control : std::initializer_list<BControl *>{
              root, secondRoot, expression, name, predicate, content, start, stop, show, openList, preview, save, forget,
-             clearFilters, remember, eraseHistory, copyReport})
+             clearFilters, remember, eraseHistory, copyReport, saveCollection})
       control->SetTarget(this);
     savedMenu->SetTargetForItems(this);
     if (sectionMenu)
@@ -574,6 +590,7 @@ public:
         expression->SetText(item->request.expression.c_str());
         predicate->SetValue(item->request.predicate);
         content->SetValue(item->request.content);
+        contentIndex->SetValue(item->request.contentIndex);
         trash->SetValue(item->request.includeTrash);
         live->SetValue(item->live);
         Filters(item->request.filters);
@@ -581,6 +598,7 @@ public:
         expression->SetText("");
         predicate->SetValue(0);
         content->SetValue(0);
+        contentIndex->SetValue(0);
         trash->SetValue(0);
         live->SetValue(0);
         Filters({});
@@ -686,6 +704,7 @@ public:
       Listi::SetViewVisible(secondRoot, !formula);
       secondRoot->SetEnabled(!formula && !busy);
       const bool inFiles = content->Value() == B_CONTROL_ON;
+      contentIndex->SetEnabled(inFiles && !busy);
       predicate->SetEnabled(!inFiles && !busy);
       content->SetEnabled(!formula && !busy);
       expression->SetLabel(formula ? "BFS formula:" : inFiles ? "Text contains:" : "Name contains:");
@@ -837,6 +856,18 @@ public:
                         std::to_string(count) + (count == 1 ? " result kept." : " results kept."));
       }
       break;
+    case kSaveResultCollection:
+      if (!busy && saveCollection->IsEnabled() && m->GetInt64("serial", -1) == serial) {
+        try {
+          const auto label = ShelfCollections::Name(collectionName->Text());
+          const auto snapshot = results->CollectionSnapshot();
+          ShelfCollections::SaveCurrent(ShelfCollections::SettingsFile(), label, snapshot, nullptr);
+          Status("Saved “" + label + "” with " + std::to_string(snapshot.entries.size()) + " references.");
+        } catch (const std::exception &error) {
+          Status(error.what());
+        }
+      }
+      break;
     case kCopyResultsReport:
       if (!busy && copyReport->IsEnabled() && m->GetInt64("serial", -1) == serial) {
         try {
@@ -897,13 +928,26 @@ public:
       }
       pending.clear();
       Busy(updating);
+      if (!updating && issue.empty() && results->CountRows() > 0) {
+        auto action = std::make_unique<BMessage>(kSaveResultCollection);
+        if (action->AddInt64("serial", serial) == B_OK) {
+          saveCollection->SetMessage(action.release());
+          saveCollection->SetEnabled(true);
+        }
+      }
       const std::string state = !issue.empty()
           ? (hasSnapshot ? "Stale: showing the last complete snapshot" : "Incomplete search")
           : (updating ? "Live" : "Complete snapshot");
+      std::string indexStatus;
+      if (m->HasInt64("indexRuledOut"))
+        indexStatus = " Content index ruled out " + std::to_string(m->GetInt64("indexRuledOut", 0)) +
+                      "; indexed " + std::to_string(m->GetInt64("indexBuilt", 0)) + ".";
+      if (m->HasInt64("odtExtractions"))
+        indexStatus += " ODT extractions: " + std::to_string(m->GetInt64("odtExtractions", 0)) + ".";
       SetReportStatus(state + ": " + std::to_string(results->CountRows()) +
                       " results; " + std::to_string(m->GetInt64("visited", 0)) +
                       " examined; " + std::to_string(m->GetInt64("skipped", 0)) +
-                      " skipped." + (issue.empty() ? "" : " " + issue));
+                      " skipped." + indexStatus + (issue.empty() ? "" : " " + issue));
       break;
     }
     case kSearchResultPicked: {

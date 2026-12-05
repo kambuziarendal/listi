@@ -7,6 +7,7 @@
 
 namespace Listi {
 struct SearchHit;
+struct ShelfSnapshot;
 
 constexpr uint32 kSearchResultPicked = 'spik', kShowSearchResult = 'sshw';
 
@@ -19,6 +20,7 @@ public:
   void Reconcile(const std::vector<SearchHit> &hits);
   const SearchHit *SelectedHit();
   std::vector<SearchHit> SelectedHits();
+  ShelfSnapshot CollectionSnapshot() const;
   std::string ResultsReport(const std::string &root, const std::string &status,
                             const std::string &secondRoot = {}) const;
   void ShowOriginal(const SearchHit &hit);

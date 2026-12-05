@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "WorkspaceLayout.h"
+#include "PaneSort.h"
+#include <optional>
 #include <Font.h>
 #include <InterfaceDefs.h>
 #include <Message.h>
@@ -18,8 +20,10 @@ enum : uint32 {
   kGridMode = 'gmod',
   kMusicColumns = 'mcol', kMailColumns = 'emcl',
   kRecognizeMusic = 'mrcg', kMusicRecognitionApplied = 'mrap',
+  kGroupByType = 'grty',
   kRememberView = 'grem',
   kForgetView = 'gfor',
+  kSaveFolderLayout = 'nfsv', kFolderLayoutNamed = 'nfnm', kApplyFolderLayout = 'nfap',
   kSort = 'sort',
   kWorkspace = 'wksp',
   kContextMenu = 'ctxm',
@@ -105,6 +109,7 @@ enum : uint32 {
   kSwap = 'swap',
   kSame = 'same',
   kRefresh = 'rfsh',
+  kOfflineCatalog = 'ofcw',
   kSearch = 'srch',
   kFindSimilar = 'fsim',
   kRevealSearch = 'srev',
@@ -138,6 +143,19 @@ enum : uint32 {
   kNameAccepted = 'name',
   kOpenPaths = 'opth'
 };
+struct FolderView {
+  int32 mode = 0;
+  // A custom primary key is identified by its BFS name, never a pane-local slot.
+  std::optional<PaneSort> sorting;
+  std::string sortAttribute;
+  // Absent in older records: inherit the panel columns. Empty: show none.
+  std::optional<std::vector<std::string>> columns;
+  bool groupByType = false;
+  void LoadDetails(const BMessage &);
+  void StoreDetails(BMessage &) const;
+};
+using FolderViews = std::map<std::string, FolderView>;
+
 struct Preferences : WorkspaceLayout {
   BFont font = *be_plain_font;
   enum FolderOpening : int32 { NewWindow, NewTab, Ask };
@@ -169,7 +187,7 @@ struct Preferences : WorkspaceLayout {
     static_cast<WorkspaceLayout &>(*this) = layout;
   }
   void ResetLayout() { ApplyLayout(WorkspaceLayout{}); }
-  std::map<std::string, int32> folderModes;
+  FolderViews folderViews, namedFolderLayouts;
   BString editor = "/boot/system/apps/StyledEdit",
           terminal = "/boot/system/apps/Terminal";
   BString folders = "system", files = "system", links = "system";

@@ -248,7 +248,7 @@ int main() {
       Check(utimensat(AT_FDCWD, path.c_str(), times, 0) == 0, "set chronology fixture");
     }
     Preferences prefs;
-    prefs.folderModes[f.root] = 1; // Same remembered Icons view in both panes.
+    prefs.folderViews[f.root].mode = 1; // Same remembered Icons view in both panes.
     auto left = new Pane(0, prefs);
     auto right = new Pane(1, prefs);
     auto browser = new BWindow(BRect(20, 40, 1000, 520), "Columns UI fixture",
@@ -612,10 +612,10 @@ int main() {
           list.SaveState(&state);
           return !left->IsScanning() && left->CurrentView() == 1 &&
                  right->CurrentView() == 1 && list.CountColumns() == 3 &&
-                 state.GetInt32("sortID", -1) == 0 &&
+                 state.GetInt32("sortID", -1) == 2 && !state.GetBool("sortascending", true) &&
                  List(*right, "files").CountColumns() == 3;
         }),
-        "clearing sorted columns restores the remembered view and a valid native sort");
+        "clearing custom columns restores the remembered view without changing a standard primary sort");
 
     BNode node(f.first.c_str());
     Check(Listi::AttributeCell(node, kLabel) == "alpha",
@@ -688,6 +688,99 @@ int main() {
             WindowLock lock(properties);
             return ContainsStatus(*properties, "Properties loaded.");
           }), "Apply accepts the unchanged permission text");
+    Fixture other;
+    {
+      WindowLock lock(browser);
+      auto &view = prefs.folderViews.at(f.root);
+      view = {0, PaneSort{3, false}, kNumber};
+      view.columns = std::vector<std::string>{kLabel, kNumber};
+      prefs.folderViews[other.root] = {0, PaneSort{0, true}, {}};
+      right->SetFolderViews(prefs.folderViews);
+      right->Navigate(other.root.c_str());
+    }
+    Check(Await([&] {
+      WindowLock lock(browser);
+      return !right->IsScanning() && right->LocationValid() && other.root == right->Path();
+    }), "control folder opens before the remembered attribute visit");
+    {
+      WindowLock lock(browser);
+      right->Navigate(f.root.c_str());
+    }
+    Check(Await([&] {
+      WindowLock lock(browser);
+      auto &list = List(*right, "files");
+      if (right->IsScanning() || list.CountColumns() != 6) return false;
+      BString label, title;
+      list.ColumnAt(3)->GetColumnName(&label);
+      list.ColumnAt(4)->GetColumnName(&title);
+      std::vector<std::string> paths;
+      for (const auto *entry : right->DisplayedRows())
+        if (entry->path == f.first || entry->path == f.second || entry->path == f.third)
+          paths.push_back(entry->path);
+      return label == kLabel && title == kNumber && paths == std::vector<std::string>{f.third, f.second, f.first};
+    }), "visible nonsorting column is restored alongside the numeric descending primary");
+    {
+      WindowLock lock(browser);
+      right->Navigate(other.root.c_str());
+    }
+    Check(Await([&] {
+      WindowLock lock(browser);
+      return !right->IsScanning() && List(*right, "files").CountColumns() == 4 &&
+             right->Sorting().column == 0 && right->Sorting().ascending;
+    }), "folder-only attribute does not leak into the control folder");
+    Fixture grouped;
+    const std::vector<std::pair<std::string, unsigned>> files{
+        {"a.txt", 1}, {"b.png", 2}, {"c.TXT", 3}, {"d.png", 4}};
+    for (const auto &[name, bytes] : files) {
+      grouped.extra.push_back(grouped.root + "/" + name);
+      std::ofstream(grouped.extra.back()) << std::string(bytes, 'x');
+    }
+    {
+      WindowLock lock(browser);
+      auto &view = prefs.folderViews[grouped.root];
+      view.mode = 0;
+      view.groupByType = true;
+      view.sorting = PaneSort{1, true};
+      right->SetFolderViews(prefs.folderViews);
+      right->Navigate(grouped.root.c_str());
+    }
+    auto fileOrder = [&](const std::vector<std::string> &expected) {
+      return Await([&] {
+        WindowLock lock(browser);
+        if (right->IsScanning() || !right->LocationValid() || right->Path() != grouped.root)
+          return false;
+        std::vector<std::string> actual;
+        for (const auto *entry : right->DisplayedRows())
+          if (!entry->parent) actual.push_back(entry->name);
+        return actual == expected;
+      });
+    };
+    Check(fileOrder({"b.png", "d.png", "a.txt", "c.TXT"}),
+          "grouped Details keeps case-folded types together and sorts sizes within each group");
+    {
+      WindowLock lock(browser);
+      right->Sort({1, false});
+    }
+    Check(fileOrder({"c.TXT", "a.txt", "d.png", "b.png"}),
+          "descending size preserves contiguous type groups and reverses each group's internal order");
+    FolderView named;
+    {
+      WindowLock lock(browser);
+      named = right->CaptureFolderLayout();
+    }
+    {
+      WindowLock lock(browser);
+      BMessage toggle(kGroupByType);
+      right->MessageReceived(&toggle);
+    }
+    Check(fileOrder({"d.png", "c.TXT", "b.png", "a.txt"}),
+          "turning off grouping restores the full size order without changing its direction");
+    {
+      WindowLock lock(browser);
+      right->ApplyFolderLayout(named);
+    }
+    Check(fileOrder({"c.TXT", "a.txt", "d.png", "b.png"}),
+          "applying the captured layout restores grouping and its independent primary size order");
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "FAIL: " << error.what() << std::endl;

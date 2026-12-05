@@ -42,7 +42,24 @@ int main() {
   literals.Put(textSearch, false);
   const auto oldCriteria = SavedSearches::FromMessage(literals.Message());
   check(!oldCriteria.Find("Text")->request.content, "legacy literal criteria still search names");
+  check(oldCriteria.Find("Text")->IsCollectionNameRule(),
+        "saved literal filename criteria also work as collection rules");
+  auto filtered = textSearch;
+  filtered.request.filters.extension = "pdf";
+  check(!filtered.IsCollectionNameRule() && !saved.Find("Tekst Å")->IsCollectionNameRule(),
+        "filtered and indexed searches cannot accidentally become name-only rules");
+  SavedSearch sizeSearch{"Size range", {"/boot/home", ""}, false};
+  sizeSearch.request.filters.minimumSize = "1 KiB";
+  sizeSearch.request.filters.maximumSize = "2048 B";
+  literals.Put(sizeSearch, false);
+  const auto sizeRules = SavedSearches::FromMessage(literals.Message());
+  const auto *range = sizeRules.Find("Size range");
+  check(range && range->IsCollectionSizeRule() && !range->IsCollectionNameRule(),
+        "typed size-only rule survives storage without becoming a text rule");
+  sizeSearch.request.filters.throughDate = "2026-12-01";
+  check(!sizeSearch.IsCollectionSizeRule(), "additional date criterion is never silently dropped");
   textSearch.request.content = true;
+  check(!textSearch.IsCollectionNameRule(), "content search is not a name rule");
   literals.Put(textSearch, true);
   const auto textCriteria = SavedSearches::FromMessage(literals.Message());
   check(textCriteria.Find("Text")->request.content &&

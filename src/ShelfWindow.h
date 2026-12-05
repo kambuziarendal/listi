@@ -10,7 +10,7 @@ namespace Listi {
 class Shelf;
 constexpr uint32 kShowShelf = 'sfsh', kAddToShelf = 'sfad',
                  kRefreshShelf = 'sfrf', kSubmitShelfTransfer = 'sfst',
-                 kShelfChanged = 'sfch';
+                 kShelfChanged = 'sfch', kOpenShelfCollectionTab = 'sfot';
 size_t AddShelfDrop(Shelf &, const BMessage &);
 void OpenShelfWindow(BMessenger owner, const std::shared_ptr<Shelf> &,
                      BMessenger &window, BRect listerFrame,

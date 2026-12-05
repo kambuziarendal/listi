@@ -320,15 +320,17 @@ void WorkspaceSplit::HandlePageCommand(const BMessage &message) {
   const int pane = message.GetInt32("pane", -1);
   if (pane < 0 || pane > 1 || !paneVisible[pane] ||
       (!prefs.IsSmidja() && Panel(pane).Current() != PanelPage::Flat &&
-       Panel(pane).Current() != PanelPage::History && Panel(pane).Current() != PanelPage::Imported))
+       Panel(pane).Current() != PanelPage::History && Panel(pane).Current() != PanelPage::Imported &&
+       !Panel(pane).Page(PanelPage::Collection)))
     return;
   if (message.what == kClosePanelPage) {
     ClosePanelTool(pane);
     return;
   }
   const int32 page = message.GetInt32("page", -1);
-  if (page >= int32(PanelPage::Files) && page <= int32(PanelPage::Flat) &&
-      (prefs.IsSmidja() || page == int32(PanelPage::Files) || page == int32(PanelPage::Flat)) &&
+  const bool standardPage = page >= int32(PanelPage::Files) && page <= int32(PanelPage::Flat) &&
+      (prefs.IsSmidja() || page == int32(PanelPage::Files) || page == int32(PanelPage::Flat));
+  if ((standardPage || page == int32(PanelPage::Collection)) &&
       Panel(pane).Select(PanelPage(page))) {
     SetSource(pane);
     RefreshAndFocus();
@@ -378,6 +380,7 @@ void WorkspaceSplit::TogglePanelPreview() {
 
 bool WorkspaceSplit::DismissPanelTool() {
   switch (Panel(source).Current()) {
+  case PanelPage::Collection:
   case PanelPage::Imported:
   case PanelPage::History:
   case PanelPage::Flat:
@@ -413,12 +416,15 @@ void WorkspaceSplit::RememberPaneDisplay(const BMessage &message) {
   if (message.HasString("folder")) {
     std::string folder = message.GetString("folder", "");
     if (message.GetBool("forget", false))
-      prefs.folderModes.erase(folder);
-    else
-      prefs.folderModes[folder] = message.GetInt32("mode", 0);
+      prefs.folderViews.erase(folder);
+    else {
+      auto &view = prefs.folderViews[folder];
+      view.mode = message.GetInt32("mode", 0);
+      view.LoadDetails(message);
+    }
   }
-  Panel(0).Files().FolderModes(prefs.folderModes);
-  Panel(1).Files().FolderModes(prefs.folderModes);
+  Panel(0).Files().SetFolderViews(prefs.folderViews);
+  Panel(1).Files().SetFolderViews(prefs.folderViews);
 }
 
 bool WorkspaceSplit::ApplyWorkspaceEdit(const BMessage &message) {

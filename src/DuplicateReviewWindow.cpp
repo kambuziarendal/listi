@@ -61,6 +61,9 @@ std::string Report(const DuplicateReview &review) {
       text += "\n" + DisplayPath(file.path);
       if (names) text += "    " + std::to_string(file.revision.st_size) + " bytes";
       text += std::string("    Modified: ") + (*date ? date : "unknown");
+      if (review.mode == DuplicateMode::Contents)
+        text += "\n    BFS attributes: " + DisplayPath(file.attributeComparison);
+      if (!file.xmpComparison.empty()) text += "\n    XMP sidecar: " + DisplayPath(file.xmpComparison);
     }
   }
   return text;

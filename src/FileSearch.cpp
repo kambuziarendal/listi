@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "FileSearch.h"
+#include "ContentSearchIndex.h"
+#include "OdtBodySearch.h"
+#include <fs_info.h>
 #include "ArchiveJobChecks.h"
 #include "DisplayPathBytes.h"
 #include <algorithm>
@@ -35,6 +38,7 @@ bool SearchRequest::WriteCriteria(BMessage &message) const {
          message.AddString("expression", expression.c_str()) == B_OK &&
          message.AddBool("predicate", predicate) == B_OK &&
          (!content || message.AddBool("content", true) == B_OK) &&
+         (!contentIndex || message.AddBool("contentIndex", true) == B_OK) &&
          message.AddBool("trash", includeTrash) == B_OK &&
          WriteSearchFilters(message, filters);
 }
@@ -45,6 +49,7 @@ SearchRequest SearchRequest::ReadCriteria(const BMessage &message) {
   request.expression = message.GetString("expression", "");
   request.predicate = message.GetBool("predicate", false);
   request.content = message.GetBool("content", false);
+  request.contentIndex = request.content && message.GetBool("contentIndex", false);
   request.includeTrash = message.GetBool("trash", false);
   type_code type;
   int32 count;
@@ -102,7 +107,7 @@ enum class ContentResult { Match, Miss, Skipped, Cancelled };
 ContentResult SearchContents(int directory, const std::string &path,
                              const struct stat &listed, const std::string &needle,
                              std::string &buffer, const std::function<bool()> &proceed,
-                             SearchSummary &summary) {
+                             SearchSummary &summary, ContentSearchIndex &index) {
   auto skip = [&](const char *reason, int errorCode = 0) {
     summary.RecordSkip(path, reason, errorCode);
     return ContentResult::Skipped;
@@ -117,30 +122,56 @@ ContentResult SearchContents(int directory, const std::string &path,
   if (!ArchiveJobChecks::Unchanged(listed, current))
     return skip("File changed while searching");
 
-  size_t carry = 0;
-  off_t remaining = listed.st_size;
+  const bool odt = path.size() >= 4 && FoldName(path.substr(path.size() - 4)) == ".odt";
+  using Representation = ContentSearchIndex::Representation;
+  const std::string revision = index.Available() && needle.size() >= 3
+      ? ContentSearchIndex::Revision(path, current, odt ? Representation::OdtParagraphs : Representation::RawBytes)
+      : std::string();
+  const auto lookup = index.Check(revision, needle);
+  const bool ruledOut = lookup == ContentSearchIndex::Lookup::Absent;
+  const bool build = !revision.empty() && lookup == ContentSearchIndex::Lookup::Unknown;
+  ContentSearchIndex::Signature signature{};
   bool match = false;
-  while (remaining > 0 && !match) {
-    if (!proceed())
-      return ContentResult::Cancelled;
-    const auto count = read(fd.n, buffer.data() + carry, std::min<off_t>(remaining, contentChunk));
-    if (count < 0 && errno == EINTR)
-      continue;
-    if (count < 0)
-      return skip("Could not read file", errno);
-    if (!count)
-      return skip("File ended before its listed size");
-    remaining -= count;
-    const size_t length = carry + count;
-    match = std::string_view(buffer.data(), length).find(needle) != std::string_view::npos;
-    carry = std::min(length, needle.size() - 1);
-    if (!match && carry)
-      memmove(buffer.data(), buffer.data() + length - carry, carry);
+  if (!ruledOut && odt) {
+    OdtParagraphVisitor collect;
+    if (build) collect = [&](std::string_view paragraph) { ContentSearchIndex::Include(signature, paragraph); };
+    ++summary.odtExtractions;
+    const auto result = SearchOdtBody(fd.n, current.st_size, needle, proceed, collect);
+    if (result == OdtMatch::Cancelled) return ContentResult::Cancelled;
+    if (result == OdtMatch::Unreadable) return skip("Could not extract supported ODT body text");
+    match = result == OdtMatch::Yes;
+  } else if (!ruledOut) {
+    std::string indexedBytes; // Only for a cold signature; bounded by MaxDocument.
+    if (build) indexedBytes.reserve(current.st_size);
+    size_t carry = 0;
+    off_t remaining = listed.st_size;
+    while (remaining > 0 && (!match || build)) {
+      if (!proceed())
+        return ContentResult::Cancelled;
+      const auto count = read(fd.n, buffer.data() + carry, std::min<off_t>(remaining, contentChunk));
+      if (count < 0 && errno == EINTR)
+        continue;
+      if (count < 0)
+        return skip("Could not read file", errno);
+      if (!count)
+        return skip("File ended before its listed size");
+      if (build) indexedBytes.append(buffer.data() + carry, count);
+      remaining -= count;
+      const size_t length = carry + count;
+      match = match || std::string_view(buffer.data(), length).find(needle) != std::string_view::npos;
+      carry = std::min(length, needle.size() - 1);
+      if (!match && carry)
+        memmove(buffer.data(), buffer.data() + length - carry, carry);
+    }
+    if (build) signature = ContentSearchIndex::Summarize(indexedBytes);
   }
+  if (!proceed()) return ContentResult::Cancelled;
   if (lstat(path.c_str(), &current))
     return skip("Could not recheck file", errno);
   if (!ArchiveJobChecks::Unchanged(listed, current))
     return skip("File changed while searching");
+  if (ruledOut) ++summary.indexRuledOut;
+  if (build && index.Put(revision, signature)) ++summary.indexBuilt;
   return match ? ContentResult::Match : ContentResult::Miss;
 }
 
@@ -188,6 +219,11 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
     out.error = "This scope is in Trash. Enable Include Trash to search it.";
     return;
   }
+  // Use revision shortcuts only on BFS, whose timestamps include subsecond changes.
+  fs_info volumeInfo;
+  const bool useIndex = request.content && request.contentIndex &&
+      fs_stat_dev(rootStat.st_dev, &volumeInfo) == 0 && !strcmp(volumeInfo.fsh_name, "bfs");
+  ContentSearchIndex index(useIndex ? ContentSearchIndex::DefaultPath() : std::string());
   std::string buffer;
   if (request.content)
     buffer.resize(contentChunk + request.expression.size() - 1);
@@ -198,7 +234,7 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
     if (!filters.Matches(path, st))
       return true;
     if (request.content) {
-      switch (SearchContents(directory, path, st, request.expression, buffer, alive, out)) {
+      switch (SearchContents(directory, path, st, request.expression, buffer, alive, out, index)) {
       case ContentResult::Skipped:
       case ContentResult::Miss: return true;
       case ContentResult::Cancelled: return false;

@@ -245,6 +245,21 @@ void CheckSwapSelection(BApplication &app, const fs::path &root) {
     }
     return false;
   }), "highlight the first original before exchange");
+  auto alphaAt = [&](int32 index) {
+    return InWindow(window, [&](BWindow &locked) {
+      auto rows = dynamic_cast<BColumnListView *>(locked.FindView("shelf entries"));
+      auto row = rows ? rows->RowAt(index) : nullptr;
+      return row && row == rows->CurrentSelection() &&
+             std::string(static_cast<BStringField *>(row->GetField(0))->String()) == "alpha";
+    });
+  };
+  Check(Until([&] { return Menu(window, "Move reference down", nullptr, "Actions"); }) &&
+            Until([&] { return alphaAt(1); }) && shelf->Snapshot().entries[1].path == a.string(),
+        "move selected reference down in both the visible and working order");
+  Check(!Menu(window, "Move reference down", nullptr, "Actions") &&
+            Menu(window, "Move reference up", nullptr, "Actions") &&
+            Until([&] { return alphaAt(0); }) && shelf->Snapshot().entries[0].path == a.string(),
+        "last reference cannot move down and can move back up");
   BMessage staleRemove;
   Check(Until([&] {
     return InWindow(window, [&](BWindow &locked) {

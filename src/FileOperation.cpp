@@ -20,6 +20,7 @@
 #include "ArchiveJobChecks.h"
 #include "ArchiveJobs.h"
 #include "ImageConvert.h"
+#include "TextConvert.h"
 #include "NamedEntry.h"
 #include "LeafName.h"
 #include "JobSnapshot.h"
@@ -2908,6 +2909,8 @@ Result Run(const Job &j, const Hooks &h) {
     return RunFileHistory(j, h);
   if (j.action == Action::BulkRename || j.action == Action::UndoBulkRename)
     return RunBulkRename(j, h);
+  if (j.action == Action::ConvertText)
+    return RunTextConversion(j, h);
   if (j.action == Action::ConvertImage)
     return RunImageConversion(j, h);
   if (j.action == Action::CreateArchive || j.action == Action::ExtractArchive ||

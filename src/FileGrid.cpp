@@ -494,7 +494,7 @@ public:
               ext == "gif" || ext == "bmp" || ext == "webp" ||
               ext == "tiff" || ext == "tif" || ext == "avif" ||
               ext == "heif" || ext == "svg" || ext == "ico" ||
-              ext == "tga" || video) {
+              ext == "tga" || ext == "qoi" || video) {
             if (pending.size() >= 64) {
               // A completion may belong to a cell no longer on screen.
               // Retry the current viewport when the queue has room again.

@@ -173,7 +173,6 @@ void WorkspaceLayout::Archive(BMessage &m) const {
     m.AddFloat("splitWeight", weight);
 }
 
-namespace {
 std::string ProfileName(const std::string &raw) {
   auto first = raw.find_first_not_of(" \t\r\n");
   auto name =
@@ -187,7 +186,6 @@ std::string ProfileName(const std::string &raw) {
         "Use a profile name of 1 to 80 bytes without control characters.");
   return name;
 }
-} // namespace
 
 const WorkspaceProfile *WorkspaceProfiles::Find(const std::string &name) const {
   auto found = std::find_if(items.begin(), items.end(), [&](const auto &item) {

@@ -50,9 +50,22 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   panel. Thumbnails shows still frames from supported local video files. If a
   frame cannot be decoded, the normal file icon remains. Details columns can
   also be used to choose sort order.
+- **Group by file type:** in a local Details view, keep matching file extensions together.
+  The Name cells show the group labels; folders, links and extensionless files have their own groups.
+  Column headers still choose how files sort inside each group. Descending reverses the group
+  order as well. Turn grouping off to return to the same sort across the whole list.
+  **Remember view for this folder** keeps the grouping choice for the next visit.
 - **Remember view for this folder / Use pane view for this folder:** save or clear
-  a folder-specific display-mode override. This is not a saved workspace or a
-  promise to remember every column, tree or sort setting per folder. Right-click empty space and open **View** to change modes (including Miller columns), remember a folder view, or use the workspace default.
+  the folder's display mode. In Details this also remembers the primary Name,
+  Size, Modified or custom BFS attribute sort and its direction. A remembered
+  attribute and any other custom columns you chose are shown again when you reopen that folder. Click a different standard
+  or custom attribute header to update it. Secondary sort keys are not saved. Right-click empty space and open **View** to change modes (including Miller columns), remember a folder view, or use the workspace default.
+- **Save named folder layout...** (main browser window): enter a new name to save the
+  current local folder's view mode, primary sort and direction, custom attribute columns,
+  and file-type grouping. Temporary Music/Mail column presets are not saved. In another
+  local folder choose **Apply named folder layout** and the saved name. That folder now
+  remembers its own copy, including after Quit. Saving a name does not change the source
+  folder's settings. Applying it does not change other folders or panel defaults.
 - **Folder notes:** A local folder with a readable `README.md` shows an
   excerpt above its file list. If there is no usable Markdown note, Listi
   tries `README.txt`. The header reads at most the first 192 bytes of each
@@ -179,10 +192,12 @@ content detection. `.jpg` and `.jpeg` remain distinct.
 
 In Properties select an attribute and click **Show in Details**. The originating
 panel switches to Details and displays that attribute for each ordinary local
-file or directory. Choose up to four columns per panel for the session. This
-does not change remembered folder views or the other panel. **Clear attribute
-columns** in the panel's view selector removes them and restores the regular
-view. Missing and empty values have distinct labels. In ascending order,
+file or directory. Choose up to four columns. **Remember view for this folder**
+in Details saves them for that folder, even when sorting by Name, Size or
+Modified. Adding or clearing columns in a remembered folder updates that
+folder's choice. Without a remembered view, the choice is temporary for the
+panel. **Clear attribute columns** removes the custom columns; if their
+removal takes away the primary sort, the list returns to Name. Missing and empty values have distinct labels. In ascending order,
 unavailable values sort before numbers, which sort before text. Numbers sort
 by value; numeric-looking strings remain text. Long values are previews, not
 editors.

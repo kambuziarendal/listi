@@ -29,6 +29,7 @@ class BCardView;
 class BGroupView;
 class BSplitView;
 class BMenuField;
+class BMenu;
 namespace Listi {
 class ReadWorker;
 class Shelf;
@@ -123,6 +124,7 @@ public:
   int64 ColumnPresetRevision(uint32 preset) const;
   uint32 ActiveColumnPreset() const { return activePreset; }
   int32 CurrentView() const { return mode; }
+  bool GroupedByType() const { return groupByType; }
   int32 PaneOverride() const {
     return prefs.HasPaneMode(id) ? prefs.PaneMode(id) : -1;
   }
@@ -132,8 +134,12 @@ public:
   bool LocationValid() const { return locationValid; }
   void RefreshShelf();
   SidebarMode Sidebar() const { return prefs.Sidebar(id); }
-  void FolderModes(const std::map<std::string, int32> &modes) {
-    prefs.folderModes = modes;
+  void RememberChangedSort();
+  FolderView CaptureFolderLayout();
+  void ApplyFolderLayout(const FolderView &view);
+  void SetNamedFolderLayouts(const FolderViews &layouts);
+  void SetFolderViews(const FolderViews &views) {
+    prefs.folderViews = views;
   }
 
 private:
@@ -145,6 +151,17 @@ private:
   int64 selectionRevision = 0;
   void SelectByPattern(const BMessage &, InlineAction &, OperationQueue &);
   std::vector<std::string> attributeColumns;
+  // Unremembered visits share these session defaults. Remembering a visit
+  // promotes its current choices to that folder instead.
+  std::vector<std::string> paneColumns;
+  bool paneAttributeDetails = false;
+  bool groupByType = false;
+  void LoadFolderColumns(const FolderView *);
+  std::string visitSortAttribute;
+  std::vector<std::string> CustomColumns() const;
+  std::string AttributeForSort(PaneSort) const;
+  PaneSort ResolveSort(PaneSort, const std::string &) const;
+  bool SavePrimarySort(FolderView &);
   bool attributeDetails = false;
   uint32 suggestedPreset = 0, activePreset = 0; // View command IDs, zero for none.
   void ConfigureDetails(BMessage *scan = nullptr);
@@ -170,6 +187,9 @@ private:
   bool treeOnRight = false, filterAtBottom = false;
   float contentSplitterSize = 0;
   BMenuField *display;
+  BMenu *namedLayouts;
+  PaneSort paneSortOnEntry;
+  std::string paneAttributeOnEntry;
   int32 mode = 0;
   void SetDisplayMode(int32, bool appendedDetails = false);
   int32 LocationMode() const;

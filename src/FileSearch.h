@@ -19,6 +19,8 @@ struct SearchRequest {
   bool content = false; // Literal, case-sensitive bytes in ordinary local files.
   std::string secondRoot; // Optional local scope for a non-live name or content search.
 
+  bool contentIndex = false; // Opt-in bounded persistent file signatures.
+
   // Shared by saved queries, Recent and worker messages; not execution limits or flat mode.
   bool ValidSecondRoot() const;
   bool WriteCriteria(BMessage &) const;
@@ -36,6 +38,7 @@ struct SearchSummary {
   std::string error;
   size_t volumeVisited = 0;
   std::string firstSkipped; // Bounded display text, not a path for lookup.
+  size_t indexRuledOut = 0, indexBuilt = 0, odtExtractions = 0;
   void RecordSkip(const std::string &path, const char *reason, int errorCode = 0);
 };
 // Read-only snapshot. Callbacks execute on the caller's worker, never a UI thread.

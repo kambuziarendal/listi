@@ -5,6 +5,8 @@
 
 constexpr uint32 kMoveTabToWindow = 'mtow';
 
+class BMessenger;
+namespace Listi { class SavedSearches; }
 struct WorkspaceAction;
 struct WorkspaceLayout;
 
@@ -17,6 +19,7 @@ class MainWindowMenu : public BMenuBar {
 public:
   MainWindowMenu();
 
+  void SetCollectionRules(const Listi::SavedSearches &, const BMessenger &collection);
   void SetTabDestinations(int64 sourceWindow, int side, int64 tab, bool enabled);
   void SetTransferDirection(const char *direction, const char *estimate = "");
   void SetWorkspace(const WorkspaceLayout &layout, bool quickView);
@@ -42,6 +45,6 @@ private:
   BMenuItem *einnMenu, *askrMenu, *tviskiptMenu, *smidjaMenu;
   BMenuItem *previewMenu, *inspectorDockItem, *quickViewMenu, *flatViewItem, *bankToggle,
             *fullBankToggle, *treeToggle;
-  BMenu *tabDestinations;
+  BMenu *tabDestinations, *collectionRules, *collectionSizeRules;
   BMenu *fileView, *compactActions;
 };

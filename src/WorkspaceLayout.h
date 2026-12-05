@@ -170,6 +170,8 @@ struct WorkspaceLayout {
   void Archive(BMessage &) const;
 };
 
+std::string ProfileName(const std::string &raw);
+
 struct WorkspaceProfile {
   std::string name;
   WorkspaceLayout layout;

@@ -43,6 +43,7 @@ private:
   std::shared_ptr<TerminalReplies> terminal = std::make_shared<TerminalReplies>();
   void ReloadFile();
   void Request(int page, bool playback = false);
+  bool CanPage() const;
   void UpdateControls();
   void RemoveEditor();
   void LayoutControls();

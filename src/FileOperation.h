@@ -29,7 +29,8 @@ enum class Action {
   BulkRename,
   ConvertImage,
   UndoBulkRename,
-  MakeFile
+  MakeFile,
+  ConvertText
 };
 enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth, ApplyPreview, FtpServerName };
 struct CopyRulePreview;
@@ -85,6 +86,8 @@ struct Job {
   // In-process only: fixed names and source revisions from the drop preview.
   std::string imageExtension;
   std::map<std::string, std::string> imageRevisions;
+  int textOption = -1; // Explicit in-process source/target encoding and line-ending choice.
+  std::map<std::string, std::string> textRevisions;
   std::string archiveFormat = "zip";
   int archiveLevel = 6;
   // A process-local handle, never the password itself. Jobs cannot survive an

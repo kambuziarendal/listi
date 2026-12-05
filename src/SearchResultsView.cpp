@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "SearchResultsView.h"
 #include "SearchResultsReport.h"
+#include "Shelf.h"
+#include <stdexcept>
 #include "PathList.h"
 #include "CopyTextMenu.h"
 #include "FileClipboard.h"
@@ -181,6 +183,24 @@ std::vector<SearchHit> SearchResultsView::SelectedHits() {
       selected.push_back(static_cast<HitRow *>(row)->hit);
   }
   return selected;
+}
+
+ShelfSnapshot SearchResultsView::CollectionSnapshot() const {
+  std::vector<std::string> paths;
+  std::map<std::string, NodeIdentity> expected;
+  for (int32 i = 0; i < CountRows(); ++i) {
+    const auto &hit = static_cast<const HitRow *>(RowAt(i))->hit;
+    paths.push_back(hit.path);
+    expected.emplace(hit.path, NodeIdentity{static_cast<int32>(hit.device), hit.node});
+  }
+  Shelf references;
+  if (references.Add(paths, expected) != paths.size())
+    throw std::runtime_error("Duplicate references in search results. Nothing saved.");
+  auto snapshot = references.Snapshot();
+  for (const auto &entry : snapshot.entries)
+    if (!entry.proof || entry.State() != ShelfState::Ready)
+      throw std::runtime_error("Cannot verify search result for reopening: " + entry.path);
+  return snapshot;
 }
 
 std::string SearchResultsView::ResultsReport(const std::string &root, const std::string &status,

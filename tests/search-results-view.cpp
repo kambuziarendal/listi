@@ -3,6 +3,8 @@
 #include "SavedSearches.h"
 #include "SearchResultsView.h"
 #include "SearchWindow.h"
+#include "Shelf.h"
+#include <stdexcept>
 #include "SearchWorker.h"
 #include "VirtualFile.h"
 #include <Application.h>
@@ -56,6 +58,13 @@ static void PreviewSelectedAttributes(BApplication &app) {
   for (int i = 0; i < 4; ++i) list->AddToSelection(list->RowAt(i));
   list->Order(2);
   assert(list->SelectedHits().size() == 4 && !list->SelectedHit());
+  bool rejectedReplacement = false;
+  try {
+    list->CollectionSnapshot();
+  } catch (const std::runtime_error &) {
+    rejectedReplacement = true;
+  }
+  assert(rejectedReplacement);
   BMessage changed(Listi::kSearchResultPicked);
   search->MessageReceived(&changed);
   assert(open->IsEnabled() && static_cast<BInvoker *>(open)->Invoke() == B_OK);
@@ -207,6 +216,12 @@ static void ApplySelectedAttributes(BApplication &app) {
   search->MessageReceived(&picked);
   assert(open->IsEnabled());
   assert(list->SelectedHits().size() == 6);
+  const auto all = list->CollectionSnapshot();
+  assert(all.entries.size() == names.size());
+  for (int i = 0; i < list->CountRows(); ++i) {
+    auto *field = static_cast<BStringField *>(list->RowAt(i)->GetField(0));
+    assert(all.entries[i].path == path(field->String()));
+  }
   invoke(open);
   window->Unlock();
 
@@ -341,7 +356,9 @@ int main() {
   auto status =
       dynamic_cast<BStringView *>(searchWindow->FindView("search status"));
   auto *report = dynamic_cast<BButton *>(searchWindow->FindView("copy results report"));
+  auto *collect = dynamic_cast<BButton *>(searchWindow->FindView("save results as collection"));
   assert(expression && status && report && !report->IsEnabled());
+  assert(collect && !collect->IsEnabled());
   expression->SetText("notes");
   BMessage start(Listi::kSearchStart);
   search->MessageReceived(&start);
@@ -365,6 +382,7 @@ int main() {
   BMessage stop(Listi::kSearchStop);
   search->MessageReceived(&stop);
   assert(std::string(status->Text()).find("Stopped: 1 result kept.") == 0);
+  assert(!collect->IsEnabled());
   assert(report->IsEnabled() && report->Message()->GetInt64("serial", -1) == 2);
   BMessage oldReport(*report->Message());
   // A complete A+B followed by a delivered prefix containing only A.

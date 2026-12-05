@@ -195,6 +195,10 @@ Pane::Pane(int32 number, const Preferences &p,
   music->AddInt32("pane", id);
   music->AddInt64("scan", -1);
   modes->AddItem(new BMenuItem("Music columns (Artist, Title, Album, Track)", music));
+  modes->AddItem(new BMenuItem("Group by file type", new BMessage(kGroupByType)));
+  modes->AddItem(new BMenuItem("Save named folder layout...", new BMessage(kSaveFolderLayout)));
+  namedLayouts = new BMenu("Apply named folder layout");
+  modes->AddItem(namedLayouts);
   modes->SetRadioMode(false);
   modes->SetLabelFromMarked(false);
   display = new BMenuField("display mode", "View:", modes);
@@ -293,6 +297,7 @@ void Pane::SetHistoryHint(bool visible, bool enabled, int32 versions) {
 }
 void Pane::AttachedToWindow() {
   display->Menu()->SetTargetForItems(this);
+  SetNamedFolderLayouts(prefs.namedFolderLayouts);
   edit->SetTarget(this);
   back->SetTarget(this);
   forward->SetTarget(this);
@@ -442,9 +447,9 @@ int32 Pane::LocationMode() const {
     return 0;
   if (workingSetView >= 0)
     return workingSetView;
-  auto remembered = prefs.folderModes.find(path.String());
-  return remembered == prefs.folderModes.end() ? (restoredView >= 0 ? restoredView : prefs.PaneMode(id))
-                                               : remembered->second;
+  auto remembered = prefs.folderViews.find(path.String());
+  return remembered == prefs.folderViews.end() ? (restoredView >= 0 ? restoredView : prefs.PaneMode(id))
+                                               : remembered->second.mode;
 }
 void Pane::SetDisplayMode(int32 value, bool appendedDetails) {
   auto focus = Window() ? Window()->CurrentFocus() : nullptr;
@@ -474,6 +479,12 @@ void Pane::SetDisplayMode(int32 value, bool appendedDetails) {
   for (int i = 0; i < ViewModeCount; ++i)
     menu->ItemAt(i)->SetMarked(mode == i);
   menu->ItemAt(FlatMode)->SetEnabled(path[0] == '/' && !Listi::IsVirtual(path.String()));
+  auto grouping = menu->FindItem(kGroupByType);
+  grouping->SetEnabled(mode == 0 && path[0] == '/' && !Listi::IsVirtual(path.String()));
+  grouping->SetMarked(mode == 0 && groupByType);
+  const bool local = locationValid && path[0] == '/' && !IsSearchList() && !Listi::IsVirtual(path.String());
+  menu->FindItem(kSaveFolderLayout)->SetEnabled(local);
+  namedLayouts->Superitem()->SetEnabled(local && namedLayouts->CountItems() > 0);
   auto music = menu->FindItem(kMusicColumns);
   const int64 revision = ColumnPresetRevision(kMusicColumns);
   music->SetEnabled(revision >= 0);
@@ -481,16 +492,84 @@ void Pane::SetDisplayMode(int32 value, bool appendedDetails) {
   music->Message()->ReplaceInt64("scan", revision);
   menu->Superitem()->SetLabel(menu->ItemAt(mode)->Label());
   menu->ItemAt(kRememberViewItem)
-      ->SetMarked(prefs.folderModes.count(path.String()));
+      ->SetMarked(prefs.folderViews.count(path.String()));
   menu->ItemAt(kForgetViewItem)
-      ->SetEnabled(prefs.folderModes.count(path.String()));
+      ->SetEnabled(prefs.folderViews.count(path.String()));
+}
+void Pane::SetNamedFolderLayouts(const FolderViews &layouts) {
+  prefs.namedFolderLayouts = layouts;
+  while (namedLayouts->CountItems()) delete namedLayouts->RemoveItem(int32(0));
+  for (const auto &[name, view] : layouts) {
+    auto message = new BMessage(kApplyFolderLayout);
+    message->AddString("layout", name.c_str());
+    auto item = new BMenuItem(name.c_str(), message);
+    namedLayouts->AddItem(item);
+    item->SetTarget(this);
+  }
+  namedLayouts->Superitem()->SetEnabled(!layouts.empty() && locationValid &&
+      path[0] == '/' && !IsSearchList() && !Listi::IsVirtual(path.String()));
+}
+
+FolderView Pane::CaptureFolderLayout() {
+  FolderView view;
+  view.mode = mode;
+  view.columns = CustomColumns();
+  view.groupByType = groupByType;
+  SavePrimarySort(view);
+  if (activePreset || !view.sorting)
+    throw std::runtime_error("Use standard or custom attribute columns before saving a named folder layout.");
+  return view;
+}
+
+void Pane::ApplyFolderLayout(const FolderView &view) {
+  // This explicit choice belongs to this folder, not the panel defaults.
+  auto prior = prefs.folderViews.find(path.String());
+  if (prior == prefs.folderViews.end()) {
+    paneColumns = attributeColumns;
+    paneAttributeDetails = attributeDetails;
+  }
+  if (prior == prefs.folderViews.end() || !prior->second.sorting) {
+    paneSortOnEntry = Sorting();
+    paneAttributeOnEntry = AttributeForSort(paneSortOnEntry);
+  }
+  prefs.folderViews[path.String()] = view;
+  activePreset = 0;
+  workingSetView = restoredView = -1;
+  LoadFolderColumns(&view);
+  visitSortAttribute = view.sortAttribute;
+  ConfigureDetails();
+  if (view.sorting) Sort(ResolveSort(*view.sorting, view.sortAttribute));
+  SetDisplayMode(view.mode);
+  Reload();
+}
+
+void Pane::RememberChangedSort() {
+  auto view = prefs.folderViews.find(path.String());
+  if (mode != 0 || view == prefs.folderViews.end() || !locationValid)
+    return;
+  if (SavePrimarySort(view->second)) PublishDisplay(true);
+}
+bool Pane::SavePrimarySort(FolderView &view) {
+  auto order = Sorting();
+  const auto key = AttributeForSort(order);
+  if (!order.StandardColumn() && key.empty()) return false;
+  if (!key.empty()) order.column = 3; // Canonical marker, not a saved native slot.
+  if (view.sorting && view.sorting->column == order.column &&
+      view.sorting->ascending == order.ascending && view.sortAttribute == key) return false;
+  view.sorting = order;
+  view.sortAttribute = key;
+  return true;
 }
 void Pane::PublishDisplay(bool folder, bool forget) {
   BMessage changed(kPaneDisplay);
   if (folder) {
     changed.AddString("folder", path);
-    changed.AddInt32("mode", mode);
     changed.AddBool("forget", forget);
+    const auto view = prefs.folderViews.find(path.String());
+    if (!forget && view != prefs.folderViews.end()) {
+      changed.AddInt32("mode", view->second.mode);
+      view->second.StoreDetails(changed);
+    }
   }
   Window()->PostMessage(&changed);
 }
@@ -750,11 +829,12 @@ int64 Pane::ColumnPresetRevision(uint32 preset) const {
   // The four music fields are display overlays, not saved custom slots.
   if (preset == kMusicColumns)
     return serial;
+  const auto custom = CustomColumns();
   size_t missing = 0;
   for (const auto &field : FieldsForPreset(preset))
-    if (std::find(attributeColumns.begin(), attributeColumns.end(), field.key) == attributeColumns.end())
+    if (std::find(custom.begin(), custom.end(), field.key) == custom.end())
       ++missing;
-  return missing && attributeColumns.size() + missing <= 4 ? serial : -1;
+  return missing && custom.size() + missing <= 4 ? serial : -1;
 }
 
 void Pane::ShowMusicColumns() {
@@ -766,21 +846,52 @@ void Pane::ShowMusicColumns() {
   Reload();
 }
 
+void Pane::LoadFolderColumns(const FolderView *view) {
+  groupByType = view && view->groupByType;
+  const bool custom = view && view->columns.has_value();
+  attributeColumns = custom ? *view->columns : paneColumns;
+  attributeDetails = !custom && paneAttributeDetails;
+}
+std::vector<std::string> Pane::CustomColumns() const {
+  auto columns = attributeColumns;
+  if (!visitSortAttribute.empty() &&
+      std::find(columns.begin(), columns.end(), visitSortAttribute) == columns.end()) {
+    // Reserve a visible slot for this visit only. Never evict a pane preference.
+    if (columns.size() == 4) columns.pop_back();
+    columns.push_back(visitSortAttribute);
+  }
+  return columns;
+}
+std::string Pane::AttributeForSort(PaneSort order) const {
+  if (order.column < 3 || IsSearchList() || path[0] != '/' || Listi::IsVirtual(path.String())) return {};
+  const auto columns = CustomColumns();
+  const size_t slot = size_t(order.column - 3);
+  return slot < columns.size() ? columns[slot] : std::string();
+}
+PaneSort Pane::ResolveSort(PaneSort order, const std::string &key) const {
+  if (key.empty()) return order;
+  const auto columns = CustomColumns();
+  const auto found = std::find(columns.begin(), columns.end(), key);
+  if (found == columns.end()) return {};
+  return {int(3 + (found - columns.begin())), order.ascending};
+}
+
 void Pane::ConfigureDetails(BMessage *scan) {
   if (IsSearchList()) {
     if (!scan) list->SetAttributes({"Original folder"});
     return;
   }
+  const auto custom = CustomColumns();
   std::vector<PresetColumn> fields;
-  for (const auto &key : attributeColumns)
+  for (const auto &key : custom)
     fields.push_back({key.c_str(), key.c_str(), 0});
   if (activePreset)
     for (const auto &field : FieldsForPreset(activePreset))
-      if (std::find(attributeColumns.begin(), attributeColumns.end(), field.key) == attributeColumns.end())
+      if (std::find(custom.begin(), custom.end(), field.key) == custom.end())
         fields.push_back(field);
 
   if (LocationMode() == 0 && path[0] == '/' && !Listi::IsVirtual(path.String()) &&
-      std::find(attributeColumns.begin(), attributeColumns.end(), Listi::kBoardStatus) == attributeColumns.end())
+      std::find(custom.begin(), custom.end(), Listi::kBoardStatus) == custom.end())
     fields.push_back({Listi::kBoardStatus, "Board status", B_STRING_TYPE});
 
   std::vector<std::string> titles;
@@ -798,7 +909,7 @@ void Pane::ConfigureDetails(BMessage *scan) {
     } else {
       // A manually chosen attribute can itself be named "Artist", etc.
       const bool ambiguous = field.type &&
-          std::find(attributeColumns.begin(), attributeColumns.end(), field.title) != attributeColumns.end();
+          std::find(custom.begin(), custom.end(), field.title) != custom.end();
       titles.emplace_back(ambiguous ? field.key : field.title);
     }
   }
@@ -836,6 +947,17 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   Listi::RetireReadWorker(queryWorker);
   queryRows.clear();
   const bool sameDirectory = !trash && path == request.c_str();
+  const bool enterFolder = !sameDirectory || serial == 0;
+  const auto priorView = prefs.folderViews.find(path.String());
+  if (enterFolder && priorView == prefs.folderViews.end()) {
+    paneColumns = attributeColumns;
+    paneAttributeDetails = attributeDetails;
+  }
+  const bool leavingFolderSort = priorView != prefs.folderViews.end() && priorView->second.sorting;
+  if (enterFolder && !leavingFolderSort) {
+    paneSortOnEntry = Sorting();
+    paneAttributeOnEntry = AttributeForSort(paneSortOnEntry);
+  }
   const bool leavePreset = activePreset && (!sameDirectory || restore);
   if (leavePreset) activePreset = 0;
   if (showMusic) {
@@ -903,7 +1025,24 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     ClearRows();
     hasQuerySnapshot = false;
   }
+  const auto view = prefs.folderViews.find(path.String());
+  if (enterFolder)
+    LoadFolderColumns(view == prefs.folderViews.end() ? nullptr : &view->second);
+  if (enterFolder || restore) {
+    visitSortAttribute = restoring ? restoring->sortAttribute :
+        view != prefs.folderViews.end() ? view->second.sortAttribute : std::string();
+  }
   ConfigureDetails();
+  if (restoring) restoring->sorting = ResolveSort(restoring->sorting, restoring->sortAttribute);
+  if (enterFolder && !restore) {
+    const auto sort = view != prefs.folderViews.end() ? view->second.sorting : std::nullopt;
+    if (sort || leavingFolderSort) {
+      const auto order = sort ? ResolveSort(*sort, view->second.sortAttribute)
+                              : ResolveSort(paneSortOnEntry, paneAttributeOnEntry);
+      entries.Sort(order);
+      list->Sort(order);
+    }
+  }
   SetDisplayMode(LocationMode());
   navigationFailed = false;
   SetStatus("Reading directory...");
@@ -1351,31 +1490,43 @@ void Pane::MessageReceived(BMessage *m) {
   case kClearAttributeColumns: {
     std::string name = m->GetString("attribute", "");
     BMessage reply(B_REPLY);
+    auto view = prefs.folderViews.find(path.String());
+    const bool remembered = view != prefs.folderViews.end() &&
+                            path[0] == '/' && !Listi::IsVirtual(path.String());
+    auto columns = CustomColumns();
     if (m->what == kClearAttributeColumns) {
-      if (attributeColumns.empty() && !activePreset)
+      if (columns.empty() && !activePreset && !remembered)
         break;
-      if (!IsSearchList())
-        list->Sort({0, true}); // Explicit Clear restores the regular name sort.
+      if (!IsSearchList() && (!remembered || !list->Sorting().StandardColumn()))
+        list->Sort({0, true});
+      if (remembered && mode == 0) SavePrimarySort(view->second);
+      else if (remembered && !view->second.sortAttribute.empty()) {
+        view->second.sorting = PaneSort{};
+        view->second.sortAttribute.clear();
+      }
       attributeColumns.clear();
+      visitSortAttribute.clear();
       attributeDetails = false;
     } else if (path[0] != '/' || Listi::IsVirtual(path.String())) {
       reply.AddString("status", "Attribute columns require a local folder.");
       m->SendReply(&reply);
       break;
     } else if (name.empty() || name.size() >= B_ATTR_NAME_LENGTH ||
-               (attributeColumns.size() >= 4 &&
-                std::find(attributeColumns.begin(), attributeColumns.end(),
-                          name) == attributeColumns.end())) {
+               (columns.size() >= 4 && std::find(columns.begin(), columns.end(), name) == columns.end())) {
       reply.AddString(
           "status",
           "Use up to four columns; clear them in the pane view menu.");
       m->SendReply(&reply);
       break;
     } else {
-      if (std::find(attributeColumns.begin(), attributeColumns.end(), name) ==
-          attributeColumns.end())
-        attributeColumns.push_back(name);
+      if (std::find(columns.begin(), columns.end(), name) == columns.end())
+        columns.push_back(name);
+      attributeColumns = std::move(columns);
       attributeDetails = true;
+    }
+    if (remembered) {
+      view->second.columns = attributeColumns;
+      PublishDisplay(true);
     }
     activePreset = 0; // A subsequent explicit column choice takes precedence.
     if (!IsSearchList()) {
@@ -1401,12 +1552,17 @@ void Pane::MessageReceived(BMessage *m) {
     restoredView = -1;
     attributeDetails = false;
     prefs.SetPaneMode(id, requestedMode);
-    const bool remembered = prefs.folderModes.count(path.String());
+    const bool remembered = prefs.folderViews.count(path.String());
     if (remembered) {
-      if (requestedMode < 0)
-        prefs.folderModes.erase(path.String());
-      else
-        prefs.folderModes[path.String()] = prefs.PaneMode(id);
+      if (requestedMode < 0) {
+        visitSortAttribute.clear();
+        LoadFolderColumns(nullptr);
+        ConfigureDetails();
+        if (prefs.folderViews.at(path.String()).sorting)
+          Sort(ResolveSort(paneSortOnEntry, paneAttributeOnEntry));
+        prefs.folderViews.erase(path.String());
+      } else
+        prefs.folderViews[path.String()].mode = prefs.PaneMode(id);
     }
     SetDisplayMode(LocationMode());
     PublishDisplay(remembered, requestedMode < 0);
@@ -1414,21 +1570,58 @@ void Pane::MessageReceived(BMessage *m) {
     FocusList();
     break;
   }
+  case kGroupByType: {
+    if (mode != 0 || path[0] != '/' || Listi::IsVirtual(path.String())) break;
+    groupByType = !groupByType;
+    if (auto view = prefs.folderViews.find(path.String()); view != prefs.folderViews.end()) {
+      view->second.groupByType = groupByType;
+      PublishDisplay(true);
+    }
+    display->Menu()->FindItem(kGroupByType)->SetMarked(groupByType);
+    Reload();
+    break;
+  }
+  case kSaveFolderLayout:
+  case kApplyFolderLayout: {
+    if (!locationValid || IsSearchList() || path[0] != '/' || Listi::IsVirtual(path.String())) break;
+    BMessage request(*m);
+    request.AddInt32("side", id);
+    request.AddString("folder", path);
+    request.AddInt64("device", folderIdentity.first);
+    request.AddInt64("inode", folderIdentity.second);
+    Window()->PostMessage(&request);
+    break;
+  }
   case kRememberView:
     if (IsSearchList()) break;
-    if (prefs.folderModes.size() >= 4096 &&
-        !prefs.folderModes.count(path.String())) {
+    if (prefs.folderViews.size() >= 4096 &&
+        !prefs.folderViews.count(path.String())) {
       SetStatus("Folder view limit reached");
       break;
     }
-    prefs.folderModes[path.String()] = mode;
+    {
+      auto &view = prefs.folderViews[path.String()];
+      view.mode = mode;
+      if (mode == 0) {
+        view.groupByType = groupByType;
+        SavePrimarySort(view);
+        if (path[0] == '/' && !Listi::IsVirtual(path.String()))
+          view.columns = CustomColumns();
+      }
+    }
     SetDisplayMode(mode);
     PublishDisplay(true);
     break;
   case kForgetView:
     workingSetView = -1;
     attributeDetails = false;
-    prefs.folderModes.erase(path.String());
+    if (auto view = prefs.folderViews.find(path.String()); view != prefs.folderViews.end()) {
+      visitSortAttribute.clear();
+      LoadFolderColumns(nullptr);
+      ConfigureDetails();
+      if (view->second.sorting) Sort(ResolveSort(paneSortOnEntry, paneAttributeOnEntry));
+      prefs.folderViews.erase(view);
+    }
     SetDisplayMode(LocationMode());
     PublishDisplay(true, true);
     Reload();

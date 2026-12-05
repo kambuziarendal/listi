@@ -16,11 +16,55 @@ quitting Listi clears the working Shelf.
 
 *Check Original folder before acting: the log is in Field notes, while the checklist is in Publication. Adding them to the Shelf did not move either file.*
 
+In the Shelf window, select one row and use **Actions > Move reference up**
+or **Move reference down**. This swaps the row with its visible neighbor and
+uses the resulting list as the working Shelf order. It does not move any files.
+
 Use **Collections > Save current Shelf...** to keep a named snapshot of the
-references. **Collections > Load** restores a snapshot to the working Shelf;
+references in their working order. **Collections > Load** restores a snapshot to the working Shelf;
 it does not start file jobs. Changes to the working Shelf are not written into
 the saved snapshot until you save again and confirm replacement. Deleting a
 collection only deletes its saved references.
+
+To view a saved collection without replacing the working Shelf, choose
+**Collections > Open in main-window tab** and its name. The **Collection** tab
+in the active panel shows the saved order, original folders and reference
+status at opening. Use **Files** to return to the same folder tab; choose
+**Collection** to switch back, or **×** to close it. Each panel has one
+read-only collection tab. Opening another saved collection there replaces
+the snapshot, not the Files tab. Select one or more ready references and click
+**Remember selection** to restore those same files next time you open this
+named collection. To clear the remembered selection, deselect all rows and
+click the button again. The selection follows verified BFS file identities,
+not row positions. Missing, replaced or ambiguous references are not selected.
+To select by a reusable rule, save a plain filename search under **Find files... > Saved searches**.
+With a Collection tab active, choose **Select > Apply saved name rule** and the search name.
+Its case-insensitive text is matched against the names in this collection, not the saved search folder.
+The matches replace the current selection; zero matches clear it. The remembered selection is not
+overwritten unless you choose **Remember selection**.
+
+For a size rule, save a filename search with **Min size**, **Max size**, or both;
+the name text is optional. Choose **Select > Apply saved size rule** in the
+collection. Both bounds are inclusive and use the same units as Find files.
+The rule checks current sizes of verified regular files in the collection, not
+sizes at the time of the search. Extension and date filters, two-root searches,
+content searches and BFS queries are not offered as collection rules.
+
+With the Collection tab active, choose your saved selection action in **Files**
+to send just the selected regular files to its application in collection order.
+If a selected reference is unavailable or no longer identifies the original, nothing is sent.
+This does not change collection order or automatically reopen the tab on startup.
+
+To keep a collection with a project, choose **Collections > Export portable Shelf...**
+and save a new file in a project folder containing all current Shelf entries. The file
+stores relative paths in Shelf order and their BFS identities, not copies of your files.
+After moving that entire project folder on the same BFS volume, choose
+**Collections > Import portable Shelf...** and select the moved collection file.
+Listi uses the file’s containing folder as the new root and verifies every reference.
+A missing entry, a different file with the same name, or a copy on another volume
+cannot silently replace the original: import fails without changing the working Shelf.
+A successful import replaces only the working Shelf, not your saved collections.
+Use **Save current Shelf...** if you also want a named snapshot.
 
 On BFS, load and **Refresh** check volume and file identity. They can find a
 rename in the known parent directory or use the volume's indexed name search
@@ -45,6 +89,12 @@ format options are hidden. Each entry appears at the top level under its
 original name. If two entries have the same name, remove one reference
 before packing. Creating an archive leaves the originals and Shelf unchanged.
 
+## Convert plain text
+
+Select one or more local text files in their folder. Right-click, open **Convert text to new file** and choose the source encoding, destination encoding and **LF** or **CRLF** in one menu choice. Use the encoding the source was saved with; Listi does not guess. For example, **Windows-1252 → UTF-8 (LF)** creates `notes.txt.utf8-lf.txt` beside `notes.txt`.
+
+Conversion reads the whole file. It preserves empty lines and whether the last line ended in a newline. It treats CR, LF and CRLF as line endings. An initial UTF-8 byte-order mark is kept for UTF-8 output and omitted for Windows-1252. Invalid input, NUL bytes and characters the target cannot encode are reported instead of being silently replaced. Existing files are never overwritten. Check **Operations** for individual results if some files in a batch could not be converted.
+
 ## Drag files and convert images
 
 Local drag-and-drop asks Copy here, Move here or Cancel for the receiving
@@ -60,6 +110,8 @@ receiving local panel or folder. Choose **Convert here**. Listi checks each
 image's contents with the installed Haiku translators. The **Format** menu
 offers only output formats available for every selected image, excluding
 each image's current format. An unsupported file is not silently skipped.
+For QOI previews, thumbnails and conversion, install the optional QOI Image
+Translator from HaikuDepot. Listi does not include a QOI codec.
 
 Select a format to preview every source path and proposed output path. Two
 images named `cover.png` and `cover.bmp`, for example, would both produce

@@ -15,8 +15,9 @@ namespace Listi {
 struct SearchHit;
 enum class PathListFormat;
 class Shelf;
+struct ShelfCollection;
 class FolderTabs;
-enum class PanelPage : int32 { Files, Search, Preview, Flat, History, Imported };
+enum class PanelPage : int32 { Files, Search, Preview, Flat, History, Imported, Collection };
 inline constexpr uint32 kPanelPage = 'ptpg', kClosePanelPage = 'ptcl';
 
 // Keep the Pane and any open tools attached when switching pages. Detaching
@@ -38,6 +39,7 @@ public:
   void OpenFlat(const std::shared_ptr<Shelf> &shelf);
   void OpenPathList(SearchHit list, std::string folder, PathListFormat format);
   bool OpenHistory(const char *source);
+  bool OpenCollection(const ShelfCollection &, const std::string &store);
   bool OpenSearch(const BMessage &store);
   BMessenger SearchMessenger() const;
   ImagePreview &OpenPreview();
@@ -58,8 +60,8 @@ private:
   BGroupView *tabs;
   FolderTabs *folderBar;
   bool alwaysFolderTabs = false;
-  BButton *closeButton;
-  std::array<BView *, 6> pages{};
+  BButton *collectionButton, *closeButton;
+  std::array<BView *, 7> pages{};
   std::array<BButton *, 3> buttons{};
 };
 } // namespace Listi

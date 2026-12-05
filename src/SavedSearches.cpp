@@ -6,6 +6,18 @@
 #include <stdexcept>
 #include <utility>
 namespace Listi {
+bool SavedSearch::IsCollectionNameRule() const {
+  return !live && !request.content && !request.predicate && !request.expression.empty() &&
+         !request.filters.Active() && request.secondRoot.empty();
+}
+
+bool SavedSearch::IsCollectionSizeRule() const {
+  if (live || request.content || request.predicate || !request.secondRoot.empty()) return false;
+  const auto filters = CompileSearchFilters(request.filters);
+  return (filters.minimum >= 0 || filters.maximum >= 0) && filters.extension.empty() &&
+         !filters.fromDay && !filters.throughDay;
+}
+
 bool SavedSearch::WriteTo(BMessage &message) const {
   return request.ValidSecondRoot() && (!live || request.secondRoot.empty()) &&
          message.AddString("name", name.c_str()) == B_OK &&

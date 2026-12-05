@@ -64,9 +64,11 @@
 #include <FindDirectory.h>
 #include <Path.h>
 #include "SearchWindow.h"
+#include "OfflineCatalog.h"
 #include "PathListPanel.h"
 #include "ShelfController.h"
 #include "ShelfWindow.h"
+#include "ShelfCollections.h"
 #include "ImagePreview.h"
 #include "InspectorEditor.h"
 #include "InlineAction.h"
@@ -74,6 +76,7 @@
 #include "Pane.h"
 #include "PaneSidebar.h"
 #include "PanelTools.h"
+#include "ShelfCollectionTab.h"
 #include "TerminalDock.h"
 #include "ViewVisibility.h"
 #include "VirtualFile.h"
@@ -590,6 +593,65 @@ class MainWindow : public Listi::WorkingWindow {
     target->Activate();
   }
 
+  void HandleNamedFolderLayout(const BMessage &message) {
+    const int32 side = message.GetInt32("side", -1);
+    if (side < 0 || side > 1 || PromptBlocksCommand()) return;
+    Pane &pane = *panes[side];
+    try {
+      if (sessionLayout)
+        throw std::runtime_error("Use the main browser window to save or apply a remembered folder layout.");
+      const auto [device, inode] = pane.FolderIdentity();
+      if (split->Panel(side).Current() != PanelPage::Files || !pane.LocationValid() ||
+          std::string(pane.Path()) != message.GetString("folder", "") ||
+          device != message.GetInt64("device", -1) || inode != message.GetInt64("inode", -1))
+        throw std::runtime_error("The folder changed. Choose its layout again.");
+
+      if (message.what == kSaveFolderLayout) {
+        const auto view = pane.CaptureFolderLayout();
+        BMessage accepted(message);
+        accepted.what = kFolderLayoutNamed;
+        accepted.AddInt32("mode", view.mode);
+        view.StoreDetails(accepted);
+        AskInline("Save this folder layout under a new name:", "Save layout", accepted, "");
+        return;
+      }
+      if (message.what == kFolderLayoutNamed) {
+        const std::string raw = message.GetString("name", "");
+        std::string name;
+        try {
+          name = ProfileName(raw);
+          if (prefs.namedFolderLayouts.count(name))
+            throw std::runtime_error("That layout name is in use. Choose a new name:");
+        } catch (const std::runtime_error &error) {
+          BMessage retry(message);
+          retry.RemoveName("name");
+          AskInline(error.what(), "Save layout", retry, raw.c_str());
+          return;
+        }
+        if (prefs.namedFolderLayouts.size() >= 4096)
+          throw std::runtime_error("Named folder layout limit reached.");
+        FolderView view;
+        view.mode = message.GetInt32("mode", 0);
+        view.LoadDetails(message);
+        prefs.namedFolderLayouts.emplace(name, std::move(view));
+        for (auto panel : panes) panel->SetNamedFolderLayouts(prefs.namedFolderLayouts);
+        pane.ShowStatus("Named folder layout saved.");
+      } else {
+        auto found = prefs.namedFolderLayouts.find(message.GetString("layout", ""));
+        if (found == prefs.namedFolderLayouts.end())
+          throw std::runtime_error("That named folder layout is no longer available.");
+        if (prefs.folderViews.size() >= 4096 && !prefs.folderViews.count(pane.Path()))
+          throw std::runtime_error("Folder view limit reached.");
+        pane.ApplyFolderLayout(found->second);
+        prefs.folderViews[pane.Path()] = found->second;
+        for (auto panel : panes) panel->SetFolderViews(prefs.folderViews);
+      }
+      Save();
+    } catch (const std::exception &error) {
+      pane.ShowStatus(error.what());
+    }
+  }
+
   bool HandleNavigation(BMessage *m) {
     const int source = split->Source();
     switch (m->what) {
@@ -750,6 +812,9 @@ class MainWindow : public Listi::WorkingWindow {
       PostMainWindowNotice(e.what());
       break;
     }
+    case kOfflineCatalog:
+      Listi::OpenOfflineCatalog(panes[source]->Path());
+      break;
     case kSearch:
       if (prefs.IsSmidja()) {
         split->OpenSearch(savedNavigation.SearchStore());
@@ -829,6 +894,11 @@ class MainWindow : public Listi::WorkingWindow {
     case kPreviewSelection:
       if (m->GetInt32("pane", -1) == split->Source() || split->HasPanelPreview())
         split->UpdatePreviews();
+      break;
+    case kSaveFolderLayout:
+    case kFolderLayoutNamed:
+    case kApplyFolderLayout:
+      HandleNamedFolderLayout(*m);
       break;
     case kPaneDisplay:
       split->RememberPaneDisplay(*m);
@@ -1055,8 +1125,17 @@ public:
                            ? dynamic_cast<BView *>(target) : CurrentFocus();
       split->FollowFocus(receiver);
     }
+    // Haiku applies header sorting inside its native MouseUp handler.
+    Pane *sortedPane = nullptr;
+    if (message->what == B_MOUSE_UP) {
+      auto *receiver = dynamic_cast<BView *>(target);
+      if (receiver && receiver->Name() && strcmp(receiver->Name(), "title_view") == 0)
+        for (auto *pane : panes)
+          if (pane->FileListContains(receiver)) sortedPane = pane;
+    }
     const bool quitting = message->what == B_QUIT_REQUESTED;
     BWindow::DispatchMessage(message, target);
+    if (sortedPane) sortedPane->RememberChangedSort();
     if (!quitting)
       UpdateTransferTarget();
   }
@@ -1079,6 +1158,8 @@ public:
     const auto &pane = *panes[split->Source()];
     const char *path = pane.Path();
     const auto page = split->Panel(split->Source()).Current();
+    menu->SetCollectionRules(savedNavigation.Searches(), page == PanelPage::Collection
+        ? BMessenger(split->Panel(split->Source()).Page(page)) : BMessenger());
     const bool flat = page == PanelPage::Flat;
     const auto &bar = split->Panel(split->Source()).FolderBar();
     const bool filePage = page == PanelPage::Files;
@@ -1378,6 +1459,8 @@ public:
     }
     if (m->what == kNewBrowser || m->what == kSelectedBrowser) {
       auto &pane = *panes[split->Source()];
+      if (m->what == kSelectedBrowser && split->Panel(split->Source()).Current() == PanelPage::Collection)
+        return;
       std::string path = m->what == kNewBrowser ? pane.SearchRoot() : pane.SelectedFolder();
       if (!path.empty() && openBrowser)
         openBrowser({path, {}, Frame().LeftTop() + BPoint(24, 24)});
@@ -1406,6 +1489,25 @@ public:
       }
       return;
     }
+    if (m->what == Listi::kApplyCollectionRule) {
+      if (PromptBlocksCommand()) return;
+      const auto &panel = split->Panel(split->Source());
+      BMessenger expected;
+      BMessage requested, current;
+      if (m->FindMessage("rule", &requested) != B_OK) return;
+      const auto *rule = savedNavigation.Searches().Find(requested.GetString("name", ""));
+      if (panel.Current() != PanelPage::Collection ||
+          m->FindMessenger("collection", &expected) != B_OK ||
+          expected != BMessenger(panel.Page(PanelPage::Collection)) ||
+          !rule || !rule->WriteTo(current) || !current.HasSameData(requested, true, true)) {
+        PostMainWindowNotice("The collection or saved rule changed. Choose the rule again.");
+        return;
+      }
+      auto &page = *panel.Page(PanelPage::Collection);
+      if (rule->IsCollectionSizeRule()) Listi::ApplyCollectionSizeRule(page, rule->request);
+      else if (rule->IsCollectionNameRule()) Listi::ApplyCollectionNameRule(page, rule->request.expression);
+      return;
+    }
     if (m->what == Listi::kSendSelection) {
       if (PromptBlocksCommand()) return;
       const auto side = split->Source();
@@ -1416,7 +1518,12 @@ public:
         if (m->FindMessage("configured", &requested) != B_OK ||
             std::none_of(actions.begin(),actions.end(),[&](const auto &action){return requested.HasSameData(action);}))
           throw std::runtime_error("This selection action has been changed or removed.");
-        if (split->Panel(side).Current() != PanelPage::Files || pane.IsScanning() || !pane.LocationValid())
+        const auto &panel = split->Panel(side);
+        if (panel.Current() == PanelPage::Collection) {
+          Listi::SendSelection(requested, Listi::SelectedCollectionDocuments(*panel.Page(PanelPage::Collection)));
+          return;
+        }
+        if (panel.Current() != PanelPage::Files || pane.IsScanning() || !pane.LocationValid())
           throw std::runtime_error("Select files in a ready local file panel.");
         const auto &model = pane.ExportModel();
         std::vector<Listi::SelectionDocument> files;
@@ -1428,7 +1535,10 @@ public:
           throw std::runtime_error("Refresh the panel and select the files again.");
         Listi::SendSelection(requested, files);
       } catch (const std::exception &error) {
-        pane.ShowStatus(error.what());
+        if (split->Panel(side).Current() == PanelPage::Collection)
+          PostMainWindowNotice(error.what());
+        else
+          pane.ShowStatus(error.what());
       }
       return;
     }
@@ -1472,6 +1582,7 @@ public:
       for (int i = 0; i < (prefs.SinglePane() ? 1 : 2); ++i) {
         text += i == 0 ? "\nPanel 1: " : "\nPanel 2: ";
         switch (split->Panel(i).Current()) {
+        case PanelPage::Collection: text += "Saved collection"; break;
         case PanelPage::Imported: text += "Imported path list"; break;
         case PanelPage::Flat: text += "Flat View"; break;
         case PanelPage::Search: text += "Search"; break;
@@ -1644,6 +1755,25 @@ public:
     }
     if (m->what == Listi::kOpenWindowOverview) {
       overview = Listi::OpenWindowOverview(*this, overview);
+      return;
+    }
+    if (m->what == Listi::kOpenShelfCollectionTab) {
+      if (PromptBlocksCommand()) return;
+      try {
+        const auto store = Listi::ShelfCollections::SettingsFile();
+        const auto saved = Listi::ShelfCollections::Load(store);
+        const auto *collection = saved.Find(m->GetString("collection", ""));
+        if (!collection)
+          throw std::runtime_error("That saved collection no longer exists.");
+        if (split->Panel(split->Source()).OpenCollection(*collection, store)) {
+          RefreshMenuCommands();
+          RaiseWindow();
+          split->RefreshPanels();
+          split->Focus();
+        }
+      } catch (const std::exception &e) {
+        PostMainWindowNotice(e.what());
+      }
       return;
     }
     if (m->what == kExternalTab) {
@@ -1861,10 +1991,12 @@ public:
             prefs.SinglePane(),
             !prefs.SinglePane() &&
                 split->Panel(1 - owner).Current() == PanelPage::Files,
-            prefs.folderModes.count(panes[owner]->Path()),
+            prefs.folderViews.count(panes[owner]->Path()),
             savedNavigation.Places(), savedNavigation.CanEditPlaces());
         // Keep dispatch synchronous so a queued activation cannot redirect it.
-        if (result.command.what == Listi::kAddToShelf) {
+        if (result.conversion) {
+          queue.Enqueue(std::move(*result.conversion));
+        } else if (result.command.what == Listi::kAddToShelf) {
           shelf.Add(*panes[owner], result.shelfSources);
           if (result.command.GetBool(Listi::kMouseCommand, false)) HintMouseCommand(result.command.what);
         } else if (result.command.what == kRefresh) {
@@ -1968,7 +2100,7 @@ public:
         Listi::OpenRecoveryReview(Frame());
       break;
     case Listi::kFindDuplicates:
-      Listi::OpenDuplicateReview(panes[source]->Path());
+      if (panel.Current() != PanelPage::Collection) Listi::OpenDuplicateReview(panes[source]->Path());
       break;
     case kCompareFolders:
       OpenPanelFolderCompare(panes[0]->Path(), panes[1]->Path(),
@@ -2005,7 +2137,8 @@ public:
                          : m->GetInt32("terminal lister", source);
       if (lister < 0 || lister > 1)
         break;
-      if (split->Panel(lister).Current() == PanelPage::History || panes[lister]->IsSearchList()) {
+      if (split->Panel(lister).Current() == PanelPage::History ||
+          split->Panel(lister).Current() == PanelPage::Collection || panes[lister]->IsSearchList()) {
         PostMainWindowNotice("Open a local folder before starting a terminal.");
         break;
       }
@@ -2024,7 +2157,8 @@ public:
       break;
     case Listi::kTerminalWindow:
     case kCommand: {
-      if (panel.Current() == PanelPage::History || !strcmp(pane.Path(), "@disks") ||
+      if (panel.Current() == PanelPage::History || panel.Current() == PanelPage::Collection ||
+          !strcmp(pane.Path(), "@disks") ||
           Listi::IsVirtual(pane.Path())) {
         PostMainWindowNotice("Open a local folder first.");
         break;
