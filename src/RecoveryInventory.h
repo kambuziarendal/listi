@@ -39,12 +39,15 @@ public:
   void Retire();
 private:
   void SavePhase(RecoveryPhase next);
-  void Reserve(const std::string &directory);
+  void AppendPlannedPhase(RecoveryPhase next);
+  int Reserve(const std::string &directory, bool keepDescriptor = false);
   void Save();
   std::unique_ptr<BMessage> message;
   std::string path, stage;
   struct stat identity{}, inventoryIdentity{};
   RecoveryPhase phase = RecoveryPhase::Intent;
+  off_t logSize = 0;
+  std::string logDigest;
 };
 enum class RecoveryReview { JournalOnly, CheckLocalPaths };
 std::string ReviewRecovery(const std::string &inventory, RecoveryReview mode,

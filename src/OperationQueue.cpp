@@ -2386,8 +2386,10 @@ void OperationQueue::Loop() {
     if (details.ErrorCount() > sample.errors.size() || details.Incomplete())
       done.AddString("error", "See the job report for available details.");
     done.AddBool("idle", count.load() == 0);
-    if (!copyPlan.DirectoryPath().empty())
+    if (!copyPlan.DirectoryPath().empty()) {
+      copyPlan.CloseWriter();
       done.AddString("copyPlanDirectory", copyPlan.DirectoryPath().c_str());
+    }
     Finish(done, std::move(hooks.report));
   }
 }

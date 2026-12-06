@@ -80,7 +80,17 @@ static void TestInterruptedSelection(const fs::path &base) {
   puts("PASS interrupted local copy reopened: grouped remaining files, unchanged delivery not replayed, stale inputs and occupied outputs excluded");
 }
 
-static void TestCrashPlan(const fs::path &base) {
+static std::string JournalMode(sqlite3 *db, const char *pragma) {
+  sqlite3_stmt *query = nullptr;
+  assert(sqlite3_prepare_v2(db, pragma, -1, &query, nullptr) == SQLITE_OK);
+  assert(sqlite3_step(query) == SQLITE_ROW);
+  const std::string mode(reinterpret_cast<const char *>(sqlite3_column_text(query, 0)));
+  assert(sqlite3_finalize(query) == SQLITE_OK);
+  return mode;
+}
+
+static void TestCrashPlan(const fs::path &base, bool legacyRollback) {
+  fs::create_directory(base);
   const auto source = base / "plan-source", target = base / "plan-target";
   fs::create_directory(source);
   fs::create_directory(target);
@@ -117,13 +127,18 @@ static void TestCrashPlan(const fs::path &base) {
     // The final name exists, but the writer dies before its confirmation record.
     std::ofstream(target / "B") << "B";
     const auto path = journal.DirectoryPath() + "/plan.sqlite";
-    // Spill an uncommitted receipt to force a hot rollback journal. A killed
-    // writer's attempted confirmation must not replace the committed state.
+    // Legacy plans have a hot rollback journal. For a current plan keep the
+    // writer open: committed transitions must survive in its WAL, and spilled
+    // but uncommitted confirmation frames must never be treated as delivered.
+    if (legacyRollback) journal.CloseWriter();
     sqlite3 *db = nullptr;
     assert(sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+    const auto mode = JournalMode(db, legacyRollback ? "PRAGMA journal_mode=DELETE" : "PRAGMA journal_mode");
+    if (legacyRollback) assert(mode == "delete");
     assert(sqlite3_exec(db, "BEGIN IMMEDIATE; UPDATE entries SET status='copied' WHERE id=2;",
                        nullptr, nullptr, nullptr) == SQLITE_OK);
-    assert(sqlite3_db_cacheflush(db) == SQLITE_OK && fs::exists(path + "-journal"));
+    assert(sqlite3_db_cacheflush(db) == SQLITE_OK);
+    assert(fs::file_size(path + (mode == "wal" ? "-wal" : "-journal")) > 0);
     assert(write(boundary[1], path.data(), path.size()) == ssize_t(path.size()));
     close(boundary[1]);
     for (;;) pause();
@@ -148,7 +163,9 @@ static void TestCrashPlan(const fs::path &base) {
   assert(!fs::exists(folder / "report.sqlite"));
 
   std::string title, summary;
-  assert(fs::exists(path + "-journal"));
+  const bool wal = fs::exists(path + "-wal");
+  assert(!legacyRollback || !wal);
+  assert(fs::file_size(path + (wal ? "-wal" : "-journal")) > 0);
   auto plan = JobReportStore::OpenSnapshot(path, title, summary, 1);
   assert(!fs::exists(path + "-journal"));
   const auto receipt = plan->Page(0, 4);
@@ -174,8 +191,10 @@ static void TestCrashPlan(const fs::path &base) {
   assert(read(target / "A") == "A" && read(target / "B-inspected") == "B");
   assert(!fs::exists(target / "B") && !fs::exists(target / "C") && read(target / "D") == "D");
   plan.reset();
+  assert(!fs::exists(path + "-wal") && !fs::exists(path + "-shm"));
   fs::remove_all(folder);
-  puts("PASS dead writer exposes original copy plan, blocks uncertain and stale rows, resumes only the untouched row");
+  printf("PASS %s crash: dead writer exposes original plan, blocks uncertain and stale rows, resumes only the untouched row\n",
+         wal ? "WAL" : "rollback");
 }
 
 int main() {
@@ -252,7 +271,8 @@ int main() {
   puts("PASS simulated uncertain publication, unprocessed entry and empty historical snapshot never confirm delivery");
   report.reset();
   TestInterruptedSelection(root);
-  TestCrashPlan(root);
+  TestCrashPlan(root / "legacy", true);
+  TestCrashPlan(root / "current", false);
   fs::remove_all(root);
   puts("PASS reopened nested-file failure; occupied, replaced-parent and changed-source retries refused");
 }

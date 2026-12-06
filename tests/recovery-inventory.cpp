@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "RecoveryInventory.h"
+#include "MessageStore.h"
 #include "ArchiveEditor.h"
 #include "RecoveryReviewWindow.h"
 #include "ReadWorker.h"
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -130,11 +132,146 @@ static void CheckReviewWindows(const fs::path &inventory, const fs::path &stage)
   archiveGate = false;
 }
 
+enum class InitialFault { None, Cut, FileSync, DirectorySync };
+static InitialFault initialFault;
+static fs::path faultFolder;
+static bool IsInitialJournal(int fd, bool directory) {
+  struct stat opened, expected;
+  if (fstat(fd, &opened)) return false;
+  if (directory) {
+    return !stat(faultFolder.c_str(), &expected) && opened.st_dev == expected.st_dev &&
+           opened.st_ino == expected.st_ino;
+  }
+  if (!S_ISREG(opened.st_mode)) return false;
+  for (const auto &file : fs::directory_iterator(faultFolder)) {
+    if (!stat(file.path().c_str(), &expected) &&
+        expected.st_dev == opened.st_dev && expected.st_ino == opened.st_ino &&
+        file.path().filename().string().size() == 13)
+      return true;
+  }
+  return false;
+}
+extern "C" ssize_t __real_write(int, const void *, size_t);
+extern "C" ssize_t __wrap_write(int fd, const void *data, size_t bytes) {
+  if (initialFault == InitialFault::Cut && bytes && IsInitialJournal(fd, false)) {
+    if (__real_write(fd, data, 1) == 1) _exit(43);
+    _exit(3);
+  }
+  return __real_write(fd, data, bytes);
+}
+extern "C" int __real_fsync(int);
+extern "C" int __wrap_fsync(int fd) {
+  const bool directory = initialFault == InitialFault::DirectorySync;
+  if ((directory || initialFault == InitialFault::FileSync) && IsInitialJournal(fd, directory)) {
+    initialFault = InitialFault::None;
+    errno = EIO;
+    return -1;
+  }
+  return __real_fsync(fd);
+}
+static void CheckInitialFailure(const fs::path &root, InitialFault fault) {
+  const auto folder = root / ("initial-" + std::to_string(int(fault)));
+  fs::create_directory(folder);
+  const auto inventory = folder / "inventory";
+  Require(!mkdir(inventory.c_str(), 0700), "initial-fault inventory reserved");
+  const auto source = folder / "source", destination = folder / "destination";
+  std::ofstream(source) << "source-original";
+  std::ofstream(destination) << "destination-original";
+  struct stat sourceBefore, destinationBefore;
+  Require(!lstat(source.c_str(), &sourceBefore) && !lstat(destination.c_str(), &destinationBefore),
+          "original node identities captured");
+  const auto child = fork();
+  if (!child) {
+    faultFolder = inventory;
+    initialFault = fault;
+    try {
+      RecoveryRecord record("copy", folder, ".listi-copy-", source, destination, inventory, "plan-test");
+      std::ofstream(record.Stage()) << "must never reach stage creation";
+      _exit(2);
+    } catch (const std::runtime_error &) {
+      _exit(initialFault == InitialFault::None ? 43 : 4);
+    }
+  }
+  int status;
+  Require(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+              WEXITSTATUS(status) == 43, "torn initial intent or refused sync stops stage creation");
+  std::optional<PartialCopyReview> partial;
+  const auto review = ReviewRecovery(inventory, RecoveryReview::CheckLocalPaths, nullptr, &partial);
+  const bool cut = fault == InitialFault::Cut;
+  auto unchanged = [](const fs::path &path, const struct stat &before, const char *text) {
+    struct stat st;
+    std::ifstream data(path);
+    std::string actual{std::istreambuf_iterator<char>(data), {}};
+    return !lstat(path.c_str(), &st) && st.st_ino == before.st_ino &&
+           st.st_dev == before.st_dev && actual == text;
+  };
+  Require(!partial && (cut ? review.find("Unreadable recovery record") != std::string::npos :
+                            review == "No pending recovery records.") &&
+              std::distance(fs::directory_iterator(folder), fs::directory_iterator()) == 3 &&
+              unchanged(source, sourceBefore, "source-original") &&
+              unchanged(destination, destinationBefore, "destination-original"),
+          "initial fault leaves original nodes present, no stage and no replay authority");
+}
+
+static void CheckPlannedLog(const fs::path &root) {
+  const auto dir = root / "planned-inventory";
+  const auto src = root / "input", dst = root / "output";
+  std::ofstream(src) << "original";
+  const pid_t child = fork();
+  if (child == 0) {
+    RecoveryRecord record("copy", root, ".listi-copy-", src, dst, dir, "plan-test");
+    const auto leaf = fs::directory_iterator(dir)->path().filename();
+    const auto path = dir / leaf;
+    struct stat header, writing, stage;
+    if (lstat(path.c_str(), &header)) _exit(1);
+    std::ofstream(record.Stage()) << "original";
+    if (lstat(record.Stage().c_str(), &stage)) _exit(2);
+    record.Advance(RecoveryPhase::Writing, &stage);
+    if (lstat(path.c_str(), &writing) || header.st_ino != writing.st_ino ||
+        header.st_size >= writing.st_size ||
+        ReviewRecovery(dir, RecoveryReview::CheckLocalPaths).find("Writing or verifying; not published") == std::string::npos)
+      _exit(3);
+    record.PrepareCopyPublication();
+    // The writer dies after creating the destination and before confirming it.
+    std::ofstream(dst) << "delivered";
+    _exit(42);
+  }
+  int status;
+  Require(child > 0 && waitpid(child, &status, 0) == child &&
+          WIFEXITED(status) && WEXITSTATUS(status) == 42,
+          "planned copy syncs successive records on one identified inode");
+  const auto path = fs::directory_iterator(dir)->path();
+  const auto oldReader = LoadMessageStore(path);
+  Require(oldReader.GetInt32("phase", -1) > int(RecoveryPhase::Published) &&
+              std::string(oldReader.GetString("destination", "")) == dst.string(),
+          "legacy reader sees paths but cannot mistake a planned publication for unprocessed work");
+  std::optional<PartialCopyReview> partial;
+  auto review = [&] { return ReviewRecovery(dir, RecoveryReview::CheckLocalPaths, nullptr, &partial); };
+  const auto reported = review();
+  Require(!partial && reported.find("Uncertain publication") != std::string::npos &&
+              reported.find("Recorded identity matches") != std::string::npos,
+          "restarted reader identifies stage but offers no replay after unconfirmed planned publication");
+  const auto intactSize = fs::file_size(path);
+  // Alter a byte in an otherwise complete checksum, then cut the suffix.
+  std::fstream damage(path, std::ios::in | std::ios::out | std::ios::binary);
+  damage.seekp(-1, std::ios::end); damage.put('!'); damage.close();
+  const auto corrupt = review();
+  fs::resize_file(path, intactSize - 1);
+  Require(!partial && corrupt == review() && !partial &&
+              corrupt.find("Incomplete or damaged phase record") != std::string::npos &&
+              corrupt.find(src) != std::string::npos && corrupt.find(dst) != std::string::npos &&
+              fs::file_size(src) == 8 && fs::file_size(dst) == 9,
+          "corrupt and torn suffixes preserve both paths for manual review only");
+}
+
 int main() try {
   char temp[] = "/tmp/Listi-inventory-XXXXXX";
   if (!mkdtemp(temp))
     return 2;
   const fs::path root = fs::canonical(temp);
+  for (auto fault : {InitialFault::Cut, InitialFault::FileSync, InitialFault::DirectorySync})
+    CheckInitialFailure(root, fault);
+  CheckPlannedLog(root);
   const auto stage = root / ".Listi-archive-stage-fixture";
   const auto inventory = root / "private-inventory";
   const auto child = fork();

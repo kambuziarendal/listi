@@ -13,6 +13,7 @@ public:
   std::string Start(const Job &, const std::map<std::string, std::string> &revisions);
   void Begin(const std::string &source);
   void Confirm(const EntryOutcome &);
+  void CloseWriter();
   const std::string &DirectoryPath() const { return directory; }
 private:
   std::string directory;

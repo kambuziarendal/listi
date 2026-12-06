@@ -2,9 +2,12 @@
 #include "RecoveryInventory.h"
 #include "FileRevisionKey.h"
 #include "MessageStore.h"
+#include "Sha256.h"
+#include "StagingSpace.h"
 #include <FindDirectory.h>
 #include <Path.h>
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
@@ -89,6 +92,119 @@ bool MatchesStage(const BMessage &message, const struct stat &st) {
 bool MatchesParent(const BMessage &message, const struct stat &st) {
   return int64(st.st_dev) == message.GetInt64("parent_device", -1) &&
       int64(st.st_ino) == message.GetInt64("parent_node", -1);
+}
+
+// An interrupted planned copy is never a resumable part. Its immutable base
+// names both paths; old readers see "Unknown stage; inspect manually." Each
+// append binds one transition to the complete preceding record by SHA-256.
+// No descriptor write, including one within a sector, is assumed atomic.
+constexpr size_t kPhaseBytes = 1 + 3 * 8;
+constexpr size_t kStampBytes = kPhaseBytes + 64;
+using PhaseStamp = std::array<char, kStampBytes>;
+std::string Digest(const char *bytes, size_t size, const std::string &previous = {}) {
+  Sha256 hash;
+  hash.Update(previous.data(), previous.size());
+  hash.Update(bytes, size);
+  return hash.Finish();
+}
+void EncodeNumber(char *bytes, uint64_t number) {
+  for (size_t i = 0; i < 8; ++i)
+    bytes[i] = static_cast<char>(number >> (8 * i));
+}
+uint64_t DecodeNumber(const char *bytes) {
+  uint64_t number = 0;
+  for (size_t i = 0; i < 8; ++i)
+    number |= uint64_t(static_cast<unsigned char>(bytes[i])) << (8 * i);
+  return number;
+}
+struct JournalFd {
+  int fd;
+  ~JournalFd() { if (fd >= 0) close(fd); }
+  void Finish() {
+    const int result = close(fd);
+    fd = -1;
+    if (result) throw std::runtime_error("Cannot finish planned-copy journal.");
+  }
+};
+void WriteJournalBytes(int fd, const char *bytes, size_t size) {
+  size_t at = 0;
+  while (at < size) {
+    const auto n = WriteStaging(fd, bytes + at, size - at);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) throw std::runtime_error("Cannot write planned-copy journal.");
+    at += n;
+  }
+}
+// This is only for the first write to our exclusive, empty reservation. No
+// transfer stage has been created. Replacing a prior valid journal in place
+// would lose the previous state on a torn write and is never permitted here.
+void SaveInitialPlannedHeader(JournalFd &record, const fs::path &path,
+                              const struct stat &inventory, struct stat &identity,
+                              const std::vector<char> &bytes) {
+  const auto folder = path.parent_path(), name = path.filename();
+  JournalFd parent{open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)};
+  struct stat file;
+  auto matches = [&](off_t size) {
+    struct stat directory, namedDirectory, namedFile;
+    return parent.fd >= 0 && !fstat(parent.fd, &directory) && Same(directory, inventory) &&
+        directory.st_uid == geteuid() && !(directory.st_mode & 077) &&
+        !lstat(folder.c_str(), &namedDirectory) && Same(directory, namedDirectory) &&
+        !fstat(record.fd, &file) && Same(file, identity) && file.st_crtime == identity.st_crtime &&
+        S_ISREG(file.st_mode) && file.st_nlink == 1 && file.st_uid == geteuid() &&
+        !(file.st_mode & 077) && file.st_size == size &&
+        !fstatat(parent.fd, name.c_str(), &namedFile, AT_SYMLINK_NOFOLLOW) && Same(file, namedFile);
+  };
+  if (!matches(0))
+    throw std::runtime_error("Reserved planned-copy journal changed; write refused.");
+  WriteJournalBytes(record.fd, bytes.data(), bytes.size());
+  if (fsync(record.fd) || !matches(bytes.size()))
+    throw std::runtime_error("Cannot confirm initial planned-copy journal.");
+  record.Finish();
+  // The payload and name must both be durable before stage creation.
+  if (fsync(parent.fd))
+    throw std::runtime_error("Cannot sync planned-copy journal directory.");
+  struct stat directory, named;
+  if (lstat(folder.c_str(), &directory) || !Same(inventory, directory) ||
+      fstatat(parent.fd, name.c_str(), &named, AT_SYMLINK_NOFOLLOW) ||
+      FileRevisionKey(file) != FileRevisionKey(named))
+    throw std::runtime_error("Initial planned-copy journal changed.");
+  identity = named;
+}
+BMessage ReadRecovery(const fs::path &path) {
+  const auto bytes = ReadMessageStoreBytes(path.string(), true);
+  BMessage base = DecodeMessageStore(bytes);
+  if (!base.HasInt32("planned_log")) return base;
+  if (base.what != kRecovery || base.GetInt32("planned_log", 0) != 1 ||
+      !base.HasString("copy_plan_id") || std::string(base.GetString("kind", "")) != "copy")
+    throw std::runtime_error("Invalid planned-copy journal.");
+  const ssize_t baseSize = base.FlattenedSize();
+  if (baseSize <= 0 || size_t(baseSize) > bytes.size())
+    throw std::runtime_error("Invalid planned-copy journal header.");
+  const size_t tail = bytes.size() - baseSize;
+  auto digest = Digest(bytes.data(), baseSize);
+  BMessage result(base);
+  Field(result.SetInt32("phase", int(RecoveryPhase::Intent)));
+  const RecoveryPhase steps[] = {RecoveryPhase::Writing, RecoveryPhase::Publishing, RecoveryPhase::Published};
+  for (size_t offset = 0; offset < tail; offset += kStampBytes) {
+    const char *stamp = bytes.data() + baseSize + offset;
+    const size_t step = offset / kStampBytes;
+    bool valid = step < 3 && tail - offset >= kStampBytes && stamp[0] == int(steps[step]);
+    if (valid) {
+      digest = Digest(stamp, kPhaseBytes, digest);
+      valid = digest.compare(0, digest.size(), stamp + kPhaseBytes, digest.size()) == 0;
+    }
+    if (!valid) {
+      // Never interpret an incomplete or damaged suffix as "not published".
+      Field(base.SetInt32("phase", int(RecoveryPhase::Publishing)));
+      Field(base.SetString("outcome", "Incomplete or damaged phase record; inspect both names"));
+      return base;
+    }
+    Field(result.SetInt32("phase", int(steps[step])));
+    Field(result.SetInt64("device", DecodeNumber(stamp + 1)));
+    Field(result.SetInt64("node", DecodeNumber(stamp + 9)));
+    Field(result.SetInt64("created", DecodeNumber(stamp + 17)));
+  }
+  return result;
 }
 
 bool ScanPartial(const BMessage &message, const fs::path &record, PartialCopyReview &copy) {
@@ -177,7 +293,7 @@ void RecoveryRecord::SaveCopyCheckpoint(const CopyCheckpointWitness &checkpoint)
   Save();
 }
 
-void RecoveryRecord::Reserve(const std::string &directory) {
+int RecoveryRecord::Reserve(const std::string &directory, bool keepDescriptor) {
   if (lstat(directory.c_str(), &inventoryIdentity) || !S_ISDIR(inventoryIdentity.st_mode) ||
       (inventoryIdentity.st_mode & 0077) || inventoryIdentity.st_uid != geteuid())
     throw std::runtime_error("Listi recovery inventory changed.");
@@ -186,8 +302,10 @@ void RecoveryRecord::Reserve(const std::string &directory) {
   if (fd < 0)
     throw std::runtime_error("Cannot reserve a Listi recovery record.");
   const bool known = !fstat(fd, &identity);
+  if (known && keepDescriptor) return fd;
   if (close(fd) || !known)
     throw std::runtime_error("Cannot identify a reserved recovery record.");
+  return -1;
 }
 
 void RecoveryRecord::Save() {
@@ -212,7 +330,8 @@ RecoveryRecord::RecoveryRecord(const std::string &kind, const std::string &folde
                                const std::string &destination, const std::string &inventory,
                                const std::string &copyPlanId)
     : message(std::make_unique<BMessage>(kRecovery)) {
-  Reserve(Directory(inventory, true));
+  const bool plannedCopy = kind == "copy" && !copyPlanId.empty();
+  JournalFd reservation{Reserve(Directory(inventory, true), plannedCopy)};
   const auto id = path.substr(path.rfind('-') + 1);
   stage = folder + (folder.back() == '/' ? "" : "/") + prefix + id;
   if (kind == "upload") {
@@ -240,8 +359,23 @@ RecoveryRecord::RecoveryRecord(const std::string &kind, const std::string &folde
       Field(message->AddInt64("original_node", st.st_ino));
     }
   }
-  try { Save(); }
-  catch (...) { Retire(); throw; }
+  try {
+    if (plannedCopy) {
+      BMessage header(*message);
+      Field(header.SetInt32("planned_log", 1));
+      Field(header.SetInt32("phase", 5)); // Unknown to older readers.
+      const ssize_t size = header.FlattenedSize();
+      if (size <= 0 || size > 1024 * 1024 - ssize_t(3 * kStampBytes))
+        throw std::runtime_error("Invalid planned-copy header size.");
+      std::vector<char> bytes(size);
+      Field(header.Flatten(bytes.data(), size));
+      logDigest = Digest(bytes.data(), bytes.size());
+      SaveInitialPlannedHeader(reservation, path, inventoryIdentity, identity, bytes);
+      logSize = size;
+    } else {
+      Save();
+    }
+  } catch (...) { Retire(); throw; }
 }
 
 void RecoveryRecord::Advance(RecoveryPhase next, const struct stat *bound) {
@@ -260,22 +394,68 @@ void RecoveryRecord::PrepareCopyPublication() {
   SavePhase(RecoveryPhase::Publishing);
 }
 
+void RecoveryRecord::AppendPlannedPhase(RecoveryPhase next) {
+  PhaseStamp stamp{};
+  stamp[0] = static_cast<char>(next);
+  EncodeNumber(stamp.data() + 1, message->GetInt64("device", -1));
+  EncodeNumber(stamp.data() + 9, message->GetInt64("node", -1));
+  EncodeNumber(stamp.data() + 17, message->GetInt64("created", -1));
+  const auto digest = Digest(stamp.data(), kPhaseBytes, logDigest);
+  std::copy(digest.begin(), digest.end(), stamp.begin() + kPhaseBytes);
+
+  const auto folder = fs::path(path).parent_path();
+  const off_t before = logSize;
+  // If any validation or flush fails, keep the evidence, including a torn
+  // tail. Never append behind it or replace a concurrently tampered record.
+  logSize = -1;
+  struct stat node;
+  auto current = [&](int fd, off_t size) {
+    struct stat named, directory;
+    return !fstat(fd, &node) && S_ISREG(node.st_mode) && node.st_nlink == 1 &&
+        node.st_uid == geteuid() && !(node.st_mode & 077) && node.st_size == size &&
+        Same(identity, node) && identity.st_crtime == node.st_crtime &&
+        !lstat(path.c_str(), &named) && Same(named, node) &&
+        !lstat(folder.c_str(), &directory) && Same(directory, inventoryIdentity) &&
+        S_ISDIR(directory.st_mode) && directory.st_uid == geteuid() && !(directory.st_mode & 077);
+  };
+  const int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0) throw std::runtime_error("Cannot open planned-copy journal.");
+  try {
+    if (!current(fd, before) || FileRevisionKey(identity) != FileRevisionKey(node))
+      throw std::runtime_error("Planned-copy journal changed; write refused.");
+    WriteJournalBytes(fd, stamp.data(), stamp.size());
+    if (fsync(fd) || !current(fd, before + stamp.size()))
+      throw std::runtime_error("Cannot confirm planned-copy journal update.");
+  } catch (...) {
+    close(fd);
+    throw;
+  }
+  if (close(fd)) throw std::runtime_error("Cannot finish planned-copy journal update.");
+  identity = node;
+  logSize = before + stamp.size();
+  logDigest = digest;
+}
+
 void RecoveryRecord::SavePhase(RecoveryPhase next) {
   Field(message->SetInt32("phase", static_cast<int32>(next)));
-  Save();
+  if (logSize) AppendPlannedPhase(next);
+  else Save();
   phase = next;
 }
 
 void RecoveryRecord::NoteFailure(bool cancelled) noexcept {
+  if (logSize < 0) return;
   try {
     Field(message->SetString("outcome", cancelled ? "Cancelled" : "Failed or interrupted"));
     Save();
+    logSize = 0;
   } catch (...) {
     // The last synced phase is still sufficient for conservative review.
   }
 }
 
 void RecoveryRecord::Retire() {
+  if (logSize < 0) throw std::runtime_error("Unconfirmed planned-copy journal retained for review.");
   const auto record = fs::path(path);
   const int parent = open(record.parent_path().c_str(),
                           O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
@@ -321,7 +501,7 @@ std::string ReviewRecovery(const std::string &inventory, RecoveryReview mode,
       struct stat opened;
       if (lstat(record.c_str(), &opened) || !S_ISREG(opened.st_mode))
         throw std::runtime_error("Invalid recovery record.");
-      const auto message = LoadMessageStore(record, true);
+      const auto message = ReadRecovery(record);
       const std::string kind = message.GetString("kind", "");
       const std::string path = message.GetString("path", "");
       const bool remote = kind == "upload";

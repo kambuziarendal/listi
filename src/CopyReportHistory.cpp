@@ -2,6 +2,7 @@
 #include "CopyReportHistory.h"
 #include "ApplicationServices.h"
 #include "FileRevisionKey.h"
+#include "MountedVolumeScope.h"
 #include "DisplayPathBytes.h"
 #include "UnavailableVolume.h"
 #include <algorithm>
@@ -102,8 +103,17 @@ std::string CopyPlanJournal::Start(const Job &job, const std::map<std::string, s
     fs::rename(stage, path);
     database = std::make_shared<Database>();
     auto &db = database->db;
-    if (sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nullptr) != SQLITE_OK ||
-        sqlite3_exec(db, "PRAGMA synchronous=FULL; CREATE TRIGGER plan_state AFTER UPDATE ON entries "
+    if (sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nullptr) != SQLITE_OK)
+      throw std::runtime_error("Cannot open the copy plan; nothing copied.");
+    // On a fixed local settings volume, commit each transition by flushing
+    // appended WAL frames, rather than replacing a rollback journal each time.
+    // Unsupported VFSes retain rollback mode; either mode uses FULL commits.
+    struct stat settings;
+    fs_info volume;
+    if (!fstat(owner, &settings) && fs_stat_dev(settings.st_dev, &volume) == B_OK &&
+        IsFixedLocalBfs(volume) && sqlite3_exec(db, "PRAGMA journal_mode=WAL", nullptr, nullptr, nullptr) != SQLITE_OK)
+      throw std::runtime_error("Cannot initialize the copy plan journal; nothing copied.");
+    if (sqlite3_exec(db, "PRAGMA synchronous=FULL; CREATE TRIGGER plan_state AFTER UPDATE ON entries "
                          "BEGIN UPDATE remainder SET status=NEW.status WHERE src=NEW.src AND dst=NEW.dst; END;",
                      nullptr, nullptr, nullptr) != SQLITE_OK)
       throw std::runtime_error("Cannot initialize the copy plan; nothing copied.");
@@ -120,6 +130,12 @@ std::string CopyPlanJournal::Start(const Job &job, const std::map<std::string, s
   }
   return folder.filename().string();
 }
+void CopyPlanJournal::CloseWriter() {
+  // SQLite owns any checkpoint and sidecar cleanup. Keep the lease until
+  // the final report is durable so no recovery reader can race retirement.
+  database.reset();
+}
+
 void CopyPlanJournal::Begin(const std::string &source) {
   database->Transition("UPDATE entries SET status='outcome unknown' WHERE lookup=? AND status='unprocessed'", {source});
 }
