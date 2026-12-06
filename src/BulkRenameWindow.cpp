@@ -4,7 +4,11 @@
 #include "BulkRename.h"
 #include "BulkRenameRecipes.h"
 #include "JobSnapshot.h"
+#include "NamedEntry.h"
+#include "ClipboardLock.h"
 #include "Common.h"
+#include <Application.h>
+#include <Clipboard.h>
 #include <Button.h>
 #include <CheckBox.h>
 #include "AdaptiveColumnList.h"
@@ -15,15 +19,20 @@
 #include <PopUpMenu.h>
 #include <String.h>
 #include <StringView.h>
+#include <StorageDefs.h>
 #include <TextControl.h>
 #include <Window.h>
 #include <charconv>
 #include <cstring>
+#include <string_view>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
 constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
                  kSelectRow = 'brsr', kSetName = 'brsn', kResetName = 'brrn',
+                 kPasteNames = 'brps',
                  kRowNameChanged = 'brne', kTagMode = 'brtm',
                  kSaveRecipe = 'brsv', kLoadRecipe = 'brld',
                  kLoadNamedRecipe = 'brln', kRenameRecipe = 'brrc';
@@ -45,6 +54,31 @@ unsigned Number(const BTextControl *field, const char *error) {
   return value;
 }
 
+std::vector<std::string> ParsePastedNames(const void *data, ssize_t length,
+                                          size_t expected) {
+  if (!data || length < 0)
+    throw std::runtime_error("The clipboard has no plain-text names.");
+  std::string_view text(static_cast<const char *>(data), size_t(length));
+  std::vector<std::string> names;
+  while (!text.empty() && names.size() < expected) {
+    const size_t newline = text.substr(0, B_FILE_NAME_LENGTH + 1).find('\n');
+    auto line = text.substr(0, newline);
+    if (newline != text.npos && !line.empty() && line.back() == '\r')
+      line.remove_suffix(1);
+    if (line.size() >= B_FILE_NAME_LENGTH)
+      throw std::runtime_error("That name is too long. Use fewer characters.");
+    names.emplace_back(line);
+    Listi::ValidateEntryLeaf(names.back());
+    if (newline == text.npos)
+      text = {};
+    else
+      text.remove_prefix(newline + 1);
+  }
+  if (!text.empty() || names.size() != expected)
+    throw std::runtime_error("Paste one name per selected row, in displayed order.");
+  return names;
+}
+
 class BulkRenameWindow : public BWindow {
   const Listi::Job frozen;
   const BMessenger owner;
@@ -54,6 +88,7 @@ class BulkRenameWindow : public BWindow {
   std::map<std::string, std::string> overrides;
   BTextControl *rowName;
   BButton *setName, *resetName, *apply;
+  BButton *pasteNames;
   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
   BCheckBox *number, *expandDate, *expandCapture, *fromTags, *regex;
   BTextControl *musicTemplate, *recipeName;
@@ -198,9 +233,48 @@ class BulkRenameWindow : public BWindow {
            preview.rows[editedRow].after != rowName->Text();
   }
 
+  void PasteNames() {
+    if (FromTags()) {
+      status->SetText("Switch off Rename from tags before pasting names.");
+      return;
+    }
+    if (HasPendingName()) {
+      status->SetText("Set or discard the selected row edit before pasting names.");
+      return;
+    }
+    if (submitted || !HasCurrentPreview() ||
+        frozen.sources.size() != preview.rows.size()) {
+      status->SetText("Update the ordinary preview before pasting names.");
+      return;
+    }
+
+    std::vector<std::string> names;
+    try {
+      Listi::ClipboardLock lock(be_clipboard);
+      const BMessage *contents = be_clipboard->Data();
+      const void *data = nullptr;
+      ssize_t length = 0;
+      if (!contents || contents->FindData("text/plain", B_MIME_TYPE, &data, &length) != B_OK)
+        throw std::runtime_error("The clipboard has no plain-text names.");
+      names = ParsePastedNames(data, length, frozen.sources.size());
+    } catch (const std::runtime_error &error) {
+      status->SetText(error.what());
+      return;
+    }
+
+    // Build the complete replacement before touching the live overrides.
+    decltype(overrides) next;
+    for (size_t i = 0; i < names.size(); ++i)
+      next[frozen.sources[i]] = std::move(names[i]);
+    overrides.swap(next);
+    Render(SelectedRow());
+  }
+
   void UpdateStatus() {
     const bool current = HasCurrentPreview();
     const bool pending = HasPendingName();
+    pasteNames->SetEnabled(!submitted && !FromTags() && !pending && current &&
+                           frozen.sources.size() == preview.rows.size());
     apply->SetEnabled(!submitted && current && !pending && preview.HasValidChanges());
     if (!preview.error.empty()) {
       status->SetText(preview.error.c_str());
@@ -283,6 +357,7 @@ public:
     rowName = new BTextControl("row-name", "Selected new name:", "", nullptr);
     rowName->SetModificationMessage(new BMessage(kRowNameChanged));
     setName = new BButton("set-row-name", "Set name", new BMessage(kSetName));
+    pasteNames = new BButton("paste-names", "Paste names…", new BMessage(kPasteNames));
     resetName = new BButton("reset-row-name", "Use rules",
                             new BMessage(kResetName));
     hint = new BStringView("rename hint", "");
@@ -332,6 +407,7 @@ public:
             .Add(rowName)
             .Add(setName)
             .Add(resetName)
+            .Add(pasteNames)
         .End()
         .Add(status)
         .Add(new BStringView("rename storage",
@@ -450,6 +526,9 @@ public:
       }
       break;
     }
+    case kPasteNames:
+      PasteNames();
+      break;
     case kApply: {
       if (submitted || !HasCurrentPreview() || HasPendingName() || !preview.HasValidChanges())
         break;
