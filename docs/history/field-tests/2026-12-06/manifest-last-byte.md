@@ -1,0 +1,1 @@
+Linux c334fa61b0646d9e: unlike the hard-link probe, only the last byte of a 1048577-byte file changed (41 to 42 hex), with size and nanosecond mtime preserved. SHA-256 and SFV each reported Match, Changed, then Match after restoring the byte without replacing the manifest. Six checks passed; ctime uncontrolled, no GUI/BFS test.
