@@ -5,7 +5,7 @@
 #include <string_view>
 
 namespace Listi {
-enum class TextEncoding { Windows1252, Utf8 };
+enum class TextEncoding { Windows1252, Utf8, Utf16LE, Utf16BE };
 struct TextFormat {
   TextEncoding source, destination;
   bool crlf;

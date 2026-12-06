@@ -104,7 +104,9 @@ before packing. Creating an archive leaves the originals and Shelf unchanged.
 
 Select one or more local text files in their folder. Right-click, open **Convert text to new file** and choose the source encoding, destination encoding and **LF** or **CRLF** in one menu choice. Use the encoding the source was saved with; Listi does not guess. For example, **Windows-1252 → UTF-8 (LF)** creates `notes.txt.utf8-lf.txt` beside `notes.txt`.
 
-Conversion reads the whole file. It preserves empty lines and whether the last line ended in a newline. It treats CR, LF and CRLF as line endings. An initial UTF-8 byte-order mark is kept for UTF-8 output and omitted for Windows-1252. Invalid input, NUL bytes and characters the target cannot encode are reported instead of being silently replaced. Existing files are never overwritten. Check **Operations** for individual results if some files in a batch could not be converted.
+Conversion reads the whole file. It preserves empty lines and whether the last line ended in a newline. It treats CR, LF and CRLF as line endings. Invalid input, NUL characters and characters the target cannot encode are reported instead of being silently replaced. Existing files are never overwritten. Check **Operations** for individual results if some files in a batch could not be converted.
+
+Use **UTF-16LE** for little-endian files or **UTF-16BE** for big-endian files when converting to UTF-8. A matching byte-order mark is consumed, and files without a mark are read in the selected order. A conflicting mark is rejected. UTF-16 output always starts with a byte-order mark and uses filenames such as `notes.txt.utf16le-lf.txt` or `notes.txt.utf16be-lf.txt`. An initial UTF-8 byte-order mark is kept for UTF-8 output, replaced for UTF-16 output and omitted for Windows-1252.
 
 ## Drag files and convert images
 

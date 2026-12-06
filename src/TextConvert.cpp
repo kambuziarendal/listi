@@ -18,7 +18,7 @@ struct Choice {
   const char *label;
   TextFormat format;
 };
-constexpr std::array<Choice, 8> choices{{
+constexpr std::array<Choice, 16> choices{{
     {"Windows-1252 → UTF-8 (LF)", {E::Windows1252, E::Utf8, false}},
     {"Windows-1252 → UTF-8 (CRLF)", {E::Windows1252, E::Utf8, true}},
     {"Windows-1252 → Windows-1252 (LF)", {E::Windows1252, E::Windows1252, false}},
@@ -26,7 +26,25 @@ constexpr std::array<Choice, 8> choices{{
     {"UTF-8 → UTF-8 (LF)", {E::Utf8, E::Utf8, false}},
     {"UTF-8 → UTF-8 (CRLF)", {E::Utf8, E::Utf8, true}},
     {"UTF-8 → Windows-1252 (LF)", {E::Utf8, E::Windows1252, false}},
-    {"UTF-8 → Windows-1252 (CRLF)", {E::Utf8, E::Windows1252, true}}}};
+    {"UTF-8 → Windows-1252 (CRLF)", {E::Utf8, E::Windows1252, true}},
+    {"UTF-16LE → UTF-8 (LF)", {E::Utf16LE, E::Utf8, false}},
+    {"UTF-16BE → UTF-8 (LF)", {E::Utf16BE, E::Utf8, false}},
+    {"UTF-8 → UTF-16LE (LF)", {E::Utf8, E::Utf16LE, false}},
+    {"UTF-8 → UTF-16BE (LF)", {E::Utf8, E::Utf16BE, false}},
+    {"UTF-16LE → UTF-8 (CRLF)", {E::Utf16LE, E::Utf8, true}},
+    {"UTF-16BE → UTF-8 (CRLF)", {E::Utf16BE, E::Utf8, true}},
+    {"UTF-8 → UTF-16LE (CRLF)", {E::Utf8, E::Utf16LE, true}},
+    {"UTF-8 → UTF-16BE (CRLF)", {E::Utf8, E::Utf16BE, true}}}};
+
+const char *EncodingSuffix(E encoding) {
+  switch (encoding) {
+    case E::Windows1252: return ".cp1252";
+    case E::Utf8: return ".utf8";
+    case E::Utf16LE: return ".utf16le";
+    case E::Utf16BE: return ".utf16be";
+  }
+  throw std::logic_error("Unknown text output encoding.");
+}
 
 void Check(const Hooks &hooks) {
   if (hooks.proceed && !hooks.proceed()) throw Cancelled{};
@@ -103,7 +121,7 @@ Result RunTextConversion(const Job &job, const Hooks &hooks) {
     return result;
   }
   const auto format = choices[job.textOption].format;
-  std::string suffix = format.destination == E::Utf8 ? ".utf8" : ".cp1252";
+  std::string suffix = EncodingSuffix(format.destination);
   suffix += format.crlf ? "-crlf.txt" : "-lf.txt";
   for (const auto &source : job.sources)
     result.outcomes.push_back({source, Join(job.destination, Leaf(source) + suffix), "unprocessed", ""});
