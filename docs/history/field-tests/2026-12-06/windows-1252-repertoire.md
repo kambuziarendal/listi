@@ -1,0 +1,1 @@
+At c334fa61b0646d9e on Linux, all 123 defined Windows-1252 upper bytes converted to 263 UTF-8 bytes matching Python (SHA-256 37808246f8bfedf67661f9ad20a9028ef42c4fbd917bd3ac0a98aadc22470ba6) and round-tripped exactly. Each undefined byte (81, 8D, 8F, 90, 9D hex) failed with exit 2 and no output. Job-level test; not installed GUI qualification.
