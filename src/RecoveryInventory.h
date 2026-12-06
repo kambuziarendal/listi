@@ -22,6 +22,9 @@ struct PartialCopyReview {
 // records are owned by the recovery inventory, not by the final copy report.
 class CopyJournalSlot {
 public:
+  CopyJournalSlot() = default;
+  CopyJournalSlot(const CopyJournalSlot &) = delete;
+  CopyJournalSlot &operator=(const CopyJournalSlot &) = delete;
   bool AwaitingReceipt(const std::string &source) const;
   void ConfirmReceipt(const std::string &source);
   void Close();
@@ -31,6 +34,7 @@ private:
     std::string path, stage, digest, source;
     struct stat record, inventory;
     off_t size;
+    bool fixed;
     bool confirmed = false;
   };
   std::optional<Idle> idle;
@@ -59,7 +63,7 @@ private:
   void SavePhase(RecoveryPhase next);
   void AppendPlannedPhase(RecoveryPhase next);
   void AppendSegmentFrame();
-  void AppendChecked(const std::vector<char> &, const std::string &digest);
+  void AppendChecked(std::vector<char>, const std::string &digest);
   CopyJournalSlot *slot = nullptr;
   int Reserve(const std::string &directory, bool keepDescriptor = false);
   void Save();
@@ -68,6 +72,7 @@ private:
   struct stat identity{}, inventoryIdentity{};
   RecoveryPhase phase = RecoveryPhase::Intent;
   off_t logSize = 0;
+  bool fixedSegment = false;
   std::string logDigest;
 };
 enum class RecoveryReview { JournalOnly, CheckLocalPaths };

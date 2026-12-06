@@ -212,7 +212,9 @@ static fs::path FindOwnedSegment(const fs::path &target, const std::string &id) 
     BMessage anchor;
     try { anchor = LoadMessageStore(entry.path(), true); }
     catch (const std::runtime_error &) { continue; }
-    if (anchor.GetInt32("copy_segment", 0) == 1 && id == anchor.GetString("copy_plan_id", "") &&
+    if ((anchor.GetInt32("copy_segment", 0) == 1 ||
+         anchor.GetInt32("fixed_copy_segment", 0) == 1 ||
+         anchor.GetInt32("moving_copy_segment", 0) == 1) && id == anchor.GetString("copy_plan_id", "") &&
         target == fs::path(anchor.GetString("path", "")).parent_path()) {
       assert(match.empty());
       match = entry.path();

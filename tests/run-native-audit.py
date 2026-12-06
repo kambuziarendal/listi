@@ -73,7 +73,7 @@ WRAPS = {
     "file-operation-faults": ['unlinkat', 'lstat', 'fs_stat_dev', 'openat', 'write', 'renameat', 'stat', 'close', 'fsync', '_ZN5BNode10RemoveAttrEPKc'],
     "trash-metadata": ["_ZNK5BNode8ReadAttrEPKcjlPvm", "_ZN5BNode9WriteAttrEPKcjlPKvm",
                        "_ZN6BEntry6MoveToEP10BDirectoryPKcb"],
-    "recovery-inventory": ["lstat", "access", "write", "fsync"],
+    "recovery-inventory": ["lstat", "access", "write", "fsync", "fs_stat_dev"],
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
     "bulk-rename-music": ["_Z12SettingsPathPKc"],
     "file-history": ["read", "pread", "fs_read_attr"],
