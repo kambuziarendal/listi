@@ -5,6 +5,7 @@
 #include "ArchiveJobChecks.h"
 #include "DirectoryFinalization.h"
 #include "EmptyAttribute.h"
+#include "DisplayPathBytes.h"
 #include "NamedEntry.h"
 #include "NamespaceOutcome.h"
 #include "RecoveryInventory.h"
@@ -304,8 +305,14 @@ void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &par
     // mean that originals were captured or restoration was incomplete.
     result.bulkRenameTargetsRejected = job.action == Action::BulkRename && preview.blocked != 0;
     for (size_t i = 0; i < count; ++i)
-      if (!preview.rows[i].error.empty())
-        result.outcomes[i].detail = preview.rows[i].error;
+      if (!preview.rows[i].error.empty()) {
+        const auto &row = preview.rows[i];
+        result.outcomes[i].detail = row.error;
+        if (preview.blocked == 1) {
+          result.bulkRenameRejectedSource = job.sources[i];
+          throw std::runtime_error("Destination " + DisplayPathBytes(row.after) + ": " + row.error);
+        }
+      }
     throw std::runtime_error(preview.blocked ? "A destination is occupied or not a unique available name."
                                              : "There are no changed names to apply.");
   }

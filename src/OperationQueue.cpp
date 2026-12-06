@@ -2313,20 +2313,24 @@ void OperationQueue::Loop() {
     done.AddString("result", summary);
     const auto &subject =
         job.sources.empty() ? job.destination : job.sources.front();
-    const auto &affected = !result.bulkRenameRejectedSource.empty() ? result.bulkRenameRejectedSource
-                           : failedFiles == 1 ? failedSource : subject;
+    std::string affected = result.bulkRenameRejectedSource;
+    if (affected.empty() && failedFiles == 1)
+      affected = failedSource;
+    // An unattributed batch error is not evidence against the first selected row.
+    if (affected.empty() && !((renameBatch || undoBatch) && job.sources.size() > 1 && details.ErrorCount()))
+      affected = subject;
     done.AddString("subject", affected.c_str());
-    std::string caption = "#" + std::to_string(operation) + " " +
-                          verb + ": " +
-                          Listi::LocationLeaf(affected);
+    std::string actionLabel = verb;
+    if (!affected.empty())
+      actionLabel += ": " + Listi::LocationLeaf(affected);
+    std::string caption = "#" + std::to_string(operation) + " " + actionLabel;
     const auto sample = details.Page(0, 4);
     if (details.ErrorCount() || details.Incomplete() ||
         result.NeedsRecoveryAttention()) {
       const auto outcome =
           FailureOutcome(job, result, details.ErrorCount(),
                          details.Incomplete(), affected, sample.errors, renameRecovery);
-      caption = "#" + std::to_string(operation) + " " + outcome + " · " +
-                verb + ": " + Listi::LocationLeaf(affected);
+      caption = "#" + std::to_string(operation) + " " + outcome + " · " + actionLabel;
     } else if (result.copiedInsteadOfMoved == 1 && !result.completed)
       caption += " · copied, not moved; original retained";
     else if (result.copiedInsteadOfMoved)

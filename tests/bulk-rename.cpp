@@ -303,10 +303,19 @@ void CheckRejectedDraft(const std::string &root) {
   Write(occupied, "unselected claimant");
   const auto rejected = Run(job, {});
   Check(!rejected.completed && rejected.bulkRenameTargetsRejected &&
-            !rejected.errors.empty() && !Exists(Join(folder, "first-new")) &&
+            rejected.bulkRenameRejectedSource == second && rejected.errors.size() == 1 &&
+            rejected.errors[0].find("second-new") != std::string::npos &&
+            !Exists(Join(folder, "first-new")) &&
             Read(occupied) == "unselected claimant" && Read(first) == "first payload" &&
             Read(second) == "second payload",
         "late occupied target rejects the plan without capturing either source");
+  auto duplicate = job;
+  duplicate.bulkNames[first] = duplicate.bulkNames[second];
+  const auto grouped = Run(duplicate, {});
+  Check(grouped.bulkRenameRejectedSource.empty() && grouped.outcomes.size() == 2 &&
+            !grouped.outcomes[0].detail.empty() && !grouped.outcomes[1].detail.empty() &&
+            !grouped.completed && grouped.errors.size() == 1,
+        "two blocked targets preserve both reasons and do not single out a source");
   BulkRenameOptions options;
   options.overrides = job.bulkNames;
   Check(BulkRenameRecoverySummary(rejected).empty(),

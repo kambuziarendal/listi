@@ -203,7 +203,7 @@ struct Result {
   std::optional<Job> bulkRenameUndo;
   std::shared_ptr<LocalHistoryStep> localHistoryUndo;
   bool bulkRenameRecoveryNeeded = false;
-  std::string bulkRenameRejectedSource; // Read-only source revision check refused this row.
+  std::string bulkRenameRejectedSource; // One identified source row failed read-only validation.
   bool bulkRenameTargetsRejected = false; // Target checks refused this plan before any mutation.
   bool localHistoryConsumed = false; // A capture may have changed the replay identity.
   // Do not reread this folder automatically after a removable transfer lost it.
