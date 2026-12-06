@@ -90,7 +90,7 @@ enum : uint32 {
   kMkdir = 'mkdr',
   kNewFile = 'nefl',
   kRename = 'rnam',
-  kBulkRename = 'brnm',
+  kBulkRename = 'brnm', kCorrectBulkRename = 'brcr',
   kBulkRenameAccepted = 'brac',
   kUndoBulkRename = 'ubrn',
   kUndoFileAction = 'fuNd',

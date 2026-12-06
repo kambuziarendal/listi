@@ -244,27 +244,36 @@ void FileOperationFlow::ShowBulkRename(const Pane &source) {
   if (bulkRenameWindow.IsValid() &&
       bulkRenameWindow.SendMessage(kBulkRename) == B_OK)
     return;
-  auto selection = source.Selected();
-  // Never bind a previous column to a new row index. Matching paths in the
-  // originating pane re-open the original job, including its frozen identities.
-  const bool sameBatch = !renameOperation && renameDraft && renamePane == &source &&
-      renameDraft->destinationFolder == source.Path() &&
-      selection.size() == renameDraft->sources.size() &&
-      std::all_of(selection.begin(), selection.end(),
-          [&](const auto &path) { return renameDraft->expectedSources.count(path) != 0; });
-  auto job = sameBatch ? *renameDraft
-                       : FreezeBulkRename(source.Path(), selection, source.SelectedLocalIdentities());
+  auto job = CorrectableRename(source) ? *renameDraft :
+      FreezeBulkRename(source.Path(), source.Selected(), source.SelectedLocalIdentities());
   bulkRenameWindow = OpenBulkRenameWindow(std::move(job), owner);
+  queue.SetCorrectableRename(0);
   renamePane = &source;
+  rejectedRename = 0;
   renameOperation = 0;
   renameDraft.reset();
+}
+
+int64 FileOperationFlow::CorrectableRename(const Pane &source) const {
+  if (!rejectedRename || !renameDraft || renamePane != &source ||
+      renameDraft->destinationFolder != source.Path() || source.IsScanning() ||
+      !source.LocationValid() || source.IsSearchList())
+    return 0;
+  const auto selection = source.Selected();
+  // Match the set, not its current display order. Only the original frozen
+  // job supplies rows, expected identities and submitted revision stamps.
+  const bool sameSources = selection.size() == renameDraft->sources.size() &&
+      std::all_of(selection.begin(), selection.end(),
+          [&](const auto &path) { return renameDraft->expectedSources.count(path) != 0; });
+  return sameSources ? rejectedRename : 0;
 }
 
 void FileOperationFlow::JobFinished(const BMessage &done) {
   if (!renameOperation || done.GetInt64("operation", 0) != renameOperation)
     return;
+  rejectedRename = done.GetBool("bulkRenameTargetsRejected", false) ? renameOperation : 0;
   renameOperation = 0;
-  if (!done.GetBool("bulkRenameTargetsRejected", false))
+  if (!rejectedRename)
     renameDraft.reset();
 }
 
@@ -462,6 +471,13 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
     case kRename:
       BeginOperation(Action::Rename, source, target, singlePane);
       break;
+    case kCorrectBulkRename: {
+      const auto operation = message.GetInt64("operation", 0);
+      if (!message.IsSourceRemote() && queue.OffersRenameCorrection(operation) &&
+          operation == CorrectableRename(source))
+        ShowBulkRename(source);
+      break;
+    }
     case kBulkRename:
       ShowBulkRename(source);
       break;

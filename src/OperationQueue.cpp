@@ -1121,6 +1121,8 @@ OperationQueue::OperationQueue(BMessenger m)
   attentionDismiss =
       new BButton("dismiss action notice", "Dismiss notice", nullptr);
   attentionRow->AddChild(attentionText);
+  attentionCorrect = new BButton("correct rename names", "Correct names…", nullptr);
+  attentionRow->AddChild(attentionCorrect);
   attentionRow->AddChild(attentionOpen);
   attentionRow->AddChild(attentionDismiss);
   dock->AddChild(attentionRow);
@@ -1133,6 +1135,7 @@ BView *OperationQueue::TakeAttentionView() {
 }
 void OperationQueue::Start() {
   display = BMessenger(dock);
+  attentionCorrect->SetTarget(main);
   attentionOpen->SetTarget(display);
   attentionDismiss->SetTarget(display);
   BMessage poll(kQueueWake);
@@ -1705,9 +1708,32 @@ void OperationQueue::PresentEvent(BMessage &event) {
   }
 }
 
+void OperationQueue::SetCorrectableRename(int64 operation) {
+  if (correctableRename == operation)
+    return;
+  std::optional<BAutolock> lock;
+  if (popup && !lock.emplace(popup).IsLocked())
+    return;
+  correctableRename = operation;
+  RefreshAttention();
+}
+
+bool OperationQueue::OffersRenameCorrection(int64 operation) const {
+  return operation && operation == correctableRename && !attentionCorrect->IsHidden();
+}
+
 void OperationQueue::RefreshAttention() {
   const bool hasNotice = !view->unreadNotices.empty();
   const bool decision = view->WaitingForDecision();
+  const bool canCorrect = correctableRename && hasNotice && !decision &&
+      view->unreadNotices.front().operation == correctableRename &&
+      view->unreadNotices.front().severity == ProgressView::Severity::Error;
+  Listi::SetViewVisible(attentionCorrect, canCorrect);
+  if (canCorrect) {
+    auto *correct = new BMessage(kCorrectBulkRename);
+    correct->AddInt64("operation", correctableRename);
+    attentionCorrect->SetMessage(correct);
+  }
   Listi::SetViewVisible(attentionRow, hasNotice || decision);
   if (!hasNotice && !decision) {
     attentionText->SetMessage("");

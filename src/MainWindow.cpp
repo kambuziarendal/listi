@@ -272,7 +272,13 @@ class MainWindow : public Listi::WorkingWindow {
   Listi::LinkedPanels::Tabs ActiveTabs() const {
     return {split->Panel(0).FolderBar().ActiveId(), split->Panel(1).FolderBar().ActiveId()};
   }
+  void UpdateRenameCorrection() {
+    const int side = split->Source();
+    queue.SetCorrectableRename(split->Panel(side).Current() == PanelPage::Files
+        ? fileOperations.CorrectableRename(*panes[side]) : 0);
+  }
   void UpdateTransferTarget() {
+    UpdateRenameCorrection();
     if (linked->Active()) linked->Update(panes, ActiveTabs(), LinkableWorkspace());
     // Wait for the initial folder read so its progress does not erase the notice.
     if (!detachedWorkNotice.empty() && !panes[0]->IsScanning()) {
@@ -1296,6 +1302,7 @@ public:
         continue;
       clipboard.JobFinished(done);
       fileOperations.JobFinished(done);
+      UpdateRenameCorrection();
       if (queue.ErrorDismissed(done.GetInt64("operation", 0),
                                done.GetString("onlyFailedFile", "")))
         done.AddBool("errorDismissed", true);
@@ -1956,7 +1963,7 @@ public:
     const Pane &destination = *panes[panelTransfer ? 1 - source : source];
     const bool needsOtherFolder = panelTransfer || m->what == kCreateLink ||
         m->what == kCreateArchive || m->what == kExtractArchive || m->what == kCompareFolders;
-    const bool needsCurrentFolder = writesHere || m->what == kBulkRename ||
+    const bool needsCurrentFolder = writesHere || m->what == kBulkRename || m->what == kCorrectBulkRename ||
         m->what == kRename || m->what == kCompareFolders ||
         m->what == kCommand || m->what == Listi::kTerminalWindow;
     if ((needsOtherFolder && panes[prefs.SinglePane() ? source : 1 - source]->IsSearchList()) ||

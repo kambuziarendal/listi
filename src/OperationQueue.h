@@ -41,6 +41,8 @@ public:
   void ErrorInfo(const char *, const char *caption = nullptr);
   void OpenGuidance(const char *, int64 request, const char *caption = nullptr);
   BView *TakeAttentionView();
+  void SetCorrectableRename(int64 operation);
+  bool OffersRenameCorrection(int64 operation) const;
   bool HasUnreadReceipt(int64 row) const;
   void DismissOpenGuidance(int64 request);
   bool ErrorDismissed(int64 operation, const char *path = "") const;
@@ -111,7 +113,8 @@ private:
   void RefreshAttention();
   BGroupView *dock, *attentionRow;
   class WrappedLabel *attentionText;
-  class BButton *attentionOpen, *attentionDismiss;
+  class BButton *attentionOpen, *attentionDismiss, *attentionCorrect;
+  int64 correctableRename = 0;
   class ProgressView *view;
   class OperationWindow *popup = nullptr;
   bool compact = false;

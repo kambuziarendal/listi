@@ -23,6 +23,7 @@ public:
   ~FileOperationFlow();
   void SubmitTransfer(Job job);
   void JobFinished(const BMessage &);
+  int64 CorrectableRename(const Pane &source) const;
 
   // Completion messages submit their frozen job, never the current pane selection.
   bool Handle(const BMessage &message, const Pane &source, const Pane &other,
@@ -52,7 +53,7 @@ private:
   // Only the newest ordinary dialog in this browser can offer its rejected
   // proposals again. Success, cancellation and uncertain results discard them.
   const Pane *renamePane = nullptr;
-  int64 renameOperation = 0;
+  int64 renameOperation = 0, rejectedRename = 0;
   std::optional<Job> renameDraft;
   ReadWorker *trashProbe = nullptr;
   int64 trashRequest = 0, inspectionQuestion = -1;
