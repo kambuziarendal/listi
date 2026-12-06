@@ -1,0 +1,1 @@
+On c334fa61b0646d9e, Listi calculated relative and absolute link targets. Both Linux links read live audio before moving the project tree. After moving it and reusing the old path, the relative link still read live audio; the absolute link read other audio. Host-only: no dialog or Listi move job exercised.
