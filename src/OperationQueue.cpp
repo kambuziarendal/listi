@@ -2313,7 +2313,8 @@ void OperationQueue::Loop() {
     done.AddString("result", summary);
     const auto &subject =
         job.sources.empty() ? job.destination : job.sources.front();
-    const auto &affected = failedFiles == 1 ? failedSource : subject;
+    const auto &affected = !result.bulkRenameRejectedSource.empty() ? result.bulkRenameRejectedSource
+                           : failedFiles == 1 ? failedSource : subject;
     done.AddString("subject", affected.c_str());
     std::string caption = "#" + std::to_string(operation) + " " +
                           verb + ": " +

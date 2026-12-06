@@ -617,11 +617,14 @@ void CheckMetadataAndUndo(const std::string &root) {
   CheckNoArtifacts(folder);
   auto reapplied = Run(PreviewBulkRename(FreezeBulkRename(folder, {original, second}), options).job, {});
   Check(reapplied.bulkRenameUndo.has_value(), "a new verified batch offers a fresh Undo");
-  Write(renamed, "new user edit");
+  Write(secondRenamed, "new user edit");
   const auto changed = Run(*reapplied.bulkRenameUndo, {});
   Check(!changed.completed && !changed.errors.empty() && !changed.bulkRenameRecoveryNeeded &&
-            Read(renamed) == "new user edit" && !Exists(original),
-        "Undo refuses an edited result and leaves edited bytes untouched");
+            changed.bulkRenameRejectedSource == secondRenamed && changed.outcomes.size() == 2 &&
+            changed.outcomes[0].status == "unprocessed" && changed.outcomes[0].detail.empty() &&
+            changed.outcomes[1].status == "unprocessed" && !changed.outcomes[1].detail.empty() &&
+            Read(renamed) == "first payload" && Read(secondRenamed) == "new user edit" && !Exists(original),
+        "Undo identifies the second edited source without processing either row");
 }
 
 void CheckCaseNames(const std::string &root) {

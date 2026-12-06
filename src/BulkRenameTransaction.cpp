@@ -265,12 +265,19 @@ void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &par
             "This rename contains an invalid or repeated source.");
     ValidateEntryLeaf(before);
     ValidateEntryLeaf(after->second);
-    const auto current = InspectRenameSource(job, source);
-    parent.RequireExactLeaf(before);
     Require(undo ? job.bulkFingerprints.count(source) : stamps.count(source),
             "This rename lacks a validated revision for " + source + ".");
     const auto &stamp = undo ? job.bulkFingerprints.at(source).rootStamp : stamps.at(source);
-    Require(Stamp(current) == stamp, "A selected entry changed after preview: " + source);
+    struct stat current{};
+    try {
+      current = InspectRenameSource(job, source);
+      parent.RequireExactLeaf(before);
+      Require(Stamp(current) == stamp, "A selected entry changed after preview: " + source);
+    } catch (const std::runtime_error &failure) {
+      result.bulkRenameRejectedSource = source;
+      result.outcomes[i].detail = failure.what();
+      throw;
+    }
     CheckMusicName(job, source, current, after->second);
     preview.rows.push_back({before, after->second, ""});
     if (before == after->second) {
