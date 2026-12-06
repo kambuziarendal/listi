@@ -1,0 +1,1 @@
+Linux host, c334fa61 / private d5680c47: byte inspection reports both sizes when either file exceeds 256 KiB. Left-only, right-only and both-over verified; identical files exactly at the limit still compare normally. Haiku UI not tested.

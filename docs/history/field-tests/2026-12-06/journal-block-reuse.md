@@ -1,0 +1,1 @@
+Guest BFS, private b4ee90a086204d70 vs 1064ba44: retaining journal references reduced closes releasing blocks from 24 to 16 across 16 files without removing sync barriers. Across six journal-only pairs the candidate won three times, always when run second (arm medians 2.333 vs 2.314 seconds). No stable gain or end-to-end copy conclusion.
