@@ -1,0 +1,7 @@
+# Grouped staging and destination-panel measurements on Haiku BFS
+
+On private reference 1064ba44c7061507, a native crash-model fixture prepared two complete, independently journaled stages and exited before either public name was created. Registering both starts made the reopened plan classify both items as uncertain. Deferring the second start classified it as unprocessed and eligible for a new copy despite its existing stage. The current format cannot simply share this boundary without changing recovery semantics. No product change was integrated.
+
+On 1,024 files (686,752 bytes), ordinary single-window Copy to independently verified bytes took 49.118 and 51.773 s in Listi, versus 14.165 and 14.673 s in Tracker. In a separate two-window experiment both owners navigated away immediately after Paste. Only the passive window's directory varied. The copy engine took 55.574 and 61.456 s when the passive window displayed the destination, versus 51.518 and 49.195 s when it displayed a neutral folder. Without an observing byte scanner the corresponding pair was 49.345 and 42.253 s. The pairwise differences support measuring redundant panel work; they are not a speedup delivered to a single-window user.
+
+All ten runs passed independent name, byte, node and original-file checks. All eight Listi receipts were reopened and checked. The guest was returned with all 42 backing layers unchanged. This tested process interruption rather than physical power loss. No release.
