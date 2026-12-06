@@ -309,6 +309,8 @@ void CheckRejectedDraft(const std::string &root) {
         "late occupied target rejects the plan without capturing either source");
   BulkRenameOptions options;
   options.overrides = job.bulkNames;
+  Check(BulkRenameRecoverySummary(rejected).empty(),
+        "early target refusal is not a partial publication");
   const auto restored = PreviewBulkRename(job, options);
   Check(restored.blocked == 1 && !restored.HasValidChanges() &&
             restored.rows[0].after == "first-new" && restored.rows[1].after == "second-new",
@@ -375,6 +377,8 @@ void CheckRacesAndCancellation(const std::string &root) {
             Read(Join(folder, "moved-by-concurrent-writer")) == "first payload" &&
             Read(Join(folder, "second")) == "second payload",
         "late source substitution is retained, never discarded or published");
+  Check(BulkRenameRecoverySummary(captured) == "batch incomplete; no confirmed publication",
+        "capture uncertainty does not count as destination publication");
   CheckRecoveryRecord(vault, Join(root, "review"));
 
   folder = Join(root, "destination-race");
@@ -396,6 +400,8 @@ void CheckRacesAndCancellation(const std::string &root) {
             Read(Join(vault, "original-1")) == "first payload" &&
             Read(Join(vault, "original-2")) == "second payload",
         "exclusive publication never overwrites a competing destination, even after an earlier row was published");
+  Check(BulkRenameRecoverySummary(collided) == "batch incomplete; 1 destination published",
+        "a verified publication is counted once; restoration does not complete another row");
   CheckRecoveryRecord(vault, Join(root, "review"));
 
   folder = Join(root, "rollback-original-is-reoccupied");
@@ -435,6 +441,8 @@ void CheckRacesAndCancellation(const std::string &root) {
             Read(Join(folder, "displaced-exclusively-created-output")) == "first payload" &&
             Read(Join(vault, "original-1")) == "first payload",
         "replacing the public name after exclusive creation cannot redirect writes or trigger deletion of a competitor");
+  Check(BulkRenameRecoverySummary(replaced) == "batch incomplete; 1 publication unconfirmed",
+        "exclusive creation without verified publication is not reported as published");
   CheckRecoveryRecord(vault, Join(root, "review"));
 
   folder = Join(root, "cancel");

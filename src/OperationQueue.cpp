@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
+#include "BulkRename.h"
 #include <Beep.h>
 #include "DeferredCopy.h"
 #include "DestinationResourceQueue.h"
@@ -211,11 +212,12 @@ const char *HistoryVerb(Listi::Action action, Listi::HistoryDirection direction)
 std::string FailureOutcome(const Listi::Job &job, const Listi::Result &result,
                            size_t errors, bool incomplete,
                            const std::string &source,
-                           const std::vector<std::string> &reasons) {
-  std::string outcome;
+                           const std::vector<std::string> &reasons,
+                           const std::string &renameRecovery) {
+  std::string outcome = renameRecovery;
   const bool partial = result.completed || result.copiedInsteadOfMoved ||
                        result.NeedsRecoveryAttention();
-  if (partial) {
+  if (partial && outcome.empty()) {
     const char *unit = job.action == Listi::Action::Move   ? " moved"
                        : job.action == Listi::Action::Copy ? " copied"
                                                            : " completed";
@@ -2202,10 +2204,11 @@ void OperationQueue::Loop() {
         !result.unusableCopyTiming && result.completed == int(job.sources.size()) &&
         !failedFiles && result.errors.empty() && !details.Incomplete() && !details.ErrorCount())
       Listi::RememberCopyTiming(job.expectedDestination.device, result.deliveredCopyBytes, result.activeCopyUsecs);
-    result.errors.clear();
-    result.outcomes.clear();
     const bool renameBatch = job.action == Listi::Action::BulkRename;
     const bool undoBatch = job.action == Listi::Action::UndoBulkRename;
+    const auto renameRecovery = renameBatch || undoBatch ? Listi::BulkRenameRecoverySummary(result) : "";
+    result.errors.clear();
+    result.outcomes.clear();
     const size_t reversible = result.bulkRenameUndo ? result.bulkRenameUndo->sources.size()
                               : result.localHistoryUndo ? result.localHistoryUndo->rows.size() : 0;
     const int delivered = result.completed + result.copiedInsteadOfMoved;
@@ -2245,21 +2248,23 @@ void OperationQueue::Loop() {
         job.action == Listi::Action::MoveArchive)
       for (const auto &root : result.completedRoots)
         done.AddString("moved", root.first.c_str());
+    const auto progress = renameRecovery.empty()
+        ? std::to_string(result.completed) + " completed" : renameRecovery;
     BString summary;
-    summary << verb << ": " << result.completed;
+    summary << verb << ": ";
     if (result.copiedInsteadOfMoved) {
-      summary << " moved, " << result.copiedInsteadOfMoved << " copied instead of moved ("
+      summary << result.completed << " moved, " << result.copiedInsteadOfMoved << " copied instead of moved ("
               << (result.copiedInsteadOfMoved == 1 ? "original retained in place" : "originals retained in place")
               << "), ";
     } else {
-      summary << " completed, ";
+      summary << progress.c_str() << ", ";
     }
     summary << result.skipped << " skipped, " << int32(details.ErrorCount()) << " errors";
     if (!result.firstUnconfirmedStage.empty())
       summary << ". Temporary file cleanup unconfirmed; see Details.";
     BString brief(verb);
     if (result.cancelled) brief << " cancelled";
-    brief << ": " << result.completed << " completed";
+    brief << ": " << progress.c_str();
     if (result.copiedInsteadOfMoved)
       brief << ", " << result.copiedInsteadOfMoved << " copied instead (original retained)";
     brief << ", " << result.skipped << " skipped";
@@ -2318,7 +2323,7 @@ void OperationQueue::Loop() {
         result.NeedsRecoveryAttention()) {
       const auto outcome =
           FailureOutcome(job, result, details.ErrorCount(),
-                         details.Incomplete(), affected, sample.errors);
+                         details.Incomplete(), affected, sample.errors, renameRecovery);
       caption = "#" + std::to_string(operation) + " " + outcome + " · " +
                 verb + ": " + Listi::LocationLeaf(affected);
     } else if (result.copiedInsteadOfMoved == 1 && !result.completed)

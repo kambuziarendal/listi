@@ -839,6 +839,33 @@ Result RunFileHistory(const Job &job, const Hooks &hooks) {
   return result;
 }
 
+std::string BulkRenameRecoverySummary(const Result &result) {
+  if (!result.bulkRenameRecoveryNeeded)
+    return {};
+  // Count terminal destination evidence, not captures, restored source names
+  // or the transaction-level completed count. A published name is historical:
+  // the existing recovery details still ask the user to check its current state.
+  size_t published = 0, unconfirmed = 0;
+  for (const auto &row : result.outcomes) {
+    if (row.status == "published")
+      ++published;
+    else if (row.status == "publication-unconfirmed")
+      ++unconfirmed;
+  }
+  std::string summary = "batch incomplete; ";
+  if (published)
+    summary += std::to_string(published) +
+        (published == 1 ? " destination published" : " destinations published");
+  if (unconfirmed) {
+    if (published) summary += ", ";
+    summary += std::to_string(unconfirmed) +
+        (unconfirmed == 1 ? " publication unconfirmed" : " publications unconfirmed");
+  }
+  if (!published && !unconfirmed)
+    summary += "no confirmed publication";
+  return summary;
+}
+
 Result RunBulkRename(const Job &job, const Hooks &hooks) {
   Result result;
   for (const auto &source : job.sources) {

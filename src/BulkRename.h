@@ -28,4 +28,5 @@ Job FreezeBulkRename(const std::string &folder,
                      const std::map<std::string, NodeIdentity> &expected = {});
 BulkRenamePreview PreviewBulkRename(const Job &, const BulkRenameOptions &);
 Result RunBulkRename(const Job &, const Hooks &);
+std::string BulkRenameRecoverySummary(const Result &);
 }
