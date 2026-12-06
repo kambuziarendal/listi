@@ -1,0 +1,1 @@
+9aec647c vs b8a26bbb on Haiku/BFS: prepare calls 73 vs 2; both 73 steps, 71 commit events, FULL sync. Process interruption at 131072/8388608 bytes left one confirmed, one uncertain, one untouched, with no replay. Collision preserved competitor bytes. Not a power-cut test or a completed timing series.
