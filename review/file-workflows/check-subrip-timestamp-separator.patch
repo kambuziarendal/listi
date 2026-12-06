@@ -1,0 +1,21 @@
+diff -ur a/src/ArchiveSubtitles.cpp b/src/ArchiveSubtitles.cpp
+--- a/src/ArchiveSubtitles.cpp	2026-12-06 11:57:05.720222264 +0100
++++ b/src/ArchiveSubtitles.cpp	2026-12-06 11:57:05.748222845 +0100
+@@ -219,9 +219,14 @@
+       newline = block.find('\n');
+     }
+     Require(newline != block.npos, "A SubRip cue has no timed subtitle text.");
+-    std::string timing(block.substr(0, newline));
+-    Require(timing.size() == 29 && timing[8] == ',' && timing[25] == ',' &&
+-            timing.compare(12, 5, " --> ") == 0, "Unsupported SubRip cue timing.");
++    const auto line = block.substr(0, newline);
++    const auto arrow = line.find_first_not_of(" \t", 12);
++    Require(arrow != line.npos && arrow > 12 && line.substr(arrow, 3) == "-->",
++            "Unsupported SubRip cue timing.");
++    const auto second = line.find_first_not_of(" \t", arrow + 3);
++    Require(second != line.npos && second > arrow + 3 && line.size() - second == 12 &&
++            line[8] == ',' && line[second + 8] == ',', "Unsupported SubRip cue timing.");
++    std::string timing = std::string(line.substr(0, 12)) + " --> " + std::string(line.substr(second));
+     timing[8] = timing[25] = '.';
+     cues.append(timing).append(block.substr(newline)).append("\n\n");
+   }

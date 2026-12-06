@@ -1,0 +1,129 @@
+diff -ur a/src/OfflineCatalog.cpp b/src/OfflineCatalog.cpp
+--- a/src/OfflineCatalog.cpp	2026-12-06 07:06:56.943449725 +0100
++++ b/src/OfflineCatalog.cpp	2026-12-06 07:07:17.191868725 +0100
+@@ -10,6 +10,9 @@
+ #include <cstdlib>
+ #include <filesystem>
+ #include <limits.h>
++#include <set>
++#include <string_view>
++#include <stdexcept>
+ #include <sys/stat.h>
+ 
+ namespace Listi {
+@@ -120,6 +123,31 @@
+   return snapshot;
+ }
+ 
++std::vector<std::string> OfflineCatalog::PairedNames(const std::string &first,
++                                                     const std::string &second) const {
++  const auto leafName = [](const std::string &s) {
++    return !s.empty() && s != "." && s != ".." && s.find('/') == s.npos;
++  };
++  if (!leafName(first) || !leafName(second) || first == second)
++    throw std::invalid_argument("Enter two distinct exact names, without folder paths.");
++
++  std::set<std::string_view> companionFolders;
++  for (std::string_view path : names) {
++    const auto leaf = path.rfind('/') + 1;
++    if (path.substr(leaf) == second)
++      companionFolders.insert(path.substr(0, leaf));
++  }
++  std::vector<std::string> found;
++  const auto prefix = root == "/" ? root : root + "/";
++  for (const auto &name : names) {
++    std::string_view path(name);
++    const auto leaf = path.rfind('/') + 1;
++    if (path.substr(leaf) == first && companionFolders.count(path.substr(0, leaf)))
++      found.push_back(prefix + name);
++  }
++  return found;
++}
++
+ std::vector<std::string> OfflineCatalog::Matches(const std::string &needle) const {
+   const auto folded = FoldName(needle);
+   const std::string prefix = root == "/" ? root : root + "/";
+diff -ur a/src/OfflineCatalog.h b/src/OfflineCatalog.h
+--- a/src/OfflineCatalog.h	2026-12-06 07:06:56.943449725 +0100
++++ b/src/OfflineCatalog.h	2026-12-06 07:06:56.979450470 +0100
+@@ -22,6 +22,7 @@
+                                 const CatalogSource *expected = nullptr);
+   static OfflineCatalog Read(const std::string &file);
+   void Save(const std::string &file) const;
++  std::vector<std::string> PairedNames(const std::string &first, const std::string &second) const;
+   std::vector<std::string> Matches(const std::string &needle) const;
+ };
+ void OpenOfflineCatalog(const char *initialFolder);
+diff -ur a/src/OfflineCatalogWindow.cpp b/src/OfflineCatalogWindow.cpp
+--- a/src/OfflineCatalogWindow.cpp	2026-12-06 07:06:56.943449725 +0100
++++ b/src/OfflineCatalogWindow.cpp	2026-12-06 07:07:17.191868725 +0100
+@@ -15,6 +15,7 @@
+ #include <Window.h>
+ #include <memory>
+ #include <mutex>
++#include <stdexcept>
+ 
+ namespace Listi {
+ namespace {
+@@ -68,7 +69,7 @@
+ };
+ 
+ class CatalogWindow : public BWindow {
+-  BTextControl *folder, *name;
++  BTextControl *folder, *name, *companion;
+   BButton *capture, *refresh, *find;
+   BStringView *status, *origin;
+   BTextView *results;
+@@ -87,19 +88,30 @@
+   }
+   void Lookup() {
+     if (catalog.root.empty() || capturing) return;
+-    const auto hits = catalog.Matches(name->Text());
++    ++serial;
++    const bool paired = companion->Text()[0] != 0;
++    std::vector<std::string> hits;
++    try {
++      hits = paired ? catalog.PairedNames(name->Text(), companion->Text()) : catalog.Matches(name->Text());
++    } catch (const std::invalid_argument &error) {
++      results->SetText("");
++      count.clear();
++      status->SetText(error.what());
++      return;
++    }
+     std::string text;
+     constexpr size_t displayLimit = 200;
+     for (size_t i = 0; i < hits.size() && i < displayLimit; ++i)
+       text += DisplayPathBytes(hits[i]) + "\n";
+     results->SetText(text.c_str());
+     count = std::to_string(hits.size()) + (hits.size() == 1 ? " match." : " matches.");
++    if (paired) count += " Exact names recorded in the same folder; contents not verified.";
+     if (hits.size() > displayLimit) count += " Showing the first 200.";
+     origin->SetText(("Last known paths from " + DisplayPathBytes(catalog.root)).c_str());
+     status->SetText(("Catalog snapshot: source not checked. " + count).c_str());
+     if (!reader) return;
+     BMessage check(kCheck);
+-    if (check.AddInt64("serial", ++serial) == B_OK && AddSource(check, catalog))
++    if (check.AddInt64("serial", serial) == B_OK && AddSource(check, catalog))
+       reader->PostMessage(&check);
+   }
+ public:
+@@ -109,7 +121,10 @@
+     folder = new BTextControl("catalog source", "Source folder:", initial[0] == '/' ? initial : "", nullptr);
+     capture = new BButton("catalog folder", "Catalog folder", new BMessage(kCapture));
+     refresh = new BButton("refresh catalog", "Refresh catalog", new BMessage(kRefresh));
+-    name = new BTextControl("catalog query", "Name contains:", "", new BMessage(kFind));
++    name = new BTextControl("catalog query", "Name:", "", new BMessage(kFind));
++    name->SetToolTip("Substring search, or an exact name when a companion is entered.");
++    companion = new BTextControl("catalog companion", "Second name (optional):", "", new BMessage(kFind));
++    companion->SetToolTip("With two names, find exact, case-sensitive pairs in the same recorded folder.");
+     find = new BButton("search catalog", "Search catalog", new BMessage(kFind));
+     origin = new BStringView("origin", "Last known paths");
+     origin->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
+@@ -120,6 +135,7 @@
+         .SetInsets(B_USE_DEFAULT_SPACING)
+         .AddGroup(B_HORIZONTAL).Add(folder).Add(capture).End()
+         .AddGroup(B_HORIZONTAL).Add(name).Add(find).Add(refresh).End()
++        .Add(companion)
+         .Add(origin).Add(new BScrollView("scroll", results, 0, false, true)).Add(status);
+     reader = new CatalogReader(BMessenger(this), result);
+     if (!StartReadWorker(reader)) status->SetText("Could not start the catalog reader.");

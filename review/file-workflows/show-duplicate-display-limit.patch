@@ -1,0 +1,36 @@
+diff -ur a/src/DuplicateReviewWindow.cpp b/src/DuplicateReviewWindow.cpp
+--- a/src/DuplicateReviewWindow.cpp	2026-12-06 11:53:10.807350252 +0100
++++ b/src/DuplicateReviewWindow.cpp	2026-12-06 11:53:10.839350916 +0100
+@@ -44,8 +44,11 @@
+   text += review.mode == DuplicateMode::Contents ? " verified by SHA-256." : ". Contents were not compared.";
+   if (review.skipped) text += "\nIncomplete: " + std::to_string(review.skipped) +
+       " skipped. First issue: " + DisplayPath(review.firstIssue);
+-  size_t groupNumber = 0, displayed = 0;
++  constexpr size_t displayLimit = 2000;
++  size_t groupNumber = 0, displayed = 0, total = 0;
+   for (const auto &group : review.groups) {
++    total += group.size();
++    if (displayed == displayLimit) continue;
+     text += "\n\nGroup " + std::to_string(++groupNumber) + " · " + std::to_string(group.size()) + " paths · ";
+     if (names) {
+       const auto &path = group.front().path;
+@@ -53,7 +56,8 @@
+     } else
+       text += std::to_string(group.front().revision.st_size) + " bytes each";
+     for (const auto &file : group) {
+-      if (displayed++ >= 2000) return text + "\nDisplay limit: only the first 2,000 paths are shown.";
++      if (displayed == displayLimit) break;
++      ++displayed;
+       tm local{};
+       char date[32] = "";
+       if (localtime_r(&file.revision.st_mtime, &local))
+@@ -66,6 +70,9 @@
+       if (!file.xmpComparison.empty()) text += "\n    XMP sidecar: " + DisplayPath(file.xmpComparison);
+     }
+   }
++  if (displayed < total)
++    text += "\nDisplay limit: showing " + std::to_string(displayed) + " of " +
++            std::to_string(total) + " paths.";
+   return text;
+ }
+ struct Task {

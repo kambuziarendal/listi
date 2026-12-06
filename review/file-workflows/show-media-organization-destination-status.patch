@@ -1,0 +1,19 @@
+diff -ur a/src/MediaOrganizer.cpp b/src/MediaOrganizer.cpp
+--- a/src/MediaOrganizer.cpp	2026-12-06 09:52:30.461146316 +0100
++++ b/src/MediaOrganizer.cpp	2026-12-06 09:52:30.489146896 +0100
+@@ -158,7 +158,14 @@
+       return "Not a local directory: "+row.group;
+     const auto target = Join(Join(plan.path,row.group),row.leaf);
+     struct stat st{};
+-    if (!lstat(target.c_str(),&st) || errno != ENOENT) return "Target unavailable: "+target;
++    if (lstat(target.c_str(), &st) == 0) {
++      const char* kind = S_ISREG(st.st_mode) ? "file" : S_ISDIR(st.st_mode) ? "folder" :
++                         S_ISLNK(st.st_mode) ? "symbolic link" : "special entry";
++      return "Target already exists (" + std::string(kind) + "): " + target;
++    }
++    const int lookupError = errno;
++    if (lookupError != ENOENT)
++      return "Cannot check target: " + target + " (" + std::strerror(lookupError) + ")";
+   }
+   return {};
+ }

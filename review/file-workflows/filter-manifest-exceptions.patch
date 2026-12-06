@@ -1,0 +1,104 @@
+diff -ur a/src/ChecksumManifestWindow.cpp b/src/ChecksumManifestWindow.cpp
+--- a/src/ChecksumManifestWindow.cpp	2026-12-06 09:31:42.335261900 +0100
++++ b/src/ChecksumManifestWindow.cpp	2026-12-06 09:31:42.371262647 +0100
+@@ -9,6 +9,7 @@
+ #include "Pane.h"
+ #include "VirtualFile.h"
+ #include <Button.h>
++#include <CheckBox.h>
+ #include <ColumnTypes.h>
+ #include <Directory.h>
+ #include <FilePanel.h>
+@@ -24,7 +25,7 @@
+ 
+ namespace Listi {
+ namespace {
+-constexpr uint32 kReceipt = 'msrc';
++constexpr uint32 kReceipt = 'msrc', kFilterResults = 'msfr';
+ constexpr uint32 kRun = 'msgo', kDone = 'msdn', kStop = 'msst', kBrowse = 'msbr', kEdited = 'msed';
+ std::atomic<int> active{0};
+ 
+@@ -92,6 +93,7 @@
+   BTextControl *path;
+   BButton *run, *cancel, *browse = nullptr;
+   BStringView *summary;
++  BCheckBox *hideMatches = nullptr;
+   BColumnListView *table = nullptr;
+   std::unique_ptr<BFilePanel> picker;
+   std::thread worker;
+@@ -127,6 +129,7 @@
+         return;
+       }
+     }
++    if (hideMatches) hideMatches->SetEnabled(false);
+     if (table) ClearColumnRows(*table);
+     rows.clear();
+     error.clear();
+@@ -173,6 +176,24 @@
+       summary->SetText(failure.what());
+     }
+   }
++  void RenderVerification() {
++    ClearColumnRows(*table);
++    size_t matches = 0;
++    for (const auto &result : rows) {
++      matches += result.status == ChecksumStatus::Match;
++      if (hideMatches->Value() == B_CONTROL_ON && result.status == ChecksumStatus::Match) continue;
++      auto *row = new BRow;
++      row->SetField(new BStringField(DisplayName(result.name).c_str()), 0);
++      row->SetField(new BStringField(ResultName(result.status)), 1);
++      row->SetField(new BStringField(DisplayName(result.detail).c_str()), 2);
++      table->AddRow(row);
++    }
++    const std::string text = !rows.empty() && matches == rows.size()
++        ? "Verified: all " + std::to_string(matches) + " entries match."
++        : "Not verified: " + std::to_string(matches) + " of " +
++          std::to_string(rows.size()) + " entries match.";
++    summary->SetText(text.c_str());
++  }
+   void Finish() {
+     if (!worker.joinable()) return;
+     worker.join();
+@@ -201,20 +222,8 @@
+     } else if (CreatingManifest(action)) {
+       summary->SetText(("Saved manifest for " + std::to_string(sources.size()) + " files.").c_str());
+     } else {
+-      size_t matches = 0;
+-      for (const auto &result : rows) {
+-        matches += result.status == ChecksumStatus::Match;
+-        auto *row = new BRow;
+-        row->SetField(new BStringField(DisplayName(result.name).c_str()), 0);
+-        row->SetField(new BStringField(ResultName(result.status)), 1);
+-        row->SetField(new BStringField(DisplayName(result.detail).c_str()), 2);
+-        table->AddRow(row);
+-      }
+-      const std::string text = !rows.empty() && matches == rows.size()
+-          ? "Verified: all " + std::to_string(matches) + " entries match."
+-          : "Not verified: " + std::to_string(matches) + " of " +
+-            std::to_string(rows.size()) + " entries match.";
+-      summary->SetText(text.c_str());
++      hideMatches->SetEnabled(true);
++      RenderVerification();
+     }
+     if (closing) PostMessage(B_QUIT_REQUESTED);
+   }
+@@ -279,6 +288,9 @@
+       table->AddColumn(new BStringColumn("Result", resultWidth, 70, 300, B_TRUNCATE_END), 1);
+       table->AddColumn(new BStringColumn("Details", 290, 100, 2000, B_TRUNCATE_END), 2);
+       if (VerifyingManifest(action)) {
++        hideMatches = new BCheckBox("Hide matching entries", new BMessage(kFilterResults));
++        hideMatches->SetEnabled(false);
++        layout.Add(hideMatches);
+         // Keep File and Result visible together, with room for the list margin
+         // and vertical scrollbar. Details may be reached by scrolling.
+         table->SetExplicitMinSize(BSize(fileWidth + resultWidth + 40, B_SIZE_UNSET));
+@@ -307,6 +319,9 @@
+   }
+   void MessageReceived(BMessage *msg) override {
+     switch (msg->what) {
++    case kFilterResults:
++      if (!worker.joinable() && hideMatches && hideMatches->IsEnabled()) RenderVerification();
++      return;
+     case kEdited:
+       if (hasDestination && !worker.joinable())
+         summary->SetText("Choose a new name; existing files and folders are not replaced.");

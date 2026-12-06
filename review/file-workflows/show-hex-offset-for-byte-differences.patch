@@ -1,0 +1,22 @@
+diff -ur a/src/FolderCompareInspection.cpp b/src/FolderCompareInspection.cpp
+--- a/src/FolderCompareInspection.cpp	2026-12-06 12:53:09.757603197 +0100
++++ b/src/FolderCompareInspection.cpp	2026-12-06 12:53:09.789603854 +0100
+@@ -6,6 +6,7 @@
+ #include "UnavailableVolume.h"
+ #include "Utf8Prefix.h"
+ #include <algorithm>
++#include <sstream>
+ #include <unistd.h>
+ 
+ namespace Listi {
+@@ -74,7 +75,9 @@
+   if (leftByte == left.end() && rightByte == right.end())
+     return "No byte difference. The file contents are identical.";
+   const auto offset = static_cast<size_t>(leftByte - left.begin());
+-  return "First byte difference at offset " + std::to_string(offset) + " (zero-based)." +
++  std::ostringstream hexOffset;
++  hexOffset << "0x" << std::hex << std::uppercase << offset;
++  return "First byte difference at offset " + std::to_string(offset) + " (zero-based). Hex offset: " + hexOffset.str() + "." +
+          "\nLeft: " + ByteAt(left, offset) + "\nRight: " + ByteAt(right, offset);
+ }
+ void VerifyRoot(const ComparedFolder &root) {

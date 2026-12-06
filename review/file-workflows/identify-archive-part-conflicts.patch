@@ -1,0 +1,30 @@
+diff -ur a/src/ArchiveVolumes.cpp b/src/ArchiveVolumes.cpp
+--- a/src/ArchiveVolumes.cpp	2026-12-06 11:06:57.181830684 +0100
++++ b/src/ArchiveVolumes.cpp	2026-12-06 11:06:57.209831265 +0100
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ #include "ArchiveVolumes.h"
+ #include "ArchivePasswords.h"
++#include "DisplayPathBytes.h"
+ #include <algorithm>
+ #include <cctype>
+ #include <cerrno>
+@@ -102,13 +103,16 @@
+     auto name = Parse(entry->d_name);
+     if (name.kind != selected.kind || name.family != selected.family)
+       continue;
+-    if (!found.emplace(name.index, entry->d_name).second) {
++    const auto [previous, inserted] = found.emplace(name.index, entry->d_name);
++    if (!inserted) {
+       // Standalone .rar files can differ only by case. They are ambiguous
+       // roots only when numbered siblings actually need a root.
+       if (selected.kind == 3 && name.index == 0)
+         ambiguousRarRoot = true;
+       else
+-        throw std::runtime_error("Duplicate archive part number.");
++        throw std::runtime_error("Duplicate archive part number: " +
++                                 DisplayPathBytes(previous->second, PathByteDisplay::QuotedLiteral) + " and " +
++                                 DisplayPathBytes(entry->d_name, PathByteDisplay::QuotedLiteral) + ".");
+     }
+     if (found.size() > 256)
+       throw std::runtime_error("Archive has more than 256 parts; this set "

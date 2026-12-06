@@ -1,0 +1,66 @@
+diff -ur a/src/FolderSize.cpp b/src/FolderSize.cpp
+--- a/src/FolderSize.cpp	2026-12-06 06:52:38.781816325 +0100
++++ b/src/FolderSize.cpp	2026-12-06 06:52:38.813816981 +0100
+@@ -13,7 +13,7 @@
+ #include <vector>
+ 
+ namespace Listi {
+-void ModificationAges::Count(timespec modified, time_t scanTime, uint64_t bytes) {
++static size_t AgeBand(timespec modified, time_t scanTime) {
+   size_t band = 4;
+   if (scanTime != time_t(-1) && modified.tv_nsec >= 0 && modified.tv_nsec < 1000000000 &&
+       (modified.tv_sec != 0 || modified.tv_nsec != 0)) {
+@@ -27,6 +27,11 @@
+     else
+       band = 2;
+   }
++  return band;
++}
++
++void ModificationAges::Count(timespec modified, time_t scanTime, uint64_t bytes) {
++  const size_t band = AgeBand(modified, scanTime);
+   ++bands[band].files;
+   bands[band].bytes += bytes;
+ }
+@@ -281,6 +286,8 @@
+       Add(&FolderSizeCounts::special);
+       return;
+     }
++    if (immediate)
++      current->oldRegularFile = AgeBand(entry.st_mtim, scanTime) == 2;
+     if (files.count({entry.st_dev, entry.st_ino})) {
+       Add(&FolderSizeCounts::duplicateLinks);
+       return;
+diff -ur a/src/FolderSize.h b/src/FolderSize.h
+--- a/src/FolderSize.h	2026-12-06 06:52:38.781816325 +0100
++++ b/src/FolderSize.h	2026-12-06 06:52:38.813816981 +0100
+@@ -33,6 +33,7 @@
+ 
+   std::string name;
+   bool directory = false;
++  bool oldRegularFile = false;
+ };
+ 
+ struct ModificationBand {
+diff -ur a/src/PropertiesWindow.cpp b/src/PropertiesWindow.cpp
+--- a/src/PropertiesWindow.cpp	2026-12-06 06:52:38.781816325 +0100
++++ b/src/PropertiesWindow.cpp	2026-12-06 06:52:38.813816981 +0100
+@@ -275,6 +275,18 @@
+                  << std::string(steps, '#') << std::string(10 - steps, '.') << "]\n";
+       }
+     }
++    if (!result.Partial() && !result.rootChanged) {
++      children << "\nImmediate regular files last modified at least 365 days ago:\n";
++      bool foundOld = false;
++      for (const auto &entry : result.entries) {
++        if (entry.oldRegularFile) {
++          children << DisplayPathBytes(entry.name) << '\n';
++          foundOld = true;
++        }
++      }
++      if (!foundOld)
++        children << "None at scan time.\n";
++    }
+     if (!result.entries.empty()) {
+       children << "\n";
+       children << "Largest first. Shared file bytes go to the first entry by name.\n";

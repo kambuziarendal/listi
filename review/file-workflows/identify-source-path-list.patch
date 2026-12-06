@@ -1,0 +1,11 @@
+diff -ur a/src/PathListPanel.cpp b/src/PathListPanel.cpp
+--- a/src/PathListPanel.cpp	2026-12-06 12:01:47.246060754 +0100
++++ b/src/PathListPanel.cpp	2026-12-06 12:01:47.250060837 +0100
+@@ -76,6 +76,7 @@
+       summary += std::to_string(result.hits.size()) + " available, " +
+                  std::to_string(result.problems.size()) + " unresolved. Producer status unknown.";
+       summary += format == PathListFormat::Lines ? " Format: LF." : " Format: NUL.";
++      summary += "\nSource list: " + DisplayPathBytes(list.path);
+       summary += "\nWorking folder: " + DisplayPathBytes(folder);
+       status->SetMessage(summary.c_str());
+       if (!result.problems.empty()) {

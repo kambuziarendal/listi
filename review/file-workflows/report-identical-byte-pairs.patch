@@ -1,0 +1,13 @@
+diff -ur a/src/FolderCompareInspection.cpp b/src/FolderCompareInspection.cpp
+--- a/src/FolderCompareInspection.cpp	2026-12-06 14:11:07.313949794 +0100
++++ b/src/FolderCompareInspection.cpp	2026-12-06 14:11:07.345950453 +0100
+@@ -72,7 +72,8 @@
+ std::string InspectBytes(std::string_view left, std::string_view right) {
+   const auto [leftByte, rightByte] = std::mismatch(left.begin(), left.end(), right.begin(), right.end());
+   if (leftByte == left.end() && rightByte == right.end())
+-    return "No byte difference. The file contents are identical.";
++    return "No byte difference. The file contents are identical. Bytes compared per file: " +
++           std::to_string(left.size()) + ".";
+   const auto offset = static_cast<size_t>(leftByte - left.begin());
+   return "First byte difference at offset " + std::to_string(offset) + " (zero-based)." +
+          "\nLeft: " + ByteAt(left, offset) + "\nRight: " + ByteAt(right, offset);

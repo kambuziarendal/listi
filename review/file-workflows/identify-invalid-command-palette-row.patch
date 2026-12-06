@@ -1,0 +1,28 @@
+diff -ur a/src/CommandPalette.cpp b/src/CommandPalette.cpp
+--- a/src/CommandPalette.cpp	2026-12-06 11:47:47.244639113 +0100
++++ b/src/CommandPalette.cpp	2026-12-06 11:47:47.276639777 +0100
+@@ -51,13 +51,22 @@
+     filtered = query->Text();
+     while (list->CountItems()) delete list->RemoveItem(int32(0));
+     matches.clear();
++    bool incomplete = false;
+     for (size_t i = 0; i < choices.size(); ++i) {
+       if (!filtered.empty() && BString(choices[i].label.c_str()).IFindFirst(filtered.c_str()) < 0) continue;
++      auto *item = new BStringItem(choices[i].label.c_str());
++      if (!list->AddItem(item)) {
++        delete item;
++        incomplete = true;
++        continue;
++      }
+       matches.push_back(i);
+-      list->AddItem(new BStringItem(choices[i].label.c_str()));
+     }
+     if (!matches.empty()) list->Select(0);
+-    status->SetText(matches.empty() ? "No matches" : "↑ ↓ to select, Enter to open, Esc to cancel");
++    if (incomplete)
++      status->SetText("Could not display all matches.");
++    else
++      status->SetText(matches.empty() ? "No matches" : "↑ ↓ to select, Enter to open, Esc to cancel");
+   }
+   void Choose() {
+     if (filtered != query->Text()) Filter();

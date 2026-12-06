@@ -1,0 +1,49 @@
+diff -ur a/src/BulkRenameWindow.cpp b/src/BulkRenameWindow.cpp
+--- a/src/BulkRenameWindow.cpp	2026-12-06 08:56:47.803764838 +0100
++++ b/src/BulkRenameWindow.cpp	2026-12-06 08:56:47.831765422 +0100
+@@ -113,8 +113,17 @@
+     return options;
+   }
+ 
++  BCheckBox *keepRowNames;
++
+   void RestoreRules(const Listi::BulkRenameOptions &rules) {
+-    overrides.clear();
++    if (keepRowNames->Value() == B_CONTROL_ON) {
++      if (HasPendingName())
++        throw std::runtime_error("Set or reset the edited row name before loading a recipe.");
++      if (!overrides.empty() && (FromTags() || rules.musicTemplate))
++        throw std::runtime_error("Row names cannot be combined with a music template. Uncheck Keep row names to replace them.");
++    } else {
++      overrides.clear();
++    }
+     regex->SetValue(rules.regex ? B_CONTROL_ON : B_CONTROL_OFF);
+     search->SetText(rules.search.c_str());
+     replacement->SetText(rules.replacement.c_str());
+@@ -149,8 +158,8 @@
+     if (const auto *selected = choices.Go(loadNamedRecipe->ConvertToScreen(anchor),
+                                           false, true, false)) {
+       const auto item = recipes.find(selected->Label());
+-      SelectRecipe(Listi::NamedRenameRecipe{item->first, item->second});
+       RestoreRules(item->second);
++      SelectRecipe(Listi::NamedRenameRecipe{item->first, item->second});
+       recipeStatus->SetText("Recipe loaded. Review the new preview.");
+     }
+   }
+@@ -287,6 +296,8 @@
+                             new BMessage(kResetName));
+     hint = new BStringView("rename hint", "");
+     status = new BStringView("rename status", "");
++    keepRowNames = new BCheckBox("keep recipe row names", "Keep row names when loading a recipe", nullptr);
++    keepRowNames->SetValue(B_CONTROL_OFF);
+     recipeName = new BTextControl("recipe-name", "Recipe name:", "", nullptr);
+     loadNamedRecipe = new BButton("load-named-recipe", "Load named…",
+                                   new BMessage(kLoadNamedRecipe));
+@@ -325,6 +336,7 @@
+             .Add(loadNamedRecipe)
+             .Add(renameRecipe)
+         .End()
++        .Add(keepRowNames)
+         .Add(recipeStatus)
+         .Add(hint)
+         .Add(rows, 1)

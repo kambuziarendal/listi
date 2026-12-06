@@ -1,0 +1,14 @@
+diff -ur a/src/FileParts.cpp b/src/FileParts.cpp
+--- a/src/FileParts.cpp	2026-12-06 10:02:51.922081946 +0100
++++ b/src/FileParts.cpp	2026-12-06 10:02:51.950082527 +0100
+@@ -235,7 +235,9 @@
+         control.Check();
+         Available(src.prefix + part.name);
+         Input input(folder, part.name);
+-        Require(uint64_t(input.revision.st_size) == part.size, "Part size does not match the manifest.");
++        if (uint64_t(input.revision.st_size) != part.size)
++          throw std::runtime_error("Wrong size for " + part.name + ": expected " +
++              std::to_string(part.size) + " bytes, found " + std::to_string(input.revision.st_size) + ".");
+         Sha256 sha;
+         Stream(input.fd.fd, part.size, control, [&](const char *data, size_t n) {
+           WriteOutputBytes(output, data, n);

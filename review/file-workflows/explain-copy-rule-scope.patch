@@ -1,0 +1,86 @@
+diff -ur a/src/CopyRulePreview.cpp b/src/CopyRulePreview.cpp
+--- a/src/CopyRulePreview.cpp	2026-12-06 07:12:57.018882131 +0100
++++ b/src/CopyRulePreview.cpp	2026-12-06 07:12:57.082883449 +0100
+@@ -200,7 +200,10 @@
+     if (++visited > 20000 || depth > 64)
+       throw ScanLimit("Scan limit reached at " + from + ". Preview incomplete.");
+     const auto outcome = pending(from);
+-    if (outcome.status != "unprocessed") return;
++    if (outcome.status != "unprocessed") {
++      ++preview.notPending;
++      return;
++    }
+     // Unvisited root rows are seeded with the requested folder spelling, but
+     // Execute resolves that folder before deriving its actual destination.
+     if (!outcome.destination.empty() &&
+@@ -225,6 +228,8 @@
+       if (!destinationKnown) {
+         if (destinationError != ENOENT || from == at.source || (root != roots.end() && root->second.destination.st_mode))
+           unknown("destination unavailable");
++        else
++          ++preview.noDestination;
+         return;
+       }
+       if (root != roots.end()) {
+diff -ur a/src/CopyRulePreview.h b/src/CopyRulePreview.h
+--- a/src/CopyRulePreview.h	2026-12-06 07:12:57.018882131 +0100
++++ b/src/CopyRulePreview.h	2026-12-06 07:12:57.082883449 +0100
+@@ -39,6 +39,7 @@
+   std::vector<CopyRuleRow> rows;
+   std::string error;
+   size_t matchCount = 0;
++  size_t noDestination = 0, notPending = 0;
+   void Offer(CopyRuleMatches);
+   bool Accept(bool keepBoth = false);
+   CopyRuleMatches TakeMatches();
+diff -ur a/src/CopyRulePreviewWindow.cpp b/src/CopyRulePreviewWindow.cpp
+--- a/src/CopyRulePreviewWindow.cpp	2026-12-06 07:12:57.018882131 +0100
++++ b/src/CopyRulePreviewWindow.cpp	2026-12-06 07:12:57.082883449 +0100
+@@ -15,7 +15,7 @@
+ class PreviewWindow : public BWindow {
+   std::shared_ptr<CopyRulePreview> state;
+   AdaptiveColumnList *rows;
+-  BStringView *status;
++  BStringView *status, *scope;
+   BButton *close, *apply, *keep;
+   BMessenger owner;
+   BMessage applyRequest;
+@@ -36,6 +36,8 @@
+       for (const char *title : {"Source bytes", "Destination bytes"})
+         rows->AddColumn(new BStringColumn(title, 115, 85, 350, B_TRUNCATE_END), rows->CountColumns());
+     status = new BStringView("copy conflict preview status", "Checking remaining local conflicts…");
++    scope = new BStringView("copy rule scope", "");
++    scope->Hide();
+     close = new BButton("cancel conflict preview", "Cancel preview", new BMessage(B_QUIT_REQUESTED));
+     apply = new BButton("apply conflict preview", LabelsFor(state->rule).apply, new BMessage(kApply));
+     keep = new BButton("keep both conflict preview", "Keep both for matches", new BMessage(kKeep));
+@@ -43,7 +45,7 @@
+     if (state->rule == CopyRule::Identical) keep->Hide();
+     apply->SetEnabled(false);
+     BLayoutBuilder::Group<>(this, B_VERTICAL, 6).SetInsets(B_USE_WINDOW_INSETS)
+-        .Add(rows).Add(status).AddGroup(B_HORIZONTAL).AddGlue().Add(close).Add(keep).Add(apply).End();
++        .Add(rows).Add(scope).Add(status).AddGroup(B_HORIZONTAL).AddGlue().Add(close).Add(keep).Add(apply).End();
+     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
+     BMessage tick(kRefresh);
+     timer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, 100000);
+@@ -70,6 +72,7 @@
+       if (submitted) { PostMessage(B_QUIT_REQUESTED); return; }
+       apply->SetEnabled(false);
+       keep->SetEnabled(false);
++      if (!scope->IsHidden(scope)) scope->Hide();
+       ClearColumnRows(*rows);
+       status->SetText("This conflict is no longer pending.");
+       close->SetLabel("Close");
+@@ -90,6 +93,12 @@
+         }
+         rows->AddRow(row);
+       }
++      if (state->error.empty() && (state->noDestination || state->notPending)) {
++        std::string detail = "Visited entries not tested: " + std::to_string(state->noDestination)
++            + " without a destination, " + std::to_string(state->notPending) + " no longer pending.";
++        scope->SetText(detail.c_str());
++        scope->Show();
++      }
+       status->SetText(state->error.empty()
+           ? ("Snapshot: " + std::to_string(state->matchCount)
+               + " " + LabelsFor(state->rule).summary

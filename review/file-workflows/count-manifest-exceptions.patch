@@ -1,0 +1,16 @@
+diff -ur a/src/ChecksumManifest.cpp b/src/ChecksumManifest.cpp
+--- a/src/ChecksumManifest.cpp	2026-12-06 12:07:45.421488626 +0100
++++ b/src/ChecksumManifest.cpp	2026-12-06 12:07:45.453489290 +0100
+@@ -162,8 +162,10 @@
+     }
+     start = end + 1;
+   }
+-  Require(!records.empty() && (!expected || records.size() == expected),
+-          "Incomplete manifest: entry count does not match.");
++  if (expected && records.size() != expected)
++    throw std::runtime_error("Manifest entry count mismatch: expected " + std::to_string(expected) +
++                             ", found " + std::to_string(records.size()) + ".");
++  Require(!records.empty(), "Manifest contains no checksum entries.");
+   return records;
+ }
+ 

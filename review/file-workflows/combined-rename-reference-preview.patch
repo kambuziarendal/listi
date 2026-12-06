@@ -1,0 +1,473 @@
+diff -urN a/src/BulkRenameWindow.cpp b/src/BulkRenameWindow.cpp
+--- a/src/BulkRenameWindow.cpp	2026-12-06 08:07:09.953847580 +0100
++++ b/src/BulkRenameWindow.cpp	2026-12-06 08:07:55.378781073 +0100
+@@ -2,9 +2,17 @@
+ #include "ColumnRows.h"
+ #include "BulkRenameWindow.h"
+ #include "BulkRename.h"
++#include "FileClipboard.h"
++#include "PlaylistRenameReview.h"
++#include "MarkdownRenameReview.h"
++#include <Alert.h>
+ #include "BulkRenameRecipes.h"
+ #include "JobSnapshot.h"
++#include "NamedEntry.h"
++#include "ClipboardLock.h"
+ #include "Common.h"
++#include <Application.h>
++#include <Clipboard.h>
+ #include <Button.h>
+ #include <CheckBox.h>
+ #include "AdaptiveColumnList.h"
+@@ -15,15 +23,20 @@
+ #include <PopUpMenu.h>
+ #include <String.h>
+ #include <StringView.h>
++#include <StorageDefs.h>
+ #include <TextControl.h>
+ #include <Window.h>
+ #include <charconv>
+ #include <cstring>
++#include <string_view>
+ #include <stdexcept>
++#include <string>
++#include <vector>
+ 
+ namespace {
+ constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
+                  kSelectRow = 'brsr', kSetName = 'brsn', kResetName = 'brrn',
++                 kPasteNames = 'brps', kCheckPlaylist = 'brpl', kCheckDefinitions = 'brmd',
+                  kRowNameChanged = 'brne', kTagMode = 'brtm',
+                  kSaveRecipe = 'brsv', kLoadRecipe = 'brld',
+                  kLoadNamedRecipe = 'brln', kRenameRecipe = 'brrc';
+@@ -45,6 +58,31 @@
+   return value;
+ }
+ 
++std::vector<std::string> ParsePastedNames(const void *data, ssize_t length,
++                                          size_t expected) {
++  if (!data || length < 0)
++    throw std::runtime_error("The clipboard has no plain-text names.");
++  std::string_view text(static_cast<const char *>(data), size_t(length));
++  std::vector<std::string> names;
++  while (!text.empty() && names.size() < expected) {
++    const size_t newline = text.substr(0, B_FILE_NAME_LENGTH + 1).find('\n');
++    auto line = text.substr(0, newline);
++    if (newline != text.npos && !line.empty() && line.back() == '\r')
++      line.remove_suffix(1);
++    if (line.size() >= B_FILE_NAME_LENGTH)
++      throw std::runtime_error("That name is too long. Use fewer characters.");
++    names.emplace_back(line);
++    Listi::ValidateEntryLeaf(names.back());
++    if (newline == text.npos)
++      text = {};
++    else
++      text.remove_prefix(newline + 1);
++  }
++  if (!text.empty() || names.size() != expected)
++    throw std::runtime_error("Paste one name per selected row, in displayed order.");
++  return names;
++}
++
+ class BulkRenameWindow : public BWindow {
+   const Listi::Job frozen;
+   const BMessenger owner;
+@@ -53,7 +91,7 @@
+   Listi::BulkRenamePreview preview;
+   std::map<std::string, std::string> overrides;
+   BTextControl *rowName;
+-  BButton *setName, *resetName, *apply;
++  BButton *setName, *resetName, *apply, *pasteNames, *checkPlaylist, *checkDefinitions;
+   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
+   BCheckBox *number, *expandDate, *expandCapture, *fromTags, *regex;
+   BTextControl *musicTemplate, *recipeName;
+@@ -198,10 +236,51 @@
+            preview.rows[editedRow].after != rowName->Text();
+   }
+ 
++  void PasteNames() {
++    if (FromTags()) {
++      status->SetText("Switch off Rename from tags before pasting names.");
++      return;
++    }
++    if (HasPendingName()) {
++      status->SetText("Set or discard the selected row edit before pasting names.");
++      return;
++    }
++    if (submitted || !HasCurrentPreview() ||
++        frozen.sources.size() != preview.rows.size()) {
++      status->SetText("Update the ordinary preview before pasting names.");
++      return;
++    }
++
++    std::vector<std::string> names;
++    try {
++      Listi::ClipboardLock lock(be_clipboard);
++      const BMessage *contents = be_clipboard->Data();
++      const void *data = nullptr;
++      ssize_t length = 0;
++      if (!contents || contents->FindData("text/plain", B_MIME_TYPE, &data, &length) != B_OK)
++        throw std::runtime_error("The clipboard has no plain-text names.");
++      names = ParsePastedNames(data, length, frozen.sources.size());
++    } catch (const std::runtime_error &error) {
++      status->SetText(error.what());
++      return;
++    }
++
++    // Build the complete replacement before touching the live overrides.
++    decltype(overrides) next;
++    for (size_t i = 0; i < names.size(); ++i)
++      next[frozen.sources[i]] = std::move(names[i]);
++    overrides.swap(next);
++    Render(SelectedRow());
++  }
++
+   void UpdateStatus() {
+     const bool current = HasCurrentPreview();
+     const bool pending = HasPendingName();
++    pasteNames->SetEnabled(!submitted && !FromTags() && !pending && current &&
++                           frozen.sources.size() == preview.rows.size());
+     apply->SetEnabled(!submitted && current && !pending && preview.HasValidChanges());
++    checkPlaylist->SetEnabled(apply->IsEnabled());
++    checkDefinitions->SetEnabled(apply->IsEnabled());
+     if (!preview.error.empty()) {
+       status->SetText(preview.error.c_str());
+     } else if (!current) {
+@@ -283,6 +362,7 @@
+     rowName = new BTextControl("row-name", "Selected new name:", "", nullptr);
+     rowName->SetModificationMessage(new BMessage(kRowNameChanged));
+     setName = new BButton("set-row-name", "Set name", new BMessage(kSetName));
++    pasteNames = new BButton("paste-names", "Paste names…", new BMessage(kPasteNames));
+     resetName = new BButton("reset-row-name", "Use rules",
+                             new BMessage(kResetName));
+     hint = new BStringView("rename hint", "");
+@@ -295,6 +375,10 @@
+     recipeStatus = new BStringView("recipe status", "Leave the name blank for the quick recipe.");
+     apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
+     apply->SetEnabled(false);
++    checkDefinitions = new BButton("review markdown definitions", "Check Markdown references…", new BMessage(kCheckDefinitions));
++    checkDefinitions->SetToolTip("Copy standalone [label]: target definitions from a Markdown file in the rename folder.");
++    checkPlaylist = new BButton("review playlist names", "Check copied M3U8…", new BMessage(kCheckPlaylist));
++    checkPlaylist->SetToolTip("Copy text from a playlist in the rename folder. Check literal track names before applying.");
+     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
+         .SetInsets(10)
+         .Add(new BStringView("rename folder", frozen.destinationFolder.c_str()))
+@@ -332,11 +416,15 @@
+             .Add(rowName)
+             .Add(setName)
+             .Add(resetName)
++            .Add(pasteNames)
+         .End()
+         .Add(status)
+         .Add(new BStringView("rename storage",
+             "On BFS, files are copied to new nodes. Allow time and free space for the batch."))
+         .AddGroup(B_HORIZONTAL, 8)
++            .Add(checkPlaylist).Add(checkDefinitions)
++        .End()
++        .AddGroup(B_HORIZONTAL, 8)
+             .Add(new BButton("update-preview", "Update preview",
+                              new BMessage(kPreview)))
+             .AddGlue()
+@@ -352,6 +440,19 @@
+ 
+   void MessageReceived(BMessage *message) override {
+     switch (message->what) {
++    case kCheckDefinitions:
++    case kCheckPlaylist:
++      if (!submitted && HasCurrentPreview() && !HasPendingName() && preview.HasValidChanges()) {
++        try {
++          const auto input = Listi::ReadClipboardText();
++          const auto text = message->what == kCheckDefinitions
++              ? Listi::ReviewMarkdownDefinitions(preview, input) : Listi::ReviewPlaylistNames(preview, input);
++          (new BAlert("Reference check", text.c_str(), "Close"))->Go(nullptr);
++        } catch (const std::exception &e) {
++          status->SetText(e.what());
++        }
++      }
++      break;
+     case kBulkRename:
+       Activate();
+       break;
+@@ -450,6 +551,9 @@
+       }
+       break;
+     }
++    case kPasteNames:
++      PasteNames();
++      break;
+     case kApply: {
+       if (submitted || !HasCurrentPreview() || HasPendingName() || !preview.HasValidChanges())
+         break;
+diff -urN a/src/MarkdownRenameReview.h b/src/MarkdownRenameReview.h
+--- a/src/MarkdownRenameReview.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/MarkdownRenameReview.h	2026-12-06 08:07:09.965847827 +0100
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "BulkRename.h"
++#include "DisplayPathBytes.h"
++#include <map>
++#include <stdexcept>
++#include <string_view>
++
++namespace Listi {
++// Input is an explicitly selected block of reference definitions, not an
++// entire Markdown document. Do not guess about unsupported Markdown syntax.
++inline std::string ReviewMarkdownDefinitions(const BulkRenamePreview &plan, std::string_view text) {
++  if (text.empty() || text.size() > 256 * 1024 || text.find('\0') != text.npos)
++    throw std::runtime_error("Copy up to 256 KiB of Markdown reference definitions.");
++  std::map<std::string_view, std::string_view> changed;
++  for (const auto &row : plan.rows)
++    if (row.before != row.after) changed.emplace(row.before, row.after);
++
++  size_t number = 0, matched = 0, unchecked = 0;
++  std::string examples;
++  while (!text.empty()) {
++    ++number;
++    const auto end = text.find('\n');
++    auto line = text.substr(0, end);
++    text = end == text.npos ? std::string_view{} : text.substr(end + 1);
++    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
++    if (line.empty()) continue;
++    const auto delimiter = line.find("]:");
++    if (line.front() != '[' || delimiter == line.npos || delimiter < 2 ||
++        line[1] == '^' || line.substr(1, delimiter - 1).find_first_of("[]\\") != line.npos)
++      throw std::runtime_error("Line " + std::to_string(number) +
++          ": copy only standalone [label]: target definitions, not prose or code blocks.");
++    auto target = line.substr(delimiter + 2);
++    const auto start = target.find_first_not_of(" \t");
++    if (start == target.npos) { ++unchecked; continue; }
++    target.remove_prefix(start);
++    target = target.substr(0, target.find_last_not_of(" \t") + 1);
++    if (target.front() == '<' && target.back() == '>' && target.size() >= 2)
++      target = target.substr(1, target.size() - 2);
++    else if (target.find_first_of(" \t()") != target.npos) { ++unchecked; continue; }
++    target = target.substr(0, target.find('#'));
++    if (target.substr(0, 2) == "./") target.remove_prefix(2);
++    if (target.empty() || target == "." || target == ".." ||
++        target.find_first_of("/:%?&\\<>\t") != target.npos) { ++unchecked; continue; }
++    const auto found = changed.find(target);
++    if (found == changed.end()) continue;
++    if (++matched <= 5)
++      examples += "\nLine " + std::to_string(number) + ": " + DisplayPathBytes(std::string(target))
++               + " -> " + DisplayPathBytes(std::string(found->second));
++  }
++  return "Definitions naming a proposed rename: " + std::to_string(matched) +
++      ". Unsupported targets not checked: " + std::to_string(unchecked) + "." + examples +
++      (matched > 5 ? "\nOnly the first five matches are shown." : "") +
++      "\nRelative to " + DisplayPathBytes(plan.job.destinationFolder) +
++      ". Definition use and file identity not verified. Nothing rewritten.";
++}
++}
+diff -urN a/src/PlaylistRenameReview.h b/src/PlaylistRenameReview.h
+--- a/src/PlaylistRenameReview.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/PlaylistRenameReview.h	2026-12-06 08:07:09.965847827 +0100
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "BulkRename.h"
++#include "DisplayPathBytes.h"
++#include <map>
++#include <string_view>
++#include <stdexcept>
++
++namespace Listi {
++// Literal M3U8 text supplied by the user, relative to the rename folder.
++// Never resolve links, read tracks, or rewrite the playlist.
++inline std::string ReviewPlaylistNames(const BulkRenamePreview &plan, std::string_view text) {
++  if (text.empty() || text.size() > 256 * 1024 || text.find('\0') != text.npos)
++    throw std::runtime_error("Copy up to 256 KiB of plain playlist text first.");
++  std::map<std::string_view, std::string_view> changes;
++  for (const auto &row : plan.rows)
++    if (row.before != row.after) changes.emplace(row.before, row.after);
++  const std::string &folder = plan.job.destinationFolder;
++  const std::string prefix = folder == "/" ? "/" : folder + "/";
++  size_t number = 0, matched = 0, outsideScope = 0;
++  std::string examples;
++  if (text.substr(0, 3) == "\xef\xbb\xbf") text.remove_prefix(3);
++  while (!text.empty()) {
++    ++number;
++    const auto end = text.find('\n');
++    auto line = text.substr(0, end);
++    text = end == text.npos ? std::string_view{} : text.substr(end + 1);
++    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
++    if (line.empty() || line.front() == '#') continue;
++    if (line.substr(0, prefix.size()) == prefix) line.remove_prefix(prefix.size());
++    else if (line.substr(0, 2) == "./") line.remove_prefix(2);
++    if (line.empty() || line == "." || line == ".." || line.find('/') != line.npos) {
++      ++outsideScope;
++      continue;
++    }
++    const auto found = changes.find(line);
++    if (found == changes.end()) continue;
++    if (++matched <= 5)
++      examples += "\nLine " + std::to_string(number) + ": " + DisplayPathBytes(std::string(line))
++               + " -> " + DisplayPathBytes(std::string(found->second));
++  }
++  return "Playlist base: " + DisplayPathBytes(folder) + "\nLines naming a proposed rename: "
++       + std::to_string(matched) + ". Other path forms not checked: "
++       + std::to_string(outsideScope) + "." + examples
++       + (matched > 5 ? "\nOnly the first five matches are shown." : "")
++       + "\nNames only; file identity not checked. Nothing rewritten.";
++}
++}
+diff -urN a/tests/bulk-rename-window.cpp b/tests/bulk-rename-window.cpp
+--- a/tests/bulk-rename-window.cpp	2026-12-06 08:07:09.957847662 +0100
++++ b/tests/bulk-rename-window.cpp	2026-12-06 08:07:09.965847827 +0100
+@@ -4,12 +4,15 @@
+ #include "Common.h"
+ #include "JobSnapshot.h"
+ #include <Application.h>
++#include <Clipboard.h>
+ #include <Button.h>
+ #include <ColumnListView.h>
+ #include <CheckBox.h>
+ #include <ColumnTypes.h>
+ #include <Looper.h>
++#include <Mime.h>
+ #include <TextControl.h>
++#include <StringView.h>
+ #include <Window.h>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -54,6 +57,14 @@
+   std::optional<Listi::Job> job;
+ };
+ 
++bool NoSubmission(Submission *owner) {
++  if (!owner->Lock())
++    return false;
++  const bool none = owner->count == 0;
++  owner->Unlock();
++  return none;
++}
++
+ std::string Read(const std::string &path) {
+   std::ifstream file(path);
+   return {std::istreambuf_iterator<char>(file), {}};
+@@ -84,6 +95,41 @@
+       row ? dynamic_cast<BStringField *>(row->GetField(1)) : nullptr;
+   return field ? field->String() : "";
+ }
++
++class ClipboardFixture {
++public:
++  ClipboardFixture() {
++    if (!be_clipboard->Lock())
++      throw std::runtime_error("Could not lock test clipboard.");
++    previous = *be_clipboard->Data();
++    sequence = be_clipboard->SystemCount();
++    be_clipboard->Unlock();
++  }
++  ~ClipboardFixture() {
++    if (be_clipboard->Lock()) {
++      if (be_clipboard->SystemCount() == sequence) {
++        *be_clipboard->Data() = previous;
++        be_clipboard->Commit(true);
++      }
++      be_clipboard->Unlock();
++    }
++  }
++  bool SetText(const std::string &text) {
++    if (!be_clipboard->Lock())
++      return false;
++    be_clipboard->Clear();
++    const bool ok = be_clipboard->Data()->AddData(
++        "text/plain", B_MIME_TYPE, text.data(), text.size()) == B_OK &&
++        be_clipboard->Commit(true) == B_OK;
++    sequence = be_clipboard->SystemCount();
++    be_clipboard->Unlock();
++    return ok;
++  }
++
++private:
++  BMessage previous;
++  uint32 sequence = 0;
++};
+ } // namespace
+ 
+ int main() {
+@@ -109,7 +155,7 @@
+   auto editor = [](BWindow &window) {
+     return dynamic_cast<BTextControl *>(window.FindView("row-name"));
+   };
+-  auto select = [&](int index, const char *expected) {
++  auto select = [&](int index, const char *expected, bool hasOverride = false) {
+     return WithWindow(dialog,
+                       [&](BWindow &window) {
+                         auto list = rows(window);
+@@ -127,7 +173,7 @@
+                     // Both rows can now display the same proposed name. Wait
+                     // for the editor to bind to the selected row, not merely
+                     // for its text to resemble the previous row.
+-                    !button(window, "reset-row-name")->IsEnabled();
++                    button(window, "reset-row-name")->IsEnabled() == hasOverride;
+            });
+   };
+   auto edit = [&](const char *text, bool save) {
+@@ -245,12 +291,64 @@
+   ok &= check(toggleTags(true) && WaitFor(dialog, [&](BWindow &window) {
+                 auto *field = dynamic_cast<BTextControl *>(window.FindView("music-template"));
+                 auto *apply = button(window, "apply-rename");
+-                return field && field->IsEnabled() && apply && !apply->IsEnabled();
++                auto *paste = button(window, "paste-names");
++                return field && field->IsEnabled() && apply && !apply->IsEnabled() &&
++                       paste && !paste->IsEnabled();
+               }) && Read(a) == "first" && Read(b) == "second",
+               "tag mode cannot use stale manual overrides to rename nonmusic files");
+   ok &= check(toggleTags(false) && WaitFor(dialog, swapPreview),
+               "leaving tag mode restores both ordinary row overrides");
+ 
++  ClipboardFixture clipboard;
++  auto pasteNames = [&](const std::string &text) {
++    return clipboard.SetText(text) && WithWindow(dialog, [&](BWindow &window) {
++      auto paste = button(window, "paste-names");
++      return paste && paste->IsEnabled() && paste->Invoke() == B_OK;
++    });
++  };
++  ok &= check(pasteNames("gamma\\name\r\nbeta\n") &&
++                  WaitFor(dialog, [&](BWindow &window) {
++                    auto list = rows(window);
++                    auto apply = button(window, "apply-rename");
++                    return list && apply && apply->IsEnabled() &&
++                           PreviewName(*list, 0) == "gamma\\name" &&
++                           PreviewName(*list, 1) == "beta";
++                  }) && Read(a) == "first" && Read(b) == "second" && NoSubmission(owner),
++              "paste maps exact plain-text names in frozen order into preview only; backslash remains legal");
++
++  ok &= check(pasteNames("only one name\n") &&
++                  WaitFor(dialog, [&](BWindow &window) {
++                    auto list = rows(window);
++                    auto apply = button(window, "apply-rename");
++                    auto status = dynamic_cast<BStringView *>(window.FindView("rename status"));
++                    return list && apply && apply->IsEnabled() &&
++                           status && std::string(status->Text()).find("one name per") != std::string::npos &&
++                           PreviewName(*list, 0) == "gamma\\name" &&
++                           PreviewName(*list, 1) == "beta";
++                  }),
++              "a wrong row count leaves all previous overrides and preview intact");
++
++  ok &= check(select(0, "gamma\\name", true) && edit("manual draft", false) &&
++                  WaitFor(dialog, [&](BWindow &window) {
++                    return !button(window, "paste-names")->IsEnabled() &&
++                           std::string(editor(window)->Text()) == "manual draft";
++                  }),
++              "an uncommitted manual row edit protects the paste action");
++  ok &= check(edit("manual draft", true) &&
++                  WaitFor(dialog, [&](BWindow &window) {
++                    auto list = rows(window);
++                    return list && PreviewName(*list, 0) == "manual draft";
++                  }) &&
++                  pasteNames("beta\r\nalpha\r\n") &&
++                  WaitFor(dialog, [&](BWindow &window) {
++                    auto list = rows(window);
++                    auto apply = button(window, "apply-rename");
++                    return list && apply && apply->IsEnabled() &&
++                           PreviewName(*list, 0) == "beta" &&
++                           PreviewName(*list, 1) == "alpha";
++                  }) && Read(a) == "first" && Read(b) == "second" && NoSubmission(owner),
++              "a committed paste replaces selected overrides with a valid swap; paste itself does not submit");
++
+   ok &= check(WithWindow(dialog, [&](BWindow &window) {
+                 auto apply = button(window, "apply-rename");
+                 return apply && apply->IsEnabled() && apply->Invoke() == B_OK;

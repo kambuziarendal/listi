@@ -1,0 +1,14 @@
+diff -ur a/src/FolderCompareInspection.cpp b/src/FolderCompareInspection.cpp
+--- a/src/FolderCompareInspection.cpp	2026-12-06 12:12:35.095456591 +0100
++++ b/src/FolderCompareInspection.cpp	2026-12-06 12:12:35.135457408 +0100
+@@ -117,7 +117,9 @@
+   verifyFile(leftPath, pair.leftRevision);
+   verifyFile(rightPath, pair.rightRevision);
+   if (pair.leftRevision.st_size > kInspectionFileLimit || pair.rightRevision.st_size > kInspectionFileLimit)
+-    return "File inspection is limited to 256 KiB per file. No file contents were read.";
++    return "File inspection is limited to 256 KiB per file. Left: " +
++           std::to_string(pair.leftRevision.st_size) + " bytes; right: " +
++           std::to_string(pair.rightRevision.st_size) + " bytes. No file contents were read.";
+   const auto read = [&](const std::string &path, const struct stat &revision) {
+     std::string bytes;
+     ReadLocalPrefix(path, revision, static_cast<size_t>(revision.st_size),

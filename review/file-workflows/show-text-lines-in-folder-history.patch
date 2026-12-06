@@ -1,0 +1,32 @@
+diff -ur a/src/FolderHistoryWindow.cpp b/src/FolderHistoryWindow.cpp
+--- a/src/FolderHistoryWindow.cpp	2026-12-06 08:51:13.416785533 +0100
++++ b/src/FolderHistoryWindow.cpp	2026-12-06 08:51:13.448786203 +0100
+@@ -141,6 +141,18 @@
+   }
+ };
+ 
++// Both sides have already been validated and normalized by ReadComparison.
++std::string HistoryTextSummary(const ComparisonSide &saved, const ComparisonSide &current) {
++  if (saved.image || current.image || !saved.error.empty() || !current.error.empty())
++    return {};
++  const auto difference = std::mismatch(saved.text.begin(), saved.text.end(),
++                                        current.text.begin(), current.text.end());
++  if (difference.first == saved.text.end() && difference.second == current.text.end())
++    return "Displayed text matches after newline normalization.";
++  const auto line = 1 + std::count(saved.text.begin(), difference.first, '\n');
++  return "First difference in displayed text: line " + std::to_string(line) + ".";
++}
++
+ void ShowComparison(const std::string &file, const std::string &point,
+                     ComparisonSide &saved, ComparisonSide &current) {
+   auto *window = new BWindow(BRect(120, 100, 880, 520), "Compare with current",
+@@ -153,6 +165,9 @@
+   path->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+   path->SetToolTip(file.c_str());
+   layout.Add(path);
++  const auto summary = HistoryTextSummary(saved, current);
++  if (!summary.empty())
++    layout.Add(new BStringView("history text comparison", summary.c_str()));
+   auto columns = layout.AddGroup(B_HORIZONTAL);
+   auto add = [&](const char *name, std::string label, ComparisonSide &side) {
+     if (!side.error.empty()) label += " (unavailable)";

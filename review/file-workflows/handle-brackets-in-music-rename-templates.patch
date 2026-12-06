@@ -1,0 +1,28 @@
+diff -ur a/src/BulkRenameWindow.cpp b/src/BulkRenameWindow.cpp
+--- a/src/BulkRenameWindow.cpp	2026-12-06 13:31:14.960702997 +0100
++++ b/src/BulkRenameWindow.cpp	2026-12-06 13:31:14.996703739 +0100
+@@ -84,7 +84,7 @@
+     digits->SetEnabled(start->IsEnabled());
+     musicTemplate->SetEnabled(tags);
+     if (tags)
+-      hint->SetText("Template fields: {track}, {title}, {artist}, {album}. File extensions are kept.");
++      hint->SetText("Template fields: {track}, {title}, {artist}, {album}. Type {{ or }} for a literal brace. File extensions are kept.");
+     else if (regex->Value() == B_CONTROL_ON)
+       hint->SetText("Regex is case-sensitive. Use $1 to $9 for groups and $$ for a dollar sign.");
+     else
+diff -ur a/src/MusicRename.cpp b/src/MusicRename.cpp
+--- a/src/MusicRename.cpp	2026-12-06 13:31:14.960702997 +0100
++++ b/src/MusicRename.cpp	2026-12-06 13:31:14.996703739 +0100
+@@ -53,6 +53,12 @@
+   std::string stem;
+   bool usedField = false;
+   for (size_t i = 0; i < pattern.size();) {
++    const char ch = pattern[i];
++    if ((ch == '{' || ch == '}') && i + 1 < pattern.size() && pattern[i + 1] == ch) {
++      stem += ch;
++      i += 2;
++      continue;
++    }
+     if (pattern[i] == '}') throw std::runtime_error("Unmatched } in music template.");
+     if (pattern[i] != '{') {
+       stem += pattern[i++];

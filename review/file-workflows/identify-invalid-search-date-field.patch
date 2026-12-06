@@ -1,0 +1,31 @@
+diff -ur a/src/SearchFilters.cpp b/src/SearchFilters.cpp
+--- a/src/SearchFilters.cpp	2026-12-06 10:52:56.308396920 +0100
++++ b/src/SearchFilters.cpp	2026-12-06 10:52:56.312397002 +0100
+@@ -47,13 +47,13 @@
+   return (int64_t(date.tm_year) + 1900) * 10000 +
+          (date.tm_mon + 1) * 100 + date.tm_mday;
+ }
+-int64_t Date(const std::string &raw) {
++int64_t Date(const std::string &raw, const char *field) {
+   auto s = Trim(raw);
+   if (s.empty())
+     return 0;
+-  auto invalid = [] {
++  auto invalid = [field] {
+     throw std::runtime_error(
+-        "Use a valid local date: YYYY-MM-DD (1970 to 9999).");
++        std::string(field) + ": use a valid local date: YYYY-MM-DD (1970 to 9999).");
+   };
+   if (s.size() != 10 || s[4] != '-' || s[7] != '-')
+     invalid();
+@@ -101,8 +101,8 @@
+   if (out.minimum >= 0 && out.maximum >= 0 && out.minimum > out.maximum)
+     throw std::runtime_error(
+         "Minimum file size must not exceed maximum file size.");
+-  out.fromDay = Date(f.fromDate);
+-  out.throughDay = Date(f.throughDate);
++  out.fromDay = Date(f.fromDate, "From");
++  out.throughDay = Date(f.throughDate, "Through");
+   if (out.fromDay && out.throughDay && out.fromDay > out.throughDay)
+     throw std::runtime_error("From date must not be later than through date.");
+   return out;

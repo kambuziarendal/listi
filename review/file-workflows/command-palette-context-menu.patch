@@ -1,0 +1,20 @@
+diff --git a/src/FileContextMenu.cpp b/src/FileContextMenu.cpp
+index 6ae2228..ad0ebe1 100644
+--- a/src/FileContextMenu.cpp
++++ b/src/FileContextMenu.cpp
+@@ -5,6 +5,7 @@
+ #include "FileContextMenu.h"
+ #include "Common.h"
+ #include "RecordingMatchWindow.h"
++#include "CommandPalette.h"
+ #include "FolderHistory.h"
+ #include "MainWindow.h"
+ #include "CopyTextMenu.h"
+@@ -31,6 +32,7 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
+     add(*history, "Preview in other panel", Listi::kPreviewHistory, options.dual);
+     menu.AddItem(history);
+   }
++  add(menu, "Find a command…", Listi::kCommandPalette, true);
+   add(menu, "Detach to Einn", Listi::kTabDetach, true);
+   const auto sort = options.sort;
+   auto sorting = new BMenu("Sort by");

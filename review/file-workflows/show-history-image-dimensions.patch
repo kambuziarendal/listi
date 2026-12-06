@@ -1,0 +1,16 @@
+diff -ur a/src/FolderHistoryWindow.cpp b/src/FolderHistoryWindow.cpp
+--- a/src/FolderHistoryWindow.cpp	2026-12-06 09:01:24.473518118 +0100
++++ b/src/FolderHistoryWindow.cpp	2026-12-06 09:01:24.505518783 +0100
+@@ -156,7 +156,11 @@
+   auto columns = layout.AddGroup(B_HORIZONTAL);
+   auto add = [&](const char *name, std::string label, ComparisonSide &side) {
+     if (!side.error.empty()) label += " (unavailable)";
+-    else if (!side.image && side.text.empty()) label += " (empty file)";
++    else if (side.image) {
++      const auto bounds = side.image->Bounds();
++      label += " (" + std::to_string(bounds.IntegerWidth() + 1) + " × " +
++               std::to_string(bounds.IntegerHeight() + 1) + " px)";
++    } else if (side.text.empty()) label += " (empty file)";
+     auto *heading = new BStringView(nullptr, label.c_str());
+     heading->SetTruncation(B_TRUNCATE_END);
+     heading->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));

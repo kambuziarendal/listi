@@ -1,0 +1,55 @@
+diff --git a/src/FileContextMenu.cpp b/src/FileContextMenu.cpp
+index 6ae2228..3c5b9bc 100644
+--- a/src/FileContextMenu.cpp
++++ b/src/FileContextMenu.cpp
+@@ -2,6 +2,7 @@
+ #include "ShortcutHintInput.h"
+ #include "BoardStatus.h"
+ #include "TextConvert.h"
++#include "PathListPanel.h"
+ #include "FileContextMenu.h"
+ #include "Common.h"
+ #include "RecordingMatchWindow.h"
+@@ -133,6 +134,14 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
+       }
+       menu.AddItem(lanes);
+     }
++    // The existing conversion eligibility check already verifies regular local
++    // entries in this folder against the identities frozen when the menu opened.
++    if (single && options.convertText) {
++      auto *formats = new BMenu("Import path list");
++      formats->AddItem(new BMenuItem("Line-separated paths…", new BMessage(Listi::kImportLineList)));
++      formats->AddItem(new BMenuItem("NUL-separated paths…", new BMessage(Listi::kImportPathList)));
++      menu.AddItem(formats);
++    }
+     if (options.convertText) {
+       auto *formats = new BMenu("Convert text to new file");
+       for (int option = 0; const char *label = Listi::TextConversionLabel(option); ++option) {
+diff --git a/src/PaneContextMenu.cpp b/src/PaneContextMenu.cpp
+index ec8bf56..cc5241a 100644
+--- a/src/PaneContextMenu.cpp
++++ b/src/PaneContextMenu.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ #include "BoardStatus.h"
+ #include "TextConvert.h"
++#include "PathListPanel.h"
+ #include "FileRevisionKey.h"
+ #include "ShortcutHintInput.h"
+ #include "PaneContextMenu.h"
+@@ -175,6 +176,15 @@ PaneContextMenuResult RunPaneContextMenu(
+       folder != pane.Path() || destination != other.Path())
+     throw std::runtime_error(
+         "The panel changed. Open the file menu again.");
++  if (action == kImportLineList || action == kImportPathList) {
++    if (!options.convertText || selected.size() != 1 || revision != pane.SelectionRevision())
++      throw std::runtime_error("The selection changed. Open the file menu again.");
++    const auto &file = selected.front();
++    struct stat current;
++    if (lstat(file.c_str(), &current) || FileRevisionKey(current) != textJob.textRevisions.at(file))
++      throw std::runtime_error("The selected path list changed. Open the file menu again.");
++    return {BMessage(action), {}};
++  }
+   if (action == kConvertText) {
+     if (!options.convertText || revision != pane.SelectionRevision() || !TextConversionLabel(choice.value))
+       throw std::runtime_error("The text selection changed. Open the file menu again.");

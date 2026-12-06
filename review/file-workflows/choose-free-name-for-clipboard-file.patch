@@ -1,0 +1,30 @@
+diff -ur a/src/ClipboardFlow.cpp b/src/ClipboardFlow.cpp
+--- a/src/ClipboardFlow.cpp	2026-12-06 11:01:57.911627136 +0100
++++ b/src/ClipboardFlow.cpp	2026-12-06 11:01:57.943627800 +0100
+@@ -20,10 +20,12 @@
+   pane.BindTransferDestination(destination);
+   auto file = PrepareClipboardFile(destination.destination, content, be_clipboard,
+                                    destination.expectedDestination);
+-  const auto prompt = (content == ClipboardContent::Image
++  auto prompt = (content == ClipboardContent::Image
+                            ? "Save clipboard PNG in: "
+                            : "Save clipboard text in: ") +
+                       file.folder;
++  if (file.suggestedName.empty())
++    prompt += "\nAll default names are in use. Enter a different filename.";
+   BMessage accepted(kClipboardFileAccepted);
+   accepted.AddString("newEntryIn", file.folder.c_str());
+   if (actionArea.Ask(prompt.c_str(), "Save", accepted,
+diff -ur a/src/ClipboardTextFile.cpp b/src/ClipboardTextFile.cpp
+--- a/src/ClipboardTextFile.cpp	2026-12-06 11:01:57.911627136 +0100
++++ b/src/ClipboardTextFile.cpp	2026-12-06 11:01:57.943627800 +0100
+@@ -97,7 +97,8 @@
+       return file;
+     Fail("Check suggested filename");
+   }
+-  // Leave the field editable even if all default names are in use.
++  // Do not suggest a name already known to be occupied.
++  file.suggestedName.clear();
+   return file;
+ }
+ 

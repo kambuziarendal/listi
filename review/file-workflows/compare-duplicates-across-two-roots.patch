@@ -1,0 +1,126 @@
+diff -urN a/src/CrossFolderDuplicates.h b/src/CrossFolderDuplicates.h
+--- a/src/CrossFolderDuplicates.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/CrossFolderDuplicates.h	2026-12-06 07:48:13.630464253 +0100
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "DuplicateReview.h"
++#include <algorithm>
++#include <filesystem>
++
++namespace Listi {
++inline std::string FolderPrefix(const std::string &path) {
++  return path.back() == '/' ? path : path + "/";
++}
++
++inline std::vector<std::string> DistinctReviewRoots(const std::vector<std::string> &paths) {
++  if (paths.size() != 2) throw std::runtime_error("Choose exactly two folders.");
++  std::vector<std::string> roots;
++  for (const auto &path : paths) {
++    auto canonical = std::filesystem::canonical(path);
++    if (!std::filesystem::is_directory(canonical))
++      throw std::runtime_error("Choose two local folders.");
++    roots.push_back(canonical.string());
++  }
++  const auto a = FolderPrefix(roots[0]), b = FolderPrefix(roots[1]);
++  if (a.compare(0, b.size(), b) == 0 || b.compare(0, a.size(), a) == 0)
++    throw std::runtime_error("Choose separate folders, not one inside the other.");
++  return roots;
++}
++
++// Input groups have already been verified by the contents scan.
++inline void KeepCrossFolderGroups(DuplicateReview &review, const std::vector<std::string> &roots) {
++  const auto a = FolderPrefix(roots.at(0)), b = FolderPrefix(roots.at(1));
++  auto localOnly = [&](const auto &group) {
++    bool first = false, second = false;
++    for (const auto &file : group) {
++      first |= file.path.compare(0, a.size(), a) == 0;
++      second |= file.path.compare(0, b.size(), b) == 0;
++      if (first && second) return false;
++    }
++    return true;
++  };
++  review.groups.erase(std::remove_if(review.groups.begin(), review.groups.end(), localOnly),
++                      review.groups.end());
++}
++}
+diff -urN a/src/DuplicateReviewWindow.cpp b/src/DuplicateReviewWindow.cpp
+--- a/src/DuplicateReviewWindow.cpp	2026-12-06 07:48:13.626464171 +0100
++++ b/src/DuplicateReviewWindow.cpp	2026-12-06 07:48:38.886985340 +0100
+@@ -1,5 +1,7 @@
+ // SPDX-License-Identifier: MIT
+-#include "DuplicateReview.h"
++#include "CrossFolderDuplicates.h"
++#include "UnavailableVolume.h"
++#include <CheckBox.h>
+ #include "ThemeTextView.h"
+ #include <Button.h>
+ #include <FilePanel.h>
+@@ -76,6 +78,7 @@
+ 
+ class ReviewWindow : public BWindow {
+   BListView *folders;
++  BCheckBox *crossFolder;
+   BRadioButton *contents, *exactName, *size;
+   DuplicateMode mode = DuplicateMode::Contents;
+   BTextView *results;
+@@ -84,6 +87,9 @@
+   std::unique_ptr<BFilePanel> picker;
+   std::shared_ptr<Task> task;
+   void Controls() {
++    const bool eligible = paths.size() == 2 && mode == DuplicateMode::Contents;
++    if (!eligible) crossFolder->SetValue(B_CONTROL_OFF);
++    crossFolder->SetEnabled(!task && eligible);
+     contents->SetEnabled(!task);
+     exactName->SetEnabled(!task);
+     size->SetEnabled(!task);
+@@ -103,6 +109,7 @@
+       mode = selected;
+       results->SetText("Match mode changed. Run a new scan.");
+     }
++    Controls();
+     // A click queued just after Scan may already have changed a radio button.
+     // Keep the visible selection consistent with the mode captured by the worker.
+     switch (mode) {
+@@ -117,12 +124,23 @@
+       task = std::make_shared<Task>();
+       ++active;
+       try {
+-        std::thread([state = task, roots = paths, mode = mode, reply = BMessenger(this)] {
++        std::thread([state = task, roots = paths, mode = mode,
++                     cross = crossFolder->Value() == B_CONTROL_ON, reply = BMessenger(this)] {
+           std::string report;
+           try {
+             TransferControl control;
+             control.proceed = [&] { return !state->cancel; };
+-            report = Report(ReviewDuplicates(roots, control, mode));
++            if (cross) {
++              for (const auto &path : roots)
++                if (InterruptedVolumes().ContainsResolved(path))
++                  throw std::runtime_error(kUnavailableVolumeText);
++            }
++            const auto scanRoots = cross ? DistinctReviewRoots(roots) : roots;
++            auto review = ReviewDuplicates(scanRoots, control, mode);
++            if (cross) KeepCrossFolderGroups(review, scanRoots);
++            report = Report(review);
++            if (cross)
++              report = "Only content groups with paths in both folders. Not proof of an independent backup.\n" + report;
+           } catch (const Cancelled &) { report = "Scan canceled. No results shown."; }
+           catch (const std::exception &e) { report = std::string("Incomplete scan: ") + e.what(); }
+           {
+@@ -151,6 +169,7 @@
+     contents = new BRadioButton("duplicate contents", "Same contents (SHA-256)", new BMessage(kContents));
+     exactName = new BRadioButton("duplicate exact name", "Same file name (exact)", new BMessage(kExactName));
+     size = new BRadioButton("duplicate size", "Same file size (bytes)", new BMessage(kSize));
++    crossFolder = new BCheckBox("cross-folder groups", "Only verified matches spanning both folders", nullptr);
+     add = new BButton("add duplicate folders", "Add folders…", new BMessage(kAdd));
+     remove = new BButton("Remove from scan", new BMessage(kRemove));
+     scan = new BButton("scan duplicate folders", "Scan", new BMessage(kScan));
+@@ -162,6 +181,7 @@
+     results->SetText("Add local folders to review.");
+     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(B_USE_WINDOW_SPACING)
+         .AddGroup(B_HORIZONTAL).Add(contents).Add(exactName).Add(size).AddGlue().End()
++        .Add(crossFolder)
+         .Add(roots, 0).AddGroup(B_HORIZONTAL).Add(add).Add(remove).AddGlue().Add(cancel).Add(scan).End()
+         .Add(new BScrollView("verified groups", results, 0, false, true));
+     contents->SetValue(B_CONTROL_ON);

@@ -1,0 +1,295 @@
+diff -ur a/src/DuplicateReview.cpp b/src/DuplicateReview.cpp
+--- a/src/DuplicateReview.cpp	2026-12-06 07:51:39.046699429 +0100
++++ b/src/DuplicateReview.cpp	2026-12-06 07:51:39.118700912 +0100
+@@ -1,6 +1,8 @@
+ // SPDX-License-Identifier: MIT
+ #include "DuplicateReview.h"
+ #include "DuplicateAttributes.h"
++#include "CrossFolderDuplicates.h"
++#include "DisplayPathBytes.h"
+ #include "DuplicateSidecars.h"
+ #include <optional>
+ #include "ChecksumManifest.h"
+@@ -24,6 +26,7 @@
+   std::map<off_t, std::vector<DuplicateFile>> sizes;
+   std::map<std::string, std::vector<DuplicateFile>> names;
+   size_t entries = 0;
++  std::map<std::string, struct stat> *folderWitnesses = nullptr;
+ 
+   Scan(const TransferControl &c, DuplicateMode mode) : control(c) { result.mode = mode; }
+ 
+@@ -46,6 +49,7 @@
+     if (!dir) { Skip(path + ": " + strerror(errno)); return; }
+     fd.fd = -1; // fdopendir owns the descriptor.
+     directories.insert(path);
++    if (folderWitnesses) folderWitnesses->emplace(path, opened);
+     const int current = dirfd(dir.get());
+     bool complete = true;
+     for (;;) {
+@@ -78,34 +82,35 @@
+       }
+     }
+   }
+-};
+-}
+-
+-DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const TransferControl &control,
+-                                 DuplicateMode mode) {
+-  Scan scan(control, mode);
+-  Descriptor root(open("/", O_DIRECTORY | O_RDONLY | O_CLOEXEC));
+-  if (root.fd < 0) SystemError("Open filesystem root");
+-  for (const auto &chosen : folders) {
++  void ListRoot(const std::string &chosen) {
+     control.Check();
+     if (chosen.empty() || chosen.front() != '/') {
+-      scan.Skip(chosen + ": choose a local folder.");
+-      continue;
++      Skip(chosen + ": choose a local folder.");
++      return;
+     }
+     std::string path;
+     try {
+       Available(chosen);
+       path = Canonical(chosen);
+-    } catch (const std::exception &e) { scan.Skip(e.what()); continue; }
++    } catch (const std::exception &e) { Skip(e.what()); return; }
+     struct stat folder;
+     fs_info info;
+     if (lstat(path.c_str(), &folder) || !S_ISDIR(folder.st_mode) ||
+         fs_stat_dev(folder.st_dev, &info) || (info.flags & B_FS_IS_SHARED)) {
+-      scan.Skip(chosen + ": local folder unavailable.");
+-      continue;
++      Skip(chosen + ": local folder unavailable.");
++      return;
+     }
+-    scan.List(AT_FDCWD, path.c_str(), path, folder.st_dev, 0);
++    List(AT_FDCWD, path.c_str(), path, folder.st_dev, 0);
+   }
++};
++}
++
++DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const TransferControl &control,
++                                 DuplicateMode mode) {
++  Scan scan(control, mode);
++  Descriptor root(open("/", O_DIRECTORY | O_RDONLY | O_CLOEXEC));
++  if (root.fd < 0) SystemError("Open filesystem root");
++  for (const auto &chosen : folders) scan.ListRoot(chosen);
+ 
+   // Exact names (including the extension) use the filesystem's original
+   // bytes. No size prefilter, case folding, normalization or content read.
+@@ -170,4 +175,93 @@
+   groups.erase(std::remove_if(groups.begin(), groups.end(), [](const auto &g) { return g.size() < 2; }), groups.end());
+   return std::move(scan.result);
+ }
++
++std::string ReviewArchiveCoverage(const std::vector<std::string> &folders, const TransferControl &control) {
++  for (const auto &folder : folders) Available(folder);
++  const auto roots = DistinctReviewRoots(folders);
++  Descriptor root(open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
++  if (root.fd < 0) SystemError("Open filesystem root");
++  struct Inventory {
++    struct Observation {
++      std::string path, digest;
++      struct stat revision;
++    };
++    std::vector<Observation> files;
++    std::map<std::string, struct stat> directories;
++    size_t skipped = 0;
++    std::string firstIssue;
++    bool treeChanged = false;
++  };
++  Inventory sides[2];
++  for (int side = 0; side < 2; ++side) {
++    auto &inventory = sides[side];
++    Scan scan(control, DuplicateMode::Size);
++    scan.folderWitnesses = &inventory.directories;
++    scan.ListRoot(roots[side]);
++    for (const auto &bucket : scan.sizes) {
++      for (const auto &file : bucket.second) {
++        control.Check();
++        std::string digest;
++        try {
++          digest = VerifiedFileSha256(root.fd, "/", file.path.substr(1), file.revision, control);
++        } catch (const Cancelled &) { throw; }
++        catch (const std::exception &e) { scan.Skip(file.path + ": " + e.what()); }
++        inventory.files.push_back({file.path, std::move(digest), file.revision});
++      }
++    }
++    inventory.skipped = scan.result.skipped;
++    inventory.firstIssue = std::move(scan.result.firstIssue);
++  }
++  for (auto &side : sides) {
++    for (auto &file : side.files) {
++      control.Check();
++      if (file.digest.empty()) continue;
++      try {
++        CheckNamed(root.fd, "/", file.path.substr(1), file.revision);
++      } catch (const std::exception &e) {
++        file.digest.clear();
++        if (!side.skipped++) side.firstIssue = file.path + ": " + e.what();
++      }
++    }
++    for (const auto &folder : side.directories) {
++      control.Check();
++      struct stat now;
++      Available(folder.first);
++      if (lstat(folder.first.c_str(), &now) || !SameRevision(folder.second, now)) {
++        side.treeChanged = true;
++        if (!side.skipped++) side.firstIssue = folder.first + ": directory changed.";
++      }
++    }
++  }
++  const auto &source = sides[0], &archive = sides[1];
++  std::set<std::string> digests;
++  for (const auto &file : archive.files)
++    if (!file.digest.empty()) digests.insert(file.digest);
++
++  size_t covered = 0, missing = 0, unknown = 0;
++  std::string rows;
++  for (const auto &file : source.files) {
++    control.Check();
++    const char *label;
++    if (!source.treeChanged && !archive.treeChanged && !file.digest.empty() && digests.count(file.digest)) {
++      ++covered;
++      continue;
++    }
++    if (source.treeChanged || file.digest.empty() || archive.skipped) {
++      ++unknown;
++      label = "Unknown: ";
++    } else {
++      ++missing;
++      label = "No content match: ";
++    }
++    if (missing + unknown <= 2000) rows += "\n" + std::string(label) + DisplayPathBytes(file.path);
++  }
++  std::string text = "Source: " + DisplayPathBytes(roots[0]) + "\nArchive: " + DisplayPathBytes(roots[1]) +
++      "\nObserved regular files (SHA-256): " + std::to_string(covered) + " matched, " +
++      std::to_string(missing) + " without a content match, " + std::to_string(unknown) + " unknown.";
++  if (source.skipped) text += "\nIncomplete source: " + DisplayPathBytes(source.firstIssue);
++  if (archive.skipped) text += "\nIncomplete archive: " + DisplayPathBytes(archive.firstIssue);
++  if (missing + unknown > 2000) text += "\nOnly the first 2,000 unmatched or unknown paths are shown.";
++  return text + rows + "\nContents at scan time only; links are not followed. Not proof of an independent backup.";
++}
+ }
+diff -ur a/src/DuplicateReview.h b/src/DuplicateReview.h
+--- a/src/DuplicateReview.h	2026-12-06 07:51:39.046699429 +0100
++++ b/src/DuplicateReview.h	2026-12-06 07:51:39.078700088 +0100
+@@ -20,6 +20,7 @@
+ 
+ DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const TransferControl & = {},
+                                  DuplicateMode mode = DuplicateMode::Contents);
++std::string ReviewArchiveCoverage(const std::vector<std::string> &folders, const TransferControl &);
+ void OpenDuplicateReview(const std::string &current);
+ bool DuplicateReviewBusy();
+ }
+diff -ur a/src/DuplicateReviewWindow.cpp b/src/DuplicateReviewWindow.cpp
+--- a/src/DuplicateReviewWindow.cpp	2026-12-06 07:51:39.046699429 +0100
++++ b/src/DuplicateReviewWindow.cpp	2026-12-06 07:51:39.078700088 +0100
+@@ -21,7 +21,7 @@
+ namespace Listi {
+ namespace {
+ constexpr uint32 kAdd = 'duad', kChosen = 'duch', kRemove = 'durm', kSelection = 'duse',
+-                 kScan = 'dusc', kCancel = 'duca', kDone = 'dudn', kContents = 'duhc', kExactName = 'dunm', kSize = 'dusz';
++                 kCoverage = 'ducv', kScan = 'dusc', kCancel = 'duca', kDone = 'dudn', kContents = 'duhc', kExactName = 'dunm', kSize = 'dusz';
+ std::atomic<int> active{0};
+ std::string DisplayPath(const std::string &path) {
+   std::string out;
+@@ -82,7 +82,7 @@
+   BRadioButton *contents, *exactName, *size;
+   DuplicateMode mode = DuplicateMode::Contents;
+   BTextView *results;
+-  BButton *add, *remove, *scan, *cancel;
++  BButton *add, *remove, *scan, *cancel, *coverage;
+   std::vector<std::string> paths;
+   std::unique_ptr<BFilePanel> picker;
+   std::shared_ptr<Task> task;
+@@ -95,6 +95,7 @@
+     size->SetEnabled(!task);
+     add->SetEnabled(!task);
+     remove->SetEnabled(!task && folders->CurrentSelection() >= 0);
++    coverage->SetEnabled(!task && paths.size() == 2);
+     scan->SetEnabled(!task && !paths.empty());
+     cancel->SetEnabled(task && !task->cancel);
+   }
+@@ -118,29 +119,33 @@
+     case DuplicateMode::Size: size->SetValue(B_CONTROL_ON); break;
+     }
+   }
+-  void Start() {
+-    if (task || paths.empty()) return;
++  void Start(bool checkArchive = false) {
++    if (task || paths.empty() || (checkArchive && paths.size() != 2)) return;
+     try {
+       task = std::make_shared<Task>();
+       ++active;
+       try {
+-        std::thread([state = task, roots = paths, mode = mode,
++        std::thread([state = task, roots = paths, mode = mode, checkArchive,
+                      cross = crossFolder->Value() == B_CONTROL_ON, reply = BMessenger(this)] {
+           std::string report;
+           try {
+             TransferControl control;
+             control.proceed = [&] { return !state->cancel; };
+-            if (cross) {
+-              for (const auto &path : roots)
+-                if (InterruptedVolumes().ContainsResolved(path))
+-                  throw std::runtime_error(kUnavailableVolumeText);
++            if (checkArchive)
++              report = ReviewArchiveCoverage(roots, control);
++            else {
++              if (cross) {
++                for (const auto &path : roots)
++                  if (InterruptedVolumes().ContainsResolved(path))
++                    throw std::runtime_error(kUnavailableVolumeText);
++              }
++              const auto scanRoots = cross ? DistinctReviewRoots(roots) : roots;
++              auto review = ReviewDuplicates(scanRoots, control, mode);
++              if (cross) KeepCrossFolderGroups(review, scanRoots);
++              report = Report(review);
++              if (cross)
++                report = "Only content groups with paths in both folders. Not proof of an independent backup.\n" + report;
+             }
+-            const auto scanRoots = cross ? DistinctReviewRoots(roots) : roots;
+-            auto review = ReviewDuplicates(scanRoots, control, mode);
+-            if (cross) KeepCrossFolderGroups(review, scanRoots);
+-            report = Report(review);
+-            if (cross)
+-              report = "Only content groups with paths in both folders. Not proof of an independent backup.\n" + report;
+           } catch (const Cancelled &) { report = "Scan canceled. No results shown."; }
+           catch (const std::exception &e) { report = std::string("Incomplete scan: ") + e.what(); }
+           {
+@@ -151,7 +156,8 @@
+           reply.SendMessage(kDone);
+         }).detach();
+       } catch (...) { --active; throw; }
+-      if (mode == DuplicateMode::Size) results->SetText("Scanning for equal file sizes…");
++      if (checkArchive) results->SetText("Checking the first folder against the second by SHA-256…");
++      else if (mode == DuplicateMode::Size) results->SetText("Scanning for equal file sizes…");
+       else if (mode == DuplicateMode::ExactName) results->SetText("Scanning for exact file names…");
+       else results->SetText("Scanning folders and verifying contents…");
+     } catch (const std::exception &e) {
+@@ -172,6 +178,7 @@
+     crossFolder = new BCheckBox("cross-folder groups", "Only verified matches spanning both folders", nullptr);
+     add = new BButton("add duplicate folders", "Add folders…", new BMessage(kAdd));
+     remove = new BButton("Remove from scan", new BMessage(kRemove));
++    coverage = new BButton("archive coverage", "Check first folder against second archive", new BMessage(kCoverage));
+     scan = new BButton("scan duplicate folders", "Scan", new BMessage(kScan));
+     cancel = new BButton("Cancel scan", new BMessage(kCancel));
+     auto *roots = new BScrollView("chosen folders", folders, 0, false, true);
+@@ -181,7 +188,7 @@
+     results->SetText("Add local folders to review.");
+     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(B_USE_WINDOW_SPACING)
+         .AddGroup(B_HORIZONTAL).Add(contents).Add(exactName).Add(size).AddGlue().End()
+-        .Add(crossFolder)
++        .Add(crossFolder).Add(coverage)
+         .Add(roots, 0).AddGroup(B_HORIZONTAL).Add(add).Add(remove).AddGlue().Add(cancel).Add(scan).End()
+         .Add(new BScrollView("verified groups", results, 0, false, true));
+     contents->SetValue(B_CONTROL_ON);
+@@ -227,6 +234,7 @@
+     case kExactName: SelectMode(DuplicateMode::ExactName); break;
+     case kSize: SelectMode(DuplicateMode::Size); break;
+     case kSelection: Controls(); break;
++    case kCoverage: Start(true); break;
+     case kScan: Start(); break;
+     case kCancel:
+       if (task) task->cancel = true;

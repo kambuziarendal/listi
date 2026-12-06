@@ -1,0 +1,119 @@
+diff -ur a/src/SearchResultsReport.h b/src/SearchResultsReport.h
+--- a/src/SearchResultsReport.h	2026-12-06 06:47:11.779107381 +0100
++++ b/src/SearchResultsReport.h	2026-12-06 06:47:11.815108120 +0100
+@@ -2,13 +2,15 @@
+ #pragma once
+ #include "VirtualFile.h"
+ #include <functional>
++#include <map>
++#include <string_view>
+ #include <stdexcept>
+ 
+ namespace Listi {
+ inline std::string BuildSearchResultsReport(
+     const std::string &root, const std::string &status, size_t rowCount,
+     const std::function<const std::string &(size_t)> &pathAt, size_t byteLimit,
+-    const std::string &secondRoot = {}) {
++    const std::string &secondRoot = {}, bool byFolder = false) {
+   std::string report;
+   const auto append = [&](const std::string &text) {
+     if (text.size() > byteLimit - report.size())
+@@ -28,10 +30,26 @@
+     else
+       readableStatus += EncodePath(std::string(1, char(byte)));
+   append(readableStatus);
+-  append("\nDisplayed results: " + std::to_string(rowCount) +
+-         "\n\nPaths (one percent-encoded absolute path per line):\n");
+-  for (size_t i = 0; i < rowCount; ++i)
+-    append(EncodePath(pathAt(i)) + "\n");
++  append("\nDisplayed results: " + std::to_string(rowCount));
++  if (!byFolder) {
++    append("\n\nPaths (one percent-encoded absolute path per line):\n");
++    for (size_t i = 0; i < rowCount; ++i)
++      append(EncodePath(pathAt(i)) + "\n");
++  } else {
++    append("\n\nMatching entries by folder (percent-encoded names):\n");
++    // References point into the displayed rows, unchanged during this call.
++    std::map<std::string_view, std::vector<std::string_view>> folders;
++    for (size_t i = 0; i < rowCount; ++i) {
++      std::string_view path(pathAt(i));
++      const size_t leaf = path.rfind('/') + 1;
++      folders[path.substr(0, leaf)].push_back(path.substr(leaf));
++    }
++    for (const auto &folder : folders) {
++      append(EncodePath(std::string(folder.first)) + "\n");
++      for (auto name : folder.second)
++        append("  " + EncodePath(std::string(name)) + "\n");
++    }
++  }
+   return report;
+ }
+ } // namespace Listi
+diff -ur a/src/SearchResultsView.cpp b/src/SearchResultsView.cpp
+--- a/src/SearchResultsView.cpp	2026-12-06 06:47:11.779107381 +0100
++++ b/src/SearchResultsView.cpp	2026-12-06 06:47:11.815108120 +0100
+@@ -204,10 +204,10 @@
+ }
+ 
+ std::string SearchResultsView::ResultsReport(const std::string &root, const std::string &status,
+-                                             const std::string &secondRoot) const {
++                                             const std::string &secondRoot, bool byFolder) const {
+   return BuildSearchResultsReport(root, status, CountRows(), [this](size_t index) -> const std::string & {
+     return static_cast<const HitRow *>(RowAt(index))->hit.path;
+-  }, kClipboardTextLimit, secondRoot);
++  }, kClipboardTextLimit, secondRoot, byFolder);
+ }
+ 
+ void SearchResultsView::Reconcile(const std::vector<SearchHit> &hits) {
+diff -ur a/src/SearchResultsView.h b/src/SearchResultsView.h
+--- a/src/SearchResultsView.h	2026-12-06 06:47:11.779107381 +0100
++++ b/src/SearchResultsView.h	2026-12-06 06:47:11.815108120 +0100
+@@ -22,7 +22,7 @@
+   std::vector<SearchHit> SelectedHits();
+   ShelfSnapshot CollectionSnapshot() const;
+   std::string ResultsReport(const std::string &root, const std::string &status,
+-                            const std::string &secondRoot = {}) const;
++                            const std::string &secondRoot = {}, bool byFolder = false) const;
+   void ShowOriginal(const SearchHit &hit);
+   void UpdateColors();
+ 
+diff -ur a/src/SearchWindow.cpp b/src/SearchWindow.cpp
+--- a/src/SearchWindow.cpp	2026-12-06 06:47:11.779107381 +0100
++++ b/src/SearchWindow.cpp	2026-12-06 06:47:11.815108120 +0100
+@@ -55,7 +55,7 @@
+   int32 pane;
+   BTextControl *root, *secondRoot, *expression, *name, *collectionName;
+   BTextControl *extension, *minimum, *maximum, *fromDate, *throughDate;
+-  BCheckBox *createdDate;
++  BCheckBox *createdDate, *groupReport;
+   BButton *clearFilters;
+   BPopUpMenu *savedMenu;
+   BMenuField *savedField;
+@@ -314,6 +314,7 @@
+                        new BMessage(kShowSearchResult));
+     preview = new BButton("preview search attributes", "Preview attributes…",
+                           new BMessage(kPreviewAttributes));
++    groupReport = new BCheckBox("group report", "Group report by folder", nullptr);
+     copyReport = new BButton("copy results report", "Copy results report", nullptr);
+     copyReport->SetEnabled(false);
+     copyReport->SetToolTip("Copy the displayed paths and search status as text. Stop a running or live search first.");
+@@ -381,6 +382,9 @@
+         .AddGroup(B_HORIZONTAL, 4)
+         .Add(selected)
+         .Add(preview)
++        .End()
++        .AddGroup(B_HORIZONTAL, 4)
++        .Add(groupReport)
+         .Add(copyReport)
+         .End()
+         .AddGroup(B_HORIZONTAL, 4)
+@@ -872,7 +876,8 @@
+       if (!busy && copyReport->IsEnabled() && m->GetInt64("serial", -1) == serial) {
+         try {
+           PutClipboardText(results->ResultsReport(shownCriteria.GetString("root", ""), reportStatus,
+-                                                  shownCriteria.GetString("secondRoot", "")));
++                                                  shownCriteria.GetString("secondRoot", ""),
++                                                  groupReport->Value() == B_CONTROL_ON));
+           Status(reportStatus + " Report copied.");
+         } catch (const std::exception &e) {
+           Status(e.what());

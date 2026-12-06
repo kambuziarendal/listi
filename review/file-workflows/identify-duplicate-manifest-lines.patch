@@ -1,0 +1,35 @@
+diff -ur a/src/ChecksumManifest.cpp b/src/ChecksumManifest.cpp
+--- a/src/ChecksumManifest.cpp	2026-12-06 10:46:36.208516135 +0100
++++ b/src/ChecksumManifest.cpp	2026-12-06 10:46:36.244516881 +0100
+@@ -15,6 +15,7 @@
+ #include <cstdio>
+ #include <fcntl.h>
+ #include <limits.h>
++#include <map>
+ #include <set>
+ #include <string_view>
+ #include <system_error>
+@@ -140,9 +141,9 @@
+   Require(!data.empty() && (sfv || data.back() == '\n'), "Empty or incomplete checksum manifest.");
+   const auto header = CountHeader(format);
+   std::vector<Record> records;
+-  std::set<std::string> distinct;
++  std::map<std::string, size_t> firstLine;
+   size_t expected = 0;
+-  for (size_t start = 0; start < data.size();) {
++  for (size_t start = 0, lineNumber = 1; start < data.size(); ++lineNumber) {
+     auto end = data.find('\n', start);
+     if (end == std::string::npos) end = data.size();
+     std::string_view line(data.data() + start, end - start);
+@@ -157,7 +158,10 @@
+                          line.find_first_not_of(" \t") != std::string_view::npos)) {
+       Require(records.size() < MaxEntries, "Manifest exceeds 10000 entries.");
+       auto record = sfv ? DecodeSfvLine(line) : DecodeSha256Line(line);
+-      Require(distinct.insert(record.name).second, "Duplicate name in checksum manifest.");
++      const auto [first, inserted] = firstLine.emplace(record.name, lineNumber);
++      if (!inserted)
++        throw std::runtime_error("Duplicate name on manifest line " + std::to_string(lineNumber) +
++                                 " (first listed on line " + std::to_string(first->second) + ").");
+       records.push_back(std::move(record));
+     }
+     start = end + 1;

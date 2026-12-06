@@ -1,0 +1,55 @@
+diff -ur a/src/TextEncoding.cpp b/src/TextEncoding.cpp
+--- a/src/TextEncoding.cpp	2026-12-06 12:23:04.416383268 +0100
++++ b/src/TextEncoding.cpp	2026-12-06 12:23:04.448383928 +0100
+@@ -17,8 +17,15 @@
+   return encoding == TextEncoding::Utf16LE || encoding == TextEncoding::Utf16BE;
+ }
+ 
++int ReadByte(FILE *input) {
++  const int byte = getc(input);
++  if (byte == EOF && ferror(input))
++    throw std::runtime_error("Could not read the whole source file.");
++  return byte;
++}
++
+ uint32_t ReadUtf16Unit(FILE *in, int first, bool littleEndian) {
+-  const int second = getc(in);
++  const int second = ReadByte(in);
+   if (first == EOF || second == EOF)
+     throw std::runtime_error("Incomplete UTF-16 input.");
+   return littleEndian ? (second << 8) | first : (first << 8) | second;
+@@ -28,7 +35,7 @@
+   const uint32_t unit = ReadUtf16Unit(in, first, littleEndian);
+   if (unit < 0xd800 || unit > 0xdfff) return unit;
+   if (unit >= 0xdc00) throw std::runtime_error("Unexpected UTF-16 low surrogate.");
+-  const uint32_t low = ReadUtf16Unit(in, getc(in), littleEndian);
++  const uint32_t low = ReadUtf16Unit(in, ReadByte(in), littleEndian);
+   if (low < 0xdc00 || low > 0xdfff)
+     throw std::runtime_error("Invalid UTF-16 surrogate pair.");
+   return 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00);
+@@ -47,7 +54,7 @@
+   const int count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+   uint32_t cp = first & (0x7f >> (count + 1));
+   for (int i = 0; i < count; ++i) {
+-    int next = getc(in);
++    int next = ReadByte(in);
+     if (next < 0x80 || next > 0xbf) throw std::runtime_error("Invalid or incomplete UTF-8 input.");
+     cp = (cp << 6) | (next & 63);
+   }
+@@ -96,7 +103,7 @@
+   const bool utf16Source = IsUtf16(format.source);
+   if (IsUtf16(format.destination)) Encode(out, 0xfeff, format.destination);
+   bool previousCR = false, first = true;
+-  for (int byte; (byte = getc(input)) != EOF;) {
++  for (int byte; (byte = ReadByte(input)) != EOF;) {
+     const uint32_t cp = Decode(input, byte, format.source);
+     if (first) {
+       first = false;
+@@ -125,7 +132,6 @@
+       out.clear();
+     }
+   }
+-  if (ferror(input)) throw std::runtime_error("Could not read the whole source file.");
+   if (!out.empty()) write(out);
+ }
+ }

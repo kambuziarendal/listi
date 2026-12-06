@@ -1,0 +1,12 @@
+diff -ur a/src/ArchiveVolumes.cpp b/src/ArchiveVolumes.cpp
+--- a/src/ArchiveVolumes.cpp	2026-12-06 11:27:04.966871532 +0100
++++ b/src/ArchiveVolumes.cpp	2026-12-06 11:27:04.970871615 +0100
+@@ -122,6 +122,8 @@
+     return out;
+   }
+   const int first = selected.kind == 3 ? 0 : 1;
++  if (first == 1 && found.count(0))
++    throw std::runtime_error("Archive part number 0 is invalid; this series starts at 1.");
+   if (found.empty() || found.begin()->first != first)
+     throw std::runtime_error("The first archive part is missing. Keep all "
+                              "parts together in one folder.");

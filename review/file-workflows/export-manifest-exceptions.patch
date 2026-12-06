@@ -1,0 +1,80 @@
+diff -ur a/src/ChecksumManifestWindow.cpp b/src/ChecksumManifestWindow.cpp
+--- a/src/ChecksumManifestWindow.cpp	2026-12-06 09:37:05.285964539 +0100
++++ b/src/ChecksumManifestWindow.cpp	2026-12-06 09:37:05.313965119 +0100
+@@ -6,6 +6,8 @@
+ #include "ColumnRows.h"
+ #include "Common.h"
+ #include "FileParts.h"
++#include "FileClipboard.h"
++#include <Alert.h>
+ #include "Pane.h"
+ #include "VirtualFile.h"
+ #include <Button.h>
+@@ -25,7 +27,7 @@
+ 
+ namespace Listi {
+ namespace {
+-constexpr uint32 kReceipt = 'msrc', kFilterResults = 'msfr';
++constexpr uint32 kReceipt = 'msrc', kFilterResults = 'msfr', kCopyExceptions = 'msce';
+ constexpr uint32 kRun = 'msgo', kDone = 'msdn', kStop = 'msst', kBrowse = 'msbr', kEdited = 'msed';
+ std::atomic<int> active{0};
+ 
+@@ -94,6 +96,7 @@
+   BButton *run, *cancel, *browse = nullptr;
+   BStringView *summary;
+   BCheckBox *hideMatches = nullptr;
++  BButton *copyExceptions = nullptr;
+   BColumnListView *table = nullptr;
+   std::unique_ptr<BFilePanel> picker;
+   std::thread worker;
+@@ -130,6 +133,7 @@
+       }
+     }
+     if (hideMatches) hideMatches->SetEnabled(false);
++    if (copyExceptions) copyExceptions->SetEnabled(false);
+     if (table) ClearColumnRows(*table);
+     rows.clear();
+     error.clear();
+@@ -188,6 +192,7 @@
+       row->SetField(new BStringField(DisplayName(result.detail).c_str()), 2);
+       table->AddRow(row);
+     }
++    copyExceptions->SetEnabled(matches < rows.size());
+     const std::string text = !rows.empty() && matches == rows.size()
+         ? "Verified: all " + std::to_string(matches) + " entries match."
+         : "Not verified: " + std::to_string(matches) + " of " +
+@@ -290,7 +295,9 @@
+       if (VerifyingManifest(action)) {
+         hideMatches = new BCheckBox("Hide matching entries", new BMessage(kFilterResults));
+         hideMatches->SetEnabled(false);
+-        layout.Add(hideMatches);
++        copyExceptions = new BButton("copy manifest exceptions", "Copy exception report", new BMessage(kCopyExceptions));
++        copyExceptions->SetEnabled(false);
++        layout.AddGroup(B_HORIZONTAL).Add(hideMatches).Add(copyExceptions).AddGlue().End();
+         // Keep File and Result visible together, with room for the list margin
+         // and vertical scrollbar. Details may be reached by scrolling.
+         table->SetExplicitMinSize(BSize(fileWidth + resultWidth + 40, B_SIZE_UNSET));
+@@ -319,6 +326,23 @@
+   }
+   void MessageReceived(BMessage *msg) override {
+     switch (msg->what) {
++    case kCopyExceptions:
++      if (!worker.joinable() && copyExceptions && copyExceptions->IsEnabled()) {
++        try {
++          std::string report = "Manifest: " + DisplayName(sources.front()) + "\nResult\tFile\tDetails\n";
++          for (const auto &row : rows) {
++            if (row.status == ChecksumStatus::Match) continue;
++            report += std::string(ResultName(row.status)) + "\t" + DisplayName(row.name) +
++                      "\t" + DisplayName(row.detail) + "\n";
++            if (report.size() > kClipboardTextLimit)
++              throw std::runtime_error("Exception report exceeds the clipboard limit.");
++          }
++          PutClipboardText(report);
++        } catch (const std::exception &failure) {
++          (new BAlert("Copy exception report", failure.what(), "Close"))->Go(nullptr);
++        }
++      }
++      return;
+     case kFilterResults:
+       if (!worker.joinable() && hideMatches && hideMatches->IsEnabled()) RenderVerification();
+       return;

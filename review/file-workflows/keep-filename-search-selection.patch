@@ -1,0 +1,28 @@
+diff -ur a/src/QuickNameWindow.cpp b/src/QuickNameWindow.cpp
+--- a/src/QuickNameWindow.cpp	2026-12-06 11:42:33.814137031 +0100
++++ b/src/QuickNameWindow.cpp	2026-12-06 11:42:33.850137778 +0100
+@@ -117,6 +117,8 @@
+   }
+ 
+   void Render() {
++    const auto *selected = Selected();
++    const std::string selectedPath = selected ? selected->hit.path : "";
+     ClearList();
+     std::string lastParent;
+     const bool grouped = tree->Value();
+@@ -130,7 +132,14 @@
+       }
+       if (!grouped)
+         name += "    " + DisplayPathBytes(parent);
+-      list->AddItem(new FileItem(name, grouped ? 1 : 0, hit));
++      auto *item = new FileItem(name, grouped ? 1 : 0, hit);
++      if (list->AddItem(item)) {
++        if (hit.path == selectedPath && !selectedPath.empty()) {
++          list->Select(list->IndexOf(item));
++          list->ScrollToSelection();
++        }
++      } else
++        delete item;
+     }
+   }
+ 

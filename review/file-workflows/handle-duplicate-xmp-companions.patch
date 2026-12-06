@@ -1,0 +1,12 @@
+diff -ur a/src/DuplicateSidecars.cpp b/src/DuplicateSidecars.cpp
+--- a/src/DuplicateSidecars.cpp	2026-12-06 12:27:34.817962825 +0100
++++ b/src/DuplicateSidecars.cpp	2026-12-06 12:27:34.821962909 +0100
+@@ -24,7 +24,7 @@
+     control.Check();
+     const auto type = FileTypeKey(file.path.substr(file.path.rfind('/') + 1));
+     if (type != ".jpg" && type != ".jpeg" && type != ".dng" && type != ".png" &&
+-        type != ".tif" && type != ".tiff") continue;
++        type != ".tif" && type != ".tiff" && type != ".nef" && type != ".cr2") continue;
+     try {
+       const auto parent = Parent(file.path);
+       const auto folder = folders.find(parent);

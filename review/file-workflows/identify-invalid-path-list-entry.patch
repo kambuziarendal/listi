@@ -1,0 +1,48 @@
+diff -ur a/src/PathList.cpp b/src/PathList.cpp
+--- a/src/PathList.cpp	2026-12-06 12:32:55.668591907 +0100
++++ b/src/PathList.cpp	2026-12-06 12:32:55.700592568 +0100
+@@ -62,6 +62,9 @@
+   char buffer[8192];
+   std::string entry;
+   size_t count = 0;
++  auto recordError = [&](const char *detail) {
++    return "Record " + std::to_string(count + 1) + ": " + detail;
++  };
+   for (;;) {
+     if (cancelled()) { result.incomplete = "Cancelled."; break; }
+     ssize_t n = read(input.fd, buffer, sizeof(buffer));
+@@ -69,27 +72,28 @@
+     if (n <= 0) {
+       if (n < 0) result.incomplete = strerror(errno);
+       else if (!entry.empty())
+-        result.incomplete = format == PathListFormat::Lines
+-            ? "Last line has no LF terminator; not imported." : "Last entry has no NUL terminator.";
++        result.incomplete = recordError(format == PathListFormat::Lines
++            ? "Last line has no LF terminator; not imported." : "Last entry has no NUL terminator.");
+       break;
+     }
+     for (ssize_t i = 0; i < n; ++i) {
+       if (buffer[i] != delimiter) {
+         if (!buffer[i]) {
+-          result.incomplete = "NUL byte in a line-separated path; record not imported.";
++          result.incomplete = recordError("NUL byte in a line-separated path; record not imported.");
+           return result;
+         }
+         if (entry.size() >= PATH_MAX) {
+-          result.incomplete = "Entry exceeds the path length limit.";
++          result.incomplete = recordError("Entry exceeds the path length limit.");
+           return result;
+         }
+         entry += buffer[i];
+         continue;
+       }
+-      if (++count > 5000 || entry.empty()) {
+-        result.incomplete = entry.empty() ? "Empty path record." : "More than 5000 records.";
++      if (count >= 5000 || entry.empty()) {
++        result.incomplete = recordError(entry.empty() ? "Empty path record." : "More than 5000 records.");
+         return result;
+       }
++      ++count;
+       ResolveEntry(prefix, entry, result);
+       entry.clear();
+     }

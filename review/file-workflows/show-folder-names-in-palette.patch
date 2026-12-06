@@ -1,0 +1,19 @@
+diff -ur a/src/CommandPalette.cpp b/src/CommandPalette.cpp
+--- a/src/CommandPalette.cpp	2026-12-06 10:42:09.462986236 +0100
++++ b/src/CommandPalette.cpp	2026-12-06 10:42:09.466986319 +0100
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: MIT
+ #include "CommandPalette.h"
++#include "DisplayPathBytes.h"
+ #include "SavedPlaces.h"
+ #include "WorkingSets.h"
+ #include <LayoutBuilder.h>
+@@ -133,7 +134,7 @@
+     BMessage request(kPaletteFolder);
+     request.AddString("path", path.c_str());
+     request.AddInt32("side", side);
+-    choices.push_back({"Folder: " + label, request});
++    choices.push_back({"Folder: " + DisplayPathBytes(label), request});
+   };
+   for (const auto &place : places.Items()) folder(place.path, place.name + " / " + place.path);
+   for (const auto &path : recent) folder(path, path);

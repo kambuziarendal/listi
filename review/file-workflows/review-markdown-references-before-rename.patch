@@ -1,0 +1,135 @@
+diff -urN a/src/BulkRenameWindow.cpp b/src/BulkRenameWindow.cpp
+--- a/src/BulkRenameWindow.cpp	2026-12-06 08:02:03.279544066 +0100
++++ b/src/BulkRenameWindow.cpp	2026-12-06 08:02:03.315544806 +0100
+@@ -4,6 +4,7 @@
+ #include "BulkRename.h"
+ #include "FileClipboard.h"
+ #include "PlaylistRenameReview.h"
++#include "MarkdownRenameReview.h"
+ #include <Alert.h>
+ #include "BulkRenameRecipes.h"
+ #include "JobSnapshot.h"
+@@ -26,7 +27,7 @@
+ 
+ namespace {
+ constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
+-                 kSelectRow = 'brsr', kCheckPlaylist = 'brpl', kSetName = 'brsn', kResetName = 'brrn',
++                 kSelectRow = 'brsr', kCheckPlaylist = 'brpl', kCheckDefinitions = 'brmd', kSetName = 'brsn', kResetName = 'brrn',
+                  kRowNameChanged = 'brne', kTagMode = 'brtm',
+                  kSaveRecipe = 'brsv', kLoadRecipe = 'brld',
+                  kLoadNamedRecipe = 'brln', kRenameRecipe = 'brrc';
+@@ -56,7 +57,7 @@
+   Listi::BulkRenamePreview preview;
+   std::map<std::string, std::string> overrides;
+   BTextControl *rowName;
+-  BButton *setName, *resetName, *apply, *checkPlaylist;
++  BButton *setName, *resetName, *apply, *checkPlaylist, *checkDefinitions;
+   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
+   BCheckBox *number, *expandDate, *expandCapture, *fromTags, *regex;
+   BTextControl *musicTemplate, *recipeName;
+@@ -206,6 +207,7 @@
+     const bool pending = HasPendingName();
+     apply->SetEnabled(!submitted && current && !pending && preview.HasValidChanges());
+     checkPlaylist->SetEnabled(apply->IsEnabled());
++    checkDefinitions->SetEnabled(apply->IsEnabled());
+     if (!preview.error.empty()) {
+       status->SetText(preview.error.c_str());
+     } else if (!current) {
+@@ -299,6 +301,8 @@
+     recipeStatus = new BStringView("recipe status", "Leave the name blank for the quick recipe.");
+     apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
+     apply->SetEnabled(false);
++    checkDefinitions = new BButton("review markdown definitions", "Check Markdown references…", new BMessage(kCheckDefinitions));
++    checkDefinitions->SetToolTip("Copy standalone [label]: target definitions from a Markdown file in the rename folder.");
+     checkPlaylist = new BButton("review playlist names", "Check copied M3U8…", new BMessage(kCheckPlaylist));
+     checkPlaylist->SetToolTip("Copy text from a playlist in the rename folder. Check literal track names before applying.");
+     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
+@@ -343,7 +347,9 @@
+         .Add(new BStringView("rename storage",
+             "On BFS, files are copied to new nodes. Allow time and free space for the batch."))
+         .AddGroup(B_HORIZONTAL, 8)
+-            .Add(checkPlaylist)
++            .Add(checkPlaylist).Add(checkDefinitions)
++        .End()
++        .AddGroup(B_HORIZONTAL, 8)
+             .Add(new BButton("update-preview", "Update preview",
+                              new BMessage(kPreview)))
+             .AddGlue()
+@@ -359,11 +365,14 @@
+ 
+   void MessageReceived(BMessage *message) override {
+     switch (message->what) {
++    case kCheckDefinitions:
+     case kCheckPlaylist:
+       if (!submitted && HasCurrentPreview() && !HasPendingName() && preview.HasValidChanges()) {
+         try {
+-          const auto text = Listi::ReviewPlaylistNames(preview, Listi::ReadClipboardText());
+-          (new BAlert("Playlist name check", text.c_str(), "Close"))->Go(nullptr);
++          const auto input = Listi::ReadClipboardText();
++          const auto text = message->what == kCheckDefinitions
++              ? Listi::ReviewMarkdownDefinitions(preview, input) : Listi::ReviewPlaylistNames(preview, input);
++          (new BAlert("Reference check", text.c_str(), "Close"))->Go(nullptr);
+         } catch (const std::exception &e) {
+           status->SetText(e.what());
+         }
+diff -urN a/src/MarkdownRenameReview.h b/src/MarkdownRenameReview.h
+--- a/src/MarkdownRenameReview.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/MarkdownRenameReview.h	2026-12-06 08:02:03.283544148 +0100
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "BulkRename.h"
++#include "DisplayPathBytes.h"
++#include <map>
++#include <stdexcept>
++#include <string_view>
++
++namespace Listi {
++// Input is an explicitly selected block of reference definitions, not an
++// entire Markdown document. Do not guess about unsupported Markdown syntax.
++inline std::string ReviewMarkdownDefinitions(const BulkRenamePreview &plan, std::string_view text) {
++  if (text.empty() || text.size() > 256 * 1024 || text.find('\0') != text.npos)
++    throw std::runtime_error("Copy up to 256 KiB of Markdown reference definitions.");
++  std::map<std::string_view, std::string_view> changed;
++  for (const auto &row : plan.rows)
++    if (row.before != row.after) changed.emplace(row.before, row.after);
++
++  size_t number = 0, matched = 0, unchecked = 0;
++  std::string examples;
++  while (!text.empty()) {
++    ++number;
++    const auto end = text.find('\n');
++    auto line = text.substr(0, end);
++    text = end == text.npos ? std::string_view{} : text.substr(end + 1);
++    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
++    if (line.empty()) continue;
++    const auto delimiter = line.find("]:");
++    if (line.front() != '[' || delimiter == line.npos || delimiter < 2 ||
++        line[1] == '^' || line.substr(1, delimiter - 1).find_first_of("[]\\") != line.npos)
++      throw std::runtime_error("Line " + std::to_string(number) +
++          ": copy only standalone [label]: target definitions, not prose or code blocks.");
++    auto target = line.substr(delimiter + 2);
++    const auto start = target.find_first_not_of(" \t");
++    if (start == target.npos) { ++unchecked; continue; }
++    target.remove_prefix(start);
++    target = target.substr(0, target.find_last_not_of(" \t") + 1);
++    if (target.front() == '<' && target.back() == '>' && target.size() >= 2)
++      target = target.substr(1, target.size() - 2);
++    else if (target.find_first_of(" \t()") != target.npos) { ++unchecked; continue; }
++    target = target.substr(0, target.find('#'));
++    if (target.substr(0, 2) == "./") target.remove_prefix(2);
++    if (target.empty() || target == "." || target == ".." ||
++        target.find_first_of("/:%?&\\<>\t") != target.npos) { ++unchecked; continue; }
++    const auto found = changed.find(target);
++    if (found == changed.end()) continue;
++    if (++matched <= 5)
++      examples += "\nLine " + std::to_string(number) + ": " + DisplayPathBytes(std::string(target))
++               + " -> " + DisplayPathBytes(std::string(found->second));
++  }
++  return "Definitions naming a proposed rename: " + std::to_string(matched) +
++      ". Unsupported targets not checked: " + std::to_string(unchecked) + "." + examples +
++      (matched > 5 ? "\nOnly the first five matches are shown." : "") +
++      "\nRelative to " + DisplayPathBytes(plan.job.destinationFolder) +
++      ". Definition use and file identity not verified. Nothing rewritten.";
++}
++}

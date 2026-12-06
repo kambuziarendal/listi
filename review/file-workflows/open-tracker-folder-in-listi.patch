@@ -1,0 +1,33 @@
+diff -urN a/packaging/OpenFolderInListi.cpp b/packaging/OpenFolderInListi.cpp
+--- a/packaging/OpenFolderInListi.cpp	1970-01-01 01:00:00.000000000 +0100
++++ b/packaging/OpenFolderInListi.cpp	2026-12-06 07:22:05.294154465 +0100
+@@ -0,0 +1,16 @@
++// SPDX-License-Identifier: MIT
++#include <Alert.h>
++#include <Entry.h>
++#include <Message.h>
++#include <Roster.h>
++
++// Tracker supplies its current folder separately from any selected entries.
++// Forward only that folder, using the same ref message as a normal open.
++extern "C" _EXPORT void process_refs(entry_ref directory, BMessage *, void *) {
++  BMessage open(B_REFS_RECEIVED);
++  status_t status = open.AddRef("refs", &directory);
++  if (status == B_OK)
++    status = be_roster->Launch("application/x-vnd.Kambuzi-Lister", &open);
++  if (status != B_OK && status != B_ALREADY_RUNNING)
++    (new BAlert("Open folder in Listi", "Could not send this folder to Listi.", "Close"))->Go();
++}
+diff -urN a/packaging/package.sh b/packaging/package.sh
+--- a/packaging/package.sh	2026-12-06 07:22:05.286154301 +0100
++++ b/packaging/package.sh	2026-12-06 07:22:05.330155204 +0100
+@@ -29,6 +29,9 @@
+         exit 1
+     fi
+ )
++mkdir -p "$stage/add-ons/Tracker"
++"${CXX:-g++}" -std=c++17 -shared -fPIC packaging/OpenFolderInListi.cpp \
++    -o "$stage/add-ons/Tracker/Open current folder in Listi" -lbe
+ mkdir -p "$stage/lib/listi"
+ private_headers="$(finddir B_SYSTEM_DEVELOP_DIRECTORY)/headers/private"
+ "${CXX:-g++}" -std=c++17 -Wall -Wextra -Wno-multichar \

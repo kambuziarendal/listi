@@ -1,0 +1,12 @@
+diff -ur a/src/ChecksumManifest.cpp b/src/ChecksumManifest.cpp
+--- a/src/ChecksumManifest.cpp	2026-12-06 14:06:07.691782933 +0100
++++ b/src/ChecksumManifest.cpp	2026-12-06 14:06:07.719783509 +0100
+@@ -302,6 +302,8 @@
+     try {
+       const auto file = Read(dest.directory.Descriptor(), dest.prefix, record.name, {}, control, format);
+       row.status = file.value == record.digest ? ChecksumStatus::Match : ChecksumStatus::Changed;
++      if (row.status == ChecksumStatus::Changed)
++        row.detail = "Expected: " + record.digest + "; observed: " + file.value;
+       revision = file.revision;
+     } catch (const std::system_error &error) {
+       if (error.code().value() == ENOENT) row.status = ChecksumStatus::Missing;

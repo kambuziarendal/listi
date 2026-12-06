@@ -1,0 +1,19 @@
+diff -ur a/src/FileParts.cpp b/src/FileParts.cpp
+--- a/src/FileParts.cpp	2026-12-06 10:17:36.304446548 +0100
++++ b/src/FileParts.cpp	2026-12-06 10:17:36.344447378 +0100
+@@ -64,9 +64,12 @@
+   while (std::getline(lines, row)) {
+     Part part;
+     std::istringstream fields(row);
+-    Require(set.parts.size() < expected && bool(fields >> part.name >> size >> part.digest) &&
+-            !(fields >> extra) && part.name == PartName(set.parts.size()),
+-            "Missing, unexpected or out-of-order part record.");
++    Require(set.parts.size() < expected, "Unexpected extra record in parts manifest.");
++    const auto expectedName = PartName(set.parts.size());
++    if (!(fields >> part.name >> size >> part.digest) || (fields >> extra))
++      throw std::runtime_error("Malformed parts manifest record: expected " + expectedName + ".");
++    if (part.name != expectedName)
++      throw std::runtime_error("Incorrect part order in manifest: expected " + expectedName + ".");
+     part.size = Number(size);
+     Require(part.size && part.size <= remaining, "Invalid size in parts manifest.");
+     CheckDigest(part.digest);

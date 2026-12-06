@@ -1,0 +1,34 @@
+diff -ur a/src/FolderCompareInspection.cpp b/src/FolderCompareInspection.cpp
+--- a/src/FolderCompareInspection.cpp	2026-12-06 09:42:36.996844011 +0100
++++ b/src/FolderCompareInspection.cpp	2026-12-06 09:42:37.032844758 +0100
+@@ -69,13 +69,29 @@
+   return {'0', 'x', digits[byte >> 4], digits[byte & 0xf]};
+ }
+ 
++std::string ByteContext(std::string_view bytes, size_t offset) {
++  const size_t radius = 4;
++  const size_t start = offset > radius ? offset - radius : 0;
++  const size_t end = offset + std::min(bytes.size() - offset, radius + 1);
++  std::string text = start ? "… " : "";
++  for (size_t i = start; i < end; ++i) {
++    if (i != start) text += ' ';
++    const auto hex = ByteAt(bytes, i).substr(2);
++    text += i == offset ? "[" + hex + "]" : hex;
++  }
++  if (offset == bytes.size()) text += text.empty() ? "[EOF]" : " [EOF]";
++  if (end < bytes.size()) text += " …";
++  return text;
++}
++
+ std::string InspectBytes(std::string_view left, std::string_view right) {
+   const auto [leftByte, rightByte] = std::mismatch(left.begin(), left.end(), right.begin(), right.end());
+   if (leftByte == left.end() && rightByte == right.end())
+     return "No byte difference. The file contents are identical.";
+   const auto offset = static_cast<size_t>(leftByte - left.begin());
+   return "First byte difference at offset " + std::to_string(offset) + " (zero-based)." +
+-         "\nLeft: " + ByteAt(left, offset) + "\nRight: " + ByteAt(right, offset);
++         "\nLeft: " + ByteAt(left, offset) + "\nRight: " + ByteAt(right, offset) +
++         "\nLeft context: " + ByteContext(left, offset) + "\nRight context: " + ByteContext(right, offset);
+ }
+ void VerifyRoot(const ComparedFolder &root) {
+   struct stat current;

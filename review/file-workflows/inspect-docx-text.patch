@@ -1,0 +1,78 @@
+diff --git a/src/FolderCompareInspection.cpp b/src/FolderCompareInspection.cpp
+index 7b9b540..4d51339 100644
+--- a/src/FolderCompareInspection.cpp
++++ b/src/FolderCompareInspection.cpp
+@@ -1,11 +1,14 @@
+ // SPDX-License-Identifier: MIT
+ #include "FolderCompareInspection.h"
+ #include "DisplayPathBytes.h"
++#include "DocxExcerpt.h"
+ #include "FolderCompare.h"
+ #include "PlainUtf8.h"
+ #include "UnavailableVolume.h"
+ #include "Utf8Prefix.h"
+ #include <algorithm>
++#include <fcntl.h>
++#include <strings.h>
+ #include <unistd.h>
+ 
+ namespace Listi {
+@@ -62,6 +65,45 @@ std::string InspectText(std::string_view left, std::string_view right, const Tra
+   return inspection;
+ }
+ 
++bool IsDocxPath(const std::string &path) {
++  return path.size() >= 5 && strcasecmp(path.c_str() + path.size() - 5, ".docx") == 0;
++}
++
++std::string InspectDocx(const std::string &leftPath, const std::string &rightPath,
++                        const ComparedFilePair &pair, const TransferControl &control) {
++  const auto read = [&](const std::string &path, const struct stat &expected, bool &clipped) {
++    control.Check();
++    struct Descriptor {
++      int fd;
++      ~Descriptor() { if (fd >= 0) close(fd); }
++    } file{open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)};
++    struct stat st;
++    Need(file.fd >= 0 && !fstat(file.fd, &st) && SameLocalRevision(expected, st),
++         "Cannot open the observed DOCX revision: " + DisplayPathBytes(path));
++    const auto proceed = [&] { return !control.proceed || control.proceed(); };
++    try {
++      return ReadDocxExcerpt(file.fd, st.st_size, proceed, clipped);
++    } catch (const std::exception &) {
++      control.Check();
++      throw;
++    }
++  };
++  bool leftClipped = false, rightClipped = false;
++  const auto left = read(leftPath, pair.leftRevision, leftClipped);
++  const auto right = read(rightPath, pair.rightRevision, rightClipped);
++  const auto common = std::min(left.size(), right.size());
++  if (left.compare(0, common, right, 0, common) == 0) {
++    if ((leftClipped && left.size() <= right.size()) ||
++        (rightClipped && right.size() <= left.size()))
++      return "Observed DOCX text prefix matches. Excerpt truncated; remaining text is unknown.";
++    if (left == right)
++      return "Extracted DOCX body text matches. This does not establish identical documents.";
++  }
++  auto report = "DOCX body-text excerpt (lines, not paragraphs):\n" + InspectText(left, right, control);
++  if (leftClipped || rightClipped) report += "\nExcerpt truncated; context may be incomplete.";
++  return report;
++}
++
+ std::string ByteAt(std::string_view contents, size_t offset) {
+   if (offset == contents.size()) return "[end of file]";
+   constexpr char digits[] = "0123456789ABCDEF";
+@@ -118,6 +160,12 @@ std::string InspectObservedFiles(const std::string &leftPath, const std::string
+   verifyFile(rightPath, pair.rightRevision);
+   if (pair.leftRevision.st_size > kInspectionFileLimit || pair.rightRevision.st_size > kInspectionFileLimit)
+     return "File inspection is limited to 256 KiB per file. No file contents were read.";
++  if (mode == CompareInspection::Text && IsDocxPath(leftPath) && IsDocxPath(rightPath)) {
++    auto receipt = InspectDocx(leftPath, rightPath, pair, control);
++    verifyFile(leftPath, pair.leftRevision);
++    verifyFile(rightPath, pair.rightRevision);
++    return receipt;
++  }
+   const auto read = [&](const std::string &path, const struct stat &revision) {
+     std::string bytes;
+     ReadLocalPrefix(path, revision, static_cast<size_t>(revision.st_size),

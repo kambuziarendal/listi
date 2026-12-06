@@ -1,0 +1,14 @@
+diff -ur a/src/PathList.cpp b/src/PathList.cpp
+--- a/src/PathList.cpp	2026-12-06 11:22:03.836627860 +0100
++++ b/src/PathList.cpp	2026-12-06 11:22:03.840627943 +0100
+@@ -96,7 +96,9 @@
+   }
+   if (!fstat(input.fd, &st) && st.st_size == original.st_size &&
+       st.st_mtim.tv_sec == original.st_mtim.tv_sec &&
+-      st.st_mtim.tv_nsec == original.st_mtim.tv_nsec)
++      st.st_mtim.tv_nsec == original.st_mtim.tv_nsec &&
++      st.st_ctim.tv_sec == original.st_ctim.tv_sec &&
++      st.st_ctim.tv_nsec == original.st_ctim.tv_nsec)
+     return result;
+   result.incomplete = "List changed while being read.";
+   return result;

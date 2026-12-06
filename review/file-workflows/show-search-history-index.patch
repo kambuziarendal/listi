@@ -1,0 +1,13 @@
+diff -ur a/src/SearchWindow.cpp b/src/SearchWindow.cpp
+--- a/src/SearchWindow.cpp	2026-12-06 10:07:31.059882654 +0100
++++ b/src/SearchWindow.cpp	2026-12-06 10:07:42.932129246 +0100
+@@ -444,7 +444,8 @@
+       const auto &request = item.request;
+       const auto &filters = request.filters;
+       std::string label = request.predicate ? "BFS: " : request.content ? "Text: " : "";
+-      label += request.expression;
++      if (request.content && request.contentIndex) label = "Text (persistent index requested): ";
++      label += DisplayPathBytes(request.expression);
+       if (!filters.extension.empty()) label += " ext:" + filters.extension;
+       if (!filters.minimumSize.empty()) label += " min:" + filters.minimumSize;
+       if (!filters.maximumSize.empty()) label += " max:" + filters.maximumSize;

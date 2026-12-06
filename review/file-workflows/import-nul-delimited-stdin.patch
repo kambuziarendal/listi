@@ -1,0 +1,160 @@
+diff -ur a/packaging/ListiPaths.cpp b/packaging/ListiPaths.cpp
+--- a/packaging/ListiPaths.cpp	2026-12-06 08:12:34.784557362 +0100
++++ b/packaging/ListiPaths.cpp	2026-12-06 08:12:34.816558040 +0100
+@@ -7,9 +7,10 @@
+ #include <limits.h>
+ #include <unistd.h>
+ 
+-int main(int argc, char **) {
+-  if (argc != 1 || isatty(STDIN_FILENO)) {
+-    std::fputs("Usage: producer | listi-paths   (one path per line)\n", stderr);
++int main(int argc, char **argv) {
++  const bool nul = argc == 2 && std::strcmp(argv[1], "-0") == 0;
++  if ((!nul && argc != 1) || isatty(STDIN_FILENO)) {
++    std::fputs("Usage: producer | listi-paths [-0]   (LF lines or NUL-terminated paths)\n", stderr);
+     return 2;
+   }
+   char folder[PATH_MAX];
+@@ -17,12 +18,12 @@
+   char bytes[Listi::kStdinPathsLimit + 1];
+   const size_t count = std::fread(bytes, 1, sizeof(bytes), stdin);
+   if (std::ferror(stdin)) { std::perror("Read path list"); return 1; }
+-  if (!Listi::ValidStdinPaths(std::string(bytes, count))) {
+-    std::fputs("Expected nonempty LF-separated paths, up to 32 KiB, without NUL.\n", stderr);
++  if (!Listi::ValidStdinPaths(std::string(bytes, count), nul)) {
++    std::fputs("Expected nonempty input up to 32 KiB in the selected format.\n", stderr);
+     return 2;
+   }
+   BApplication client("application/x-vnd.Kambuzi-ListiPaths");
+-  BMessage request(Listi::kOpenStdinPaths);
++  BMessage request(nul ? Listi::kOpenNulPaths : Listi::kOpenStdinPaths);
+   status_t status = client.InitCheck();
+   if (status == B_OK) status = request.AddString("folder", folder);
+   if (status == B_OK) status = request.AddData("paths", B_RAW_TYPE, bytes, count);
+diff -ur a/src/App.cpp b/src/App.cpp
+--- a/src/App.cpp	2026-12-06 08:12:34.780557277 +0100
++++ b/src/App.cpp	2026-12-06 08:12:34.820558125 +0100
+@@ -279,7 +279,7 @@
+     return true;
+   }
+   void MessageReceived(BMessage *m) override {
+-    if (m->what == Listi::kOpenStdinPaths) {
++    if (m->what == Listi::kOpenStdinPaths || m->what == Listi::kOpenNulPaths) {
+       const char *folder = m->GetString("folder", "");
+       const void *data = nullptr;
+       ssize_t size = 0;
+@@ -288,7 +288,8 @@
+       BrowserRequest request;
+       request.path = folder;
+       request.stdinPaths.emplace(static_cast<const char *>(data), size_t(size));
+-      if (Listi::ValidStdinPaths(*request.stdinPaths))
++      request.nulPaths = m->what == Listi::kOpenNulPaths;
++      if (Listi::ValidStdinPaths(*request.stdinPaths, request.nulPaths))
+         Queue(std::move(request));
+       return;
+     }
+diff -ur a/src/MainWindow.cpp b/src/MainWindow.cpp
+--- a/src/MainWindow.cpp	2026-12-06 08:12:34.780557277 +0100
++++ b/src/MainWindow.cpp	2026-12-06 08:12:34.820558125 +0100
+@@ -1164,7 +1164,7 @@
+       const int side = split->Source();
+       panes[side]->Navigate(request.path.c_str());
+       if (request.stdinPaths) {
+-        split->Panel(side).OpenPathList({}, request.path, Listi::PathListFormat::Lines,
++        split->Panel(side).OpenPathList({}, request.path, request.nulPaths ? Listi::PathListFormat::Nul : Listi::PathListFormat::Lines,
+                                        std::move(request.stdinPaths));
+         split->RefreshPanels();
+         split->Focus();
+diff -ur a/src/MainWindow.h b/src/MainWindow.h
+--- a/src/MainWindow.h	2026-12-06 08:12:34.780557277 +0100
++++ b/src/MainWindow.h	2026-12-06 08:12:34.820558125 +0100
+@@ -27,6 +27,7 @@
+   BMessenger cliSource = {};
+   int64 cliPlacement = 0;
+   std::optional<std::string> stdinPaths = {};
++  bool nulPaths = false;
+ };
+ using BrowserOpener = std::function<bool(BrowserRequest)>;
+ bool CheckSharedQuitBlockers();
+diff -ur a/src/PathList.cpp b/src/PathList.cpp
+--- a/src/PathList.cpp	2026-12-06 08:12:34.784557362 +0100
++++ b/src/PathList.cpp	2026-12-06 08:12:34.820558125 +0100
+@@ -37,10 +37,11 @@
+ }
+ 
+ PathListResult ResolvePastedPaths(std::string_view text, const std::string &folder,
+-                                  const std::function<bool()> &cancelled) {
++                                  const std::function<bool()> &cancelled, PathListFormat format) {
+   PathListResult result;
+-  if (text.empty() || text.size() > MaxPastedPathBytes || text.find('\0') != text.npos) {
+-    result.incomplete = "Expected nonempty plain text up to 1 MiB without NUL bytes.";
++  const bool lines = format == PathListFormat::Lines;
++  if (text.empty() || text.size() > MaxPastedPathBytes || (lines ? text.find('\0') != text.npos : text.back() != '\0')) {
++    result.incomplete = "Invalid or oversized path list.";
+     return result;
+   }
+   char root[PATH_MAX];
+@@ -54,9 +55,9 @@
+   size_t count = 0;
+   while (!text.empty()) {
+     if (cancelled()) { result.incomplete = "Cancelled."; break; }
+-    const auto end = text.find('\n');
++    const auto end = text.find(lines ? '\n' : '\0');
+     auto line = text.substr(0, end);
+-    if (end != text.npos && !line.empty() && line.back() == '\r') line.remove_suffix(1);
++    if (lines && end != text.npos && !line.empty() && line.back() == '\r') line.remove_suffix(1);
+     if (line.empty() || line.size() >= PATH_MAX || ++count > 5000) {
+       result.incomplete = "Empty or overlong path, or more than 5000 paths.";
+       break;
+diff -ur a/src/PathList.h b/src/PathList.h
+--- a/src/PathList.h	2026-12-06 08:12:34.784557362 +0100
++++ b/src/PathList.h	2026-12-06 08:12:34.820558125 +0100
+@@ -14,7 +14,7 @@
+ };
+ inline constexpr size_t MaxPastedPathBytes = 1024 * 1024;
+ PathListResult ResolvePastedPaths(std::string_view text, const std::string &folder,
+-                                  const std::function<bool()> &cancelled);
++                                  const std::function<bool()> &cancelled, PathListFormat format = PathListFormat::Lines);
+ PathListResult ReadPathList(const SearchHit &list, const std::string &folder,
+                             PathListFormat format, const std::function<bool()> &cancelled);
+ }
+diff -ur a/src/PathListPanel.cpp b/src/PathListPanel.cpp
+--- a/src/PathListPanel.cpp	2026-12-06 08:12:34.780557277 +0100
++++ b/src/PathListPanel.cpp	2026-12-06 08:12:34.820558125 +0100
+@@ -58,7 +58,7 @@
+       worker = std::thread([this, target = BMessenger(this)] {
+         try {
+           auto stop = [this] { return cancelled.load(); };
+-          result = pasted ? ResolvePastedPaths(*pasted, folder, stop) : ReadPathList(list, folder, format, stop);
++          result = pasted ? ResolvePastedPaths(*pasted, folder, stop, format) : ReadPathList(list, folder, format, stop);
+         }
+         catch (const std::exception &e) { result.incomplete = e.what(); }
+         BMessage done('ipdn');
+@@ -79,8 +79,8 @@
+       std::string summary = result.incomplete.empty() ? "List read: " : "Incomplete list: " + result.incomplete + " ";
+       summary += std::to_string(result.hits.size()) + " available, " +
+                  std::to_string(result.problems.size()) + " unresolved.";
+-      summary += pasted ? " Line-separated text. Producer status unknown." : " Producer status unknown.";
+-      if (!pasted) summary += format == PathListFormat::Lines ? " Format: LF." : " Format: NUL.";
++      summary += " Producer status unknown.";
++      summary += format == PathListFormat::Lines ? " Format: LF." : " Format: NUL.";
+       summary += "\nWorking folder: " + DisplayPathBytes(folder);
+       status->SetMessage(summary.c_str());
+       if (!result.problems.empty()) {
+diff -ur a/src/StdinPathRequest.h b/src/StdinPathRequest.h
+--- a/src/StdinPathRequest.h	2026-12-06 08:12:34.780557277 +0100
++++ b/src/StdinPathRequest.h	2026-12-06 08:12:34.816558040 +0100
+@@ -4,10 +4,11 @@
+ #include <string>
+ 
+ namespace Listi {
++constexpr uint32 kOpenNulPaths = 'stnp';
+ constexpr uint32 kOpenStdinPaths = 'stip';
+ // Leave space for the directory and message envelope in the roster request.
+ constexpr size_t kStdinPathsLimit = 32768;
+-inline bool ValidStdinPaths(const std::string &text) {
+-  return !text.empty() && text.size() <= kStdinPathsLimit && text.find('\0') == text.npos;
++inline bool ValidStdinPaths(const std::string &text, bool nul) {
++  return !text.empty() && text.size() <= kStdinPathsLimit && (nul ? text.back() == '\0' : text.find('\0') == text.npos);
+ }
+ }

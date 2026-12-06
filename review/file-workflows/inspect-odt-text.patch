@@ -1,0 +1,94 @@
+diff --git a/src/FolderCompareInspection.cpp b/src/FolderCompareInspection.cpp
+index 4d51339..de0cae5 100644
+--- a/src/FolderCompareInspection.cpp
++++ b/src/FolderCompareInspection.cpp
+@@ -2,6 +2,7 @@
+ #include "FolderCompareInspection.h"
+ #include "DisplayPathBytes.h"
+ #include "DocxExcerpt.h"
++#include "OdtBodySearch.h"
+ #include "FolderCompare.h"
+ #include "PlainUtf8.h"
+ #include "UnavailableVolume.h"
+@@ -65,12 +66,38 @@ std::string InspectText(std::string_view left, std::string_view right, const Tra
+   return inspection;
+ }
+ 
+-bool IsDocxPath(const std::string &path) {
+-  return path.size() >= 5 && strcasecmp(path.c_str() + path.size() - 5, ".docx") == 0;
++std::string_view DocumentType(const std::string &path) {
++  const auto dot = path.rfind('.');
++  if (dot != path.npos) {
++    if (strcasecmp(path.c_str() + dot, ".odt") == 0) return "ODT";
++    if (strcasecmp(path.c_str() + dot, ".docx") == 0) return "DOCX";
++  }
++  return {};
++}
++
++std::string ReadOdtExcerpt(int fd, off_t size, const std::function<bool()> &proceed,
++                           bool &clipped) {
++  std::string text;
++  bool first = true;
++  const auto append = [&](std::string_view part) {
++    if (clipped) return;
++    const auto keep = Utf8PrefixBytes(part, 64 * 1024 - text.size());
++    text.append(part.substr(0, keep));
++    clipped = keep < part.size();
++  };
++  const auto result = SearchOdtBody(fd, size, {}, proceed, [&](std::string_view paragraph) {
++    if (!first) append("\n");
++    first = false;
++    append(paragraph);
++  });
++  if (result == OdtMatch::Cancelled) throw Cancelled{};
++  Need(result != OdtMatch::Unreadable, "ODT text excerpt unavailable: cannot read document body.");
++  return text;
+ }
+ 
+-std::string InspectDocx(const std::string &leftPath, const std::string &rightPath,
+-                        const ComparedFilePair &pair, const TransferControl &control) {
++std::string InspectDocument(const std::string &leftPath, const std::string &rightPath,
++                            const ComparedFilePair &pair, const TransferControl &control,
++                            const std::string &type) {
+   const auto read = [&](const std::string &path, const struct stat &expected, bool &clipped) {
+     control.Check();
+     struct Descriptor {
+@@ -79,9 +106,10 @@ std::string InspectDocx(const std::string &leftPath, const std::string &rightPat
+     } file{open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)};
+     struct stat st;
+     Need(file.fd >= 0 && !fstat(file.fd, &st) && SameLocalRevision(expected, st),
+-         "Cannot open the observed DOCX revision: " + DisplayPathBytes(path));
++         "Cannot open the observed " + type + " revision: " + DisplayPathBytes(path));
+     const auto proceed = [&] { return !control.proceed || control.proceed(); };
+     try {
++      if (type == "ODT") return ReadOdtExcerpt(file.fd, st.st_size, proceed, clipped);
+       return ReadDocxExcerpt(file.fd, st.st_size, proceed, clipped);
+     } catch (const std::exception &) {
+       control.Check();
+@@ -95,11 +123,11 @@ std::string InspectDocx(const std::string &leftPath, const std::string &rightPat
+   if (left.compare(0, common, right, 0, common) == 0) {
+     if ((leftClipped && left.size() <= right.size()) ||
+         (rightClipped && right.size() <= left.size()))
+-      return "Observed DOCX text prefix matches. Excerpt truncated; remaining text is unknown.";
++      return "Observed " + type + " text prefix matches. Excerpt truncated; remaining text is unknown.";
+     if (left == right)
+-      return "Extracted DOCX body text matches. This does not establish identical documents.";
++      return "Extracted " + type + " body text matches. This does not establish identical documents.";
+   }
+-  auto report = "DOCX body-text excerpt (lines, not paragraphs):\n" + InspectText(left, right, control);
++  auto report = type + " body-text excerpt (lines, not paragraphs):\n" + InspectText(left, right, control);
+   if (leftClipped || rightClipped) report += "\nExcerpt truncated; context may be incomplete.";
+   return report;
+ }
+@@ -160,8 +188,9 @@ std::string InspectObservedFiles(const std::string &leftPath, const std::string
+   verifyFile(rightPath, pair.rightRevision);
+   if (pair.leftRevision.st_size > kInspectionFileLimit || pair.rightRevision.st_size > kInspectionFileLimit)
+     return "File inspection is limited to 256 KiB per file. No file contents were read.";
+-  if (mode == CompareInspection::Text && IsDocxPath(leftPath) && IsDocxPath(rightPath)) {
+-    auto receipt = InspectDocx(leftPath, rightPath, pair, control);
++  const auto type = DocumentType(leftPath);
++  if (mode == CompareInspection::Text && !type.empty() && type == DocumentType(rightPath)) {
++    auto receipt = InspectDocument(leftPath, rightPath, pair, control, std::string(type));
+     verifyFile(leftPath, pair.leftRevision);
+     verifyFile(rightPath, pair.rightRevision);
+     return receipt;

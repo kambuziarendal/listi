@@ -1,0 +1,125 @@
+diff -urN a/src/BulkRenameWindow.cpp b/src/BulkRenameWindow.cpp
+--- a/src/BulkRenameWindow.cpp	2026-12-06 07:18:23.033588871 +0100
++++ b/src/BulkRenameWindow.cpp	2026-12-06 07:18:23.065589529 +0100
+@@ -2,6 +2,9 @@
+ #include "ColumnRows.h"
+ #include "BulkRenameWindow.h"
+ #include "BulkRename.h"
++#include "FileClipboard.h"
++#include "PlaylistRenameReview.h"
++#include <Alert.h>
+ #include "BulkRenameRecipes.h"
+ #include "JobSnapshot.h"
+ #include "Common.h"
+@@ -23,7 +26,7 @@
+ 
+ namespace {
+ constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
+-                 kSelectRow = 'brsr', kSetName = 'brsn', kResetName = 'brrn',
++                 kSelectRow = 'brsr', kCheckPlaylist = 'brpl', kSetName = 'brsn', kResetName = 'brrn',
+                  kRowNameChanged = 'brne', kTagMode = 'brtm',
+                  kSaveRecipe = 'brsv', kLoadRecipe = 'brld',
+                  kLoadNamedRecipe = 'brln', kRenameRecipe = 'brrc';
+@@ -53,7 +56,7 @@
+   Listi::BulkRenamePreview preview;
+   std::map<std::string, std::string> overrides;
+   BTextControl *rowName;
+-  BButton *setName, *resetName, *apply;
++  BButton *setName, *resetName, *apply, *checkPlaylist;
+   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
+   BCheckBox *number, *expandDate, *expandCapture, *fromTags, *regex;
+   BTextControl *musicTemplate, *recipeName;
+@@ -202,6 +205,7 @@
+     const bool current = HasCurrentPreview();
+     const bool pending = HasPendingName();
+     apply->SetEnabled(!submitted && current && !pending && preview.HasValidChanges());
++    checkPlaylist->SetEnabled(apply->IsEnabled());
+     if (!preview.error.empty()) {
+       status->SetText(preview.error.c_str());
+     } else if (!current) {
+@@ -295,6 +299,8 @@
+     recipeStatus = new BStringView("recipe status", "Leave the name blank for the quick recipe.");
+     apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
+     apply->SetEnabled(false);
++    checkPlaylist = new BButton("review playlist names", "Check copied M3U8…", new BMessage(kCheckPlaylist));
++    checkPlaylist->SetToolTip("Copy text from a playlist in the rename folder. Check literal track names before applying.");
+     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
+         .SetInsets(10)
+         .Add(new BStringView("rename folder", frozen.destinationFolder.c_str()))
+@@ -337,6 +343,7 @@
+         .Add(new BStringView("rename storage",
+             "On BFS, files are copied to new nodes. Allow time and free space for the batch."))
+         .AddGroup(B_HORIZONTAL, 8)
++            .Add(checkPlaylist)
+             .Add(new BButton("update-preview", "Update preview",
+                              new BMessage(kPreview)))
+             .AddGlue()
+@@ -352,6 +359,16 @@
+ 
+   void MessageReceived(BMessage *message) override {
+     switch (message->what) {
++    case kCheckPlaylist:
++      if (!submitted && HasCurrentPreview() && !HasPendingName() && preview.HasValidChanges()) {
++        try {
++          const auto text = Listi::ReviewPlaylistNames(preview, Listi::ReadClipboardText());
++          (new BAlert("Playlist name check", text.c_str(), "Close"))->Go(nullptr);
++        } catch (const std::exception &e) {
++          status->SetText(e.what());
++        }
++      }
++      break;
+     case kBulkRename:
+       Activate();
+       break;
+diff -urN a/src/PlaylistRenameReview.h b/src/PlaylistRenameReview.h
+--- a/src/PlaylistRenameReview.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/PlaylistRenameReview.h	2026-12-06 07:18:23.041589035 +0100
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "BulkRename.h"
++#include "DisplayPathBytes.h"
++#include <map>
++#include <string_view>
++#include <stdexcept>
++
++namespace Listi {
++// Literal M3U8 text supplied by the user, relative to the rename folder.
++// Never resolve links, read tracks, or rewrite the playlist.
++inline std::string ReviewPlaylistNames(const BulkRenamePreview &plan, std::string_view text) {
++  if (text.empty() || text.size() > 256 * 1024 || text.find('\0') != text.npos)
++    throw std::runtime_error("Copy up to 256 KiB of plain playlist text first.");
++  std::map<std::string_view, std::string_view> changes;
++  for (const auto &row : plan.rows)
++    if (row.before != row.after) changes.emplace(row.before, row.after);
++  const std::string &folder = plan.job.destinationFolder;
++  const std::string prefix = folder == "/" ? "/" : folder + "/";
++  size_t number = 0, matched = 0, outsideScope = 0;
++  std::string examples;
++  if (text.substr(0, 3) == "\xef\xbb\xbf") text.remove_prefix(3);
++  while (!text.empty()) {
++    ++number;
++    const auto end = text.find('\n');
++    auto line = text.substr(0, end);
++    text = end == text.npos ? std::string_view{} : text.substr(end + 1);
++    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
++    if (line.empty() || line.front() == '#') continue;
++    if (line.substr(0, prefix.size()) == prefix) line.remove_prefix(prefix.size());
++    else if (line.substr(0, 2) == "./") line.remove_prefix(2);
++    if (line.empty() || line == "." || line == ".." || line.find('/') != line.npos) {
++      ++outsideScope;
++      continue;
++    }
++    const auto found = changes.find(line);
++    if (found == changes.end()) continue;
++    if (++matched <= 5)
++      examples += "\nLine " + std::to_string(number) + ": " + DisplayPathBytes(std::string(line))
++               + " -> " + DisplayPathBytes(std::string(found->second));
++  }
++  return "Playlist base: " + DisplayPathBytes(folder) + "\nLines naming a proposed rename: "
++       + std::to_string(matched) + ". Other path forms not checked: "
++       + std::to_string(outsideScope) + "." + examples
++       + (matched > 5 ? "\nOnly the first five matches are shown." : "")
++       + "\nNames only; file identity not checked. Nothing rewritten.";
++}
++}

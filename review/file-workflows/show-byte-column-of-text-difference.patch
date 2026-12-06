@@ -1,0 +1,21 @@
+diff -ur a/src/FolderCompareInspection.cpp b/src/FolderCompareInspection.cpp
+--- a/src/FolderCompareInspection.cpp	2026-12-06 10:57:37.650230498 +0100
++++ b/src/FolderCompareInspection.cpp	2026-12-06 10:57:37.682231161 +0100
+@@ -6,6 +6,7 @@
+ #include "UnavailableVolume.h"
+ #include "Utf8Prefix.h"
+ #include <algorithm>
++#include <iterator>
+ #include <unistd.h>
+ 
+ namespace Listi {
+@@ -55,6 +56,9 @@
+     ++line;
+   }
+   auto inspection = "First text difference at line " + std::to_string(line) + ".";
++  const auto mismatch = std::mismatch(leftLine.begin(), leftLine.end(), rightLine.begin(), rightLine.end());
++  const auto column = std::distance(leftLine.begin(), mismatch.first) + 1;
++  inspection += " Byte column " + std::to_string(column) + " (one-based).";
+   if (line > 1) inspection += "\nPrevious shared line: " + TextLinePreview(previous);
+   inspection += "\nLeft: " + TextLinePreview(leftLine) + "\nRight: " + TextLinePreview(rightLine);
+   if (!left.empty()) inspection += "\nNext on left: " + TextLinePreview(NextTextLine(left));

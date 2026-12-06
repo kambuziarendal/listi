@@ -1,0 +1,116 @@
+diff -ur a/src/ComparisonBaseline.cpp b/src/ComparisonBaseline.cpp
+--- a/src/ComparisonBaseline.cpp	2026-12-06 09:18:22.798629996 +0100
++++ b/src/ComparisonBaseline.cpp	2026-12-06 09:18:22.826630576 +0100
+@@ -191,13 +191,14 @@
+ }
+ 
+ CompareRows SelectComparisonRows(const CompareResult &result, const ComparisonHistory &history,
+-                                 bool showMatches, bool conflictsOnly, size_t limit) {
+-  if (!conflictsOnly || !history.hasBaseline)
++                                 bool showMatches, bool conflictsOnly, size_t limit, bool oneSidedOnly) {
++  if ((!conflictsOnly && !oneSidedOnly) || !history.hasBaseline)
+     return SelectCompareRows(result, showMatches, limit);
+   CompareRows selected;
+-  selected.total = history.conflicts.size();
+-  selected.indices.assign(history.conflicts.begin(),
+-                          history.conflicts.begin() + std::min(limit, selected.total));
++  const auto &indices = oneSidedOnly ? history.oneSided : history.conflicts;
++  selected.total = indices.size();
++  selected.indices.assign(indices.begin(),
++                          indices.begin() + std::min(limit, selected.total));
+   return selected;
+ }
+ 
+@@ -235,6 +236,8 @@
+     }
+     if (change == Diverged)
+       history.conflicts.push_back(history.labels.size());
++    if (change == LeftOnly || change == RightOnly)
++      history.oneSided.push_back(history.labels.size());
+     history.labels.push_back(Labels[change]);
+     ++counts[change];
+   }
+diff -ur a/src/ComparisonBaseline.h b/src/ComparisonBaseline.h
+--- a/src/ComparisonBaseline.h	2026-12-06 09:18:22.798629996 +0100
++++ b/src/ComparisonBaseline.h	2026-12-06 09:18:22.826630576 +0100
+@@ -9,9 +9,10 @@
+   std::vector<const char *> labels;
+   std::vector<size_t> conflicts; // Original result indices in display order.
+   bool hasBaseline = false;
++  std::vector<size_t> oneSided; // Existing pairs with exactly one changed content hash.
+ };
+ CompareRows SelectComparisonRows(const CompareResult &, const ComparisonHistory &,
+-                                 bool showMatches, bool conflictsOnly, size_t limit);
++                                 bool showMatches, bool conflictsOnly, size_t limit, bool oneSidedOnly = false);
+ bool BaselineEligible(const CompareResult &result);
+ // Runs comparison and history together on the worker with one saved baseline.
+ CompareResult CompareWithBaseline(const CompareRequest &, ComparisonHistory &,
+diff -ur a/src/FolderCompareWindow.cpp b/src/FolderCompareWindow.cpp
+--- a/src/FolderCompareWindow.cpp	2026-12-06 09:18:22.798629996 +0100
++++ b/src/FolderCompareWindow.cpp	2026-12-06 09:18:22.826630576 +0100
+@@ -100,7 +100,7 @@
+   BTextControl *left, *right, *ignore, *ignoreDirectories;
+   BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
+   BButton *inspectText, *inspectBytes;
+-  BCheckBox *matches, *conflictsOnly, *fromRight, *permissions;
++  BCheckBox *matches, *conflictsOnly, *oneSidedOnly, *fromRight, *permissions;
+   BMenuField *modificationTimes;
+   BTextView *summary, *detail;
+   Listi::AdaptiveColumnList *rows;
+@@ -287,10 +287,13 @@
+     fromRight->SetEnabled(idle && !gitHubPlan);
+     left->SetEnabled(idle);
+     right->SetEnabled(idle);
+-    if (!history.hasBaseline)
++    if (!history.hasBaseline) {
++      oneSidedOnly->SetValue(B_CONTROL_OFF);
+       conflictsOnly->SetValue(B_CONTROL_OFF);
+-    conflictsOnly->SetEnabled(idle && haveResults && history.hasBaseline);
+-    matches->SetEnabled(idle && haveResults && conflictsOnly->Value() == B_CONTROL_OFF);
++    }
++    oneSidedOnly->SetEnabled(idle && haveResults && history.hasBaseline && !conflictsOnly->Value());
++    conflictsOnly->SetEnabled(idle && haveResults && history.hasBaseline && !oneSidedOnly->Value());
++    matches->SetEnabled(idle && haveResults && !oneSidedOnly->Value() && conflictsOnly->Value() == B_CONTROL_OFF);
+     cancel->SetEnabled(!idle);
+     const bool reviewing = !pendingCopy.empty();
+     confirm->SetEnabled(reviewing);
+@@ -339,8 +342,9 @@
+     ShowPlanColumn(result.HasPlan());
+     historyColumn->SetVisible(!history.labels.empty());
+     const bool filteringConflicts = history.hasBaseline && conflictsOnly->Value() == B_CONTROL_ON;
++    const bool filteringOneSided = history.hasBaseline && oneSidedOnly->Value() == B_CONTROL_ON;
+     const auto visible =
+-        Listi::SelectComparisonRows(result, history, matches->Value(), filteringConflicts, 5000);
++        Listi::SelectComparisonRows(result, history, matches->Value(), filteringConflicts, 5000, filteringOneSided);
+     for (const auto index : visible.indices)
+       rows->AddRow(new Row(result.entries[index], index, history.labels.empty() ? "" : history.labels[index]));
+     const auto displayed = visible.indices.size();
+@@ -362,7 +366,10 @@
+             std::to_string(result.verified) + " SHA-256 matches, " +
+             std::to_string(result.sizeOnly) + " size-only matches, " +
+             std::to_string(result.unverified) + " unverified. ";
+-    if (filteringConflicts) {
++    if (filteringOneSided) {
++      text += "\nShowing " + std::to_string(displayed) + " of " + std::to_string(wanted) +
++              " file pairs with content changed on only one side.";
++    } else if (filteringConflicts) {
+       if (!wanted)
+         text += "\nNo two-sided conflicts since the saved baseline.";
+       else
+@@ -668,6 +675,8 @@
+     cancel = new BButton("compare cancel", "Cancel", new BMessage(kCancel));
+     matches = new BCheckBox("Show matching entries", new BMessage(kFilter));
+     matches->SetName("compare show matches");
++    oneSidedOnly = new BCheckBox("Only one-sided content changes", new BMessage(kFilter));
++    oneSidedOnly->SetToolTip("Both files must still exist. Compare against the saved baseline; this does not choose which file to copy.");
+     conflictsOnly = new BCheckBox("compare conflicts only", "Only two-sided conflicts", new BMessage(kFilter));
+     conflictsOnly->SetToolTip("Show files that changed on both sides and still differ. Requires a saved baseline and a complete local SHA-256 comparison.");
+     rows = new Listi::AdaptiveColumnList("folder comparison results",
+@@ -727,6 +736,7 @@
+         .AddGroup(B_HORIZONTAL, 8)
+         .Add(matches)
+         .Add(conflictsOnly)
++        .Add(oneSidedOnly)
+         .AddGlue()
+         .Add(saveProfile)
+         .Add(loadProfile)

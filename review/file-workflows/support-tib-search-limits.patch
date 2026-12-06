@@ -1,0 +1,36 @@
+diff -ur a/src/SearchFilters.cpp b/src/SearchFilters.cpp
+--- a/src/SearchFilters.cpp	2026-12-06 10:32:38.135146199 +0100
++++ b/src/SearchFilters.cpp	2026-12-06 10:32:38.139146282 +0100
+@@ -28,7 +28,7 @@
+   }
+   if (!i)
+     throw std::runtime_error(
+-        "Sizes must be whole numbers, optionally followed by B, KiB, MiB or GiB.");
++        "Sizes must be whole numbers, optionally followed by B, KiB, MiB, GiB or TiB.");
+   auto unit = Trim(s.substr(i));
+   int64_t factor = 1;
+   if (unit == "KiB")
+@@ -37,8 +37,10 @@
+     factor = 1024 * 1024;
+   else if (unit == "GiB")
+     factor = 1024LL * 1024 * 1024;
++  else if (unit == "TiB")
++    factor = 1024LL * 1024 * 1024 * 1024;
+   else if (!unit.empty() && unit != "B")
+-    throw std::runtime_error("Use B, KiB, MiB or GiB for file sizes.");
++    throw std::runtime_error("Use B, KiB, MiB, GiB or TiB for file sizes.");
+   if (value > INT64_MAX / factor)
+     throw std::runtime_error("File size is too large.");
+   return value * factor;
+diff -ur a/src/SearchWindow.cpp b/src/SearchWindow.cpp
+--- a/src/SearchWindow.cpp	2026-12-06 10:32:38.135146199 +0100
++++ b/src/SearchWindow.cpp	2026-12-06 10:32:38.139146282 +0100
+@@ -288,7 +288,7 @@
+         "File extension, case-insensitive, e.g. pdf or tar.gz. Not MIME or wildcards.");
+     for (auto field : {minimum, maximum})
+       field->SetToolTip(
+-          "Inclusive size: whole bytes or B, KiB, MiB, GiB. Blank means no bound.");
++          "Inclusive size: whole bytes or B, KiB, MiB, GiB, TiB. Blank means no bound.");
+     for (auto field : {fromDate, throughDate})
+       field->SetToolTip(
+           "YYYY-MM-DD in local time. Both calendar days included. Blank means no bound.");

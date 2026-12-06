@@ -1,0 +1,12 @@
+diff -ur a/src/WorkingSets.cpp b/src/WorkingSets.cpp
+--- a/src/WorkingSets.cpp	2026-12-06 12:18:29.934731313 +0100
++++ b/src/WorkingSets.cpp	2026-12-06 12:18:29.938731396 +0100
+@@ -82,6 +82,8 @@
+             folders += side == 0 ? " " : "  |  ";
+             folders += tab.HasMessage("query") ? tab.GetString("label", "Search")
+                                             : tab.GetString("location", "Unknown folder");
++            const auto tabs = StoredCount(panel, "tab");
++            if (tabs > 1) folders += " (" + std::to_string(tabs) + " tabs)";
+           }
+         }
+       }

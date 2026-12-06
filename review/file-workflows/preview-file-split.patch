@@ -1,0 +1,134 @@
+diff -urN a/src/ChecksumManifestWindow.cpp b/src/ChecksumManifestWindow.cpp
+--- a/src/ChecksumManifestWindow.cpp	2026-12-06 09:57:49.687791950 +0100
++++ b/src/ChecksumManifestWindow.cpp	2026-12-06 09:57:49.715792533 +0100
+@@ -6,6 +6,7 @@
+ #include "ColumnRows.h"
+ #include "Common.h"
+ #include "FileParts.h"
++#include "FilePartCount.h"
+ #include "Pane.h"
+ #include "VirtualFile.h"
+ #include <Button.h>
+@@ -24,7 +25,7 @@
+ 
+ namespace Listi {
+ namespace {
+-constexpr uint32 kReceipt = 'msrc';
++constexpr uint32 kReceipt = 'msrc', kPartPlan = 'mspp';
+ constexpr uint32 kRun = 'msgo', kDone = 'msdn', kStop = 'msst', kBrowse = 'msbr', kEdited = 'msed';
+ std::atomic<int> active{0};
+ 
+@@ -86,6 +87,25 @@
+   const uint32 action;
+   const bool hasDestination;
+   size_t partCount = 0;
++  const int64_t listedSize;
++  BStringView *partPlan = nullptr;
++  void UpdatePartPlan() {
++    const std::string input = partSize->Text();
++    uint64_t size = 0;
++    const auto end = input.data() + input.size();
++    const auto parsed = std::from_chars(input.data(), end, size);
++    if (parsed.ec != std::errc() || parsed.ptr != end || size == 0)
++      partPlan->SetText("Enter a positive part size in bytes.");
++    else if (listedSize < 0)
++      partPlan->SetText("Part count unknown: no listed source size.");
++    else {
++      const auto count = CountFileParts(listedSize, size);
++      const auto text = count > MaxParts
++          ? "Too many parts. Use at least " + std::to_string(CountFileParts(listedSize, MaxParts)) + " bytes per part."
++          : "Based on listed size: " + std::to_string(count) + " numbered part(s), plus the manifest.";
++      partPlan->SetText(text.c_str());
++    }
++  }
+   BTextControl *partSize = nullptr;
+   const std::vector<std::string> sources;
+   const std::map<std::string, NodeIdentity> identities;
+@@ -221,11 +241,11 @@
+ public:
+   ManifestWindow(uint32 command, std::vector<std::string> files,
+                  std::map<std::string, NodeIdentity> selected,
+-                 std::shared_ptr<const JobReportStore> copyReport = {})
++                 std::shared_ptr<const JobReportStore> copyReport = {}, int64_t sourceSize = -1)
+       : BWindow(BRect(100, 100, 850, (VerifyingManifest(command) || command == kReceipt) ? 510 : 315),
+                 TitleFor(command), B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
+         action(command), hasDestination(!VerifyingManifest(command)),
+-        sources(std::move(files)), identities(std::move(selected)), report(std::move(copyReport)) {
++        listedSize(sourceSize), sources(std::move(files)), identities(std::move(selected)), report(std::move(copyReport)) {
+     const auto &first = report ? report->copyDestination : sources.front();
+     const std::string folder = first.substr(0, first.rfind('/') + 1);
+     std::string initial = DisplayName(first);
+@@ -259,7 +279,10 @@
+         summary->SetText("Recheck delivered files and save a new manifest in the copy destination.");
+       } else if (action == kSplitFile) {
+         partSize = new BTextControl("part size", "Part size (bytes):", "1048576", nullptr);
+-        layout.Add(partSize);
++        partSize->SetModificationMessage(new BMessage(kPartPlan));
++        partPlan = new BStringView("file parts preview", "");
++        layout.Add(partSize).Add(partPlan);
++        UpdatePartPlan();
+         summary->SetText("Choose a new folder for the numbered parts and their manifest.");
+       } else if (action == kCombineParts) {
+         summary->SetText("Choose a new filename for the verified contents.");
+@@ -307,6 +330,9 @@
+   }
+   void MessageReceived(BMessage *msg) override {
+     switch (msg->what) {
++    case kPartPlan:
++      if (partPlan) UpdatePartPlan();
++      return;
+     case kEdited:
+       if (hasDestination && !worker.joinable())
+         summary->SetText("Choose a new name; existing files and folders are not replaced.");
+@@ -370,6 +396,8 @@
+   for (const auto &file : files)
+     if (file.empty() || file.front() != '/' || IsVirtual(file) || !expected.count(file))
+       throw std::runtime_error("Select local files with known identities. Refresh and try again.");
+-  (new ManifestWindow(action, std::move(files), std::move(expected)))->Show();
++  const auto *row = action == kSplitFile ? pane.ExportModel().OnlySelected() : nullptr;
++  const int64_t size = row && row->path == files.front() && row->sizeKnown ? row->size : -1;
++  (new ManifestWindow(action, std::move(files), std::move(expected), {}, size))->Show();
+ }
+ }
+diff -urN a/src/FilePartCount.h b/src/FilePartCount.h
+--- a/src/FilePartCount.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/FilePartCount.h	2026-12-06 09:57:49.715792533 +0100
+@@ -0,0 +1,11 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <cstdint>
++
++namespace Listi {
++inline constexpr uint64_t MaxParts = 10000;
++// Callers validate the part size before counting.
++inline uint64_t CountFileParts(uint64_t total, uint64_t partSize) {
++  return total / partSize + (total % partSize != 0);
++}
++}
+diff -urN a/src/FileParts.cpp b/src/FileParts.cpp
+--- a/src/FileParts.cpp	2026-12-06 09:57:49.687791950 +0100
++++ b/src/FileParts.cpp	2026-12-06 09:57:49.715792533 +0100
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: MIT
+ #include "FileParts.h"
++#include "FilePartCount.h"
+ #include "ExclusiveFileOutput.h"
+ #include "ManifestFiles.h"
+ #include "Sha256.h"
+@@ -11,7 +12,6 @@
+ namespace Listi {
+ using namespace ManifestFiles;
+ namespace {
+-constexpr size_t MaxParts = 10000;
+ constexpr char ManifestName[] = "manifest.listi-parts";
+ 
+ struct Part {
+@@ -166,7 +166,7 @@
+   Available(sourcePath);
+   Input source(src.directory.Descriptor(), src.leaf, expectedSource);
+   Set set{uint64_t(source.revision.st_size), {}, {}};
+-  Require(set.total / partSize + (set.total % partSize != 0) <= MaxParts,
++  Require(CountFileParts(set.total, partSize) <= MaxParts,
+           "Choose a larger part size (at most 10000 parts).");
+   if (mkdirat(dest.directory.Descriptor(), dest.leaf.c_str(), 0700))
+     SystemError("Create new set folder " + setFolder);

@@ -1,0 +1,21 @@
+diff -ur a/src/ChecksumManifest.cpp b/src/ChecksumManifest.cpp
+--- a/src/ChecksumManifest.cpp	2026-12-06 13:22:15.993607224 +0100
++++ b/src/ChecksumManifest.cpp	2026-12-06 13:22:16.029607964 +0100
+@@ -115,7 +115,7 @@
+ // separator, never a literal filename byte. Don't emit lossy local names.
+ void ValidateSfvName(const std::string &name) {
+   ValidateRelative(name);
+-  Require(name.front() != ';' && name.front() != ' ' && name.back() != ' ' &&
++  Require(name.front() != ' ' && name.back() != ' ' &&
+           name.find_first_of("\\:") == std::string::npos &&
+           std::none_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127; }),
+           "Filename cannot be represented unambiguously in an SFV manifest.");
+@@ -200,6 +200,8 @@
+     const auto file = Read(dest.directory.Descriptor(), dest.prefix, name,
+         expected.empty() ? NodeIdentity{} : identity->second, control, format);
+     revisions.emplace_back(name, file.revision);
++    // A bare leading semicolon starts an SFV comment, not a filename.
++    if (format == ChecksumFormat::Sfv && name.front() == ';') output += "./";
+     output += format == ChecksumFormat::Sfv ? name + " " + file.value + "\n"
+                                             : EncodeSha256Line(file.value, name);
+     Require(output.size() <= MaxManifestBytes, "Manifest would exceed 16 MiB.");

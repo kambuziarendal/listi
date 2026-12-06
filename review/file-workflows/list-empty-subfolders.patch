@@ -1,0 +1,113 @@
+diff -ur a/src/FolderSize.h b/src/FolderSize.h
+--- a/src/FolderSize.h	2026-12-06 06:42:00.988716665 +0100
++++ b/src/FolderSize.h	2026-12-06 06:42:01.020717324 +0100
+@@ -33,6 +33,12 @@
+ 
+   std::string name;
+   bool directory = false;
++
++  // folders includes this entry itself once its directory has been opened.
++  bool ObservedEmptyDirectory() const {
++    return directory && !Partial() && folders == 1 && files == 0 &&
++           !duplicateLinks && !symlinks && !special;
++  }
+ };
+ 
+ struct ModificationBand {
+diff -ur a/src/PropertiesWindow.cpp b/src/PropertiesWindow.cpp
+--- a/src/PropertiesWindow.cpp	2026-12-06 06:42:00.988716665 +0100
++++ b/src/PropertiesWindow.cpp	2026-12-06 06:42:19.413096093 +0100
+@@ -38,7 +38,7 @@
+                  kSave = 'prsv', kRemove = 'prrm', kDiscard = 'prdc',
+                  kPermissions = 'prpm', kFinished = 'prdn', kCanQuit = 'prcq';
+ constexpr uint32 kMeasureSize = 'prsz', kSizeFinished = 'prsf',
+-                 kSizeOmissions = 'prso', kSizeBreakdown = 'prsb', kAdvanced = 'prad';
++                 kEmptyChildren = 'prec', kSizeOmissions = 'prso', kSizeBreakdown = 'prsb', kAdvanced = 'prad';
+ std::mutex windowsMutex;
+ std::vector<BMessenger> propertyWindows;
+ struct AttributeRow : BRow {
+@@ -90,6 +90,9 @@
+   BButton *advanced;
+   bool expanded = false;
+   BButton *measureSize, *showOmissions, *showBreakdown;
++  BButton *showEmpty;
++  ThemeTextView *emptyFolders;
++  BView *emptyScroll;
+   ThemeTextView *breakdown;
+   BView *breakdownScroll;
+   ThemeTextView *omittedPaths;
+@@ -135,7 +138,7 @@
+   }
+   void SizeStatus(const std::string &total, const std::string &exclusions = {},
+                   const std::string &omissions = {},
+-                  const std::string &children = {}) {
++                  const std::string &children = {}, const std::string &empty = {}) {
+     sizeCounts->SetText("");
+     SetViewVisible(sizeCounts, false);
+     SetViewVisible(sizeExclusions, !exclusions.empty());
+@@ -146,6 +149,8 @@
+     ResetSizeDetails(*omittedPaths, *omissionScroll, *showOmissions,
+                      omissions, "Show omissions");
+     SetViewVisible(showOmissions, !omissions.empty());
++    ResetSizeDetails(*emptyFolders, *emptyScroll, *showEmpty, empty, "Empty subfolders");
++    SetViewVisible(showEmpty, !empty.empty());
+     ResetSizeDetails(*breakdown, *breakdownScroll, *showBreakdown,
+                      children, "Show breakdown");
+   }
+@@ -300,8 +305,17 @@
+         children << '\n';
+       }
+     }
++    std::string empty;
++    if (!result.Partial() && !result.rootChanged) {
++      for (const auto &entry : result.entries) {
++        if (entry.ObservedEmptyDirectory())
++          empty += DisplayPathBytes(entry.name) + "\n";
++      }
++      if (empty.empty())
++        empty = "No immediate subfolders were empty at scan time.";
++    }
+     SizeStatus(total.str(), exclusions.str(), omissions.str(),
+-               result.entries.empty() && result.Partial() ? "" : children.str());
++               result.entries.empty() && result.Partial() ? "" : children.str(), empty);
+     sizeCounts->SetText(counts.str().c_str());
+     SetViewVisible(sizeCounts, true);
+     sizeTotal->SetToolTip((std::to_string(result.bytes) + " logical bytes counted").c_str());
+@@ -448,6 +462,14 @@
+         new Listi::AdaptiveScrollView("folder size breakdown list", breakdown, false);
+     breakdownScroll->SetExplicitMinSize(BSize(0, 76));
+     breakdownScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 132));
++    showEmpty = new BButton("Empty subfolders", new BMessage(kEmptyChildren));
++    emptyFolders = new ThemeTextView("empty immediate subfolders",
++                                    B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
++    emptyFolders->MakeEditable(false);
++    emptyFolders->MakeSelectable(true);
++    emptyScroll = new Listi::AdaptiveScrollView("empty subfolder list", emptyFolders, false);
++    emptyScroll->SetExplicitMinSize(BSize(0, 70));
++    emptyScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 96));
+     showOmissions = new BButton("Show omissions", new BMessage(kSizeOmissions));
+     showOmissions->SetEnabled(false);
+     omittedPaths = new ThemeTextView("folder size omissions",
+@@ -470,8 +492,12 @@
+         .Add(sizeExclusions)
+         .Add(showOmissions)
+         .End()
++        .Add(showEmpty)
++        .Add(emptyScroll)
+         .Add(breakdownScroll)
+         .Add(omissionScroll);
++    SetViewVisible(showEmpty, false);
++    SetViewVisible(emptyScroll, false);
+     permissions = new BTextControl("property permissions",
+                                    "Permissions (octal):", "", nullptr);
+     apply = new BButton("Apply permissions", new BMessage(kPermissions));
+@@ -605,6 +631,9 @@
+       expanded = !expanded;
+       SizeControls();
+       break;
++    case kEmptyChildren:
++      ToggleSizeDetails(*emptyScroll, *showEmpty, "Empty subfolders", "Hide empty subfolders");
++      break;
+     case kMeasureSize:
+       MeasureSize();
+       break;

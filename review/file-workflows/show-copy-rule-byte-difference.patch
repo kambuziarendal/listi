@@ -1,0 +1,27 @@
+diff -ur a/src/CopyRulePreviewWindow.cpp b/src/CopyRulePreviewWindow.cpp
+--- a/src/CopyRulePreviewWindow.cpp	2026-12-06 08:41:46.772967561 +0100
++++ b/src/CopyRulePreviewWindow.cpp	2026-12-06 08:41:46.808968303 +0100
+@@ -33,8 +33,8 @@
+     for (const char *title : {"Source", "Destination", "Rule preview"})
+       rows->AddColumn(new BStringColumn(title, sizes ? 200 : 260, 80, 2000, B_TRUNCATE_MIDDLE), rows->CountColumns());
+     if (sizes)
+-      for (const char *title : {"Source bytes", "Destination bytes"})
+-        rows->AddColumn(new BStringColumn(title, 115, 85, 350, B_TRUNCATE_END), rows->CountColumns());
++      for (const char *title : {"Source bytes", "Destination bytes", "Dest. minus source (bytes)"})
++        rows->AddColumn(new BStringColumn(title, 155, 85, 350, B_TRUNCATE_END), rows->CountColumns());
+     status = new BStringView("copy conflict preview status", "Checking remaining local conflicts…");
+     close = new BButton("cancel conflict preview", "Cancel preview", new BMessage(B_QUIT_REQUESTED));
+     apply = new BButton("apply conflict preview", LabelsFor(state->rule).apply, new BMessage(kApply));
+@@ -87,6 +87,12 @@
+           auto bytes = [](off_t size) { return size >= 0 ? std::to_string(size) : std::string("Unknown"); };
+           row->SetField(new BStringField(bytes(pair.sourceBytes).c_str()), 3);
+           row->SetField(new BStringField(bytes(pair.destinationBytes).c_str()), 4);
++          std::string difference = "Unknown";
++          if (pair.sourceBytes >= 0 && pair.destinationBytes >= 0) {
++            const auto delta = pair.destinationBytes - pair.sourceBytes;
++            difference = (delta > 0 ? "+" : "") + std::to_string(delta);
++          }
++          row->SetField(new BStringField(difference.c_str()), 5);
+         }
+         rows->AddRow(row);
+       }

@@ -1,0 +1,115 @@
+diff -ur a/src/FolderSize.cpp b/src/FolderSize.cpp
+--- a/src/FolderSize.cpp	2026-12-06 07:32:08.694535901 +0100
++++ b/src/FolderSize.cpp	2026-12-06 07:32:08.726536558 +0100
+@@ -8,6 +8,7 @@
+ #include <fcntl.h>
+ #include <limits>
+ #include <memory>
++#include <map>
+ #include <set>
+ #include <unistd.h>
+ #include <vector>
+@@ -143,7 +144,10 @@
+   FolderSizeResult result;
+   FolderSizeEntry *current = nullptr;
+   dev_t volume = 0;
+-  std::set<std::pair<dev_t, ino_t>> directories, files;
++  std::set<std::pair<dev_t, ino_t>> directories;
++  // entries does not grow during traversal. Track only the last subtree that
++  // counted this inode; immediate entries are traversed one at a time.
++  std::map<std::pair<dev_t, ino_t>, const FolderSizeEntry *> lastSubtree;
+ 
+   bool Cancelled() {
+     result.cancelled = stop.load(std::memory_order_relaxed);
+@@ -281,16 +285,24 @@
+       Add(&FolderSizeCounts::special);
+       return;
+     }
+-    if (files.count({entry.st_dev, entry.st_ino})) {
+-      Add(&FolderSizeCounts::duplicateLinks);
+-      return;
+-    }
++    const auto key = std::make_pair(entry.st_dev, entry.st_ino);
++    auto previous = lastSubtree.find(key);
++    const bool first = previous == lastSubtree.end();
+     if (entry.st_size < 0 ||
+-        uintmax_t(entry.st_size) > std::numeric_limits<uint64_t>::max() - result.bytes) {
++        (first && uintmax_t(entry.st_size) > std::numeric_limits<uint64_t>::max() - result.bytes) ||
++        ((first || previous->second != current) &&
++         uintmax_t(entry.st_size) > std::numeric_limits<uint64_t>::max() - current->subtreeBytes)) {
+       Omit(ChildPath(parent, name), "File size unavailable or total too large");
+       return;
+     }
+-    files.emplace(entry.st_dev, entry.st_ino);
++    if (first || previous->second != current)
++      current->subtreeBytes += uint64_t(entry.st_size);
++    if (!first) {
++      previous->second = current;
++      Add(&FolderSizeCounts::duplicateLinks);
++      return;
++    }
++    lastSubtree.emplace(key, current);
+     Add(&FolderSizeCounts::bytes, uint64_t(entry.st_size));
+     Add(&FolderSizeCounts::files);
+     result.ages.Count(entry.st_mtim, scanTime, uint64_t(entry.st_size));
+@@ -298,6 +310,21 @@
+ };
+ } // namespace
+ 
++std::vector<size_t> FolderSizeResult::RankedFolders() const {
++  std::vector<size_t> order;
++  if (rootChanged) return order;
++  for (size_t i = 0; i < entries.size(); ++i)
++    if (entries[i].directory) order.push_back(i);
++  std::sort(order.begin(), order.end(), [&](size_t i, size_t j) {
++    const auto &a = entries[i], &b = entries[j];
++    if (a.Partial() != b.Partial()) return !a.Partial();
++    if (!a.Partial() && a.subtreeBytes != b.subtreeBytes)
++      return a.subtreeBytes > b.subtreeBytes;
++    return a.name < b.name;
++  });
++  return order;
++}
++
+ FolderSizeResult MeasureFolderSize(const std::string &path,
+                                    const struct stat &expected,
+                                    const std::atomic_bool &cancel) {
+diff -ur a/src/FolderSize.h b/src/FolderSize.h
+--- a/src/FolderSize.h	2026-12-06 07:32:08.694535901 +0100
++++ b/src/FolderSize.h	2026-12-06 07:32:08.726536558 +0100
+@@ -33,6 +33,7 @@
+ 
+   std::string name;
+   bool directory = false;
++  uint64_t subtreeBytes = 0; // Each regular inode once within this immediate entry.
+ };
+ 
+ struct ModificationBand {
+@@ -49,6 +50,7 @@
+   ModificationAges ages;
+   // Immediate entries, largest known byte contribution first, then by name.
+   std::vector<FolderSizeEntry> entries;
++  std::vector<size_t> RankedFolders() const;
+   bool rootChanged = false;
+   std::vector<FolderSizeOmission> omissions;
+   bool omissionsLimited = false;
+diff -ur a/src/PropertiesWindow.cpp b/src/PropertiesWindow.cpp
+--- a/src/PropertiesWindow.cpp	2026-12-06 07:32:08.694535901 +0100
++++ b/src/PropertiesWindow.cpp	2026-12-06 07:32:08.726536558 +0100
+@@ -277,6 +277,16 @@
+     }
+     if (!result.entries.empty()) {
+       children << "\n";
++      const auto ranked = result.RankedFolders();
++      if (!ranked.empty()) {
++        children << "Observed folders by logical total (shared files count once per folder):\n";
++        for (size_t index : ranked) {
++          const auto &entry = result.entries[index];
++          children << (entry.Partial() ? "Unknown" : std::to_string(entry.subtreeBytes) + " B")
++                   << "  " << DisplayPathBytes(entry.name) << "/\n";
++        }
++        children << "\n";
++      }
+       children << "Largest first. Shared file bytes go to the first entry by name.\n";
+       if (result.rootChanged)
+         children << "The folder or its path changed. Entries reflect the scan, not the current folder.\n";

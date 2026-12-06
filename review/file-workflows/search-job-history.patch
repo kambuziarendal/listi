@@ -1,0 +1,99 @@
+diff -ur a/src/JobResultsView.cpp b/src/JobResultsView.cpp
+--- a/src/JobResultsView.cpp	2026-12-06 06:38:38.524540538 +0100
++++ b/src/JobResultsView.cpp	2026-12-06 06:38:38.556541199 +0100
+@@ -13,6 +13,7 @@
+ #include <cstdio>
+ #include <Button.h>
+ #include <LayoutBuilder.h>
++#include <TextControl.h>
+ #include <ListView.h>
+ #include <StringItem.h>
+ #include <StringView.h>
+@@ -27,6 +28,7 @@
+ constexpr uint32 kLoadSaved = 'jlds', kPreviewRetry = 'jprr', kConfirmRetry = 'jcrr',
+                  kCancelRetry = 'jcnr', kChooseRetry = 'jchr', kReviewRemainder = 'jrrm', kConfirmRemainder = 'jcrm';
+ 
++constexpr uint32 kFindRecent = 'jfrc';
+ constexpr uint32 kRemainderSelection = 'jrsl';
+ 
+ constexpr size_t kPageSize = Listi::JobReportStore::kPageSize;
+@@ -209,9 +211,14 @@
+       .AddGlue()
+       .Add(close)
+       .End();
++  activityQuery = new BTextControl("activity-query", "Find in recent summaries:", "",
++                                   new BMessage(kFindRecent));
++  searchStatus = new BStringView("activity-search-status", "");
+   BLayoutBuilder::Group<>(recentGroup)
+       .AddGroup(B_HORIZONTAL, 4)
+       .AddGlue()
++      .Add(activityQuery)
++      .Add(searchStatus)
+       .Add(clear)
+       .End();
+   BLayoutBuilder::Group<>(this, B_VERTICAL, 3)
+@@ -238,6 +245,8 @@
+   jobs->SetTargetForItems(this);
+   active->SetTarget(this);
+   recent->SetTarget(this);
++  activityQuery->SetTarget(this);
++  activityQuery->SetToolTip("Enter literal text and press Enter to find the next matching summary.");
+   remainderFiles->SetTarget(this);
+   queueOrder->Menu()->SetTargetForItems(this);
+   for (auto button : {previous, next, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, reviewRemainder, cancelRetry, confirmRetry})
+@@ -378,6 +387,26 @@
+   if (selected == id)
+     Select(0);
+ }
++void JobResultsView::FindRecent() {
++  const std::string query = activityQuery->Text();
++  searchStatus->SetText("");
++  if (query.empty()) return;
++  const int32 count = recent->CountItems();
++  int32 index = recent->CurrentSelection();
++  for (int32 visited = 0; visited < count; ++visited) {
++    index = (index + 1) % count;
++    const auto *item = static_cast<ResultItem *>(recent->ItemAt(index));
++    const auto &row = rows.at(item->id);
++    if (std::string(item->Text()).find(query) != std::string::npos ||
++        row.receipt.find(query) != std::string::npos ||
++        row.notes.find(query) != std::string::npos) {
++      ShowReceipt(item->id);
++      return;
++    }
++  }
++  searchStatus->SetText("No match");
++}
++
+ void JobResultsView::ShowRecent() {
+   Select(0);
+   recent->ScrollTo(B_ORIGIN);
+@@ -682,6 +711,7 @@
+ 
+ void JobResultsView::MessageReceived(BMessage *m) {
+   switch (m->what) {
++  case kFindRecent: FindRecent(); break;
+   case kLoadSaved: LoadSaved(); break;
+   case kPreviewRetry: PreviewRetry(); break;
+   case kReviewRemainder: PreviewRemainder(); break;
+diff -ur a/src/JobResultsView.h b/src/JobResultsView.h
+--- a/src/JobResultsView.h	2026-12-06 06:38:38.524540538 +0100
++++ b/src/JobResultsView.h	2026-12-06 06:38:38.556541199 +0100
+@@ -16,6 +16,7 @@
+ class BListView;
+ class BStringItem;
+ class BTextView;
++class BTextControl;
+ namespace Listi {
+ std::string TimestampedActivity(const std::string &line);
+ }
+@@ -55,6 +56,9 @@
+     BMenuItem *pickerItem = nullptr;
+     bool canReorder = false;
+   };
++  void FindRecent();
++  BTextControl *activityQuery;
++  BStringView *searchStatus;
+   void DisplayRate();
+   BGroupView *ratePanel;
+   BStringView *destinationLabel, *rateLabel;

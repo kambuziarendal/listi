@@ -1,0 +1,78 @@
+diff -ur a/src/ChecksumManifestWindow.cpp b/src/ChecksumManifestWindow.cpp
+--- a/src/ChecksumManifestWindow.cpp	2026-12-06 13:36:44.351494027 +0100
++++ b/src/ChecksumManifestWindow.cpp	2026-12-06 13:36:44.387494769 +0100
+@@ -18,9 +18,12 @@
+ #include <StringView.h>
+ #include <TextControl.h>
+ #include <Window.h>
++#include <algorithm>
+ #include <atomic>
+ #include <charconv>
+ #include <memory>
++#include <limits>
++#include <string_view>
+ #include <thread>
+ 
+ namespace Listi {
+@@ -29,6 +32,21 @@
+ constexpr uint32 kRun = 'msgo', kDone = 'msdn', kStop = 'msst', kBrowse = 'msbr', kEdited = 'msed';
+ std::atomic<int> active{0};
+ 
++uint64_t ParsePartSize(std::string_view input) {
++  if (input.empty()) return 0;
++  uint64_t amount = 0;
++  const auto end = input.data() + input.size();
++  const auto parsed = std::from_chars(input.data(), end, amount);
++  if (parsed.ec != std::errc() || !amount) return 0;
++  auto suffix = input.substr(parsed.ptr - input.data());
++  suffix.remove_prefix(std::min(suffix.size(), suffix.find_first_not_of(" \t")));
++  uint64_t unit = 1;
++  if (suffix == "KiB") unit = 1024;
++  else if (suffix == "MiB") unit = 1024 * 1024;
++  else if (!suffix.empty() && suffix != "B") return 0;
++  return amount <= std::numeric_limits<uint64_t>::max() / unit ? amount * unit : 0;
++}
++
+ const char *ResultName(ChecksumStatus status) {
+   switch (status) {
+   case ChecksumStatus::Match: return "Match";
+@@ -90,12 +108,9 @@
+   const int64_t listedSize;
+   BStringView *partPlan = nullptr;
+   void UpdatePartPlan() {
+-    const std::string input = partSize->Text();
+-    uint64_t size = 0;
+-    const auto end = input.data() + input.size();
+-    const auto parsed = std::from_chars(input.data(), end, size);
+-    if (parsed.ec != std::errc() || parsed.ptr != end || size == 0)
+-      partPlan->SetText("Enter a positive part size in bytes.");
++    const auto size = ParsePartSize(partSize->Text());
++    if (!size)
++      partPlan->SetText("Enter a positive whole part size in B, KiB or MiB.");
+     else if (listedSize < 0)
+       partPlan->SetText("Part count unknown: no listed source size.");
+     else {
+@@ -139,11 +154,9 @@
+     }
+     uint64_t bytesPerPart = 0;
+     if (partSize) {
+-      const std::string field = partSize->Text();
+-      const char *end = field.data() + field.size();
+-      const auto parsed = std::from_chars(field.data(), end, bytesPerPart);
+-      if (parsed.ec != std::errc() || parsed.ptr != end || !bytesPerPart) {
+-        summary->SetText("Enter a positive whole number of bytes per part.");
++      bytesPerPart = ParsePartSize(partSize->Text());
++      if (!bytesPerPart) {
++        summary->SetText("Enter a positive whole part size in B, KiB or MiB.");
+         return;
+       }
+     }
+@@ -278,7 +291,7 @@
+       if (action == kReceipt) {
+         summary->SetText("Recheck delivered files and save a new manifest in the copy destination.");
+       } else if (action == kSplitFile) {
+-        partSize = new BTextControl("part size", "Part size (bytes):", "1048576", nullptr);
++        partSize = new BTextControl("part size", "Part size (B, KiB, MiB):", "1048576", nullptr);
+         partSize->SetModificationMessage(new BMessage(kPartPlan));
+         partPlan = new BStringView("file parts preview", "");
+         layout.Add(partSize).Add(partPlan);

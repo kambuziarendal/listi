@@ -1,0 +1,56 @@
+diff -ur a/src/Pane.cpp b/src/Pane.cpp
+--- a/src/Pane.cpp	2026-12-06 09:26:49.849183916 +0100
++++ b/src/Pane.cpp	2026-12-06 09:26:49.885184665 +0100
+@@ -598,6 +598,8 @@
+       return true;
+   return false;
+ }
++std::vector<std::string> Pane::RecentFolders() const { return sidebar->OrderedRecentFolders(); }
++
+ void Pane::ToggleTreeFocus() { sidebar->ToggleFocus(); }
+ bool Pane::CanToggleTree() const {
+   return !einn && (prefs.HasConfigurableSidebar() || mode != MillerMode);
+diff -ur a/src/Pane.h b/src/Pane.h
+--- a/src/Pane.h	2026-12-06 09:26:49.849183916 +0100
++++ b/src/Pane.h	2026-12-06 09:26:49.885184665 +0100
+@@ -96,7 +96,7 @@
+     const auto *entry = entries.OnlySelected();
+     return entry && !entry->unmountedDisk ? entry->path : "";
+   }
+-  const std::vector<std::string> &RecentFolders() const { return history.RecentFolders(); }
++  std::vector<std::string> RecentFolders() const;
+   const char *Path() const { return path.String(); }
+   std::vector<PaneEntry *> DisplayedRows() const;
+   const SelectionSummary &LastSelectionSummary() const { return lastSummary; }
+diff -ur a/src/PaneSidebar.cpp b/src/PaneSidebar.cpp
+--- a/src/PaneSidebar.cpp	2026-12-06 09:26:49.853183999 +0100
++++ b/src/PaneSidebar.cpp	2026-12-06 09:26:49.889184748 +0100
+@@ -480,12 +480,15 @@
+   else
+     favorites->DeselectAll();
+ }
++std::vector<std::string> PaneSidebar::OrderedRecentFolders() const {
++  return frequentFirst->Value() == B_CONTROL_ON ? history.FrequentFolders() : history.RecentFolders();
++}
++
+ void PaneSidebar::RefreshRecentFolders() {
+   if (visibleSidebar != SidebarMode::RecentFolders)
+     return;
+   ClearSidebarItems(*recentFolders);
+-  for (const auto &folder : frequentFirst->Value() == B_CONTROL_ON
+-                                ? history.FrequentFolders() : history.RecentFolders()) {
++  for (const auto &folder : OrderedRecentFolders()) {
+     auto label = Listi::LocationLeaf(folder);
+     if (label.empty())
+       label = folder;
+diff -ur a/src/PaneSidebar.h b/src/PaneSidebar.h
+--- a/src/PaneSidebar.h	2026-12-06 09:26:49.853183999 +0100
++++ b/src/PaneSidebar.h	2026-12-06 09:26:49.889184748 +0100
+@@ -35,6 +35,7 @@
+   void ShowTreePath();
+   void SetPlaces(const Listi::SavedPlaces &, bool writable);
+   void UpdateLocation();
++  std::vector<std::string> OrderedRecentFolders() const;
+   void RefreshShelf();
+   bool ContextMenu(BView *target, BPoint point);
+   bool HandleCommand(const BMessage &);

@@ -1,0 +1,40 @@
+diff -ur a/src/FolderCompareWindow.cpp b/src/FolderCompareWindow.cpp
+--- a/src/FolderCompareWindow.cpp	2026-12-06 09:07:23.992978856 +0100
++++ b/src/FolderCompareWindow.cpp	2026-12-06 09:07:31.601136619 +0100
+@@ -30,6 +30,8 @@
+ #include <Window.h>
+ #include <algorithm>
+ #include <atomic>
++#include <cstdint>
++#include <limits>
+ #include <memory>
+ #include <mutex>
+ #include <set>
+@@ -486,11 +488,18 @@
+         "\nDestination: " + Listi::DisplayPathBytes(result.Destination().canonical) +
+         "\nExisting files are never replaced or deleted. Only the following outputs will be created:";
+     std::set<std::string> folders;
++    uint64_t logicalBytes = 0;
++    bool knownBytes = true;
+     std::string omitted;
+     for (size_t i = 0; i < result.entries.size(); ++i) {
+       const auto &entry = result.entries[i];
+       if (entry.copyFile) {
+         pendingCopy.push_back(i);
++        const auto bytes = result.rightToLeft ? entry.rightBytes : entry.leftBytes;
++        if (bytes < 0 || uint64_t(bytes) > std::numeric_limits<uint64_t>::max() - logicalBytes)
++          knownBytes = false;
++        else
++          logicalBytes += uint64_t(bytes);
+         preview += "\n" + Listi::DisplayPathBytes(entry.relative) + " → " + Listi::DisplayPathBytes(entry.OutputRelative());
+         folders.insert(entry.copyFile->missingFolders.begin(), entry.copyFile->missingFolders.end());
+       } else if (entry.plan == Listi::ComparePlan::Review || entry.plan == Listi::ComparePlan::Conflict) {
+@@ -501,6 +510,8 @@
+           omitted += entry.detail.empty() ? Listi::ComparePlanLabel(entry.plan) : Listi::DisplayPathBytes(entry.detail);
+       }
+     }
++    preview += "\nPlanned output files: " + std::to_string(pendingCopy.size()) +
++        ". Logical source bytes: " + (knownBytes ? std::to_string(logicalBytes) : "unknown") + ".";
+     if (!folders.empty()) preview += "\nNew parent folders:";
+     for (const auto &folder : folders) preview += "\n" + Listi::DisplayPathBytes(folder);
+     if (!omitted.empty()) preview += "\nNot planned:" + omitted;

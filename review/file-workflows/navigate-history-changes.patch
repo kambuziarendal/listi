@@ -1,0 +1,70 @@
+diff -ur a/src/FolderHistoryWindow.cpp b/src/FolderHistoryWindow.cpp
+--- a/src/FolderHistoryWindow.cpp	2026-12-06 09:12:17.899070928 +0100
++++ b/src/FolderHistoryWindow.cpp	2026-12-06 09:12:17.967072337 +0100
+@@ -45,7 +45,7 @@
+ constexpr uint32 kOpen = 'fbop', kChoose = 'fbch', kChosen = 'fbcn', kSave = 'fbsv',
+     kCompare = 'fbcm', kLoad = 'fbld', kOlder = 'fbol', kNewer = 'fbnw', kSelect = 'fbse',
+     kPickFile = 'fbpf', kPickFolder = 'fbpd', kRestore = 'fbrs', kDone = 'fbdn',
+-    kProtect = 'fbpt', kUnprotect = 'fbup', kClean = 'fbcl',
++    kNextChange = 'fbnc', kProtect = 'fbpt', kUnprotect = 'fbup', kClean = 'fbcl',
+     kCancel = 'fbca', kRefresh = 'fbrf', kSuggest = 'fbsu', kConfirm = 'fbcf', kBack = 'fbbk';
+ std::atomic_int active{0};
+ 
+@@ -223,7 +223,8 @@
+     newer = Button("›", kNewer);
+     older->SetToolTip("Previous saved version");
+     newer->SetToolTip("Next saved version");
+-    controls.AddGroup(B_HORIZONTAL).Add(older).Add(timeline).Add(newer).End();
++    nextChange = Button("Next changed entry", kNextChange);
++    controls.AddGroup(B_HORIZONTAL).Add(older).Add(timeline).Add(newer).Add(nextChange).End();
+     list = new BListView("saved files");
+     list->SetSelectionMessage(new BMessage(kSelect));
+     controls.Add(new BScrollView("saved files scroll", list, 0, false, true));
+@@ -270,7 +271,7 @@
+ 
+   void AttachedToWindow() override {
+     BGroupView::AttachedToWindow();
+-    for (auto *button : {older, newer, choose, refresh, save, compare, protect, cleanup, cancel, one, all, confirm, back})
++    for (auto *button : {older, newer, nextChange, choose, refresh, save, compare, protect, cleanup, cancel, one, all, confirm, back})
+       if (button) button->SetTarget(this);
+     list->SetTarget(this);
+     timeline->SetTarget(this);
+@@ -295,6 +296,20 @@
+         Start(kOpen, path.Path());
+       break;
+     }
++    case kNextChange:
++      if (nextChange->IsEnabled() && !task && pendingPoint.empty() && !loaded.empty() && loaded == Wanted()) {
++        size_t index = size_t(list->CurrentSelection() + 1);
++        for (size_t remaining = rows.size(); remaining > 0; --remaining) {
++          if (index >= rows.size()) index = 0;
++          if (!rows[index].change.empty()) {
++            list->Select(index);
++            list->ScrollToSelection();
++            break;
++          }
++          ++index;
++        }
++      }
++      break;
+     case kSave: Start(kSave); break;
+     case kProtect:
+       if (protect && protect->IsEnabled() && loaded == Wanted())
+@@ -406,6 +421,8 @@
+     if (IsProtected()) label += " · Protected";
+     timeline->SetLabel(label.c_str());
+     timeline->SetEnabled(browse && points.size() > 1);
++    nextChange->SetEnabled(!task && pendingPoint.empty() && !loaded.empty() && loaded == id &&
++        std::any_of(rows.begin(), rows.end(), [](const HistoryRow &row) { return !row.change.empty(); }));
+     older->SetEnabled(browse && i > 0);
+     newer->SetEnabled(browse && size_t(i + 1) < points.size());
+     refresh->SetEnabled(!task && (!savedOnly || bool(store)));
+@@ -602,7 +619,7 @@
+   const std::string source;
+   const int32 panel;
+   const bool savedOnly;
+-  BButton *older, *newer, *refresh, *choose, *close = nullptr, *save = nullptr,
++  BButton *older, *newer, *nextChange, *refresh, *choose, *close = nullptr, *save = nullptr,
+           *compare = nullptr, *one = nullptr, *all = nullptr, *cancel = nullptr;
+   BButton *protect = nullptr, *cleanup = nullptr;
+   int32 removable = 0;

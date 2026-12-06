@@ -1,0 +1,38 @@
+diff -ur a/src/RecoveryReviewWindow.cpp b/src/RecoveryReviewWindow.cpp
+--- a/src/RecoveryReviewWindow.cpp	2026-12-06 08:37:01.795084204 +0100
++++ b/src/RecoveryReviewWindow.cpp	2026-12-06 08:37:01.835085030 +0100
+@@ -37,12 +37,6 @@
+   }
+ };
+ 
+-std::string DisplayPath(std::string path) {
+-  for (char &byte : path)
+-    if (static_cast<unsigned char>(byte) < ' ' || byte == 127) byte = '?';
+-  return path;
+-}
+-
+ class JournalWorker : public ReadWorker {
+   std::string folder;
+   std::shared_ptr<ReviewRead> read;
+@@ -75,7 +69,7 @@
+         const auto result = RunPartialCopy(*read->partial, hooks);
+         destination.Release();
+         if (result.completed == 1 && result.errors.empty() && !result.cancelled) {
+-          read->text = "Resumed copy delivered: " + DisplayPath(read->partial->destination);
++          read->text = "Resumed copy delivered: " + DisplayPathBytes(read->partial->destination);
+           if (!result.outcomes.empty()) read->text += "\n" + result.outcomes.front().detail;
+         } else {
+           read->text = result.cancelled ? "Resume cancelled." : "Resume did not confirm delivery.";
+@@ -183,9 +177,9 @@
+     check->SetEnabled(false);
+     resume->SetEnabled(false);
+     const auto &copy = *reviewed;
+-    auto description = "Source: " + DisplayPath(copy.source) +
+-        "\nDestination: " + DisplayPath(copy.destination) +
+-        "\nPrivate part: " + DisplayPath(copy.stage) + "\n\nListi will verify " +
++    auto description = "Source: " + DisplayPathBytes(copy.source) +
++        "\nDestination: " + DisplayPathBytes(copy.destination) +
++        "\nPrivate part: " + DisplayPathBytes(copy.stage) + "\n\nListi will verify " +
+         std::to_string(copy.stageIdentity.st_size) + " existing bytes, then copy the missing " +
+         std::to_string(copy.space.stageGrowth) +
+         " source bytes. The destination must remain unused.\n\n" + copy.space.Requirement(" remaining bytes") +

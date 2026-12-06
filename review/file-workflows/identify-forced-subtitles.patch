@@ -1,0 +1,23 @@
+diff -ur a/src/ArchiveSubtitles.cpp b/src/ArchiveSubtitles.cpp
+--- a/src/ArchiveSubtitles.cpp	2026-12-06 11:32:13.501268810 +0100
++++ b/src/ArchiveSubtitles.cpp	2026-12-06 11:32:13.533269474 +0100
+@@ -37,14 +37,17 @@
+   return text;
+ }
+ 
+-// Use only an explicit final code, e.g. Film.es.srt, Film_es.srt or
+-// Film.en-US.vtt. The audio language on the item does not identify captions.
++// Use an explicit language code, optionally followed by the .forced role, e.g.
++// Film.es.srt, Film_es.srt or Film.en-US.forced.vtt. The audio language on the item does not identify captions.
+ bool MatchesLanguage(const std::string &leaf, const std::string &language) {
+   if (!PlainLine(leaf, 255) || leaf.front() == '.' || leaf.find_first_of("/\\") != leaf.npos)
+     return false;
+   const auto dot = leaf.rfind('.');
+   if (dot == leaf.npos) return false;
+   auto stem = Lower(leaf.substr(0, dot));
++  constexpr std::string_view forced = ".forced";
++  if (stem.size() > forced.size() && stem.compare(stem.size() - forced.size(), forced.size(), forced) == 0)
++    stem.resize(stem.size() - forced.size());
+   auto boundary = stem.find_last_of("._-");
+   auto code = stem.substr(boundary + 1);
+   if (code.size() == 2 && boundary != stem.npos && stem[boundary] != '.') {

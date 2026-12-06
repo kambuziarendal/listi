@@ -1,0 +1,72 @@
+diff -urN a/src/CatalogNameChanges.h b/src/CatalogNameChanges.h
+--- a/src/CatalogNameChanges.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/CatalogNameChanges.h	2026-12-06 08:17:49.475181294 +0100
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "DisplayPathBytes.h"
++#include <set>
++#include <string_view>
++#include <vector>
++
++namespace Listi {
++inline std::string CatalogNameChanges(const std::vector<std::string>& before,
++                                      const std::vector<std::string>& after) {
++  using Names = std::set<std::string_view>;
++  const Names previous(before.begin(), before.end()), current(after.begin(), after.end());
++  auto difference = [](const Names& from, const Names& other, const char* label) {
++    size_t count = 0;
++    std::string examples;
++    for (auto path : from) {
++      if (other.count(path)) continue;
++      if (++count <= 5) examples += "\n  " + DisplayPathBytes(std::string(path));
++    }
++    return std::string(label) + std::to_string(count) + examples +
++           (count > 5 ? "\n  …" : "");
++  };
++  return difference(current, previous, "Newly recorded: ") + "\n" +
++         difference(previous, current, "No longer recorded: ") +
++         "\nCompared relative paths only, not file contents or identities.";
++}
++}
+diff -urN a/src/OfflineCatalogWindow.cpp b/src/OfflineCatalogWindow.cpp
+--- a/src/OfflineCatalogWindow.cpp	2026-12-06 08:17:49.471181210 +0100
++++ b/src/OfflineCatalogWindow.cpp	2026-12-06 08:17:49.507181964 +0100
+@@ -1,5 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ #include "OfflineCatalog.h"
++#include "CatalogNameChanges.h"
++#include <Alert.h>
+ #include "DisplayPathBytes.h"
+ #include "MessageStore.h"
+ #include "ReadWorker.h"
+@@ -77,7 +79,7 @@
+   std::shared_ptr<CaptureResult> result = std::make_shared<CaptureResult>();
+   ReadWorker *reader = nullptr;
+   int64 serial = 0;
+-  bool capturing = false;
++  bool capturing = false, reviewingRefresh = false;
+ 
+   void UpdateButtons() {
+     capture->SetLabel(catalog.root.empty() ? "Catalog folder" : "Replace catalog");
+@@ -157,6 +159,7 @@
+         return;
+       }
+       ++serial;
++      reviewingRefresh = refreshing;
+       capturing = true;
+       UpdateButtons();
+       status->SetText("Cataloging filenames…");
+@@ -167,9 +170,12 @@
+       capturing = false;
+       try {
+         if (!result->error.empty()) throw std::runtime_error(result->error);
++        const auto changes = reviewingRefresh ? CatalogNameChanges(catalog.names, result->catalog.names) : std::string();
+         result->catalog.Save(file);
+         catalog = std::move(result->catalog);
+         Lookup();
++        if (reviewingRefresh)
++          (new BAlert("Catalog refresh", changes.c_str(), "Close"))->Go(nullptr);
+       } catch (const SettingsReplacedError &e) {
+         catalog = std::move(result->catalog);
+         Lookup();

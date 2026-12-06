@@ -1,0 +1,143 @@
+diff -ur a/src/DuplicateReview.h b/src/DuplicateReview.h
+--- a/src/DuplicateReview.h	2026-12-06 06:58:40.677231659 +0100
++++ b/src/DuplicateReview.h	2026-12-06 06:58:40.701232150 +0100
+@@ -6,10 +6,12 @@
+ namespace Listi {
+ constexpr uint32_t kFindDuplicates = 'dupf';
+ enum class DuplicateMode { Contents, ExactName, Size };
++enum class XmpFinding { NotExamined, Missing, Present, Unverified };
+ struct DuplicateFile {
+   std::string path;
+   struct stat revision;
+   std::string attributeComparison, xmpComparison;
++  XmpFinding xmpFinding = XmpFinding::NotExamined;
+ };
+ struct DuplicateReview {
+   std::vector<std::vector<DuplicateFile>> groups;
+diff -ur a/src/DuplicateReviewWindow.cpp b/src/DuplicateReviewWindow.cpp
+--- a/src/DuplicateReviewWindow.cpp	2026-12-06 06:58:40.677231659 +0100
++++ b/src/DuplicateReviewWindow.cpp	2026-12-06 06:58:40.701232150 +0100
+@@ -2,6 +2,7 @@
+ #include "DuplicateReview.h"
+ #include "ThemeTextView.h"
+ #include <Button.h>
++#include <CheckBox.h>
+ #include <FilePanel.h>
+ #include <LayoutBuilder.h>
+ #include <ListView.h>
+@@ -68,6 +69,29 @@
+   }
+   return text;
+ }
++std::string MissingXmpReport(const DuplicateReview &review) {
++  std::string paths;
++  size_t missing = 0, unknown = 0, unchecked = 0;
++  for (const auto &group : review.groups) {
++    for (const auto &file : group) {
++      switch (file.xmpFinding) {
++      case XmpFinding::Missing:
++        if (++missing <= 2000) paths += "\n" + DisplayPath(file.path);
++        break;
++      case XmpFinding::Unverified: ++unknown; break;
++      case XmpFinding::NotExamined: ++unchecked; break;
++      case XmpFinding::Present: break;
++      }
++    }
++  }
++  std::string text = "Missing XMP among verified duplicate groups: " + std::to_string(missing)
++      + "\nUnverified: " + std::to_string(unknown) + "; not examined for XMP: " + std::to_string(unchecked);
++  if (review.skipped)
++    text += "\nIncomplete duplicate scan: " + std::to_string(review.skipped)
++        + " skipped. First issue: " + DisplayPath(review.firstIssue);
++  if (missing > 2000) text += "\nOnly the first 2,000 matching paths are shown.";
++  return text + paths;
++}
+ struct Task {
+   std::atomic_bool cancel{false};
+   std::mutex mutex;
+@@ -76,6 +100,7 @@
+ 
+ class ReviewWindow : public BWindow {
+   BListView *folders;
++  BCheckBox *missingXmp;
+   BRadioButton *contents, *exactName, *size;
+   DuplicateMode mode = DuplicateMode::Contents;
+   BTextView *results;
+@@ -84,6 +109,7 @@
+   std::unique_ptr<BFilePanel> picker;
+   std::shared_ptr<Task> task;
+   void Controls() {
++    missingXmp->SetEnabled(!task && mode == DuplicateMode::Contents);
+     contents->SetEnabled(!task);
+     exactName->SetEnabled(!task);
+     size->SetEnabled(!task);
+@@ -103,6 +129,7 @@
+       mode = selected;
+       results->SetText("Match mode changed. Run a new scan.");
+     }
++    Controls();
+     // A click queued just after Scan may already have changed a radio button.
+     // Keep the visible selection consistent with the mode captured by the worker.
+     switch (mode) {
+@@ -117,12 +144,15 @@
+       task = std::make_shared<Task>();
+       ++active;
+       try {
+-        std::thread([state = task, roots = paths, mode = mode, reply = BMessenger(this)] {
++        std::thread([state = task, roots = paths, mode = mode,
++                     onlyMissing = mode == DuplicateMode::Contents && missingXmp->Value() == B_CONTROL_ON,
++                     reply = BMessenger(this)] {
+           std::string report;
+           try {
+             TransferControl control;
+             control.proceed = [&] { return !state->cancel; };
+-            report = Report(ReviewDuplicates(roots, control, mode));
++            const auto review = ReviewDuplicates(roots, control, mode);
++            report = onlyMissing ? MissingXmpReport(review) : Report(review);
+           } catch (const Cancelled &) { report = "Scan canceled. No results shown."; }
+           catch (const std::exception &e) { report = std::string("Incomplete scan: ") + e.what(); }
+           {
+@@ -151,6 +181,7 @@
+     contents = new BRadioButton("duplicate contents", "Same contents (SHA-256)", new BMessage(kContents));
+     exactName = new BRadioButton("duplicate exact name", "Same file name (exact)", new BMessage(kExactName));
+     size = new BRadioButton("duplicate size", "Same file size (bytes)", new BMessage(kSize));
++    missingXmp = new BCheckBox("missing xmp", "Report only duplicate images missing XMP", nullptr);
+     add = new BButton("add duplicate folders", "Add folders…", new BMessage(kAdd));
+     remove = new BButton("Remove from scan", new BMessage(kRemove));
+     scan = new BButton("scan duplicate folders", "Scan", new BMessage(kScan));
+@@ -162,6 +193,7 @@
+     results->SetText("Add local folders to review.");
+     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(B_USE_WINDOW_SPACING)
+         .AddGroup(B_HORIZONTAL).Add(contents).Add(exactName).Add(size).AddGlue().End()
++        .Add(missingXmp)
+         .Add(roots, 0).AddGroup(B_HORIZONTAL).Add(add).Add(remove).AddGlue().Add(cancel).Add(scan).End()
+         .Add(new BScrollView("verified groups", results, 0, false, true));
+     contents->SetValue(B_CONTROL_ON);
+diff -ur a/src/DuplicateSidecars.cpp b/src/DuplicateSidecars.cpp
+--- a/src/DuplicateSidecars.cpp	2026-12-06 06:58:40.677231659 +0100
++++ b/src/DuplicateSidecars.cpp	2026-12-06 06:58:40.701232150 +0100
+@@ -36,6 +36,9 @@
+       checkFolder();
+       const auto found = byStem.find(file.path.substr(0, file.path.rfind('.')));
+       if (found == byStem.end()) {
++        CheckNamed(root, "/", file.path.substr(1), file.revision);
++        checkFolder();
++        file.xmpFinding = XmpFinding::Missing;
+         file.xmpComparison = "none found";
+         continue;
+       }
+@@ -54,9 +57,13 @@
+         CheckNamed(root, "/", reference->path.substr(1), reference->revision);
+         file.xmpComparison = referenceDigest == digest ? "bytes match reference" : "bytes differ from reference";
+       }
++      file.xmpFinding = XmpFinding::Present;
+       file.xmpComparison += ": " + sidecar.path;
+     } catch (const Cancelled &) { throw; }
+-    catch (const std::exception &e) { file.xmpComparison = std::string("not verified: ") + e.what(); }
++    catch (const std::exception &e) {
++      file.xmpFinding = XmpFinding::Unverified;
++      file.xmpComparison = std::string("not verified: ") + e.what();
++    }
+   }
+ }
+ }

@@ -1,0 +1,264 @@
+diff --git a/src/MainWindow.cpp b/src/MainWindow.cpp
+index b1d28ab..f084066 100644
+--- a/src/MainWindow.cpp
++++ b/src/MainWindow.cpp
+@@ -69,6 +69,7 @@
+ #include "SearchWindow.h"
+ #include "OfflineCatalog.h"
+ #include "PathListPanel.h"
++#include "ClipboardLock.h"
+ #include "ShelfController.h"
+ #include "ShelfWindow.h"
+ #include "ShelfCollections.h"
+@@ -730,6 +731,31 @@ class MainWindow : public Listi::WorkingWindow {
+         PostMainWindowNotice(e.what());
+       }
+       break;
++    case Listi::kPastePathPanel: try {
++      auto &panel = split->Panel(source);
++      auto &pane = *panes[source];
++      if (panel.Current() != PanelPage::Files || !pane.LocationValid() ||
++          pane.IsSearchList() || pane.IsScanning() || pane.Path()[0] != '/')
++        throw std::runtime_error("Open a local working folder first.");
++      std::string text;
++      {
++        Listi::ClipboardLock lock(be_clipboard);
++        const auto *data = be_clipboard->Data();
++        const void *bytes = nullptr;
++        ssize_t size = 0;
++        if (!data || data->FindData("text/plain", B_MIME_TYPE, &bytes, &size) != B_OK ||
++            size <= 0 || size_t(size) > Listi::MaxPastedPathBytes)
++          throw std::runtime_error("Copy a plain-text list of paths (up to 1 MiB) first.");
++        text.assign(static_cast<const char *>(bytes), size_t(size));
++      }
++      panel.OpenPathList({}, pane.Path(), Listi::PathListFormat::Lines, std::move(text));
++      split->RefreshPanels();
++      split->Focus();
++      break;
++    } catch (const std::exception &e) {
++      PostMainWindowNotice(e.what());
++      break;
++    }
+     case Listi::kImportLineList:
+     case Listi::kImportPathList: try {
+       if (pathListFolder && pathListFolder->IsShowing()) {
+@@ -1217,6 +1243,7 @@ public:
+     const bool filePage = page == PanelPage::Files;
+     menu->FindItem(kPeekFolder)->SetEnabled(filePage && Listi::CanPeekSelectedFolder(pane));
+     const bool localFolder = filePage && pane.LocationValid() && !pane.IsSearchList() && path[0] == '/';
++    menu->FindItem(Listi::kPastePathPanel)->SetEnabled(localFolder && !pane.IsScanning());
+     for (auto command : {Listi::kAlbumView, Listi::kAudiobooksView, Listi::kPodcastsView})
+       menu->FindItem(command)->SetEnabled(localFolder);
+     menu->FindItem(Listi::kFolderPlay)->SetEnabled(localFolder && prefs.embeddedPlayback);
+diff --git a/src/MainWindowMenu.cpp b/src/MainWindowMenu.cpp
+index e8865fa..62a049f 100644
+--- a/src/MainWindowMenu.cpp
++++ b/src/MainWindowMenu.cpp
+@@ -287,6 +287,7 @@ void MainWindowMenu::AddListiMenu() {
+   AddCommand(view, "Find files...", kSearch, 'F', B_SHIFT_KEY);
+   AddCommand(view, "Offline file catalog...", kOfflineCatalog);
+   AddCommand(view, "Find similar files…", kFindSimilar);
++  AddCommand(view, "Paste paths as panel…", Listi::kPastePathPanel);
+   AddCommand(view, "Import selected line-separated path list…", Listi::kImportLineList);
+   AddCommand(view, "Import selected NUL path list…", Listi::kImportPathList);
+   AddCommand(view, "Compare folders...", kCompareFolders);
+diff --git a/src/PanelTools.cpp b/src/PanelTools.cpp
+index 74da51a..f4e247f 100644
+--- a/src/PanelTools.cpp
++++ b/src/PanelTools.cpp
+@@ -123,10 +123,10 @@ void PanelTools::OpenFlat(const std::shared_ptr<Shelf> &shelf) {
+          CreateFlatView(BMessenger(Window()), shelf, files.Path(), pane));
+ }
+ 
+-void PanelTools::OpenPathList(SearchHit list, std::string folder, PathListFormat format) {
++void PanelTools::OpenPathList(SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> pasted) {
+   if (current == PanelPage::Files)
+     Open(PanelPage::Imported,
+-         CreatePathListPanel(BMessenger(Window()), pane, std::move(list), std::move(folder), format));
++         CreatePathListPanel(BMessenger(Window()), pane, std::move(list), std::move(folder), format, std::move(pasted)));
+ }
+ 
+ bool PanelTools::OpenCollection(const ShelfCollection &saved, const std::string &store) {
+diff --git a/src/PanelTools.h b/src/PanelTools.h
+index 742abb9..4cd6e62 100644
+--- a/src/PanelTools.h
++++ b/src/PanelTools.h
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: MIT
+ #pragma once
++#include <optional>
+ 
+ #include <GroupView.h>
+ #include <Messenger.h>
+@@ -37,7 +38,7 @@ public:
+   void EnableTools(bool enabled);
+   void FocusCurrent();
+   void OpenFlat(const std::shared_ptr<Shelf> &shelf);
+-  void OpenPathList(SearchHit list, std::string folder, PathListFormat format);
++  void OpenPathList(SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> pasted = {});
+   bool OpenHistory(const char *source);
+   bool OpenCollection(const ShelfCollection &, const std::string &store);
+   bool OpenSearch(const BMessage &store);
+diff --git a/src/PathList.cpp b/src/PathList.cpp
+index 369a719..e50b0b0 100644
+--- a/src/PathList.cpp
++++ b/src/PathList.cpp
+@@ -36,6 +36,38 @@ void ResolveEntry(const std::string &prefix, const std::string &entry, PathListR
+ }
+ }
+ 
++PathListResult ResolvePastedPaths(std::string_view text, const std::string &folder,
++                                  const std::function<bool()> &cancelled) {
++  PathListResult result;
++  if (text.empty() || text.size() > MaxPastedPathBytes || text.find('\0') != text.npos) {
++    result.incomplete = "Expected nonempty plain text up to 1 MiB without NUL bytes.";
++    return result;
++  }
++  char root[PATH_MAX];
++  struct stat dir;
++  if (folder.empty() || folder.front() != '/' || !realpath(folder.c_str(), root) ||
++      stat(root, &dir) || !S_ISDIR(dir.st_mode)) {
++    result.incomplete = "Working folder is unavailable.";
++    return result;
++  }
++  const std::string prefix = std::string(root) == "/" ? "/" : std::string(root) + "/";
++  size_t count = 0;
++  while (!text.empty()) {
++    if (cancelled()) { result.incomplete = "Cancelled."; break; }
++    const auto end = text.find('\n');
++    auto line = text.substr(0, end);
++    if (end != text.npos && !line.empty() && line.back() == '\r') line.remove_suffix(1);
++    if (line.empty() || line.size() >= PATH_MAX || ++count > 5000) {
++      result.incomplete = "Empty or overlong path, or more than 5000 paths.";
++      break;
++    }
++    ResolveEntry(prefix, std::string(line), result);
++    if (end == text.npos) break;
++    text.remove_prefix(end + 1);
++  }
++  return result;
++}
++
+ PathListResult ReadPathList(const SearchHit &list, const std::string &folder,
+                             PathListFormat format, const std::function<bool()> &cancelled) {
+   PathListResult result;
+diff --git a/src/PathList.h b/src/PathList.h
+index a95a3ba..3ceae55 100644
+--- a/src/PathList.h
++++ b/src/PathList.h
+@@ -3,6 +3,7 @@
+ #include "DisplayPathBytes.h"
+ #include "FileSearch.h"
+ #include <vector>
++#include <string_view>
+ 
+ namespace Listi {
+ enum class PathListFormat { Nul, Lines };
+@@ -11,6 +12,9 @@ struct PathListResult {
+   std::vector<std::string> problems;
+   std::string incomplete;
+ };
++inline constexpr size_t MaxPastedPathBytes = 1024 * 1024;
++PathListResult ResolvePastedPaths(std::string_view text, const std::string &folder,
++                                  const std::function<bool()> &cancelled);
+ PathListResult ReadPathList(const SearchHit &list, const std::string &folder,
+                             PathListFormat format, const std::function<bool()> &cancelled);
+ }
+diff --git a/src/PathListPanel.cpp b/src/PathListPanel.cpp
+index 8825144..df85ed2 100644
+--- a/src/PathListPanel.cpp
++++ b/src/PathListPanel.cpp
+@@ -24,12 +24,13 @@ class PathListPanel : public BGroupView {
+   SearchHit list;
+   std::string folder;
+   PathListFormat format;
++  std::optional<std::string> pasted;
+   PathListResult result;
+   std::atomic<bool> cancelled{false};
+   std::thread worker;
+ public:
+-  PathListPanel(BMessenger owner, int32 pane, SearchHit file, std::string root, PathListFormat encoding)
+-      : BGroupView("imported path list", B_VERTICAL), list(std::move(file)), folder(std::move(root)), format(encoding) {
++  PathListPanel(BMessenger owner, int32 pane, SearchHit file, std::string root, PathListFormat encoding, std::optional<std::string> text)
++      : BGroupView("imported path list", B_VERTICAL), list(std::move(file)), folder(std::move(root)), format(encoding), pasted(std::move(text)) {
+     rows = new SearchResultsView(owner, pane, true);
+     status = new WrappedLabel("import status", "Reading path list…");
+     problems = new BTextView("import problems");
+@@ -55,7 +56,10 @@ public:
+     close->SetTarget(Window());
+     try {
+       worker = std::thread([this, target = BMessenger(this)] {
+-        try { result = ReadPathList(list, folder, format, [this] { return cancelled.load(); }); }
++        try {
++          auto stop = [this] { return cancelled.load(); };
++          result = pasted ? ResolvePastedPaths(*pasted, folder, stop) : ReadPathList(list, folder, format, stop);
++        }
+         catch (const std::exception &e) { result.incomplete = e.what(); }
+         BMessage done('ipdn');
+         target.SendMessage(&done, static_cast<BHandler *>(nullptr), 1000000);
+@@ -74,8 +78,9 @@ public:
+       for (const auto &hit : result.hits) rows->Add(hit);
+       std::string summary = result.incomplete.empty() ? "List read: " : "Incomplete list: " + result.incomplete + " ";
+       summary += std::to_string(result.hits.size()) + " available, " +
+-                 std::to_string(result.problems.size()) + " unresolved. Producer status unknown.";
+-      summary += format == PathListFormat::Lines ? " Format: LF." : " Format: NUL.";
++                 std::to_string(result.problems.size()) + " unresolved.";
++      summary += pasted ? " Source: clipboard." : " Producer status unknown.";
++      if (!pasted) summary += format == PathListFormat::Lines ? " Format: LF." : " Format: NUL.";
+       summary += "\nWorking folder: " + DisplayPathBytes(folder);
+       status->SetMessage(summary.c_str());
+       if (!result.problems.empty()) {
+@@ -109,7 +114,7 @@ public:
+   }
+ };
+ }
+-BView *CreatePathListPanel(BMessenger owner, int32 pane, SearchHit list, std::string folder, PathListFormat format) {
+-  return new PathListPanel(owner, pane, std::move(list), std::move(folder), format);
++BView *CreatePathListPanel(BMessenger owner, int32 pane, SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> pasted) {
++  return new PathListPanel(owner, pane, std::move(list), std::move(folder), format, std::move(pasted));
+ }
+ }
+diff --git a/src/PathListPanel.h b/src/PathListPanel.h
+index 501c665..56774d6 100644
+--- a/src/PathListPanel.h
++++ b/src/PathListPanel.h
+@@ -1,9 +1,10 @@
+ // SPDX-License-Identifier: MIT
+ #pragma once
++#include <optional>
+ #include "PathList.h"
+ #include <Messenger.h>
+ class BView;
+ namespace Listi {
+-constexpr uint32 kImportPathList = 'ipls', kImportLineList = 'iplf', kImportFromFolder = 'ipfd';
+-BView *CreatePathListPanel(BMessenger owner, int32 pane, SearchHit list, std::string folder, PathListFormat format);
++constexpr uint32 kPastePathPanel = 'plcp', kImportPathList = 'ipls', kImportLineList = 'iplf', kImportFromFolder = 'ipfd';
++BView *CreatePathListPanel(BMessenger owner, int32 pane, SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> pasted = {});
+ }
+diff --git a/tests/path-list.cpp b/tests/path-list.cpp
+index 805d5d0..c26c555 100644
+--- a/tests/path-list.cpp
++++ b/tests/path-list.cpp
+@@ -52,6 +52,22 @@ int main() {
+   fs::rename(list, root / "previous");
+   std::ofstream(list) << "replacement";
+   assert(!read().incomplete.empty() && read().hits.empty());
++  auto paste = [&](const std::string &text) {
++    return Listi::ResolvePastedPaths(text, folder.string(), [] { return false; });
++  };
++  const std::string clipboard = literal + "\r\n" + (folder / "ordinary").string() + "\nmissing";
++  auto pasted = paste(clipboard);
++  assert(pasted.incomplete.empty() && pasted.hits.size() == 2 && pasted.problems == first.problems);
++  assert(pasted.hits[0].path == folder / literal && pasted.hits[1].path == folder / "ordinary");
++  assert(lstat(pasted.hits[1].path.c_str(), &st) == 0 && pasted.hits[1].node == int64_t(st.st_ino));
++  assert(paste("./ordinary").hits.size() == 1);
++  assert(paste("ordinary\n").incomplete.empty());
++  assert(!paste("ordinary\n\n").incomplete.empty());
++  assert(paste(std::string("ordinary\n\0hidden", 16)).hits.empty());
++  assert(!paste(std::string(Listi::MaxPastedPathBytes + 1, 'a')).incomplete.empty());
++  assert(!Listi::ResolvePastedPaths("ordinary", folder.string(), [] { return true; }).incomplete.empty());
++  assert(!fs::exists(folder / "missing"));
++  std::cout << "Clipboard: LF/CRLF, final unterminated line, literal paths, resolved identity, missing, NUL, limit and cancel passed\n";
+   fs::remove_all(root);
+   std::cout << "Complete and truncated NUL input, explicit folder, newline, missing and replaced list: passed\n";
+ }

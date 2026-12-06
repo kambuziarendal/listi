@@ -1,0 +1,33 @@
+diff -ur a/src/DuplicateReviewWindow.cpp b/src/DuplicateReviewWindow.cpp
+--- a/src/DuplicateReviewWindow.cpp	2026-12-06 07:03:26.415082794 +0100
++++ b/src/DuplicateReviewWindow.cpp	2026-12-06 07:03:26.451083532 +0100
+@@ -14,6 +14,8 @@
+ #include <ctime>
+ #include <memory>
+ #include <mutex>
++#include <limits>
++#include <set>
+ #include <thread>
+ 
+ namespace Listi {
+@@ -52,6 +54,20 @@
+       text += "Name: " + DisplayPath(path.substr(path.rfind('/') + 1));
+     } else
+       text += std::to_string(group.front().revision.st_size) + " bytes each";
++    if (review.mode == DuplicateMode::Contents) {
++      std::set<std::pair<dev_t, ino_t>> objects;
++      for (const auto &file : group)
++        objects.emplace(file.revision.st_dev, file.revision.st_ino);
++      const uintmax_t extra = objects.size() - 1;
++      const uintmax_t bytes = group.front().revision.st_size;
++      text += "\nDistinct files: " + std::to_string(objects.size()) +
++              ". Logical bytes beyond one copy: ";
++      if (extra && bytes > std::numeric_limits<uintmax_t>::max() / extra)
++        text += "too large to total";
++      else
++        text += std::to_string(extra * bytes);
++      text += " (not a free-space estimate).";
++    }
+     for (const auto &file : group) {
+       if (displayed++ >= 2000) return text + "\nDisplay limit: only the first 2,000 paths are shown.";
+       tm local{};

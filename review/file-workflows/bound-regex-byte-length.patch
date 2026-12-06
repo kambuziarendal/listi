@@ -1,0 +1,16 @@
+diff -ur a/src/BoundedNameRegex.h b/src/BoundedNameRegex.h
+--- a/src/BoundedNameRegex.h	2026-12-06 12:37:54.662774098 +0100
++++ b/src/BoundedNameRegex.h	2026-12-06 12:37:54.698774842 +0100
+@@ -29,8 +29,10 @@
+ 
+ private:
+   static std::string CheckPattern(std::string_view query) {
+-    if (query.size() > 128)
+-      return "Use at most 128 bytes.";
++    constexpr size_t maxPatternBytes = 128;
++    if (query.size() > maxPatternBytes)
++      return "Pattern is " + std::to_string(query.size()) + " bytes; maximum is " +
++             std::to_string(maxPatternBytes) + " bytes.";
+     // Counted repeats can expand during compilation. Backreferences can
+     // force the native matcher to backtrack on the UI thread.
+     for (size_t i = 0; i < query.size(); ++i) {

@@ -1,0 +1,15 @@
+diff -u -r a/src/SearchWindow.cpp b/src/SearchWindow.cpp
+--- a/src/SearchWindow.cpp	2026-12-06 10:13:16.951064258 +0100
++++ b/src/SearchWindow.cpp	2026-12-06 10:13:16.987065005 +0100
+@@ -953,8 +953,9 @@
+     case kSearchResultPicked: {
+       const auto *hit = results->SelectedHit();
+       const bool any = results->CurrentSelection() != nullptr;
+-      selected->SetText(hit ? hit->path.c_str() : any ? "Multiple results selected" : "");
+-      selected->SetToolTip(hit ? hit->path.c_str() : "");
++      const std::string displayPath = hit ? DisplayPathBytes(hit->path) : "";
++      selected->SetText(hit ? displayPath.c_str() : any ? "Multiple results selected" : "");
++      selected->SetToolTip(displayPath.c_str());
+       preview->SetEnabled(any);
+       show->SetEnabled(hit != nullptr);
+       break;

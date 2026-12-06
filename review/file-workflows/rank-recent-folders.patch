@@ -1,0 +1,197 @@
+diff --git a/src/NavigationHistory.h b/src/NavigationHistory.h
+index a1ab9d8..65283e6 100644
+--- a/src/NavigationHistory.h
++++ b/src/NavigationHistory.h
+@@ -4,6 +4,7 @@
+ #include <algorithm>
+ #include <cstdint>
+ #include <map>
++#include <limits>
+ #include <optional>
+ #include <string>
+ #include <utility>
+@@ -43,6 +44,14 @@ public:
+   int PendingTarget() const { return waiting ? destination : -1; }
+   int Position() const { return cursor; }
+   const std::vector<std::string> &RecentFolders() const { return recentFolders; }
++  std::vector<std::string> FrequentFolders() const {
++    auto ranked = recentFolders;
++    // Recency breaks ties without changing the list used by other callers.
++    std::stable_sort(ranked.begin(), ranked.end(), [&](const auto &left, const auto &right) {
++      return visitCounts.at(left) > visitCounts.at(right);
++    });
++    return ranked;
++  }
+   void Begin(int64_t serial, const std::string &requested, int target = -1,
+              bool unresolved = false) {
+     pending = serial;
+@@ -58,6 +67,7 @@ public:
+       detached = true;
+       return true;
+     }
++    const bool changedFolder = cursor < 0 || visits[cursor].path != resolved;
+     if (destination >= 0 && destination < int(visits.size())) {
+       cursor = destination;
+       visits[cursor].path = resolved;
+@@ -72,13 +82,17 @@ public:
+     // The volume overview is navigable but is not itself a folder.
+     if (resolved != "@disks" && resolved.rfind("@query:", 0) != 0 &&
+         resolved.rfind("@set-query:", 0) != 0 &&
+-        (recentFolders.empty() || recentFolders.front() != resolved)) {
++        changedFolder) {
++      auto &count = visitCounts[resolved];
++      if (count < std::numeric_limits<uint64_t>::max()) ++count;
+       auto previous = std::find(recentFolders.begin(), recentFolders.end(), resolved);
+       if (previous != recentFolders.end())
+         recentFolders.erase(previous);
+       recentFolders.insert(recentFolders.begin(), resolved);
+-      if (recentFolders.size() > Limit)
++      if (recentFolders.size() > Limit) {
++        visitCounts.erase(recentFolders.back());
+         recentFolders.pop_back();
++      }
+     }
+     return true;
+   }
+@@ -93,6 +107,8 @@ public:
+       if (i == destination) destination = -1;
+       else if (destination > i) --destination;
+     }
++    for (const auto &path : recentFolders)
++      if (GitHubPath(path)) visitCounts.erase(path);
+     recentFolders.erase(std::remove_if(recentFolders.begin(), recentFolders.end(), GitHubPath),
+                         recentFolders.end());
+   }
+@@ -102,6 +118,7 @@ private:
+   std::vector<Visit> visits;
+   // Visit order is independent of the Back/Forward branch and its cursor.
+   std::vector<std::string> recentFolders;
++  std::map<std::string, uint64_t> visitCounts;
+   int cursor = -1, destination = -1;
+   int64_t pending = 0;
+   bool waiting = false, detached = false;
+diff --git a/src/PaneSidebar.cpp b/src/PaneSidebar.cpp
+index f81feb6..e9445db 100644
+--- a/src/PaneSidebar.cpp
++++ b/src/PaneSidebar.cpp
+@@ -3,6 +3,7 @@
+ #include "FolderTree.h"
+ #include "FlatView.h"
+ #include <Button.h>
++#include <CheckBox.h>
+ #include "NavigationHistory.h"
+ #include "Pane.h"
+ #include "Shelf.h"
+@@ -25,7 +26,7 @@
+ namespace {
+ constexpr uint32 kFavoriteNavigate = 'fnav', kRecentNavigate = 'rnav',
+                  kRemoveShortcut = 'prms', kRemoveShelfEntry = 'sfre',
+-                 kSidebarShelfDrop = 'sfsd';
++                 kSidebarShelfDrop = 'sfsd', kRecentOrder = 'rfrq';
+ 
+ constexpr const char *kPlaceCommands[] = {
+     "Save this place...", "Rename this saved place...", "Forget this saved place..."};
+@@ -216,7 +217,10 @@ PaneSidebar::PaneSidebar(Pane &pane, int32 paneId, BMenu &goMenu,
+   recentFolders = new DestinationList(&pane, "recent folders", kRecentNavigate);
+   auto recentScroll =
+       new Listi::AdaptiveScrollView("recent folders scroll", recentFolders, true);
+-  navigationCard()->GroupLayout()->AddView(recentScroll);
++  auto *recentCard = navigationCard();
++  frequentFirst = new BCheckBox("recent frequency", "Most visited first", new BMessage(kRecentOrder));
++  recentCard->GroupLayout()->AddView(frequentFirst);
++  recentCard->GroupLayout()->AddView(recentScroll);
+   InstallSidebarInput(this, this);
+   CardLayout()->SetVisibleItem(0);
+   UpdatePlaces();
+@@ -224,6 +228,7 @@ PaneSidebar::PaneSidebar(Pane &pane, int32 paneId, BMenu &goMenu,
+ 
+ void PaneSidebar::AttachedToWindow() {
+   BCardView::AttachedToWindow();
++  frequentFirst->SetTarget(&pane);
+   placesMenu->SetTargetForItems(&pane);
+   for (auto *card = ChildAt(0); card; card = card->NextSibling()) {
+     if (auto *button = dynamic_cast<BButton *>(card->FindView("recently modified")))
+@@ -454,7 +459,8 @@ void PaneSidebar::SetPlaces(const Listi::SavedPlaces &value, bool writable) {
+   }
+   favoriteScroll->InvalidateLayout();
+   if (pane.Window())
+-    placesMenu->SetTargetForItems(&pane);
++    frequentFirst->SetTarget(&pane);
++  placesMenu->SetTargetForItems(&pane);
+   UpdatePlaces();
+ }
+ void PaneSidebar::UpdatePlaces() {
+@@ -478,7 +484,8 @@ void PaneSidebar::RefreshRecentFolders() {
+   if (visibleSidebar != SidebarMode::RecentFolders)
+     return;
+   ClearSidebarItems(*recentFolders);
+-  for (const auto &folder : history.RecentFolders()) {
++  for (const auto &folder : frequentFirst->Value() == B_CONTROL_ON
++                                ? history.FrequentFolders() : history.RecentFolders()) {
+     auto label = Listi::LocationLeaf(folder);
+     if (label.empty())
+       label = folder;
+@@ -557,6 +564,9 @@ bool PaneSidebar::HandleCommand(const BMessage &message) {
+     OpenDestination(destination);
+     break;
+   }
++  case kRecentOrder:
++    RefreshRecentFolders();
++    break;
+   case kRecentNavigate: {
+     if (visibleSidebar != SidebarMode::RecentFolders)
+       break;
+diff --git a/src/PaneSidebar.h b/src/PaneSidebar.h
+index 3cfe03f..7af498b 100644
+--- a/src/PaneSidebar.h
++++ b/src/PaneSidebar.h
+@@ -7,6 +7,7 @@
+ #include <CardView.h>
+ #include <memory>
+ 
++class BCheckBox;
+ class BListView;
+ class BMenu;
+ class BMenuItem;
+@@ -47,6 +48,7 @@ private:
+   Listi::ShelfSnapshot renderedShelf;
+   FolderTree *tree;
+   BListView *favorites, *recentFolders, *shelfList;
++  BCheckBox *frequentFirst;
+   BScrollView *favoriteScroll;
+   BMenu *placesMenu;
+   Listi::SavedPlaces places;
+diff --git a/tests/navigation-history.cpp b/tests/navigation-history.cpp
+index cad640f..e69dcce 100644
+--- a/tests/navigation-history.cpp
++++ b/tests/navigation-history.cpp
+@@ -129,6 +129,29 @@ int main() {
+     bounded.Complete(100 + i, bounded.At(i), true);
+   }
+   check(bounded.Back() == -1 && bounded.Forward() == 1, "bounded history stops at oldest retained visit");
++  NavigationHistory ranked;
++  auto openRanked = [&](const std::string &path, bool success = true) {
++    ranked.Begin(++serial, path);
++    ranked.Complete(serial, path, success);
++  };
++  for (const auto *path : {"A", "B", "A", "C", "C", "C"}) openRanked(path);
++  openRanked("missing", false);
++  check(ranked.RecentFolders() == std::vector<std::string>({"C", "A", "B"}) &&
++        ranked.FrequentFolders() == std::vector<std::string>({"A", "C", "B"}),
++        "successful revisits rank first without counting reloads or failed visits");
++  openRanked("B");
++  check(ranked.FrequentFolders() == std::vector<std::string>({"B", "A", "C"}),
++        "equal frequency uses most recent visit");
++  openRanked("@disks"); openRanked("B");
++  check(ranked.FrequentFolders().size() == 3, "volume overview is not ranked");
++  for (int i = 0; i < 64; ++i) openRanked("folder" + std::to_string(i));
++  openRanked("B"); openRanked("folder63");
++  check(ranked.FrequentFolders().size() == NavigationHistory::Limit &&
++        ranked.FrequentFolders().front() == "folder63",
++        "eviction forgets old frequency when a folder returns");
++  check(signedIn.FrequentFolders() == signedIn.RecentFolders() &&
++        other.FrequentFolders() == std::vector<std::string>({"Other"}),
++        "logout and pane isolation also apply to ranking");
+   std::cout << checks << " checks, " << failures << " failures" << std::endl;
+   return failures ? 1 : 0;
+ }

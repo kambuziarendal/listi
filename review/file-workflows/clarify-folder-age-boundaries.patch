@@ -1,0 +1,53 @@
+diff -ur a/src/FolderSize.cpp b/src/FolderSize.cpp
+--- a/src/FolderSize.cpp	2026-12-06 11:18:16.107906200 +0100
++++ b/src/FolderSize.cpp	2026-12-06 11:18:16.147907029 +0100
+@@ -13,11 +13,13 @@
+ #include <vector>
+ 
+ namespace Listi {
+-void ModificationAges::Count(timespec modified, time_t scanTime, uint64_t bytes) {
++void ModificationAges::Count(timespec modified, timespec scanTime, uint64_t bytes) {
+   size_t band = 4;
+-  if (scanTime != time_t(-1) && modified.tv_nsec >= 0 && modified.tv_nsec < 1000000000 &&
++  if (scanTime.tv_nsec >= 0 && modified.tv_nsec >= 0 && modified.tv_nsec < 1000000000 &&
+       (modified.tv_sec != 0 || modified.tv_nsec != 0)) {
+-    const double seconds = std::difftime(scanTime, modified.tv_sec);
++    // Compare completed seconds; borrow one if the fractional part is negative.
++    const double seconds = std::difftime(scanTime.tv_sec, modified.tv_sec) -
++                           (scanTime.tv_nsec < modified.tv_nsec ? 1 : 0);
+     if (seconds < 0)
+       band = 3;
+     else if (seconds < 30 * 86400)
+@@ -62,7 +64,10 @@
+ 
+ class Scan {
+ public:
+-  explicit Scan(const std::atomic_bool &stop) : stop(stop) {}
++  explicit Scan(const std::atomic_bool &stop) : stop(stop) {
++    if (clock_gettime(CLOCK_REALTIME, &scanTime) != 0)
++      scanTime.tv_nsec = -1;
++  }
+ 
+   FolderSizeResult Run(const std::string &path, const struct stat &expected) {
+     if (path.empty() || path.front() != '/' || !S_ISDIR(expected.st_mode)) {
+@@ -139,7 +144,7 @@
+ 
+ private:
+   const std::atomic_bool &stop;
+-  const time_t scanTime = std::time(nullptr);
++  timespec scanTime{};
+   FolderSizeResult result;
+   FolderSizeEntry *current = nullptr;
+   dev_t volume = 0;
+diff -ur a/src/FolderSize.h b/src/FolderSize.h
+--- a/src/FolderSize.h	2026-12-06 11:18:16.107906200 +0100
++++ b/src/FolderSize.h	2026-12-06 11:18:16.147907029 +0100
+@@ -43,7 +43,7 @@
+   std::array<ModificationBand, 5> bands{{
+       {"Under 30 days"}, {"30 to under 365 days"}, {"365 days or more"},
+       {"Future date"}, {"Unknown date"}}};
+-  void Count(timespec modified, time_t scanTime, uint64_t bytes);
++  void Count(timespec modified, timespec scanTime, uint64_t bytes);
+ };
+ struct FolderSizeResult : FolderSizeCounts {
+   ModificationAges ages;

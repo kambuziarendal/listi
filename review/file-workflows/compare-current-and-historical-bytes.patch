@@ -1,0 +1,187 @@
+diff -urN a/src/ByteDifference.h b/src/ByteDifference.h
+--- a/src/ByteDifference.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/ByteDifference.h	2026-12-06 09:47:17.834666275 +0100
+@@ -0,0 +1,39 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <algorithm>
++#include <string>
++#include <string_view>
++
++namespace Listi {
++inline std::string ByteAt(std::string_view contents, size_t offset) {
++  if (offset == contents.size()) return "[end of file]";
++  constexpr char digits[] = "0123456789ABCDEF";
++  const auto byte = static_cast<unsigned char>(contents[offset]);
++  return {'0', 'x', digits[byte >> 4], digits[byte & 0xf]};
++}
++
++inline std::string ByteContext(std::string_view bytes, size_t offset) {
++  const size_t radius = 4;
++  const size_t start = offset > radius ? offset - radius : 0;
++  const size_t end = offset + std::min(bytes.size() - offset, radius + 1);
++  std::string text = start ? "… " : "";
++  for (size_t i = start; i < end; ++i) {
++    if (i != start) text += ' ';
++    const auto hex = ByteAt(bytes, i).substr(2);
++    text += i == offset ? "[" + hex + "]" : hex;
++  }
++  if (offset == bytes.size()) text += text.empty() ? "[EOF]" : " [EOF]";
++  if (end < bytes.size()) text += " …";
++  return text;
++}
++
++inline std::string InspectBytes(std::string_view left, std::string_view right) {
++  const auto [leftByte, rightByte] = std::mismatch(left.begin(), left.end(), right.begin(), right.end());
++  if (leftByte == left.end() && rightByte == right.end())
++    return "No byte difference. The file contents are identical.";
++  const auto offset = static_cast<size_t>(leftByte - left.begin());
++  return "First byte difference at offset " + std::to_string(offset) + " (zero-based)." +
++         "\nLeft: " + ByteAt(left, offset) + "\nRight: " + ByteAt(right, offset) +
++         "\nLeft context: " + ByteContext(left, offset) + "\nRight context: " + ByteContext(right, offset);
++}
++}
+diff -urN a/src/FolderCompareInspection.cpp b/src/FolderCompareInspection.cpp
+--- a/src/FolderCompareInspection.cpp	2026-12-06 09:47:17.806665694 +0100
++++ b/src/FolderCompareInspection.cpp	2026-12-06 09:47:17.834666275 +0100
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: MIT
+ #include "FolderCompareInspection.h"
++#include "ByteDifference.h"
+ #include "DisplayPathBytes.h"
+ #include "FolderCompare.h"
+ #include "PlainUtf8.h"
+@@ -62,37 +63,6 @@
+   return inspection;
+ }
+ 
+-std::string ByteAt(std::string_view contents, size_t offset) {
+-  if (offset == contents.size()) return "[end of file]";
+-  constexpr char digits[] = "0123456789ABCDEF";
+-  const auto byte = static_cast<unsigned char>(contents[offset]);
+-  return {'0', 'x', digits[byte >> 4], digits[byte & 0xf]};
+-}
+-
+-std::string ByteContext(std::string_view bytes, size_t offset) {
+-  const size_t radius = 4;
+-  const size_t start = offset > radius ? offset - radius : 0;
+-  const size_t end = offset + std::min(bytes.size() - offset, radius + 1);
+-  std::string text = start ? "… " : "";
+-  for (size_t i = start; i < end; ++i) {
+-    if (i != start) text += ' ';
+-    const auto hex = ByteAt(bytes, i).substr(2);
+-    text += i == offset ? "[" + hex + "]" : hex;
+-  }
+-  if (offset == bytes.size()) text += text.empty() ? "[EOF]" : " [EOF]";
+-  if (end < bytes.size()) text += " …";
+-  return text;
+-}
+-
+-std::string InspectBytes(std::string_view left, std::string_view right) {
+-  const auto [leftByte, rightByte] = std::mismatch(left.begin(), left.end(), right.begin(), right.end());
+-  if (leftByte == left.end() && rightByte == right.end())
+-    return "No byte difference. The file contents are identical.";
+-  const auto offset = static_cast<size_t>(leftByte - left.begin());
+-  return "First byte difference at offset " + std::to_string(offset) + " (zero-based)." +
+-         "\nLeft: " + ByteAt(left, offset) + "\nRight: " + ByteAt(right, offset) +
+-         "\nLeft context: " + ByteContext(left, offset) + "\nRight context: " + ByteContext(right, offset);
+-}
+ void VerifyRoot(const ComparedFolder &root) {
+   struct stat current;
+   const char *error = "A compared folder changed. Run the comparison again.";
+diff -urN a/src/FolderHistoryWindow.cpp b/src/FolderHistoryWindow.cpp
+--- a/src/FolderHistoryWindow.cpp	2026-12-06 09:47:17.806665694 +0100
++++ b/src/FolderHistoryWindow.cpp	2026-12-06 09:47:17.838666358 +0100
+@@ -1,5 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ #include "FolderHistory.h"
++#include "ByteDifference.h"
++#include "DisplayPathBytes.h"
+ #include "LeafName.h"
+ #include "InspectorContent.h"
+ #include "InspectorPhoto.h"
+@@ -43,7 +45,7 @@
+ namespace {
+ namespace fs = std::filesystem;
+ constexpr uint32 kOpen = 'fbop', kChoose = 'fbch', kChosen = 'fbcn', kSave = 'fbsv',
+-    kCompare = 'fbcm', kLoad = 'fbld', kOlder = 'fbol', kNewer = 'fbnw', kSelect = 'fbse',
++    kCompareBytes = 'fbby', kCompare = 'fbcm', kLoad = 'fbld', kOlder = 'fbol', kNewer = 'fbnw', kSelect = 'fbse',
+     kPickFile = 'fbpf', kPickFolder = 'fbpd', kRestore = 'fbrs', kDone = 'fbdn',
+     kProtect = 'fbpt', kUnprotect = 'fbup', kClean = 'fbcl',
+     kCancel = 'fbca', kRefresh = 'fbrf', kSuggest = 'fbsu', kConfirm = 'fbcf', kBack = 'fbbk';
+@@ -235,6 +237,7 @@
+       if (!savedOnly) {
+         save = Button("Save version", kSave);
+         compare = Button("Compare with current", kCompare);
++        compareBytes = Button("Compare bytes with current…", kCompareBytes);
+         protect = Button("Protect version", kProtect);
+         cleanup = Button("Clean up versions…", kClean);
+         controls.AddGroup(B_HORIZONTAL).Add(protect).Add(cleanup).AddGlue().End();
+@@ -252,7 +255,7 @@
+       SetViewVisible(confirmRow, false);
+       actions = new BGroupView(B_HORIZONTAL);
+       auto buttons = BLayoutBuilder::Group<>(actions, B_HORIZONTAL);
+-      if (save) buttons.Add(save).Add(compare);
++      if (save) buttons.Add(save).Add(compare).Add(compareBytes);
+       buttons.Add(cancel).AddGlue().Add(one).Add(all);
+       controls.Add(actions, 0);
+     }
+@@ -270,7 +273,7 @@
+ 
+   void AttachedToWindow() override {
+     BGroupView::AttachedToWindow();
+-    for (auto *button : {older, newer, choose, refresh, save, compare, protect, cleanup, cancel, one, all, confirm, back})
++    for (auto *button : {older, newer, choose, refresh, save, compare, compareBytes, protect, cleanup, cancel, one, all, confirm, back})
+       if (button) button->SetTarget(this);
+     list->SetTarget(this);
+     timeline->SetTarget(this);
+@@ -312,9 +315,10 @@
+         if (alert->Go() == 1) Start(kClean);
+       }
+       break;
++    case kCompareBytes:
+     case kCompare:
+       if (compare && !task && !loaded.empty() && loaded == Wanted() && SelectedFile())
+-        Start(kCompare, {}, SelectedFile()->path);
++        Start(m->what, {}, SelectedFile()->path);
+       break;
+     case kCancel:
+       if (task) {
+@@ -423,6 +427,7 @@
+       all->SetEnabled(!task && !loaded.empty() && loaded == id);
+       one->SetEnabled(all->IsEnabled() && SelectedFile());
+       if (compare) compare->SetEnabled(one->IsEnabled());
++      if (compareBytes) compareBytes->SetEnabled(one->IsEnabled());
+     }
+   }
+   void Pick(bool restore, const std::string &file) {
+@@ -495,6 +500,11 @@
+               work->store = std::move(history);
+             } else if (action == kLoad) {
+               work->rows = DescribeVersion(*history, id, previous, work->notice, work->cancel);
++            } else if (action == kCompareBytes) {
++              const auto saved = history->ReadSavedFile(id, file, Inspector::TextLimit);
++              const auto current = history->ReadCurrentFile(file, Inspector::TextLimit);
++              work->notice = DisplayPathBytes(file) + "\nLeft: saved version. Right: current file.\n" +
++                  InspectBytes(saved, current);
+             } else if (action == kCompare) {
+               work->file = (fs::path(history->SourcePath()) / file).string();
+               work->saved = ReadComparison([&] {
+@@ -564,6 +574,8 @@
+                               : points.empty() ? 0 : int32(points.size()) - 1);
+       if (points.empty()) Status("No versions saved yet.");
+       else Start(kLoad);
++    } else if (kind == kCompareBytes && !work->failed && loading == Wanted()) {
++      (new BAlert("Compare saved and current bytes", work->notice.c_str(), "Close"))->Go(nullptr);
+     } else if (kind == kCompare && !work->failed) {
+       ShowComparison(work->file, loading, work->saved, work->current);
+     } else if (kind == kSuggest && !work->failed && loading == Wanted()) {
+@@ -603,7 +615,7 @@
+   const int32 panel;
+   const bool savedOnly;
+   BButton *older, *newer, *refresh, *choose, *close = nullptr, *save = nullptr,
+-          *compare = nullptr, *one = nullptr, *all = nullptr, *cancel = nullptr;
++          *compare = nullptr, *compareBytes = nullptr, *one = nullptr, *all = nullptr, *cancel = nullptr;
+   BButton *protect = nullptr, *cleanup = nullptr;
+   int32 removable = 0;
+   BMessage snapshot;

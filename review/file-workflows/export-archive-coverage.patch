@@ -1,0 +1,243 @@
+diff -ur a/src/DuplicateReview.cpp b/src/DuplicateReview.cpp
+--- a/src/DuplicateReview.cpp	2026-12-06 07:56:26.280613118 +0100
++++ b/src/DuplicateReview.cpp	2026-12-06 07:56:54.105185616 +0100
+@@ -3,6 +3,8 @@
+ #include "DuplicateAttributes.h"
+ #include "CrossFolderDuplicates.h"
+ #include "DisplayPathBytes.h"
++#include "ExclusiveFileOutput.h"
++#include "NamedEntry.h"
+ #include "DuplicateSidecars.h"
+ #include <optional>
+ #include "ChecksumManifest.h"
+@@ -176,7 +178,8 @@
+   return std::move(scan.result);
+ }
+ 
+-std::string ReviewArchiveCoverage(const std::vector<std::string> &folders, const TransferControl &control) {
++std::string ReviewArchiveCoverage(const std::vector<std::string> &folders, const TransferControl &control,
++                                  std::string *fullReport) {
+   for (const auto &folder : folders) Available(folder);
+   const auto roots = DistinctReviewRoots(folders);
+   Descriptor root(open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+@@ -239,29 +242,41 @@
+     if (!file.digest.empty()) digests.insert(file.digest);
+ 
+   size_t covered = 0, missing = 0, unknown = 0;
+-  std::string rows;
++  std::string rows, allRows;
+   for (const auto &file : source.files) {
+     control.Check();
+     const char *label;
+-    if (!source.treeChanged && !archive.treeChanged && !file.digest.empty() && digests.count(file.digest)) {
++    const bool matched = !source.treeChanged && !archive.treeChanged && !file.digest.empty() && digests.count(file.digest);
++    if (matched) {
+       ++covered;
+-      continue;
+-    }
+-    if (source.treeChanged || file.digest.empty() || archive.skipped) {
++      label = "Matched: ";
++    } else if (source.treeChanged || file.digest.empty() || archive.skipped) {
+       ++unknown;
+       label = "Unknown: ";
+     } else {
+       ++missing;
+       label = "No content match: ";
+     }
+-    if (missing + unknown <= 2000) rows += "\n" + std::string(label) + DisplayPathBytes(file.path);
++    if (fullReport) allRows += "\n" + std::string(label) + DisplayPathBytes(file.path, PathByteDisplay::QuotedLiteral);
++    if (!matched && missing + unknown <= 2000) rows += "\n" + std::string(label) + DisplayPathBytes(file.path);
+   }
+   std::string text = "Source: " + DisplayPathBytes(roots[0]) + "\nArchive: " + DisplayPathBytes(roots[1]) +
+       "\nObserved regular files (SHA-256): " + std::to_string(covered) + " matched, " +
+       std::to_string(missing) + " without a content match, " + std::to_string(unknown) + " unknown.";
+   if (source.skipped) text += "\nIncomplete source: " + DisplayPathBytes(source.firstIssue);
+   if (archive.skipped) text += "\nIncomplete archive: " + DisplayPathBytes(archive.firstIssue);
++  const std::string footer = "\nContents at scan time only; links are not followed. Not proof of an independent backup.";
++  if (fullReport) *fullReport = text + allRows + footer + "\n";
+   if (missing + unknown > 2000) text += "\nOnly the first 2,000 unmatched or unknown paths are shown.";
+-  return text + rows + "\nContents at scan time only; links are not followed. Not proof of an independent backup.";
++  return text + rows + footer;
++}
++
++void SaveArchiveCoverage(const std::string &folder, const std::string &leaf, const std::string &report) {
++  if (folder.empty() || folder.front() != '/') throw std::runtime_error("Choose a local destination folder.");
++  ValidateEntryLeaf(leaf);
++  Destination output((folder == "/" ? "/" : folder + "/") + leaf);
++  SaveExclusiveFile(output.directory.Descriptor(), leaf, 0600,
++      [&](int fd) { WriteOutputBytes(fd, report.data(), report.size()); },
++      [&] { output.directory.Verify(); });
+ }
+ }
+diff -ur a/src/DuplicateReview.h b/src/DuplicateReview.h
+--- a/src/DuplicateReview.h	2026-12-06 07:56:26.280613118 +0100
++++ b/src/DuplicateReview.h	2026-12-06 07:56:26.316613859 +0100
+@@ -20,7 +20,9 @@
+ 
+ DuplicateReview ReviewDuplicates(const std::vector<std::string> &folders, const TransferControl & = {},
+                                  DuplicateMode mode = DuplicateMode::Contents);
+-std::string ReviewArchiveCoverage(const std::vector<std::string> &folders, const TransferControl &);
++std::string ReviewArchiveCoverage(const std::vector<std::string> &folders, const TransferControl &,
++                                  std::string *fullReport = nullptr);
++void SaveArchiveCoverage(const std::string &folder, const std::string &leaf, const std::string &report);
+ void OpenDuplicateReview(const std::string &current);
+ bool DuplicateReviewBusy();
+ }
+diff -ur a/src/DuplicateReviewWindow.cpp b/src/DuplicateReviewWindow.cpp
+--- a/src/DuplicateReviewWindow.cpp	2026-12-06 07:56:26.280613118 +0100
++++ b/src/DuplicateReviewWindow.cpp	2026-12-06 07:56:54.109185699 +0100
+@@ -4,6 +4,8 @@
+ #include <CheckBox.h>
+ #include "ThemeTextView.h"
+ #include <Button.h>
++#include <StringView.h>
++#include "ExclusiveFileOutput.h"
+ #include <FilePanel.h>
+ #include <LayoutBuilder.h>
+ #include <ListView.h>
+@@ -20,6 +22,7 @@
+ 
+ namespace Listi {
+ namespace {
++constexpr uint32 kPickReport = 'dcpr', kSaveReport = 'dcsr';
+ constexpr uint32 kAdd = 'duad', kChosen = 'duch', kRemove = 'durm', kSelection = 'duse',
+                  kCoverage = 'ducv', kScan = 'dusc', kCancel = 'duca', kDone = 'dudn', kContents = 'duhc', kExactName = 'dunm', kSize = 'dusz';
+ std::atomic<int> active{0};
+@@ -73,11 +76,23 @@
+ struct Task {
+   std::atomic_bool cancel{false};
+   std::mutex mutex;
+-  std::string report;
++  std::string report, fullReport;
+ };
+ 
+ class ReviewWindow : public BWindow {
+   BListView *folders;
++  BButton *exportReport;
++  BStringView *exportStatus;
++  std::unique_ptr<BFilePanel> savePanel;
++  std::string fullReport;
++  int64 generation = 0;
++  void ClearExport() {
++    savePanel.reset();
++    fullReport.clear();
++    ++generation;
++    exportReport->SetEnabled(false);
++    exportStatus->SetText("");
++  }
+   BCheckBox *crossFolder;
+   BRadioButton *contents, *exactName, *size;
+   DuplicateMode mode = DuplicateMode::Contents;
+@@ -101,12 +116,14 @@
+   }
+   void Add(const std::string &path) {
+     if (std::find(paths.begin(), paths.end(), path) != paths.end()) return;
++    ClearExport();
+     paths.push_back(path);
+     folders->AddItem(new BStringItem(DisplayPath(path).c_str()));
+     results->SetText("Choose Scan to review these folders.");
+   }
+   void SelectMode(DuplicateMode selected) {
+     if (!task && mode != selected) {
++      ClearExport();
+       mode = selected;
+       results->SetText("Match mode changed. Run a new scan.");
+     }
+@@ -122,6 +139,7 @@
+   void Start(bool checkArchive = false) {
+     if (task || paths.empty() || (checkArchive && paths.size() != 2)) return;
+     try {
++      ClearExport();
+       task = std::make_shared<Task>();
+       ++active;
+       try {
+@@ -132,7 +150,7 @@
+             TransferControl control;
+             control.proceed = [&] { return !state->cancel; };
+             if (checkArchive)
+-              report = ReviewArchiveCoverage(roots, control);
++              report = ReviewArchiveCoverage(roots, control, &state->fullReport);
+             else {
+               if (cross) {
+                 for (const auto &path : roots)
+@@ -147,7 +165,7 @@
+                 report = "Only content groups with paths in both folders. Not proof of an independent backup.\n" + report;
+             }
+           } catch (const Cancelled &) { report = "Scan canceled. No results shown."; }
+-          catch (const std::exception &e) { report = std::string("Incomplete scan: ") + e.what(); }
++          catch (const std::exception &e) { state->fullReport.clear(); report = std::string("Incomplete scan: ") + e.what(); }
+           {
+             std::lock_guard<std::mutex> lock(state->mutex);
+             state->report = std::move(report);
+@@ -178,6 +196,9 @@
+     crossFolder = new BCheckBox("cross-folder groups", "Only verified matches spanning both folders", nullptr);
+     add = new BButton("add duplicate folders", "Add folders…", new BMessage(kAdd));
+     remove = new BButton("Remove from scan", new BMessage(kRemove));
++    exportReport = new BButton("export coverage", "Save complete coverage report…", new BMessage(kPickReport));
++    exportReport->SetEnabled(false);
++    exportStatus = new BStringView("coverage save status", "");
+     coverage = new BButton("archive coverage", "Check first folder against second archive", new BMessage(kCoverage));
+     scan = new BButton("scan duplicate folders", "Scan", new BMessage(kScan));
+     cancel = new BButton("Cancel scan", new BMessage(kCancel));
+@@ -188,7 +209,7 @@
+     results->SetText("Add local folders to review.");
+     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(B_USE_WINDOW_SPACING)
+         .AddGroup(B_HORIZONTAL).Add(contents).Add(exactName).Add(size).AddGlue().End()
+-        .Add(crossFolder).Add(coverage)
++        .Add(crossFolder).AddGroup(B_HORIZONTAL).Add(coverage).Add(exportReport).End().Add(exportStatus)
+         .Add(roots, 0).AddGroup(B_HORIZONTAL).Add(add).Add(remove).AddGlue().Add(cancel).Add(scan).End()
+         .Add(new BScrollView("verified groups", results, 0, false, true));
+     contents->SetValue(B_CONTROL_ON);
+@@ -223,6 +244,7 @@
+     case kRemove: {
+       int32 i = folders->CurrentSelection();
+       if (!task && i >= 0) {
++        ClearExport();
+         paths.erase(paths.begin() + i);
+         delete folders->RemoveItem(i);
+         results->SetText("Folders changed. Run a new scan.");
+@@ -234,6 +256,35 @@
+     case kExactName: SelectMode(DuplicateMode::ExactName); break;
+     case kSize: SelectMode(DuplicateMode::Size); break;
+     case kSelection: Controls(); break;
++    case kPickReport: {
++      if (task || fullReport.empty()) return;
++      if (savePanel && savePanel->IsShowing()) { savePanel->Show(); return; }
++      BMessenger target(this);
++      BMessage save(kSaveReport);
++      save.AddInt64("snapshot", generation);
++      savePanel = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false, &save);
++      savePanel->SetSaveText("archive-coverage.txt");
++      savePanel->Show();
++      break;
++    }
++    case kSaveReport: {
++      if (task || fullReport.empty() || m->GetInt64("snapshot", -1) != generation) return;
++      try {
++        entry_ref ref;
++        const char *leaf;
++        if (m->FindRef("directory", &ref) != B_OK || m->FindString("name", &leaf) != B_OK)
++          throw std::runtime_error("No save destination.");
++        BPath folder(&ref);
++        if (folder.InitCheck() != B_OK) throw std::runtime_error("Destination unavailable.");
++        SaveArchiveCoverage(folder.Path(), leaf, fullReport);
++        exportStatus->SetText("Complete coverage report saved.");
++      } catch (const OutputNotConfirmed &e) {
++        exportStatus->SetText((std::string("Save not confirmed: ") + e.what()).c_str());
++      } catch (const std::exception &e) {
++        exportStatus->SetText((std::string("Report not saved: ") + e.what()).c_str());
++      }
++      break;
++    }
+     case kCoverage: Start(true); break;
+     case kScan: Start(); break;
+     case kCancel:
+@@ -245,6 +296,8 @@
+       auto finished = std::move(task);
+       std::lock_guard<std::mutex> lock(finished->mutex);
+       results->SetText(finished->cancel ? "Scan canceled. No results shown." : finished->report.c_str());
++      if (!finished->cancel) fullReport = std::move(finished->fullReport);
++      exportReport->SetEnabled(!fullReport.empty());
+       Controls();
+       break;
+     }

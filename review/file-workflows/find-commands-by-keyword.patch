@@ -1,0 +1,50 @@
+diff -ur a/src/CommandPalette.cpp b/src/CommandPalette.cpp
+--- a/src/CommandPalette.cpp	2026-12-06 08:47:22.459936595 +0100
++++ b/src/CommandPalette.cpp	2026-12-06 08:47:22.491937269 +0100
+@@ -11,6 +11,7 @@
+ #include <TextControl.h>
+ #include <TextView.h>
+ #include <Window.h>
++#include <algorithm>
+ #include <set>
+ 
+ namespace Listi {
+@@ -51,11 +52,27 @@
+     filtered = query->Text();
+     while (list->CountItems()) delete list->RemoveItem(int32(0));
+     matches.clear();
++    std::vector<std::string> words;
++    for (auto pos = filtered.find_first_not_of(" \t"); pos != filtered.npos;
++         pos = filtered.find_first_not_of(" \t", pos)) {
++      const auto end = filtered.find_first_of(" \t", pos);
++      words.push_back(filtered.substr(pos, end - pos));
++      if (end == filtered.npos) break;
++      pos = end;
++    }
++    // Keep the original first choice for Enter whenever the whole phrase matches.
++    std::vector<size_t> scattered;
+     for (size_t i = 0; i < choices.size(); ++i) {
+-      if (!filtered.empty() && BString(choices[i].label.c_str()).IFindFirst(filtered.c_str()) < 0) continue;
+-      matches.push_back(i);
+-      list->AddItem(new BStringItem(choices[i].label.c_str()));
++      const BString label(choices[i].label.c_str());
++      if (filtered.empty() || label.IFindFirst(filtered.c_str()) >= 0)
++        matches.push_back(i);
++      else if (words.size() >= 2 && std::all_of(words.begin(), words.end(),
++          [&](const std::string &word) { return label.IFindFirst(word.c_str()) >= 0; }))
++        scattered.push_back(i);
+     }
++    matches.insert(matches.end(), scattered.begin(), scattered.end());
++    for (const auto index : matches)
++      list->AddItem(new BStringItem(choices[index].label.c_str()));
+     if (!matches.empty()) list->Select(0);
+     status->SetText(matches.empty() ? "No matches" : "↑ ↓ to select, Enter to open, Esc to cancel");
+   }
+@@ -73,6 +90,7 @@
+                 B_MODAL_SUBSET_WINDOW_FEEL, B_AUTO_UPDATE_SIZE_LIMITS),
+         owner(&parent), choices(std::move(items)) {
+     query = new BTextControl("palette query", "Search:", "", nullptr);
++    query->SetToolTip("Search words in any order. Exact phrases appear first.");
+     query->SetModificationMessage(new BMessage(kFilterPalette));
+     list = new BListView("palette results");
+     list->SetInvocationMessage(new BMessage(kChooseResult));

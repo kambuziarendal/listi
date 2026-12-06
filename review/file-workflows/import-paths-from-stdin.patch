@@ -1,0 +1,142 @@
+diff -urN a/packaging/ListiPaths.cpp b/packaging/ListiPaths.cpp
+--- a/packaging/ListiPaths.cpp	1970-01-01 01:00:00.000000000 +0100
++++ b/packaging/ListiPaths.cpp	2026-12-06 07:42:59.155964168 +0100
+@@ -0,0 +1,33 @@
++// SPDX-License-Identifier: MIT
++#include "../src/StdinPathRequest.h"
++#include <Application.h>
++#include <Roster.h>
++#include <cstdio>
++#include <cstring>
++#include <limits.h>
++#include <unistd.h>
++
++int main(int argc, char **) {
++  if (argc != 1 || isatty(STDIN_FILENO)) {
++    std::fputs("Usage: producer | listi-paths   (one path per line)\n", stderr);
++    return 2;
++  }
++  char folder[PATH_MAX];
++  if (!getcwd(folder, sizeof(folder))) { std::perror("Working directory"); return 1; }
++  char bytes[Listi::kStdinPathsLimit + 1];
++  const size_t count = std::fread(bytes, 1, sizeof(bytes), stdin);
++  if (std::ferror(stdin)) { std::perror("Read path list"); return 1; }
++  if (!Listi::ValidStdinPaths(std::string(bytes, count))) {
++    std::fputs("Expected nonempty LF-separated paths, up to 32 KiB, without NUL.\n", stderr);
++    return 2;
++  }
++  BApplication client("application/x-vnd.Kambuzi-ListiPaths");
++  BMessage request(Listi::kOpenStdinPaths);
++  status_t status = client.InitCheck();
++  if (status == B_OK) status = request.AddString("folder", folder);
++  if (status == B_OK) status = request.AddData("paths", B_RAW_TYPE, bytes, count);
++  if (status == B_OK) status = be_roster->Launch("application/x-vnd.Kambuzi-Lister", &request);
++  if (status == B_OK || status == B_ALREADY_RUNNING) return 0;
++  std::fprintf(stderr, "Could not send path list: %s\n", strerror(status));
++  return 1;
++}
+diff -urN a/packaging/package.sh b/packaging/package.sh
+--- a/packaging/package.sh	2026-12-06 07:42:59.151964085 +0100
++++ b/packaging/package.sh	2026-12-06 07:42:59.187964831 +0100
+@@ -29,6 +29,8 @@
+         exit 1
+     fi
+ )
++mkdir -p "$stage/bin"
++"${CXX:-g++}" -std=c++17 -Wno-multichar packaging/ListiPaths.cpp -o "$stage/bin/listi-paths" -lbe
+ mkdir -p "$stage/lib/listi"
+ private_headers="$(finddir B_SYSTEM_DEVELOP_DIRECTORY)/headers/private"
+ "${CXX:-g++}" -std=c++17 -Wall -Wextra -Wno-multichar \
+diff -urN a/src/App.cpp b/src/App.cpp
+--- a/src/App.cpp	2026-12-06 07:42:59.147964002 +0100
++++ b/src/App.cpp	2026-12-06 07:42:59.183964748 +0100
+@@ -11,6 +11,7 @@
+ #include "FileOperation.h"
+ #include "InspectorEditor.h"
+ #include "MainWindow.h"
++#include "StdinPathRequest.h"
+ #include "WindowOverview.h"
+ #include "MessageStore.h"
+ #include "OpenWith.h"
+@@ -278,6 +279,19 @@
+     return true;
+   }
+   void MessageReceived(BMessage *m) override {
++    if (m->what == Listi::kOpenStdinPaths) {
++      const char *folder = m->GetString("folder", "");
++      const void *data = nullptr;
++      ssize_t size = 0;
++      if (folder[0] != '/' || m->FindData("paths", B_RAW_TYPE, &data, &size) != B_OK ||
++          size <= 0 || size_t(size) > Listi::kStdinPathsLimit) return;
++      BrowserRequest request;
++      request.path = folder;
++      request.stdinPaths.emplace(static_cast<const char *>(data), size_t(size));
++      if (Listi::ValidStdinPaths(*request.stdinPaths))
++        Queue(std::move(request));
++      return;
++    }
+     if (m->what == kConfirmAppCLIQuit) {
+       cliQuitAlert = {};
+       if (m->GetInt32("which", 0) == 1)
+diff -urN a/src/MainWindow.cpp b/src/MainWindow.cpp
+--- a/src/MainWindow.cpp	2026-12-06 07:42:59.147964002 +0100
++++ b/src/MainWindow.cpp	2026-12-06 07:42:59.187964831 +0100
+@@ -1160,8 +1160,16 @@
+           detachedWorkNotice += "CLI not transferred. Check the original window.";
+         }
+       }
+-    } else if (!request.path.empty())
+-      panes[split->Source()]->Navigate(request.path.c_str());
++    } else if (!request.path.empty()) {
++      const int side = split->Source();
++      panes[side]->Navigate(request.path.c_str());
++      if (request.stdinPaths) {
++        split->Panel(side).OpenPathList({}, request.path, Listi::PathListFormat::Lines,
++                                       std::move(request.stdinPaths));
++        split->RefreshPanels();
++        split->Focus();
++      }
++    }
+   }
+   ~MainWindow() override {
+     if (quickNameWindow.IsValid())
+diff -urN a/src/MainWindow.h b/src/MainWindow.h
+--- a/src/MainWindow.h	2026-12-06 07:42:59.147964002 +0100
++++ b/src/MainWindow.h	2026-12-06 07:42:59.183964748 +0100
+@@ -26,6 +26,7 @@
+   std::string detachedWorkNotice = {};
+   BMessenger cliSource = {};
+   int64 cliPlacement = 0;
++  std::optional<std::string> stdinPaths = {};
+ };
+ using BrowserOpener = std::function<bool(BrowserRequest)>;
+ bool CheckSharedQuitBlockers();
+diff -urN a/src/PathListPanel.cpp b/src/PathListPanel.cpp
+--- a/src/PathListPanel.cpp	2026-12-06 07:43:34.464695326 +0100
++++ b/src/PathListPanel.cpp	2026-12-06 07:43:34.464695326 +0100
+@@ -79,7 +79,7 @@
+       std::string summary = result.incomplete.empty() ? "List read: " : "Incomplete list: " + result.incomplete + " ";
+       summary += std::to_string(result.hits.size()) + " available, " +
+                  std::to_string(result.problems.size()) + " unresolved.";
+-      summary += pasted ? " Source: clipboard." : " Producer status unknown.";
++      summary += pasted ? " Line-separated text. Producer status unknown." : " Producer status unknown.";
+       if (!pasted) summary += format == PathListFormat::Lines ? " Format: LF." : " Format: NUL.";
+       summary += "\nWorking folder: " + DisplayPathBytes(folder);
+       status->SetMessage(summary.c_str());
+diff -urN a/src/StdinPathRequest.h b/src/StdinPathRequest.h
+--- a/src/StdinPathRequest.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/StdinPathRequest.h	2026-12-06 07:43:34.468695409 +0100
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <Message.h>
++#include <string>
++
++namespace Listi {
++constexpr uint32 kOpenStdinPaths = 'stip';
++// Leave space for the directory and message envelope in the roster request.
++constexpr size_t kStdinPathsLimit = 32768;
++inline bool ValidStdinPaths(const std::string &text) {
++  return !text.empty() && text.size() <= kStdinPathsLimit && text.find('\0') == text.npos;
++}
++}
