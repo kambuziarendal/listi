@@ -169,6 +169,11 @@ public:
         return;
       try {
         request = SearchRequest::ReadCriteria(*m);
+        request.indexedName = m->GetBool("indexedName", false);
+        if (request.indexedName) {
+          request.resultLimit = 256;
+          request.volumeVisitLimit = 50000;
+        }
         request.flat = m->GetBool("flat", false);
         request.recentlyModified = request.flat && m->GetBool("recentlyModified", false);
         if (!request.secondRoot.empty() && m->GetBool("live", false))

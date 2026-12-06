@@ -56,6 +56,7 @@ These are Listi’s file-window shortcuts on Haiku. **Command** means the key Ha
 | Command+F | Filter names |
 | Command+Shift+F | Find files... |
 | Command+Shift+U | Recently modified |
+| Command+Option+F | Find file by name |
 | Command+T | Terminal here > Active lister |
 | Command+Shift+T | Terminal here > Detached Listi CLI |
 | Command+O | Operations |

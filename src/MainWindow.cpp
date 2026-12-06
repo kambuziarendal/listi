@@ -46,6 +46,7 @@
 #include "AttributePreviewWindow.h"
 #include "RecoveryReviewWindow.h"
 #include "FlatView.h"
+#include "QuickNameWindow.h"
 #include "MainWindowMenu.h"
 #include "DuplicateReview.h"
 #include "ApplicationServices.h"
@@ -195,7 +196,7 @@ class MainWindow : public Listi::WorkingWindow {
   BrowserOpener openBrowser;
   Preferences prefs;
   BMessenger service;
-  BMessenger searchWindow, recentlyModifiedWindow;
+  BMessenger searchWindow, recentlyModifiedWindow, quickNameWindow;
   Listi::SavedNavigationController savedNavigation;
   std::array<Pane *, 2> panes{};
   Listi::ShelfController shelf{BMessenger(this), panes};
@@ -783,6 +784,12 @@ class MainWindow : public Listi::WorkingWindow {
         PublishPlaces();
       }
       break;
+    case Listi::kQuickName: {
+      const int32 pane = m->GetInt32("pane", source);
+      if (pane >= 0 && pane < 2)
+        Listi::OpenQuickName(BMessenger(this), quickNameWindow, pane, panes[pane]->Path());
+      break;
+    }
     case Listi::kRecentlyModified: {
       const int32 pane = m->GetInt32("pane", source);
       if (pane >= 0 && pane < 2)
@@ -1039,6 +1046,7 @@ public:
         .Add(queue.View(), 0)
         .Add(toolbar.Bottom(), 0)
         .Add(shortcutHint, 0);
+    AddShortcut('F', B_COMMAND_KEY | B_OPTION_KEY, new BMessage(Listi::kQuickName));
     AddShortcut('U', B_COMMAND_KEY | B_SHIFT_KEY, new BMessage(Listi::kRecentlyModified));
     // Child visibility must not impose a transient maximum on the window.
     // Apply after attachment: Haiku replaces layout explicit-data proxies.
@@ -1112,6 +1120,8 @@ public:
       panes[split->Source()]->Navigate(request.path.c_str());
   }
   ~MainWindow() override {
+    if (quickNameWindow.IsValid())
+      quickNameWindow.SendMessage(B_QUIT_REQUESTED);
     if (recentlyModifiedWindow.IsValid()) {
       BMessage close(B_QUIT_REQUESTED);
       recentlyModifiedWindow.SendMessage(&close, (BHandler *)nullptr, 0);

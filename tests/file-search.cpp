@@ -66,6 +66,19 @@ int main() {
   check(hits[0].path != hits[1].path && SameSearchEntry(hits[0]), "results retain full original path and node identity");
   bool outside = false; for (const auto &h : hits) outside |= h.path.find(sibling) == 0;
   check(!outside, "directory symlink never traversed");
+  request.indexedName = true;
+  request.expression = "LITERAL[1]";
+  result = run();
+  check(result.error.empty() && !result.limited && hits.size() == 1 &&
+            hits.front().path == root + "/literal[1].txt",
+        "indexed name fragments treat brackets literally and fold ASCII case");
+  request.expression = "same";
+  result = run();
+  check(result.error.empty() && !result.limited && hits.size() == 2 &&
+            hits[0].path != hits[1].path &&
+            SameSearchEntry(hits[0]) && SameSearchEntry(hits[1]),
+        "indexed duplicate names retain separate identities inside the scope");
+  request.indexedName = false;
   request.secondRoot = sibling;
   result = run();
   check(result.error.empty() && result.skipped == 0 && result.matched == 3 &&

@@ -12,6 +12,7 @@ struct SearchRequest {
   size_t resultLimit = 5000, visitLimit = 250000;
   SearchFilters filters;
   bool flat = false; // Recursive regular files with a root-relative parent.
+  bool indexedName = false; // Literal filename fragment on a query-capable volume.
   bool recentlyModified = false; // One-shot seven-day snapshot, newest first.
 
   // BQuery has no recursive-folder scope. Bound full-volume candidates

@@ -6,6 +6,7 @@
 #include "SearchWorker.h"
 #include "AdaptiveScrollView.h"
 #include "FlatView.h"
+#include "QuickNameWindow.h"
 #include "FolderHistory.h"
 #include "PanelAppearance.h"
 #include "DirectoryScanner.h"
@@ -138,6 +139,8 @@ Pane::Pane(int32 number, const Preferences &p,
   for (int i = 0; i < 6; i++)
     menu->AddItem(new BMenuItem(names[i], new BMessage(codes[i])));
   menu->AddSeparatorItem();
+  menu->AddItem(new BMenuItem(Listi::QuickNameLabel(), new BMessage(Listi::kQuickName),
+                              'F', B_OPTION_KEY));
   menu->AddItem(new BMenuItem("Recently modified", new BMessage(Listi::kRecentlyModified),
                               'U', B_SHIFT_KEY));
   menu->AddSeparatorItem();
@@ -1752,8 +1755,9 @@ void Pane::MessageReceived(BMessage *m) {
     }
     break;
   }
+  case Listi::kQuickName:
   case Listi::kRecentlyModified: {
-    BMessage recent(Listi::kRecentlyModified);
+    BMessage recent(m->what);
     recent.AddInt32("pane", id);
     Window()->PostMessage(&recent);
     break;

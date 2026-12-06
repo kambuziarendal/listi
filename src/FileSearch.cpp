@@ -393,7 +393,7 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
     out.visited = 0;
     out.capped = false;
   }
-  if (request.predicate) {
+  if (request.predicate || request.indexedName) {
     if (!volume.KnowsQuery()) {
       out.error = "This volume does not support BFS queries.";
       return;
@@ -401,7 +401,24 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
     BQuery snapshot;
     BQuery &query = liveQuery ? *liveQuery : snapshot;
     status_t status = query.SetVolume(&volume);
-    if (status == B_OK)
+    const auto folded = request.indexedName ? FoldName(request.expression) : std::string();
+    if (request.indexedName && status == B_OK) {
+      // BFS patterns and BQuery's space handling are not literal. Narrow the
+      // index with a safe fragment, then verify the actual leaf, never content.
+      std::string fragment, longest;
+      for (unsigned char c : request.expression) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_') {
+          if (fragment.size() < 32) fragment += char(c);
+          if (fragment.size() > longest.size()) longest = fragment;
+        } else fragment.clear();
+      }
+      status = query.PushAttr("name");
+      if (status == B_OK)
+        status = query.PushString(longest.empty() ? "*" : longest.c_str(), true);
+      if (status == B_OK)
+        status = query.PushOp(longest.empty() ? B_EQ : B_CONTAINS);
+    } else if (status == B_OK)
       status = query.SetPredicate(request.expression.c_str());
     if (status == B_OK && alive())
       status = query.Fetch();
@@ -411,11 +428,20 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
       out.error = std::string("BFS query: ") + strerror(status);
       return;
     }
-    BEntry entry;
+    alignas(struct dirent) char buffer[sizeof(struct dirent) + B_FILE_NAME_LENGTH];
+    auto *record = reinterpret_cast<struct dirent *>(buffer);
     while (alive()) {
-      status = query.GetNextEntry(&entry, false);
-      if (status == B_ENTRY_NOT_FOUND)
-        break;
+      BEntry entry;
+      if (request.indexedName) {
+        const int32 count = query.GetNextDirents(record, sizeof(buffer), 1);
+        if (count == 0)
+          break;
+        status = count == 1 ? B_OK : (count < 0 ? count : B_ERROR);
+      } else {
+        status = query.GetNextEntry(&entry, false);
+        if (status == B_ENTRY_NOT_FOUND)
+          break;
+      }
       if (status != B_OK) {
         out.error = std::string("BFS results: ") + strerror(status);
         break;
@@ -427,6 +453,15 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
         break;
       }
       ++out.volumeVisited;
+      if (request.indexedName) {
+        if (FoldName(record->d_name).find(folded) == std::string::npos)
+          continue;
+        entry_ref ref(record->d_pdev, record->d_pino, record->d_name);
+        if (entry.SetTo(&ref, false) != B_OK) {
+          ++out.skipped;
+          continue;
+        }
+      }
       BPath path;
       struct stat st;
       if (entry.GetPath(&path) != B_OK) {
@@ -453,6 +488,8 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
         continue;
       }
       if (st.st_dev != rootStat.st_dev)
+        continue;
+      if (request.indexedName && (!S_ISREG(st.st_mode) || st.st_ino != record->d_ino))
         continue;
       if (!accept(path.Path(), st, {}))
         break;
@@ -579,6 +616,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
     return out;
   }
   if (!localPath(request.root) ||
+      (request.indexedName && (request.flat || request.predicate || request.content || twoFolders || liveQuery)) ||
       (request.recentlyModified && (!request.flat || twoFolders)) ||
       (request.flat && request.predicate) ||
       (request.content && (request.flat || request.predicate || request.expression.empty())) ||

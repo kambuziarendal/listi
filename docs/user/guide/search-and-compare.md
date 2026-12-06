@@ -21,6 +21,22 @@ deselected. Choose **Refresh** to rescan the same folder with the filter intact.
 
 ![Flat View showing six files from Publication and Field notes in one list](../../screenshots/flat-view.png)
 
+### Find a file as you type
+
+Choose **Go > Find file by name…** or press Command+Option+F. Type a literal
+part of a filename to search regular files under Home on its own indexed
+volume. The optional **Use current folder** scope searches the panel folder
+instead. The search does not look in file contents, follow links into other
+volumes, build an index, or interpret your text as a query formula.
+
+Press Down from the field to select the first file, then use the arrow keys and
+Enter to open it. **Show Original** selects the file in its original panel
+folder. **Group by folder** folds matching files under their original paths;
+folders without matches are not listed. Changing the text discards the old
+list. Broad searches are bounded to 256 results and 50,000 index candidates;
+an incomplete search is marked. Narrow the text if the list is incomplete.
+Use advanced Find for other search modes.
+
 ### Recently modified files
 
 Click **Recently modified** in the navigation sidebar, choose **Go > Recently
