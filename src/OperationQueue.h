@@ -140,5 +140,6 @@ private:
   std::string runningDestination;
   std::shared_ptr<const RowNames> runningName;
   bool allowKeepBoth = false, askingFat = false, askingFtpName = false, separateOnly = false;
+  bool offerBackup = false, confirmBackup = false;
   bool awaitingAnswer = false;
 };

@@ -32,7 +32,7 @@ enum class Action {
   MakeFile,
   ConvertText
 };
-enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth, ApplyPreview, FtpServerName };
+enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth, ApplyPreview, FtpServerName, BackupReplace };
 struct CopyRulePreview;
 struct CopyConflict {
   std::string source, destination, proposed;
@@ -40,6 +40,8 @@ struct CopyConflict {
   bool separateOnly = false; // Never replace a prior output or merge an alias.
   std::function<void(const std::function<bool()> &, CopyRulePreview &)> preview;
   std::function<void(CopyRulePreview &)> applyPreview;
+  bool offerBackup = false;
+  std::string verifiedBackup = {}; // Nonempty only for the separate publication decision.
 };
 struct NodeIdentity {
   int32_t device = -1;

@@ -32,6 +32,7 @@
 #include "BfsCopySpace.h"
 #include "RecoveryInventory.h"
 #include "HeldEntry.h"
+#include "VerifiedBfsBackup.h"
 #include "Trash.h"
 #include "VirtualFile.h"
 #include <Directory.h>
@@ -1002,9 +1003,11 @@ struct Runner {
     }
   }
   Decision AskCopy(const std::string &src, const std::string &dst, std::string &proposed,
-                   const struct stat &source, const struct stat &existing, KeptMatch *kept) {
+                   const struct stat &source, const struct stat &existing, KeptMatch *kept,
+                   bool offerBackup = false) {
     CopyConflict question{src, dst, proposed, source.st_size, existing.st_size,
                           source.st_mtime, existing.st_mtime, true, {}, {}};
+    question.offerBackup = offerBackup;
     bool applied = false;
     if (guardedJob->action == Action::Copy && !previewRoots.empty()) {
       question.preview = [&](const std::function<bool()> &proceed, CopyRulePreview &preview) {
@@ -1090,7 +1093,8 @@ struct Runner {
     throw std::runtime_error(reason + "; not replaced or merged. Choose a separate name.");
   }
   bool Allow(std::string &dst, const std::string &src, const struct stat &incoming,
-             const struct stat &existing, bool &keepBoth, KeptMatch &kept) {
+             const struct stat &existing, bool &keepBoth, KeptMatch &kept,
+             bool offerBackup, bool &backupReplace) {
     if (guardedJob && guardedJob->action == Action::Duplicate)
       throw std::runtime_error(
           dst + ": already exists; duplicate does not overwrite");
@@ -1104,7 +1108,12 @@ struct Runner {
       if (proposed.empty())
         d = h.conflict ? h.conflict(dst) : Decision::Abort;
       else
-        d = AskCopy(src, dst, proposed, incoming, existing, &kept);
+        d = AskCopy(src, dst, proposed, incoming, existing, &kept, offerBackup);
+      if (d == Decision::BackupReplace && offerBackup) {
+        Guard();
+        backupReplace = true;
+        return true;
+      }
       if (d == Decision::KeepBoth) {
         if (proposed.empty())
           throw std::runtime_error(dst + ": no suitable new name");
@@ -1785,7 +1794,7 @@ struct Runner {
       if (backingDevices.at(parent.st_dev).fuseExfat)
         throw std::runtime_error(src + ": this exFAT driver cannot store private per-entry permissions; source retained.");
     }
-    bool keepBoth = false;
+    bool keepBoth = false, backupReplace = false;
     const auto offer = approvedMatches.find(src);
     const bool pendingKeep = offer != approvedMatches.end() && offer->second.keepBoth &&
                              offer->second.destination == dst;
@@ -1978,7 +1987,13 @@ struct Runner {
             throw std::runtime_error(dst + ": NTFS directory durability is unavailable; "
                                          "existing files were left untouched. Copy to an unused name.");
         }
-        if (!Allow(dst, src, st, before, keepBoth, kept))
+        const bool offerBackup = PlainCopy() && !guardedJob->adapterStage &&
+            !deferred && !comparedFile && !retryConflict && !partialCopy && !depth &&
+            guardedJob->sources.size() == 1 && guardedJob->expectedArchiveSets.empty() &&
+            guardedJob->resumeSources.empty() && S_ISREG(st.st_mode) && S_ISREG(before.st_mode) &&
+            before.st_uid == geteuid() && before.st_nlink == 1 &&
+            backingDevices.at(st.st_dev).fixedLocalBfs && backingDevices.at(before.st_dev).fixedLocalBfs;
+        if (!Allow(dst, src, st, before, keepBoth, kept, offerBackup, backupReplace))
           return false;
         if (keepBoth)
           existed = false;
@@ -2023,6 +2038,9 @@ struct Runner {
     const auto &tmp = recovery.Stage();
     const auto leaf = Leaf(tmp);
     FD out(-1), stagedInput(-1), stageLock(-1);
+    std::unique_ptr<HeldEntry> backupHolder, capturedOriginal;
+    bool uncertainCapture = false;
+    std::optional<VerifiedBfsBackup> backup;
     BNode stagedMetadata;
     struct stat stagingIdentity{};
     bool bound = false, published = false, retainedCheckpoint = false;
@@ -2294,6 +2312,27 @@ struct Runner {
         OfferFatCopy(src, dst, "BEOS:TYPE");
       if (partialCopy && Exists(dst))
         throw std::runtime_error(dst + ": destination now exists; not replaced");
+      if (backupReplace) {
+        backupHolder = std::make_unique<HeldEntry>(parent, parentPath, Leaf(dst), "",
+                                                   HeldEntry::Access::VisibleBackup);
+        retrySource = {};
+        ++mutations; // Even a cancelled confirmation leaves the backup on disk.
+        backup = SaveBfsRevision(parent, Leaf(dst), before, *backupHolder, h);
+        auto &row = Outcome(src, dst);
+        row.status = "partial";
+        row.detail = "Verified backup: " + backup->path + ". No new destination published.";
+        CopyConflict confirm{src, dst, "", st.st_size, before.st_size,
+                             st.st_mtime, before.st_mtime, true, {}, {}};
+        confirm.offerBackup = true;
+        confirm.verifiedBackup = backup->path;
+        if (h.copyConflict(confirm) != Decision::BackupReplace)
+          throw Cancelled();
+        parentDirectory.Verify();
+        backup->Verify();
+        if (lstat(src.c_str(), &current) || !SameEntry(current, st))
+          throw std::runtime_error(src + ": source changed after backup; not published.");
+        if (!StagingSpaceAvailable(parent, staged.st_size)) Fail(dst);
+      }
       recovery.PrepareCopyPublication();
       Guard();
       struct stat currentTarget;
@@ -2302,6 +2341,18 @@ struct Runner {
       if (currentTarget.st_dev != stagingIdentity.st_dev ||
           currentTarget.st_ino != stagingIdentity.st_ino)
         throw std::runtime_error(tmp + ": staging identity changed before publication");
+      if (backup) {
+        parentDirectory.RequireExactLeaf(Leaf(dst));
+        // Do not capture over a predictable name in the visible backup directory:
+        // it has been open to its owner for the entire confirmation dialog.
+        capturedOriginal = std::make_unique<HeldEntry>(backupHolder->DirectoryDescriptor(),
+            backupHolder->DirectoryPath(), Leaf(dst), "", HeldEntry::Access::BackupOriginal);
+        capturedOriginal->Take(before, &uncertainCapture, parent);
+        capturedOriginal->Flush({});
+        parentDirectory.Flush();
+        Outcome(src).detail = "Verified backup: " + backup->path +
+            ". Captured entry: " + capturedOriginal->Location() + ".";
+      }
       if (publishNewFile) {
         try {
           staged = PublishNewFile(src, dst, tmp, parentDirectory, stagedInput,
@@ -2394,6 +2445,16 @@ struct Runner {
         throw RemovableCopyInterrupted(UnconfirmedStage(tmp) + ". " + error.what(), error.folder);
       throw;
     } catch (...) {
+      if (backupHolder) {
+        auto &row = Outcome(src);
+        row.status = row.status == "unprocessed" ? "partial" : row.status;
+        const auto note = backup ? "Verified backup: " + backup->path :
+            "Backup not confirmed; inspect " + backupHolder->DirectoryPath();
+        if (row.detail.find(note) == std::string::npos) row.detail += " " + note + ".";
+        if (capturedOriginal && (capturedOriginal->HasEntry() || uncertainCapture) &&
+            row.detail.find(capturedOriginal->Location()) == std::string::npos)
+          row.detail += " Inspect possible captured entry: " + capturedOriginal->Location() + ".";
+      }
       if (published) retrySource = {};
       bool cancelled = false;
       try { throw; }

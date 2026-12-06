@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "BulkRenameInternal.h"
+#include "VerifiedBfsBackup.h"
+#include "StagingSpace.h"
 #include "LocalFileHistory.h"
 #include "VirtualFile.h"
 #include "ArchiveJobChecks.h"
@@ -66,9 +68,9 @@ void Continue(const Hooks &hooks) {
     throw Cancelled();
 }
 
-void WriteAll(int fd, const char *data, size_t size) {
+void WriteAll(int fd, const char *data, size_t size, bool reserveSpace = false) {
   while (size) {
-    const auto written = write(fd, data, size);
+    const auto written = reserveSpace ? WriteStaging(fd, data, size) : write(fd, data, size);
     if (written < 0 && errno == EINTR)
       continue;
     Require(written > 0, "Cannot finish writing: " + std::string(strerror(errno)));
@@ -112,6 +114,7 @@ struct DigestControl {
   const Hooks *hooks = nullptr;
   CopySpace *space = nullptr;
   const std::string *progressPath = nullptr;
+  bool reserveSpace = false;
 
   void Poll() const {
     if (hooks)
@@ -139,7 +142,7 @@ std::string FileDigest(int file, const struct stat &st, int output = -1,
     Require(read > 0, "Cannot read all selected file bytes.");
     bytes.Update(buffer.data(), read);
     if (output >= 0) {
-      WriteAll(output, buffer.data(), read);
+      WriteAll(output, buffer.data(), read, control.reserveSpace);
       control.Copied(read);
     }
     offset += read;
@@ -162,6 +165,9 @@ std::string FileDigest(int file, const struct stat &st, int output = -1,
             "Cannot inspect Haiku attribute " + name + ".");
     if (control.space)
       control.space->Add(attr.size ? uint64_t(attr.size) : 16 * 1024, 4);
+    if (output >= 0 && control.reserveSpace)
+      Require(StagingSpaceAvailable(output, attr.size ? uint64_t(attr.size) : 16 * 1024),
+              "Cannot reserve space for the backup attribute " + name + ".");
     if (output >= 0 && !attr.size)
       RestoreEmptyAttribute(output, name.c_str(), attr.type);
     Sha256 attribute;
@@ -837,6 +843,19 @@ void Execute(const Job &job, const Hooks &hooks, Result &result) {
   }
 }
 } // namespace
+
+struct stat CloneVerifiedBfsFile(int input, const struct stat &selected, int output,
+                                 const Hooks &hooks) {
+  const auto sample = ReadStagingSpace(output);
+  Require(bool(sample), "Cannot inspect free space for the backup.");
+  CopySpace space{sample->blockSize};
+  space.Add(uint64_t(selected.st_size), 12);
+  const auto digest = FileDigest(input, selected, -1, {&hooks, &space});
+  Require(space.required <= std::numeric_limits<uint64_t>::max() / sample->blockSize &&
+              StagingSpaceAvailable(output, space.required * sample->blockSize),
+          "Not enough space for the backup. The destination was not replaced.");
+  return CopyFile(input, selected, output, digest, {&hooks, nullptr, nullptr, true});
+}
 
 Result RunFileHistory(const Job &job, const Hooks &hooks) {
   Result result;
