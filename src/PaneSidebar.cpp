@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "PaneSidebar.h"
 #include "FolderTree.h"
+#include "FlatView.h"
+#include <Button.h>
 #include "NavigationHistory.h"
 #include "Pane.h"
 #include "Shelf.h"
@@ -195,19 +197,26 @@ PaneSidebar::PaneSidebar(Pane &pane, int32 paneId, BMenu &goMenu,
       new DestinationList(&pane, "favorite destinations", kFavoriteNavigate);
   favoriteScroll = new Listi::AdaptiveScrollView("favorite destinations scroll", favorites, true);
   favoriteScroll->SetExplicitMinSize(BSize(0, 32));
-  auto navigation = new BGroupView(B_VERTICAL, 3);
+  auto navigationCard = [&] {
+    auto *card = new BGroupView(B_VERTICAL, 3);
+    auto *recent = new BButton("recently modified", "Recently modified",
+                               new BMessage(Listi::kRecentlyModified));
+    card->GroupLayout()->AddView(recent);
+    AddChild(card);
+    return card;
+  };
+  auto *navigation = navigationCard();
   navigation->GroupLayout()->AddView(favoriteScroll, 0.35f);
   navigation->GroupLayout()->AddView(tree, 0.65f);
   favoriteScroll->Hide();
-  AddChild(navigation);
   shelfList = new ShelfSidebarList(&pane);
   auto shelfScroll =
       new Listi::AdaptiveScrollView("sidebar shelf scroll", shelfList, true);
-  AddChild(shelfScroll);
+  navigationCard()->GroupLayout()->AddView(shelfScroll);
   recentFolders = new DestinationList(&pane, "recent folders", kRecentNavigate);
   auto recentScroll =
       new Listi::AdaptiveScrollView("recent folders scroll", recentFolders, true);
-  AddChild(recentScroll);
+  navigationCard()->GroupLayout()->AddView(recentScroll);
   InstallSidebarInput(this, this);
   CardLayout()->SetVisibleItem(0);
   UpdatePlaces();
@@ -216,6 +225,10 @@ PaneSidebar::PaneSidebar(Pane &pane, int32 paneId, BMenu &goMenu,
 void PaneSidebar::AttachedToWindow() {
   BCardView::AttachedToWindow();
   placesMenu->SetTargetForItems(&pane);
+  for (auto *card = ChildAt(0); card; card = card->NextSibling()) {
+    if (auto *button = dynamic_cast<BButton *>(card->FindView("recently modified")))
+      button->SetTarget(&pane);
+  }
 }
 
 void PaneSidebar::UpdateLocation() {

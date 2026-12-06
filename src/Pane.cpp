@@ -138,6 +138,9 @@ Pane::Pane(int32 number, const Preferences &p,
   for (int i = 0; i < 6; i++)
     menu->AddItem(new BMenuItem(names[i], new BMessage(codes[i])));
   menu->AddSeparatorItem();
+  menu->AddItem(new BMenuItem("Recently modified", new BMessage(Listi::kRecentlyModified),
+                              'U', B_SHIFT_KEY));
+  menu->AddSeparatorItem();
   edit = new BTextControl("path", "", path, new BMessage(kNavigate));
   back = new BButton("back", "<", new BMessage(kBack));
   forward = new BButton("forward", ">", new BMessage(kForward));
@@ -1747,6 +1750,12 @@ void Pane::MessageReceived(BMessage *m) {
     } catch (const std::exception &e) {
       SetStatus(e.what());
     }
+    break;
+  }
+  case Listi::kRecentlyModified: {
+    BMessage recent(Listi::kRecentlyModified);
+    recent.AddInt32("pane", id);
+    Window()->PostMessage(&recent);
     break;
   }
   case kRoot:

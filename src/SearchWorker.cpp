@@ -140,6 +140,7 @@ class SearchWorker : public Listi::ReadWorker {
         done.AddInt64("skipped", summary.skipped) != B_OK ||
         (reportSkip && done.AddString("firstSkipped", summary.firstSkipped.c_str()) != B_OK) ||
         done.AddBool("limited", summary.limited) != B_OK ||
+        (request.recentlyModified && done.AddBool("capped", summary.capped) != B_OK) ||
         done.AddBool("cancelled", summary.cancelled) != B_OK ||
         done.AddBool("live", query != nullptr) != B_OK ||
         done.AddString("error", summary.error.c_str()) != B_OK ||
@@ -169,6 +170,7 @@ public:
       try {
         request = SearchRequest::ReadCriteria(*m);
         request.flat = m->GetBool("flat", false);
+        request.recentlyModified = request.flat && m->GetBool("recentlyModified", false);
         if (!request.secondRoot.empty() && m->GetBool("live", false))
           throw std::runtime_error("A two-folder search cannot be live.");
       } catch (const std::exception &e) {

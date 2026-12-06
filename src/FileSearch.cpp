@@ -3,6 +3,7 @@
 #include "ContentSearchIndex.h"
 #include "OdtBodySearch.h"
 #include <fs_info.h>
+#include <fs_index.h>
 #include "ArchiveJobChecks.h"
 #include "DisplayPathBytes.h"
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include <Volume.h>
 #include <cerrno>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
 #include <map>
 #include <memory>
@@ -181,6 +183,69 @@ bool SameSearchEntry(const SearchHit &hit) {
   return !lstat(hit.path.c_str(), &st) && st.st_dev == hit.device &&
          st.st_ino == hit.node;
 }
+// A failed or capped whole-volume query falls back to a bounded home walk.
+static bool ScanRecentIndex(const SearchRequest &request, BVolume &volume,
+                            const std::string &root, time_t cutoff,
+                            const std::function<bool()> &alive,
+                            const std::function<bool(const std::string &)> &excluded,
+                            const std::function<void(const std::string &, const struct stat &,
+                                                     const std::string &)> &accept,
+                            SearchSummary &out) {
+  index_info index;
+  if (!volume.KnowsQuery() ||
+      fs_stat_index(volume.Device(), "last_modified", &index) != B_OK ||
+      index.type != B_INT64_TYPE)
+    return false;
+  BQuery query;
+  if (query.SetVolume(&volume) != B_OK ||
+      query.PushAttr("last_modified") != B_OK ||
+      query.PushInt64(cutoff) != B_OK || query.PushOp(B_GE) != B_OK ||
+      query.Fetch() != B_OK)
+    return false;
+
+  // GetNextRef/GetNextEntry collapse a read failure to end-of-query.
+  alignas(struct dirent) char buffer[sizeof(struct dirent) + B_FILE_NAME_LENGTH];
+  auto *entry = reinterpret_cast<struct dirent *>(buffer);
+  while (alive()) {
+    const int32 count = query.GetNextDirents(entry, sizeof(buffer), 1);
+    if (count == 0)
+      return true;
+    if (count != 1 || out.volumeVisited >= request.volumeVisitLimit)
+      return false;
+    ++out.volumeVisited;
+    entry_ref ref(entry->d_pdev, entry->d_pino, entry->d_name);
+    BEntry candidate(&ref, false);
+    BPath path;
+    if (candidate.GetPath(&path) != B_OK)
+      return false;
+    const std::string name = path.Path();
+    if (name == root || !Within(name, root) || excluded(name))
+      continue;
+    if (out.visited >= request.visitLimit)
+      return false;
+    ++out.visited;
+    if (InterruptedVolumes().Contains(name))
+      return false;
+    if (IsListiPrivateEntry(name))
+      continue;
+    struct stat st;
+    if (candidate.GetStat(&st) != B_OK || st.st_dev != volume.Device() ||
+        st.st_ino != entry->d_ino)
+      return false;
+    if (!S_ISREG(st.st_mode))
+      continue;
+    // Do not accept an entry whose visible path now aliases another parent.
+    char resolved[PATH_MAX];
+    if (!realpath(name.c_str(), resolved) || name != resolved)
+      return false;
+    BPath parent;
+    if (path.GetParent(&parent) != B_OK)
+      return false;
+    accept(name, st, parent.Path());
+  }
+  return true; // Cancelled, so do not start a fallback scan.
+}
+
 static void ScanSearchRoot(const SearchRequest &request, const std::string &requestedRoot,
                            const CompiledSearchFilters &filters,
                            const std::function<bool()> &alive,
@@ -212,8 +277,11 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
   std::string trash;
   if (find_directory(B_TRASH_DIRECTORY, &trashPath, false, &volume) == B_OK)
     trash = trashPath.Path();
+  const std::string config = root + (root == "/" ? "config" : "/config");
   auto excluded = [&](const std::string &path) {
-    return !request.includeTrash && !trash.empty() && Within(path, trash);
+    return ((!request.includeTrash || request.recentlyModified) &&
+            !trash.empty() && Within(path, trash)) ||
+           (request.recentlyModified && Within(path, config));
   };
   if (excluded(root)) {
     out.error = "This scope is in Trash. Enable Include Trash to search it.";
@@ -221,16 +289,48 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
   }
   // Use revision shortcuts only on BFS, whose timestamps include subsecond changes.
   fs_info volumeInfo;
-  const bool useIndex = request.content && request.contentIndex &&
+  const bool bfs = (request.recentlyModified || (request.content && request.contentIndex)) &&
       fs_stat_dev(rootStat.st_dev, &volumeInfo) == 0 && !strcmp(volumeInfo.fsh_name, "bfs");
+  const bool useIndex = request.content && request.contentIndex && bfs;
   ContentSearchIndex index(useIndex ? ContentSearchIndex::DefaultPath() : std::string());
   std::string buffer;
   if (request.content)
     buffer.resize(contentChunk + request.expression.size() - 1);
+  const auto newer = [](const SearchHit &a, const SearchHit &b) {
+    if (a.modified != b.modified)
+      return a.modified > b.modified;
+    if (a.modifiedNanoseconds != b.modifiedNanoseconds)
+      return a.modifiedNanoseconds > b.modifiedNanoseconds;
+    return a.path < b.path;
+  };
+  std::vector<SearchHit> newest;
+  const time_t now = request.recentlyModified ? time(nullptr) : 0;
+  if (request.recentlyModified && now == time_t(-1)) {
+    out.error = "Could not read the current time.";
+    return;
+  }
+  constexpr time_t sevenDays = 7 * 24 * 60 * 60;
   auto accept = [&](const std::string &path, const struct stat &st,
                     const std::string &relativeFolder, int directory = -1) {
     if (!alive())
       return false;
+    if (request.recentlyModified) {
+      if (st.st_mtime < now - sevenDays || st.st_mtime > now)
+        return true;
+      SearchHit hit{path, st.st_dev, st.st_ino, relativeFolder,
+                    st.st_size, st.st_mtime, st.st_mtim.tv_nsec};
+      // Keep the *newest* bounded set regardless of traversal order.
+      if (newest.size() == request.resultLimit) {
+        out.capped = true;
+        if (!newer(hit, newest.front()))
+          return true;
+        std::pop_heap(newest.begin(), newest.end(), newer);
+        newest.back() = std::move(hit);
+      } else
+        newest.push_back(std::move(hit));
+      std::push_heap(newest.begin(), newest.end(), newer);
+      return true;
+    }
     if (!filters.Matches(path, st))
       return true;
     if (request.content) {
@@ -262,6 +362,37 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
     ++out.matched;
     return true;
   };
+  auto deliverRecent = [&] {
+    if (out.cancelled)
+      return;
+    std::sort_heap(newest.begin(), newest.end(), newer);
+    for (const auto &hit : newest) {
+      if (!alive())
+        break;
+      if (!SameSearchEntry(hit)) {
+        out.RecordSkip(hit.path, "File changed while searching");
+        continue;
+      }
+      if (!deliver(hit)) {
+        out.cancelled = true;
+        break;
+      }
+      ++out.matched;
+    }
+  };
+  if (request.recentlyModified && bfs && alive()) {
+    if (ScanRecentIndex(request, volume, root, now - sevenDays, alive, excluded,
+                        [&](const auto &path, const auto &st, const auto &parent) {
+                          accept(path, st, parent);
+                        }, out)) {
+      out.recentIndex = !out.cancelled;
+      deliverRecent();
+      return;
+    }
+    newest.clear();
+    out.visited = 0;
+    out.capped = false;
+  }
   if (request.predicate) {
     if (!volume.KnowsQuery()) {
       out.error = "This volume does not support BFS queries.";
@@ -358,7 +489,9 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
     if (!seen.folders.emplace(opened.st_dev, opened.st_ino).second)
       continue;
     std::string folder;
-    if (request.flat)
+    if (request.recentlyModified)
+      folder = current.path;
+    else if (request.flat)
       folder = current.depth == 0
                    ? "."
                    : current.path.substr(root == "/" ? 1 : root.size() + 1);
@@ -388,11 +521,13 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
       if (IsListiPrivateEntry(path))
         continue;
       struct stat st;
-      if (lstat(path.c_str(), &st)) {
+      if (request.recentlyModified
+              ? fstatat(dirfd(dir.get()), item->d_name, &st, AT_SYMLINK_NOFOLLOW)
+              : lstat(path.c_str(), &st)) {
         out.RecordSkip(path, "Could not inspect entry", errno);
         continue;
       }
-      // A mounted volume is explicitly outside this search, not an unreadable entry.
+      // Mounted volumes are deliberately outside search scope.
       if (st.st_dev != rootStat.st_dev)
         continue;
       if (((!request.flat && !request.content) || S_ISREG(st.st_mode)) &&
@@ -412,6 +547,8 @@ static void ScanSearchRoot(const SearchRequest &request, const std::string &requ
       }
     }
   }
+  if (request.recentlyModified)
+    deliverRecent();
 }
 
 SearchSummary SearchFiles(const SearchRequest &request,
@@ -442,6 +579,7 @@ SearchSummary SearchFiles(const SearchRequest &request,
     return out;
   }
   if (!localPath(request.root) ||
+      (request.recentlyModified && (!request.flat || twoFolders)) ||
       (request.flat && request.predicate) ||
       (request.content && (request.flat || request.predicate || request.expression.empty())) ||
       (request.expression.empty() &&

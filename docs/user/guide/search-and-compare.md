@@ -21,6 +21,24 @@ deselected. Choose **Refresh** to rescan the same folder with the filter intact.
 
 ![Flat View showing six files from Publication and Field notes in one list](../../screenshots/flat-view.png)
 
+### Recently modified files
+
+Click **Recently modified** in the navigation sidebar, choose **Go > Recently
+modified**, or press Command+Shift+U. From any folder, this opens a fresh
+snapshot of regular files modified in the last seven days under your home
+folder, with the newest first and each file's original parent folder and local
+modification time. Trash, your home config folder, symbolic links and other
+mounted volumes are not searched. Listi uses the volume's existing BFS
+modification-time index when available and otherwise scans the home folder.
+It does not keep a change log or build an index for this view.
+
+Press Enter or double-click to open the selected file. Select **Show Original**
+to reveal it in its parent folder. Choose **Refresh** (Command+L) or reopen the
+view to pick up edits made by other apps, including while Listi was closed. If
+more than 5,000 files match a complete scan, the view keeps the newest 5,000.
+A stopped or incomplete scan is labeled as such; newer files may be missing.
+
+
 *Read Subfolder to identify the original location: Cover.svg belongs to Publication, while Crater sketches.svg belongs to Field notes.*
 
 Select files and click **Add to Shelf** to collect references to those exact

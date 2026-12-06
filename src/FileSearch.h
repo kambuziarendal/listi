@@ -12,6 +12,7 @@ struct SearchRequest {
   size_t resultLimit = 5000, visitLimit = 250000;
   SearchFilters filters;
   bool flat = false; // Recursive regular files with a root-relative parent.
+  bool recentlyModified = false; // One-shot seven-day snapshot, newest first.
 
   // BQuery has no recursive-folder scope. Bound full-volume candidates
   // independently of entries examined inside the selected folder.
@@ -31,12 +32,14 @@ struct SearchHit {
   int64_t device = -1, node = -1;
   std::string relativeFolder = {};
   int64_t size = 0, modified = 0;
+  long modifiedNanoseconds = 0;
 };
 struct SearchSummary {
   size_t visited = 0, matched = 0, skipped = 0;
-  bool cancelled = false, limited = false;
+  bool cancelled = false, limited = false, capped = false;
   std::string error;
   size_t volumeVisited = 0;
+  bool recentIndex = false;
   std::string firstSkipped; // Bounded display text, not a path for lookup.
   size_t indexRuledOut = 0, indexBuilt = 0, odtExtractions = 0;
   void RecordSkip(const std::string &path, const char *reason, int errorCode = 0);

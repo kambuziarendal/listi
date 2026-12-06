@@ -195,7 +195,7 @@ class MainWindow : public Listi::WorkingWindow {
   BrowserOpener openBrowser;
   Preferences prefs;
   BMessenger service;
-  BMessenger searchWindow;
+  BMessenger searchWindow, recentlyModifiedWindow;
   Listi::SavedNavigationController savedNavigation;
   std::array<Pane *, 2> panes{};
   Listi::ShelfController shelf{BMessenger(this), panes};
@@ -783,6 +783,12 @@ class MainWindow : public Listi::WorkingWindow {
         PublishPlaces();
       }
       break;
+    case Listi::kRecentlyModified: {
+      const int32 pane = m->GetInt32("pane", source);
+      if (pane >= 0 && pane < 2)
+        Listi::OpenRecentlyModified(BMessenger(this), recentlyModifiedWindow, pane);
+      break;
+    }
     case Listi::kFlatView:
       split->OpenFlat(shelf.Model());
       break;
@@ -1033,6 +1039,7 @@ public:
         .Add(queue.View(), 0)
         .Add(toolbar.Bottom(), 0)
         .Add(shortcutHint, 0);
+    AddShortcut('U', B_COMMAND_KEY | B_SHIFT_KEY, new BMessage(Listi::kRecentlyModified));
     // Child visibility must not impose a transient maximum on the window.
     // Apply after attachment: Haiku replaces layout explicit-data proxies.
     GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
@@ -1105,6 +1112,10 @@ public:
       panes[split->Source()]->Navigate(request.path.c_str());
   }
   ~MainWindow() override {
+    if (recentlyModifiedWindow.IsValid()) {
+      BMessage close(B_QUIT_REQUESTED);
+      recentlyModifiedWindow.SendMessage(&close, (BHandler *)nullptr, 0);
+    }
     stop_watching(BMessenger(this));
     --browserCount;
     BMessage closed(kBrowserClosed);

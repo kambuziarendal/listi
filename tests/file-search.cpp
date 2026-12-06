@@ -4,6 +4,7 @@
 #include "UnavailableVolume.h"
 #include "VirtualFile.h"
 #include <Application.h>
+#include <algorithm>
 #include <Entry.h>
 #include <Message.h>
 #include <FindDirectory.h>
@@ -15,6 +16,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <ctime>
+#include <fcntl.h>
 #include <iostream>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -279,6 +282,89 @@ int main() {
   request.root = "/boot"; request.includeTrash = false;
   check(run().matched == 0, "BFS query excludes Trash by default");
   unlink(trashed.c_str());
+  SearchRequest recent;
+  recent.root = root;
+  recent.flat = recent.recentlyModified = true;
+  const std::string config = root + "/config";
+  const std::string recentRoot = root + "/recent-root";
+  const std::string recentNested = root + "/nested/recent-nested";
+  mkdir(config.c_str(), 0700);
+  file(config + "/hidden");
+  file(recentRoot);
+  file(recentNested);
+  symlink(recentRoot.c_str(), (root + "/recent-link").c_str());
+  const time_t now = time(nullptr);
+  auto stamp = [&](const std::string &path, time_t seconds, long nanos = 0) {
+    const struct timespec times[] = {{0, UTIME_OMIT}, {seconds, nanos}};
+    return utimensat(AT_FDCWD, path.c_str(), times, 0) == 0;
+  };
+  check(stamp(root + "/same.txt", now - 9 * 86400) &&
+            stamp(recentRoot, now - 8, 400) && stamp(recentNested, now - 8, 600),
+        "set old and subsecond modification times");
+  std::vector<SearchHit> recentHits;
+  auto snapshot = [&] {
+    recentHits.clear();
+    return SearchFiles(recent, [] { return true; }, [&](const SearchHit &hit) {
+      recentHits.push_back(hit);
+      return true;
+    });
+  };
+  auto snapshotResult = snapshot();
+  const auto findRecent = [&](const std::string &path) {
+    return std::find_if(recentHits.begin(), recentHits.end(),
+                        [&](const auto &hit) { return hit.path == path; });
+  };
+  const auto firstNested = findRecent(recentNested), firstRoot = findRecent(recentRoot);
+  check(snapshotResult.error.empty() && !snapshotResult.skipped &&
+            firstNested < firstRoot && firstRoot != recentHits.end() &&
+            firstNested->relativeFolder == root + "/nested" &&
+            firstRoot->relativeFolder == root && SameSearchEntry(*firstNested),
+        "recent snapshot has full original folders and descending subsecond timestamps");
+  check(findRecent(root + "/same.txt") == recentHits.end() &&
+            findRecent(config + "/hidden") == recentHits.end() &&
+            findRecent(root + "/recent-link") == recentHits.end() &&
+            findRecent(root + "/linked directory/same.txt") == recentHits.end(),
+        "recent snapshot excludes old files, config and file or folder symlinks");
+  check(snapshotResult.recentIndex && snapshotResult.volumeVisited > 0,
+        "recent snapshot uses the real BFS modification-time index");
+  std::vector<std::string> indexedPaths;
+  for (const auto &hit : recentHits)
+    indexedPaths.push_back(hit.path);
+  recent.volumeVisitLimit = 1;
+  snapshotResult = snapshot();
+  std::vector<std::string> walkedPaths;
+  for (const auto &hit : recentHits)
+    walkedPaths.push_back(hit.path);
+  check(!snapshotResult.recentIndex && snapshotResult.volumeVisited == 1 &&
+            !snapshotResult.limited && !snapshotResult.skipped && walkedPaths == indexedPaths,
+        "capped BFS query falls back to a complete home walk with the same ordered paths");
+  recent.volumeVisitLimit = 1000000;
+  const auto expectedNewest = recentHits.empty() ? std::string() : recentHits.front().path;
+  recent.resultLimit = 1;
+  snapshotResult = snapshot();
+  check(snapshotResult.capped && !snapshotResult.limited && recentHits.size() == 1 &&
+            recentHits.front().path == expectedNewest,
+        "recent snapshot result cap retains the actual newest hit");
+  recent.resultLimit = 5000;
+  check(stamp(root + "/same.txt", now - 1), "modify an old file outside the search");
+  snapshotResult = snapshot();
+  check(!snapshotResult.capped && findRecent(root + "/same.txt") != recentHits.end() &&
+            findRecent(root + "/nested/same.txt") != recentHits.end(),
+        "fresh snapshot finds external edits and keeps separate duplicate names");
+  recent.volumeVisitLimit = 1;
+  recent.visitLimit = 1;
+  check(snapshot().limited, "recent snapshot flags an incomplete visit limit");
+  recent.visitLimit = 250000;
+  recent.root = trash.Path();
+  recent.includeTrash = true;
+  check(!snapshot().error.empty() && recentHits.empty(),
+        "recent snapshot cannot scan Trash even with includeTrash set");
+  unlink(recentRoot.c_str());
+  unlink(recentNested.c_str());
+  unlink((root + "/recent-link").c_str());
+  unlink((config + "/hidden").c_str());
+  rmdir(config.c_str());
+
   InterruptedVolumes().Block(root + "/nested");
   request.root = root; request.predicate = false; request.expression = "same";
   result = run();
