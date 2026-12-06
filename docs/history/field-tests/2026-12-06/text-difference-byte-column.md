@@ -1,0 +1,2 @@
+# Locate a text difference beyond the preview
+Linux component test against c334fa61, private patch 21a81b07: when the first 200 bytes of line 2 matched, both clipped previews looked identical. The original identified only line 2; the patched inspector also identified byte 201. After UTF-8 é it reported byte 3, not character 2. Missing final newline and empty-left cases reported bytes 4 and 1 respectively; identical files still reported no difference. No Haiku GUI, full comparison job or release tested.
