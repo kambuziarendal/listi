@@ -1,0 +1,2 @@
+# Combined job transition: interruption and name collision
+Private cfddcebe on local BFS, ordinary Haiku GUI. Killing Listi after 128 KiB of the second target left a complete 8 MiB staging file with the expected SHA and recovery record. Reopening showed one confirmed, one unknown and one untouched item, without replay. In a separate late name collision, Skip preserved the other writer’s file and the reopened report showed copied/skipped/copied. Process interruption only; neither power loss nor a timing claim.
