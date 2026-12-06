@@ -1,0 +1,1 @@
+Linux host, c334fa61: with two valid CRLF inputs and an occupied first destination, the first conversion failed without overwrite and the second produced LF. Renaming the previous export allowed retry of only the failed row. Both inputs, both results and the previous export matched expected bytes. Worker test, not GUI or BFS.

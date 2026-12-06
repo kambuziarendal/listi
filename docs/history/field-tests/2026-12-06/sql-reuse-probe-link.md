@@ -1,0 +1,1 @@
+Private SQL statement reuse trial b8a26bbb built on Haiku. The baseline mechanism probe against 9aec647c failed at link time (unresolved LocationLeaf, ChildLocation and ParseLocation in JobReportStore); it did not reach runtime comparison. No new copy timing or product regression established.
