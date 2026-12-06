@@ -262,6 +262,8 @@ private:
   std::shared_ptr<struct DirectoryScanDelivery> scanDelivery;
   std::unique_ptr<BMessageRunner> scanTimer;
   std::unique_ptr<BMessageRunner> directoryRefreshTimer;
+  bigtime_t lastAutomaticRefresh = 0;
+  bigtime_t automaticRefreshInterval = 0;
   bool directoryRefreshPending = false;
   void ScheduleDirectoryRefresh();
   std::shared_ptr<std::atomic<int64>> generation;

@@ -962,6 +962,10 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   queryRows.clear();
   const bool sameDirectory = !trash && path == request.c_str();
   const bool enterFolder = !sameDirectory || serial == 0;
+  if (enterFolder) {
+    directoryRefreshTimer.reset();
+    lastAutomaticRefresh = 0;
+  }
   const auto priorView = prefs.folderViews.find(path.String());
   if (enterFolder && priorView == prefs.folderViews.end()) {
     paneColumns = attributeColumns;
@@ -1115,9 +1119,17 @@ void Pane::ScheduleDirectoryRefresh() {
   // Arm once per burst rather than postponing on every event: a long
   // transfer should still show newly published files as it runs.
   if (!directoryRefreshTimer) {
+    // Keep isolated changes prompt. During sustained churn, avoid rebuilding
+    // and repainting the entire panel four times a second. Job completion
+    // and explicit navigation do not wait for this timer.
+    const auto now = system_time();
+    if (lastAutomaticRefresh && now - lastAutomaticRefresh < kRefreshInterval)
+      automaticRefreshInterval = std::min<bigtime_t>(2000000, automaticRefreshInterval * 2);
+    else
+      automaticRefreshInterval = kRefreshInterval;
     BMessage refresh(kRefreshDirectory);
     directoryRefreshTimer.reset(new BMessageRunner(BMessenger(this),
-                                                    &refresh, kRefreshInterval, 1));
+                                                    &refresh, automaticRefreshInterval, 1));
     if (directoryRefreshTimer->InitCheck() != B_OK) {
       directoryRefreshTimer.reset();
       directoryRefreshPending = false;
@@ -1371,6 +1383,7 @@ void Pane::MessageReceived(BMessage *m) {
   case kRefreshDirectory:
     directoryRefreshTimer.reset();
     if (directoryRefreshPending) {
+      lastAutomaticRefresh = system_time();
       directoryRefreshPending = false;
       Reload();
     }

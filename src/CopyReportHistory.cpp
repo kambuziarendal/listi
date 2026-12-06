@@ -121,12 +121,12 @@ std::string CopyPlanJournal::Start(const Job &job, const std::map<std::string, s
   return folder.filename().string();
 }
 void CopyPlanJournal::Begin(const std::string &source) {
-  database->Transition("UPDATE entries SET status='outcome unknown' WHERE src=? AND status='unprocessed'", {source});
+  database->Transition("UPDATE entries SET status='outcome unknown' WHERE lookup=? AND status='unprocessed'", {source});
 }
 void CopyPlanJournal::Confirm(const EntryOutcome &row) {
   if (row.status != "copied") return;
   database->Transition("UPDATE entries SET status='copied',dst=?,digest=?,revision=? "
-                       "WHERE src=? AND status='outcome unknown'",
+                       "WHERE lookup=? AND status='outcome unknown'",
                        {row.destination, row.deliveredSha256, row.deliveredRevision, row.source});
 }
 
