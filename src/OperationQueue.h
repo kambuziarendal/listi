@@ -4,6 +4,7 @@
 #include "Common.h"
 #include "DeferredReconnect.h"
 #include "FileActionHistory.h"
+#include "RestartRename.h"
 #include "JobReportStore.h"
 #include "LiveVolumeJobs.h"
 #include "OperationQueueOrder.h"
@@ -25,6 +26,8 @@ public:
   void DeferCopy(Listi::Job);
   void MountsChanged();
   int64 EnqueueRetry(const Listi::CopyRetry &);
+  void TakeRestartUndo();
+  void SaveRestartUndo();
   bool CanUndoFileAction();
   bool CanRedoFileAction();
   std::string FileHistoryLabel(bool redo, bool *partial = nullptr, int64 *step = nullptr);
@@ -124,6 +127,7 @@ private:
   std::condition_variable changed;
   std::deque<QueuedJob> jobs;
   Listi::FileActionHistory fileHistory;
+  Listi::RestartRename restartUndo;
   std::vector<BMessage> events;
   std::deque<std::pair<int64, std::shared_ptr<const JobReport>>> reports;
   std::unique_ptr<BMessageRunner> eventTimer;

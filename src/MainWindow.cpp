@@ -1088,6 +1088,8 @@ public:
     Apply();
     PublishPlaces();
     split->Focus();
+    static std::once_flag restartHistory;
+    std::call_once(restartHistory, [this] { queue.TakeRestartUndo(); });
     ++browserCount;
     if (request.workingSet) {
       const auto &savedWindow = *request.workingSet;
@@ -1151,7 +1153,8 @@ public:
       recentlyModifiedWindow.SendMessage(&close, (BHandler *)nullptr, 0);
     }
     stop_watching(BMessenger(this));
-    --browserCount;
+    if (--browserCount == 0)
+      queue.SaveRestartUndo();
     BMessage closed(kBrowserClosed);
     closed.AddInt64("id", WindowId());
     be_app->PostMessage(&closed);

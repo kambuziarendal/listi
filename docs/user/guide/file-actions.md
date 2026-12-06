@@ -184,6 +184,15 @@ the text instead. Wait for Operations to finish first. Each window remembers
 up to ten jobs until it closes. One move of several files, or one bulk rename,
 is one step. A new successful file action after Undo discards the redo branch.
 
+In this candidate, one bulk rename can also survive a clean application exit.
+If the first file window is the last one closed and its next step is Undo for
+a verified bulk rename on the fixed boot BFS volume (no Redo pending), the
+first file window on the next launch can offer that Undo. Choose it explicitly.
+The original folder, files, revisions, attributes and required target names
+are checked again; nothing runs automatically. No restart history is promised
+after a system reboot, a crash, an unavailable checkpoint or a damaged record.
+This does not recover earlier steps or make an activity report replayable.
+
 ![Open Files menu with Undo move: 2 files enabled and Redo disabled](../../screenshots/undo-two-files.png)
 
 *Cover notes.txt and Observations.txt were moved together. Choose Undo once to return both to Field notes.*

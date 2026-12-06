@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
+#include "ApplicationServices.h"
 #include "BulkRename.h"
 #include <Beep.h>
 #include "DeferredCopy.h"
@@ -1319,6 +1320,21 @@ int64 OperationQueue::Enqueue(const Listi::Job &j) {
   }
   std::lock_guard<std::mutex> lock(mutex);
   return EnqueueLocked(j);
+}
+void OperationQueue::TakeRestartUndo() {
+  std::lock_guard<std::mutex> guard(mutex);
+  try {
+    if (auto job = restartUndo.Take(SettingsPath("Listi_bulk_rename_inverse").String()))
+      fileHistory.AdoptRestartUndo(std::move(*job));
+  } catch (const std::exception &) {} // A missing or damaged inverse grants no action.
+}
+void OperationQueue::SaveRestartUndo() {
+  std::lock_guard<std::mutex> guard(mutex);
+  if (count || stopping || fileHistory.Next(Listi::HistoryDirection::Redo)) return;
+  try {
+    if (const auto *job = fileHistory.Next(Listi::HistoryDirection::Undo))
+      restartUndo.Save(*job);
+  } catch (const std::exception &) {} // Optional history never prevents closing.
 }
 bool OperationQueue::CanUndoFileAction() {
   std::lock_guard<std::mutex> lock(mutex);

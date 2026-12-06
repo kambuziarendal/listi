@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "BulkRename.h"
+#include "RestartRename.h"
 #include "EmptyAttribute.h"
 #include "JobSnapshot.h"
 #include "MessageStore.h"
@@ -587,6 +588,37 @@ void CheckMetadataAndUndo(const std::string &root) {
             Read(renamed) == "first payload" && Read(secondRenamed) == "second payload" &&
             !Exists(original) && !Exists(second),
         "decoded preview executes through Run and both destination bytes match independently");
+  const auto checkpoint = Join(root, "clean-close-inverse");
+  {
+    RestartRename owner;
+    Check(!owner.Take(checkpoint), "fresh owner has no restart authority");
+    owner.Save(*result.bulkRenameUndo);
+    RestartRename other;
+    Check(!other.Take(checkpoint), "another active owner cannot adopt the saved inverse");
+  }
+  {
+    RestartRename next;
+    const auto restored = next.Take(checkpoint);
+    Check(restored && restored->sources == result.bulkRenameUndo->sources &&
+              restored->bulkNames == result.bulkRenameUndo->bulkNames &&
+              restored->bulkFingerprints.at(renamed).rootStamp ==
+                  result.bulkRenameUndo->bulkFingerprints.at(renamed).rootStamp &&
+              restored->bulkFingerprints.at(secondRenamed).contents ==
+                  result.bulkRenameUndo->bulkFingerprints.at(secondRenamed).contents,
+          "one restart recovers the verified mapping and frozen revision guards");
+  }
+  {
+    RestartRename again;
+    Check(!again.Take(checkpoint), "a claimed inverse is never read from disk twice");
+    again.Save(*result.bulkRenameUndo);
+  }
+  Write(checkpoint, "truncated");
+  {
+    RestartRename damaged;
+    bool recovered = false;
+    try { recovered = damaged.Take(checkpoint).has_value(); } catch (const std::runtime_error &) {}
+    Check(!recovered && Read(renamed) == "first payload", "damaged checkpoint grants no action");
+  }
   const auto verify = [&](const std::string &path) {
     const int opened = open(path.c_str(), O_RDONLY);
     int32 typed = 0;
