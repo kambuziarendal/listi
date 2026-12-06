@@ -1,0 +1,1 @@
+Linux host, c334fa61b0646d9e: SHA-256 and SFV each tracked two hard-link names separately. Both matched initially and both changed after writing through the second name. Removing the first yielded Missing/Changed. Restoring the original bytes yielded Missing/Match. Eight fresh-process checks passed; no guest or release test.
