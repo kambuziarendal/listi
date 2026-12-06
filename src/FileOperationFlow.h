@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ArchiveActions.h"
+#include "FileOperation.h"
 
 class InlineAction;
 class OperationQueue;
@@ -21,6 +22,7 @@ public:
 
   ~FileOperationFlow();
   void SubmitTransfer(Job job);
+  void JobFinished(const BMessage &);
 
   // Completion messages submit their frozen job, never the current pane selection.
   bool Handle(const BMessage &message, const Pane &source, const Pane &other,
@@ -47,6 +49,11 @@ private:
   BMessenger owner;
   ArchiveActions archiveActions;
   BMessenger bulkRenameWindow;
+  // Only the newest ordinary dialog in this browser can offer its rejected
+  // proposals again. Success, cancellation and uncertain results discard them.
+  const Pane *renamePane = nullptr;
+  int64 renameOperation = 0;
+  std::optional<Job> renameDraft;
   ReadWorker *trashProbe = nullptr;
   int64 trashRequest = 0, inspectionQuestion = -1;
 };

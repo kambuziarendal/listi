@@ -19,6 +19,7 @@
 #include "Trash.h"
 #include "ReadWorker.h"
 #include "RenameDate.h"
+#include <algorithm>
 #include <cerrno>
 #include <sys/stat.h>
 #include <exception>
@@ -243,9 +244,28 @@ void FileOperationFlow::ShowBulkRename(const Pane &source) {
   if (bulkRenameWindow.IsValid() &&
       bulkRenameWindow.SendMessage(kBulkRename) == B_OK)
     return;
-  auto job = FreezeBulkRename(source.Path(), source.Selected(),
-                              source.SelectedLocalIdentities());
+  auto selection = source.Selected();
+  // Never bind a previous column to a new row index. Matching paths in the
+  // originating pane re-open the original job, including its frozen identities.
+  const bool sameBatch = !renameOperation && renameDraft && renamePane == &source &&
+      renameDraft->destinationFolder == source.Path() &&
+      selection.size() == renameDraft->sources.size() &&
+      std::all_of(selection.begin(), selection.end(),
+          [&](const auto &path) { return renameDraft->expectedSources.count(path) != 0; });
+  auto job = sameBatch ? *renameDraft
+                       : FreezeBulkRename(source.Path(), selection, source.SelectedLocalIdentities());
   bulkRenameWindow = OpenBulkRenameWindow(std::move(job), owner);
+  renamePane = &source;
+  renameOperation = 0;
+  renameDraft.reset();
+}
+
+void FileOperationFlow::JobFinished(const BMessage &done) {
+  if (!renameOperation || done.GetInt64("operation", 0) != renameOperation)
+    return;
+  renameOperation = 0;
+  if (!done.GetBool("bulkRenameTargetsRejected", false))
+    renameDraft.reset();
 }
 
 void FileOperationFlow::SubmitTransfer(Job job) {
@@ -480,8 +500,19 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
         queue.Show();
       break;
     case kBulkRenameAccepted: {
-      if (auto job = DecodeSubmittedJob(message, {Action::BulkRename}))
-        queue.Enqueue(*job);
+      if (auto job = DecodeSubmittedJob(message, {Action::BulkRename})) {
+        const int64 operation = queue.Enqueue(*job);
+        BMessenger dialog;
+        if (message.FindMessenger("renameDialog", &dialog) == B_OK && dialog == bulkRenameWindow) {
+          bulkRenameWindow = BMessenger();
+          // Tag-based names depend on a template and must not be replayed as
+          // literal overrides. This correction path is for ordinary names.
+          if (operation && !job->bulkMusicTemplate) {
+            renameDraft = std::move(*job);
+            renameOperation = operation;
+          }
+        }
+      }
       break;
     }
     case kNewFile:

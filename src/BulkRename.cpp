@@ -238,6 +238,9 @@ BulkRenamePreview PreviewBulkRename(const Job &job,
     BulkRenameRow row{Leaf(source), "", ""};
     try {
       const auto metadata = InspectRenameSource(job, source);
+      const auto submitted = job.bulkSourceStamps.find(source);
+      if (submitted != job.bulkSourceStamps.end() && submitted->second != Stamp(metadata))
+        throw std::runtime_error("This source changed after the original preview. Start a new bulk rename.");
       const auto override = options.overrides.find(source);
       if (options.musicTemplate)
         row.after = MusicName(source, metadata, *options.musicTemplate);

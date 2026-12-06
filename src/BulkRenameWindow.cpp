@@ -322,7 +322,7 @@ public:
   BulkRenameWindow(Listi::Job job, BMessenger target)
       : BWindow(BRect(130, 120, 930, 650), "Listi: Bulk rename",
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
-        frozen(std::move(job)), owner(target) {
+        frozen(std::move(job)), owner(target), overrides(frozen.bulkNames) {
     search = Field("Find:");
     replacement = Field("Replace with:");
     regex = new BCheckBox("rename-regex", "Regular expression",
@@ -534,6 +534,7 @@ public:
         break;
       try {
         auto request = Listi::EncodeJob(preview.job, kBulkRenameAccepted);
+        Listi::RequireJobField(request.AddMessenger("renameDialog", BMessenger(this)));
         if (owner.SendMessage(&request) != B_OK) {
           status->SetText("The main window is no longer available. Nothing was queued.");
           break;

@@ -293,6 +293,9 @@ void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &par
   }
   CheckTargets(preview);
   if (!preview.HasValidChanges()) {
+    // This is still read-only preparation. A later zero-completion result can
+    // mean that originals were captured or restoration was incomplete.
+    result.bulkRenameTargetsRejected = job.action == Action::BulkRename && preview.blocked != 0;
     for (size_t i = 0; i < count; ++i)
       if (!preview.rows[i].error.empty())
         result.outcomes[i].detail = preview.rows[i].error;

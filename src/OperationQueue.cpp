@@ -2210,6 +2210,8 @@ void OperationQueue::Loop() {
     }
     done.AddInt64("operation", operation);
     done.AddInt64("tag", job.tag);
+    if (result.bulkRenameTargetsRejected)
+      done.AddBool("bulkRenameTargetsRejected", true);
     if (job.action == Listi::Action::Move ||
         job.action == Listi::Action::Duplicate ||
         job.action == Listi::Action::CreateArchive ||

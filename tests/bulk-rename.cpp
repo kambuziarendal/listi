@@ -195,7 +195,7 @@ void CheckMappings(const std::string &folder) {
             fail();
           continue;
         }
-        if (result.completed != changes || !result.errors.empty() || !result.bulkRenameUndo)
+        if (result.bulkRenameTargetsRejected || result.completed != changes || !result.errors.empty() || !result.bulkRenameUndo)
           fail();
         auto renamed = std::map<std::string, std::string>{{names[5], "keep"}};
         for (size_t i = 0; i < sources.size(); ++i) {
@@ -295,6 +295,32 @@ Job TwoFiles(const std::string &folder) {
   return preview.job;
 }
 
+void CheckRejectedDraft(const std::string &root) {
+  const auto folder = Join(root, "rejected-draft");
+  const auto job = TwoFiles(folder);
+  const auto first = job.sources.at(0), second = job.sources.at(1);
+  const auto occupied = Join(folder, "second-new");
+  Write(occupied, "unselected claimant");
+  const auto rejected = Run(job, {});
+  Check(!rejected.completed && rejected.bulkRenameTargetsRejected &&
+            !rejected.errors.empty() && !Exists(Join(folder, "first-new")) &&
+            Read(occupied) == "unselected claimant" && Read(first) == "first payload" &&
+            Read(second) == "second payload",
+        "late occupied target rejects the plan without capturing either source");
+  BulkRenameOptions options;
+  options.overrides = job.bulkNames;
+  const auto restored = PreviewBulkRename(job, options);
+  Check(restored.blocked == 1 && !restored.HasValidChanges() &&
+            restored.rows[0].after == "first-new" && restored.rows[1].after == "second-new",
+        "submitted names stay bound to the frozen rows while the occupied target is blocked");
+  options.overrides[second] = "second-corrected";
+  Check(PreviewBulkRename(job, options).HasValidChanges(),
+        "correcting the blocked row creates a fresh valid preview, not an automatic job");
+  Write(first, "edited bytes in original inode");
+  Check(!PreviewBulkRename(job, options).HasValidChanges() && Read(occupied) == "unselected claimant",
+        "editing another source cannot silently authorize a new revision for retry");
+}
+
 void CheckInterrupted(const std::string &root, Fault mode, const std::string &fixture) {
   const auto folder = Join(root, fixture);
   const auto job = TwoFiles(folder);
@@ -343,7 +369,7 @@ void CheckRacesAndCancellation(const std::string &root) {
   const auto captured = Run(job, {});
   fault = Fault::None;
   auto vault = Vault(folder);
-  Check(!captured.completed && captured.bulkRenameRecoveryNeeded &&
+  Check(!captured.completed && !captured.bulkRenameTargetsRejected && captured.bulkRenameRecoveryNeeded &&
             captured.outcomes[0].status == "captured-unexpected-entry" &&
             Read(Join(vault, "original-1")) == "do not delete" &&
             Read(Join(folder, "moved-by-concurrent-writer")) == "first payload" &&
@@ -360,7 +386,7 @@ void CheckRacesAndCancellation(const std::string &root) {
   };
   const auto collided = Run(job, hooks);
   vault = Vault(folder);
-  Check(!collided.completed && !collided.bulkRenameUndo && collided.bulkRenameRecoveryNeeded &&
+  Check(!collided.completed && !collided.bulkRenameTargetsRejected && !collided.bulkRenameUndo && collided.bulkRenameRecoveryNeeded &&
             collided.outcomes[0].status == "published" &&
             collided.outcomes[1].status == "restored" &&
             Read(Join(folder, "first-new")) == "first payload" &&
@@ -627,6 +653,7 @@ int main() {
     CheckMappings(root + "/mappings");
     CheckMetadataAndUndo(root);
     CheckCaseNames(root);
+    CheckRejectedDraft(root);
     Check(mkdir(Join(root, "review").c_str(), 0700) == 0, "create private recovery review fixture");
     CheckRacesAndCancellation(root);
     CheckRecoverableFaults(root);

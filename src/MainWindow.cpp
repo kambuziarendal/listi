@@ -1295,6 +1295,7 @@ public:
       if (done.what != kJobDone)
         continue;
       clipboard.JobFinished(done);
+      fileOperations.JobFinished(done);
       if (queue.ErrorDismissed(done.GetInt64("operation", 0),
                                done.GetString("onlyFailedFile", "")))
         done.AddBool("errorDismissed", true);
