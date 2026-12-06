@@ -1,0 +1,1 @@
+Find files accepted decimal size units on Linux with private patch 141363c6 after the TiB patch on c334fa61. Previously 1 MB was rejected. At maximum 1 MB, 999999 and 1000000 bytes matched; 1000001 and 1048576 did not. All four matched at 1 MiB. SearchWindow passed a Haiku-header syntax check; no dialog, guest, or release was tested.
