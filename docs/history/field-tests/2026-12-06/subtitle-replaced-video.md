@@ -1,0 +1,1 @@
+Linux host adapter, c334fa61b0646d9e: replacing the selected video before SaveSubtitle with a different inode of identical name, size and nanosecond mtime rejected the stale selection (status 2), leaving no subtitle. Reselecting succeeded (0) with exact WebVTT byte readback. Not a guest test or a replacement during writing.
