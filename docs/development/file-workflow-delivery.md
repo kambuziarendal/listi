@@ -22,6 +22,18 @@ This is the December 6 addition to the development plan, not a list of shipped f
 
 Keyboard access, readable labels, contrast and translatable new strings belong in each new control, not in a final cleanup. Bound slow searches and show omissions. Keep documented limits on QOI until installation, previews and conversion are actually tested with the optional translator. The Windows-1252/UTF-8 and UTF-16 conversions and Office text excerpts have separate installed-candidate evidence; that does not qualify the integrated package.
 
+## Longer-term workflows: plan a change, review it, then apply it
+
+These are candidates for later development, not changes to the current queue or promises about the released package. Try the following in stages:
+
+- **Sorting mode first:** review Downloads one file at a time. Number keys assign destinations, Space skips, and Trash is a proposal. Show the complete plan; discarding it must leave every file in place. For the broader **plan-first mode**, recheck sources and destinations before applying. Report partial completion; do not promise a single atomic transaction across disks.
+- **Searchable activity log:** look up a Tuesday move by date or filename, see the recorded source, destination and outcome, and reveal the current file if its identity still matches. Start with existing reports. Offer undo after restart only for actions still safely reversible.
+- **Folder templates and safe removal:** preview the folders and starter files a template will create; report name collisions. For removable media, distinguish Listi's pending writes from the OS response. Say it is safe to unplug only after all mounted volumes on that device have been successfully unmounted.
+- **Recovery store and space cleanup:** preserve recoverable originals within explicit space and retention limits. In the cleanup view, combine large folders, older downloads, duplicates and empty folders; distinguish bytes freed now from content still in Trash or the recovery store. Do not count shared data twice.
+- **Reusable recipes and inbox suggestions:** reuse the reviewed plan on another folder, or suggest it when files arrive. Neither discovery nor preview moves a file. Show which operations are eligible for grouped undo.
+- **File origin, rule targets and reference repair:** show the source volume and job when Listi observed them; retain “unknown” for missing provenance. A drop on a rule may propose explicit, unambiguous tag changes, not guess how to satisfy arbitrary conditions. Offer selected link repairs with a diff after measuring read-only reference detection on real projects.
+- **Send to another computer:** evaluate a local transfer to a chosen, paired receiver. Verify receiver identity, destination, conflicts and incomplete transfers before exposing a sidebar drop target. Keep this separate from background sync.
+
 ## Later, with a specific reason to pick them up
 
 - **Saved sync jobs / Deskbar (8):** start with saved previewable configurations after local sync works. Keep the existing one-shot reconnect copy and history helper distinct from unattended jobs.
