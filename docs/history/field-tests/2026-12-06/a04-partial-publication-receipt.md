@@ -1,0 +1,3 @@
+# Bulk rename: partial publication receipts
+
+Private candidate 9b752f78bdc4c78a, installed Haiku GUI; not a release. Four real jobs were checked against BFS. Early refusal left the fixture untouched; corrected Apply completed both rows. With a late collision, notice, history and report counted one published destination; the competing target survived and all seven files were accounted for. When the second destination was replaced during publication, all three surfaces distinguished one confirmed from one unconfirmed publication. All eight files were accounted for. Neither incomplete job offered corrective Apply. Native checks passed; GUI suite exit 0. Undo/redo and restart were not exercised.
