@@ -750,6 +750,9 @@ void Pane::Apply(const Preferences &p) {
   columns->ApplyFont(p.font);
   UpdateActivityAppearance();
 }
+void Pane::NavigateVerifiedFolder(const std::string &folder, const Listi::VisitPosition::Identity &identity) {
+  StartNavigation(folder, -1, false, false, false, 0, false, &identity);
+}
 void Pane::Navigate(const char *p) {
   if (!Window())
     return;
@@ -923,7 +926,8 @@ void Pane::ConfigureDetails(BMessage *scan) {
 }
 
 void Pane::StartNavigation(const std::string &request, int target, bool trash,
-                           bool restore, bool refresh, int64 connectionAttempt, bool showMusic) {
+                           bool restore, bool refresh, int64 connectionAttempt, bool showMusic,
+                           const Listi::VisitPosition::Identity *expected) {
   try {
     const auto query = queries.find(request);
     const bool interrupted = query == queries.end() ? Listi::InterruptedVolumes().Contains(request)
@@ -937,6 +941,10 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     restoring.reset();
     RejectAddress(error.what());
     return;
+  }
+  if (!refresh) {
+    static std::atomic<int64> nextIntent{0};
+    navigationIntent = ++nextIntent;
   }
   if (!restore && locationValid && !scanning)
     history.SavePosition(CaptureVisit());
@@ -1059,6 +1067,9 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   m.AddBool("firstScreen", true);
   m.AddBool("readme", !trash);
   m.AddBool("checkMediaHint", !trash && prefs.showMediaFolderHints);
+  const bool attachedIdentity = !expected ||
+      (m.AddInt64("expectedFolderDevice", expected->first) == B_OK &&
+       m.AddInt64("expectedFolderNode", expected->second) == B_OK);
   const bool attachedAttempt = !connectionAttempt ||
       m.AddInt64("connectionAttempt", connectionAttempt) == B_OK;
   m.AddInt32("iconSize", mode == 0 || mode == MillerMode || mode == MiniIconMode ? 16 : 96);
@@ -1072,7 +1083,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   check.AddInt64("serial", serial);
   scanTimer.reset(new BMessageRunner(BMessenger(this), &check, 250000));
   bool started = false;
-  if (attachedAttempt && scanTimer->InitCheck() == B_OK) {
+  if (attachedAttempt && attachedIdentity && scanTimer->InitCheck() == B_OK) {
     if (IsSearchList()) {
       SetStatus("Reading search results...");
       BMessage search(Listi::kSearchStart);

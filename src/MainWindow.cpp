@@ -10,6 +10,7 @@
 #include <Invoker.h>
 #include <sys/utsname.h>
 #include "MainWindow.h"
+#include "LinkedPanels.h"
 #include "PhotoCalendar.h"
 #include "MediaFolderKindWindow.h"
 #include "MediaOrganizer.h"
@@ -203,6 +204,7 @@ class MainWindow : public Listi::WorkingWindow {
   MainWindowMenu *menu = new MainWindowMenu();
   Listi::WorkspaceToolbar toolbar{*this, *menu, prefs};
   Listi::WorkspaceSplit *split;
+  Listi::LinkedPanels *linked = new Listi::LinkedPanels();
   OperationQueue queue{BMessenger(this)};
   InlineAction *actionArea = new InlineAction(BMessenger(this),
                                              [this] { toolbar.Refresh(true); });
@@ -263,7 +265,15 @@ class MainWindow : public Listi::WorkingWindow {
     if (id > 0)
       terminalDock->UpdateTabLabel(side, split->Panel(side).FolderBar().DescribeTab(id));
   }
+  bool LinkableWorkspace() const {
+    return prefs.workspace == Workspace::tviskipt && !split->QuickView() &&
+        split->Panel(0).Current() == PanelPage::Files && split->Panel(1).Current() == PanelPage::Files;
+  }
+  Listi::LinkedPanels::Tabs ActiveTabs() const {
+    return {split->Panel(0).FolderBar().ActiveId(), split->Panel(1).FolderBar().ActiveId()};
+  }
   void UpdateTransferTarget() {
+    if (linked->Active()) linked->Update(panes, ActiveTabs(), LinkableWorkspace());
     // Wait for the initial folder read so its progress does not erase the notice.
     if (!detachedWorkNotice.empty() && !panes[0]->IsScanning()) {
       panes[0]->ShowStatus(detachedWorkNotice.c_str());
@@ -662,6 +672,13 @@ class MainWindow : public Listi::WorkingWindow {
   bool HandleNavigation(BMessage *m) {
     const int source = split->Source();
     switch (m->what) {
+    case Listi::kLinkPanelRoots:
+      if (linked->Active()) linked->Unlink();
+      else if (LinkableWorkspace()) linked->Link(panes, ActiveTabs());
+      break;
+    case Listi::kReturnLinkedRoots:
+      if (LinkableWorkspace()) linked->Return(panes);
+      break;
     case kFilePanelFavorite:
     case kFilePanelFavoriteNamed:
       try {
@@ -1041,6 +1058,7 @@ public:
         .AddGroup(B_HORIZONTAL, 0)
           .Add(toolbar.Left(), 0).Add(terminalSplit).Add(toolbar.Right(), 0)
         .End()
+        .Add(linked, 0)
         .Add(folderPlayer, 0)
         .Add(actionArea, 0)
         .Add(queue.View(), 0)
@@ -1186,6 +1204,9 @@ public:
     RefreshMenuCommands();
   }
   void RefreshMenuCommands() {
+    menu->FindItem(Listi::kLinkPanelRoots)->SetEnabled(LinkableWorkspace());
+    menu->FindItem(Listi::kLinkPanelRoots)->SetMarked(linked->Active());
+    menu->FindItem(Listi::kReturnLinkedRoots)->SetEnabled(linked->Active());
     const auto &pane = *panes[split->Source()];
     const char *path = pane.Path();
     const auto page = split->Panel(split->Source()).Current();

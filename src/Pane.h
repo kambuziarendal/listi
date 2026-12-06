@@ -47,6 +47,7 @@ public:
   void Draw(BRect) override;
   void MessageReceived(BMessage *) override;
   void Navigate(const char *path);
+  void NavigateVerifiedFolder(const std::string &path, const Listi::VisitPosition::Identity &id);
   void NavigateFromColumn(const std::string &folder,
                           const std::string &selection = {},
                           bool invoke = false, bool context = false,
@@ -110,6 +111,7 @@ public:
   void FocusFilter();
   void Activate();
   bool IsEinn() const { return einn; }
+  int64 NavigationIntent() const { return navigationIntent; }
   bool IsScanning() const { return scanning; }
   void SendSelection(bool gesture = false);
   void ContextMenu(const std::string &entry, BPoint screen);
@@ -149,7 +151,7 @@ private:
   BString path = "/boot/home";
   PaneModel entries;
   SelectionSummary lastSummary;
-  int64 selectionRevision = 0;
+  int64 navigationIntent = 0, selectionRevision = 0;
   void SelectByPattern(const BMessage &, InlineAction &, OperationQueue &);
   const PaneEntry *SelectedDng() const;
   void SelectDngFamily();
@@ -223,7 +225,8 @@ private:
 
   void StartNavigation(const std::string &, int target = -1,
                        bool trash = false, bool restore = false, bool refresh = false,
-                       int64 connectionAttempt = 0, bool showMusic = false);
+                       int64 connectionAttempt = 0, bool showMusic = false,
+                       const Listi::VisitPosition::Identity *expected = nullptr);
   void UpdateNavigation();
   BTextControl *filter;
   BMenuField *filterMode;

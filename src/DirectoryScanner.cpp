@@ -667,6 +667,8 @@ public:
       char resolved[PATH_MAX];
       if (!realpath(path.String(), resolved)) {
         scanError = strerror(errno);
+      } else if (m->HasInt64("expectedFolderDevice") && path != resolved) {
+        scanError = "Linked folder path changed before opening.";
       } else if (Listi::InterruptedVolumes().Contains(resolved)) {
         scanError = Listi::kUnavailableVolumeText;
       } else {
@@ -679,6 +681,15 @@ public:
         else {
           struct stat opened;
           const bool identified = fstat(dirfd(dir), &opened) == 0;
+          if (m->HasInt64("expectedFolderDevice") &&
+              (!identified || opened.st_dev != m->GetInt64("expectedFolderDevice", -1) ||
+               int64(opened.st_ino) != m->GetInt64("expectedFolderNode", -1))) {
+            closedir(dir);
+            done.AddString("path", path);
+            done.AddString("error", "Linked folder changed before opening.");
+            Complete(done, serial);
+            return;
+          }
           const ScanMount mount(identified ? opened.st_dev : -1, path.String());
           if (identified) {
             fs_info info;

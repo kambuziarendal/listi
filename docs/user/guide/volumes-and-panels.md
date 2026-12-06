@@ -13,6 +13,19 @@ Finish transfers before unmounting. If Haiku reports that the volume is busy, cl
 Available actions depend on whether the location is local, in an archive or on
 a network server. Unsupported actions are disabled.
 
+### Browse corresponding folders
+
+In Tvískipt, open a local root folder in each file panel and choose **View >
+Link panel roots**. Open a folder in either tree to follow the same relative
+path in the other. The active panel stays active. If the counterpart is
+missing, is not a directory, or would lead through a symbolic link, the status
+explains why the other panel did not follow. Going outside a root pauses
+following until you browse back inside. **View > Return to linked roots**
+opens both starting folders. Choose **Link panel roots** again to unlink
+without moving either panel. Switching workspace, file tabs, or panel tools
+also ends the link. The link is local to this window; it never copies files,
+creates folders, or synchronizes changes.
+
 ## Right-click: the selection or the current folder
 
 - **Selected files / This folder:** change the menu's target without leaving it.

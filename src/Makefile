@@ -16,6 +16,7 @@ SRCS += FolderCompareInspection.cpp SelectedFileInspectionWindow.cpp
 SRCS += FileListExportWindow.cpp FileListExport.cpp ExclusiveFileOutput.cpp
 SRCS += OfflineGuide.cpp
 SRCS += FolderSize.cpp FileParts.cpp ChecksumManifest.cpp ChecksumManifestWindow.cpp
+SRCS += LinkedPanels.cpp
 SRCS += FolderHistory.cpp FolderHistoryWindow.cpp FolderHistoryListing.cpp HistoryPaneHint.cpp HistorySettings.cpp AutomaticHistoryLaunch.cpp
 SRCS += TerminalDock.cpp TerminalPanel.cpp TerminalSession.cpp $(wildcard vendor/libvterm/src/*.c)
 LOCAL_INCLUDE_PATHS += vendor/libvterm/include

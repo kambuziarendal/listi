@@ -22,6 +22,7 @@
 #include "FolderHistory.h"
 #include "AutomaticHistory.h"
 #include "MainWindow.h"
+#include "LinkedPanels.h"
 #include "PaneSidebar.h"
 #include "ShelfWindow.h"
 #include "WorkspaceActions.h"
@@ -238,6 +239,8 @@ void MainWindowMenu::AddViewMenu() {
   AddCommand(workspace, "Customize workspace…", kOpenWorkspaceEditor);
   viewMenu->AddItem(workspace);
   AddCommand(viewMenu, "File board…", kFileBoard);
+  AddCommand(viewMenu, Listi::LinkPanelLabel(), Listi::kLinkPanelRoots);
+  AddCommand(viewMenu, Listi::ReturnRootsLabel(), Listi::kReturnLinkedRoots);
   AddCommand(viewMenu, "Compare folders...", kCompareFolders);
   AddCommand(viewMenu, "Inspect selected file pair…", kInspectFilePair);
   AddCommand(viewMenu, "Find duplicate files…", Listi::kFindDuplicates);
