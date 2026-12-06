@@ -1,0 +1,1 @@
+Host check — private candidate 0415c2c0c807a0f2: a shared 7-byte inode counted once within each folder and once in their parent. Sibling logical totals were 7 and 10 bytes, not additive disk usage. Installed Details sorting remains unqualified.
