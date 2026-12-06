@@ -1,0 +1,1 @@
+Eight synthetic Linux inventory cases against c334fa61 showed that private patch 3a33926c correctly includes Norwegian and US English forced subtitles missed by the reference, preserving ordinary matches and exclusions. Filename filtering only, not network or playback.
