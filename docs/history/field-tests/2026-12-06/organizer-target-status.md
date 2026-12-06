@@ -1,0 +1,2 @@
+# Media organizer: occupied target or failed lookup?
+On Linux, the organizer conflict check from c334fa61 with private patch 6a30b837199b distinguished regular files, directories, dangling symlinks and FIFOs from permission errors. Previously all five cases reported “Target unavailable”. A free name still passed. The host harness used real filesystem entries; it did not exercise the Haiku dialog or move files.
