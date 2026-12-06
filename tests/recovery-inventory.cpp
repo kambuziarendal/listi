@@ -13,6 +13,7 @@
 #include <cerrno>
 #include <string_view>
 #include <filesystem>
+#include <fcntl.h>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -264,6 +265,94 @@ static void CheckPlannedLog(const fs::path &root) {
           "corrupt and torn suffixes preserve both paths for manual review only");
 }
 
+// The reusable record must be independently useful when the job report is
+// not available. No lookup here uses a plan writer, a queue or a prior process.
+static void WriteSegmentStage(RecoveryRecord &record, std::string text) {
+  int fd = open(record.Stage().c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
+  struct stat stage;
+  Require(fd >= 0 && !fstat(fd, &stage), "fresh fixture stage claimed exclusively");
+  record.Advance(RecoveryPhase::Writing, &stage);
+  Require(write(fd, text.data(), text.size()) == ssize_t(text.size()) &&
+              !fsync(fd) && !close(fd), "fixture stage written");
+}
+static void CleanSegmentStage(RecoveryRecord &record, const fs::path &root) {
+  const int parent = open(root.c_str(), O_RDONLY | O_DIRECTORY);
+  Require(parent >= 0 && !unlink(record.Stage().c_str()) && !fsync(parent) && !close(parent),
+          "stage cleanup durable before retirement");
+  record.Retire();
+}
+static void TestJobSegment(const fs::path &root) {
+  const auto dir = root / "segment-inventory";
+  CopyJournalSlot slot;
+  const auto first = root / "first-target", second = root / "second-target";
+  RecoveryRecord a("copy", root, ".listi-copy-", root / "sourceA", first, dir, "plan-one", &slot);
+  WriteSegmentStage(a, "first");
+  a.PrepareCopyPublication();
+  CleanSegmentStage(a, root);
+  const auto named = fs::directory_iterator(dir)->path();
+  struct stat old, now;
+  Require(!lstat(named.c_str(), &old), "durable reusable record exists");
+  auto report = ReviewRecovery(dir, RecoveryReview::JournalOnly);
+  Require(report.find("Retired segment") != std::string::npos && report.find(first) != std::string::npos &&
+              report.find("Uncertain publication") == std::string::npos,
+          "cleared stage retains actual paths without claiming a plan receipt");
+  Require(slot.AwaitingReceipt((root / "sourceA").string()), "slot cannot be reused before confirmation");
+  slot.ConfirmReceipt((root / "sourceA").string());
+  RecoveryRecord b("copy", root, ".listi-copy-", root / "sourceB", second, dir, "plan-one", &slot);
+  Require(b.Stage() == a.Stage() && !lstat(named.c_str(), &now) && old.st_dev == now.st_dev && old.st_ino == now.st_ino,
+          "later item reuses the discoverable name and record, not any old stage inode");
+  WriteSegmentStage(b, "second");
+  b.PrepareCopyPublication();
+  std::ofstream(second) << "partial";
+  auto reader = LoadMessageStore(named);
+  Require(reader.GetInt32("phase", -1) > int(RecoveryPhase::Published) &&
+              b.Stage() == reader.GetString("path", "") &&
+              std::string(reader.GetString("source", "")).find("plan-one") != std::string::npos,
+          "old reader has stable stage and plan, not a fabricated current filename");
+  std::optional<PartialCopyReview> partial;
+  report = ReviewRecovery(dir, RecoveryReview::CheckLocalPaths, nullptr, &partial);
+  Require(!partial && report.find(second) != std::string::npos && report.find(first) == std::string::npos &&
+              report.find("Recorded identity matches") != std::string::npos &&
+              report.find("Uncertain publication") != std::string::npos,
+          "latest active phase, correct paths and bound stage without replay");
+  b.NoteFailure(false);
+  RecoveryRecord c("copy", root, ".listi-copy-", root / "sourceC", root / "third-target", dir, "plan-one", &slot);
+  Require(c.Stage() != b.Stage(), "failed slot never donated to later roots");
+  WriteSegmentStage(c, "third");
+  c.PrepareCopyPublication();
+  CleanSegmentStage(c, root);
+  slot.ConfirmReceipt((root / "sourceC").string());
+  slot.Close();
+  report = ReviewRecovery(dir, RecoveryReview::CheckLocalPaths, nullptr, &partial);
+  Require(!partial && fs::exists(b.Stage()) && fs::file_size(second) == 7 &&
+              report.find(second) != std::string::npos && report.find("Failed or interrupted") != std::string::npos,
+          "later success and job closure cannot retire earlier unknown publication");
+}
+
+static void TestCutSegment(const fs::path &root) {
+  const auto dir = root / "cut-segment";
+  const auto source = root / "cut-source", dest = root / "cut-target";
+  const pid_t child = fork();
+  if (!child) {
+    CopyJournalSlot slot;
+    RecoveryRecord r("copy", root, ".listi-copy-", source, dest, dir, "cut-plan", &slot);
+    WriteSegmentStage(r, "bound data");
+    faultFolder = dir;
+    initialFault = InitialFault::Cut;
+    r.PrepareCopyPublication();
+    _exit(1); // A torn frame must never authorize final-name creation.
+  }
+  int status;
+  Require(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 43,
+          "writer died inside publication frame");
+  std::optional<PartialCopyReview> partial;
+  const auto report = ReviewRecovery(dir, RecoveryReview::CheckLocalPaths, nullptr, &partial);
+  Require(!partial && !fs::exists(dest) && report.find("Damaged job journal") != std::string::npos &&
+              report.find("Uncertain publication") != std::string::npos &&
+              report.find(source) != std::string::npos && report.find(dest) != std::string::npos,
+          "torn tail conservatively retains last bound paths and never advertises success or replay");
+}
+
 int main() try {
   char temp[] = "/tmp/Listi-inventory-XXXXXX";
   if (!mkdtemp(temp))
@@ -272,6 +361,12 @@ int main() try {
   for (auto fault : {InitialFault::Cut, InitialFault::FileSync, InitialFault::DirectorySync})
     CheckInitialFailure(root, fault);
   CheckPlannedLog(root);
+  // Different private inventories may reserve the same suffix. The crash
+  // fixtures deliberately retain their stages, so give each its own target.
+  fs::create_directory(root / "job");
+  fs::create_directory(root / "cut");
+  TestJobSegment(root / "job");
+  TestCutSegment(root / "cut");
   const auto stage = root / ".Listi-archive-stage-fixture";
   const auto inventory = root / "private-inventory";
   const auto child = fork();

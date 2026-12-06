@@ -192,6 +192,9 @@ struct EntryOutcome {
 struct Result {
   int completed = 0, skipped = 0;
   bool cancelled = false;
+  // Preserve the durable plan separately when a stage was cleared but the
+  // corresponding receipt commit returned no trustworthy acknowledgement.
+  bool copyPlanUnconfirmed = false;
   bool copyLimitations = false;
   int recoverableMoves = 0, copiedInsteadOfMoved = 0;
   std::vector<std::string> errors;

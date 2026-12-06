@@ -404,6 +404,7 @@ struct Runner {
   std::map<std::string, std::string> resumeWitnesses;
   size_t startedRoots = 0;
   std::string copyPlanId;
+  CopyJournalSlot reusableJournal;
   void SaveInterruptedRemainder(const Job &job) {
     if (resumeWitnesses.empty() || (!result.cancelled && result.interruptedCopyFolder.empty())) return;
     std::map<std::string, size_t> targetCounts;
@@ -700,7 +701,7 @@ struct Runner {
     Outcome(src, dst).status = deferCompletion ? "source-retained" : "copied";
     if (deferCompletion) {
       copied.emplace(src, CopiedEntry{dst, committed});
-    } else if (h.fileDone)
+    } else if (h.fileDone && !reusableJournal.AwaitingReceipt(src))
       h.fileDone(src, dst);
   }
   void Check() {
@@ -2018,8 +2019,11 @@ struct Runner {
       RequireNewBfsCopySpace(st.st_size, ReadStagingSpace(parent));
     else if (!partialCopy && !StagingSpaceAvailable(parent, 0))
       Fail(parentPath);
+    const bool useJournalSlot = !copyPlanId.empty() && PlainCopy() && !depth && !existed &&
+        !keepBoth && !retryConflict && fixedBfs && S_ISREG(st.st_mode);
     RecoveryRecord recovery = partialCopy ? RecoveryRecord(*partialCopy)
-        : RecoveryRecord("copy", parentPath, ".listi-copy-", src, dst, {}, copyPlanId);
+        : RecoveryRecord("copy", parentPath, ".listi-copy-", src, dst, {}, copyPlanId,
+                         useJournalSlot ? &reusableJournal : nullptr);
     const auto &tmp = recovery.Stage();
     const auto leaf = Leaf(tmp);
     FD out(-1), stagedInput(-1), stageLock(-1);
@@ -2806,9 +2810,24 @@ struct Runner {
               throw;
             }
           }
+          const bool segmented = reusableJournal.AwaitingReceipt(source);
+          if (segmented) {
+            auto &row = Outcome(source);
+            try {
+              h.confirmPlannedRoot(row);
+            } catch (const std::exception &error) {
+              row.status = "outcome unknown";
+              row.detail = error.what();
+              result.copyPlanUnconfirmed = true;
+              if (h.fileFailed) h.fileFailed(source, error.what());
+              throw;
+            }
+            reusableJournal.ConfirmReceipt(source);
+            if (h.fileDone) h.fileDone(source, destination);
+          }
           result.completedRoots.emplace_back(source, destination);
           result.completed++;
-          if (!copyPlanId.empty()) h.confirmPlannedRoot(Outcome(source));
+          if (!segmented && !copyPlanId.empty()) h.confirmPlannedRoot(Outcome(source));
           if (h.fileDone)
             for (auto &entry : copied)
               h.fileDone(entry.first, entry.second.destination);
@@ -2834,6 +2853,7 @@ struct Runner {
           h.fileFailed(source, e.what());
         throw; // Later selected roots must not enter the disconnected mount.
       } catch (const std::runtime_error &e) {
+        if (result.copyPlanUnconfirmed) throw; // No later target may be touched.
         if (job.action == Action::Copy || job.action == Action::Move ||
             job.action == Action::Duplicate) {
           try {
@@ -3000,6 +3020,8 @@ static Result RunLocal(const Job &j, const Hooks &h, const struct stat *revision
     else if (r.result.outcomes.size() == 1)
       r.Problem(r.result.outcomes.front().source, e.what());
   }
+  try { r.reusableJournal.Close(); }
+  catch (const std::exception &e) { r.AddError(e.what()); }
   r.FlushOutcome();
   r.SaveInterruptedRemainder(j);
   return std::move(r.result);

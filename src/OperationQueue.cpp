@@ -2388,7 +2388,8 @@ void OperationQueue::Loop() {
     done.AddBool("idle", count.load() == 0);
     if (!copyPlan.DirectoryPath().empty()) {
       copyPlan.CloseWriter();
-      done.AddString("copyPlanDirectory", copyPlan.DirectoryPath().c_str());
+      if (!result.copyPlanUnconfirmed)
+        done.AddString("copyPlanDirectory", copyPlan.DirectoryPath().c_str());
     }
     Finish(done, std::move(hooks.report));
   }
