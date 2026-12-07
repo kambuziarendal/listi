@@ -87,6 +87,8 @@ contain the volume proof. Use **Replace catalog** to explicitly choose a source.
 
 Select a local regular file and choose its format explicitly: **Listi > Import selected line-separated path list…** for one LF-terminated path per line, or **Import selected NUL path list…** for NUL-terminated paths. Use NUL when a name contains a newline. Line mode preserves spaces, quotes, shell characters and carriage returns literally; it does not strip CR or interpret escapes. Pick the working folder explicitly: relative paths use that folder; absolute paths keep their location. The panel lists available entries in input order and names missing or unavailable entries separately. Newlines in names display as `\n`; names are never interpreted as commands. **Copy references** follows visible row order; **Show original** rechecks file identity. A missing final delimiter, an empty record, a NUL inside a line or a read limit makes the import incomplete. Only complete preceding records are shown. Even a complete list says nothing about the producing command's exit status. **Close list** returns to the files.
 
+To use text already on the system clipboard, open the intended local working folder and choose **Listi > Paste paths as panel…**. Relative paths use that folder. For a terminal pipeline, use `listi-paths` for line-separated names or `find . -type f -print0 | listi-paths -0` for NUL-terminated names. Relative paths then use the sender’s working directory, not the displayed folder. These commands list references; they do not copy the files.
+
 In **Smiðja**, **Listi > Find files** (Command+Shift+F) opens **Search** in the active panel. Enter a name fragment and press Enter. Click **Files** to return to the same file list, then **Search** to resume without restarting. **Quick view** opens **Preview** in the opposite panel. Close a tool with **×**; closing the last tool removes the tab row. Outside Smiðja, Find files still opens its own window.
 
 Select one local regular file and choose **Listi > Find similar files…** to
@@ -277,20 +279,22 @@ incomplete comparison, or comparison with exclusions cannot establish this histo
 Listi neither chooses a winner nor changes either original. This is content
 and presence history, not a record of renames, deletions, timestamps or attributes.
 
-**Review a two-way sync.** Start with the saved pair and a fresh SHA-256
-comparison of the two local folders, without exclusions. Open the two-way
-sync review. Left and right refer to the roots shown in that comparison, not
+### Review a two-way sync
+
+Start with the saved pair and a fresh SHA-256
+comparison of the two local folders, without exclusions. Choose **Review two-way sync…**. Every row starts skipped. Left and right refer to the roots shown in that comparison, not
 to whichever panel currently has focus. Select a row and approve its copy
 direction, or leave it skipped. You can approve left-to-right for one file
 and right-to-left for another in the same review. If both copies changed,
 inspect them before choosing a source; skipping is always an option.
 
 Cancel closes the preview without writing files or advancing the baseline.
-Apply attempts the approved rows and reports their outcomes separately.
+**Apply approved** attempts the approved rows and reports their outcomes separately.
 A new destination must still be free. Replacing an existing file requires
-the protected local copy path with a backup of the previous contents.
+a supported fixed local BFS target and a verified backup of its previous contents.
 If a file changed after the preview, compare again rather than relying on an
 old approval. A refused row need not prevent an independent row from finishing.
+Only confirmed deliveries advance their file pairs in the saved baseline. If the receipt reports a baseline save failure, compare again: the files may already have been copied.
 This is not a mirror: Listi does not delete files, infer renames or choose a
 conflict winner automatically.
 

@@ -111,6 +111,8 @@ Conversion reads the whole file. It preserves empty lines and whether the last l
 
 Use **UTF-16LE** for little-endian files or **UTF-16BE** for big-endian files when converting to UTF-8. A matching byte-order mark is consumed, and files without a mark are read in the selected order. A conflicting mark is rejected. UTF-16 output always starts with a byte-order mark and uses filenames such as `notes.txt.utf16le-lf.txt` or `notes.txt.utf16be-lf.txt`. An initial UTF-8 byte-order mark is kept for UTF-8 output, replaced for UTF-16 output and omitted for Windows-1252.
 
+The same menu offers **CSV → TSV** and **TSV → CSV**. For example, converting `notes.csv` creates `notes.csv.tsv` alongside it. Quoted delimiters, doubled quotes and line breaks inside a quoted field remain part of that field. Malformed input and an occupied output name are reported rather than replaced.
+
 ## Drag files and convert images
 
 Local drag-and-drop asks Copy here, Move here or Cancel for the receiving
@@ -187,7 +189,7 @@ the text instead. Wait for Operations to finish first. Each window remembers
 up to ten jobs until it closes. One move of several files, or one bulk rename,
 is one step. A new successful file action after Undo discards the redo branch.
 
-In this candidate, one bulk rename can also survive a clean application exit.
+One eligible bulk rename can also survive a clean application exit.
 If the first file window is the last one closed and its next step is Undo for
 a verified bulk rename on the fixed boot BFS volume (no Redo pending), the
 first file window on the next launch can offer that Undo. Choose it explicitly.
@@ -237,6 +239,8 @@ JPEG uses its own EXIF DateTimeOriginal; a missing or invalid date is reported
 on that row, without substituting the modification date. Update the preview
 to reread the files and check for occupied names. Find and replacement text
 are literal by default. Individual **Set name** overrides are always literal.
+
+To supply a column of names, copy one complete filename per displayed row to the clipboard. In the ordinary preview, choose **Paste names…**, then check each original and proposed name before **Apply rename**. An invalid filename or wrong row count leaves the previous proposals intact. Pasting never renames a file by itself.
 
 Enable **Regular expression** to replace every match in the name before its
 extension. For example, find `^IMG_([0-9]+)$` and replace with `Photo-$1` to

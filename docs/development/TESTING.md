@@ -7,13 +7,14 @@ Run only on disposable data. The [release evidence](../VERIFICATION.md) records 
 Build inside Haiku x86_64 with the dependencies listed in the
 [README](../../README.md#build-from-source), using a disposable test profile with Haiku's
 `app_server` running. The full audit exercises optional features too: install
-the p7zip native engine, LHA and ARJ tools and the package providing
-`cmd:pdftoppm` for archive and preview coverage.
+the p7zip native engine and the LHA and ARJ tools for archive coverage.
+The 6466 package itself requires `lib:libarchive >= 13`, `cmd:mutool` and
+`cmd:pdftoppm`; these are runtime dependencies, not optional test fixtures.
 
 From a clean checkout:
 
 ```sh
-make audit >native-audit.log 2>&1
+make audit >../native-audit.log 2>&1
 ```
 
 This builds the application, links and runs all cases in the runner's required
@@ -101,7 +102,7 @@ rather than overwrite or clear a sibling's metadata. This does not prevent
 trashing a directory that contains hard links: the restore path belongs to
 the directory entry being moved, not its children.
 
-On a disposable Haiku R1/beta6 x86_64 VM, BFS supported the typed attribute
+In the hard-link probe documented by December 3, 2026 (disposable Haiku R1/beta6 x86_64 VM), BFS supported the typed attribute
 and native Trash but did not create a hard link. On each of the ext2 and ext4
 images, three prelinked names shared one inode, but writing and reading back the Tracker string did
 not work and the native Trash lookup returned entry not found. On FAT, Trash
@@ -407,9 +408,11 @@ If you are qualifying directly on Haiku instead of using the automated overlay, 
 
 Install the HPKG with `pkgman install ./<package.hpkg>` in a disposable Haiku system or snapshot. Compare the installed package and executable to the build, check `version /boot/system/apps/Listi`, and run `/boot/system/apps/Listi --self-test`. Start the installed app outside the checkout. Switch workspaces and copy a disposable file between two panels; read both files back. Run `python3 tests/multiwindow-installed.py` and its `--selection-only` mode. Verify the grouped move by names, bytes and typed attributes; an eligible BFS replay need not preserve the inode. Record the installation, observed outcomes and untested configurations.
 
-## Workflow checks for the installed alpha
+<a id="workflow-checks-for-the-installed-alpha"></a>
 
-These checks exercise user workflows; they are not a pass record:
+## Workflow checks for an installed package
+
+These checks exercise user workflows; they are not a pass record. For the exact two-way sync, upgrade and archive checks run on the 6466 test HPKG, see the [installed-package receipt](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md).
 
 - Run the three examples in the installed [scripting guide](../user/SCRIPTING.md) against two windows. Verify which window answered, the resulting folder after navigation, and the exact argument bytes passed to `ls` for filenames with spaces, quotes and newlines.
 

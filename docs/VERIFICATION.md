@@ -1,5 +1,13 @@
 # Testing and verification
 
+## Downloadable test packages
+
+**0.38.2-6466** is the newer of the two [x86_64 test downloads](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md). In its [installed-package check](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md), one Apply copied five approved files in both directions between local BFS folders. Two destinations changed after preview and were not overwritten; Cancel left the folders and baseline unchanged. The test also covered upgrading from 6435. It did not test remote synchronization, deletion mirroring or physical media. For the earlier package’s ten workflows, use the [6435 record](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6435.md).
+
+## Product branch qualification
+
+[PR #32](https://github.com/kambuziarendal/listi/pull/32) merged into `haiku-native` on December 7, 2026 at [`8cbea7c`](https://github.com/kambuziarendal/listi/commit/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0). The required [Portable and Haiku native jobs](https://github.com/kambuziarendal/listi/actions/runs/47897325938) passed for that PR. They tested the merged source tree, not the two downloadable HPKGs. The 6466 package was built earlier from `90baa341857d`; its receipt records 61 folder-comparison checks and 62 application self-checks, not the full PR suite. The merge did not issue another release.
+
 ## Current published alpha
 
 <a id="0382-1-alpha-qualification"></a>

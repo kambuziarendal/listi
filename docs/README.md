@@ -19,6 +19,7 @@
 - [Testing](development/TESTING.md): run regression tests and check real workflows.
 - [CI](development/CI.md): what each automated check establishes.
 - [Release procedure](development/RELEASE.md): qualify, package and verify a release.
+- [6466 test package and upgrade instructions](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md): download the tested binary or look up the separate 6435 record.
 - [Qualification summary](VERIFICATION.md): distinguish installed-package evidence, VM tests and field results.
 - [GitHub app setup](development/GITHUB-APP-SETUP.md): configure the read-only integration as its maintainer.
 - [File workflow research](development/file-workflow-research.md): proposed experiments, comparison sources and limits; not release promises.
@@ -26,5 +27,5 @@
 
 ## History
 
-- [Changelog](../CHANGELOG.md): user-visible changes, published releases and private candidate notes.
+- [Changelog](../CHANGELOG.md): user-visible changes, test builds and published releases.
 - [Historical evidence index](history/README.md): dated reviews, qualification records, field observations and measurements. Historical results describe their named revision, not necessarily the current version.

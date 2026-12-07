@@ -55,8 +55,6 @@ These are Listi’s file-window shortcuts on Haiku. **Command** means the key Ha
 | Command+L | Refresh |
 | Command+F | Filter names |
 | Command+Shift+F | Find files... |
-| Command+Shift+U | Recently modified |
-| Command+Option+F | Find file by name |
 | Command+T | Terminal here > Active lister |
 | Command+Shift+T | Terminal here > Detached Listi CLI |
 | Command+O | Operations |
@@ -69,6 +67,8 @@ These are Listi’s file-window shortcuts on Haiku. **Command** means the key Ha
 | Command+[ / Command+] | Go back / forward in this panel’s history |
 | Command+Option+T / Command+Option+W | Open / close a folder tab |
 | Command+Option+[ / Command+Option+] | Previous / next folder tab |
+| Command+Shift+U | Go > Recently modified |
+| Command+Option+F | Go > Find file by name… |
 | Backspace / Enter | Go up to the parent / open the focused item |
 | Tab | Switch panels in a two-panel workspace |
 | Space | Toggle the focused entry’s selection |

@@ -1,6 +1,10 @@
 # Which package was tested?
 
-The entries below describe installed Haiku candidates, not release notes for the [public 0.38.2-1 alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1). They share a version number with the download, but their package hashes differ. This does not establish whether the public alpha has or lacks a particular feature.
+For the current test download, start with the [0.38.2-6466 installed-package record](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md). It covers reviewed two-way sync on local BFS, including late changes and a saved baseline reopened after Apply. The [earlier 6435 record](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6435.md) covers ten workflows on that package. Neither record is a release note for the [0.38.2-1 alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1).
+
+## Earlier candidate checks
+
+The five entries below retain their original candidate status and package identity. They do not establish whether the public alpha has or lacks a particular feature.
 
 | Feature | Status |
 |---|---|
@@ -24,4 +28,4 @@ For this table, **released** requires evidence for the distributed package, **ca
 
 The register also accepts retrospective `distributed-test` rows for installed test downloads. Add these **after** building and testing the HPKG. Use the workflow and observation from the first-party receipt, full build commit, tested HPKG SHA-256, a blank public comparison digest, and repository-relative paths to the tracked HPKG and receipt. For example, the 6435 DOCX inspection row names `testing/packages/Listi-0.38.2-6435-x86_64.hpkg` and `testing/evidence/0.38.2-6435.md`. The docs check hashes the download itself and matches the tested digest and full commit against the referenced receipt’s `Installed package SHA-256` and `Build source` identity rows. These rows are neither release claims nor evidence about a later build; historical private candidates need no published artifact.
 
-[Installation and first-party results for the downloadable test packages](https://github.com/kambuziarendal/listi/blob/test/integrated-2026-12-07/testing/README.md).
+[Installation and first-party results for the downloadable test packages](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md).

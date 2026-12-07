@@ -1,6 +1,6 @@
 # File workflows worth trying
 
-Research note, 6 December 2026. These are candidate experiments, not advertised features, release commitments, or replacements for the work on updating, interrupting, resuming and undoing a real project copy.
+Research note, 6 December 2026. The proposals and observations below describe that date, not a list of features still missing. For current implementation and package coverage, see the [feature status](../feature-status.md). None of the measurements below is a release test.
 
 ## Before moving a file, show what points to it
 
@@ -14,7 +14,7 @@ The basic idea is not new: the [beets playlist plugin](https://beets.readthedocs
 
 ## Ask which archive disk to fetch, not just where a name was seen
 
-Listi has separate evidence for an [offline name catalog](https://github.com/kambuziarendal/listi/commit/c39f376), [explicit photo-family selection](https://github.com/kambuziarendal/listi/commit/56e8f87), and [identical JPEGs with different XMP sidecars](https://github.com/kambuziarendal/listi/commit/d4c6a43). A different task starts with the desired collection: *which of my cataloged disks do I need to assemble these particular versions?*
+Current product references: [offline name catalog](../user/guide/search-and-compare.md#filtering-and-search), [explicit photo-family selection](../user/guide/file-actions.md#select-a-dng-with-its-companions), and [XMP sidecars in duplicate groups](../user/guide/search-and-compare.md#review-duplicate-files). A different task starts with the desired collection: *which of my cataloged disks do I need to assemble these particular versions?*
 
 In a three-directory model, A held the raw image and JPEG but a different sidecar under the right name. B held the JPEG, right sidecar and audio; C held the raw image and audio. A+B and B+C were the only complete two-source choices. A+C contained every name but not every requested version. This was an enumerated fixture on one filesystem, not a physical media or backup test.
 
