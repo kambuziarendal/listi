@@ -396,16 +396,22 @@ int main(){
      auto *v = compactWindow->FindView(name);
      return v->ConvertToScreen(v->Bounds());
    };
-   const auto first = frame("Keep both"), second = frame("Skip"), last = frame("Abort");
+   // A single-file conflict on fixed BFS offers a backup before Keep both.
+   const bool offersBackup = oldConflict.GetBool("offerBackup", false);
+   auto *backup = compactWindow->FindView("Back up and replace");
+   if (!backup || (!backup->IsHidden()) != offersBackup) return false;
+   const auto keep = frame("Keep both"), skipFrame = frame("Skip"), last = frame("Abort");
+   const auto first = offersBackup ? frame("Back up and replace") : keep;
    const auto header = frame("queue count"), pauseFrame = frame("pause");
    const auto foldFrame = frame("queue fold"), detail = frame("operation details");
    const auto gap = [](BRect left, BRect right) { return right.left - left.right - 1; };
    const auto close = [&](BRect left, BRect right) { return gap(left, right) >= 5 && gap(left, right) <= 8; };
    if (detail.right > compactWindow->Frame().right || last.bottom > compactWindow->Frame().bottom) return false;
    std::cout << "Compact " << compactWindow->Bounds().Width() << "x" << compactWindow->Bounds().Height()
-             << ": answer gaps " << gap(first, second) << ", " << gap(second, last)
+             << ": Keep both/Skip gap " << gap(keep, skipFrame) << "; Skip/Abort gap " << gap(skipFrame, last)
              << "; view controls gap " << gap(foldFrame, detail) << std::endl;
-   return close(first, second) && close(second, last) && first.top == last.top &&
+   return (!offersBackup || (close(first, keep) && first.top == keep.top)) &&
+          close(keep, skipFrame) && close(skipFrame, last) && keep.top == skipFrame.top && keep.top == last.top &&
           first.left == frame("summary").left && first.top > frame("summary").bottom &&
           pauseFrame.top == foldFrame.top && close(header, pauseFrame) && close(foldFrame, detail) &&
           detail.right <= compactWindow->Frame().right;
