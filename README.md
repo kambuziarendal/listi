@@ -1,5 +1,7 @@
 # Listi
 
+**[Test packages and checksums for Haiku x86_64](https://github.com/kambuziarendal/listi/tree/test/integrated-2026-12-07/testing/packages)**
+
 **Internal test build 0.38.2-6466 for Haiku x86_64.** Use copies of your files. This build updates test revision 6435; it is not a stable release. The [previous test package and checksum](https://github.com/kambuziarendal/listi/blob/82c7f03f4d3898098b9344807080cc55aa366839/testing/packages/) are for 6435 only.
 
 A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see exactly where your files will go, and keep browsing while a copy runs.
