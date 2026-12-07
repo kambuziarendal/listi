@@ -2,6 +2,7 @@
 """Check tracked Markdown destinations and the current public package link, offline."""
 
 import csv
+import hashlib
 import argparse
 import os
 from pathlib import Path
@@ -104,6 +105,54 @@ def check_version(root):
     return []
 
 
+def receipt_identity(path):
+    fields = {}
+    for line in path.read_text(encoding='utf-8').splitlines():
+        cells = [cell.strip() for cell in line.strip().split('|')]
+        if len(cells) != 4 or cells[0] or cells[-1]:
+            continue
+        label, value = cells[1:3]
+        if label in ('Installed package SHA-256', 'Build source'):
+            if label in fields:
+                return None
+            fields[label] = value
+    digest = re.fullmatch(r'`([0-9a-f]{64})`', fields.get('Installed package SHA-256', ''))
+    source = re.fullmatch(r'\[[^]]+\]\(https://github\.com/kambuziarendal/listi/tree/([0-9a-f]{40})\)(?:; .*)?',
+                          fields.get('Build source', ''))
+    return (digest[1], source[1]) if digest and source else None
+
+
+def distributed_test_errors(root, tracked):
+    ledger = 'docs/feature-evidence.tsv'
+    if ledger not in tracked:
+        return []
+    errors = []
+    digests = {}
+    identities = {}
+    with (root / ledger).open(encoding='utf-8', newline='') as stream:
+        for row in csv.DictReader(stream, delimiter='\t'):
+            artifact = row.get('artifact') or ''
+            receipt = row.get('receipt') or ''
+            if row['status'] != 'distributed-test' and not (artifact or receipt):
+                continue
+            if (row['status'] != 'distributed-test' or not row['feature'] or not row['user_path']
+                    or row['public_hpkg_sha256'] or not re.fullmatch(r'[0-9a-f]{40}', row['source_revision'] or '')
+                    or not re.fullmatch(r'testing/packages/[^/]+\.hpkg', artifact)
+                    or not re.fullmatch(r'testing/evidence/[^/]+\.md', receipt)
+                    or any(p not in tracked or not (root / p).is_file() for p in (artifact, receipt))):
+                errors.append(f'{ledger}: incomplete distributed-test record for {row["feature"]}')
+                continue
+            if artifact not in digests:
+                digests[artifact] = hashlib.sha256((root / artifact).read_bytes()).hexdigest()
+            if digests[artifact] != row['tested_hpkg_sha256']:
+                errors.append(f'{ledger}: {row["feature"]}: tested digest does not match {artifact}')
+            if receipt not in identities:
+                identities[receipt] = receipt_identity(root / receipt)
+            if identities[receipt] != (row['tested_hpkg_sha256'], row['source_revision']):
+                errors.append(f'{ledger}: {row["feature"]}: package digest or source does not match {receipt}')
+    return errors
+
+
 def release_claim_errors(root, tracked):
     page = 'docs/feature-status.md'
     ledger = 'docs/feature-evidence.tsv'
@@ -144,6 +193,7 @@ def main():
     tracked = files.union(str(p) for f in files for p in Path(f).parents)
     errors = check_links(root, tracked, documents) + check_version(root)
     errors.extend(release_claim_errors(root, files))
+    errors.extend(distributed_test_errors(root, files))
     if not errors:
         # The source can have a valid link to a file that packaging forgot.
         # Use the same staging step as the real HPKG; no Haiku tools required.
