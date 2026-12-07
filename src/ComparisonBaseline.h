@@ -3,8 +3,16 @@
 #include "FolderCompare.h"
 
 namespace Listi {
+enum class SyncDirection { Skip, LeftToRight, RightToLeft };
+struct SyncRow {
+  size_t index;
+  std::string reason;
+  bool leftToRight = false, rightToLeft = false;
+};
+
 struct ComparisonHistory {
   std::string summary;
+  std::vector<SyncRow> syncRows;
   // Indexed like CompareResult::entries; labels have static storage.
   std::vector<const char *> labels;
   std::vector<size_t> conflicts; // Original result indices in display order.
@@ -12,6 +20,11 @@ struct ComparisonHistory {
   std::string version; // Exact persisted snapshot used to classify these rows.
   std::vector<size_t> updateRows; // One-sided changes in the selected copy direction.
 };
+std::vector<SyncRow> PreviewFolderSync(const CompareResult &, const ComparisonHistory &);
+std::string ApplyFolderSync(const CompareResult &, const ComparisonHistory &,
+                            const std::vector<SyncRow> &, const std::vector<SyncDirection> &,
+                            const TransferControl & = {});
+
 CompareRows SelectComparisonRows(const CompareResult &, const ComparisonHistory &,
                                  bool showMatches, bool conflictsOnly, size_t limit);
 bool BaselineEligible(const CompareResult &result);

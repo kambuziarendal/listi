@@ -3,6 +3,7 @@
 #include "ColumnRows.h"
 #include "FolderCompare.h"
 #include "FolderCompareInspection.h"
+#include "FolderSyncReview.h"
 #include "ComparisonBaseline.h"
 #include "ComparedCopyJob.h"
 #include "ComparisonProfile.h"
@@ -46,7 +47,7 @@ constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone 
                  kTick = 'cmtk', kCancel = 'cmca', kFilter = 'cmfi',
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
                  kSaveBaseline = 'cbsb', kProject = 'cmpr', kConfirmCopy = 'cmcf', kDirection = 'cmdr';
-constexpr uint32 kUpdateSelected = 'cmup';
+constexpr uint32 kUpdateSelected = 'cmup', kReviewSync = 'csyv';
 constexpr uint32 kInspectTextDifference = 'cmtd';
 constexpr uint32 kInspectByteDifference = 'cmbd';
 BTextView *Text(const char *name, float height) {
@@ -97,13 +98,13 @@ struct WorkState {
   Listi::CompareResult result;
   Listi::ComparisonHistory history;
   Listi::ComparedCopyBatch batch;
-  std::string inspection, updateReceipt;
+  std::string inspection, updateReceipt, syncReceipt;
   size_t inspectedRow = 0;
 };
 class CompareWindow : public BWindow {
   BTextControl *left, *right, *ignore, *ignoreDirectories;
   BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
-  BButton *inspectText, *inspectBytes, *update;
+  BButton *inspectText, *inspectBytes, *update, *reviewSync;
   BCheckBox *matches, *conflictsOnly, *fromRight, *permissions;
   BMenuField *modificationTimes;
   BTextView *summary, *detail;
@@ -130,7 +131,95 @@ class CompareWindow : public BWindow {
   bool copying = false, inspecting = false, showingConfirmation = false, comparedPermissions = false;
   Listi::ModificationTimeCheck comparedModificationTimes = Listi::ModificationTimeCheck::Off;
   std::vector<size_t> pendingCopy;
-  bool updating = false;
+  bool updating = false, syncing = false;
+  int64 syncReviewID = 0;
+  std::vector<Listi::SyncRow> pendingSync;
+  bool SyncAvailable() const {
+    return !busy && pendingCopy.empty() && haveResults && ComparedCriteriaCurrent() &&
+           history.hasBaseline && Listi::BaselineEligible(result);
+  }
+  void ReviewSync() {
+    if (!pendingSync.empty() || !SyncAvailable()) return;
+    try {
+      pendingSync = Listi::PreviewFolderSync(result, history);
+      if (pendingSync.empty()) {
+        detail->SetText("No differences to review for two-way sync.");
+        return;
+      }
+      Listi::ShowFolderSyncReview(*this, result, pendingSync, ++syncReviewID);
+      Controls();
+    } catch (const std::exception &error) {
+      pendingSync.clear();
+      detail->SetText(error.what());
+      Controls();
+    }
+  }
+  void FinishSyncReview(const BMessage &reply) {
+    if (reply.GetInt64("review", -1) != syncReviewID || pendingSync.empty()) return;
+    auto plan = std::move(pendingSync);
+    pendingSync.clear();
+    Controls();
+    if (!reply.HasData("choices", B_RAW_TYPE)) {
+      detail->SetText("Sync cancelled. No files were changed.");
+      return;
+    }
+    const void *data = nullptr;
+    ssize_t size = 0;
+    if (!SyncAvailable() || reply.FindData("choices", B_RAW_TYPE, &data, &size) != B_OK ||
+        size < 0 || static_cast<size_t>(size) != plan.size()) {
+      detail->SetText("Sync review is no longer valid. Compare again. No files were changed.");
+      return;
+    }
+    const uint8 *bytes = static_cast<const uint8 *>(data);
+    std::vector<Listi::SyncDirection> choices;
+    choices.reserve(plan.size());
+    for (size_t i = 0; i < plan.size(); ++i) {
+      const auto choice = static_cast<Listi::SyncDirection>(bytes[i]);
+      if (choice != Listi::SyncDirection::Skip &&
+          !(choice == Listi::SyncDirection::LeftToRight && plan[i].leftToRight) &&
+          !(choice == Listi::SyncDirection::RightToLeft && plan[i].rightToLeft)) {
+        detail->SetText("Unrecognized sync approval. No files were changed.");
+        return;
+      }
+      choices.push_back(choice);
+    }
+    work.reset();
+    try {
+      work = std::make_shared<WorkState>();
+      work->result = std::move(result);
+      work->history = std::move(history);
+      const BMessenger target(this);
+      startThread([state = work, target, plan = std::move(plan), choices = std::move(choices)] {
+        Listi::TransferControl control;
+        control.proceed = [state] { return !state->cancel.load(); };
+        std::string receipt;
+        try {
+          receipt = Listi::ApplyFolderSync(state->result, state->history, plan, choices, control);
+        } catch (const std::exception &error) {
+          receipt = std::string("Sync not confirmed: ") + error.what();
+        }
+        {
+          std::lock_guard<std::mutex> lock(state->mutex);
+          state->syncReceipt = std::move(receipt);
+        }
+        target.SendMessage(kDone);
+      }).detach();
+    } catch (const std::exception &error) {
+      if (work) {
+        result = std::move(work->result);
+        history = std::move(work->history);
+      }
+      detail->SetText((std::string("Could not start sync: ") + error.what()).c_str());
+      Controls();
+      return;
+    }
+    syncing = busy = true;
+    ++activeComparisons;
+    PublishGhosts();
+    Controls();
+    detail->SetText("");
+    summary->SetText("Applying approved sync rows. Checking each source and target before copying.");
+  }
   std::string summaryBeforePreview;
   void EnableInspection() {
     auto *row = static_cast<Row *>(rows->CurrentSelection());
@@ -278,7 +367,8 @@ class CompareWindow : public BWindow {
     }
   }
   void Controls() {
-    const bool idle = !busy && pendingCopy.empty();
+    const bool idle = !busy && pendingCopy.empty() && pendingSync.empty();
+    reviewSync->SetEnabled(idle && SyncAvailable());
     const bool metadata = localFolders && (permissions->Value() == B_CONTROL_ON ||
         SelectedModificationTimes() != Listi::ModificationTimeCheck::Off);
     for (auto b : {hash, browseLeft, browseRight})
@@ -335,6 +425,7 @@ class CompareWindow : public BWindow {
     PublishGhosts();
     UpdateGitHubPaths();
     pendingCopy.clear();
+    pendingSync.clear();
     updating = false;
     history = {};
     historyColumn->SetVisible(false);
@@ -434,7 +525,7 @@ class CompareWindow : public BWindow {
     summary->SetText(text.c_str());
   }
   void Start(bool checksum, bool projectCopies = false) {
-    if (busy || !pendingCopy.empty())
+    if (busy || !pendingCopy.empty() || !pendingSync.empty())
       return;
     picker.reset();
     UpdateGitHubPaths();
@@ -730,6 +821,8 @@ public:
     rm->AddBool("right", true);
     browseLeft = new BButton("Choose...", lm);
     browseRight = new BButton("Choose...", rm);
+    reviewSync = new BButton("review two-way sync", "Review two-way sync…", new BMessage(kReviewSync));
+    reviewSync->SetToolTip("Save a baseline for a local folder pair, then compare with SHA-256 again to review both directions.");
     update = new BButton("update one-sided", "Update selected file…", new BMessage(kUpdateSelected));
     copy = new BButton("copy selected candidates", "Copy selected left to right", new BMessage(kCopySelected));
     inspectText = new BButton("inspect text difference", "Inspect first text difference…", new BMessage(kInspectTextDifference));
@@ -811,6 +904,7 @@ public:
         .Add(fromRight)
         .Add(quick)
         .Add(hash)
+        .Add(reviewSync)
         .AddGlue()
         .Add(cancel)
         .End()
@@ -874,6 +968,13 @@ public:
       if (busy) work->cancel = true;
       else PostMessage(B_QUIT_REQUESTED);
     }
+    // The subset window owns the only active preview. Ignore any queued
+    // comparison commands until it has returned its choices or cancelled.
+    if (!pendingSync.empty() && m->what != Listi::kSyncReviewClosed &&
+        m->what != B_QUIT_REQUESTED) {
+      BWindow::MessageReceived(m);
+      return;
+    }
     if (closing && m->what != kDone && m->what != B_QUIT_REQUESTED)
       return;
     switch (m->what) {
@@ -898,6 +999,12 @@ public:
     case kTimeChanged:
       if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
         PathsChanged("Modification time comparison changed. Run a new comparison.");
+      return;
+    case kReviewSync:
+      ReviewSync();
+      return;
+    case Listi::kSyncReviewClosed:
+      FinishSyncReview(*m);
       return;
     case kUpdateSelected:
       PreviewUpdate();
@@ -929,6 +1036,7 @@ public:
           history.version = std::move(savedVersion);
           history.summary = "Saved the baseline for this folder pair. Compare with SHA-256 again to see changes.";
           Render();
+          Controls();
         } catch (const std::exception &error) {
           summary->SetText(error.what());
         }
@@ -949,7 +1057,7 @@ public:
         if (inspecting)
           detail->SetText("Cancelling file inspection…");
         else
-          summary->SetText(copying ? "Stopping. Completed items are retained."
+          summary->SetText(copying || syncing ? "Stopping. Completed items are retained."
                                    : "Cancelling. Partial results will not be marked complete.");
       } else if (!pendingCopy.empty()) {
         pendingCopy.clear();
@@ -960,7 +1068,7 @@ public:
       }
       return;
     case kTick:
-      if (busy && !copying && !inspecting && !work->cancel) {
+      if (busy && !copying && !syncing && !inspecting && !work->cancel) {
         std::string s = heading + "Scanning/checking, " +
                         std::to_string(work->bytes.load()) +
                         " bytes read. No files are changed.";
@@ -995,11 +1103,19 @@ public:
                                                          : " not confirmed copied in this plan.");
         }
         if (closing) {
+          if (syncing) PostMainWindowNotice(work->syncReceipt.c_str());
           if (updating && !work->updateReceipt.empty())
             PostMainWindowNotice(work->updateReceipt.c_str());
           if (copying && lostGitHubAccess)
             PostMainWindowNotice(("GitHub access changed. " + report).c_str());
           PostMessage(B_QUIT_REQUESTED);
+          return;
+        }
+        if (syncing) {
+          syncing = false;
+          PathsChanged("Sync finished. See each row below. Compare again for current results.");
+          detail->SetText(work->syncReceipt.c_str());
+          detail->ScrollTo(0, 0);
           return;
         }
         if (updating) {

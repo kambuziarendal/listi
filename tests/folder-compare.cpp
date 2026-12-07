@@ -126,6 +126,39 @@ bool NumericSizeOrder(const std::string &left,
   target.SendMessage(B_QUIT_REQUESTED);
   return sorted;
 }
+bool SyncDisjointFolders(const std::string &root) {
+  const auto left = root + "/sync-left", right = root + "/sync-right";
+  if (mkdir(left.c_str(), 0700) || mkdir(right.c_str(), 0700)) return false;
+  put(left + "/a", "left");
+  put(right + "/b", "right");
+  put(left + "/c", "late-race source");
+  CompareRequest request{left, right, true};
+  SaveComparisonBaseline(CompareFolders(request));
+  ComparisonHistory before;
+  const auto plan = CompareWithBaseline(request, before);
+  const auto rows = PreviewFolderSync(plan, before);
+  if (rows.size() != 3 || !rows[0].leftToRight || rows[0].rightToLeft ||
+      rows[1].leftToRight || !rows[1].rightToLeft || !rows[2].leftToRight) return false;
+  put(right + "/c", "late-race owner");
+  const auto receipt = ApplyFolderSync(plan, before, rows, {SyncDirection::LeftToRight,
+      SyncDirection::RightToLeft, SyncDirection::LeftToRight});
+  if (receipt.find("2 confirmed file pair(s)") == receipt.npos) return false;
+  const auto read = [](const std::string &path) {
+    std::ifstream file(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(file), {});
+  };
+  if (read(left + "/a") != "left" || read(right + "/a") != "left" ||
+      read(left + "/b") != "right" || read(right + "/b") != "right" ||
+      read(left + "/c") != "late-race source" || read(right + "/c") != "late-race owner")
+    return false;
+  ComparisonHistory after;
+  const auto updated = CompareWithBaseline(request, after);
+  return updated.complete && after.labels.size() == 3 && after.version != before.version &&
+         std::string(after.labels[0]) == "No content change" &&
+         std::string(after.labels[1]) == "No content change" &&
+         std::string(after.labels[2]) == "No baseline for this file pair";
+}
+
 bool PartialUpdateKeepsBaseline(const std::string &root) {
   const auto left = root + "/update-left", right = root + "/update-right";
   if (mkdir(left.c_str(), 0700) || mkdir(right.c_str(), 0700)) return false;
@@ -429,6 +462,7 @@ int main() {
     std::string historyLeft = root + "/history-left", historyRight = root + "/history-right";
     mkdir(historyLeft.c_str(), 0700);
     mkdir(historyRight.c_str(), 0700);
+    check(SyncDisjointFolders(root), "Two-sided sync creates only approved names and preserves a late claimant");
     check(PartialUpdateKeepsBaseline(root), "Unconfirmed update keeps the baseline; a stale approval cannot run");
     check(HistoryRowsAndConflictFilter(historyLeft, historyRight),
           "history identifies changed sides without selection; the conflict filter clears an old copy selection");

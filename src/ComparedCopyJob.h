@@ -21,4 +21,6 @@ struct ComparedReplacement {
 Result RunComparedReplacement(const Job &, const Hooks &, const struct stat &source,
                               const ComparedReplacement &);
 Result RunComparedCopy(const Job &, const Hooks &, const struct stat &revision);
+Result RunComparedSyncCopy(const Job &, const Hooks &, const struct stat &revision,
+                           const std::string &digest);
 }

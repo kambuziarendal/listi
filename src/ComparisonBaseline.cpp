@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "ComparisonBaseline.h"
 #include "ApplicationServices.h"
+#include "ComparedCopyJob.h"
+#include "DisplayPathBytes.h"
 #include "MessageStore.h"
 #include "Sha256.h"
 #include <algorithm>
@@ -185,8 +187,22 @@ std::string SaveComparisonBaseline(const CompareResult &result, std::string_view
     bytes += entry.leftHash;
     bytes += entry.rightHash;
   }
-  Check(!bytes.empty(), "No regular file pairs were hashed; previous baseline kept.");
-  Check(message.AddData("pairs", B_RAW_TYPE, bytes.data(), bytes.size()) == B_OK, "Cannot encode comparison baseline.");
+  if (bytes.empty()) {
+    // Two initially disjoint folders can still establish a pair identity.
+    // Never erase the previous history of files now missing from one side.
+    std::string priorVersion;
+    const auto prior = ReadPair(path, priorVersion);
+    const bool thisPair = (SameRoot(prior, "left", result.leftFolder, leftVolume) &&
+                           SameRoot(prior, "right", result.rightFolder, rightVolume)) ||
+                          (SameRoot(prior, "right", result.leftFolder, leftVolume) &&
+                           SameRoot(prior, "left", result.rightFolder, rightVolume));
+    Check(!thisPair || prior.GetBool("empty", false),
+          "No regular file pairs were hashed; previous baseline kept.");
+    Check(message.AddBool("empty", true) == B_OK, "Cannot encode empty comparison baseline.");
+  } else {
+    Check(message.AddData("pairs", B_RAW_TYPE, bytes.data(), bytes.size()) == B_OK,
+          "Cannot encode comparison baseline.");
+  }
   SaveMessageStore(path, message);
   std::string version;
   ReadPair(path, version);
@@ -221,8 +237,9 @@ SavedBaseline LoadBaseline(const CompareResult &result) {
     }
     const void *data;
     ssize_t size;
-    Check(saved.FindData("pairs", B_RAW_TYPE, &data, &size) == B_OK && size > 0,
-          "Invalid comparison baseline.");
+    const auto payload = saved.FindData("pairs", B_RAW_TYPE, &data, &size);
+    if (payload == B_NAME_NOT_FOUND && saved.GetBool("empty", false)) return baseline;
+    Check(payload == B_OK && size > 0 && !saved.GetBool("empty", false), "Invalid comparison baseline.");
     std::string_view bytes(static_cast<const char *>(data), size);
     while (!bytes.empty()) {
       const auto end = bytes.find('\0');
@@ -238,6 +255,75 @@ SavedBaseline LoadBaseline(const CompareResult &result) {
   }
   return baseline;
 }
+Change SavedChange(const CompareEntry &entry, const SavedBaseline &saved) {
+  const auto found = saved.pairs.find(entry.relative);
+  if (found == saved.pairs.end()) return Unknown;
+  const std::string_view hashes = found->second;
+  return Classify(entry, hashes.substr(saved.reversed ? 64 : 0, 64),
+                  hashes.substr(saved.reversed ? 0 : 64, 64));
+}
+
+// The guarded transfer API takes one fixed direction. Keep only this row and
+// its immutable pins; do not rebuild the inventory when changing direction.
+CompareResult DirectedRow(const CompareResult &plan, size_t index, bool rightToLeft) {
+  CompareResult one;
+  one.complete = plan.complete;
+  one.checksum = plan.checksum;
+  one.planScope = plan.planScope;
+  one.leftFolder = plan.leftFolder;
+  one.rightFolder = plan.rightFolder;
+  one.rightToLeft = rightToLeft;
+  one.entries.push_back(plan.entries.at(index));
+  auto &row = one.entries.front();
+  if (row.syncNewFile) {
+    row.plan = ComparePlan::CopyFile;
+    row.copyFile = row.syncNewFile;
+  }
+  return one;
+}
+
+bool InRecoveryFolder(std::string_view name) {
+  // Backups and recovery holds are not user files to send to the other side.
+  for (size_t end; (end = name.find('/')) != name.npos; name.remove_prefix(end + 1)) {
+    const auto part = name.substr(0, end);
+    if (part.substr(0, 13) == "Listi backup-" || part.substr(0, 12) == ".listi-held-" ||
+        part.substr(0, 11) == "Listi-held-") return true;
+  }
+  return false;
+}
+
+SyncRow PlanSyncRow(const CompareResult &plan, size_t index, Change change, bool previouslyPaired) {
+  const auto &entry = plan.entries[index];
+  SyncRow row{index, "Review only: " + std::string(CompareLabel(entry.state))};
+  if (InRecoveryFolder(entry.relative)) {
+    row.reason = "Recovery folder; not synchronized";
+  } else if (entry.regularFileWithMissingPeer) {
+    if (previouslyPaired) {
+      row.reason = "Previously paired name now missing; possible deletion or rename. No action";
+    } else if (entry.syncNewFile) {
+      row.leftToRight = entry.state == CompareState::OnlyLeft;
+      row.rightToLeft = entry.state == CompareState::OnlyRight;
+      row.reason = "Untracked name on one side; create only, never rename or delete";
+    } else {
+      row.reason = "Untracked file could not be verified: " + entry.detail;
+    }
+  } else if (entry.inspectionPair && KnownPair(entry) && entry.leftHash != entry.rightHash) {
+    const bool conflict = change == Diverged || !previouslyPaired;
+    row.reason = !previouslyPaired ? "Conflict: different files without paired history" : Labels[change];
+    if (change == Unchanged)
+      row.reason = "Already different at baseline; neither side changed. No action";
+    if (conflict || change == LeftOnly)
+      row.leftToRight = CanUpdateComparedFile(DirectedRow(plan, index, false), 0);
+    if (conflict || change == RightOnly)
+      row.rightToLeft = CanUpdateComparedFile(DirectedRow(plan, index, true), 0);
+    if (!row.leftToRight && !row.rightToLeft && change != Unchanged)
+      row.reason += "; no supported replacement with verified backup";
+  } else if (!entry.detail.empty()) {
+    row.reason += ". " + entry.detail;
+  }
+  return row;
+}
+
 }
 
 CompareRows SelectComparisonRows(const CompareResult &result, const ComparisonHistory &history,
@@ -261,9 +347,10 @@ CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHisto
     return *baseline;
   };
   auto result = CompareFolders(request, control, [&](const CompareResult &observed, std::string_view name) {
-    if (!BaselineScope(observed)) return false;
-    const auto &pairs = snapshot(observed).pairs;
-    return pairs.find(name) != pairs.end();
+    if (!BaselineScope(observed)) return BaselineName::NoBaseline;
+    const auto &saved = snapshot(observed);
+    if (!saved.status.empty()) return BaselineName::NoBaseline;
+    return saved.pairs.find(name) != saved.pairs.end() ? BaselineName::Paired : BaselineName::Untracked;
   });
   if (!BaselineEligible(result)) return result;
   const auto &saved = snapshot(result);
@@ -276,14 +363,10 @@ CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHisto
   size_t counts[Unknown + 1] = {};
   history.labels.reserve(result.entries.size());
   for (const auto &entry : result.entries) {
-    const auto found = saved.pairs.find(entry.relative);
-    auto change = Unknown;
-    if (found != saved.pairs.end()) {
-      const std::string_view hashes = found->second;
-      const auto storedLeft = hashes.substr(0, 64), storedRight = hashes.substr(64);
-      change = saved.reversed ? Classify(entry, storedRight, storedLeft)
-                              : Classify(entry, storedLeft, storedRight);
-    }
+    const auto change = SavedChange(entry, saved);
+    if (!CompareMatch(entry.state))
+      history.syncRows.push_back(PlanSyncRow(result, history.labels.size(), change,
+                                             saved.pairs.count(entry.relative) != 0));
     if (change == (result.rightToLeft ? RightOnly : LeftOnly) &&
         entry.leftHash != entry.rightHash && entry.inspectionPair)
       history.updateRows.push_back(history.labels.size());
@@ -304,6 +387,100 @@ CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHisto
         " on right. Review these rows before restoring a file.";
   return result;
 }
+std::vector<SyncRow> PreviewFolderSync(const CompareResult &plan, const ComparisonHistory &history) {
+  if (!BaselineEligible(plan) || !history.hasBaseline) return {};
+  return history.syncRows;
+}
+
+std::string ApplyFolderSync(const CompareResult &plan, const ComparisonHistory &history,
+                            const std::vector<SyncRow> &rows, const std::vector<SyncDirection> &choices,
+                            const TransferControl &control) {
+  Check(history.hasBaseline && choices.size() == rows.size() && rows.size() == history.syncRows.size(),
+        "Invalid synchronization plan. Compare again.");
+  const auto path = CheckedSavePath(plan);
+  PairWriter writer(path);
+  auto saved = LoadBaseline(plan);
+  Check(!history.version.empty() && saved.status.empty() && saved.version == history.version,
+        "The folder pair's baseline changed or is unavailable. Compare again.");
+  // Reject a stale/reordered choice list before doing any work.
+  for (size_t i = 0; i < rows.size(); ++i)
+    Check(rows[i].index == history.syncRows[i].index && rows[i].index < plan.entries.size() &&
+          (!i || rows[i - 1].index < rows[i].index), "Synchronization rows changed. Compare again.");
+
+  size_t bytesNeeded = 0, delivered = 0;
+  for (const auto &record : saved.pairs) bytesNeeded += record.first.size() + 129;
+  ComparedCopyBatch leftDestination, rightDestination;
+  std::string receipt;
+  for (size_t i = 0; i < rows.size(); ++i) {
+    const auto index = rows[i].index;
+    const auto &entry = plan.entries[index];
+    receipt += DisplayPathBytes(entry.relative, PathByteDisplay::QuotedLiteral) + ": ";
+    if (choices[i] == SyncDirection::Skip) {
+      receipt += "Skipped. " + rows[i].reason + "\n";
+      continue;
+    }
+    const bool reverse = choices[i] == SyncDirection::RightToLeft;
+    receipt += reverse ? "Right to left. " : "Left to right. ";
+    try {
+      control.Check();
+      const bool tracked = saved.pairs.count(entry.relative) != 0;
+      const auto allowed = PlanSyncRow(plan, index, SavedChange(entry, saved), tracked);
+      Check((choices[i] == SyncDirection::LeftToRight && allowed.leftToRight && rows[i].leftToRight) ||
+            (reverse && allowed.rightToLeft && rows[i].rightToLeft), "Not an approved, eligible direction.");
+      const auto additional = tracked ? 0 : entry.relative.size() + 129;
+      Check(bytesNeeded + additional <= MaxBytes, "Baseline size limit reached.");
+      const auto one = DirectedRow(plan, index, reverse);
+      bool confirmed = false;
+      if (entry.syncNewFile) {
+        receipt += CopyComparedFile(one, 0, control, reverse ? &leftDestination : &rightDestination, &confirmed);
+      } else {
+        const auto outcome = UpdateComparedFile(one, 0, control);
+        confirmed = outcome.completed == 1 && outcome.errors.empty() && !outcome.cancelled &&
+                    outcome.outcomes.size() == 1 && outcome.outcomes.front().status == "copied";
+        receipt += confirmed ? "Updated." : "Update not confirmed.";
+        for (const auto &item : outcome.outcomes)
+          if (!item.detail.empty()) receipt += " " + item.detail;
+        for (const auto &error : outcome.errors) receipt += " " + error;
+      }
+      if (confirmed) {
+        const auto &digest = reverse ? entry.rightHash : entry.leftHash;
+        saved.pairs[entry.relative] = digest + digest;
+        bytesNeeded += additional;
+        ++delivered;
+      }
+    } catch (const Cancelled &) {
+      receipt += "Cancelled; no further rows started.";
+    } catch (const std::exception &error) {
+      receipt += std::string("Not confirmed: ") + error.what();
+    }
+    receipt += "\n";
+  }
+  if (!delivered) return receipt + "No confirmed copies. Baseline unchanged.";
+  try {
+    std::string current, bytes;
+    ReadPair(path, current);
+    Check(current == history.version, "The baseline changed outside this update.");
+    bytes.reserve(bytesNeeded);
+    for (const auto &record : saved.pairs) {
+      bytes += record.first;
+      bytes += '\0';
+      bytes += record.second;
+    }
+    if (saved.message.GetBool("empty", false)) {
+      Check(saved.message.RemoveName("empty") == B_OK &&
+            saved.message.AddData("pairs", B_RAW_TYPE, bytes.data(), bytes.size()) == B_OK,
+            "Cannot encode first synchronized file pairs.");
+    } else {
+      Check(saved.message.ReplaceData("pairs", B_RAW_TYPE, bytes.data(), bytes.size()) == B_OK,
+            "Cannot encode updated baseline.");
+    }
+    SaveMessageStore(path, saved.message);
+  } catch (const std::exception &error) {
+    return receipt + std::to_string(delivered) + " delivered; baseline save not confirmed: " + error.what();
+  }
+  return receipt + std::to_string(delivered) + " confirmed file pair(s) advanced in the saved baseline.";
+}
+
 std::string ApplyComparisonUpdate(const CompareResult &plan, size_t index, std::string_view expectedVersion,
                                   const std::function<std::string()> &update) {
   const auto path = CheckedSavePath(plan);

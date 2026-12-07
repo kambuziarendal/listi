@@ -1,8 +1,6 @@
 # Listi
 
-**[0.38.2-6435 test build for Haiku x86_64: download, checksum and installation](https://github.com/kambuziarendal/listi/blob/test/integrated-2026-12-07/testing/README.md)**
-
-This test package is separate from the public alpha below. Use copies of your working files.
+**Internal test build 0.38.2-6466 for Haiku x86_64.** Use copies of your files. This build updates test revision 6435; it is not a stable release. The [previous test package and checksum](https://github.com/kambuziarendal/listi/blob/82c7f03f4d3898098b9344807080cc55aa366839/testing/packages/) are for 6435 only.
 
 A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see exactly where your files will go, and keep browsing while a copy runs.
 
@@ -14,7 +12,7 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 
 ## First launch
 
-1. **Install.** Open the downloaded HPKG in HaikuDepot (or run `pkgman install ./Listi-0.38.2-1-x86_64.hpkg` in the download folder). Launch **Listi** from Deskbar > Applications.
+1. **Install.** From the folder containing the internal test HPKG, run `pkgman install ./Listi-0.38.2-6466-x86_64.hpkg`. This updates Listi in place. Launch **Listi** from Deskbar > Applications.
 2. **Choose a layout.** On a fresh profile, **Listi setup** offers four layouts. Pick **Tvískipt** for two file panels, then **Apply setup**. Prefer one folder? Pick **Einn**. **Skip** leaves the current layout alone. Reopen the introduction from **Help > Layout introduction…**, or switch directly from **View > Workspace**.
 3. **Try a copy.** Open a folder of test files in one panel and a different folder in the other. Click a file in the first panel; it is now the source. Check the destination named on the copy button, then choose **Files > Copy to other panel**. Read the result under **Details**. Switching tabs does not redirect a job you already started.
 
@@ -46,13 +44,13 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 
 ## Install
 
-The [versioned HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg) is for **Haiku x86_64**. If archive browsing is unavailable on a stock installation, install libarchive with `pkgman install libarchive`. The installed README, illustrated tour, [scripting guide](docs/user/SCRIPTING.md), workflow guide and roadmap are also available offline under `/boot/system/documentation/packages/listi/` on a system-wide installation. The published HPKG keeps the original flat documentation layout; the chapter folders in this repository apply to packages built from the reorganized source.
+The [public alpha HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg) is for **Haiku x86_64**. For the internal test build, pkgman resolves libarchive for DOCX excerpts and archive browsing. If using the older public alpha, install the runtime separately with `pkgman install libarchive` if needed. The installed README, illustrated tour, [scripting guide](docs/user/SCRIPTING.md), workflow guide and roadmap are also available offline under `/boot/system/documentation/packages/listi/` on a system-wide installation. The published HPKG keeps the original flat documentation layout; the chapter folders in this repository apply to packages built from the reorganized source.
 
 **Use copies of your files for alpha testing.** A physical FAT/USB disconnect during a write has crashed Haiku. Finish the transfer and unmount normally before removal. This alpha does not claim to fix [the physical USB issue](docs/user/KNOWN-LIMITS.md).
 
 ### Which version should I try?
 
-Use the linked HPKG to try the last alpha before the next round of hands-on testing. For a source checkout, follow [Build from source](#build-from-source); a commit or roadmap entry is not proof a feature shipped. The [roadmap](docs/user/ROADMAP.md) separates available work from open decisions. This release is not a beta or a feature freeze.
+Use the public alpha link above for revision 1, not to install the internal test build. For a source checkout, follow [Build from source](#build-from-source); a commit or roadmap entry is not proof a feature shipped. The [roadmap](docs/user/ROADMAP.md) separates available work from open decisions. This release is not a beta or a feature freeze.
 
 ## Build from source
 

@@ -152,6 +152,17 @@ def main():
             subprocess.run(['sh', 'packaging/stage-docs.sh', stage], cwd=root, check=True)
             packaged = [f for f in documents if '/' not in f or f.startswith('docs/')]
             errors += check_links(stage, tracked, packaged)
+            info = (root / 'PackageInfo').read_text()
+            version = re.search(r'^version\s+(\S+)', info, re.M)[1]
+            arch = re.search(r'^architecture\s+(\S+)', info, re.M)[1]
+            expected = f'pkgman install ./Listi-{version}-{arch}.hpkg'
+            commands = re.findall(r'`(pkgman install \./Listi-[^`]+\.hpkg)`',
+                                  (stage / 'README.md').read_text())
+            if commands != [expected]:
+                errors.append(f'Packaged README.md: expected the install command {expected}')
+            requires = re.search(r'^requires\s*\{([^}]*)\}', info, re.M)
+            if not requires or 'lib:libarchive >= 13' not in map(str.strip, requires[1].splitlines()):
+                errors.append('PackageInfo: requires must declare lib:libarchive >= 13')
     for error in errors:
         print(error, file=sys.stderr)
     if not errors:

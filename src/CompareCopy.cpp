@@ -146,7 +146,8 @@ std::string CreateComparedEmptyFolder(const CompareResult &plan, size_t index,
 }
 
 std::string CopyComparedFile(const CompareResult &plan, size_t index,
-                             const TransferControl &control, ComparedCopyBatch *batch) {
+                             const TransferControl &control, ComparedCopyBatch *batch, bool *confirmedSync) {
+  if (confirmedSync) *confirmedSync = false;
   if (!plan.CanCopy() || !plan.HasCopyPlan() || index >= plan.entries.size())
     return "Skipped: no complete copy plan.";
   const auto &row = plan.entries[index];
@@ -301,14 +302,23 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     if (download)
       copied = RunComparedDownload(job, hooks, file.remoteEntry,
           expectedHash, control, publishGitHub);
+    else if (confirmedSync)
+      copied = RunComparedSyncCopy(job, hooks, src, expectedHash);
     else
       copied = zip ? Run(job, hooks) : RunComparedCopy(job, hooks, src);
     std::string detail;
     if (!copied.outcomes.empty()) {
       const auto &out = copied.outcomes.front();
       detail = out.detail;
-      if (out.status == "copied") return report("Copied: " + out.destination +
-          (detail.empty() ? "" : " (" + detail + ")"));
+      if (out.status == "copied") {
+        if (confirmedSync) {
+          *confirmedSync = copied.completed == 1 && !copied.cancelled && copied.errors.empty();
+          if (!*confirmedSync)
+            return report("Check destination: copy not confirmed. " +
+                          (copied.errors.empty() ? detail : copied.errors.front()));
+        }
+        return report("Copied: " + out.destination + (detail.empty() ? "" : " (" + detail + ")"));
+      }
       if (out.status != "unprocessed" && out.status != "failed" && out.status != "skipped")
         return report("Check destination (" + out.status + "): " + detail);
     }

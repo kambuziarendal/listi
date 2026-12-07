@@ -124,6 +124,7 @@ struct Runner {
   const DeferredCopy *deferred = nullptr;
   const PartialCopyReview *partialCopy = nullptr;
   const ComparedReplacement *replacement = nullptr;
+  const std::string *newFileDigest = nullptr;
   bool skipAll = false, replaceStagedMembers = false;
   Result result;
   const Job *guardedJob = nullptr;
@@ -1571,7 +1572,7 @@ struct Runner {
     if (backing.removable) {
       const auto permissions = ntfsPlainCopy && !PrivateAccess(staged.st_mode) ? StagingPermissions::PreserveIfSupported
                                           : StagingPermissions::Preserve;
-      FD workerInput(extPrecisionLost ? dup(input.n) : std::exchange(input.n, -1));
+      FD workerInput((extPrecisionLost || newFileDigest) ? dup(input.n) : std::exchange(input.n, -1));
       if (workerInput.n < 0)
         Fail(tmp, staged.st_dev);
       try {
@@ -1596,7 +1597,7 @@ struct Runner {
     }
     const auto deliveredDigest = receipt ? hash.Finish() : std::string();
     if (!expectedDigest.empty() && deliveredDigest != expectedDigest)
-      throw std::runtime_error(dst + (replacement ? ": publication bytes differ from the confirmed comparison"
+      throw std::runtime_error(dst + ((replacement || newFileDigest) ? ": publication bytes differ from the confirmed comparison"
                                                   : ": publication bytes do not match the verified resumed copy"));
     mode_t expectedMode = staged.st_mode;
     if (backing.fat && (PlainCopy() || recoverableMove)) {
@@ -1617,13 +1618,6 @@ struct Runner {
         !SameEntry(opened, finalStat))
       throw std::runtime_error(dst + ": published file changed");
     VerifyMoveMetadata(staged, finalStat, dst);
-    // Some userspace drivers cannot retire an unlinked inode safely while
-    // descriptors still reference it. Finish all stage reads before unlink.
-    if (backing.userland) {
-      metadata.Unset();
-      if (input.n >= 0 && close(std::exchange(input.n, -1)))
-        Fail(tmp);
-    }
     if (fstatat(parent, leaf.c_str(), &opened, AT_SYMLINK_NOFOLLOW))
       Fail(tmp, staged.st_dev);
     if (!SameEntry(opened, staged))
@@ -1648,7 +1642,7 @@ struct Runner {
         throw;
       }
     }
-    if (extPrecisionLost || partialCopy || replacement) {
+    if (extPrecisionLost || partialCopy || replacement || newFileDigest) {
       FD stageRead(dup(input.n)), finalRead(dup(verify.n));
       if (stageRead.n < 0 || finalRead.n < 0)
         Fail(dst, staged.st_dev);
@@ -1675,6 +1669,13 @@ struct Runner {
         Fail(tmp, staged.st_dev);
       if (!SameEntry(staged, stageNow) || !SameEntry(staged, stageNamed))
         throw std::runtime_error(tmp + ": staging changed during readback");
+    }
+    // Some userspace drivers cannot retire an unlinked inode safely while
+    // descriptors still reference it. Finish all stage reads before unlink.
+    if (backing.userland) {
+      metadata.Unset();
+      if (input.n >= 0 && close(std::exchange(input.n, -1)))
+        Fail(tmp);
     }
     Outcome(src).detail = stagingDetail;
     if (unlinkat(parent, leaf.c_str(), 0)) {
@@ -2366,6 +2367,10 @@ struct Runner {
           throw std::runtime_error(src + ": source changed after backup; not published.");
         if (!StagingSpaceAvailable(parent, staged.st_size)) Fail(dst);
       }
+      if (newFileDigest) {
+        VerifyComparedBytes(tmp, staged, *newFileDigest);
+        VerifyComparedBytes(src, st, *newFileDigest);
+      }
       recovery.PrepareCopyPublication();
       Guard();
       struct stat currentTarget;
@@ -2390,7 +2395,8 @@ struct Runner {
         try {
           staged = PublishNewFile(src, dst, tmp, parentDirectory, stagedInput,
                                   stagedMetadata, staged, published, ntfsPlainCopy, st.st_dev, kept,
-                                  replacement ? replacement->sourceDigest : resumeCounts.verifiedSha256);
+                                  replacement ? replacement->sourceDigest :
+                                  newFileDigest ? *newFileDigest : resumeCounts.verifiedSha256);
         } catch (...) {
           auto &row = Outcome(src);
           if (published && row.status == "partial")
@@ -3013,7 +3019,8 @@ Hooks VirtualTransferHooks(Job &job, const Hooks &hooks) {
 }
 } // namespace
 static Result RunLocal(const Job &, const Hooks &, const struct stat *, const DeferredCopy * = nullptr,
-                       const PartialCopyReview * = nullptr, const ComparedReplacement * = nullptr);
+                       const PartialCopyReview * = nullptr, const ComparedReplacement * = nullptr,
+                       const std::string *newFileDigest = nullptr);
 Result Run(const Job &j, const Hooks &h) {
   if (j.localHistory)
     return RunFileHistory(j, h);
@@ -3067,11 +3074,20 @@ Result Run(const Job &j, const Hooks &h) {
 
 // Synchronous, in-process only: use the regular staged copier but never
 // reinterpret a compared regular file as a directory, link or replacement.
-Result RunComparedCopy(const Job &j, const Hooks &h, const struct stat &revision) {
+static Result RunComparedNewFile(const Job &j, const Hooks &h, const struct stat &revision,
+                                 const std::string *newFileDigest) {
   if (j.action != Action::Copy || j.sources.size() != 1 || !S_ISREG(revision.st_mode)
       || j.expectedDestination.device < 0 || !j.checkDestinationWindow)
     throw std::runtime_error("Invalid comparison copy request.");
-  return RunLocal(j, h, &revision);
+  return RunLocal(j, h, &revision, nullptr, nullptr, nullptr, newFileDigest);
+}
+Result RunComparedCopy(const Job &j, const Hooks &h, const struct stat &revision) {
+  return RunComparedNewFile(j, h, revision, nullptr);
+}
+Result RunComparedSyncCopy(const Job &j, const Hooks &h, const struct stat &revision,
+                           const std::string &digest) {
+  if (digest.size() != 64) throw std::runtime_error("Missing comparison digest.");
+  return RunComparedNewFile(j, h, revision, &digest);
 }
 Result RunComparedReplacement(const Job &job, const Hooks &hooks, const struct stat &source,
                               const ComparedReplacement &replacement) {
@@ -3095,8 +3111,8 @@ Result RunPartialCopy(const PartialCopyReview &review, const Hooks &hooks) {
 }
 static Result RunLocal(const Job &j, const Hooks &h, const struct stat *revision,
                        const DeferredCopy *plan, const PartialCopyReview *partialCopy,
-                       const ComparedReplacement *replacement) {
-  Runner r{h, revision, plan, partialCopy, replacement};
+                       const ComparedReplacement *replacement, const std::string *newFileDigest) {
+  Runner r{h, revision, plan, partialCopy, replacement, newFileDigest};
   try {
     if (j.action == Action::Move) {
       Job move = j;

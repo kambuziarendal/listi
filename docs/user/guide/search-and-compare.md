@@ -277,6 +277,23 @@ incomplete comparison, or comparison with exclusions cannot establish this histo
 Listi neither chooses a winner nor changes either original. This is content
 and presence history, not a record of renames, deletions, timestamps or attributes.
 
+**Review a two-way sync.** Start with the saved pair and a fresh SHA-256
+comparison of the two local folders, without exclusions. Open the two-way
+sync review. Left and right refer to the roots shown in that comparison, not
+to whichever panel currently has focus. Select a row and approve its copy
+direction, or leave it skipped. You can approve left-to-right for one file
+and right-to-left for another in the same review. If both copies changed,
+inspect them before choosing a source; skipping is always an option.
+
+Cancel closes the preview without writing files or advancing the baseline.
+Apply attempts the approved rows and reports their outcomes separately.
+A new destination must still be free. Replacing an existing file requires
+the protected local copy path with a backup of the previous contents.
+If a file changed after the preview, compare again rather than relying on an
+old approval. A refused row need not prevent an independent row from finishing.
+This is not a mirror: Listi does not delete files, infer renames or choose a
+conflict winner automatically.
+
 For two local folders, the **Copy plan** column shows regular files missing
 at the destination as copy candidates, marks missing folders separately and
 keeps destination-only entries. The default source is the left folder. To use

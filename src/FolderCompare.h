@@ -71,6 +71,7 @@ struct CompareEntry {
   int64_t leftBytes = -1, rightBytes = -1;
   ComparePlan plan = ComparePlan::None;
   std::shared_ptr<const ComparedFile> copyFile;
+  std::shared_ptr<const ComparedFile> syncNewFile; // Pinned new-name candidate, in either direction.
   std::string copyOutcome;
   std::shared_ptr<const ComparedEmptyFolder> emptyFolder;
   std::shared_ptr<const ComparedFilePair> inspectionPair;
@@ -136,15 +137,15 @@ struct CompareRows {
 };
 CompareRows SelectCompareRows(const CompareResult &, bool showMatches,
                               size_t limit);
-// Used by the baseline-aware comparison worker to hash only known survivors.
-using PreviouslyPairedFile = std::function<bool(const CompareResult &, std::string_view)>;
+enum class BaselineName { NoBaseline, Paired, Untracked };
+using BaselineLookup = std::function<BaselineName(const CompareResult &, std::string_view)>;
 CompareResult CompareFolders(const CompareRequest &, const TransferControl & = {},
-                             const PreviouslyPairedFile & = {});
+                             const BaselineLookup & = {});
 struct ComparedCopyBatch {
   std::map<std::string, std::shared_ptr<const PinnedDirectory>> createdFolders;
 };
 std::string CopyComparedFile(const CompareResult &, size_t index, const TransferControl &,
-                             ComparedCopyBatch *batch = nullptr);
+                             ComparedCopyBatch *batch = nullptr, bool *confirmedSync = nullptr);
 std::string CreateComparedEmptyFolder(const CompareResult &, size_t index,
                                       const TransferControl & = {});
 const char *CompareLabel(CompareState);

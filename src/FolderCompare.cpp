@@ -556,7 +556,7 @@ void CompareCriteria::Validate() const {
 }
 CompareResult CompareFolders(const CompareRequest &r,
                              const TransferControl &requestControl,
-                             const PreviouslyPairedFile &previouslyPaired) {
+                             const BaselineLookup &baselineLookup) {
   SftpSessions sessions;
   auto control = requestControl;
   control.sftpSessions = &sessions;
@@ -738,7 +738,9 @@ CompareResult CompareFolders(const CompareRequest &r,
         } else
           e.state = onlyRight ? CompareState::OnlyRight : CompareState::OnlyLeft;
         const bool ftpPlan = result.planScope == ComparePlanScope::FtpToLocal;
-        if (e.regularFileWithMissingPeer && previouslyPaired && previouslyPaired(result, name)) {
+        const auto baselineName = e.regularFileWithMissingPeer && baselineLookup
+            ? baselineLookup(result, name) : BaselineName::NoBaseline;
+        if (baselineName == BaselineName::Paired) {
           e.plan = ComparePlan::Review;
           try {
             (onlyRight ? e.rightHash : e.leftHash) = Digest(present, control);
@@ -815,6 +817,23 @@ CompareResult CompareFolders(const CompareRequest &r,
             e.plan = ComparePlan::Review;
             e.detail = !present.entry.sizeKnown ? "File size unknown; not a copy candidate."
                                                 : "Links and special files are not copy candidates.";
+          }
+        }
+        if (baselineName == BaselineName::Untracked) {
+          try {
+            (onlyRight ? e.rightHash : e.leftHash) = Digest(present, control);
+            if (e.copyFile)
+              e.syncNewFile = e.copyFile;
+            else {
+              const auto slash = name.rfind('/');
+              e.syncNewFile = std::make_shared<HeldComparedFile>(present,
+                  onlyRight ? right : left, onlyRight ? left : right,
+                  slash == std::string::npos ? "" : name.substr(0, slash), parent->first);
+            }
+          } catch (const Cancelled &) {
+            throw;
+          } catch (const std::runtime_error &error) {
+            e.detail = error.what();
           }
         }
       } else {
