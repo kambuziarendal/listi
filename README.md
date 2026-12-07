@@ -1,6 +1,8 @@
 # Listi
 
-This branch builds **0.38.2-6435**, an x86_64 test package. It is not the published alpha linked below. Install it with HaikuDepot or pkgman and use a copy of your working files.
+**[0.38.2-6435 test build for Haiku x86_64: download, checksum and installation](https://github.com/kambuziarendal/listi/blob/test/integrated-2026-12-07/testing/README.md)**
+
+This test package is separate from the public alpha below. Use copies of your working files.
 
 A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see exactly where your files will go, and keep browsing while a copy runs.
 
