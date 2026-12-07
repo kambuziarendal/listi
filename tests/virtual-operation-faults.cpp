@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Compile on POSIX: c++ -std=c++17 -Isrc tests/virtual-operation-faults.cpp
-// src/JobReportStore.cpp src/DirectoryFinalization.cpp src/VirtualOperation.cpp
-// src/VirtualFile.cpp src/VirtualLocation.cpp src/Sha256.cpp src/RemovableCopy.cpp
-// -pthread -lsqlite3 -o /tmp/listi-faults
+// Portable entry point: make audit-transfer
 // Real staging/dispatch code, deterministic fake network commit failures.
 #include "ArchiveVolumes.h"
 #include "ExtractionHistory.h"
@@ -37,7 +34,7 @@ class BMessage {};
 namespace Listi {
 RecoveryRecord::RecoveryRecord(const std::string &kind, const std::string &folder,
     const std::string &prefix, const std::string &, const std::string &,
-    const std::string &) {
+    const std::string &, const std::string &, CopyJournalSlot *) {
   static unsigned sequence = 0;
   const auto name = folder + "/" + prefix + std::to_string(++sequence);
   stage = kind == "upload" ? name + ".part" : name;

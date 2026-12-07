@@ -8,17 +8,23 @@ test:
 audit: all
 	python3 tests/run-native-audit.py $(TESTS)
 # Standalone POSIX fixture; does not replace the native Haiku audit.
+transfer_sources := tests/virtual-operation-faults.cpp src/JobReportStore.cpp \
+	src/DirectoryFinalization.cpp src/RemovableCopy.cpp src/VirtualOperation.cpp \
+	src/VirtualFile.cpp src/VirtualLocation.cpp src/Sha256.cpp src/FolderCompare.cpp
+transfer_flags := -std=c++17 -Isrc -DLISTI_DOWNLOAD_STAGE_PROBE -pthread
+ifneq ($(shell uname -s),Haiku)
+transfer_flags += -Itests/support/transfer-posix
+endif
+transfer_libs := -lsqlite3 -Wl,--wrap=openat,--wrap=write,--wrap=close
 audit-transfer:
 	mkdir -p build
-	$(CXX) -std=c++17 -Isrc tests/virtual-operation-faults.cpp \
-		src/JobReportStore.cpp src/DirectoryFinalization.cpp src/VirtualOperation.cpp src/VirtualFile.cpp src/VirtualLocation.cpp src/Sha256.cpp src/FolderCompare.cpp -lsqlite3 -o build/transfer-faults
+	$(CXX) $(CPPFLAGS) $(transfer_flags) $(transfer_sources) $(transfer_libs) -o build/transfer-faults
 	build/transfer-faults
 # Portable checks; ASan/UBSan require a compiler with those runtimes.
 audit-sanitize:
 	mkdir -p build
-	$(CXX) -std=c++17 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc \
-		tests/virtual-operation-faults.cpp src/JobReportStore.cpp src/DirectoryFinalization.cpp src/VirtualOperation.cpp src/VirtualFile.cpp \
-		src/VirtualLocation.cpp src/Sha256.cpp src/FolderCompare.cpp -lsqlite3 -o build/transfer-sanitized
+	$(CXX) $(CPPFLAGS) $(transfer_flags) -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+		$(transfer_sources) $(transfer_libs) -o build/transfer-sanitized
 	UBSAN_OPTIONS=halt_on_error=1 build/transfer-sanitized
 fuzz-parsers:
 	mkdir -p build
