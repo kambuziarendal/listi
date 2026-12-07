@@ -157,6 +157,16 @@ std::string Cell(BRow &row, int32 column) {
   return field ? field->String() : "";
 }
 
+int32 PropertyColumn(BColumnListView &list, const char *name) {
+  for (int32 i = 0; i < list.CountColumns(); ++i) {
+    auto *column = list.ColumnAt(i);
+    BString title;
+    column->GetColumnName(&title);
+    if (title == name) return column->LogicalFieldNum();
+  }
+  throw std::runtime_error(std::string("Missing Properties column: ") + name);
+}
+
 void SelectAttribute(BColumnListView &list, const char *name) {
   for (int32 i = 0; i < list.CountRows(); ++i) {
     auto row = list.RowAt(i);
@@ -296,13 +306,21 @@ int main() {
       auto attributes = dynamic_cast<BColumnListView *>(
           properties->FindView("property attributes"));
       Check(attributes != nullptr, "Properties exposes its attribute list");
+      const auto preview = PropertyColumn(*attributes, "Value / preview");
+      const auto bytes = PropertyColumn(*attributes, "Bytes");
       BNode storedAttributes(f.first.c_str());
       for (const auto &sample : {std::make_pair("test:two-byte", "Øtail"),
                                  std::make_pair("test:four-byte", "🌍tail")}) {
         SelectAttribute(*attributes, sample.first);
-        Check(Cell(*attributes->CurrentSelection(), 2) == longPrefix + "..." &&
-                  Listi::AttributeCell(storedAttributes, sample.first) == longPrefix + sample.second,
-              "Properties truncates before a multibyte glyph without changing its stored value");
+        auto *row = attributes->CurrentSelection();
+        Check(Cell(*row, preview) == longPrefix + "...",
+              "Properties truncates the preview before a multibyte glyph");
+        const auto expected = longPrefix + sample.second;
+        auto *size = dynamic_cast<BSizeField *>(row->GetField(bytes));
+        BString stored;
+        Check(size && size->Size() == off_t(expected.size() + 1) &&
+                  storedAttributes.ReadAttrString(sample.first, &stored) == B_OK && stored == expected.c_str(),
+              "Properties shows the full byte count and leaves the stored string intact");
       }
       SelectAttribute(*attributes, kLabel);
       auto permissions = dynamic_cast<BTextControl *>(
@@ -658,7 +676,7 @@ int main() {
       auto *list = dynamic_cast<BColumnListView *>(
           properties->FindView("property attributes"));
       SelectAttribute(*list, kLabel);
-      Check(Cell(*list->CurrentSelection(), 2) == "edited",
+      Check(Cell(*list->CurrentSelection(), PropertyColumn(*list, "Value / preview")) == "edited",
             "Properties displays the newly committed value after retry");
       list->SetFocusRow(list->CurrentSelection(), true);
       Check(chmod(f.first.c_str(), 0064) == 0, "set a mode with no owner bits");
