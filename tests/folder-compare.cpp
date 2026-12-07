@@ -126,9 +126,14 @@ bool NumericSizeOrder(const std::string &left,
   target.SendMessage(B_QUIT_REQUESTED);
   return sorted;
 }
-bool SyncDisjointFolders(const std::string &root) {
-  const auto left = root + "/sync-left", right = root + "/sync-right";
+bool SyncDisjointFolders(const std::string &root, bool populated) {
+  const auto prefix = root + (populated ? "/populated-sync" : "/sync");
+  const auto left = prefix + "-left", right = prefix + "-right";
   if (mkdir(left.c_str(), 0700) || mkdir(right.c_str(), 0700)) return false;
+  if (populated) {
+    put(left + "/seed", "prior");
+    put(right + "/seed", "prior");
+  }
   put(left + "/a", "left");
   put(right + "/b", "right");
   put(left + "/c", "late-race source");
@@ -153,7 +158,8 @@ bool SyncDisjointFolders(const std::string &root) {
     return false;
   ComparisonHistory after;
   const auto updated = CompareWithBaseline(request, after);
-  return updated.complete && after.labels.size() == 3 && after.version != before.version &&
+  return updated.complete && after.labels.size() == (populated ? 4u : 3u) &&
+         (!populated || std::string(after.labels[3]) == "No content change") && after.version != before.version &&
          std::string(after.labels[0]) == "No content change" &&
          std::string(after.labels[1]) == "No content change" &&
          std::string(after.labels[2]) == "No baseline for this file pair";
@@ -462,7 +468,8 @@ int main() {
     std::string historyLeft = root + "/history-left", historyRight = root + "/history-right";
     mkdir(historyLeft.c_str(), 0700);
     mkdir(historyRight.c_str(), 0700);
-    check(SyncDisjointFolders(root), "Two-sided sync creates only approved names and preserves a late claimant");
+    check(SyncDisjointFolders(root, true), "Two new pairs extend a populated sync baseline and retain prior history");
+    check(SyncDisjointFolders(root, false), "Two-sided sync creates only approved names and preserves a late claimant");
     check(PartialUpdateKeepsBaseline(root), "Unconfirmed update keeps the baseline; a stale approval cannot run");
     check(HistoryRowsAndConflictFilter(historyLeft, historyRight),
           "history identifies changed sides without selection; the conflict filter clears an old copy selection");

@@ -466,14 +466,12 @@ std::string ApplyFolderSync(const CompareResult &plan, const ComparisonHistory &
       bytes += '\0';
       bytes += record.second;
     }
-    if (saved.message.GetBool("empty", false)) {
-      Check(saved.message.RemoveName("empty") == B_OK &&
-            saved.message.AddData("pairs", B_RAW_TYPE, bytes.data(), bytes.size()) == B_OK,
-            "Cannot encode first synchronized file pairs.");
-    } else {
-      Check(saved.message.ReplaceData("pairs", B_RAW_TYPE, bytes.data(), bytes.size()) == B_OK,
-            "Cannot encode updated baseline.");
-    }
+    // The raw field is fixed-size. New pairs can grow the payload, so
+    // rebuild it in memory before atomically saving the complete message.
+    const char *oldField = saved.message.GetBool("empty", false) ? "empty" : "pairs";
+    Check(saved.message.RemoveName(oldField) == B_OK &&
+          saved.message.AddData("pairs", B_RAW_TYPE, bytes.data(), bytes.size()) == B_OK,
+          "Cannot encode updated baseline.");
     SaveMessageStore(path, saved.message);
   } catch (const std::exception &error) {
     return receipt + std::to_string(delivered) + " delivered; baseline save not confirmed: " + error.what();
