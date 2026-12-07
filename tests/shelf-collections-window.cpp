@@ -400,14 +400,25 @@ int main() {
             return true;
           }) && Until([&] { return NarrowShelf(window); }),
           "narrow Shelf fits direct controls and keeps every action available");
-    Check(InWindow(window, [](BWindow &locked) {
-            locked.ResizeTo(420, 340);
-            return true;
-          }), "resize the open Shelf");
+    const BMessenger resizedShelf = messenger;
+    auto userSize = [](BRect frame) { return frame.Width() == 420 && frame.Height() == 340; };
+    auto resize = [](BWindow &locked) {
+      locked.ResizeTo(420, 340);
+      return true;
+    };
+    auto resized = [&](BWindow &locked) { return userSize(locked.Bounds()); };
+    Check(Until([&] { return InWindow(window, resize); }) &&
+              Until([&] { return InWindow(window, resized); }),
+          "resize the open Shelf");
     OpenShelfWindow({}, shelf, messenger, BRect(0, 0, 900, 700), store);
-    Check(InWindow(window, [](BWindow &locked) {
-            return locked.Bounds().Width() == 420 && locked.Bounds().Height() == 340;
-          }), "showing an existing Shelf preserves its user-selected size");
+    // Read the frame on the Shelf looper after it has handled the show request.
+    BMessage getFrame(B_GET_PROPERTY), reply;
+    getFrame.AddSpecifier("Frame");
+    BRect frame;
+    Check(messenger == resizedShelf &&
+              messenger.SendMessage(&getFrame, &reply, 2000000, 2000000) == B_OK &&
+              reply.FindRect("result", &frame) == B_OK && userSize(frame),
+          "showing an existing Shelf preserves its user-selected size");
 
     Check(Until([&] { return Menu(window, "Save current Shelf..."); }),
           "invoke Save current Shelf after native window resize");
