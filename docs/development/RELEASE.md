@@ -2,7 +2,7 @@
 
 A merged change is available in source, not necessarily as a download. [GitHub releases](https://github.com/kambuziarendal/listi/releases) lists published packages; the [verification notes](../VERIFICATION.md) also cover test packages that were not released.
 
-For a release asset, read its tagged release record. For a repository test HPKG, use its separate [package receipt and checksum](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/README.md). Merging a tested source branch or passing PR checks does not publish a release. Rebuilding from the same source or version does not produce evidence for the downloaded artifact.
+For a release asset, read its tagged release record. For a repository test HPKG, use its separate [package receipt and checksum](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md). Merging a tested source branch or passing PR checks does not publish a release. Rebuilding from the same source or version does not produce evidence for the downloaded artifact.
 
 Use this procedure to qualify a specific binary:
 

@@ -2,7 +2,7 @@
 
 A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see where your files will go, and keep browsing while a copy runs.
 
-**[Install the 0.38.2-6466 test package for Haiku x86_64](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/README.md)** for reviewed two-way copying between local folders. Use copies of your files. See [what was tested on this package](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md), including the upgrade from the earlier 6435 test package.
+**[Install the 0.38.2-6466 test package for Haiku x86_64](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md)** for reviewed two-way copying between local folders. Use copies of your files. See [what was tested on this package](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md), including the upgrade from the earlier 6435 test package.
 
 **[Download the 0.38.2-1 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg)** if you want the tagged release instead. [Release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1) · [Feature status by version](docs/feature-status.md)
 
@@ -42,7 +42,7 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 
 ## Install
 
-The [public alpha HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg) is for **Haiku x86_64**. For the 6466 test package, pkgman resolves libarchive for DOCX excerpts and archive browsing. If using the older public alpha, install the runtime separately with `pkgman install libarchive` if needed. The installed README, illustrated tour, [scripting guide](docs/user/SCRIPTING.md), workflow guide and roadmap are also available offline under `/boot/system/documentation/packages/listi/` on a system-wide installation. The 0.38.2-1 alpha keeps the older flat documentation layout; 6466 uses the chapter folders.
+The [public alpha HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg) is for **Haiku x86_64**. For the 6466 test package, pkgman resolves libarchive for DOCX excerpts and archive browsing. If using the older public alpha, install the runtime separately with `pkgman install libarchive` if needed. The installed README, illustrated tour, [scripting guide](docs/user/SCRIPTING.md), workflow guide and roadmap are also available offline under `/boot/system/documentation/packages/listi/` on a system-wide installation. The 0.38.2-1 alpha keeps the older flat documentation layout; 6466 uses the chapter folders. Building with `make package` stages the README and guides from your checkout, but not the repository’s `testing/` directory. Download instructions and package receipts therefore open on GitHub.
 
 **Use copies of your files for alpha testing.** A physical FAT/USB disconnect during a write has crashed Haiku. Finish the transfer and unmount normally before removal. This alpha does not claim to fix [the physical USB issue](docs/user/KNOWN-LIMITS.md).
 

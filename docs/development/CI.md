@@ -110,4 +110,4 @@ Partial overrides and checksum mismatches fail the native job.
 
 ### Enforced on haiku-native
 
-Use the [repository ruleset](https://github.com/kambuziarendal/listi/rules/28035107) to check current enforcement. The documented merge requirements for `haiku-native` are an up-to-date pull request and both GitHub Actions checks: **Portable** and **Haiku native**. [PR #14](https://github.com/kambuziarendal/listi/pull/14) is a historical example. If a check fails, inspect its log and keep the first failure when reporting a retry. A local run cannot substitute for a missing required check.
+Use the [repository ruleset](https://github.com/kambuziarendal/listi/rules/28035107) to check current enforcement. As checked on December 7, 2026, `haiku-native` requires an up-to-date pull request and both checks, **Portable** and **Haiku native**, from GitHub Actions (app ID 15368). No approving review is required, and administrators have no bypass. [PR #14](https://github.com/kambuziarendal/listi/pull/14) is a historical example. If a check fails, inspect its log and keep the first failure when reporting a retry. A local run cannot substitute for a missing required check.

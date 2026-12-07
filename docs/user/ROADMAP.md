@@ -24,7 +24,7 @@ Several earlier proposals already have a local implementation. The [workflow gui
 
 - Recheck notices and pending decisions with Operations stacked and detached. Verify that the right window keeps focus and that the conflict choices remain legible in narrow windows. See [the physical field observations and retest criteria](../history/field-tests/2026-12-01/README.md#operations-focus-and-conflict-layout-after-the-9173-field-delivery).
 - Keep the [physical FAT/USB limitation](KNOWN-LIMITS.md) separate from the improved clean-unmount and error-handling paths. Compare ordinary browsing and cancellation with Tracker using the same hardware and dataset; existing [refresh measurements](../history/release-qualification.md#folder-refresh-measurements-0380-development) are VM results.
-- Evaluate a dedicated Tracker **Open in Listi** action separately from the package's existing Folder support, without changing the user's default application. See [the usability follow-up](../history/usability-review-0.38.0-23.md#what-happened-to-the-unchecked-items).
+- The package already installs the Tracker add-on **Open current folder in Listi**. It opens Tracker’s current folder, not each selected item, and leaves the preferred folder application unchanged. A context action for selected folders is a separate proposal. See [the usability follow-up](../history/usability-review-0.38.0-23.md#what-happened-to-the-unchecked-items).
 
 ## Other directions
 
