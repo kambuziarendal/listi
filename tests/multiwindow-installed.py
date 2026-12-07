@@ -123,10 +123,21 @@ def named_entries(root, browser):
     assert source.read_text() == "link fixture"
 
 
+def shell_recipe(guide, heading):
+    sections = guide.split(f"\n## {heading}\n")
+    assert len(sections) == 2, f"Expected one section named {heading!r}"
+    body = sections[1].split("\n## ", 1)[0]
+    examples = re.findall(r"^```sh\n(.*?)^```$", body, re.M | re.S)
+    assert len(examples) == 1, f"Expected one shell example in {heading!r}"
+    return examples[0]
+
+
 def installed_scripting_examples(browser, folder, expected):
     guide = Path("/boot/system/documentation/packages/listi/docs/user/SCRIPTING.md").read_text()
     assert guide.splitlines()[0] == "# Scripting Listi with hey"
-    discover, navigate, collect = re.findall(r"^```sh\n(.*?)^```$", guide, re.M | re.S)
+    discover = shell_recipe(guide, "1. Find the file window you mean")
+    navigate = shell_recipe(guide, "2. Navigate and wait for a usable listing")
+    collect = shell_recipe(guide, "3. Pass the current selection to a local tool")
     destination = folder.parent / "script destination"
     destination.mkdir()
     def fixture_path(example, assignment, path):
@@ -160,6 +171,42 @@ def installed_scripting_examples(browser, folder, expected):
           flush=True)
 
 
+def linked_panel_navigation(browser, root, view_menu):
+    left, right = root / "paired-left", root / "paired-right"
+    for side in (left, right):
+        (side / "shared" / "deep").mkdir(parents=True)
+    (left / "only-left").mkdir()
+    window = ("of", "Window", browser)
+
+    def visit(panel, directory):
+        hey("set", panel, *window, "to", directory)
+
+    def expect(source, destination):
+        wait_for(lambda: hey("get", "PathReady", *window) == "true"
+                 and hey("get", "SourcePath", *window) == str(source)
+                 and hey("get", "DestinationPath", *window) == str(destination),
+                 f"panel locations: {source}, {destination}")
+
+    visit("SourcePath", left)
+    visit("DestinationPath", right)
+    expect(left, right)
+    menu(browser, "Link panel roots", view_menu)
+    visit("SourcePath", left / "shared")
+    expect(left / "shared", right / "shared")
+    visit("DestinationPath", right / "shared" / "deep")
+    expect(left / "shared" / "deep", right / "shared" / "deep")
+    visit("SourcePath", left / "only-left")
+    expect(left / "only-left", right / "shared" / "deep")
+    wait_for(lambda: "Counterpart folder missing" in hey(
+        "get", "Text", "of", "View", "linked panel status", *window), "missing counterpart explained")
+    assert not (right / "only-left").exists()
+    menu(browser, "Return to linked roots", view_menu)
+    expect(left, right)
+    menu(browser, "Link panel roots", view_menu)
+    visit("DestinationPath", right / "shared")
+    expect(left, right / "shared")
+
+
 def selection_properties(browser, other, folder):
     pane = ("of", "Window", browser)
     bar = ("MenuBar", *pane)
@@ -168,6 +215,8 @@ def selection_properties(browser, other, folder):
     assert len(views) == 1
     menu(browser, "Tvískipt: side-by-side file panels", "Workspace", views[0])
     wait_for(lambda: hey("get", "Workspace", *pane) == "Tvískipt", "two file panels")
+
+    linked_panel_navigation(browser, folder.parent, views[0])
 
     def selected(window, prop):
         address = ("of", "Window", str(window))

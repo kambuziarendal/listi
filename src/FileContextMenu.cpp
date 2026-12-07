@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include "ShortcutHintInput.h"
 #include "BoardStatus.h"
+#include "TextConvert.h"
+#include "PathListPanel.h"
 #include "FileContextMenu.h"
 #include "Common.h"
 #include "RecordingMatchWindow.h"
+#include "CommandPalette.h"
 #include "FolderHistory.h"
 #include "MainWindow.h"
 #include "CopyTextMenu.h"
@@ -30,6 +33,7 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
     add(*history, "Preview in other panel", Listi::kPreviewHistory, options.dual);
     menu.AddItem(history);
   }
+  add(menu, "Find a command…", Listi::kCommandPalette, true);
   add(menu, "Detach to Einn", Listi::kTabDetach, true);
   const auto sort = options.sort;
   auto sorting = new BMenu("Sort by");
@@ -46,6 +50,8 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
   const char *columns[] = {"Name", "Size", "Modified"};
   for (int i = 0; i < 3; ++i)
     sortItem(columns[i], i, sort.ascending, sort.column == i);
+  if (options.folderLocal && options.view == 0)
+    add(*sorting, "Calculate folder totals (bytes)", kCalculateFolderTotals, true);
   sorting->AddSeparatorItem();
   sortItem("Ascending", sort.column, true, sort.ascending);
   sortItem("Descending", sort.column, false, !sort.ascending);
@@ -57,6 +63,7 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
   views->AddSeparatorItem();
   add(*views, "Music columns (Artist, Title, Album, Track)", kMusicColumns,
       options.musicColumnsAvailable, 0, options.musicColumnsShown);
+  add(*views, "Group by file type", kGroupByType, options.view == 0 && options.folderLocal, 0, options.groupByType && options.view == 0);
   add(*views, "Remember view for this folder", kRememberView, true, 0,
       options.rememberView);
   add(*views, "Use pane view for this folder", kForgetView, options.rememberView);
@@ -130,6 +137,24 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
         lanes->AddItem(item);
       }
       menu.AddItem(lanes);
+    }
+    // The existing conversion eligibility check already verifies regular local
+    // entries in this folder against the identities frozen when the menu opened.
+    if (single && options.convertText) {
+      auto *formats = new BMenu("Import path list");
+      formats->AddItem(new BMenuItem("Line-separated paths…", new BMessage(Listi::kImportLineList)));
+      formats->AddItem(new BMenuItem("NUL-separated paths…", new BMessage(Listi::kImportPathList)));
+      menu.AddItem(formats);
+    }
+    if (options.convertText) {
+      auto *formats = new BMenu("Convert text to new file");
+      for (int option = 0; const char *label = Listi::TextConversionLabel(option); ++option) {
+        if (option == 4) formats->AddSeparatorItem();
+        auto *message = new BMessage(Listi::kConvertText);
+        message->AddInt32("value", option);
+        formats->AddItem(new BMenuItem(label, message));
+      }
+      menu.AddItem(formats);
     }
     add("Edit", kEdit, single && (local || options.archiveRemove));
     const std::string typeLabel =

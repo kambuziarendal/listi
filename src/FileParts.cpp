@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FileParts.h"
+#include "FilePartCount.h"
 #include "ExclusiveFileOutput.h"
 #include "ManifestFiles.h"
 #include "Sha256.h"
@@ -11,7 +12,6 @@
 namespace Listi {
 using namespace ManifestFiles;
 namespace {
-constexpr size_t MaxParts = 10000;
 constexpr char ManifestName[] = "manifest.listi-parts";
 
 struct Part {
@@ -64,9 +64,12 @@ Set Decode(const std::string &text) {
   while (std::getline(lines, row)) {
     Part part;
     std::istringstream fields(row);
-    Require(set.parts.size() < expected && bool(fields >> part.name >> size >> part.digest) &&
-            !(fields >> extra) && part.name == PartName(set.parts.size()),
-            "Missing, unexpected or out-of-order part record.");
+    Require(set.parts.size() < expected, "Unexpected extra record in parts manifest.");
+    const auto expectedName = PartName(set.parts.size());
+    if (!(fields >> part.name >> size >> part.digest) || (fields >> extra))
+      throw std::runtime_error("Malformed parts manifest record: expected " + expectedName + ".");
+    if (part.name != expectedName)
+      throw std::runtime_error("Incorrect part order in manifest: expected " + expectedName + ".");
     part.size = Number(size);
     Require(part.size && part.size <= remaining, "Invalid size in parts manifest.");
     CheckDigest(part.digest);
@@ -166,7 +169,7 @@ size_t SplitFile(const std::string &sourcePath, const std::string &setFolder, ui
   Available(sourcePath);
   Input source(src.directory.Descriptor(), src.leaf, expectedSource);
   Set set{uint64_t(source.revision.st_size), {}, {}};
-  Require(set.total / partSize + (set.total % partSize != 0) <= MaxParts,
+  Require(CountFileParts(set.total, partSize) <= MaxParts,
           "Choose a larger part size (at most 10000 parts).");
   if (mkdirat(dest.directory.Descriptor(), dest.leaf.c_str(), 0700))
     SystemError("Create new set folder " + setFolder);
@@ -235,7 +238,9 @@ void CombineFileParts(const std::string &manifestPath, const std::string &output
         control.Check();
         Available(src.prefix + part.name);
         Input input(folder, part.name);
-        Require(uint64_t(input.revision.st_size) == part.size, "Part size does not match the manifest.");
+        if (uint64_t(input.revision.st_size) != part.size)
+          throw std::runtime_error("Wrong size for " + part.name + ": expected " +
+              std::to_string(part.size) + " bytes, found " + std::to_string(input.revision.st_size) + ".");
         Sha256 sha;
         Stream(input.fd.fd, part.size, control, [&](const char *data, size_t n) {
           WriteOutputBytes(output, data, n);

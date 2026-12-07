@@ -5,8 +5,10 @@
 #include "IconCache.h"
 #include "MediaFolderKind.h"
 #include "PaneModel.h"
+#include "PaneFolderTotals.h"
 #include "ScanRows.h"
 #include "PaneNavigationState.h"
+#include "QuickNameFilter.h"
 #include "SavedPlaces.h"
 #include "FileSearch.h"
 #include <Button.h>
@@ -28,6 +30,7 @@ class BCardView;
 class BGroupView;
 class BSplitView;
 class BMenuField;
+class BMenu;
 namespace Listi {
 class ReadWorker;
 class Shelf;
@@ -45,6 +48,7 @@ public:
   void Draw(BRect) override;
   void MessageReceived(BMessage *) override;
   void Navigate(const char *path);
+  void NavigateVerifiedFolder(const std::string &path, const Listi::VisitPosition::Identity &id);
   void NavigateFromColumn(const std::string &folder,
                           const std::string &selection = {},
                           bool invoke = false, bool context = false,
@@ -70,6 +74,8 @@ public:
   void Select(int mode);
   bool HandleSelectionCommand(const BMessage &, InlineAction &,
                               OperationQueue &);
+  bool BindFilterSelection(BMessage &) const;
+  bool CanSelectDngFamily() const;
   bool HandleOpenCommand(uint32, const BString &editor,
                          const std::function<void(const std::string &)> &openPreview);
   int64 SelectionRevision() const {
@@ -91,7 +97,7 @@ public:
     const auto *entry = entries.OnlySelected();
     return entry && !entry->unmountedDisk ? entry->path : "";
   }
-  const std::vector<std::string> &RecentFolders() const { return history.RecentFolders(); }
+  std::vector<std::string> RecentFolders() const;
   const char *Path() const { return path.String(); }
   std::vector<PaneEntry *> DisplayedRows() const;
   const SelectionSummary &LastSelectionSummary() const { return lastSummary; }
@@ -106,6 +112,7 @@ public:
   void FocusFilter();
   void Activate();
   bool IsEinn() const { return einn; }
+  int64 NavigationIntent() const { return navigationIntent; }
   bool IsScanning() const { return scanning; }
   void SendSelection(bool gesture = false);
   void ContextMenu(const std::string &entry, BPoint screen);
@@ -121,6 +128,7 @@ public:
   int64 ColumnPresetRevision(uint32 preset) const;
   uint32 ActiveColumnPreset() const { return activePreset; }
   int32 CurrentView() const { return mode; }
+  bool GroupedByType() const { return groupByType; }
   int32 PaneOverride() const {
     return prefs.HasPaneMode(id) ? prefs.PaneMode(id) : -1;
   }
@@ -130,8 +138,13 @@ public:
   bool LocationValid() const { return locationValid; }
   void RefreshShelf();
   SidebarMode Sidebar() const { return prefs.Sidebar(id); }
-  void FolderModes(const std::map<std::string, int32> &modes) {
-    prefs.folderModes = modes;
+  void RememberChangedSort();
+  void CalculateFolderTotals(const struct stat &folder);
+  FolderView CaptureFolderLayout();
+  void ApplyFolderLayout(const FolderView &view);
+  void SetNamedFolderLayouts(const FolderViews &layouts);
+  void SetFolderViews(const FolderViews &views) {
+    prefs.folderViews = views;
   }
 
 private:
@@ -140,9 +153,22 @@ private:
   BString path = "/boot/home";
   PaneModel entries;
   SelectionSummary lastSummary;
-  int64 selectionRevision = 0;
+  int64 navigationIntent = 0, selectionRevision = 0;
   void SelectByPattern(const BMessage &, InlineAction &, OperationQueue &);
+  const PaneEntry *SelectedFamilyImage() const;
+  void SelectDngFamily();
   std::vector<std::string> attributeColumns;
+  // Unremembered visits share these session defaults. Remembering a visit
+  // promotes its current choices to that folder instead.
+  std::vector<std::string> paneColumns;
+  bool paneAttributeDetails = false;
+  bool groupByType = false;
+  void LoadFolderColumns(const FolderView *);
+  std::string visitSortAttribute;
+  std::vector<std::string> CustomColumns() const;
+  std::string AttributeForSort(PaneSort) const;
+  PaneSort ResolveSort(PaneSort, const std::string &) const;
+  bool SavePrimarySort(FolderView &);
   bool attributeDetails = false;
   uint32 suggestedPreset = 0, activePreset = 0; // View command IDs, zero for none.
   void ConfigureDetails(BMessage *scan = nullptr);
@@ -168,6 +194,9 @@ private:
   bool treeOnRight = false, filterAtBottom = false;
   float contentSplitterSize = 0;
   BMenuField *display;
+  BMenu *namedLayouts;
+  PaneSort paneSortOnEntry;
+  std::string paneAttributeOnEntry;
   int32 mode = 0;
   void SetDisplayMode(int32, bool appendedDetails = false);
   int32 LocationMode() const;
@@ -198,9 +227,12 @@ private:
 
   void StartNavigation(const std::string &, int target = -1,
                        bool trash = false, bool restore = false, bool refresh = false,
-                       int64 connectionAttempt = 0, bool showMusic = false);
+                       int64 connectionAttempt = 0, bool showMusic = false,
+                       const Listi::VisitPosition::Identity *expected = nullptr);
   void UpdateNavigation();
   BTextControl *filter;
+  BMenuField *filterMode;
+  Listi::QuickNameFilterState nameFilter;
   BButton *clearFilter, *clearEmptyFilter;
   WrappedLabel *status;
   bool navigationFailed = false;
@@ -224,7 +256,12 @@ private:
   };
   std::unique_ptr<BMessageRunner> progressTimer;
   std::map<std::string, Transfer> transfers;
-  Listi::ReadWorker *scanner = nullptr;
+  Listi::ReadWorker *scanner = nullptr, *totalsReader = nullptr;
+  std::shared_ptr<FolderTotalsScan> totalsScan;
+  int64 totalsRequest = 0;
+  void ClearFolderTotals();
+  void StopFolderTotalsReader();
+  void FolderTotalsReady(int64 request);
   void StartDirectoryReader();
   void AfterInterruptedCopy();
   bool mediaReadSuspended = false;
@@ -232,6 +269,8 @@ private:
   std::shared_ptr<struct DirectoryScanDelivery> scanDelivery;
   std::unique_ptr<BMessageRunner> scanTimer;
   std::unique_ptr<BMessageRunner> directoryRefreshTimer;
+  bigtime_t lastAutomaticRefresh = 0;
+  bigtime_t automaticRefreshInterval = 0;
   bool directoryRefreshPending = false;
   void ScheduleDirectoryRefresh();
   std::shared_ptr<std::atomic<int64>> generation;
@@ -241,6 +280,11 @@ private:
   std::map<std::string, std::pair<int64_t, int64_t>> savedSelection;
   BMessage columnAction;
   Listi::SearchHit reveal;
+  bool FilterModesAvailable() const { return path[0] == '/' && !IsSearchList(); }
+  bool HasActiveLocalNameFilter() const;
+  Listi::NameFilterMode FilterMode() const;
+  void SetFilterMode(Listi::NameFilterMode);
+  const Listi::QuickNameFilter &CurrentNameFilter() const;
   void ApplyFilter();
   void ClearRows();
 };

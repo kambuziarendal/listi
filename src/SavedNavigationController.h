@@ -34,6 +34,7 @@ public:
     BMessage message;
     BMessenger author;
   };
+  const SavedSearches &Searches() const { return searches; }
   BMessage SearchStore() const;
   std::optional<SearchUpdate> EditSearch(const BMessage &edit, BMessenger author);
   std::optional<SearchUpdate> FinishSearchSave(const BMessage &reply);

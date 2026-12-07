@@ -45,7 +45,7 @@ int main() {
   live.splitWeights[0] = 0.5f;
   live.splitWeights[1] = 0.25f;
   live.splitWeights[2] = 0.25f;
-  live.folderModes["/remembered"] = MillerMode;
+  live.folderViews["/remembered"].mode = MillerMode;
   live.profiles.Add("  Work bench  ", live.CaptureLayout());
 
   live.ApplyDialog(stale);
@@ -137,7 +137,7 @@ int main() {
   check(
       restored.profiles.Find("Work bench") == profile && !restored.icons &&
           restored.editor == "/custom/editor" &&
-          restored.folderModes.at("/remembered") == MillerMode,
+          restored.folderViews.at("/remembered").mode == MillerMode,
       "reset leaves profiles, appearance, launchers and folder choices intact");
   if (profile)
     restored.ApplyLayout(profile->layout);

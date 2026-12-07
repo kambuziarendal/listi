@@ -343,6 +343,16 @@ int main() {
   Name(preview, "Project");
   Check(HasTitle(preview, "Project · Listi"), "another window accepts the same alias");
 
+  file.SendMessage(kOpenDecisions);
+  auto decisions = Dialog("Pending job decisions");
+  Check(With(decisions, [&](BWindow &w) {
+    auto *list = dynamic_cast<BListView *>(w.FindView("open windows"));
+    auto *show = dynamic_cast<BButton *>(w.FindView("Show decision"));
+    return list && list->CountItems() == 0 && show && !show->IsEnabled();
+  }), "idle windows are not offered as pending decisions");
+  decisions.SendMessage(B_QUIT_REQUESTED);
+  Check(Wait([&] { return !decisions.IsValid(); }), "decision list closes independently");
+
   file.SendMessage(kOpenWindowOverview);
   auto overview = Dialog("Open windows");
   Check(Wait([&] { return With(overview, [&](BWindow &w) {

@@ -26,7 +26,6 @@ namespace {
 constexpr int32 kCopyMode = 'Tcsl', kCutMode = 'Tmsl';
 constexpr const char *kLease = "listi:paste-lease";
 constexpr ssize_t kMaximumSelectionBytes = 2 * 1024 * 1024;
-constexpr size_t kMaximumTextBytes = 4 * 1024 * 1024;
 void Require(status_t status, const char *operation) {
   if (status != B_OK)
     throw std::runtime_error(std::string(operation) + ": " + strerror(status));
@@ -125,9 +124,19 @@ std::string ReadClipboardText(BClipboard *clipboard) {
       message.FindData("text/plain", B_MIME_TYPE, &bytes, &size) != B_OK ||
       size <= 0)
     throw std::runtime_error("Copy some plain text before saving from the clipboard.");
-  if (size_t(size) > kMaximumTextBytes)
+  if (size_t(size) > kClipboardTextLimit)
     throw std::runtime_error("Clipboard text exceeds the 4 MiB limit.");
   return std::string(static_cast<const char *>(bytes), size);
+}
+
+void PutClipboardText(const std::string &text, BClipboard *clipboard) {
+  if (text.size() > kClipboardTextLimit)
+    throw std::runtime_error("Clipboard text exceeds the 4 MiB limit.");
+  BMessage message;
+  Require(message.AddData("text/plain", B_MIME_TYPE, text.data(), text.size()),
+          "Add clipboard text");
+  ClipboardLock lock(clipboard);
+  Commit(clipboard, message);
 }
 
 void PutPathsAsText(const std::vector<std::string> &paths,
@@ -136,17 +145,13 @@ void PutPathsAsText(const std::vector<std::string> &paths,
     throw std::runtime_error("Select at least one entry first.");
   std::string text;
   for (const auto &path : paths) {
-    if (text.size() + path.size() + !text.empty() > kMaximumTextBytes)
+    if (text.size() + path.size() + !text.empty() > kClipboardTextLimit)
       throw std::runtime_error("The selected paths exceed the 4 MiB text limit.");
     if (!text.empty())
       text += '\n';
     text += path;
   }
-  BMessage message;
-  Require(message.AddData("text/plain", B_MIME_TYPE, text.data(), text.size()),
-          "Add clipboard text");
-  ClipboardLock lock(clipboard);
-  Commit(clipboard, message);
+  PutClipboardText(text, clipboard);
 }
 
 void CopySelectionText(uint32 action, const std::vector<std::string> &paths,

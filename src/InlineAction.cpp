@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "InlineAction.h"
+#include "Common.h"
 #include "NamedEntry.h"
 #include "RenameDate.h"
 #include "JobSnapshot.h"
@@ -282,7 +283,7 @@ void InlineAction::MessageReceived(BMessage *message) {
           return;
         }
       }
-      if (value.empty() || (!result.GetBool("placeLabel", false) &&
+      if (value.empty() || (result.what != kFolderLayoutNamed && !result.GetBool("placeLabel", false) &&
                             (value == "." || value == ".." ||
                              value.find('/') != std::string::npos))) {
         name->SetToolTip("Enter one file or folder name, without a slash");

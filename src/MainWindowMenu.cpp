@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ShortcutHintInput.h"
 #include "MainWindowMenu.h"
+#include "OfflineGuide.h"
 #include "MediaFolderKindWindow.h"
 #include "MediaOrganizer.h"
 #include "SubtitleDownloadWindow.h"
@@ -9,6 +10,8 @@
 #include "GitHubAccount.h"
 #include "WorkspaceSplit.h"
 #include "SelectionQuickView.h"
+#include "SavedSearches.h"
+#include "ShelfCollectionTab.h"
 #include "Common.h"
 #include "FlatView.h"
 #include "PathListPanel.h"
@@ -19,6 +22,7 @@
 #include "FolderHistory.h"
 #include "AutomaticHistory.h"
 #include "MainWindow.h"
+#include "LinkedPanels.h"
 #include "PaneSidebar.h"
 #include "ShelfWindow.h"
 #include "WorkspaceActions.h"
@@ -26,6 +30,7 @@
 #include "WorkingSets.h"
 #include <MenuItem.h>
 #include <cstring>
+#include <memory>
 #include "WindowOverview.h"
 
 namespace {
@@ -78,6 +83,7 @@ MainWindowMenu::MainWindowMenu() : BMenuBar("menu") {
   windows->AddItem(tabs);
   AddItem(windows);
   auto *help = new Listi::ShortcutMenu<BMenu>("Help");
+  help->AddItem(Listi::MakeOfflineGuideMenu());
   AddCommand(help, "About Listi…", kAboutListi);
   AddCommand(help, "Layout introduction…", Listi::kShowLayoutGuide);
   AddItem(help);
@@ -126,9 +132,11 @@ void MainWindowMenu::AddFilesMenu() {
   AddCommand(files, "Copy when backup disk reconnects", kDeferCopy);
   AddCommand(files, "Check before copying…", kCheckCopy);
   AddCommand(files, "Copy to other panel", kCopy, 'C', B_SHIFT_KEY);
+  AddCommand(files, "Review references before move…", kReviewBeforeMove);
   AddCommand(files, "Move to other panel", kMove, 'M');
   AddCommand(files, "Rename", kRename, 'R');
   AddCommand(files, "Bulk rename...", kBulkRename);
+  AddCommand(files, "Preview project folder template…", kPreviewProjectTemplate);
   AddCommand(files, "New folder", kMkdir, 'N');
   AddCommand(files, "Move to Trash", kDelete, 'D');
   AddCommand(files, "Restore from Trash", kRestore);
@@ -176,8 +184,37 @@ void MainWindowMenu::AddSelectMenu() {
   AddCommand(select, "None", kNone, 'A', B_SHIFT_KEY);
   AddCommand(select, "Invert", kInvert, 'I');
   AddCommand(select, "Same file type", kSelectType);
+  AddCommand(select, "DNG family from DNG or JPEG (with XMP)", kSelectDngFamily);
   AddCommand(select, "By pattern…", kSelectPattern);
+  AddCommand(select, "Use filter as selection", kSelectFilter);
+  collectionRules = new BMenu("Apply saved name rule");
+  collectionRules->SetEnabled(false);
+  select->AddItem(collectionRules);
+  collectionSizeRules = new BMenu("Apply saved size rule");
+  collectionSizeRules->SetEnabled(false);
+  select->AddItem(collectionSizeRules);
   AddItem(select);
+}
+
+void MainWindowMenu::SetCollectionRules(const Listi::SavedSearches &searches,
+                                        const BMessenger &collection) {
+  for (auto *menu : {collectionRules, collectionSizeRules})
+    while (auto *item = menu->RemoveItem(int32(0)))
+      delete item;
+  if (collection.IsValid()) {
+    for (const auto &rule : searches.Items()) {
+      const bool sizeRule = rule.IsCollectionSizeRule();
+      if (!sizeRule && !rule.IsCollectionNameRule()) continue;
+      BMessage criteria;
+      auto command = std::make_unique<BMessage>(Listi::kApplyCollectionRule);
+      if (!rule.WriteTo(criteria) || command->AddMessage("rule", &criteria) != B_OK ||
+          command->AddMessenger("collection", collection) != B_OK) continue;
+      auto *menu = sizeRule ? collectionSizeRules : collectionRules;
+      menu->AddItem(new BMenuItem(rule.name.c_str(), command.release()));
+    }
+  }
+  collectionRules->SetEnabled(collectionRules->CountItems() > 0);
+  collectionSizeRules->SetEnabled(collectionSizeRules->CountItems() > 0);
 }
 
 void MainWindowMenu::AddViewMenu() {
@@ -204,7 +241,10 @@ void MainWindowMenu::AddViewMenu() {
   AddCommand(workspace, "Customize workspace…", kOpenWorkspaceEditor);
   viewMenu->AddItem(workspace);
   AddCommand(viewMenu, "File board…", kFileBoard);
+  AddCommand(viewMenu, Listi::LinkPanelLabel(), Listi::kLinkPanelRoots);
+  AddCommand(viewMenu, Listi::ReturnRootsLabel(), Listi::kReturnLinkedRoots);
   AddCommand(viewMenu, "Compare folders...", kCompareFolders);
+  AddCommand(viewMenu, "Inspect selected file pair…", kInspectFilePair);
   AddCommand(viewMenu, "Find duplicate files…", Listi::kFindDuplicates);
   previewMenu = AddCommand(viewMenu, "Inspector panel", kPreviewToggle, 'P');
   inspectorDockItem = AddCommand(viewMenu, "Detach Inspector", Listi::kDetachInspector);
@@ -247,7 +287,9 @@ void MainWindowMenu::AddListiMenu() {
   AddCommand(view, "Refresh", kRefresh, 'L');
   AddCommand(view, "Filter names", kFilter, 'F');
   AddCommand(view, "Find files...", kSearch, 'F', B_SHIFT_KEY);
+  AddCommand(view, "Offline file catalog...", kOfflineCatalog);
   AddCommand(view, "Find similar files…", kFindSimilar);
+  AddCommand(view, "Paste paths as panel…", Listi::kPastePathPanel);
   AddCommand(view, "Import selected line-separated path list…", Listi::kImportLineList);
   AddCommand(view, "Import selected NUL path list…", Listi::kImportPathList);
   AddCommand(view, "Compare folders...", kCompareFolders);
@@ -267,7 +309,11 @@ void MainWindowMenu::AddListiMenu() {
   view->AddItem(terminalMenu);
   AddCommand(view, "Peek inside folder…", kPeekFolder);
   AddCommand(view, "Photo calendar…", kPhotoCalendar);
+  AddCommand(view, "Photo calendar including subfolders…", kPhotoCalendarRecursive);
   AddCommand(view, "Operations", kShowJobs, 'O');
+  AddCommand(view, "Jobs in all windows…", Listi::kOpenLiveJobs);
+  AddCommand(view, "Pending job decisions…", Listi::kOpenDecisions);
+  AddCommand(view, "Review saved jobs…", kReviewSavedJobs);
   AddCommand(view, "Review interrupted operations…", kReviewRecovery);
   AddCommand(view, "Show Shelf", Listi::kShowShelf);
   view->AddSeparatorItem();

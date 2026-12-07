@@ -21,6 +21,12 @@ inline bool IsWatchableVolume(const fs_info &info) {
           !(info.flags & B_FS_HAS_ATTR));
 }
 
+inline bool IsFixedLocalBfs(const fs_info &info) {
+  return !std::strcmp(info.fsh_name, "bfs") && !(info.flags & B_FS_IS_SHARED) &&
+      !(info.flags & B_FS_IS_REMOVABLE) && std::strncmp(info.device_name, "/dev/disk/", 10) == 0 &&
+      std::strncmp(info.device_name, "/dev/disk/usb/", 14) != 0;
+}
+
 // Capture while healthy. Never discover a mount root by walking a path that
 // has just returned an I/O error. The caller retains the device ID separately.
 inline std::string CaptureMountRoot(dev_t device) {

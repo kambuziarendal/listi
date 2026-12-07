@@ -12,13 +12,25 @@ constexpr uint32 kSearchStart = 'ssrt', kSearchStop = 'sstp',
                  kSearchBegin = 'sbeg';
 // A delivered prefix does not prove the absence of the other matches.
 inline std::string SearchSnapshotIssue(const BMessage &done, const ScanRows &rows) {
-  const std::string error = done.GetString("error", "");
-  if (!error.empty()) return error;
-  if (done.GetBool("cancelled", false)) return "Search interrupted.";
-  if (!rows.Complete(done)) return "Not all result rows were delivered.";
-  if (done.GetBool("limited", false)) return "Search limit reached.";
-  if (done.GetInt64("skipped", 0)) return "Some entries were skipped.";
-  return {};
+  std::string issue = done.GetString("error", "");
+  if (issue.empty()) {
+    if (done.GetBool("cancelled", false))
+      issue = "Search interrupted.";
+    else if (!rows.Complete(done))
+      issue = "Not all result rows were delivered.";
+    else if (done.GetBool("limited", false))
+      issue = "Search limit reached.";
+  }
+  if (done.GetInt64("skipped", 0)) {
+    const char *detail = done.GetString("firstSkipped", "");
+    if (*detail) {
+      if (!issue.empty()) issue += ' ';
+      issue += std::string("First skipped: ") + detail;
+    } else if (issue.empty()) {
+      issue = "Some entries were skipped.";
+    }
+  }
+  return issue;
 }
 // The caller invalidates generation before Stop or Quit, interrupting scans.
 ReadWorker *NewSearchWorker(BMessenger target,

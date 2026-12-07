@@ -15,6 +15,7 @@
 #include "PanelTools.h"
 #include "Pane.h"
 #include <Application.h>
+#include <ColumnTypes.h>
 #include <Button.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
@@ -220,6 +221,64 @@ bool ShowsOmissionPaths(BWindow &window, const Fixture &fixture) {
   return both;
 }
 
+void CheckDetailsNavigation(Fixture &fixture) {
+  auto *browser = CreateMainWindow(Preferences{}, BMessenger{}, {}, false, {}, false);
+  auto &pane = static_cast<Listi::PanelTools *>(browser->FindView("first panel tools"))->Files();
+  pane.Navigate(fixture.folder.c_str());
+  browser->Show();
+  auto ready = [&](const std::string &path) {
+    return Await([&] {
+      if (!browser->Lock()) return false;
+      const bool loaded = !pane.IsScanning() && path == pane.Path();
+      browser->Unlock();
+      return loaded;
+    });
+  };
+  Check(ready(fixture.folder), "load Details folder for held scan");
+  Check(browser->Lock(), "start calculating totals with a busy reader");
+  BMessage details(kGridMode);
+  details.AddInt32("mode", 0);
+  pane.MessageReceived(&details);
+  browser->Unlock();
+  Check(ready(fixture.folder), "Details ready before calculation");
+  holdLookup.store(true);
+  lookupReached.store(false);
+  Check(browser->Lock(), "request held totals");
+  pane.CalculateFolderTotals(fixture.identity);
+  browser->Unlock();
+  Check(Await([] { return lookupReached.load(); }), "logical totals run outside the UI thread");
+  const auto empty = fixture.folder + "/nested/empty";
+  Check(browser->Lock(), "navigate away during calculation");
+  pane.Navigate(empty.c_str());
+  browser->Unlock();
+  Check(ready(empty), "a held scan does not block navigation to another folder");
+  // Complete a new request before the old reader returns.
+  struct stat identity{};
+  Check(lstat(empty.c_str(), &identity) == 0 && browser->Lock(), "calculate new listing independently");
+  pane.CalculateFolderTotals(identity);
+  browser->Unlock();
+  Check(Await([&] {
+    if (!browser->Lock()) return false;
+    const bool sorted = pane.Sorting().column == kFolderTotalColumn;
+    browser->Unlock();
+    return sorted;
+  }), "new listing can complete and sort without waiting for the older scan");
+  holdLookup.store(false);
+  Check(browser->Lock(), "leave measured listing");
+  pane.Navigate(fixture.folder.c_str());
+  browser->Unlock();
+  Check(ready(fixture.folder) && browser->Lock(), "return to first listing without calculating");
+  auto *list = static_cast<BColumnListView *>(pane.FindView("files"));
+  bool hasTotals = false;
+  for (int32 i = 0; i < list->CountColumns(); ++i) {
+    BString title;
+    list->ColumnAt(i)->GetColumnName(&title);
+    hasTotals |= title == "Folder total (B)";
+  }
+  Check(!hasTotals, "neither cancelled totals nor new-folder totals leak into the returned view");
+  browser->Quit();
+}
+
 void CheckProperties(BApplication &app, Fixture &fixture, bool empty) {
   const auto parent = empty ? fixture.folder + "/nested" : fixture.parent;
   const std::string name = empty ? "empty" : "folder";
@@ -313,6 +372,7 @@ void CheckProperties(BApplication &app, Fixture &fixture, bool empty) {
         "shows both affected paths and their reasons in the omission list");
   injectFaults.store(false);
 
+  lookupReached.store(false);
   holdLookup.store(true);
   Check(Click(*window, "Calculate folder size") &&
         Await([] { return lookupReached.load(); }),
@@ -369,13 +429,13 @@ int main() {
   try {
     const time_t anchor = 1800000000;
     Listi::ModificationAges ages;
-    ages.Count({anchor - 30 * 86400 + 1, 0}, anchor, 1);
-    ages.Count({anchor - 30 * 86400, 0}, anchor, 2);
-    ages.Count({anchor - 365 * 86400 + 1, 0}, anchor, 4);
-    ages.Count({anchor - 365 * 86400, 0}, anchor, 8);
-    ages.Count({anchor + 1, 0}, anchor, 16);
-    ages.Count({}, anchor, 32);
-    ages.Count({anchor, -1}, anchor, 64);
+    ages.Count({anchor - 30 * 86400 + 1, 0}, {anchor, 0}, 1);
+    ages.Count({anchor - 30 * 86400, 0}, {anchor, 0}, 2);
+    ages.Count({anchor - 365 * 86400 + 1, 0}, {anchor, 0}, 4);
+    ages.Count({anchor - 365 * 86400, 0}, {anchor, 0}, 8);
+    ages.Count({anchor + 1, 0}, {anchor, 0}, 16);
+    ages.Count({}, {anchor, 0}, 32);
+    ages.Count({anchor, -1}, {anchor, 0}, 64);
     Check(ages.bands[0].bytes == 1 && ages.bands[1].bytes == 6 &&
           ages.bands[2].bytes == 8 && ages.bands[3].bytes == 16 &&
           ages.bands[4].files == 2 && ages.bands[4].bytes == 96,
@@ -396,6 +456,10 @@ int main() {
           result.ages.bands[0].bytes == 7 && result.ages.bands[1].bytes == 3 &&
           result.ages.bands[2].bytes == 5, "mtime bands reconcile to the same unique regular files and bytes");
     const auto &entries = result.entries;
+    Check(entries.size() >= 3 && entries[0].name == "nested" && entries[0].subtreeBytes == 7 &&
+              entries[2].name == "smaller" && entries[2].subtreeBytes == 10 &&
+              entries[0].node != entries[2].node && entries[0].device == fixture.identity.st_dev,
+          "folder totals count shared data once per subtree, independently of parent allocation");
     Check(entries.size() == 5 && entries[0].name == "nested" && entries[0].directory &&
               entries[0].bytes == 7 && entries[0].duplicateLinks == 1 &&
               entries[1].name == "one" && !entries[1].directory && entries[1].bytes == 5 &&
@@ -424,6 +488,7 @@ int main() {
     Check(result.Partial() && result.bytes == 0, "never follow even a selected directory symlink");
 
 #ifdef __HAIKU__
+    CheckDetailsNavigation(fixture);
     CheckProperties(app, fixture, true);
     CheckProperties(app, fixture, false);
 #else

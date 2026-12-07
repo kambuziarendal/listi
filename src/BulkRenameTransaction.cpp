@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include "BulkRenameInternal.h"
+#include "VerifiedBfsBackup.h"
+#include "StagingSpace.h"
 #include "LocalFileHistory.h"
 #include "VirtualFile.h"
 #include "ArchiveJobChecks.h"
 #include "DirectoryFinalization.h"
 #include "EmptyAttribute.h"
+#include "DisplayPathBytes.h"
 #include "NamedEntry.h"
 #include "NamespaceOutcome.h"
 #include "RecoveryInventory.h"
@@ -65,9 +68,9 @@ void Continue(const Hooks &hooks) {
     throw Cancelled();
 }
 
-void WriteAll(int fd, const char *data, size_t size) {
+void WriteAll(int fd, const char *data, size_t size, bool reserveSpace = false) {
   while (size) {
-    const auto written = write(fd, data, size);
+    const auto written = reserveSpace ? WriteStaging(fd, data, size) : write(fd, data, size);
     if (written < 0 && errno == EINTR)
       continue;
     Require(written > 0, "Cannot finish writing: " + std::string(strerror(errno)));
@@ -111,6 +114,7 @@ struct DigestControl {
   const Hooks *hooks = nullptr;
   CopySpace *space = nullptr;
   const std::string *progressPath = nullptr;
+  bool reserveSpace = false;
 
   void Poll() const {
     if (hooks)
@@ -138,7 +142,7 @@ std::string FileDigest(int file, const struct stat &st, int output = -1,
     Require(read > 0, "Cannot read all selected file bytes.");
     bytes.Update(buffer.data(), read);
     if (output >= 0) {
-      WriteAll(output, buffer.data(), read);
+      WriteAll(output, buffer.data(), read, control.reserveSpace);
       control.Copied(read);
     }
     offset += read;
@@ -161,6 +165,9 @@ std::string FileDigest(int file, const struct stat &st, int output = -1,
             "Cannot inspect Haiku attribute " + name + ".");
     if (control.space)
       control.space->Add(attr.size ? uint64_t(attr.size) : 16 * 1024, 4);
+    if (output >= 0 && control.reserveSpace)
+      Require(StagingSpaceAvailable(output, attr.size ? uint64_t(attr.size) : 16 * 1024),
+              "Cannot reserve space for the backup attribute " + name + ".");
     if (output >= 0 && !attr.size)
       RestoreEmptyAttribute(output, name.c_str(), attr.type);
     Sha256 attribute;
@@ -265,12 +272,19 @@ void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &par
             "This rename contains an invalid or repeated source.");
     ValidateEntryLeaf(before);
     ValidateEntryLeaf(after->second);
-    const auto current = InspectRenameSource(job, source);
-    parent.RequireExactLeaf(before);
     Require(undo ? job.bulkFingerprints.count(source) : stamps.count(source),
             "This rename lacks a validated revision for " + source + ".");
     const auto &stamp = undo ? job.bulkFingerprints.at(source).rootStamp : stamps.at(source);
-    Require(Stamp(current) == stamp, "A selected entry changed after preview: " + source);
+    struct stat current{};
+    try {
+      current = InspectRenameSource(job, source);
+      parent.RequireExactLeaf(before);
+      Require(Stamp(current) == stamp, "A selected entry changed after preview: " + source);
+    } catch (const std::runtime_error &failure) {
+      result.bulkRenameRejectedSource = source;
+      result.outcomes[i].detail = failure.what();
+      throw;
+    }
     CheckMusicName(job, source, current, after->second);
     preview.rows.push_back({before, after->second, ""});
     if (before == after->second) {
@@ -293,9 +307,18 @@ void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &par
   }
   CheckTargets(preview);
   if (!preview.HasValidChanges()) {
+    // This is still read-only preparation. A later zero-completion result can
+    // mean that originals were captured or restoration was incomplete.
+    result.bulkRenameTargetsRejected = job.action == Action::BulkRename && preview.blocked != 0;
     for (size_t i = 0; i < count; ++i)
-      if (!preview.rows[i].error.empty())
-        result.outcomes[i].detail = preview.rows[i].error;
+      if (!preview.rows[i].error.empty()) {
+        const auto &row = preview.rows[i];
+        result.outcomes[i].detail = row.error;
+        if (preview.blocked == 1) {
+          result.bulkRenameRejectedSource = job.sources[i];
+          throw std::runtime_error("Destination " + DisplayPathBytes(row.after) + ": " + row.error);
+        }
+      }
     throw std::runtime_error(preview.blocked ? "A destination is occupied or not a unique available name."
                                              : "There are no changed names to apply.");
   }
@@ -821,6 +844,19 @@ void Execute(const Job &job, const Hooks &hooks, Result &result) {
 }
 } // namespace
 
+struct stat CloneVerifiedBfsFile(int input, const struct stat &selected, int output,
+                                 const Hooks &hooks) {
+  const auto sample = ReadStagingSpace(output);
+  Require(bool(sample), "Cannot inspect free space for the backup.");
+  CopySpace space{sample->blockSize};
+  space.Add(uint64_t(selected.st_size), 12);
+  const auto digest = FileDigest(input, selected, -1, {&hooks, &space});
+  Require(space.required <= std::numeric_limits<uint64_t>::max() / sample->blockSize &&
+              StagingSpaceAvailable(output, space.required * sample->blockSize),
+          "Not enough space for the backup. The destination was not replaced.");
+  return CopyFile(input, selected, output, digest, {&hooks, nullptr, nullptr, true});
+}
+
 Result RunFileHistory(const Job &job, const Hooks &hooks) {
   Result result;
   try {
@@ -834,6 +870,33 @@ Result RunFileHistory(const Job &job, const Hooks &hooks) {
     RecordFailure(result);
   }
   return result;
+}
+
+std::string BulkRenameRecoverySummary(const Result &result) {
+  if (!result.bulkRenameRecoveryNeeded)
+    return {};
+  // Count terminal destination evidence, not captures, restored source names
+  // or the transaction-level completed count. A published name is historical:
+  // the existing recovery details still ask the user to check its current state.
+  size_t published = 0, unconfirmed = 0;
+  for (const auto &row : result.outcomes) {
+    if (row.status == "published")
+      ++published;
+    else if (row.status == "publication-unconfirmed")
+      ++unconfirmed;
+  }
+  std::string summary = "batch incomplete; ";
+  if (published)
+    summary += std::to_string(published) +
+        (published == 1 ? " destination published" : " destinations published");
+  if (unconfirmed) {
+    if (published) summary += ", ";
+    summary += std::to_string(unconfirmed) +
+        (unconfirmed == 1 ? " publication unconfirmed" : " publications unconfirmed");
+  }
+  if (!published && !unconfirmed)
+    summary += "no confirmed publication";
+  return summary;
 }
 
 Result RunBulkRename(const Job &job, const Hooks &hooks) {

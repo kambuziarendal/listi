@@ -50,7 +50,7 @@ void PinnedDirectory::Verify(const char *role) const {
     throw std::runtime_error(path + ": " + role + " changed.");
 }
 
-bool PinnedDirectory::HasExactLeaf(const std::string &leaf) const {
+bool PinnedDirectory::ContainsEntry(const std::function<bool(const char *)> &matches) const {
   // Open a fresh description so the shared pin's enumeration offset never moves.
   const int scan = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   DIR *raw = scan < 0 ? nullptr : fdopendir(scan);
@@ -64,13 +64,19 @@ bool PinnedDirectory::HasExactLeaf(const std::string &leaf) const {
   std::unique_ptr<DIR, decltype(closeDirectory)> entries(raw, closeDirectory);
   errno = 0;
   while (auto *entry = readdir(entries.get())) {
-    if (leaf == entry->d_name)
+    if (matches(entry->d_name))
       return true;
     errno = 0;
   }
   if (errno)
     throw FilesystemError(path, errno, device, path + ": cannot inspect stored entry names");
   return false;
+}
+bool PinnedDirectory::HasExactLeaf(const std::string &leaf) const {
+  return ContainsEntry([&](const char *name) { return leaf == name; });
+}
+bool PinnedDirectory::IsEmpty() const {
+  return !ContainsEntry([](const char *name) { return strcmp(name, ".") && strcmp(name, ".."); });
 }
 void PinnedDirectory::RequireExactLeaf(const std::string &leaf) const {
   if (!HasExactLeaf(leaf))

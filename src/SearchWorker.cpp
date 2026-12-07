@@ -65,7 +65,7 @@ class SearchWorker : public Listi::ReadWorker {
     };
     SearchSummary summary;
     size_t unverifiedHits = 0;
-    const bool unavailable = Listi::InterruptedVolumes().Contains(request.root);
+    const bool unavailable = request.secondRoot.empty() && Listi::InterruptedVolumes().Contains(request.root);
     const bool changedRoot = !initial && !unavailable && !SameSearchEntry(root);
     if (unavailable)
       summary.error = Listi::kUnavailableVolumeText;
@@ -131,10 +131,16 @@ class SearchWorker : public Listi::ReadWorker {
         (initial && !summary.error.empty()))
       Stop();
     BMessage done(kSearchDone);
+    const bool reportSkip = !request.predicate && !request.flat && !summary.firstSkipped.empty();
     if (done.AddInt64("events", events) != B_OK ||
         done.AddInt64("visited", summary.visited) != B_OK ||
+        (request.contentIndex && (done.AddInt64("indexRuledOut", summary.indexRuledOut) != B_OK ||
+                                 done.AddInt64("indexBuilt", summary.indexBuilt) != B_OK)) ||
+        (request.content && done.AddInt64("odtExtractions", summary.odtExtractions) != B_OK) ||
         done.AddInt64("skipped", summary.skipped) != B_OK ||
+        (reportSkip && done.AddString("firstSkipped", summary.firstSkipped.c_str()) != B_OK) ||
         done.AddBool("limited", summary.limited) != B_OK ||
+        (request.recentlyModified && done.AddBool("capped", summary.capped) != B_OK) ||
         done.AddBool("cancelled", summary.cancelled) != B_OK ||
         done.AddBool("live", query != nullptr) != B_OK ||
         done.AddString("error", summary.error.c_str()) != B_OK ||
@@ -163,14 +169,22 @@ public:
         return;
       try {
         request = SearchRequest::ReadCriteria(*m);
+        request.indexedName = m->GetBool("indexedName", false);
+        if (request.indexedName) {
+          request.resultLimit = 256;
+          request.volumeVisitLimit = 50000;
+        }
         request.flat = m->GetBool("flat", false);
+        request.recentlyModified = request.flat && m->GetBool("recentlyModified", false);
+        if (!request.secondRoot.empty() && m->GetBool("live", false))
+          throw std::runtime_error("A two-folder search cannot be live.");
       } catch (const std::exception &e) {
         BMessage failed(kSearchDone);
         failed.AddString("error", e.what());
         Send(failed);
         return;
       }
-      if (request.predicate && m->GetBool("live", false) &&
+      if (request.secondRoot.empty() && request.predicate && m->GetBool("live", false) &&
           !Listi::InterruptedVolumes().ContainsResolved(request.root)) {
         char path[PATH_MAX];
         struct stat st;

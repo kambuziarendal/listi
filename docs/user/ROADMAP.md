@@ -6,8 +6,11 @@ For delivered changes, see the [changelog](../../CHANGELOG.md). For unresolved s
 
 ## Next file-management work
 
+The next navigation increments are **Recently modified**, **filename search as you type**, and **linked panels**. See the [ordered implementation plan](../development/file-workflow-delivery.md) for scope, test cases, and later work; this is not a release announcement.
+
 | Task | Available now | Possible next increment |
 | --- | --- | --- |
+| Convert plain text | The local text editor preserves the existing UTF-8 encoding and line endings when saving. Separate installed candidates also produced verified new files in Windows-1252, UTF-8 and UTF-16 with selected line endings; this is not a claim about the published package. | Qualify the integrated conversion flow and add CSV ↔ TSV as a separate case that preserves quoted fields. |
 | Compare folders in one direction | Read-only missing rows for local folders, local ZIP or plain TAR, GitHub snapshots and positively validated FTP listings. Selected missing-file copies from eligible sources are a separate confirmed action; TAR is display-only. | Extend one safe adapter or copy case at a time, without automatic sync or deletion. |
 | Tag a selection | Search can preview typed BFS attribute changes and report outcomes for individual results. | Reuse the preview for a selection made directly in a file panel. |
 | Check a transfer | Local copy checks include known FAT32 size and filename limits. Local copy conflict previews can skip verified identical files or apply the chosen size or date rule. A preview does not reserve a name. | Add compatibility checks where the destination's actual rules are known. Never use size alone as proof of a partial or identical copy. |
@@ -25,6 +28,7 @@ Several earlier proposals already have a local implementation. The [workflow gui
 
 ## Other directions
 
+- **Document conversion (possible later):** “Convert here” could create a PDF copy of a DOCX or ODT file using an optional local converter. It would use the full document, not the text shown in Quick view, and leave both the source and existing destination files untouched. This is separate from plain-text conversion and is not scheduled.
 - **Navigation and inspection:** extend Recent folders with optional history of selections or viewed files; explore linked navigation between two roots without creating missing folders. The current command palette already finds enabled actions, saved places, recent folders and working sets. One file can be inspected in read-only hex pages. Folder history already compares supported current and saved text or images without restoring them.
 - **Repeated work:** Listi already imports line- or NUL-delimited path lists and can [send a selection to a chosen application](guide/file-actions.md#send-the-selection-to-a-chosen-application). Explore file-type bindings, saved rename templates, opt-in drop rules, checklists and macros. Replay must not bypass confirmations. A plugin API is a separate proposal.
 - **Tags, protection and provenance:** explore a portable tag catalog for identical files across volumes, explicit provenance attributes for copies or downloads, and a Listi-only protection flag. Test offline volumes, changed contents, name reuse and rebuilding an index. Do not record credentials or private URL parameters. Additional metadata writers should first operate on new copies and be checked with independent readers.

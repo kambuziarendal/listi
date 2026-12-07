@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "NavigationHistory.h"
+#include "NameFilter.h"
 #include "PaneModel.h"
 #include "WorkingSelection.h"
 #include "SavedSearches.h"
@@ -24,6 +25,7 @@ struct PaneNavigationState {
   std::string sortAttribute; // Custom Details column slots are pane-local.
   int32 view = -1, folderView = -1;
   bool workingSetView = false;
+  NameFilterMode filterMode = NameFilterMode::Literal;
   BPoint scroll{0, 0};
   std::string archiveVersion;
 };

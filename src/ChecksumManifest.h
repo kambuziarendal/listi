@@ -28,9 +28,15 @@ void CreateChecksumManifest(const std::string &manifestPath,
                             const TransferControl &control = {},
                             NodeIdentity expectedFolder = {},
                             ChecksumFormat format = ChecksumFormat::Sha256);
+// Counts distinct requested SHA-256 digests, not file paths or independent copies.
+struct ContentCoverage {
+  size_t found = 0, requested = 0;
+};
+
 // A malformed, incomplete or changing manifest throws; its prefix is not a result.
 std::vector<ChecksumRow> VerifyChecksumManifest(const std::string &manifestPath,
                                                const TransferControl &control = {},
                                                NodeIdentity expectedManifest = {},
-                                               ChecksumFormat format = ChecksumFormat::Sha256);
+                                               ChecksumFormat format = ChecksumFormat::Sha256,
+                                               ContentCoverage *coverage = nullptr);
 }

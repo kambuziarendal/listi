@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "BulkRename.h"
+#include "RestartRename.h"
 #include "EmptyAttribute.h"
 #include "JobSnapshot.h"
 #include "MessageStore.h"
@@ -195,7 +196,7 @@ void CheckMappings(const std::string &folder) {
             fail();
           continue;
         }
-        if (result.completed != changes || !result.errors.empty() || !result.bulkRenameUndo)
+        if (result.bulkRenameTargetsRejected || result.completed != changes || !result.errors.empty() || !result.bulkRenameUndo)
           fail();
         auto renamed = std::map<std::string, std::string>{{names[5], "keep"}};
         for (size_t i = 0; i < sources.size(); ++i) {
@@ -295,6 +296,43 @@ Job TwoFiles(const std::string &folder) {
   return preview.job;
 }
 
+void CheckRejectedDraft(const std::string &root) {
+  const auto folder = Join(root, "rejected-draft");
+  const auto job = TwoFiles(folder);
+  const auto first = job.sources.at(0), second = job.sources.at(1);
+  const auto occupied = Join(folder, "second-new");
+  Write(occupied, "unselected claimant");
+  const auto rejected = Run(job, {});
+  Check(!rejected.completed && rejected.bulkRenameTargetsRejected &&
+            rejected.bulkRenameRejectedSource == second && rejected.errors.size() == 1 &&
+            rejected.errors[0].find("second-new") != std::string::npos &&
+            !Exists(Join(folder, "first-new")) &&
+            Read(occupied) == "unselected claimant" && Read(first) == "first payload" &&
+            Read(second) == "second payload",
+        "late occupied target rejects the plan without capturing either source");
+  auto duplicate = job;
+  duplicate.bulkNames[first] = duplicate.bulkNames[second];
+  const auto grouped = Run(duplicate, {});
+  Check(grouped.bulkRenameRejectedSource.empty() && grouped.outcomes.size() == 2 &&
+            !grouped.outcomes[0].detail.empty() && !grouped.outcomes[1].detail.empty() &&
+            !grouped.completed && grouped.errors.size() == 1,
+        "two blocked targets preserve both reasons and do not single out a source");
+  BulkRenameOptions options;
+  options.overrides = job.bulkNames;
+  Check(BulkRenameRecoverySummary(rejected).empty(),
+        "early target refusal is not a partial publication");
+  const auto restored = PreviewBulkRename(job, options);
+  Check(restored.blocked == 1 && !restored.HasValidChanges() &&
+            restored.rows[0].after == "first-new" && restored.rows[1].after == "second-new",
+        "submitted names stay bound to the frozen rows while the occupied target is blocked");
+  options.overrides[second] = "second-corrected";
+  Check(PreviewBulkRename(job, options).HasValidChanges(),
+        "correcting the blocked row creates a fresh valid preview, not an automatic job");
+  Write(first, "edited bytes in original inode");
+  Check(!PreviewBulkRename(job, options).HasValidChanges() && Read(occupied) == "unselected claimant",
+        "editing another source cannot silently authorize a new revision for retry");
+}
+
 void CheckInterrupted(const std::string &root, Fault mode, const std::string &fixture) {
   const auto folder = Join(root, fixture);
   const auto job = TwoFiles(folder);
@@ -343,12 +381,14 @@ void CheckRacesAndCancellation(const std::string &root) {
   const auto captured = Run(job, {});
   fault = Fault::None;
   auto vault = Vault(folder);
-  Check(!captured.completed && captured.bulkRenameRecoveryNeeded &&
+  Check(!captured.completed && !captured.bulkRenameTargetsRejected && captured.bulkRenameRecoveryNeeded &&
             captured.outcomes[0].status == "captured-unexpected-entry" &&
             Read(Join(vault, "original-1")) == "do not delete" &&
             Read(Join(folder, "moved-by-concurrent-writer")) == "first payload" &&
             Read(Join(folder, "second")) == "second payload",
         "late source substitution is retained, never discarded or published");
+  Check(BulkRenameRecoverySummary(captured) == "batch incomplete; no confirmed publication",
+        "capture uncertainty does not count as destination publication");
   CheckRecoveryRecord(vault, Join(root, "review"));
 
   folder = Join(root, "destination-race");
@@ -360,7 +400,7 @@ void CheckRacesAndCancellation(const std::string &root) {
   };
   const auto collided = Run(job, hooks);
   vault = Vault(folder);
-  Check(!collided.completed && !collided.bulkRenameUndo && collided.bulkRenameRecoveryNeeded &&
+  Check(!collided.completed && !collided.bulkRenameTargetsRejected && !collided.bulkRenameUndo && collided.bulkRenameRecoveryNeeded &&
             collided.outcomes[0].status == "published" &&
             collided.outcomes[1].status == "restored" &&
             Read(Join(folder, "first-new")) == "first payload" &&
@@ -370,6 +410,8 @@ void CheckRacesAndCancellation(const std::string &root) {
             Read(Join(vault, "original-1")) == "first payload" &&
             Read(Join(vault, "original-2")) == "second payload",
         "exclusive publication never overwrites a competing destination, even after an earlier row was published");
+  Check(BulkRenameRecoverySummary(collided) == "batch incomplete; 1 destination published",
+        "a verified publication is counted once; restoration does not complete another row");
   CheckRecoveryRecord(vault, Join(root, "review"));
 
   folder = Join(root, "rollback-original-is-reoccupied");
@@ -409,6 +451,8 @@ void CheckRacesAndCancellation(const std::string &root) {
             Read(Join(folder, "displaced-exclusively-created-output")) == "first payload" &&
             Read(Join(vault, "original-1")) == "first payload",
         "replacing the public name after exclusive creation cannot redirect writes or trigger deletion of a competitor");
+  Check(BulkRenameRecoverySummary(replaced) == "batch incomplete; 1 publication unconfirmed",
+        "exclusive creation without verified publication is not reported as published");
   CheckRecoveryRecord(vault, Join(root, "review"));
 
   folder = Join(root, "cancel");
@@ -544,6 +588,37 @@ void CheckMetadataAndUndo(const std::string &root) {
             Read(renamed) == "first payload" && Read(secondRenamed) == "second payload" &&
             !Exists(original) && !Exists(second),
         "decoded preview executes through Run and both destination bytes match independently");
+  const auto checkpoint = Join(root, "clean-close-inverse");
+  {
+    RestartRename owner;
+    Check(!owner.Take(checkpoint), "fresh owner has no restart authority");
+    owner.Save(*result.bulkRenameUndo);
+    RestartRename other;
+    Check(!other.Take(checkpoint), "another active owner cannot adopt the saved inverse");
+  }
+  {
+    RestartRename next;
+    const auto restored = next.Take(checkpoint);
+    Check(restored && restored->sources == result.bulkRenameUndo->sources &&
+              restored->bulkNames == result.bulkRenameUndo->bulkNames &&
+              restored->bulkFingerprints.at(renamed).rootStamp ==
+                  result.bulkRenameUndo->bulkFingerprints.at(renamed).rootStamp &&
+              restored->bulkFingerprints.at(secondRenamed).contents ==
+                  result.bulkRenameUndo->bulkFingerprints.at(secondRenamed).contents,
+          "one restart recovers the verified mapping and frozen revision guards");
+  }
+  {
+    RestartRename again;
+    Check(!again.Take(checkpoint), "a claimed inverse is never read from disk twice");
+    again.Save(*result.bulkRenameUndo);
+  }
+  Write(checkpoint, "truncated");
+  {
+    RestartRename damaged;
+    bool recovered = false;
+    try { recovered = damaged.Take(checkpoint).has_value(); } catch (const std::runtime_error &) {}
+    Check(!recovered && Read(renamed) == "first payload", "damaged checkpoint grants no action");
+  }
   const auto verify = [&](const std::string &path) {
     const int opened = open(path.c_str(), O_RDONLY);
     int32 typed = 0;
@@ -583,11 +658,14 @@ void CheckMetadataAndUndo(const std::string &root) {
   CheckNoArtifacts(folder);
   auto reapplied = Run(PreviewBulkRename(FreezeBulkRename(folder, {original, second}), options).job, {});
   Check(reapplied.bulkRenameUndo.has_value(), "a new verified batch offers a fresh Undo");
-  Write(renamed, "new user edit");
+  Write(secondRenamed, "new user edit");
   const auto changed = Run(*reapplied.bulkRenameUndo, {});
   Check(!changed.completed && !changed.errors.empty() && !changed.bulkRenameRecoveryNeeded &&
-            Read(renamed) == "new user edit" && !Exists(original),
-        "Undo refuses an edited result and leaves edited bytes untouched");
+            changed.bulkRenameRejectedSource == secondRenamed && changed.outcomes.size() == 2 &&
+            changed.outcomes[0].status == "unprocessed" && changed.outcomes[0].detail.empty() &&
+            changed.outcomes[1].status == "unprocessed" && !changed.outcomes[1].detail.empty() &&
+            Read(renamed) == "first payload" && Read(secondRenamed) == "new user edit" && !Exists(original),
+        "Undo identifies the second edited source without processing either row");
 }
 
 void CheckCaseNames(const std::string &root) {
@@ -627,6 +705,7 @@ int main() {
     CheckMappings(root + "/mappings");
     CheckMetadataAndUndo(root);
     CheckCaseNames(root);
+    CheckRejectedDraft(root);
     Check(mkdir(Join(root, "review").c_str(), 0700) == 0, "create private recovery review fixture");
     CheckRacesAndCancellation(root);
     CheckRecoverableFaults(root);

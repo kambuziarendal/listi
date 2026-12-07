@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <limits.h>
+#include <map>
 #include <set>
 #include <string_view>
 #include <system_error>
@@ -115,7 +116,7 @@ Record DecodeSha256Line(std::string_view line) {
 // separator, never a literal filename byte. Don't emit lossy local names.
 void ValidateSfvName(const std::string &name) {
   ValidateRelative(name);
-  Require(name.front() != ';' && name.front() != ' ' && name.back() != ' ' &&
+  Require(name.front() != ' ' && name.back() != ' ' &&
           name.find_first_of("\\:") == std::string::npos &&
           std::none_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127; }),
           "Filename cannot be represented unambiguously in an SFV manifest.");
@@ -140,9 +141,9 @@ std::vector<Record> Parse(const std::string &data, ChecksumFormat format) {
   Require(!data.empty() && (sfv || data.back() == '\n'), "Empty or incomplete checksum manifest.");
   const auto header = CountHeader(format);
   std::vector<Record> records;
-  std::set<std::string> distinct;
+  std::map<std::string, size_t> firstLine;
   size_t expected = 0;
-  for (size_t start = 0; start < data.size();) {
+  for (size_t start = 0, lineNumber = 1; start < data.size(); ++lineNumber) {
     auto end = data.find('\n', start);
     if (end == std::string::npos) end = data.size();
     std::string_view line(data.data() + start, end - start);
@@ -157,13 +158,18 @@ std::vector<Record> Parse(const std::string &data, ChecksumFormat format) {
                          line.find_first_not_of(" \t") != std::string_view::npos)) {
       Require(records.size() < MaxEntries, "Manifest exceeds 10000 entries.");
       auto record = sfv ? DecodeSfvLine(line) : DecodeSha256Line(line);
-      Require(distinct.insert(record.name).second, "Duplicate name in checksum manifest.");
+      const auto [first, inserted] = firstLine.emplace(record.name, lineNumber);
+      if (!inserted)
+        throw std::runtime_error("Duplicate name on manifest line " + std::to_string(lineNumber) +
+                                 " (first listed on line " + std::to_string(first->second) + ").");
       records.push_back(std::move(record));
     }
     start = end + 1;
   }
-  Require(!records.empty() && (!expected || records.size() == expected),
-          "Incomplete manifest: entry count does not match.");
+  if (expected && records.size() != expected)
+    throw std::runtime_error("Manifest entry count mismatch: expected " + std::to_string(expected) +
+                             ", found " + std::to_string(records.size()) + ".");
+  Require(!records.empty(), "Manifest contains no checksum entries.");
   return records;
 }
 
@@ -200,6 +206,8 @@ void CreateChecksumManifest(const std::string &path, const std::vector<std::stri
     const auto file = Read(dest.directory.Descriptor(), dest.prefix, name,
         expected.empty() ? NodeIdentity{} : identity->second, control, format);
     revisions.emplace_back(name, file.revision);
+    // A bare leading semicolon starts an SFV comment, not a filename.
+    if (format == ChecksumFormat::Sfv && name.front() == ';') output += "./";
     output += format == ChecksumFormat::Sfv ? name + " " + file.value + "\n"
                                             : EncodeSha256Line(file.value, name);
     Require(output.size() <= MaxManifestBytes, "Manifest would exceed 16 MiB.");
@@ -288,7 +296,7 @@ ReceiptResult SaveCopyReceipt(const std::string &path, const JobReportStore &rep
 
 std::vector<ChecksumRow> VerifyChecksumManifest(const std::string &path,
                                                const TransferControl &control,
-                                               NodeIdentity expectedManifest, ChecksumFormat format) {
+                                               NodeIdentity expectedManifest, ChecksumFormat format, ContentCoverage *coverage) {
   control.Check();
   Destination dest(path);
   auto manifest = Read(dest.directory.Descriptor(), dest.prefix, dest.leaf, expectedManifest, control, format, true);
@@ -302,6 +310,8 @@ std::vector<ChecksumRow> VerifyChecksumManifest(const std::string &path,
     try {
       const auto file = Read(dest.directory.Descriptor(), dest.prefix, record.name, {}, control, format);
       row.status = file.value == record.digest ? ChecksumStatus::Match : ChecksumStatus::Changed;
+      if (row.status == ChecksumStatus::Changed)
+        row.detail = "Expected: " + record.digest + "; observed: " + file.value;
       revision = file.revision;
     } catch (const std::system_error &error) {
       if (error.code().value() == ENOENT) row.status = ChecksumStatus::Missing;
@@ -333,6 +343,18 @@ std::vector<ChecksumRow> VerifyChecksumManifest(const std::string &path,
   dest.directory.Verify();
   if (lstat(path.c_str(), &now) || !SameRevision(now, manifest.revision))
     throw std::runtime_error("Manifest changed while verifying. Run verification again.");
+  if (coverage) {
+    ContentCoverage observed;
+    if (format == ChecksumFormat::Sha256) {
+      std::set<std::string_view> requested, found;
+      for (size_t i = 0; i < records.size(); ++i) {
+        requested.insert(records[i].digest);
+        if (rows[i].status == ChecksumStatus::Match) found.insert(records[i].digest);
+      }
+      observed = {found.size(), requested.size()};
+    }
+    *coverage = observed;
+  }
   return rows;
 }
 }

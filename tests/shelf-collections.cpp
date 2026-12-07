@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ShelfCollections.h"
+#include "PortableShelf.h"
+#include "MessageStore.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -68,6 +70,16 @@ static void CheckExchangedNames(const fs::path &folder) {
   const auto records = (folder / "records").string();
   collections.Save(records);
 
+  const std::set<std::string> both{a.string(), b.string()};
+  ShelfCollections::SaveSelection(records, *collections.Find("Pair"), both);
+  const auto remembered = ShelfCollections::Load(records);
+  Check(remembered.Find("Pair")->selectedPaths == both &&
+        Refused([&] { ShelfCollections::SaveSelection(records, *collections.Find("Pair"), {}); }),
+        "remember multiple references and reject a stale selection edit");
+  ShelfCollections::SaveSelection(records, *remembered.Find("Pair"), {});
+  Check(ShelfCollections::Load(records).Find("Pair")->selectedPaths.empty(),
+        "explicit empty selection clears the saved subset");
+
   fs::rename(a, tmp);
   fs::rename(b, a);
   fs::rename(tmp, b);
@@ -78,6 +90,12 @@ static void CheckExchangedNames(const fs::path &folder) {
             swapped.entries[0].State() == ShelfState::Ready &&
             swapped.entries[1].State() == ShelfState::Ready,
         "reloading exchanged names follows both originals");
+  const auto batch = swapped.SelectedDocuments(both);
+  Check(batch.size() == 2 && batch[0].path == b.string() && batch[1].path == a.string(),
+        "application batch follows restored collection order rather than path order");
+  const auto subset = swapped.SelectedDocuments({b.string()});
+  Check(subset.size() == 1 && subset.front().path == b.string(),
+        "application batch excludes unselected collection members");
   auto ambiguous = swapped;
   ++ambiguous.revision;
   ambiguous.entries[1].proof = ambiguous.entries[0].proof;
@@ -85,6 +103,9 @@ static void CheckExchangedNames(const fs::path &folder) {
         "do not keep a selection when two references claim its identity");
 
   fs::remove(a);
+  Check(Refused([&] { swapped.SelectedDocuments(both); }) &&
+            swapped.SelectedDocuments({b.string()}).size() == 1,
+        "a stale selected reference blocks the whole batch, not an unrelated subset");
   Load(shelf, records, "Pair");
   const auto blocked = shelf.Snapshot();
   Check(blocked.entries[0].path == a.string() &&
@@ -93,6 +114,58 @@ static void CheckExchangedNames(const fs::path &folder) {
             blocked.entries[1].State() != ShelfState::Ready &&
             Refused([&] { CheckShelfSources(blocked, Action::Move); }),
         "an unavailable reference retains its path; no duplicate or wrong move");
+}
+
+static void CheckPortable(const fs::path &root) {
+  auto project = root / "Project";
+  const auto moved = root / "Moved";
+  fs::create_directories(project / "East");
+  fs::create_directories(project / "West");
+  std::ofstream(project / "East/Note.txt") << "east";
+  std::ofstream(project / "West/Note.txt") << "west";
+  Shelf original, imported;
+  original.Add({(project / "West/Note.txt").string(), (project / "East/Note.txt").string()});
+  const auto saved = original.Snapshot();
+  const auto file = project / "Collection.listishelf";
+  ExportPortableShelf(file.string(), saved);
+  const auto bytes = Read(file);
+  Check(bytes.find(project.string()) == std::string::npos &&
+            bytes.find("West/Note.txt") != std::string::npos &&
+            Refused([&] { ExportPortableShelf(file.string(), saved); }) && Read(file) == bytes,
+        "portable file stores relative paths and will not overwrite an existing file");
+  fs::rename(project, moved);
+  const auto relocated = moved / file.filename();
+  ImportPortableShelf(relocated.string(), imported, 0);
+  const auto result = imported.Snapshot();
+  Check(result.entries.size() == 2 &&
+        result.entries[0].path == (moved / "West/Note.txt").string() &&
+        result.entries[1].path == (moved / "East/Note.txt").string() &&
+        result.entries[0].identity.inode == saved.entries[0].identity.inode &&
+        result.entries[1].identity.inode == saved.entries[1].identity.inode &&
+        result.entries[0].State() == ShelfState::Ready &&
+        result.entries[1].State() == ShelfState::Ready,
+        "portable import verifies both moved identities in saved order");
+  auto invalid = LoadMessageStore(relocated.string());
+  BMessage row;
+  Check(invalid.FindMessage("entry", 0, &row) == B_OK &&
+        row.ReplaceString("path", "../outside") == B_OK &&
+        invalid.ReplaceMessage("entry", 0, &row) == B_OK, "prepare traversal fixture");
+  const auto malformed = (moved / "malformed").string();
+  SaveMessageStore(malformed, invalid);
+  Check(Refused([&] { ImportPortableShelf(malformed, imported, result.revision); }),
+        "portable path cannot traverse above the collection root");
+  fs::rename(moved / "West", root / "outside");
+  fs::create_directory_symlink(root / "outside", moved / "West");
+  Check(Refused([&] { ImportPortableShelf(relocated, imported, result.revision); }),
+        "intermediate symlink cannot redirect an otherwise matching original outside the root");
+  fs::remove(moved / "West");
+  Check(Refused([&] { ImportPortableShelf(relocated, imported, result.revision); }),
+        "missing portable reference is not searched for elsewhere");
+  fs::create_directory(moved / "West");
+  std::ofstream(moved / "West/Note.txt") << "replacement";
+  Check(Refused([&] { ImportPortableShelf(relocated, imported, result.revision); }) &&
+        imported.Snapshot().revision == result.revision && Read(relocated) == bytes,
+        "wrong same-named file is rejected without partial import or document changes");
 }
 
 int main(int argc, char **argv) {
@@ -122,6 +195,7 @@ int main(int argc, char **argv) {
       return 0;
     }
     Fixture fixture;
+    CheckPortable(fixture.root);
     CheckExchangedNames(fixture.root / "exchange");
     auto folder = fixture.root / "known";
     const auto movedFolder = fixture.root / "known-renamed";
@@ -155,6 +229,23 @@ int main(int argc, char **argv) {
               restored.entries[1].State() == ShelfState::Ready &&
               restored.entries[1].path == link.string(),
           "load records into a new Shelf and match symlink without following");
+
+    reopened.Reorder({link.string(), original.string()}, restored.revision);
+    const auto reordered = reopened.Snapshot();
+    Check(reordered.entries[0].path == link.string() &&
+              reordered.entries[0].proof->entry == restored.entries[1].proof->entry &&
+              reordered.entries[1].path == original.string() &&
+              reordered.entries[1].proof->entry == restored.entries[0].proof->entry,
+          "reordering carries both saved identities with their entries");
+    Check(Refused([&] { reopened.Reorder({original.string(), link.string()}, restored.revision); }) &&
+              Refused([&] { reopened.Reorder({link.string(), link.string()}, reordered.revision); }) &&
+              reopened.Snapshot().revision == reordered.revision &&
+              reopened.Snapshot().entries[0].path == link.string(),
+          "stale or duplicate reorder cannot partially change the Shelf");
+    Load(reopened, records, "Daily");
+    restored = reopened.Snapshot();
+    Check(restored.entries[0].path == original.string(),
+          "working order alone does not overwrite the saved collection");
 
     const auto previousFolder = fixture.root / "previous-parent";
     fs::rename(folder, previousFolder);

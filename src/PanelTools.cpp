@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "PanelTools.h"
 #include "FolderTabs.h"
+#include "ShelfCollectionTab.h"
+#include "ShelfCollections.h"
 #include "FolderHistory.h"
 #include "FlatView.h"
 #include "ViewVisibility.h"
@@ -29,6 +31,12 @@ PanelTools::PanelTools(int32 index, Pane &list)
     buttons[i]->SetBehavior(BButton::B_TOGGLE_BEHAVIOR);
     tabs->AddChild(buttons[i]);
   }
+  auto *showCollection = new BMessage(kPanelPage);
+  showCollection->AddInt32("pane", pane);
+  showCollection->AddInt32("page", int32(PanelPage::Collection));
+  collectionButton = new BButton("Collection", showCollection);
+  collectionButton->SetBehavior(BButton::B_TOGGLE_BEHAVIOR);
+  tabs->AddChild(collectionButton);
   auto *close = new BMessage(kClosePanelPage);
   close->AddInt32("pane", pane);
   closeButton = new BButton("×", close);
@@ -78,7 +86,8 @@ bool PanelTools::CloseEditor() {
 
 void PanelTools::EnableTools(bool enabled) {
   toolsEnabled = enabled;
-  if (!enabled && current != PanelPage::Flat && current != PanelPage::History && current != PanelPage::Imported)
+  if (!enabled && current != PanelPage::Flat && current != PanelPage::History && current != PanelPage::Imported &&
+      current != PanelPage::Collection)
     ShowPage(PanelPage::Files);
   else
     UpdateTabs();
@@ -95,6 +104,9 @@ void PanelTools::FocusCurrent() {
     Page(current)->MessageReceived(&focus);
     break;
   }
+  case PanelPage::Collection:
+    Page(current)->FindView("collection references")->MakeFocus();
+    break;
   case PanelPage::Imported:
     Page(current)->FindView("search results")->MakeFocus();
     break;
@@ -111,10 +123,22 @@ void PanelTools::OpenFlat(const std::shared_ptr<Shelf> &shelf) {
          CreateFlatView(BMessenger(Window()), shelf, files.Path(), pane));
 }
 
-void PanelTools::OpenPathList(SearchHit list, std::string folder, PathListFormat format) {
+void PanelTools::OpenPathList(SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> text, bool fromStdin) {
   if (current == PanelPage::Files)
     Open(PanelPage::Imported,
-         CreatePathListPanel(BMessenger(Window()), pane, std::move(list), std::move(folder), format));
+         CreatePathListPanel(BMessenger(Window()), pane, std::move(list), std::move(folder), format, std::move(text), fromStdin));
+}
+
+bool PanelTools::OpenCollection(const ShelfCollection &saved, const std::string &store) {
+  if (!CanLeaveCurrent()) return false;
+  auto *view = CreateShelfCollectionTab(saved, store);
+  if (current == PanelPage::Collection)
+    ShowPage(PanelPage::Files);
+  if (Page(PanelPage::Collection))
+    RemovePage(PanelPage::Collection);
+  collectionButton->SetToolTip(saved.name.c_str());
+  Open(PanelPage::Collection, view);
+  return true;
 }
 
 bool PanelTools::OpenHistory(const char *source) {
@@ -195,10 +219,13 @@ void PanelTools::ShowFolderTabs(bool always) {
 void PanelTools::UpdateTabs() {
   ShowFolderTabs(alwaysFolderTabs);
   const bool otherTools = Page(PanelPage::Search) || Page(PanelPage::Preview);
-  SetViewVisible(tabs, toolsEnabled && otherTools);
+  const bool hasCollection = Page(PanelPage::Collection) != nullptr;
+  SetViewVisible(tabs, (toolsEnabled && otherTools) || hasCollection);
+  SetViewVisible(collectionButton, hasCollection);
+  collectionButton->SetValue(current == PanelPage::Collection ? B_CONTROL_ON : B_CONTROL_OFF);
   for (size_t i = 0; i < buttons.size(); ++i) {
     const auto page = PanelPage(i);
-    SetViewVisible(buttons[i], pages[i] != nullptr);
+    SetViewVisible(buttons[i], pages[i] && (toolsEnabled || page == PanelPage::Files));
     const auto selectedTab = current == PanelPage::Flat ? PanelPage::Files : current;
     buttons[i]->SetValue(page == selectedTab ? B_CONTROL_ON : B_CONTROL_OFF);
   }

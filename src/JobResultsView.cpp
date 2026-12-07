@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <Button.h>
 #include <LayoutBuilder.h>
+#include <TextControl.h>
 #include <ListView.h>
 #include <StringItem.h>
 #include <StringView.h>
@@ -22,9 +23,13 @@
 namespace {
 constexpr uint32 kSelectReport = 'jslr', kPreviousPage = 'jprp',
                  kNextPage = 'jnxp', kCancelWaiting = 'jcnw',
+                 kMoveWaitingFront = 'jpri', kMoveWaitingBack = 'jbak',
                  kClearFinished = 'jclr', kCloseDetail = 'jcld', kSaveReceipt = 'jrcp';
 constexpr uint32 kLoadSaved = 'jlds', kPreviewRetry = 'jprr', kConfirmRetry = 'jcrr',
-                 kCancelRetry = 'jcnr', kChooseRetry = 'jchr';
+                 kCancelRetry = 'jcnr', kChooseRetry = 'jchr', kReviewRemainder = 'jrrm', kConfirmRemainder = 'jcrm';
+
+constexpr uint32 kFindRecent = 'jfrc';
+constexpr uint32 kRemainderSelection = 'jrsl';
 
 constexpr size_t kPageSize = Listi::JobReportStore::kPageSize;
 constexpr int32 kRecentLimit = 64;
@@ -37,7 +42,31 @@ public:
 class ResultList : public BListView {
 public:
   explicit ResultList(const char *name) : BListView(name) {}
+  void SetOrder(const std::vector<BListItem *> &order) {
+    const int32 selectedIndex = CurrentSelection();
+    auto *selection = ItemAt(selectedIndex);
+    for (size_t i = 0; i < order.size(); ++i) {
+      if (ItemAt(i) == order[i]) continue;
+      const int32 from = IndexOf(order[i]);
+      // Moving a different item across the selection can change its index.
+      // Restore by item identity without sending intermediate selection events.
+      if (!reordering) {
+        reordering = true;
+        DeselectAll();
+      }
+      MoveItem(from, i);
+    }
+    if (reordering) {
+      if (selection) {
+        const auto index = IndexOf(selection);
+        Select(index);
+        if (index != selectedIndex) ScrollToSelection();
+      }
+      reordering = false;
+    }
+  }
   void SelectionChanged() override {
+    if (reordering) return;
     auto *item = static_cast<ResultItem *>(ItemAt(CurrentSelection()));
     if (item) {
       BMessage select(kSelectReport);
@@ -46,6 +75,9 @@ public:
     }
     BListView::SelectionChanged();
   }
+
+private:
+  bool reordering = false;
 };
 }
 
@@ -118,6 +150,14 @@ JobResultsView::JobResultsView(OperationQueue *owner)
   previous =
       new BButton("previous-results", "Previous", new BMessage(kPreviousPage));
   next = new BButton("next-results", "Next", new BMessage(kNextPage));
+  auto *orderMenu = new BPopUpMenu("Queue order", false, false);
+  queueOrder = new BMenuField("queue-order", nullptr, orderMenu);
+  moveFront = new BMenuItem("Move to front", nullptr);
+  moveBack = new BMenuItem("Move to back", nullptr);
+  orderMenu->AddItem(moveFront);
+  orderMenu->AddItem(moveBack);
+  queueOrder->SetToolTip("Reorder this copy among waiting jobs in this window. The running job "
+                         "continues, and jobs with a busy destination may still have to wait.");
   cancelWaiting = new BButton("cancel-waiting", "Cancel queued job",
                               new BMessage(kCancelWaiting));
   clear = new BButton("clear-finished", "Clear finished",
@@ -127,6 +167,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
   receipt = new BButton("save-copy-receipt", "Save copy receipt…", new BMessage(kSaveReceipt));
   loadSaved = new BButton("load-saved-copies", "Saved copies", new BMessage(kLoadSaved));
   previewRetry = new BButton("preview-retry", "Preview retry…", new BMessage(kPreviewRetry));
+  reviewRemainder = new BButton("review-remainder", "Review remaining files…", new BMessage(kReviewRemainder));
   confirmRetry = new BButton("confirm-retry", "Confirm retry", new BMessage(kConfirmRetry));
   cancelRetry = new BButton("cancel-retry", "Cancel", new BMessage(kCancelRetry));
   retryNames = new BPopUpMenu("Failed files");
@@ -138,6 +179,11 @@ JobResultsView::JobResultsView(OperationQueue *owner)
   text->MakeEditable(false);
   text->MakeSelectable(true);
   text->SetWordWrap(true);
+  remainderFiles = new BListView("resume-files", B_MULTIPLE_SELECTION_LIST);
+  remainderFiles->SetSelectionMessage(new BMessage(kRemainderSelection));
+  remainderScroll = new Listi::AdaptiveScrollView("resume-files-scroll", remainderFiles, true);
+  remainderScroll->SetExplicitMinSize(BSize(150, 85));
+  remainderScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 105));
   auto scroll = new Listi::AdaptiveScrollView("history-scroll", text, false);
   scroll->SetExplicitMinSize(BSize(260, 85));
   scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 135));
@@ -153,19 +199,26 @@ JobResultsView::JobResultsView(OperationQueue *owner)
       .AddGroup(B_HORIZONTAL, 6).Add(rateLabel).Add(rateGraph).End();
   detailGroup = new BGroupView(B_VERTICAL, 2);
   BLayoutBuilder::Group<>(detailGroup)
-      .Add(ratePanel).Add(scroll)
-      .AddGroup(B_HORIZONTAL, 4).Add(receipt).Add(previewRetry).Add(retryField)
+      .Add(ratePanel)
+      .AddGroup(B_HORIZONTAL, 4).Add(scroll).Add(remainderScroll).End()
+      .AddGroup(B_HORIZONTAL, 4).Add(receipt).Add(previewRetry).Add(reviewRemainder).Add(retryField)
       .Add(confirmRetry).Add(cancelRetry).AddGlue().End()
       .AddGroup(B_HORIZONTAL, 4)
       .Add(previous)
       .Add(next)
+      .Add(queueOrder)
       .Add(cancelWaiting)
       .AddGlue()
       .Add(close)
       .End();
+  activityQuery = new BTextControl("activity-query", "Find in recent summaries:", "",
+                                   new BMessage(kFindRecent));
+  searchStatus = new BStringView("activity-search-status", "");
   BLayoutBuilder::Group<>(recentGroup)
       .AddGroup(B_HORIZONTAL, 4)
       .AddGlue()
+      .Add(activityQuery)
+      .Add(searchStatus)
       .Add(clear)
       .End();
   BLayoutBuilder::Group<>(this, B_VERTICAL, 3)
@@ -178,6 +231,7 @@ JobResultsView::JobResultsView(OperationQueue *owner)
 JobResultsView::~JobResultsView() {
   active->MakeEmpty();
   recent->MakeEmpty();
+  ClearRemainderFiles();
   for (auto &row : rows)
     delete row.second.item;
 }
@@ -191,7 +245,11 @@ void JobResultsView::AttachedToWindow() {
   jobs->SetTargetForItems(this);
   active->SetTarget(this);
   recent->SetTarget(this);
-  for (auto button : {previous, next, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, cancelRetry, confirmRetry})
+  activityQuery->SetTarget(this);
+  activityQuery->SetToolTip("Enter literal text and press Enter to find the next matching summary.");
+  remainderFiles->SetTarget(this);
+  queueOrder->Menu()->SetTargetForItems(this);
+  for (auto button : {previous, next, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, reviewRemainder, cancelRetry, confirmRetry})
     button->SetTarget(this);
 }
 void JobResultsView::Label(Row &row, const std::string &label) {
@@ -210,7 +268,8 @@ void JobResultsView::IndexJob(int64 id, Row& row) {
   jobs->AddItem(row.pickerItem, 1);
   row.pickerItem->SetTarget(this);
 }
-void JobResultsView::Accepted(int64 id, const char *title, bool deferred, const char *destination) {
+void JobResultsView::Accepted(int64 id, const char *title, bool deferred,
+                              const char *destination, bool canReorder) {
   if (rows.count(id))
     return;
   auto *item = new ResultItem(id);
@@ -218,11 +277,22 @@ void JobResultsView::Accepted(int64 id, const char *title, bool deferred, const 
                                    "", "", false, true})
                   .first->second;
   row.rateDestination = destination;
+  row.canReorder = canReorder;
   IndexJob(id, row);
   active->AddItem(item);
   Label(row, (deferred ? "Recording sources: " : "Queued: ") + row.title);
   if (deferred) ShowReceipt(id);
   Listi::SetViewVisible(activeGroup, true);
+}
+void JobResultsView::SetQueueOrder(const std::vector<int64> &ids) {
+  std::vector<BListItem *> order;
+  order.reserve(ids.size());
+  for (const auto id : ids) {
+    const auto row = rows.find(id);
+    if (row != rows.end() && !row->second.recent)
+      order.push_back(row->second.item);
+  }
+  static_cast<ResultList *>(active)->SetOrder(order);
 }
 bool JobResultsView::Unfinished(int64 id) const {
   auto it = rows.find(id);
@@ -231,6 +301,13 @@ bool JobResultsView::Unfinished(int64 id) const {
 void JobResultsView::AwaitReconnect(int64 id) {
   auto it = rows.find(id);
   if (it != rows.end()) Label(it->second, "Waiting for reconnect: " + it->second.title);
+}
+void JobResultsView::ReconnectQueued(int64 id, const BMessage &event) {
+  auto row = rows.find(id);
+  if (row == rows.end() || !row->second.waiting) return;
+  Label(row->second, "Backup disk verified; queued: " + row->second.title);
+  UpdateRate(id, event);
+  if (selected == id) Display();
 }
 void JobResultsView::Started(int64 id) {
   auto found = rows.find(id);
@@ -310,6 +387,26 @@ void JobResultsView::Remove(int64 id) {
   if (selected == id)
     Select(0);
 }
+void JobResultsView::FindRecent() {
+  const std::string query = activityQuery->Text();
+  searchStatus->SetText("");
+  if (query.empty()) return;
+  const int32 count = recent->CountItems();
+  int32 index = recent->CurrentSelection();
+  for (int32 visited = 0; visited < count; ++visited) {
+    index = (index + 1) % count;
+    const auto *item = static_cast<ResultItem *>(recent->ItemAt(index));
+    const auto &row = rows.at(item->id);
+    if (std::string(item->Text()).find(query) != std::string::npos ||
+        row.receipt.find(query) != std::string::npos ||
+        row.notes.find(query) != std::string::npos) {
+      ShowReceipt(item->id);
+      return;
+    }
+  }
+  searchStatus->SetText("No match");
+}
+
 void JobResultsView::ShowRecent() {
   Select(0);
   recent->ScrollTo(B_ORIGIN);
@@ -381,10 +478,20 @@ void JobResultsView::DisplayRate() {
   rateGraph->SetHistory(rates);
 }
 
+void JobResultsView::ClearRemainderFiles() {
+  for (int32 i = remainderFiles->CountItems() - 1; i >= 0; --i)
+    delete remainderFiles->RemoveItem(i);
+}
+
 void JobResultsView::Display() {
   DisplayRate();
   ++previewSerial;
   candidates.clear();
+  Listi::SetViewVisible(remainderScroll, false);
+  ClearRemainderFiles();
+  confirmRetry->SetEnabled(true);
+  confirmRetry->SetLabel("Confirm retry");
+  Listi::SetViewVisible(reviewRemainder, false);
   Listi::SetViewVisible(retryField, false);
   Listi::SetViewVisible(cancelRetry, false);
   Listi::SetViewVisible(confirmRetry, false);
@@ -404,6 +511,7 @@ void JobResultsView::Display() {
     receipt->SetMessage(save);
     receipt->SetEnabled(report->details->CanSaveReceipt());
     previewRetry->SetEnabled(report->details->CanPreviewRetry());
+    Listi::SetViewVisible(reviewRemainder, report->details->HasCopyRemainder());
     const auto &outcomes = report->details->CopyOutcomeSummary();
     if (!outcomes.empty()) page += "\n" + outcomes;
     if (page.find(report->summary) == std::string::npos)
@@ -440,6 +548,17 @@ void JobResultsView::Display() {
     Listi::SetViewVisible(button, hasPrevious || hasNext);
   previous->SetEnabled(hasPrevious);
   next->SetEnabled(hasNext);
+  const bool reorderable = row.waiting && row.canReorder;
+  Listi::SetViewVisible(queueOrder, reorderable);
+  queueOrder->SetEnabled(reorderable);
+  if (reorderable) {
+    auto *front = new BMessage(kMoveWaitingFront);
+    front->AddInt64("operation", selected);
+    moveFront->SetMessage(front);
+    auto *back = new BMessage(kMoveWaitingBack);
+    back->AddInt64("operation", selected);
+    moveBack->SetMessage(back);
+  }
   Listi::SetViewVisible(cancelWaiting, row.waiting);
   cancelWaiting->SetEnabled(row.waiting);
   if (row.waiting) {
@@ -482,7 +601,7 @@ void JobResultsView::LoadSaved() {
       std::string title, summary;
       std::shared_ptr<Listi::JobReportStore> details;
       try {
-        details = Listi::JobReportStore::OpenSnapshot(*it, title, summary);
+        details = Listi::JobReportStore::OpenSnapshot(*it, title, summary, Listi::Leaf(*it) == "plan.sqlite" ? 1 : 0);
       } catch (const std::exception &error) {
         warning += std::string("\n") + error.what();
         continue;
@@ -540,15 +659,86 @@ void JobResultsView::PreviewRetry() {
     confirmRetry->SetMessage(message);
     confirmRetry->Show();
   }
-  for (auto *button : {previewRetry, receipt}) Listi::SetViewVisible(button, false);
+  for (auto *button : {previewRetry, reviewRemainder, receipt}) Listi::SetViewVisible(button, false);
   cancelRetry->Show();
   previewRetry->SetEnabled(false);
   text->SetText(preview.c_str());
 }
+void JobResultsView::PreviewRemainder() {
+  const auto report = Report(selected);
+  if (!report) return;
+  Display();
+  try {
+    auto preview = Listi::ReviewCopyRemainder(*report->details);
+    candidates = std::move(preview.eligible);
+    if (!candidates.empty())
+      preview.description.insert(0, "Choose from the ready files on all report pages. Command-click to select files individually.\n\n");
+    text->SetText(preview.description.c_str());
+    text->Select(0, 0);
+    text->ScrollToSelection();
+    for (auto *button : {receipt, previewRetry, reviewRemainder, previous, next}) Listi::SetViewVisible(button, false);
+    if (!candidates.empty()) {
+      auto message = new BMessage(kConfirmRemainder);
+      message->AddInt64("preview", previewSerial);
+      confirmRetry->SetMessage(message);
+      for (const auto &plan : candidates) {
+        const auto label = Listi::DisplayPathBytes(plan.source);
+        auto *item = new BStringItem(label.c_str());
+        if (!remainderFiles->AddItem(item)) {
+          delete item;
+          throw std::runtime_error("Cannot show the complete list of ready files. Nothing queued.");
+        }
+      }
+      Listi::SetViewVisible(remainderScroll, true);
+      UpdateRemainderSelection();
+      confirmRetry->Show();
+    }
+    cancelRetry->Show();
+  } catch (const std::exception &error) {
+    Display();
+    text->SetText(error.what());
+  }
+}
+
+void JobResultsView::UpdateRemainderSelection() {
+  int32 count = 0;
+  for (int32 i = 0; i < remainderFiles->CountItems(); ++i)
+    count += remainderFiles->IsItemSelected(i);
+  const auto label = count ? "Copy selected (" + std::to_string(count) + ")" : "Copy selected";
+  confirmRetry->SetLabel(label.c_str());
+  confirmRetry->SetEnabled(count > 0);
+}
+
 void JobResultsView::MessageReceived(BMessage *m) {
   switch (m->what) {
+  case kFindRecent: FindRecent(); break;
   case kLoadSaved: LoadSaved(); break;
   case kPreviewRetry: PreviewRetry(); break;
+  case kReviewRemainder: PreviewRemainder(); break;
+  case kRemainderSelection:
+    if (!remainderScroll->IsHidden()) UpdateRemainderSelection();
+    break;
+  case kConfirmRemainder: {
+    if (m->GetInt64("preview", -1) != previewSerial || remainderScroll->IsHidden()) break;
+    std::vector<Listi::CopyRetry> selection;
+    for (int32 i = 0; i < remainderFiles->CountItems(); ++i) {
+      if (remainderFiles->IsItemSelected(i))
+        selection.push_back(candidates.at(i));
+    }
+    if (selection.empty()) break;
+    try {
+      const auto job = Listi::PrepareCopyRemainder(selection);
+      const auto id = queue->Enqueue(job);
+      Display();
+      text->SetText(id ? ("Queued " + std::to_string(job.sources.size()) + " files as job #" +
+                          std::to_string(id) + ". The original report is unchanged.").c_str()
+                       : "Not queued. Review the remaining files again.");
+    } catch (const std::exception &error) {
+      Display();
+      text->SetText((std::string("Not queued: ") + error.what()).c_str());
+    }
+    break;
+  }
   case kCancelRetry: Display(); break;
   case kChooseRetry: break; // BPopUpMenu marks the chosen item.
   case kConfirmRetry: {
@@ -583,21 +773,45 @@ void JobResultsView::MessageReceived(BMessage *m) {
     ClearFinished();
     break;
   case kPreviousPage:
-    if (previous->IsEnabled()) {
+    if (!previous->IsHidden() && previous->IsEnabled()) {
       first -= kPageSize;
       Display();
     }
     break;
   case kNextPage:
-    if (next->IsEnabled()) {
+    if (!next->IsHidden() && next->IsEnabled()) {
       first += kPageSize;
       Display();
     }
     break;
+  case kMoveWaitingFront:
+  case kMoveWaitingBack:
+    if (selected > 0 && queueOrder->IsEnabled() && m->GetInt64("operation", 0) == selected) {
+      const bool front = m->what == kMoveWaitingFront;
+      const auto position = front ? Listi::QueuePosition::Front : Listi::QueuePosition::Back;
+      switch (queue->ReorderWaitingCopy(selected, position)) {
+        case Listi::QueueReorder::Moved:
+          text->SetText(front
+              ? "Moved to the front of this window's waiting queue. Jobs on free destinations may still start first."
+              : "Moved to the back of this window's waiting queue. Jobs on busy destinations may still have to wait.");
+          break;
+        case Listi::QueueReorder::AlreadyThere:
+          text->SetText(front ? "Already first in this window's waiting queue."
+                              : "Already last in this window's waiting queue.");
+          break;
+        case Listi::QueueReorder::NotWaiting:
+          queueOrder->SetEnabled(false);
+          text->SetText("This copy is no longer waiting.");
+          break;
+      }
+    }
+    break;
   case kCancelWaiting:
     if (cancelWaiting->IsEnabled() && m->GetInt64("operation", 0) == selected &&
-        queue->CancelWaiting(selected))
+        queue->CancelWaiting(selected)) {
       cancelWaiting->SetEnabled(false);
+      queueOrder->SetEnabled(false);
+    }
     break;
   default:
     BGroupView::MessageReceived(m);

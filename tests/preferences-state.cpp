@@ -19,6 +19,17 @@ int main() {
         "new and older settings both leave Commander shortcuts off");
   check(!live.copyCompletionSound && !other.copyCompletionSound, "new and legacy preferences are silent");
   check(!live.shortcutHints && !other.shortcutHints, "new and legacy settings leave shortcut hints off");
+  check(!live.renameBinding && !other.renameBinding, "default Rename shortcut for new and legacy settings");
+  Preferences custom = live;
+  custom.renameBinding = 2;
+  other.ApplyShared(custom.SharedChanges(&live));
+  Preferences reopenedRename;
+  reopenedRename.Load(other.Save());
+  check(reopenedRename.renameBinding == 2, "custom Rename shortcut survives sharing and reopening");
+  BMessage invalidRename;
+  invalidRename.AddInt32("renameBinding", -1);
+  other.ApplyShared(invalidRename);
+  check(!other.renameBinding, "invalid stored Rename binding safely restores Command+R");
   Preferences hints = live;
   hints.shortcutHints = true;
   other.ApplyShared(hints.SharedChanges(&live));
@@ -90,7 +101,7 @@ int main() {
   live.SetPaneMode(0,3);live.SetPaneMode(1,2);
   live.paneTree[0]=true;live.paneTree[1]=true;
   live.workspace=Workspace::einn;live.singlePane=1;
-  live.preview=true;live.folderModes["/synthetic"]=1;
+  live.preview=true;live.folderViews["/synthetic"].mode=1;
   live.ApplyDialog(stale);
   check(live.IsEinn() && live.singlePane==1,"stale preferences dialog preserves active workspace");
   Preferences restored;restored.Load(live.Save());
@@ -141,7 +152,7 @@ int main() {
   restored.Load(live.Save()); restored.workspace=Workspace::tviskipt;
   check(restored.PaneMode(0)==3 && restored.PaneMode(1)==2,"stale dialog preserves current pane modes");
   check(live.paneTree[0] && live.paneTree[1],"stale dialog preserves both trees");
-  check(live.preview && live.folderModes["/synthetic"]==1,"stale dialog preserves preview and folder overrides");
+  check(live.preview && live.folderViews["/synthetic"].mode==1,"stale dialog preserves preview and folder overrides");
   live.workspace=Workspace::smidja;live.smidjaSidebar[0]=SidebarMode::Hidden;
   live.smidjaSidebar[1]=SidebarMode::Favorites;live.smidjaPreview=false;
   live.ApplyDialog(stale);
@@ -198,14 +209,51 @@ int main() {
   views.workspace=Workspace::smidja;
   check(views.PaneMode(0)==0, "other workspaces still start in Details");
   views.SetPaneMode(0, MillerMode);
-  views.folderModes["/remembered"]=MillerMode;
-  auto dialog=views;
+  views.folderViews["/remembered"].mode=MillerMode;
+  views.folderViews["/size"].sorting = PaneSort{1, false};
+  views.folderViews["/date"].sorting = PaneSort{2, true};
+  views.folderViews["/rank"].sorting = PaneSort{3, false};
+  views.folderViews["/rank"].sortAttribute = "Listi:rank";
+  const std::vector<std::string> columns{"Listi:label", "Listi:priority"};
+  views.folderViews["/size"].columns = columns;
+  views.folderViews["/size"].groupByType = true;
+  views.folderViews["/date"].columns.emplace();
+  auto dialog=views; // Opened before the layout was saved.
+  auto snapshot = views.folderViews.at("/rank");
+  snapshot.columns = std::vector<std::string>{"Listi:rank"};
+  snapshot.groupByType = true;
+  views.namedFolderLayouts.emplace("Priorities", snapshot);
+  views.folderViews["/target"] = snapshot;
+  views.folderViews["/target"].groupByType = false;
+
   dialog.SetDefaultMode(Workspace::einn,1);
   views.ApplyDialog(dialog.Save());
   restored.Load(views.Save());
   check(restored.PaneMode(0)==MillerMode && restored.PaneMode(1)==0 &&
-        restored.folderModes["/remembered"]==MillerMode,
+        restored.folderViews["/remembered"].mode==MillerMode,
         "column pane and folder overrides persist independently of defaults");
+  const auto &named = restored.namedFolderLayouts.at("Priorities");
+  check(named.sorting && !named.sorting->ascending && named.sortAttribute == "Listi:rank" &&
+        named.columns == snapshot.columns && named.groupByType && !restored.folderViews.at("/target").groupByType,
+        "named layout survives a stale preferences dialog and reload; its applied folder copy is independent");
+  const auto sizeSort = restored.folderViews.at("/size").sorting;
+  const auto dateSort = restored.folderViews.at("/date").sorting;
+  check(sizeSort && sizeSort->column == 1 && !sizeSort->ascending &&
+        dateSort && dateSort->column == 2 && dateSort->ascending &&
+        !restored.folderViews.at("/remembered").sorting,
+        "remembered folder sorting is independent; mode-only records have no sort override");
+  check(restored.folderViews.at("/size").columns == columns &&
+        restored.folderViews.at("/date").columns &&
+        restored.folderViews.at("/date").columns->empty() &&
+        !restored.folderViews.at("/remembered").columns,
+        "visible attributes round-trip independently of sort; empty differs from legacy inheritance");
+  check(restored.folderViews.at("/size").groupByType && !restored.folderViews.at("/date").groupByType &&
+        !restored.folderViews.at("/remembered").groupByType,
+        "file type grouping round-trips per folder without changing legacy or other folder defaults");
+  const auto &rankView = restored.folderViews.at("/rank");
+  check(rankView.sorting && !rankView.sorting->ascending &&
+        rankView.sortAttribute == "Listi:rank",
+        "custom sort restores the BFS key and direction without retaining a native slot");
   restored.workspace=Workspace::einn;
   check(restored.PaneMode(0)==1, "custom Einn default survives restart");
   restored.SetPaneMode(0,2);
@@ -213,7 +261,7 @@ int main() {
   dialog.SetDefaultMode(Workspace::einn,3);
   restored.ApplyDialog(dialog.Save());
   check(!restored.HasPaneMode(0) && restored.PaneMode(0)==3 &&
-        restored.folderModes["/remembered"]==MillerMode,
+        restored.folderViews["/remembered"].mode==MillerMode,
         "changing a default updates its panes without removing folder choices");
   BMessage oldView;
   oldView.AddInt32("leftMode", 2);

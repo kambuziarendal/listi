@@ -114,6 +114,8 @@ void TestText(const std::string &path) {
   {
     Inspector::Input input(path);
     bool truncated = true;
+    assert(Inspector::Identify("Slides.PPTX", input) == Inspector::Kind::Pptx);
+    assert(Inspector::IsPaged(Inspector::Kind::Pptx));
     assert(Inspector::Identify("inline.HTML", input) == Inspector::Kind::Html);
     assert(Inspector::Identify("README.md", input) == Inspector::Kind::Markdown);
     assert(Inspector::Identify("code.cpp", input) == Inspector::Kind::Code);

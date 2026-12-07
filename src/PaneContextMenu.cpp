@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "BoardStatus.h"
+#include "TextConvert.h"
+#include "PathListPanel.h"
+#include "FileRevisionKey.h"
 #include "ShortcutHintInput.h"
 #include "PaneContextMenu.h"
 #include "FileClipboard.h"
@@ -46,12 +49,14 @@ PaneContextMenuResult RunPaneContextMenu(
   for (const auto &path : selected)
     local &= !Listi::IsVirtual(path);
   BMessage snapshot;
+  std::map<std::string, NodeIdentity> rowNodes;
   std::exception_ptr fileSnapshotError;
   Listi::Job shelfSnapshot{Listi::Action::Copy, selected, ""};
   bool canAddToShelf = false;
   if (!selected.empty() && local) {
     try {
-      snapshot = Listi::MakeFileSelection(selected, false, pane.SelectedLocalIdentities(kFileSelectionLimit));
+      rowNodes = pane.SelectedLocalIdentities(kFileSelectionLimit);
+      snapshot = Listi::MakeFileSelection(selected, false, rowNodes);
     } catch (...) {
       fileSnapshotError = std::current_exception();
     }
@@ -111,6 +116,7 @@ PaneContextMenuResult RunPaneContextMenu(
       ((selected.size() == 1 && options.directory) ||
        std::all_of(selected.begin(), selected.end(), IsMusicFilename));
   options.fileType = pane.SelectedFileType();
+  options.groupByType = pane.GroupedByType();
   options.sort = pane.Sorting();
   options.view = pane.CurrentView();
   options.singlePane = singlePane;
@@ -146,6 +152,22 @@ PaneContextMenuResult RunPaneContextMenu(
       }
     }
   }
+  Job textJob{Action::ConvertText, {}, folder};
+  if (!background && folderLocal && local && !disk && !options.directory && revision >= 0) {
+    textJob.expectedSources = std::move(rowNodes);
+    for (const auto &path : selected) {
+      const auto expected = textJob.expectedSources.find(path);
+      struct stat current;
+      // Flat and search views can contain rows from unrelated folders.
+      if (Join(folder, Leaf(path)) != path || expected == textJob.expectedSources.end() ||
+          lstat(path.c_str(), &current) || !S_ISREG(current.st_mode) ||
+          current.st_dev != expected->second.device || current.st_ino != expected->second.inode)
+        break;
+      textJob.textRevisions.emplace(path, FileRevisionKey(current));
+    }
+    options.convertText = !selected.empty() && textJob.textRevisions.size() == selected.size();
+    textJob.expectedDestination = {int32_t(folderBefore.st_dev), int64_t(folderBefore.st_ino)};
+  }
   const auto choice = ShowContextMenu(screen, options);
   const uint32 action = choice.what;
   if (!action)
@@ -154,6 +176,22 @@ PaneContextMenuResult RunPaneContextMenu(
       folder != pane.Path() || destination != other.Path())
     throw std::runtime_error(
         "The panel changed. Open the file menu again.");
+  if (action == kImportLineList || action == kImportPathList) {
+    if (!options.convertText || selected.size() != 1 || revision != pane.SelectionRevision())
+      throw std::runtime_error("The selection changed. Open the file menu again.");
+    const auto &file = selected.front();
+    struct stat current;
+    if (lstat(file.c_str(), &current) || FileRevisionKey(current) != textJob.textRevisions.at(file))
+      throw std::runtime_error("The selected path list changed. Open the file menu again.");
+    return {BMessage(action), {}};
+  }
+  if (action == kConvertText) {
+    if (!options.convertText || revision != pane.SelectionRevision() || !TextConversionLabel(choice.value))
+      throw std::runtime_error("The text selection changed. Open the file menu again.");
+    textJob.sources = selected;
+    textJob.textOption = choice.value;
+    return {BMessage(action), {}, std::move(textJob)};
+  }
   if (action == kSetBoardStatus) {
     if (!boardFile || options.boardLane < 0 || choice.value < 0 ||
         size_t(choice.value) >= kBoardLanes.size() || revision != pane.SelectionRevision() ||
@@ -229,11 +267,16 @@ PaneContextMenuResult RunPaneContextMenu(
       pane.MessageReceived(&command);
       return {};
     }
-    if (action == kSort) {
-      pane.Sort({choice.value, choice.ascending});
+    if (action == kCalculateFolderTotals && folderLocal && options.view == 0) {
+      pane.CalculateFolderTotals(folderAfter);
       return {};
     }
-    if (action == kGridMode || action == kRememberView ||
+    if (action == kSort) {
+      pane.Sort({choice.value, choice.ascending});
+      pane.RememberChangedSort();
+      return {};
+    }
+    if (action == kGroupByType || action == kGridMode || action == kRememberView ||
         action == kForgetView) {
       BMessage command(action);
       if (action == kGridMode)

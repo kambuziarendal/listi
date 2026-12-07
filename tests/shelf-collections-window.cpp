@@ -245,6 +245,21 @@ void CheckSwapSelection(BApplication &app, const fs::path &root) {
     }
     return false;
   }), "highlight the first original before exchange");
+  auto alphaAt = [&](int32 index) {
+    return InWindow(window, [&](BWindow &locked) {
+      auto rows = dynamic_cast<BColumnListView *>(locked.FindView("shelf entries"));
+      auto row = rows ? rows->RowAt(index) : nullptr;
+      return row && row == rows->CurrentSelection() &&
+             std::string(static_cast<BStringField *>(row->GetField(0))->String()) == "alpha";
+    });
+  };
+  Check(Until([&] { return Menu(window, "Move reference down", nullptr, "Actions"); }) &&
+            Until([&] { return alphaAt(1); }) && shelf->Snapshot().entries[1].path == a.string(),
+        "move selected reference down in both the visible and working order");
+  Check(!Menu(window, "Move reference down", nullptr, "Actions") &&
+            Menu(window, "Move reference up", nullptr, "Actions") &&
+            Until([&] { return alphaAt(0); }) && shelf->Snapshot().entries[0].path == a.string(),
+        "last reference cannot move down and can move back up");
   BMessage staleRemove;
   Check(Until([&] {
     return InWindow(window, [&](BWindow &locked) {
@@ -385,14 +400,25 @@ int main() {
             return true;
           }) && Until([&] { return NarrowShelf(window); }),
           "narrow Shelf fits direct controls and keeps every action available");
-    Check(InWindow(window, [](BWindow &locked) {
-            locked.ResizeTo(420, 340);
-            return true;
-          }), "resize the open Shelf");
+    const BMessenger resizedShelf = messenger;
+    auto userSize = [](BRect frame) { return frame.Width() == 420 && frame.Height() == 340; };
+    auto resize = [](BWindow &locked) {
+      locked.ResizeTo(420, 340);
+      return true;
+    };
+    auto resized = [&](BWindow &locked) { return userSize(locked.Bounds()); };
+    Check(Until([&] { return InWindow(window, resize); }) &&
+              Until([&] { return InWindow(window, resized); }),
+          "resize the open Shelf");
     OpenShelfWindow({}, shelf, messenger, BRect(0, 0, 900, 700), store);
-    Check(InWindow(window, [](BWindow &locked) {
-            return locked.Bounds().Width() == 420 && locked.Bounds().Height() == 340;
-          }), "showing an existing Shelf preserves its user-selected size");
+    // Read the frame on the Shelf looper after it has handled the show request.
+    BMessage getFrame(B_GET_PROPERTY), reply;
+    getFrame.AddSpecifier("Frame");
+    BRect frame;
+    Check(messenger == resizedShelf &&
+              messenger.SendMessage(&getFrame, &reply, 2000000, 2000000) == B_OK &&
+              reply.FindRect("result", &frame) == B_OK && userSize(frame),
+          "showing an existing Shelf preserves its user-selected size");
 
     Check(Until([&] { return Menu(window, "Save current Shelf..."); }),
           "invoke Save current Shelf after native window resize");

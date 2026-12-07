@@ -4,7 +4,7 @@
 
 - [First launch and installation](../README.md): install the package, choose a layout and try a copy.
 - [Illustrated tour](user/FEATURES.md): see Listi's main workflows in real Haiku windows.
-- [Workflow guide](user/guide/index.md): find a task, from browsing a folder to checking a transfer.
+- [Workflow guide](user/guide/index.md): find a task, from browsing a folder to checking a transfer. In Listi, choose **Help > Offline workflow guide** and select a chapter to read it without a network connection.
 - [Audiobooks and podcasts](user/AUDIOBOOKS-PODCASTS.md): choose a chapter, resume listening or mark an episode played.
 - [Keyboard shortcuts](user/SHORTCUTS.md): file windows, editors, the terminal and optional Commander keys.
 - [Scripting with hey](user/SCRIPTING.md): address the intended window and pass a selection safely.
@@ -21,6 +21,7 @@
 - [Release procedure](development/RELEASE.md): qualify, package and verify a release.
 - [Qualification summary](VERIFICATION.md): distinguish installed-package evidence, VM tests and field results.
 - [GitHub app setup](development/GITHUB-APP-SETUP.md): configure the read-only integration as its maintainer.
+- [File workflow research](development/file-workflow-research.md): proposed experiments, comparison sources and limits; not release promises.
 - [Licensing](development/LICENSING.md) and [screenshot credits](screenshots/CREDITS.md): project materials, bundled notices and third-party imagery.
 
 ## History

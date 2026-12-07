@@ -53,6 +53,12 @@ std::string MusicName(const std::string &path, const struct stat &source,
   std::string stem;
   bool usedField = false;
   for (size_t i = 0; i < pattern.size();) {
+    const char ch = pattern[i];
+    if ((ch == '{' || ch == '}') && i + 1 < pattern.size() && pattern[i + 1] == ch) {
+      stem += ch;
+      i += 2;
+      continue;
+    }
     if (pattern[i] == '}') throw std::runtime_error("Unmatched } in music template.");
     if (pattern[i] != '{') {
       stem += pattern[i++];

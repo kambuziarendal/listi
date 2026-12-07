@@ -37,14 +37,17 @@ std::string Lower(std::string text) {
   return text;
 }
 
-// Use only an explicit final code, e.g. Film.es.srt, Film_es.srt or
-// Film.en-US.vtt. The audio language on the item does not identify captions.
+// Use an explicit language code, optionally followed by the .forced role, e.g.
+// Film.es.srt, Film_es.srt or Film.en-US.forced.vtt. The audio language on the item does not identify captions.
 bool MatchesLanguage(const std::string &leaf, const std::string &language) {
   if (!PlainLine(leaf, 255) || leaf.front() == '.' || leaf.find_first_of("/\\") != leaf.npos)
     return false;
   const auto dot = leaf.rfind('.');
   if (dot == leaf.npos) return false;
   auto stem = Lower(leaf.substr(0, dot));
+  constexpr std::string_view forced = ".forced";
+  if (stem.size() > forced.size() && stem.compare(stem.size() - forced.size(), forced.size(), forced) == 0)
+    stem.resize(stem.size() - forced.size());
   auto boundary = stem.find_last_of("._-");
   auto code = stem.substr(boundary + 1);
   if (code.size() == 2 && boundary != stem.npos && stem[boundary] != '.') {
@@ -219,9 +222,14 @@ std::string ConvertSrt(std::string_view text) {
       newline = block.find('\n');
     }
     Require(newline != block.npos, "A SubRip cue has no timed subtitle text.");
-    std::string timing(block.substr(0, newline));
-    Require(timing.size() == 29 && timing[8] == ',' && timing[25] == ',' &&
-            timing.compare(12, 5, " --> ") == 0, "Unsupported SubRip cue timing.");
+    const auto line = block.substr(0, newline);
+    const auto arrow = line.find_first_not_of(" \t", 12);
+    Require(arrow != line.npos && arrow > 12 && line.substr(arrow, 3) == "-->",
+            "Unsupported SubRip cue timing.");
+    const auto second = line.find_first_not_of(" \t", arrow + 3);
+    Require(second != line.npos && second > arrow + 3 && line.size() - second == 12 &&
+            line[8] == ',' && line[second + 8] == ',', "Unsupported SubRip cue timing.");
+    std::string timing = std::string(line.substr(0, 12)) + " --> " + std::string(line.substr(second));
     timing[8] = timing[25] = '.';
     cues.append(timing).append(block.substr(newline)).append("\n\n");
   }

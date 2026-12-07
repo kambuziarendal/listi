@@ -82,11 +82,14 @@ class SetDialog : public BWindow {
             folders += side == 0 ? " " : "  |  ";
             folders += tab.HasMessage("query") ? tab.GetString("label", "Search")
                                             : tab.GetString("location", "Unknown folder");
+            const auto tabs = StoredCount(panel, "tab");
+            if (tabs > 1) folders += " (" + std::to_string(tabs) + " tabs)";
           }
         }
       }
     }
-    std::string summary = "Select a saved working set.";
+    std::string summary = selected < 0 ? "Select a saved working set."
+                                       : "No readable windows in the selected working set.";
     if (queued > 0) {
       summary = std::to_string(queued) + " of " + std::to_string(count) +
           " windows already queued. Remaining: " + std::to_string(count - queued) + "." + folders;

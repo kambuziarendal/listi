@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FileOperation.h"
+#include "LocalCopyPaths.h"
 #include "LocalFileHistory.h"
 #include "FilesystemError.h"
 #include "EmptyAttribute.h"
@@ -19,6 +20,7 @@
 #include "ArchiveJobChecks.h"
 #include "ArchiveJobs.h"
 #include "ImageConvert.h"
+#include "TextConvert.h"
 #include "NamedEntry.h"
 #include "LeafName.h"
 #include "JobSnapshot.h"
@@ -26,8 +28,11 @@
 #include "NamespaceOutcome.h"
 #include "RemovableCopy.h"
 #include "StagingSpace.h"
+#include "PartialResumeSpace.h"
+#include "BfsCopySpace.h"
 #include "RecoveryInventory.h"
 #include "HeldEntry.h"
+#include "VerifiedBfsBackup.h"
 #include "Trash.h"
 #include "VirtualFile.h"
 #include <Directory.h>
@@ -52,6 +57,7 @@
 #include <stdexcept>
 #include <set>
 #include <strings.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -76,12 +82,6 @@ struct FD {
   }
 };
 using Dir = std::unique_ptr<DIR, decltype(&closedir)>;
-std::string Canonical(const std::string &p) {
-  char out[PATH_MAX];
-  if (!realpath(p.c_str(), out))
-    throw FilesystemError(p, errno);
-  return out;
-}
 void Fail(const std::string &p, dev_t device = -1, const char *detail = nullptr) {
   const int error = errno;
   throw FilesystemError(p, error, device, detail ? p + ": " + detail : p);
@@ -122,6 +122,9 @@ struct Runner {
   const Hooks &h;
   const struct stat *comparedFile = nullptr;
   const DeferredCopy *deferred = nullptr;
+  const PartialCopyReview *partialCopy = nullptr;
+  const ComparedReplacement *replacement = nullptr;
+  const std::string *newFileDigest = nullptr;
   bool skipAll = false, replaceStagedMembers = false;
   Result result;
   const Job *guardedJob = nullptr;
@@ -132,7 +135,7 @@ struct Runner {
     std::string path, mount, folder;
     NodeIdentity node;
     bool watchable = false, removable = false, ntfs = false, fat = false, attributes = false;
-    bool extSource = false, localBfs = false;
+    bool extSource = false, localBfs = false, fixedLocalBfs = false;
     bool writableExt = false, readOnlyExfat = false, shared = false, userland = false, fuseExfat = false;
   };
   std::map<dev_t, BackingDevice> backingDevices;
@@ -167,6 +170,7 @@ struct Runner {
           !strcasecmp(info.fsh_name, "ext3") || !strcasecmp(info.fsh_name, "ext4") ||
           !strcmp(info.fsh_name, "ext_priv5");
       backing.localBfs = !strcmp(info.fsh_name, "bfs") && !(info.flags & B_FS_IS_SHARED);
+      backing.fixedLocalBfs = IsFixedLocalBfs(info);
       if (strncmp(info.device_name, "/dev/disk/", 10) == 0) {
         backing.path = info.device_name;
         backing.removable = (info.flags & B_FS_IS_REMOVABLE) ||
@@ -400,6 +404,24 @@ struct Runner {
   std::set<NodeKey> selectedTransferRoots;
   std::map<std::string, CopyPairRevision> previewRoots;
   CopyRuleMatches approvedMatches;
+  std::map<std::string, std::string> resumeWitnesses;
+  size_t startedRoots = 0;
+  std::string copyPlanId;
+  CopyJournalSlot reusableJournal;
+  void SaveInterruptedRemainder(const Job &job) {
+    if (resumeWitnesses.empty() || (!result.cancelled && result.interruptedCopyFolder.empty())) return;
+    std::map<std::string, size_t> targetCounts;
+    for (const auto &source : job.sources) ++targetCounts[Leaf(source)];
+    for (size_t i = 0; i < job.sources.size(); ++i) {
+      const auto &source = job.sources[i];
+      const auto witness = resumeWitnesses.find(source);
+      if (witness == resumeWitnesses.end() || targetCounts[Leaf(source)] != 1) continue;
+      const auto row = h.report->FindOutcome(source);
+      if (row.destination != Join(job.destination, Leaf(source))) continue;
+      if (row.status == "copied" || row.status == "failed" || (row.status == "unprocessed" && i >= startedRoots))
+        h.report->RecordRemainder(row, witness->second);
+    }
+  }
   void GuardTransferSelection(const Job &job) {
     if (job.action != Action::Copy && job.action != Action::Move)
       return;
@@ -429,6 +451,13 @@ struct Runner {
           throw std::runtime_error("The clipboard selection changed: " + path);
         selectedTransferRoots.emplace(st.st_dev, st.st_ino);
         available.push_back(path);
+        if (h.report && PlainCopy() && !job.adapterStage && !deferred && !comparedFile &&
+            !mixedPaste && job.expectedDestination.device >= 0 && S_ISREG(st.st_mode) &&
+            (!frozen || (st.st_dev == frozen->device && st.st_ino == frozen->inode))) {
+          const auto prior = job.resumeSources.find(path);
+          if (job.resumeSources.empty() || (prior != job.resumeSources.end() && SameEntry(prior->second, st)))
+            resumeWitnesses.emplace(path, FileRevisionKey(st));
+        }
       } else if (mixedPaste || (errno != ENOENT && errno != ENOTDIR)) {
         Fail(path);
       }
@@ -526,6 +555,9 @@ struct Runner {
       if (!matches)
         throw std::runtime_error("Selected destination changed; operation stopped.");
     }
+    if (!guardedJob->resumeSources.empty() && comparedFile &&
+        (lstat(guardedSource.c_str(), &st) || !SameEntry(st, *comparedFile)))
+      throw std::runtime_error(guardedSource + ": source changed since resume preview.");
     if (guardedJob->checkDestinationWindow)
       guardedJob->checkDestinationWindow();
   }
@@ -672,7 +704,7 @@ struct Runner {
     Outcome(src, dst).status = deferCompletion ? "source-retained" : "copied";
     if (deferCompletion) {
       copied.emplace(src, CopiedEntry{dst, committed});
-    } else if (h.fileDone)
+    } else if (h.fileDone && !reusableJournal.AwaitingReceipt(src))
       h.fileDone(src, dst);
   }
   void Check() {
@@ -974,9 +1006,11 @@ struct Runner {
     }
   }
   Decision AskCopy(const std::string &src, const std::string &dst, std::string &proposed,
-                   const struct stat &source, const struct stat &existing, KeptMatch *kept) {
+                   const struct stat &source, const struct stat &existing, KeptMatch *kept,
+                   bool offerBackup = false) {
     CopyConflict question{src, dst, proposed, source.st_size, existing.st_size,
                           source.st_mtime, existing.st_mtime, true, {}, {}};
+    question.offerBackup = offerBackup;
     bool applied = false;
     if (guardedJob->action == Action::Copy && !previewRoots.empty()) {
       question.preview = [&](const std::function<bool()> &proceed, CopyRulePreview &preview) {
@@ -1062,7 +1096,8 @@ struct Runner {
     throw std::runtime_error(reason + "; not replaced or merged. Choose a separate name.");
   }
   bool Allow(std::string &dst, const std::string &src, const struct stat &incoming,
-             const struct stat &existing, bool &keepBoth, KeptMatch &kept) {
+             const struct stat &existing, bool &keepBoth, KeptMatch &kept,
+             bool offerBackup, bool &backupReplace) {
     if (guardedJob && guardedJob->action == Action::Duplicate)
       throw std::runtime_error(
           dst + ": already exists; duplicate does not overwrite");
@@ -1076,7 +1111,12 @@ struct Runner {
       if (proposed.empty())
         d = h.conflict ? h.conflict(dst) : Decision::Abort;
       else
-        d = AskCopy(src, dst, proposed, incoming, existing, &kept);
+        d = AskCopy(src, dst, proposed, incoming, existing, &kept, offerBackup);
+      if (d == Decision::BackupReplace && offerBackup) {
+        Guard();
+        backupReplace = true;
+        return true;
+      }
       if (d == Decision::KeepBoth) {
         if (proposed.empty())
           throw std::runtime_error(dst + ": no suitable new name");
@@ -1380,8 +1420,11 @@ struct Runner {
     }
   }
   void CopyBytes(int input, int output, const std::string &src,
-                 const std::string &dst, bool reportProgress, dev_t inputDevice, dev_t outputDevice, Sha256 *digest = nullptr) {
+                 const std::string &dst, bool reportProgress, dev_t inputDevice, dev_t outputDevice,
+                 Sha256 *digest = nullptr, const std::function<void(size_t)> &afterWrite = {},
+                 const std::function<void()> &beforeFirstWrite = {}) {
     std::vector<char> buffer(131072);
+    bool firstWrite = true;
     for (;;) {
       Check();
       const auto count = read(input, buffer.data(), buffer.size());
@@ -1392,6 +1435,8 @@ struct Runner {
           continue;
         Fail(src, inputDevice);
       }
+      if (firstWrite && beforeFirstWrite) beforeFirstWrite();
+      firstWrite = false;
       for (ssize_t offset = 0; offset < count;) {
         const auto written = WriteStaging(output, buffer.data() + offset, count - offset);
         if (written < 0 && errno == EINTR)
@@ -1401,6 +1446,7 @@ struct Runner {
         offset += written;
       }
       if (digest) digest->Update(buffer.data(), count);
+      if (afterWrite) afterWrite(count);
       if (reportProgress)
         Tick(src, count);
     }
@@ -1447,7 +1493,8 @@ struct Runner {
   struct stat PublishNewFile(const std::string &src, const std::string &dst,
                              const std::string &tmp, PinnedDirectory &parentDirectory,
                              FD &input, BNode &metadata, const struct stat &staged,
-                             bool &published, bool ntfsPlainCopy, dev_t sourceVolume, const KeptMatch &kept) {
+                             bool &published, bool ntfsPlainCopy, dev_t sourceVolume, const KeptMatch &kept,
+                             const std::string &expectedDigest) {
     const int parent = parentDirectory.Descriptor();
     const auto leaf = Leaf(tmp);
     // BFS does not support hard links, and BEntry::MoveTo(false) checks
@@ -1520,11 +1567,12 @@ struct Runner {
       Attributes(tmp, dst, false, final.n, staged.st_dev, &metadata,
                  ExtToBfsCopy(sourceVolume, staged.st_dev));
     Sha256 hash;
-    Sha256 *receipt = h.captureReceipt && !h.privateStaging ? &hash : nullptr;
+    const bool captureReceipt = h.captureReceipt && !h.privateStaging;
+    Sha256 *receipt = captureReceipt || !expectedDigest.empty() ? &hash : nullptr;
     if (backing.removable) {
       const auto permissions = ntfsPlainCopy && !PrivateAccess(staged.st_mode) ? StagingPermissions::PreserveIfSupported
                                           : StagingPermissions::Preserve;
-      FD workerInput(extPrecisionLost ? dup(input.n) : std::exchange(input.n, -1));
+      FD workerInput((extPrecisionLost || newFileDigest) ? dup(input.n) : std::exchange(input.n, -1));
       if (workerInput.n < 0)
         Fail(tmp, staged.st_dev);
       try {
@@ -1547,6 +1595,10 @@ struct Runner {
       if (close(std::exchange(final.n, -1)))
         Fail(dst);
     }
+    const auto deliveredDigest = receipt ? hash.Finish() : std::string();
+    if (!expectedDigest.empty() && deliveredDigest != expectedDigest)
+      throw std::runtime_error(dst + ((replacement || newFileDigest) ? ": publication bytes differ from the confirmed comparison"
+                                                  : ": publication bytes do not match the verified resumed copy"));
     mode_t expectedMode = staged.st_mode;
     if (backing.fat && (PlainCopy() || recoverableMove)) {
       // FAT derives execute bits from the filename, not from fchmod. Use
@@ -1566,13 +1618,6 @@ struct Runner {
         !SameEntry(opened, finalStat))
       throw std::runtime_error(dst + ": published file changed");
     VerifyMoveMetadata(staged, finalStat, dst);
-    // Some userspace drivers cannot retire an unlinked inode safely while
-    // descriptors still reference it. Finish all stage reads before unlink.
-    if (backing.userland) {
-      metadata.Unset();
-      if (input.n >= 0 && close(std::exchange(input.n, -1)))
-        Fail(tmp);
-    }
     if (fstatat(parent, leaf.c_str(), &opened, AT_SYMLINK_NOFOLLOW))
       Fail(tmp, staged.st_dev);
     if (!SameEntry(opened, staged))
@@ -1597,7 +1642,7 @@ struct Runner {
         throw;
       }
     }
-    if (extPrecisionLost) {
+    if (extPrecisionLost || partialCopy || replacement || newFileDigest) {
       FD stageRead(dup(input.n)), finalRead(dup(verify.n));
       if (stageRead.n < 0 || finalRead.n < 0)
         Fail(dst, staged.st_dev);
@@ -1625,6 +1670,13 @@ struct Runner {
       if (!SameEntry(staged, stageNow) || !SameEntry(staged, stageNamed))
         throw std::runtime_error(tmp + ": staging changed during readback");
     }
+    // Some userspace drivers cannot retire an unlinked inode safely while
+    // descriptors still reference it. Finish all stage reads before unlink.
+    if (backing.userland) {
+      metadata.Unset();
+      if (input.n >= 0 && close(std::exchange(input.n, -1)))
+        Fail(tmp);
+    }
     Outcome(src).detail = stagingDetail;
     if (unlinkat(parent, leaf.c_str(), 0)) {
       const int error = errno;
@@ -1635,9 +1687,9 @@ struct Runner {
     }
     if (extPrecisionLost)
       CopyNotice(src, "Haiku EXT stored the modification time with whole-second precision.");
-    if (receipt) {
+    if (captureReceipt) {
       auto &row = Outcome(src, dst);
-      row.deliveredSha256 = hash.Finish();
+      row.deliveredSha256 = deliveredDigest;
       row.deliveredRevision = FileRevisionKey(finalStat);
     }
     return finalStat;
@@ -1702,6 +1754,14 @@ struct Runner {
       throw;
     }
   }
+  void VerifyComparedBytes(const std::string &path, const struct stat &revision,
+                           const std::string &expected) {
+    Sha256 digest;
+    ReadLocalFile(path, revision,
+        [&](const char *bytes, size_t n) { digest.Update(bytes, n); }, {h.proceed});
+    if (digest.Finish() != expected)
+      throw std::runtime_error(path + ": file contents differ from the comparison. Update stopped.");
+  }
   bool CopyEntry(const std::string &src, std::string &dst, unsigned depth,
                  bool &folder, KeptMatch &kept, bool retryConflict, struct stat &retrySource) {
     Check();
@@ -1720,7 +1780,12 @@ struct Runner {
       h.fileSize(src, st.st_size);
     struct stat before {};
     bool existed = Exists(dst, &before);
-    if (comparedFile && existed)
+    if (replacement) {
+      if (!existed || !SameLocalRevision(before, replacement->target))
+        throw std::runtime_error(dst + ": destination changed since comparison; not replaced.");
+      VerifyComparedBytes(src, st, replacement->sourceDigest);
+      VerifyComparedBytes(dst, before, replacement->targetDigest);
+    } else if (comparedFile && existed)
       throw std::runtime_error(dst + ": destination now exists; not replaced");
     CheckSourceDevice(st.st_dev);
     if (existed && (deferCompletion || guardedJob->copyForArchiveMove))
@@ -1746,7 +1811,7 @@ struct Runner {
       if (backingDevices.at(parent.st_dev).fuseExfat)
         throw std::runtime_error(src + ": this exFAT driver cannot store private per-entry permissions; source retained.");
     }
-    bool keepBoth = false;
+    bool keepBoth = false, backupReplace = false;
     const auto offer = approvedMatches.find(src);
     const bool pendingKeep = offer != approvedMatches.end() && offer->second.keepBoth &&
                              offer->second.destination == dst;
@@ -1928,6 +1993,7 @@ struct Runner {
       else if (!parentDirectory.HasExactLeaf(Leaf(dst)))
         reason = dst + ": replacement name does not match a confirmed directory entry";
       if (!reason.empty()) {
+        if (replacement) throw std::runtime_error(reason);
         if (!ChooseSeparate(src, dst, st, before, reason, &kept))
           return false;
         keepBoth = true;
@@ -1939,7 +2005,17 @@ struct Runner {
             throw std::runtime_error(dst + ": NTFS directory durability is unavailable; "
                                          "existing files were left untouched. Copy to an unused name.");
         }
-        if (!Allow(dst, src, st, before, keepBoth, kept))
+        const bool offerBackup = PlainCopy() && !guardedJob->adapterStage &&
+            !deferred && (!comparedFile || replacement) && !retryConflict && !partialCopy && !depth &&
+            guardedJob->sources.size() == 1 && guardedJob->expectedArchiveSets.empty() &&
+            guardedJob->resumeSources.empty() && S_ISREG(st.st_mode) && S_ISREG(before.st_mode) &&
+            before.st_uid == geteuid() && before.st_nlink == 1 &&
+            backingDevices.at(st.st_dev).fixedLocalBfs && backingDevices.at(before.st_dev).fixedLocalBfs;
+        if (replacement) {
+          if (!offerBackup)
+            throw std::runtime_error(dst + ": this file cannot be updated with a verified local backup.");
+          backupReplace = true;
+        } else if (!Allow(dst, src, st, before, keepBoth, kept, offerBackup, backupReplace))
           return false;
         if (keepBoth)
           existed = false;
@@ -1961,20 +2037,40 @@ struct Runner {
         throw std::runtime_error(src + ": source changed before copying");
       }
     }
-    // Keep staging on the target volume without extending a possibly
-    // maximum-length destination leaf.
-    if (!StagingSpaceAvailable(parent, 0))
-      Fail(parentPath);
     const bool publishNewFile =
         S_ISREG(st.st_mode) && (existed || keepBoth || !h.privateStaging);
-    RecoveryRecord recovery("copy", parentPath, ".listi-copy-", src, dst);
+    const auto &sourceVolume = backingDevices.at(st.st_dev);
+    const auto &targetVolume = backingDevices.at(parentIdentity.st_dev);
+    const bool fixedBfs = sourceVolume.fixedLocalBfs && targetVolume.fixedLocalBfs;
+    const bool eligible = PlainCopy() && !guardedJob->adapterStage && !deferred &&
+        guardedJob->sources.size() == 1 && !depth && !existed && !keepBoth &&
+        !retryConflict && S_ISREG(st.st_mode) && fixedBfs;
+    if (partialCopy && (!eligible || src != partialCopy->source || dst != partialCopy->destination ||
+        Key(parentIdentity) != Key(partialCopy->parentIdentity)))
+      throw std::runtime_error("Reviewed partial copy no longer has its original local destination.");
+    const bool allowCheckpoint = eligible && !comparedFile && st.st_size >= kLargeBfsCopySize;
+    // Check again in the normal worker after destination admission. A
+    // known shortage does not even create a recovery record or a part.
+    if (allowCheckpoint)
+      RequireNewBfsCopySpace(st.st_size, ReadStagingSpace(parent));
+    else if (!partialCopy && !StagingSpaceAvailable(parent, 0))
+      Fail(parentPath);
+    const bool useJournalSlot = !copyPlanId.empty() && PlainCopy() && !depth && !existed &&
+        !keepBoth && !retryConflict && fixedBfs && S_ISREG(st.st_mode);
+    RecoveryRecord recovery = partialCopy ? RecoveryRecord(*partialCopy)
+        : RecoveryRecord("copy", parentPath, ".listi-copy-", src, dst, {}, copyPlanId,
+                         useJournalSlot ? &reusableJournal : nullptr);
     const auto &tmp = recovery.Stage();
     const auto leaf = Leaf(tmp);
-    FD out(-1), stagedInput(-1);
+    FD out(-1), stagedInput(-1), stageLock(-1);
+    std::unique_ptr<HeldEntry> backupHolder, capturedOriginal;
+    bool uncertainCapture = false;
+    std::optional<VerifiedBfsBackup> backup;
     BNode stagedMetadata;
     struct stat stagingIdentity{};
-    bool bound = false, published = false;
-    const bool measure = h.activeCopyClock && PlainCopy() && S_ISREG(st.st_mode);
+    bool bound = false, published = false, retainedCheckpoint = false;
+    ResumeCounts resumeCounts;
+    const bool measure = !partialCopy && h.activeCopyClock && PlainCopy() && S_ISREG(st.st_mode);
     const int64_t started = measure ? h.activeCopyClock() : 0;
     try {
       if (S_ISLNK(st.st_mode)) {
@@ -1987,8 +2083,8 @@ struct Runner {
             fstatat(parent, leaf.c_str(), &stagingIdentity, AT_SYMLINK_NOFOLLOW))
           Fail(tmp);
       } else {
-        out.n = openat(parent, leaf.c_str(),
-                       O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        out.n = openat(parent, leaf.c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC |
+                       (partialCopy ? O_NONBLOCK : O_CREAT | O_EXCL), 0600);
         if (out.n < 0 && recoverableMove && backingDevices.at(parentIdentity.st_dev).fat) {
           const int createError = errno;
           fs_info info{};
@@ -2000,8 +2096,27 @@ struct Runner {
         if (out.n < 0 || fstat(out.n, &stagingIdentity))
           Fail(tmp);
       }
+      if (partialCopy || allowCheckpoint) {
+        // Keep the lock after the copy descriptor closes and through publication.
+        if (flock(out.n, LOCK_EX | LOCK_NB) == 0)
+          stageLock.n = std::exchange(out.n, -1);
+        if (stageLock.n >= 0)
+          out.n = dup(stageLock.n);
+        if (stageLock.n >= 0 && out.n < 0)
+          Fail(tmp);
+      }
+      if (partialCopy) {
+        if (stageLock.n < 0 || !S_ISREG(stagingIdentity.st_mode) ||
+            stagingIdentity.st_crtime != partialCopy->stageIdentity.st_crtime ||
+            FileRevisionKey(stagingIdentity) != partialCopy->stageRevision)
+          throw std::runtime_error("Copy part is busy or changed. Check local paths again.");
+        recovery.ConfirmCopyCheckpoint(*partialCopy);
+        RequirePartialResumeSpace(st.st_size, stagingIdentity.st_size, ReadStagingSpace(parent));
+        retainedCheckpoint = true;
+      }
       bound = true;
-      recovery.Advance(RecoveryPhase::Writing, &stagingIdentity);
+      if (!partialCopy)
+        recovery.Advance(RecoveryPhase::Writing, &stagingIdentity);
       CheckDestinationDevice(stagingIdentity.st_dev);
       if (out.n >= 0)
         CheckCreationAccess(out.n, stagingIdentity, st, tmp);
@@ -2133,7 +2248,43 @@ struct Runner {
             PermissionNotice(src);
         } else {
           beginPayload();
-          CopyBytes(in.n, out.n, src, tmp, true, st.st_dev, stagingIdentity.st_dev, digest);
+          if (partialCopy) {
+            if (Exists(dst))
+              throw std::runtime_error(dst + ": destination now exists; not replaced");
+            const auto initial = stagingIdentity.st_size;
+            Tick(src, initial);
+            resumeCounts = ResumeCopyPart(in.n, out.n, partialCopy->checkpoint,
+                partialCopy->stageRevision, [&] { Check(); }, [&](size_t bytes) { Tick(src, bytes); },
+                [&] {
+                  RequirePartialResumeSpace(opened.st_size, initial, ReadStagingSpace(parent));
+                });
+          } else {
+            const auto checkpointAt = st.st_size / 4;
+            off_t written = 0;
+            std::function<void(size_t)> afterWrite;
+            if (stageLock.n >= 0) {
+              afterWrite = [&](size_t bytes) {
+                written += bytes;
+                if (!retainedCheckpoint && written >= checkpointAt) {
+                  Check();
+                  if (fsync(parent)) Fail(parentPath, stagingIdentity.st_dev);
+                  recovery.SaveCopyCheckpoint(CaptureCopyCheckpoint(
+                      in.n, out.n, FileRevisionKey(opened), [&] { Check(); }));
+                  retainedCheckpoint = true;
+                }
+              };
+            }
+            std::function<void()> checkSpace;
+            if (allowCheckpoint) {
+              checkSpace = [&] {
+                // Other writers might have consumed space since the empty
+                // stage was created. The normal stage cleanup still applies.
+                RequireNewBfsCopySpace(opened.st_size, ReadStagingSpace(parent));
+              };
+            }
+            CopyBytes(in.n, out.n, src, tmp, true, st.st_dev, stagingIdentity.st_dev,
+                      digest, afterWrite, checkSpace);
+          }
           struct stat after;
           if (fstat(in.n, &after))
             Fail(src, st.st_dev);
@@ -2141,6 +2292,7 @@ struct Runner {
             if (kept) throw StaleKeepBoth();
             throw std::runtime_error(src + ": source changed while copying");
           }
+          if (retainedCheckpoint) Check();
           SetMoveOwner(out.n, st, tmp);
           const bool useSourceMode = copyAttributes();
           GuardSourceDirectories();
@@ -2183,6 +2335,42 @@ struct Runner {
       if (fatFileMove && !sourceMime.empty() && !copyInstead &&
           !ProbeFatName(parentDirectory, tmp, dst, stagingIdentity.st_dev))
         OfferFatCopy(src, dst, "BEOS:TYPE");
+      if (partialCopy && Exists(dst))
+        throw std::runtime_error(dst + ": destination now exists; not replaced");
+      if (backupReplace) {
+        backupHolder = std::make_unique<HeldEntry>(parent, parentPath, Leaf(dst), "",
+                                                   HeldEntry::Access::VisibleBackup);
+        retrySource = {};
+        ++mutations; // Even a cancelled confirmation leaves the backup on disk.
+        backup = SaveBfsRevision(parent, Leaf(dst), before, *backupHolder, h);
+        auto &row = Outcome(src, dst);
+        row.status = "partial";
+        row.detail = "Verified backup: " + backup->path + ". No new destination published.";
+        CopyConflict confirm{src, dst, "", st.st_size, before.st_size,
+                             st.st_mtime, before.st_mtime, true, {}, {}};
+        confirm.offerBackup = true;
+        confirm.verifiedBackup = backup->path;
+        if (replacement) {
+          // The comparison confirmation authorized this exact pair and backup.
+          // Verify the two retained byte streams before displacing the old name.
+          struct stat saved;
+          if (lstat(backup->path.c_str(), &saved)) Fail(backup->path);
+          VerifyComparedBytes(backup->path, saved, replacement->targetDigest);
+          VerifyComparedBytes(tmp, staged, replacement->sourceDigest);
+          VerifyComparedBytes(src, st, replacement->sourceDigest);
+          Check();
+        } else if (h.copyConflict(confirm) != Decision::BackupReplace)
+          throw Cancelled();
+        parentDirectory.Verify();
+        backup->Verify();
+        if (lstat(src.c_str(), &current) || !SameEntry(current, st))
+          throw std::runtime_error(src + ": source changed after backup; not published.");
+        if (!StagingSpaceAvailable(parent, staged.st_size)) Fail(dst);
+      }
+      if (newFileDigest) {
+        VerifyComparedBytes(tmp, staged, *newFileDigest);
+        VerifyComparedBytes(src, st, *newFileDigest);
+      }
       recovery.PrepareCopyPublication();
       Guard();
       struct stat currentTarget;
@@ -2191,10 +2379,24 @@ struct Runner {
       if (currentTarget.st_dev != stagingIdentity.st_dev ||
           currentTarget.st_ino != stagingIdentity.st_ino)
         throw std::runtime_error(tmp + ": staging identity changed before publication");
+      if (backup) {
+        parentDirectory.RequireExactLeaf(Leaf(dst));
+        // Do not capture over a predictable name in the visible backup directory:
+        // it has been open to its owner for the entire confirmation dialog.
+        capturedOriginal = std::make_unique<HeldEntry>(backupHolder->DirectoryDescriptor(),
+            backupHolder->DirectoryPath(), Leaf(dst), "", HeldEntry::Access::BackupOriginal);
+        capturedOriginal->Take(before, &uncertainCapture, parent);
+        capturedOriginal->Flush({});
+        parentDirectory.Flush();
+        Outcome(src).detail = "Verified backup: " + backup->path +
+            ". Captured entry: " + capturedOriginal->Location() + ".";
+      }
       if (publishNewFile) {
         try {
           staged = PublishNewFile(src, dst, tmp, parentDirectory, stagedInput,
-                                  stagedMetadata, staged, published, ntfsPlainCopy, st.st_dev, kept);
+                                  stagedMetadata, staged, published, ntfsPlainCopy, st.st_dev, kept,
+                                  replacement ? replacement->sourceDigest :
+                                  newFileDigest ? *newFileDigest : resumeCounts.verifiedSha256);
         } catch (...) {
           auto &row = Outcome(src);
           if (published && row.status == "partial")
@@ -2244,6 +2446,14 @@ struct Runner {
         throw std::runtime_error(dst + ": published, but recovery bookkeeping failed: " + error.what());
       }
       Done(src, dst, staged);
+      if (partialCopy) {
+        auto &detail = Outcome(src, dst).detail;
+        if (!detail.empty()) detail += " ";
+        detail += "Source suffix: " + std::to_string(resumeCounts.payloadBytes) +
+            " bytes; verification reads: " +
+            std::to_string(resumeCounts.verificationBytes + uint64_t(staged.st_size) * 2) +
+            " bytes; exclusive publication: " + std::to_string(staged.st_size) + " bytes.";
+      }
       if (measure && staged.st_size > 0) {
         const auto elapsed = h.activeCopyClock() - started;
         if (staged.st_dev != guardedJob->expectedDestination.device ||
@@ -2261,15 +2471,29 @@ struct Runner {
         if (!detail.empty()) detail += " ";
         detail += std::string("Kept both by rule: ") + LabelsFor(kept->rule).matched + ".";
       }
+    } catch (const PartialResumeSpaceError &) {
+      // The estimate refused before the first change. Leave the saved
+      // journal byte-for-byte unchanged, not marked as an attempted write.
+      throw;
     } catch (const RemovableCopyInterrupted &error) {
       retrySource = {};
-      recovery.NoteFailure(false);
+      if (!partialCopy || bound) recovery.NoteFailure(false);
       // The mount may still answer cached lookups or hang on cleanup. Never
       // remove a similarly named stage by path on a reconnected disk.
       if (bound && !published)
         throw RemovableCopyInterrupted(UnconfirmedStage(tmp) + ". " + error.what(), error.folder);
       throw;
     } catch (...) {
+      if (backupHolder) {
+        auto &row = Outcome(src);
+        row.status = row.status == "unprocessed" ? "partial" : row.status;
+        const auto note = backup ? "Verified backup: " + backup->path :
+            "Backup not confirmed; inspect " + backupHolder->DirectoryPath();
+        if (row.detail.find(note) == std::string::npos) row.detail += " " + note + ".";
+        if (capturedOriginal && (capturedOriginal->HasEntry() || uncertainCapture) &&
+            row.detail.find(capturedOriginal->Location()) == std::string::npos)
+          row.detail += " Inspect possible captured entry: " + capturedOriginal->Location() + ".";
+      }
       if (published) retrySource = {};
       bool cancelled = false;
       try { throw; }
@@ -2279,13 +2503,13 @@ struct Runner {
           CheckRemovableFailure(error);
         } catch (const RemovableCopyInterrupted &lost) {
           retrySource = {};
-          recovery.NoteFailure(false);
+          if (!partialCopy || bound) recovery.NoteFailure(false);
           if (bound && !published)
             throw RemovableCopyInterrupted(UnconfirmedStage(tmp) + ". " + lost.what(), lost.folder);
           throw;
         }
       } catch (...) {}
-      recovery.NoteFailure(cancelled);
+      if (!partialCopy || bound) recovery.NoteFailure(cancelled);
       const auto device = backingDevices.find(stagingIdentity.st_dev);
       if (device != backingDevices.end() && device->second.removable) {
         try {
@@ -2297,6 +2521,13 @@ struct Runner {
         }
       }
       struct stat current;
+      if (partialCopy || (retainedCheckpoint && !published)) {
+        // A later check revalidates the record and stage; never clean up a
+        // reviewed stage on refusal or cancel. Publishing state stays ambiguous.
+        retrySource = {};
+        if (bound && !published) UnconfirmedStage(tmp);
+        throw;
+      }
       if (!published) {
         // Release every descriptor owned by this transfer before attempting
         // to unlink an unpublished userspace-filesystem stage.
@@ -2408,7 +2639,8 @@ struct Runner {
   void Execute(const Job &job) {
     guardedJob = &job;
     const bool named =
-        job.action == Action::Duplicate || job.action == Action::Link;
+        job.action == Action::Duplicate || job.action == Action::Link ||
+        (comparedFile && job.action == Action::Copy && !job.entryName.empty());
     for (const auto &source : job.sources) {
       std::string target;
       if (job.action == Action::Rename)
@@ -2480,8 +2712,17 @@ struct Runner {
       Outcome("").status = "completed";
       return;
     }
+    if (h.saveCopyPlan && job.sources.size() > 1 &&
+        resumeWitnesses.size() == job.sources.size() &&
+        backingDevices.at(job.expectedDestination.device).localBfs &&
+        std::all_of(backingDevices.begin(), backingDevices.end(), [](const auto &entry) {
+          return entry.second.localBfs && !entry.second.removable;
+        }))
+      copyPlanId = h.saveCopyPlan(resumeWitnesses);
     for (auto &source : job.sources) {
       Check();
+      if (!copyPlanId.empty()) h.beginPlannedRoot(source);
+      ++startedRoots;
       copied.clear();
       recoverableMove = fatFileMove = copyInstead = false;
       sourceMime.clear();
@@ -2489,6 +2730,7 @@ struct Runner {
       deferCompletion = job.action == Action::Move;
       try {
         guardedSource = source;
+        if (!job.resumeSources.empty()) comparedFile = &job.resumeSources.at(source);
         if (deferred) comparedFile = &deferred->Source(source).revision;
         const bool transfer = job.action == Action::Copy || job.action == Action::Move ||
                               job.action == Action::Duplicate;
@@ -2600,13 +2842,13 @@ struct Runner {
           result.completed++;
           continue;
         }
-        std::string destination = Join(Canonical(job.destination), named ? job.entryName : leaf);
+        std::string destination = Join(CanonicalLocalCopyPath(job.destination),
+                                       named ? job.entryName : leaf);
         if (S_ISDIR(sourceStat.st_mode)) {
           const auto slash = destination.find_last_of('/');
-          const auto parent = Canonical(slash == 0 ? "/" : destination.substr(0, slash));
-          const auto from = Canonical(source);
-          if (parent == from ||
-              parent.compare(0, from.size() + 1, from + "/") == 0)
+          const auto parent = CanonicalLocalCopyPath(slash == 0 ? "/" : destination.substr(0, slash));
+          const auto from = CanonicalLocalCopyPath(source);
+          if (IsCopyIntoSource(parent, from))
             throw std::runtime_error(
                 "Cannot copy or move a directory inside itself");
         }
@@ -2664,8 +2906,24 @@ struct Runner {
               throw;
             }
           }
+          const bool segmented = reusableJournal.AwaitingReceipt(source);
+          if (segmented) {
+            auto &row = Outcome(source);
+            try {
+              h.confirmPlannedRoot(row);
+            } catch (const std::exception &error) {
+              row.status = "outcome unknown";
+              row.detail = error.what();
+              result.copyPlanUnconfirmed = true;
+              if (h.fileFailed) h.fileFailed(source, error.what());
+              throw;
+            }
+            reusableJournal.ConfirmReceipt(source);
+            if (h.fileDone) h.fileDone(source, destination);
+          }
           result.completedRoots.emplace_back(source, destination);
           result.completed++;
+          if (!segmented && !copyPlanId.empty()) h.confirmPlannedRoot(Outcome(source));
           if (h.fileDone)
             for (auto &entry : copied)
               h.fileDone(entry.first, entry.second.destination);
@@ -2691,6 +2949,7 @@ struct Runner {
           h.fileFailed(source, e.what());
         throw; // Later selected roots must not enter the disconnected mount.
       } catch (const std::runtime_error &e) {
+        if (result.copyPlanUnconfirmed) throw; // No later target may be touched.
         if (job.action == Action::Copy || job.action == Action::Move ||
             job.action == Action::Duplicate) {
           try {
@@ -2759,12 +3018,16 @@ Hooks VirtualTransferHooks(Job &job, const Hooks &hooks) {
   return guarded;
 }
 } // namespace
-static Result RunLocal(const Job &, const Hooks &, const struct stat *, const DeferredCopy * = nullptr);
+static Result RunLocal(const Job &, const Hooks &, const struct stat *, const DeferredCopy * = nullptr,
+                       const PartialCopyReview * = nullptr, const ComparedReplacement * = nullptr,
+                       const std::string *newFileDigest = nullptr);
 Result Run(const Job &j, const Hooks &h) {
   if (j.localHistory)
     return RunFileHistory(j, h);
   if (j.action == Action::BulkRename || j.action == Action::UndoBulkRename)
     return RunBulkRename(j, h);
+  if (j.action == Action::ConvertText)
+    return RunTextConversion(j, h);
   if (j.action == Action::ConvertImage)
     return RunImageConversion(j, h);
   if (j.action == Action::CreateArchive || j.action == Action::ExtractArchive ||
@@ -2811,17 +3074,45 @@ Result Run(const Job &j, const Hooks &h) {
 
 // Synchronous, in-process only: use the regular staged copier but never
 // reinterpret a compared regular file as a directory, link or replacement.
-Result RunComparedCopy(const Job &j, const Hooks &h, const struct stat &revision) {
+static Result RunComparedNewFile(const Job &j, const Hooks &h, const struct stat &revision,
+                                 const std::string *newFileDigest) {
   if (j.action != Action::Copy || j.sources.size() != 1 || !S_ISREG(revision.st_mode)
       || j.expectedDestination.device < 0 || !j.checkDestinationWindow)
     throw std::runtime_error("Invalid comparison copy request.");
-  return RunLocal(j, h, &revision);
+  return RunLocal(j, h, &revision, nullptr, nullptr, nullptr, newFileDigest);
+}
+Result RunComparedCopy(const Job &j, const Hooks &h, const struct stat &revision) {
+  return RunComparedNewFile(j, h, revision, nullptr);
+}
+Result RunComparedSyncCopy(const Job &j, const Hooks &h, const struct stat &revision,
+                           const std::string &digest) {
+  if (digest.size() != 64) throw std::runtime_error("Missing comparison digest.");
+  return RunComparedNewFile(j, h, revision, &digest);
+}
+Result RunComparedReplacement(const Job &job, const Hooks &hooks, const struct stat &source,
+                              const ComparedReplacement &replacement) {
+  if (job.action != Action::Copy || job.sources.size() != 1 || !job.checkDestinationWindow ||
+      !job.expectedSources.count(job.sources.front()) || job.expectedDestination.device < 0 ||
+      !S_ISREG(source.st_mode) || !S_ISREG(replacement.target.st_mode))
+    throw std::runtime_error("Invalid comparison update request.");
+  return RunLocal(job, hooks, &source, nullptr, nullptr, &replacement);
 }
 Result RunDeferredCopy(const Job &job, const Hooks &hooks, const DeferredCopy &plan) {
   return RunLocal(job, hooks, nullptr, &plan);
 }
-static Result RunLocal(const Job &j, const Hooks &h, const struct stat *revision, const DeferredCopy *plan) {
-  Runner r{h, revision, plan};
+Result RunPartialCopy(const PartialCopyReview &review, const Hooks &hooks) {
+  Job job;
+  job.sources = {review.source};
+  job.destination = ParentLocation(review.destination);
+  job.expectedSources.emplace(review.source,
+      NodeIdentity{int32_t(review.sourceIdentity.st_dev), review.sourceIdentity.st_ino});
+  job.expectedDestination = {int32_t(review.parentIdentity.st_dev), review.parentIdentity.st_ino};
+  return RunLocal(job, hooks, &review.sourceIdentity, nullptr, &review);
+}
+static Result RunLocal(const Job &j, const Hooks &h, const struct stat *revision,
+                       const DeferredCopy *plan, const PartialCopyReview *partialCopy,
+                       const ComparedReplacement *replacement, const std::string *newFileDigest) {
+  Runner r{h, revision, plan, partialCopy, replacement, newFileDigest};
   try {
     if (j.action == Action::Move) {
       Job move = j;
@@ -2844,7 +3135,10 @@ static Result RunLocal(const Job &j, const Hooks &h, const struct stat *revision
     else if (r.result.outcomes.size() == 1)
       r.Problem(r.result.outcomes.front().source, e.what());
   }
+  try { r.reusableJournal.Close(); }
+  catch (const std::exception &e) { r.AddError(e.what()); }
   r.FlushOutcome();
+  r.SaveInterruptedRemainder(j);
   return std::move(r.result);
 }
 } // namespace Listi

@@ -10,6 +10,7 @@
 #include <Invoker.h>
 #include <sys/utsname.h>
 #include "MainWindow.h"
+#include "LinkedPanels.h"
 #include "PhotoCalendar.h"
 #include "MediaFolderKindWindow.h"
 #include "MediaOrganizer.h"
@@ -31,6 +32,7 @@
 #include <MenuItem.h>
 #include <PopUpMenu.h>
 #include "LayoutIntroduction.h"
+#include "OfflineGuide.h"
 #include "AlbumWindow.h"
 #include "SpokenCommands.h"
 #include "FolderPlayer.h"
@@ -45,6 +47,7 @@
 #include "AttributePreviewWindow.h"
 #include "RecoveryReviewWindow.h"
 #include "FlatView.h"
+#include "QuickNameWindow.h"
 #include "MainWindowMenu.h"
 #include "DuplicateReview.h"
 #include "ApplicationServices.h"
@@ -56,6 +59,7 @@
 #include "PaneContextMenu.h"
 #include "ArchiveEditor.h"
 #include "FolderCompare.h"
+#include "SelectedFileInspectionWindow.h"
 #include "PropertiesWindow.h"
 #include "OpenWith.h"
 #include "SavedNavigationController.h"
@@ -63,9 +67,12 @@
 #include <FindDirectory.h>
 #include <Path.h>
 #include "SearchWindow.h"
+#include "OfflineCatalog.h"
 #include "PathListPanel.h"
+#include "ClipboardLock.h"
 #include "ShelfController.h"
 #include "ShelfWindow.h"
+#include "ShelfCollections.h"
 #include "ImagePreview.h"
 #include "InspectorEditor.h"
 #include "InlineAction.h"
@@ -73,6 +80,7 @@
 #include "Pane.h"
 #include "PaneSidebar.h"
 #include "PanelTools.h"
+#include "ShelfCollectionTab.h"
 #include "TerminalDock.h"
 #include "ViewVisibility.h"
 #include "VirtualFile.h"
@@ -118,16 +126,12 @@ void ShowQuitBlocker(const char *text) {
 }
 
 namespace {
-class CLIQuitAlert : public BAlert {
+class CloseAlert : public BAlert {
 public:
-  CLIQuitAlert(BMessenger recipient, uint32 command, bool wholeApp)
-      : BAlert("Close CLI sessions?",
-               wholeApp
-                   ? "Listi has open CLI sessions. Closing them stops their shells and may interrupt running commands."
-                   : "This window has open CLI sessions. Closing them stops their shells and may interrupt running commands.",
-               "Cancel", wholeApp ? "Close CLI and quit" : "Close CLI and window",
-               nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT),
-        result(new BMessage(command), recipient) {
+  CloseAlert(BMessenger recipient, BMessage *message, const char *title,
+             const char *description, const char *action)
+      : BAlert(title, description, "Cancel", action, nullptr,
+               B_WIDTH_AS_USUAL, B_WARNING_ALERT), result(message, recipient) {
     SetShortcut(0, B_ESCAPE);
     SetDefaultButton(ButtonAt(0));
   }
@@ -140,7 +144,11 @@ private:
 } // namespace
 
 BMessenger ConfirmClosingCLIs(BMessenger recipient, uint32 command, bool wholeApp) {
-  auto *alert = new CLIQuitAlert(recipient, command, wholeApp);
+  auto *alert = new CloseAlert(recipient, new BMessage(command), "Close CLI sessions?",
+      wholeApp
+          ? "Listi has open CLI sessions. Closing them stops their shells and may interrupt running commands."
+          : "This window has open CLI sessions. Closing them stops their shells and may interrupt running commands.",
+      wholeApp ? "Close CLI and quit" : "Close CLI and window");
   BMessenger target(alert);
   alert->ShowPrompt();
   return target;
@@ -171,10 +179,10 @@ bool CheckSharedQuitBlockers() {
 }
 
 namespace {
-constexpr uint32 kConfirmWindowCLIQuit = 'wccl';
+constexpr uint32 kConfirmWindowCLIQuit = 'wccl', kConfirmBackgroundCopy = 'wcbc';
 std::atomic<int> browserCount{0};
 class MainWindow : public Listi::WorkingWindow {
-  BMessenger overview, guide;
+  BMessenger overview, decisions, liveJobs, guide;
   uint64_t observedGitHubEpoch = Listi::gitHubEpoch.load();
   uint64_t observedFtpChanges = Listi::ftpSnapshotChanges.load();
   uint64_t observedGitHubChanges = Listi::GitHubObservations::changes.load();
@@ -190,13 +198,14 @@ class MainWindow : public Listi::WorkingWindow {
   BrowserOpener openBrowser;
   Preferences prefs;
   BMessenger service;
-  BMessenger searchWindow;
+  BMessenger searchWindow, recentlyModifiedWindow, quickNameWindow;
   Listi::SavedNavigationController savedNavigation;
   std::array<Pane *, 2> panes{};
   Listi::ShelfController shelf{BMessenger(this), panes};
   MainWindowMenu *menu = new MainWindowMenu();
   Listi::WorkspaceToolbar toolbar{*this, *menu, prefs};
   Listi::WorkspaceSplit *split;
+  Listi::LinkedPanels *linked = new Listi::LinkedPanels();
   OperationQueue queue{BMessenger(this)};
   InlineAction *actionArea = new InlineAction(BMessenger(this),
                                              [this] { toolbar.Refresh(true); });
@@ -212,6 +221,7 @@ class MainWindow : public Listi::WorkingWindow {
   BMessenger cliQuitAlert;
   bool closeCLIOnQuit = false;
   bool operationsWindowSuspended = false;
+  Listi::BackgroundCopyClose backgroundCopyClose;
 
   void PublishPlaces() {
     for (auto pane : panes)
@@ -256,7 +266,21 @@ class MainWindow : public Listi::WorkingWindow {
     if (id > 0)
       terminalDock->UpdateTabLabel(side, split->Panel(side).FolderBar().DescribeTab(id));
   }
+  bool LinkableWorkspace() const {
+    return prefs.workspace == Workspace::tviskipt && !split->QuickView() &&
+        split->Panel(0).Current() == PanelPage::Files && split->Panel(1).Current() == PanelPage::Files;
+  }
+  Listi::LinkedPanels::Tabs ActiveTabs() const {
+    return {split->Panel(0).FolderBar().ActiveId(), split->Panel(1).FolderBar().ActiveId()};
+  }
+  void UpdateRenameCorrection() {
+    const int side = split->Source();
+    queue.SetCorrectableRename(split->Panel(side).Current() == PanelPage::Files
+        ? fileOperations.CorrectableRename(*panes[side]) : 0);
+  }
   void UpdateTransferTarget() {
+    UpdateRenameCorrection();
+    if (linked->Active()) linked->Update(panes, ActiveTabs(), LinkableWorkspace());
     // Wait for the initial folder read so its progress does not erase the notice.
     if (!detachedWorkNotice.empty() && !panes[0]->IsScanning()) {
       panes[0]->ShowStatus(detachedWorkNotice.c_str());
@@ -383,7 +407,7 @@ class MainWindow : public Listi::WorkingWindow {
     split->ApplyWorkspace();
     terminalDock->SetPositionAvailable(!prefs.IsEinn());
     queue.SetCompact(prefs.SinglePane());
-    queue.SetSeparateWindow(prefs.operationsInWindow && !operationsWindowSuspended);
+    ApplyOperationsPresentation();
     if (switchSize) {
       const auto saved = einn ? einnFrame : wideFrame;
       if (saved.IsValid()) {
@@ -410,6 +434,11 @@ class MainWindow : public Listi::WorkingWindow {
     if (!actionArea->Pending())
       split->Focus();
     Save();
+  }
+  void SyncRenameShortcut() {
+    const auto &binding = Preferences::RenameBindings[prefs.renameBinding];
+    auto *item = menu->FindItem(uint32(kRename));
+    item->SetShortcut(binding.key, binding.modifiers);
   }
   void Apply() {
     for (auto p : panes) {
@@ -588,9 +617,75 @@ class MainWindow : public Listi::WorkingWindow {
     target->Activate();
   }
 
+  void HandleNamedFolderLayout(const BMessage &message) {
+    const int32 side = message.GetInt32("side", -1);
+    if (side < 0 || side > 1 || PromptBlocksCommand()) return;
+    Pane &pane = *panes[side];
+    try {
+      if (sessionLayout)
+        throw std::runtime_error("Use the main browser window to save or apply a remembered folder layout.");
+      const auto [device, inode] = pane.FolderIdentity();
+      if (split->Panel(side).Current() != PanelPage::Files || !pane.LocationValid() ||
+          std::string(pane.Path()) != message.GetString("folder", "") ||
+          device != message.GetInt64("device", -1) || inode != message.GetInt64("inode", -1))
+        throw std::runtime_error("The folder changed. Choose its layout again.");
+
+      if (message.what == kSaveFolderLayout) {
+        const auto view = pane.CaptureFolderLayout();
+        BMessage accepted(message);
+        accepted.what = kFolderLayoutNamed;
+        accepted.AddInt32("mode", view.mode);
+        view.StoreDetails(accepted);
+        AskInline("Save this folder layout under a new name:", "Save layout", accepted, "");
+        return;
+      }
+      if (message.what == kFolderLayoutNamed) {
+        const std::string raw = message.GetString("name", "");
+        std::string name;
+        try {
+          name = ProfileName(raw);
+          if (prefs.namedFolderLayouts.count(name))
+            throw std::runtime_error("That layout name is in use. Choose a new name:");
+        } catch (const std::runtime_error &error) {
+          BMessage retry(message);
+          retry.RemoveName("name");
+          AskInline(error.what(), "Save layout", retry, raw.c_str());
+          return;
+        }
+        if (prefs.namedFolderLayouts.size() >= 4096)
+          throw std::runtime_error("Named folder layout limit reached.");
+        FolderView view;
+        view.mode = message.GetInt32("mode", 0);
+        view.LoadDetails(message);
+        prefs.namedFolderLayouts.emplace(name, std::move(view));
+        for (auto panel : panes) panel->SetNamedFolderLayouts(prefs.namedFolderLayouts);
+        pane.ShowStatus("Named folder layout saved.");
+      } else {
+        auto found = prefs.namedFolderLayouts.find(message.GetString("layout", ""));
+        if (found == prefs.namedFolderLayouts.end())
+          throw std::runtime_error("That named folder layout is no longer available.");
+        if (prefs.folderViews.size() >= 4096 && !prefs.folderViews.count(pane.Path()))
+          throw std::runtime_error("Folder view limit reached.");
+        pane.ApplyFolderLayout(found->second);
+        prefs.folderViews[pane.Path()] = found->second;
+        for (auto panel : panes) panel->SetFolderViews(prefs.folderViews);
+      }
+      Save();
+    } catch (const std::exception &error) {
+      pane.ShowStatus(error.what());
+    }
+  }
+
   bool HandleNavigation(BMessage *m) {
     const int source = split->Source();
     switch (m->what) {
+    case Listi::kLinkPanelRoots:
+      if (linked->Active()) linked->Unlink();
+      else if (LinkableWorkspace()) linked->Link(panes, ActiveTabs());
+      break;
+    case Listi::kReturnLinkedRoots:
+      if (LinkableWorkspace()) linked->Return(panes);
+      break;
     case kFilePanelFavorite:
     case kFilePanelFavoriteNamed:
       try {
@@ -642,6 +737,31 @@ class MainWindow : public Listi::WorkingWindow {
         PostMainWindowNotice(e.what());
       }
       break;
+    case Listi::kPastePathPanel: try {
+      auto &panel = split->Panel(source);
+      auto &pane = *panes[source];
+      if (panel.Current() != PanelPage::Files || !pane.LocationValid() ||
+          pane.IsSearchList() || pane.IsScanning() || pane.Path()[0] != '/')
+        throw std::runtime_error("Open a local working folder first.");
+      std::string text;
+      {
+        Listi::ClipboardLock lock(be_clipboard);
+        const auto *data = be_clipboard->Data();
+        const void *bytes = nullptr;
+        ssize_t size = 0;
+        if (!data || data->FindData("text/plain", B_MIME_TYPE, &bytes, &size) != B_OK ||
+            size <= 0 || size_t(size) > Listi::MaxPastedPathBytes)
+          throw std::runtime_error("Copy a plain-text list of paths (up to 1 MiB) first.");
+        text.assign(static_cast<const char *>(bytes), size_t(size));
+      }
+      panel.OpenPathList({}, pane.Path(), Listi::PathListFormat::Lines, std::move(text));
+      split->RefreshPanels();
+      split->Focus();
+      break;
+    } catch (const std::exception &e) {
+      PostMainWindowNotice(e.what());
+      break;
+    }
     case Listi::kImportLineList:
     case Listi::kImportPathList: try {
       if (pathListFolder && pathListFolder->IsShowing()) {
@@ -713,6 +833,18 @@ class MainWindow : public Listi::WorkingWindow {
         PublishPlaces();
       }
       break;
+    case Listi::kQuickName: {
+      const int32 pane = m->GetInt32("pane", source);
+      if (pane >= 0 && pane < 2)
+        Listi::OpenQuickName(BMessenger(this), quickNameWindow, pane, panes[pane]->Path());
+      break;
+    }
+    case Listi::kRecentlyModified: {
+      const int32 pane = m->GetInt32("pane", source);
+      if (pane >= 0 && pane < 2)
+        Listi::OpenRecentlyModified(BMessenger(this), recentlyModifiedWindow, pane);
+      break;
+    }
     case Listi::kFlatView:
       split->OpenFlat(shelf.Model());
       break;
@@ -748,6 +880,9 @@ class MainWindow : public Listi::WorkingWindow {
       PostMainWindowNotice(e.what());
       break;
     }
+    case kOfflineCatalog:
+      Listi::OpenOfflineCatalog(panes[source]->Path());
+      break;
     case kSearch:
       if (prefs.IsSmidja()) {
         split->OpenSearch(savedNavigation.SearchStore());
@@ -779,7 +914,8 @@ class MainWindow : public Listi::WorkingWindow {
         Save();
       }
       panes[which]->MessageReceived(m);
-      Activate();
+      if (backgroundCopyClose.Backgrounded()) RaiseWindow();
+      else Activate();
       split->Focus();
       break;
     }
@@ -826,6 +962,11 @@ class MainWindow : public Listi::WorkingWindow {
     case kPreviewSelection:
       if (m->GetInt32("pane", -1) == split->Source() || split->HasPanelPreview())
         split->UpdatePreviews();
+      break;
+    case kSaveFolderLayout:
+    case kFolderLayoutNamed:
+    case kApplyFolderLayout:
+      HandleNamedFolderLayout(*m);
       break;
     case kPaneDisplay:
       split->RememberPaneDisplay(*m);
@@ -883,6 +1024,7 @@ class MainWindow : public Listi::WorkingWindow {
     case kSharedPreferences: {
       const Preferences before = prefs;
       prefs.ApplyShared(*m);
+      if (before.renameBinding != prefs.renameBinding) SyncRenameShortcut();
       if (!prefs.embeddedPlayback) Listi::StopFolderPlayback(folderPlayer);
       if (!before.selectionAction.HasSameData(prefs.selectionAction)) toolbar.SyncSelectionAction();
       BMessage changes = prefs.SharedChanges(&before);
@@ -890,10 +1032,11 @@ class MainWindow : public Listi::WorkingWindow {
       changes.RemoveName("alwaysFolderTabs");
       changes.RemoveName("operationsInWindow");
       changes.RemoveName("commanderKeys");
+      changes.RemoveName("renameBinding");
       changes.RemoveName("shortcutHints");
       if (!prefs.shortcutHints) HideShortcutHint();
       changes.RemoveName("dismissMediaHint"); // Visibility only; no directory rescan needed.
-      queue.SetSeparateWindow(prefs.operationsInWindow && !operationsWindowSuspended);
+      ApplyOperationsPresentation();
       if (!changes.IsEmpty())
         Apply();
       else if (before.alwaysFolderTabs != prefs.alwaysFolderTabs)
@@ -909,6 +1052,7 @@ class MainWindow : public Listi::WorkingWindow {
         be_app->PostMessage(&delta);
       }
       prefs.ApplyDialog(*m);
+      SyncRenameShortcut();
       if (!prefs.shortcutHints) HideShortcutHint();
       if (!prefs.embeddedPlayback) Listi::StopFolderPlayback(folderPlayer);
       Apply();
@@ -946,11 +1090,14 @@ public:
         .AddGroup(B_HORIZONTAL, 0)
           .Add(toolbar.Left(), 0).Add(terminalSplit).Add(toolbar.Right(), 0)
         .End()
+        .Add(linked, 0)
         .Add(folderPlayer, 0)
         .Add(actionArea, 0)
         .Add(queue.View(), 0)
         .Add(toolbar.Bottom(), 0)
         .Add(shortcutHint, 0);
+    AddShortcut('F', B_COMMAND_KEY | B_OPTION_KEY, new BMessage(Listi::kQuickName));
+    AddShortcut('U', B_COMMAND_KEY | B_SHIFT_KEY, new BMessage(Listi::kRecentlyModified));
     // Child visibility must not impose a transient maximum on the window.
     // Apply after attachment: Haiku replaces layout explicit-data proxies.
     GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
@@ -963,9 +1110,12 @@ public:
           return RunCommanderAction(action, focus);
         }));
 
+    SyncRenameShortcut();
     Apply();
     PublishPlaces();
     split->Focus();
+    static std::once_flag restartHistory;
+    std::call_once(restartHistory, [this] { queue.TakeRestartUndo(); });
     ++browserCount;
     if (request.workingSet) {
       const auto &savedWindow = *request.workingSet;
@@ -1018,12 +1168,27 @@ public:
           detachedWorkNotice += "CLI not transferred. Check the original window.";
         }
       }
-    } else if (!request.path.empty())
-      panes[split->Source()]->Navigate(request.path.c_str());
+    } else if (!request.path.empty()) {
+      const int side = split->Source();
+      panes[side]->Navigate(request.path.c_str());
+      if (request.stdinPaths) {
+        split->Panel(side).OpenPathList({}, request.path, request.nulPaths ? Listi::PathListFormat::Nul : Listi::PathListFormat::Lines,
+                                       std::move(request.stdinPaths), true);
+        split->RefreshPanels();
+        split->Focus();
+      }
+    }
   }
   ~MainWindow() override {
+    if (quickNameWindow.IsValid())
+      quickNameWindow.SendMessage(B_QUIT_REQUESTED);
+    if (recentlyModifiedWindow.IsValid()) {
+      BMessage close(B_QUIT_REQUESTED);
+      recentlyModifiedWindow.SendMessage(&close, (BHandler *)nullptr, 0);
+    }
     stop_watching(BMessenger(this));
-    --browserCount;
+    if (--browserCount == 0)
+      queue.SaveRestartUndo();
     BMessage closed(kBrowserClosed);
     closed.AddInt64("id", WindowId());
     be_app->PostMessage(&closed);
@@ -1052,8 +1217,17 @@ public:
                            ? dynamic_cast<BView *>(target) : CurrentFocus();
       split->FollowFocus(receiver);
     }
+    // Haiku applies header sorting inside its native MouseUp handler.
+    Pane *sortedPane = nullptr;
+    if (message->what == B_MOUSE_UP) {
+      auto *receiver = dynamic_cast<BView *>(target);
+      if (receiver && receiver->Name() && strcmp(receiver->Name(), "title_view") == 0)
+        for (auto *pane : panes)
+          if (pane->FileListContains(receiver)) sortedPane = pane;
+    }
     const bool quitting = message->what == B_QUIT_REQUESTED;
     BWindow::DispatchMessage(message, target);
+    if (sortedPane) sortedPane->RememberChangedSort();
     if (!quitting)
       UpdateTransferTarget();
   }
@@ -1073,18 +1247,26 @@ public:
     RefreshMenuCommands();
   }
   void RefreshMenuCommands() {
+    menu->FindItem(Listi::kLinkPanelRoots)->SetEnabled(LinkableWorkspace());
+    menu->FindItem(Listi::kLinkPanelRoots)->SetMarked(linked->Active());
+    menu->FindItem(Listi::kReturnLinkedRoots)->SetEnabled(linked->Active());
     const auto &pane = *panes[split->Source()];
     const char *path = pane.Path();
     const auto page = split->Panel(split->Source()).Current();
+    menu->SetCollectionRules(savedNavigation.Searches(), page == PanelPage::Collection
+        ? BMessenger(split->Panel(split->Source()).Page(page)) : BMessenger());
     const bool flat = page == PanelPage::Flat;
     const auto &bar = split->Panel(split->Source()).FolderBar();
     const bool filePage = page == PanelPage::Files;
+    menu->FindItem(kPreviewProjectTemplate)->SetEnabled(filePage && pane.LocationValid() && !pane.IsScanning() && !pane.IsSearchList() && pane.Path()[0] == '/' && pane.FolderIdentity().second >= 0);
     menu->FindItem(kPeekFolder)->SetEnabled(filePage && Listi::CanPeekSelectedFolder(pane));
     const bool localFolder = filePage && pane.LocationValid() && !pane.IsSearchList() && path[0] == '/';
+    menu->FindItem(Listi::kPastePathPanel)->SetEnabled(localFolder && !pane.IsScanning());
     for (auto command : {Listi::kAlbumView, Listi::kAudiobooksView, Listi::kPodcastsView})
       menu->FindItem(command)->SetEnabled(localFolder);
     menu->FindItem(Listi::kFolderPlay)->SetEnabled(localFolder && prefs.embeddedPlayback);
     menu->FindItem(kPhotoCalendar)->SetEnabled(localFolder);
+    menu->FindItem(kPhotoCalendarRecursive)->SetEnabled(localFolder);
     const bool canOrganize = localFolder && !pane.IsScanning() && pane.FolderIdentity().second >= 0;
     menu->FindItem(Listi::kOrganizeMedia)->SetEnabled(canOrganize);
     menu->FindItem(Listi::kDownloadSubtitles)->SetEnabled(canOrganize &&
@@ -1093,6 +1275,9 @@ public:
         !pane.IsScanning() && pane.FolderIdentity().second >= 0);
     menu->FindItem(Listi::kBrowseSelection)->SetEnabled(filePage && !split->SelectionView() &&
         !actionArea->Pending() && Listi::SelectionQuickView::CanOpen(pane));
+    menu->FindItem(kInspectFilePair)->SetEnabled(filePage && !actionArea->Pending() &&
+        Listi::SelectedPairForInspection(pane).has_value());
+    menu->FindItem(kSelectDngFamily)->SetEnabled(filePage && pane.CanSelectDngFamily());
     for (uint32 preset : {kMusicColumns, kMailColumns}) {
       auto *item = menu->FindItem(preset);
       const int64 revision = filePage ? pane.ColumnPresetRevision(preset) : -1;
@@ -1105,6 +1290,10 @@ public:
     }
     menu->FindItem(kFileBoard)->SetEnabled(filePage && pane.LocationValid() &&
         !pane.IsSearchList() && path[0] == '/');
+    auto *filterSelection = menu->FindItem(kSelectFilter);
+    auto *useFilter = new BMessage(kSelectFilter);
+    filterSelection->SetEnabled(filePage && pane.BindFilterSelection(*useFilter));
+    filterSelection->SetMessage(useFilter);
     menu->SetTabDestinations(WindowId(), split->Source(), bar.ActiveId(), filePage);
     const auto &other = *panes[1 - split->Source()];
     menu->FindItem(kCheckCopy)->SetEnabled(!prefs.SinglePane() && split->AllowsCommand(kCheckCopy) &&
@@ -1123,6 +1312,9 @@ public:
     menu->FindItem(Listi::kTabReopen)->SetEnabled(filePage && bar.CanReopen());
     menu->FindItem(Listi::kTabAlways)->SetMarked(prefs.alwaysFolderTabs);
     const auto selectedPath = pane.SelectedPath();
+    menu->FindItem(kReviewBeforeMove)->SetEnabled(filePage && pane.SelectionRevision() >= 0 &&
+        !selectedPath.empty() && selectedPath.front() == '/' && pane.SelectedFolder().empty() &&
+        !pane.IsSearchList());
     menu->FindItem(kFindSimilar)->SetEnabled(filePage && !selectedPath.empty() &&
         selectedPath.front() == '/' && pane.SelectedFolder().empty());
     menu->FindItem(kSelectedBrowser)->SetEnabled(filePage && !pane.SelectedFolder().empty());
@@ -1140,7 +1332,93 @@ public:
                          canSaveClipboard, undo, undoStep, redo, redoStep);
   }
 
-  bool CheckQuitBlockers() {
+  void PresentQueueEvents() {
+    for (auto &done : queue.TakeEvents(prefs.copyCompletionSound)) {
+      if (done.what == kOperationErrorDismissed) {
+        for (auto *p : panes)
+          p->MessageReceived(&done);
+        continue;
+      }
+      queue.PresentEvent(done);
+      if (done.what != kJobDone)
+        continue;
+      clipboard.JobFinished(done);
+      fileOperations.JobFinished(done);
+      UpdateRenameCorrection();
+      if (queue.ErrorDismissed(done.GetInt64("operation", 0),
+                               done.GetString("onlyFailedFile", "")))
+        done.AddBool("errorDismissed", true);
+      for (auto p : panes)
+        p->MessageReceived(&done);
+      shelf.Refresh();
+    }
+    SetLiveVolumeJobs(queue.LiveVolumeJobs());
+  }
+
+  bool BackgroundCopyBlocked() {
+    return operationsWindowSuspended || clipboard.Busy() || HasCLIs() ||
+        actionArea->Pending() || PreferencesOpenFor(BMessenger(this)) ||
+        savedNavigation.Saving() || !EditorsAllowClose();
+  }
+
+  bool EditorsAllowClose() {
+    return split->FloatingInspectorAllowsQuit() && InspectorEditorsAllowQuit(this);
+  }
+
+  bool OfferBackgroundCopy() {
+    if (backgroundCopyClose.PromptPending()) return true;
+    const auto work = queue.WorkForWindowClose();
+    if (work != Listi::CloseWork::LocalCopies || BackgroundCopyBlocked())
+      return false;
+    const int64 ticket = backgroundCopyClose.Offer(work);
+    if (!ticket) return false;
+    auto *answer = new BMessage(kConfirmBackgroundCopy);
+    answer->AddInt64("ticket", ticket);
+    auto *alert = new CloseAlert(BMessenger(this), answer, "Continue local copies?",
+        "The file browser will be hidden. Your copies and their results will stay in "
+        "Operations. Use Show browser to reopen this window.", "Continue in Operations");
+    alert->ShowPrompt();
+    return true;
+  }
+
+  void ConfirmBackgroundCopy(BMessage &message) {
+    const auto ticket = message.GetInt64("ticket", 0);
+    if (message.IsSourceRemote() || !backgroundCopyClose.MatchesPrompt(ticket)) return;
+    const bool accepted = message.GetInt32("which", 0) == 1;
+    if (!backgroundCopyClose.Confirm(ticket, accepted, queue.WorkForWindowClose(),
+                                    accepted && BackgroundCopyBlocked(), [this] {
+          queue.SetSeparateWindow(true);
+          return queue.SetOwnerBackgrounded(true);
+        })) {
+      if (accepted) {
+        ApplyOperationsPresentation();
+        ShowQuitBlocker("This window cannot continue in Operations. Check its open work and try again.");
+      }
+      return;
+    }
+    SetBackgroundOperations(true);
+    Hide();
+  }
+
+  void ApplyOperationsPresentation() {
+    queue.SetSeparateWindow(backgroundCopyClose.SeparateOperations(prefs.operationsInWindow,
+                                                                  operationsWindowSuspended));
+    if (backgroundCopyClose.Backgrounded() && !operationsWindowSuspended)
+      queue.SetOwnerBackgrounded(true);
+  }
+
+  void RaiseWindow() override {
+    if (backgroundCopyClose.Backgrounded()) {
+      backgroundCopyClose.Restore();
+      if (IsHidden()) Show();
+      queue.SetOwnerBackgrounded(false);
+      SetBackgroundOperations(false);
+      ApplyOperationsPresentation();
+    }
+    WorkingWindow::RaiseWindow();
+  }
+
+  bool CheckQuitBlockers(bool windowClose = false) {
     if (PreferencesOpenFor(BMessenger(this))) {
       ShowQuitBlocker("Apply or close this window's preferences first.");
       return false;
@@ -1151,10 +1429,11 @@ public:
     }
     if (queue.Busy() || clipboard.Busy()) {
       queue.Show();
+      if (windowClose && OfferBackgroundCopy()) return false;
       ShowQuitBlocker("File operations are pending. Let them finish or cancel them in Operations. For a waiting job, use Cancel selected.");
       return false;
     }
-    if (!split->FloatingInspectorAllowsQuit() || !InspectorEditorsAllowQuit(this)) {
+    if (!EditorsAllowClose()) {
       ShowQuitBlocker("This window's editor has unsaved changes or is busy. Check the editor before closing this window.");
       return false;
     }
@@ -1163,7 +1442,7 @@ public:
 
   void SuspendOperationsWindow(bool suspend) {
     operationsWindowSuspended = suspend;
-    queue.SetSeparateWindow(prefs.operationsInWindow && !operationsWindowSuspended);
+    ApplyOperationsPresentation();
   }
 
   bool HasCLIs() const { return terminalDock->HasSessions(); }
@@ -1175,8 +1454,10 @@ public:
   }
 
   bool QuitRequested() override {
+    if (!operationsWindowSuspended && backgroundCopyClose.PromptPending())
+      return false;
     const bool closeCLI = std::exchange(closeCLIOnQuit, false);
-    if (!CheckQuitBlockers())
+    if (!CheckQuitBlockers(true))
       return false;
     if (browserCount == 1) {
       if (!CheckSharedQuitBlockers())
@@ -1241,6 +1522,19 @@ public:
       }
       return;
     }
+    if (m->what == kConfirmBackgroundCopy) {
+      ConfirmBackgroundCopy(*m);
+      return;
+    }
+    if (m->what == kRestoreCopyOwner) {
+      if (!m->IsSourceRemote() && backgroundCopyClose.Backgrounded()) {
+        RaiseWindow();
+        if (m->GetBool("dismissOperations", false) && prefs.operationsInWindow &&
+            !operationsWindowSuspended)
+          queue.Collapse();
+      }
+      return;
+    }
     if (m->what == kConfirmWindowCLIQuit) {
       cliQuitAlert = {};
       if (m->GetInt32("which", 0) == 1)
@@ -1269,6 +1563,8 @@ public:
     }
     if (m->what == kNewBrowser || m->what == kSelectedBrowser) {
       auto &pane = *panes[split->Source()];
+      if (m->what == kSelectedBrowser && split->Panel(split->Source()).Current() == PanelPage::Collection)
+        return;
       std::string path = m->what == kNewBrowser ? pane.SearchRoot() : pane.SelectedFolder();
       if (!path.empty() && openBrowser)
         openBrowser({path, {}, Frame().LeftTop() + BPoint(24, 24)});
@@ -1297,6 +1593,25 @@ public:
       }
       return;
     }
+    if (m->what == Listi::kApplyCollectionRule) {
+      if (PromptBlocksCommand()) return;
+      const auto &panel = split->Panel(split->Source());
+      BMessenger expected;
+      BMessage requested, current;
+      if (m->FindMessage("rule", &requested) != B_OK) return;
+      const auto *rule = savedNavigation.Searches().Find(requested.GetString("name", ""));
+      if (panel.Current() != PanelPage::Collection ||
+          m->FindMessenger("collection", &expected) != B_OK ||
+          expected != BMessenger(panel.Page(PanelPage::Collection)) ||
+          !rule || !rule->WriteTo(current) || !current.HasSameData(requested, true, true)) {
+        PostMainWindowNotice("The collection or saved rule changed. Choose the rule again.");
+        return;
+      }
+      auto &page = *panel.Page(PanelPage::Collection);
+      if (rule->IsCollectionSizeRule()) Listi::ApplyCollectionSizeRule(page, rule->request);
+      else if (rule->IsCollectionNameRule()) Listi::ApplyCollectionNameRule(page, rule->request.expression);
+      return;
+    }
     if (m->what == Listi::kSendSelection) {
       if (PromptBlocksCommand()) return;
       const auto side = split->Source();
@@ -1307,7 +1622,12 @@ public:
         if (m->FindMessage("configured", &requested) != B_OK ||
             std::none_of(actions.begin(),actions.end(),[&](const auto &action){return requested.HasSameData(action);}))
           throw std::runtime_error("This selection action has been changed or removed.");
-        if (split->Panel(side).Current() != PanelPage::Files || pane.IsScanning() || !pane.LocationValid())
+        const auto &panel = split->Panel(side);
+        if (panel.Current() == PanelPage::Collection) {
+          Listi::SendSelection(requested, Listi::SelectedCollectionDocuments(*panel.Page(PanelPage::Collection)));
+          return;
+        }
+        if (panel.Current() != PanelPage::Files || pane.IsScanning() || !pane.LocationValid())
           throw std::runtime_error("Select files in a ready local file panel.");
         const auto &model = pane.ExportModel();
         std::vector<Listi::SelectionDocument> files;
@@ -1319,7 +1639,10 @@ public:
           throw std::runtime_error("Refresh the panel and select the files again.");
         Listi::SendSelection(requested, files);
       } catch (const std::exception &error) {
-        pane.ShowStatus(error.what());
+        if (split->Panel(side).Current() == PanelPage::Collection)
+          PostMainWindowNotice(error.what());
+        else
+          pane.ShowStatus(error.what());
       }
       return;
     }
@@ -1349,6 +1672,10 @@ public:
     }
     if (HandleFolderTab(*m) || HandleWindowAction(m))
       return;
+    if (m->what == Listi::kOpenOfflineGuide) {
+      Listi::OpenOfflineGuide(m->GetString("chapter", "index.md"));
+      return;
+    }
     if (m->what == kAboutListi) {
       std::string text = "Listi " LISTI_PACKAGE_VERSION "\nBuild: " LISTI_BUILD_ID;
       struct utsname os {};
@@ -1363,6 +1690,7 @@ public:
       for (int i = 0; i < (prefs.SinglePane() ? 1 : 2); ++i) {
         text += i == 0 ? "\nPanel 1: " : "\nPanel 2: ";
         switch (split->Panel(i).Current()) {
+        case PanelPage::Collection: text += "Saved collection"; break;
         case PanelPage::Imported: text += "Imported path list"; break;
         case PanelPage::Flat: text += "Flat View"; break;
         case PanelPage::Search: text += "Search"; break;
@@ -1507,8 +1835,53 @@ public:
       else PostMainWindowNotice("Open a second file panel to preview history here.");
       return;
     }
+    if (m->what == Listi::kOpenDecisions) {
+      decisions = Listi::OpenWindowOverview(*this, decisions, Listi::WindowOverviewMode::Decisions);
+      return;
+    }
+    if (m->what == Listi::kAttendDecision) {
+      auto request = m->GetInt64("request", 0);
+      if (request && request == queue.PendingDecision()) {
+        if (!backgroundCopyClose.Backgrounded()) RaiseWindow();
+        queue.Show();
+      }
+      return;
+    }
+    if (m->what == Listi::kOpenLiveJobs) {
+      liveJobs = Listi::OpenWindowOverview(*this, liveJobs, Listi::WindowOverviewMode::LiveJobs);
+      return;
+    }
+    if (m->what == Listi::kAttendLiveJob) {
+      if (!m->IsSourceRemote() && m->GetInt64("owner", 0) == WindowId()) {
+        PresentQueueEvents();
+        if (queue.SelectLiveVolumeJob(m->GetInt64("operation", 0))) {
+          if (!backgroundCopyClose.Backgrounded()) RaiseWindow();
+          queue.Show();
+        }
+      }
+      return;
+    }
     if (m->what == Listi::kOpenWindowOverview) {
       overview = Listi::OpenWindowOverview(*this, overview);
+      return;
+    }
+    if (m->what == Listi::kOpenShelfCollectionTab) {
+      if (PromptBlocksCommand()) return;
+      try {
+        const auto store = Listi::ShelfCollections::SettingsFile();
+        const auto saved = Listi::ShelfCollections::Load(store);
+        const auto *collection = saved.Find(m->GetString("collection", ""));
+        if (!collection)
+          throw std::runtime_error("That saved collection no longer exists.");
+        if (split->Panel(split->Source()).OpenCollection(*collection, store)) {
+          RefreshMenuCommands();
+          RaiseWindow();
+          split->RefreshPanels();
+          split->Focus();
+        }
+      } catch (const std::exception &e) {
+        PostMainWindowNotice(e.what());
+      }
       return;
     }
     if (m->what == kExternalTab) {
@@ -1522,8 +1895,12 @@ public:
       }
       split->Panel(side).FolderBar().OpenDirectory(path);
       RefreshTerminalTabLabel(side);
-      if (IsMinimized()) Minimize(false);
-      Activate();
+      if (backgroundCopyClose.Backgrounded()) {
+        RaiseWindow();
+      } else {
+        if (IsMinimized()) Minimize(false);
+        Activate();
+      }
       split->Focus();
       return;
     }
@@ -1628,7 +2005,7 @@ public:
     const Pane &destination = *panes[panelTransfer ? 1 - source : source];
     const bool needsOtherFolder = panelTransfer || m->what == kCreateLink ||
         m->what == kCreateArchive || m->what == kExtractArchive || m->what == kCompareFolders;
-    const bool needsCurrentFolder = writesHere || m->what == kBulkRename ||
+    const bool needsCurrentFolder = writesHere || m->what == kReviewBeforeMove || m->what == kBulkRename || m->what == kCorrectBulkRename ||
         m->what == kRename || m->what == kCompareFolders ||
         m->what == kCommand || m->what == Listi::kTerminalWindow;
     if ((needsOtherFolder && panes[prefs.SinglePane() ? source : 1 - source]->IsSearchList()) ||
@@ -1722,10 +2099,12 @@ public:
             prefs.SinglePane(),
             !prefs.SinglePane() &&
                 split->Panel(1 - owner).Current() == PanelPage::Files,
-            prefs.folderModes.count(panes[owner]->Path()),
+            prefs.folderViews.count(panes[owner]->Path()),
             savedNavigation.Places(), savedNavigation.CanEditPlaces());
         // Keep dispatch synchronous so a queued activation cannot redirect it.
-        if (result.command.what == Listi::kAddToShelf) {
+        if (result.conversion) {
+          queue.Enqueue(std::move(*result.conversion));
+        } else if (result.command.what == Listi::kAddToShelf) {
           shelf.Add(*panes[owner], result.shelfSources);
           if (result.command.GetBool(Listi::kMouseCommand, false)) HintMouseCommand(result.command.what);
         } else if (result.command.what == kRefresh) {
@@ -1801,34 +2180,33 @@ public:
       split->UpdatePreviews();
       break;
     case kQueueWake:
+      {
+        std::string label;
+        const auto request = queue.PendingDecision(&label);
+        SetPendingDecision(request, label);
+      }
       if (shortcutHintUntil && system_time() >= shortcutHintUntil) HideShortcutHint();
-      for (auto &done : queue.TakeEvents(prefs.copyCompletionSound)) {
-        if (done.what == kOperationErrorDismissed) {
-          for (auto *p : panes)
-            p->MessageReceived(&done);
-          continue;
-        }
-        queue.PresentEvent(done);
-        if (done.what != kJobDone)
-          continue;
-        clipboard.JobFinished(done);
-        if (queue.ErrorDismissed(done.GetInt64("operation", 0),
-                                 done.GetString("onlyFailedFile", "")))
-          done.AddBool("errorDismissed", true);
-        for (auto p : panes)
-          p->MessageReceived(&done);
-        shelf.Refresh();
+      PresentQueueEvents();
+      break;
+    case kPreviewProjectTemplate:
+      if (panel.Current() == PanelPage::Files && pane.LocationValid() && !pane.IsScanning() && !pane.IsSearchList() && pane.Path()[0] == '/' && pane.FolderIdentity().second >= 0) {
+        const auto text = pane.ExportModel().PreviewProjectTemplate(pane.Path());
+        (new BAlert("Project template preview", text.c_str(), "Close"))->Go(nullptr);
       }
       break;
     case kPeekFolder:
       if (panel.Current() == PanelPage::Files) Listi::PeekSelectedFolder(*this, pane);
       break;
     case kPhotoCalendar:
+    case kPhotoCalendarRecursive:
       if (panel.Current() == PanelPage::Files && pane.LocationValid() && !pane.IsSearchList() && pane.Path()[0] == '/')
-        Listi::OpenPhotoCalendar(this, pane.Path());
+        Listi::OpenPhotoCalendar(this, pane.Path(), m->what == kPhotoCalendarRecursive);
       break;
     case kShowJobs:
       queue.Show();
+      break;
+    case kReviewSavedJobs:
+      queue.Show(true);
       break;
     case kReviewRecovery:
       if (queue.Busy())
@@ -1837,11 +2215,23 @@ public:
         Listi::OpenRecoveryReview(Frame());
       break;
     case Listi::kFindDuplicates:
-      Listi::OpenDuplicateReview(panes[source]->Path());
+      if (panel.Current() != PanelPage::Collection) Listi::OpenDuplicateReview(panes[source]->Path());
       break;
     case kCompareFolders:
       OpenPanelFolderCompare(panes[0]->Path(), panes[1]->Path(),
                              panes[0]->BeginComparison(*panes[1]), panes[1]->BeginComparison(*panes[0]));
+      break;
+    case kInspectFilePair:
+      if (!PromptBlocksCommand()) {
+        try {
+          if (auto pair = Listi::SelectedPairForInspection(*panes[source]))
+            Listi::OpenSelectedFileInspection(std::move(*pair));
+          else
+            queue.ErrorInfo("Select exactly two local regular files in the active panel.");
+        } catch (const std::exception &error) {
+          queue.ErrorInfo(error.what());
+        }
+      }
       break;
     case kOpenPaths:
       m->AddMessenger("origin", BMessenger(this));
@@ -1862,7 +2252,8 @@ public:
                          : m->GetInt32("terminal lister", source);
       if (lister < 0 || lister > 1)
         break;
-      if (split->Panel(lister).Current() == PanelPage::History || panes[lister]->IsSearchList()) {
+      if (split->Panel(lister).Current() == PanelPage::History ||
+          split->Panel(lister).Current() == PanelPage::Collection || panes[lister]->IsSearchList()) {
         PostMainWindowNotice("Open a local folder before starting a terminal.");
         break;
       }
@@ -1881,7 +2272,8 @@ public:
       break;
     case Listi::kTerminalWindow:
     case kCommand: {
-      if (panel.Current() == PanelPage::History || !strcmp(pane.Path(), "@disks") ||
+      if (panel.Current() == PanelPage::History || panel.Current() == PanelPage::Collection ||
+          !strcmp(pane.Path(), "@disks") ||
           Listi::IsVirtual(pane.Path())) {
         PostMainWindowNotice("Open a local folder first.");
         break;

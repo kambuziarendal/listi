@@ -2,6 +2,7 @@
 #pragma once
 
 #include "FileOperation.h"
+#include "DisplayPathBytes.h"
 
 namespace Listi {
 // A successful private writer and a reserved public file are not completed
@@ -22,7 +23,7 @@ struct ArchiveCreationHistory {
 
   std::string Summary(bool cancelled, bool beforeStart, bool errors) const {
     std::string result = "Historical archive creation. Destination archive: " +
-        (destination.empty() ? "[unavailable]" : destination) +
+        (destination.empty() ? "[unavailable]" : DisplayPathBytes(destination)) +
         "\nSelected inputs: " + std::to_string(inputs) + "\n";
     if (beforeStart) result += "Cancelled before starting. ";
     else if (cancelled) result += "Archive creation cancelled. ";

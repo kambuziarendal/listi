@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "Pane.h"
+#include "DisplayPathBytes.h"
 #include "UnavailableVolume.h"
 #include "FileDetails.h"
 #include "FileGrid.h"
 #include "MillerColumns.h"
+#include "QuickNameFilter.h"
 #include "SearchWorker.h"
 #include "VirtualFile.h"
 #include <MessageRunner.h>
@@ -20,8 +22,12 @@ std::string Pane::LocationLabel() const {
   if (query == queries.end())
     return path.String();
   const auto &search = query->second;
-  return "Search: " + (search.name.empty() ? search.request.expression : search.name) +
-         " in " + search.request.root;
+  const char *kind = search.request.content ? "Content search: " : "Search: ";
+  std::string label = kind + (search.name.empty() ? search.request.expression : search.name) +
+      " in " + Listi::DisplayPathBytes(search.request.root);
+  if (!search.request.secondRoot.empty())
+    label += " and " + Listi::DisplayPathBytes(search.request.secondRoot);
+  return label;
 }
 
 BPoint Pane::ScrollPosition() {
@@ -102,15 +108,15 @@ Listi::PaneNavigationState Pane::CaptureNavigation() {
   state.history = history;
   state.pendingVisit = pendingVisit;
   state.queries = queries;
-  state.filter = filter->Text();
+  state.filter = nameFilter.Applied().Query();
+  state.filterMode = nameFilter.Applied().Mode();
   state.view = mode;
   state.workingSetView = workingSetView >= 0;
   state.folderView = restoredView >= 0 ? restoredView : prefs.PaneMode(id);
   state.sorting = Sorting();
-  if (mode == 0 && !state.location.empty() && state.location.front() == '/' &&
-      state.sorting.column >= 3 && size_t(state.sorting.column - 3) < attributeColumns.size())
-    state.sortAttribute = attributeColumns[state.sorting.column - 3];
-  else if (activePreset && state.sorting.column >= 3)
+  if (mode == 0) state.sortAttribute = AttributeForSort(state.sorting);
+  if (state.sorting.column == kFolderTotalColumn ||
+      (state.sortAttribute.empty() && activePreset && state.sorting.column >= 3))
     state.sorting = {}; // A temporary preset column has no saved slot.
   state.scroll = ScrollPosition();
   state.archiveVersion = entries.archiveVersion;
@@ -133,18 +139,6 @@ void Pane::RestoreNavigation(const Listi::PaneNavigationState &state) {
   restoredView = state.folderView >= 0 ? state.folderView : state.view;
   workingSetView = state.workingSetView ? state.view : -1;
   restoring = state;
-  if (!state.sortAttribute.empty()) {
-    auto field = std::find(attributeColumns.begin(), attributeColumns.end(), state.sortAttribute);
-    if (field != attributeColumns.end())
-      restoring->sorting.column = 3 + int32(field - attributeColumns.begin());
-    else if (attributeColumns.size() < 4) {
-      restoring->sorting.column = 3 + int32(attributeColumns.size());
-      attributeColumns.push_back(state.sortAttribute);
-    } else {
-      // All four slots are occupied. Reuse only the saved sort slot.
-      attributeColumns.at(state.sorting.column - 3) = state.sortAttribute;
-    }
-  }
   const int index = history.PendingTarget() >= 0 ? history.PendingTarget() : history.Position();
   StartNavigation(state.location, index >= 0 && history.At(index) == state.location ? index : -1,
                   false, true);
@@ -152,7 +146,8 @@ void Pane::RestoreNavigation(const Listi::PaneNavigationState &state) {
 
 void Pane::OpenSearchList(const Listi::SavedSearch &search) {
   if (search.request.root.empty() || search.request.root.front() != '/' ||
-      Listi::IsVirtual(search.request.root)) {
+      Listi::IsVirtual(search.request.root) || !search.request.ValidSecondRoot() ||
+      (search.live && !search.request.secondRoot.empty())) {
     ShowStatus("Choose a local folder for the search.");
     return;
   }
@@ -246,12 +241,13 @@ bool Pane::HandleQueryReply(BMessage &message) {
   if (rebuild) {
     ClearRows();
     std::string focus;
+    const auto &matcher = CurrentNameFilter();
     for (auto &row : queryRows) {
       const auto selected = state.selection.find(row->path);
       const auto identity = IdentityOf(*row);
       if (row->path == state.focused && identity == state.focusIdentity)
         focus = row->path;
-      entries.AddScanned(std::move(row), einn ? "" : filter->Text(),
+      entries.AddScanned(std::move(row), matcher,
                          selected != state.selection.end() && selected->second == identity);
     }
     Listi::RestoreWorkingMarks(entries, state);

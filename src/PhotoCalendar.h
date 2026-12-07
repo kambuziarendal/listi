@@ -3,5 +3,5 @@
 #include <string>
 class BWindow;
 namespace Listi {
-void OpenPhotoCalendar(BWindow *owner, const std::string &folder);
+void OpenPhotoCalendar(BWindow *owner, const std::string &folder, bool includeSubfolders);
 }

@@ -5,6 +5,8 @@
 #include <string_view>
 
 namespace Listi {
+enum class NameFilterMode { Literal, Glob, Regex };
+
 // Treat a malformed byte as a distinct literal, without reading past a name or
 // conflating it with another invalid filename.
 inline char32_t NextNameCharacter(std::string_view &text) {

@@ -1,5 +1,7 @@
 # Known limits
 
+For features demonstrated in a VM on a private package, check the [candidate status and tested user actions](../feature-status.md) before relying on them in the public alpha.
+
 **Removable FAT drives:** Finish the write, unmount every mounted volume on the drive and wait for Haiku to confirm before removing it. If Haiku reports the volume is busy, do not unplug it. A physical disconnect during Copy was followed by a kernel panic. Handling a returned I/O error or passing a clean-unmount test cannot establish what happens if the kernel itself stops responding. Do not deliberately repeat the disconnect test.
 
 | Situation | What to do or expect | Evidence and last relevant check |

@@ -110,6 +110,15 @@ bool Text(FileAttribute &a) {
     return false;
   }
 }
+constexpr size_t HexPreviewBytes = 32;
+std::string HexPreview(const uint8 *bytes, size_t count, bool truncated) {
+  std::ostringstream out;
+  out << "Hex:";
+  for (size_t i = 0; i < count; ++i)
+    out << ' ' << std::hex << std::setw(2) << std::setfill('0') << unsigned(bytes[i]);
+  if (truncated) out << " ...";
+  return out.str();
+}
 bool Equal(const FileAttribute &a, const FileAttribute &b) {
   return a.name == b.name && a.type == b.type && a.size == b.size &&
          a.bytes == b.bytes;
@@ -229,9 +238,19 @@ FileAttribute PropertySession::Attribute(const std::string &name) {
   Require(node.GetAttrInfo(name.c_str(), &info), "Read attribute information");
   a.type = info.type;
   a.size = info.size;
-  if (info.size < 0 || info.size > off_t(MaxValue)) {
-    a.text = "Large value: inspection only";
+  if (info.size < 0) {
+    a.text = "Size unknown; no preview";
     return a;
+  }
+  if (info.size > off_t(MaxValue)) {
+    uint8 prefix[HexPreviewBytes];
+    attr_info after;
+    if (node.ReadAttr(name.c_str(), info.type, 0, prefix, sizeof(prefix)) == sizeof(prefix) &&
+        node.GetAttrInfo(name.c_str(), &after) == B_OK && after.type == info.type && after.size == info.size)
+      a.text = HexPreview(prefix, sizeof(prefix), true);
+    else
+      a.text = "Preview unavailable; refresh to check again";
+    return a; // A partial preview is never an editable value.
   }
   a.bytes.resize(info.size);
   if (info.size && node.ReadAttr(name.c_str(), info.type, 0, a.bytes.data(),
@@ -243,16 +262,9 @@ FileAttribute PropertySession::Attribute(const std::string &name) {
   if (after.type != info.type || after.size != info.size)
     throw std::runtime_error("Attribute changed while reading. Refresh again.");
   a.editable = Text(a) && !Reserved(name);
-  if (a.text.empty() && !a.editable) {
-    std::ostringstream out;
-    out << "Hex:";
-    for (size_t i = 0; i < std::min<size_t>(32, a.bytes.size()); ++i)
-      out << ' ' << std::hex << std::setw(2) << std::setfill('0')
-          << unsigned(a.bytes[i]);
-    if (a.bytes.size() > 32)
-      out << " ...";
-    a.text = out.str();
-  }
+  if (a.text.empty() && !a.editable)
+    a.text = HexPreview(a.bytes.data(), std::min(HexPreviewBytes, a.bytes.size()),
+                        a.bytes.size() > HexPreviewBytes);
   return a;
 }
 std::string LocalFileDate(int64 seconds) {

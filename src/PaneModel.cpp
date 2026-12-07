@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "RenameDate.h"
 #include "NamePattern.h"
+#include "QuickNameFilter.h"
 #include <limits>
 #include <tuple>
 #include <stdexcept>
@@ -42,6 +43,35 @@ bool PaneModel::SelectSameFileType() {
         FileTypeKey(entry->name) == type)
       selection.insert(entry->path);
   anchor = focused;
+  return true;
+}
+bool PaneModel::SelectFilteredLocal(const Listi::QuickNameFilter &filter) {
+  if (searchRowsStale || !filter.Active() || !filter.Error().empty())
+    return false;
+  std::map<std::string, const PaneEntry *> matches;
+  for (const auto *entry : visible)
+    if (!entry->parent && !entry->unmountedDisk && !entry->path.empty() &&
+        entry->path.front() == '/' && entry->device >= 0 &&
+        entry->device <= std::numeric_limits<int32_t>::max() && entry->node >= 0 &&
+        filter.Matches(entry->name))
+      matches.emplace(entry->path, entry);
+
+  // Selection uses path keys. Do not mark a second row via a duplicate key
+  // when clearing the filter exposes previously hidden rows.
+  for (const auto &entry : entries) {
+    if (entry->parent) continue;
+    auto match = matches.find(entry->path);
+    if (match != matches.end() && match->second != entry.get())
+      matches.erase(match);
+  }
+  if (matches.empty())
+    return false;
+
+  std::vector<std::string> paths;
+  for (const auto *entry : visible)
+    if (!entry->parent && matches.count(entry->path))
+      paths.push_back(entry->path);
+  SetSelection(paths, matches.count(focused) ? focused : paths.front());
   return true;
 }
 size_t PaneModel::MatchPattern(const char *pattern, bool apply) {
@@ -104,7 +134,11 @@ void PaneModel::Add(std::unique_ptr<PaneEntry> entry) {
 }
 void PaneModel::AddScanned(std::unique_ptr<PaneEntry> entry, const char *query,
                            bool restoreSelection) {
-  if (Listi::MatchesNameFilter(entry->name.c_str(), query, entry->parent)) {
+  AddScanned(std::move(entry), Listi::QuickNameFilter(query), restoreSelection);
+}
+void PaneModel::AddScanned(std::unique_ptr<PaneEntry> entry,
+                           const Listi::QuickNameFilter &filter, bool restoreSelection) {
+  if (filter.Matches(entry->name, entry->parent)) {
     visible.push_back(entry.get());
     if (restoreSelection && !entry->parent)
       selection.insert(entry->path);
@@ -112,10 +146,14 @@ void PaneModel::AddScanned(std::unique_ptr<PaneEntry> entry, const char *query,
   entries.push_back(std::move(entry));
 }
 void PaneModel::Filter(const std::string &query) {
+  Filter(Listi::QuickNameFilter(query.c_str()));
+}
+void PaneModel::Filter(const Listi::QuickNameFilter &filter) {
+  if (!filter.Error().empty())
+    return;
   visible.clear();
   for (auto &entry : entries) {
-    if (Listi::MatchesNameFilter(entry->name.c_str(), query.c_str(),
-                                 entry->parent))
+    if (filter.Matches(entry->name, entry->parent))
       visible.push_back(entry.get());
     else {
       selection.erase(entry->path);
@@ -172,6 +210,25 @@ std::vector<std::string> PaneModel::SelectedFiles(const std::vector<PaneEntry *>
     result.push_back(row->path);
   }
   return result;
+}
+std::optional<Listi::SelectedInspectionPair>
+PaneModel::SelectedFilePair(const std::vector<PaneEntry *> &ordered) const {
+  if (searchRowsStale || selection.size() != 2) return std::nullopt;
+  Listi::SelectedInspectionPair pair {};
+  size_t count = 0;
+  for (const auto *row : ordered) {
+    if (row->parent || !IsSelected(row->path)) continue;
+    if (count == pair.size() || row->directory || row->kind != 0 || row->unmountedDisk ||
+        !row->sizeKnown || row->size < 0 || row->nativeModifiedNanos < 0 || row->nativeChangedNanos < 0 ||
+        row->device < 0 || row->node < 0 ||
+        row->path.empty() || row->path.front() != '/' ||
+        (count != 0 && row->path == pair[0].path))
+      return std::nullopt;
+    pair[count++] = {row->path, row->device, row->node, row->size,
+                     {static_cast<time_t>(row->modified), row->nativeModifiedNanos},
+                     {static_cast<time_t>(row->nativeChanged), row->nativeChangedNanos}};
+  }
+  return count == pair.size() ? std::optional(std::move(pair)) : std::nullopt;
 }
 std::map<std::string, Listi::NodeIdentity>
 PaneModel::SelectedLocalIdentities(size_t limit) const {

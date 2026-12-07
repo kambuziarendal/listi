@@ -200,7 +200,10 @@ void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const C
     if (++visited > 20000 || depth > 64)
       throw ScanLimit("Scan limit reached at " + from + ". Preview incomplete.");
     const auto outcome = pending(from);
-    if (outcome.status != "unprocessed") return;
+    if (outcome.status != "unprocessed") {
+      preview.notPending.Record(from);
+      return;
+    }
     // Unvisited root rows are seeded with the requested folder spelling, but
     // Execute resolves that folder before deriving its actual destination.
     if (!outcome.destination.empty() &&
@@ -225,6 +228,8 @@ void InspectCopyConflicts(const Job &job, const std::string &activeRoot, const C
       if (!destinationKnown) {
         if (destinationError != ENOENT || from == at.source || (root != roots.end() && root->second.destination.st_mode))
           unknown("destination unavailable");
+        else
+          preview.noDestination.Record(from);
         return;
       }
       if (root != roots.end()) {

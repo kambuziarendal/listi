@@ -2,6 +2,8 @@
 #include "CopyRulePreview.h"
 #include "AdaptiveColumnList.h"
 #include "ColumnRows.h"
+#include "DisplayPathBytes.h"
+#include "Utf8Prefix.h"
 #include <Button.h>
 #include <ColumnTypes.h>
 #include <LayoutBuilder.h>
@@ -12,10 +14,19 @@
 namespace Listi {
 namespace {
 constexpr uint32 kRefresh = 'cprf', kApply = 'cpap', kKeep = 'cpkb';
+std::string DescribeOmission(const CopyRulePreview::NotTested &entries, const char *reason) {
+  auto label = std::to_string(entries.count) + " " + reason;
+  if (!entries.count) return label;
+  const auto name = Leaf(entries.firstPath);
+  const auto keep = Utf8PrefixBytes(name, 28);
+  return label + " (e.g. " + DisplayPathBytes(name.substr(0, keep), PathByteDisplay::QuotedLiteral)
+      + (keep < name.size() ? "…" : "") + ")";
+}
+
 class PreviewWindow : public BWindow {
   std::shared_ptr<CopyRulePreview> state;
   AdaptiveColumnList *rows;
-  BStringView *status;
+  BStringView *status, *scope;
   BButton *close, *apply, *keep;
   BMessenger owner;
   BMessage applyRequest;
@@ -31,11 +42,15 @@ public:
     rows->SetSortingEnabled(false);
     const bool sizes = IsSizeRule(state->rule);
     for (const char *title : {"Source", "Destination", "Rule preview"})
-      rows->AddColumn(new BStringColumn(title, sizes ? 200 : 260, 80, 2000, B_TRUNCATE_MIDDLE), rows->CountColumns());
-    if (sizes)
+      rows->AddColumn(new BStringColumn(title, sizes ? 185 : 260, 80, 2000, B_TRUNCATE_MIDDLE), rows->CountColumns());
+    if (sizes) {
       for (const char *title : {"Source bytes", "Destination bytes"})
-        rows->AddColumn(new BStringColumn(title, 115, 85, 350, B_TRUNCATE_END), rows->CountColumns());
+        rows->AddColumn(new BStringColumn(title, 114, 85, 350, B_TRUNCATE_END), rows->CountColumns());
+      rows->AddColumn(new BStringColumn("Dest. minus source (bytes)", 166, 85, 350, B_TRUNCATE_END), rows->CountColumns());
+    }
     status = new BStringView("copy conflict preview status", "Checking remaining local conflicts…");
+    scope = new BStringView("copy rule scope", "");
+    scope->Hide();
     close = new BButton("cancel conflict preview", "Cancel preview", new BMessage(B_QUIT_REQUESTED));
     apply = new BButton("apply conflict preview", LabelsFor(state->rule).apply, new BMessage(kApply));
     keep = new BButton("keep both conflict preview", "Keep both for matches", new BMessage(kKeep));
@@ -43,7 +58,8 @@ public:
     if (state->rule == CopyRule::Identical) keep->Hide();
     apply->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6).SetInsets(B_USE_WINDOW_INSETS)
-        .Add(rows).Add(status).AddGroup(B_HORIZONTAL).AddGlue().Add(close).Add(keep).Add(apply).End();
+        .Add(rows).Add(scope).Add(status).AddGroup(B_HORIZONTAL).AddGlue().Add(close).Add(keep).Add(apply).End();
+    GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     BMessage tick(kRefresh);
     timer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, 100000);
@@ -70,6 +86,7 @@ public:
       if (submitted) { PostMessage(B_QUIT_REQUESTED); return; }
       apply->SetEnabled(false);
       keep->SetEnabled(false);
+      if (!scope->IsHidden(scope)) scope->Hide();
       ClearColumnRows(*rows);
       status->SetText("This conflict is no longer pending.");
       close->SetLabel("Close");
@@ -87,8 +104,20 @@ public:
           auto bytes = [](off_t size) { return size >= 0 ? std::to_string(size) : std::string("Unknown"); };
           row->SetField(new BStringField(bytes(pair.sourceBytes).c_str()), 3);
           row->SetField(new BStringField(bytes(pair.destinationBytes).c_str()), 4);
+          std::string difference = "Unknown";
+          if (pair.sourceBytes >= 0 && pair.destinationBytes >= 0) {
+            const auto delta = pair.destinationBytes - pair.sourceBytes;
+            difference = (delta > 0 ? "+" : "") + std::to_string(delta);
+          }
+          row->SetField(new BStringField(difference.c_str()), 5);
         }
         rows->AddRow(row);
+      }
+      if (state->error.empty() && (state->noDestination.count || state->notPending.count)) {
+        std::string detail = "Visited entries not tested: " + DescribeOmission(state->noDestination, "without a destination")
+            + ", " + DescribeOmission(state->notPending, "no longer pending") + ".";
+        scope->SetText(detail.c_str());
+        scope->Show();
       }
       status->SetText(state->error.empty()
           ? ("Snapshot: " + std::to_string(state->matchCount)

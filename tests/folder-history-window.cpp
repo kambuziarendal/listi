@@ -191,6 +191,11 @@ int main() {
     auto *left = dynamic_cast<BTextView *>(result->FindView("saved text"));
     auto *right = dynamic_cast<BTextView *>(result->FindView("current text"));
     assert(left && right && !left->IsEditable() && !right->IsEditable());
+    const auto *summary = dynamic_cast<BStringView *>(result->FindView("history text comparison"));
+    if (!error && saved == oldText && current == newText)
+      assert(summary && std::string(summary->Text()) == "First difference in displayed text: line 2.");
+    else
+      assert(!summary);
     assert(left->Text() == saved);
     if (error) assert(std::string(right->Text()).find(current) != std::string::npos);
     else assert(right->Text() == current);

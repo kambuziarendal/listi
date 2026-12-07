@@ -129,6 +129,29 @@ int main() {
     bounded.Complete(100 + i, bounded.At(i), true);
   }
   check(bounded.Back() == -1 && bounded.Forward() == 1, "bounded history stops at oldest retained visit");
+  NavigationHistory ranked;
+  auto openRanked = [&](const std::string &path, bool success = true) {
+    ranked.Begin(++serial, path);
+    ranked.Complete(serial, path, success);
+  };
+  for (const auto *path : {"A", "B", "A", "C", "C", "C"}) openRanked(path);
+  openRanked("missing", false);
+  check(ranked.RecentFolders() == std::vector<std::string>({"C", "A", "B"}) &&
+        ranked.FrequentFolders() == std::vector<std::string>({"A", "C", "B"}),
+        "successful revisits rank first without counting reloads or failed visits");
+  openRanked("B");
+  check(ranked.FrequentFolders() == std::vector<std::string>({"B", "A", "C"}),
+        "equal frequency uses most recent visit");
+  openRanked("@disks"); openRanked("B");
+  check(ranked.FrequentFolders().size() == 3, "volume overview is not ranked");
+  for (int i = 0; i < 64; ++i) openRanked("folder" + std::to_string(i));
+  openRanked("B"); openRanked("folder63");
+  check(ranked.FrequentFolders().size() == NavigationHistory::Limit &&
+        ranked.FrequentFolders().front() == "folder63",
+        "eviction forgets old frequency when a folder returns");
+  check(signedIn.FrequentFolders() == signedIn.RecentFolders() &&
+        other.FrequentFolders() == std::vector<std::string>({"Other"}),
+        "logout and pane isolation also apply to ranking");
   std::cout << checks << " checks, " << failures << " failures" << std::endl;
   return failures ? 1 : 0;
 }

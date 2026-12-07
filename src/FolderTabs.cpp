@@ -62,6 +62,10 @@ BMessage FolderTabs::ArchiveTabs() {
     CheckStoredField(item.AddString("location", state.location.c_str()));
     CheckStoredField(item.AddString("label", state.displayLabel.c_str()));
     CheckStoredField(item.AddString("filter", state.filter.c_str()));
+    if (state.filterMode == NameFilterMode::Glob)
+      CheckStoredField(item.AddBool("filterGlob", true));
+    else if (state.filterMode == NameFilterMode::Regex)
+      CheckStoredField(item.AddBool("filterRegex", true));
     CheckStoredField(item.AddPoint("scroll", state.scroll));
     CheckStoredField(item.AddInt32("view", state.view));
     CheckStoredField(item.AddInt32("folderView", state.folderView));
@@ -93,6 +97,10 @@ void FolderTabs::RestoreTabs(const BMessage &archive) {
     state.location = item.GetString("location", "/boot/home");
     state.displayLabel = item.GetString("label", "");
     state.filter = item.GetString("filter", "");
+    if (item.GetBool("filterRegex", false))
+      state.filterMode = NameFilterMode::Regex;
+    else if (item.GetBool("filterGlob", false))
+      state.filterMode = NameFilterMode::Glob;
     state.workingSetView = true;
     state.view = item.GetInt32("view", -1);
     state.folderView = item.GetInt32("folderView", -1);

@@ -24,12 +24,14 @@ class PathListPanel : public BGroupView {
   SearchHit list;
   std::string folder;
   PathListFormat format;
+  std::optional<std::string> inputText;
+  bool fromStdin;
   PathListResult result;
   std::atomic<bool> cancelled{false};
   std::thread worker;
 public:
-  PathListPanel(BMessenger owner, int32 pane, SearchHit file, std::string root, PathListFormat encoding)
-      : BGroupView("imported path list", B_VERTICAL), list(std::move(file)), folder(std::move(root)), format(encoding) {
+  PathListPanel(BMessenger owner, int32 pane, SearchHit file, std::string root, PathListFormat encoding, std::optional<std::string> text, bool commandInput)
+      : BGroupView("imported path list", B_VERTICAL), list(std::move(file)), folder(std::move(root)), format(encoding), inputText(std::move(text)), fromStdin(commandInput) {
     rows = new SearchResultsView(owner, pane, true);
     status = new WrappedLabel("import status", "Reading path list…");
     problems = new BTextView("import problems");
@@ -55,7 +57,10 @@ public:
     close->SetTarget(Window());
     try {
       worker = std::thread([this, target = BMessenger(this)] {
-        try { result = ReadPathList(list, folder, format, [this] { return cancelled.load(); }); }
+        try {
+          auto stop = [this] { return cancelled.load(); };
+          result = inputText ? ResolvePastedPaths(*inputText, folder, stop, format) : ReadPathList(list, folder, format, stop);
+        }
         catch (const std::exception &e) { result.incomplete = e.what(); }
         BMessage done('ipdn');
         target.SendMessage(&done, static_cast<BHandler *>(nullptr), 1000000);
@@ -74,8 +79,15 @@ public:
       for (const auto &hit : result.hits) rows->Add(hit);
       std::string summary = result.incomplete.empty() ? "List read: " : "Incomplete list: " + result.incomplete + " ";
       summary += std::to_string(result.hits.size()) + " available, " +
-                 std::to_string(result.problems.size()) + " unresolved. Producer status unknown.";
-      summary += format == PathListFormat::Lines ? " Format: LF." : " Format: NUL.";
+                 std::to_string(result.problems.size()) + " unresolved.";
+      if (inputText && !fromStdin) {
+        summary += " Source: clipboard.";
+      } else {
+        if (!inputText) summary += "\nSource list: " + DisplayPathBytes(list.path);
+        if (fromStdin) summary += " Source: standard input.";
+        summary += " Producer status unknown.";
+        summary += format == PathListFormat::Lines ? " Format: LF." : " Format: NUL.";
+      }
       summary += "\nWorking folder: " + DisplayPathBytes(folder);
       status->SetMessage(summary.c_str());
       if (!result.problems.empty()) {
@@ -109,7 +121,7 @@ public:
   }
 };
 }
-BView *CreatePathListPanel(BMessenger owner, int32 pane, SearchHit list, std::string folder, PathListFormat format) {
-  return new PathListPanel(owner, pane, std::move(list), std::move(folder), format);
+BView *CreatePathListPanel(BMessenger owner, int32 pane, SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> text, bool fromStdin) {
+  return new PathListPanel(owner, pane, std::move(list), std::move(folder), format, std::move(text), fromStdin);
 }
 }

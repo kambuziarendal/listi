@@ -29,6 +29,11 @@ cp "$1" "$stage/apps/Listi"
         exit 1
     fi
 )
+mkdir -p "$stage/add-ons/Tracker"
+"${CXX:-g++}" -std=c++17 -shared -fPIC packaging/OpenFolderInListi.cpp \
+    -o "$stage/add-ons/Tracker/Open current folder in Listi" -lbe
+mkdir -p "$stage/bin"
+"${CXX:-g++}" -std=c++17 -Wno-multichar packaging/ListiPaths.cpp -o "$stage/bin/listi-paths" -lbe
 mkdir -p "$stage/lib/listi"
 private_headers="$(finddir B_SYSTEM_DEVELOP_DIRECTORY)/headers/private"
 "${CXX:-g++}" -std=c++17 -Wall -Wextra -Wno-multichar \
