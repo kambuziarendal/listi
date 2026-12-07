@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Link native regression cases against the current Haiku build and run them."""
 from pathlib import Path
+import errno
 import hashlib
 import io
 import os
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -121,6 +123,22 @@ WRAPS = {
 }
 
 
+def unmount_fixture(mountpoint):
+    # Haiku can still report B_BUSY just after the fixture process exits.
+    # Retry only the normal unmount, never the test or a forced detach.
+    busy = ": " + os.strerror(errno.EBUSY)
+    for attempt in range(11):
+        result = subprocess.run(["unmount", mountpoint], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        if result.stdout:
+            print(result.stdout, end="", flush=True)
+        if result.returncode == 0:
+            return
+        if attempt == 10 or not result.stdout.rstrip().endswith(busy):
+            result.check_returncode()
+        time.sleep(0.5)
+
+
 def run_hardlink_case(binary, name, seed):
     # Only mount a private copy; these tests deliberately rename/delete links.
     # Never recursively remove a directory if unmount or unregister failed.
@@ -145,7 +163,7 @@ def run_hardlink_case(binary, name, seed):
                 env["LISTI_HARDLINK_TEST_PAIR"] = str(mountpoint / "move-pair")
             subprocess.run([binary], cwd=ROOT, check=True, timeout=90, env=env)
         finally:
-            subprocess.run(["unmount", mountpoint], check=True)
+            unmount_fixture(mountpoint)
     finally:
         if os.path.ismount(mountpoint):
             raise RuntimeError(f"Hard-link image still mounted at {mountpoint}")
@@ -187,7 +205,7 @@ def run_mounted_io_case(binary, name):
                     subprocess.run([binary, *args], cwd=ROOT, check=True, timeout=90,
                                    env={**os.environ, variable: str(mountpoint)})
         finally:
-            subprocess.run(["unmount", mountpoint], check=True)
+            unmount_fixture(mountpoint)
     finally:
         if os.path.ismount(mountpoint):
             raise RuntimeError(f"Scratch media still mounted: {mountpoint}")
