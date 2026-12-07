@@ -4,7 +4,7 @@ Pick a task below to see how it works on Haiku. If you're new to Listi, start wi
 
 [Install on Haiku](../../README.md#install) · [Detailed workflow guide](guide/index.md) · [Release history](../../CHANGELOG.md)
 
-This tour covers **Listi 0.38.2-1**. To try the file workflows, start with copies on BFS. The copy example shows this version. Other images are from revisions 23 and 49. [Screenshot notes and credits](../screenshots/CREDITS.md) · [Verification records and field limits](../VERIFICATION.md)
+This tour describes the product branch. For the workflows actually exercised on a particular package, see [feature and package status](../feature-status.md). Start with copies on BFS. The copy example shows the 0.38.2-1 alpha; other images are from revisions 23 and 49. [Screenshot notes and credits](../screenshots/CREDITS.md) · [Verification records and field limits](../VERIFICATION.md)
 
 [Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Folder history](#keep-history-of-selected-folders) · [Preview and edit](#look-inside-a-file) · [Organize](#organize-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
 
@@ -80,9 +80,9 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 - **Images:** fit, zoom to actual pixels or pan. Read recognized JPEG EXIF data locally; showing GPS coordinates is a separate choice. Drop an image on a local panel and choose **Convert here** for a new file. JPEG turns transparency white; choose PNG to retain it.
 - **PDF, audio and video:** turn PDF pages or play a short media sample with installed Haiku codecs. In the Thumbnails grid a supported local video shows a still frame. If Haiku cannot decode it, the file keeps its normal icon. Use Quick view to preview the clip. Selecting the file does not start playback. For full playback in Listi, select a local audio or video file and choose [**View > Play from this folder…**](guide/music-and-media.md#folder-player). **MediaPlayer** opens it in a separate app.
-- **Audiobooks and podcasts:** [Resume a book or find an unplayed episode](AUDIOBOOKS-PODCASTS.md).
+- **Audiobooks and podcasts:** [Resume an audiobook or find an unplayed episode](AUDIOBOOKS-PODCASTS.md).
 - **Music and photos:** [Show artist names, export an M3U8 playlist or browse a picture folder by date](guide/music-and-media.md).
-- **Books and subtitles:** Use Previous and Next in Inspector for an unprotected reflowable [EPUB](guide/preview-and-edit.md#photos-pdf-and-media). Choose [Download subtitles…](guide/music-and-media.md#subtitles) to choose an available track for a local video before saving it.
+- **EPUB e-books and subtitles:** Use Previous and Next in Inspector for an unprotected reflowable [EPUB](guide/preview-and-edit.md#photos-pdf-and-media). Choose [Download subtitles…](guide/music-and-media.md#subtitles) to choose an available track for a local video before saving it.
 - **Text and code:** Markdown and HTML are shown as source. Choose **Edit** for supported writable local UTF-8 files up to 256 KiB. Find and replace, jump to a line, wrap text, undo or detach the draft. Save checks for external changes; Discard leaves the original alone. **Edit in external editor** is a separate command.
 
 ![Listi editing palette.py beside the project files, with syntax colors, Detach and Done controls](../screenshots/source-editor.png)
@@ -97,7 +97,7 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 **Name and create.** Right-click a writable folder's background for **New file** or **New folder**. Duplicate creates a copy; a symbolic link points to the original. Preview a [bulk rename](guide/file-actions.md#bulk-rename) or [undo a supported local file job](guide/file-actions.md#undo-and-redo-file-actions).
 
-**Compare and share a list.** **Listi > Compare folders…** compares names and sizes or reads contents for SHA-256. It shows differences rather than synchronizing or deleting, and doesn't compare permissions or BFS attributes. A TAR can be compared with a folder without extracting or copying anything. **Copy as** puts names or paths on the clipboard; **Export file list…** writes selected or visible entries to a new CSV. Pasting clipboard text or an image into a writable folder can instead create a new text file or PNG. [Comparison](guide/search-and-compare.md#folder-comparison) · [CSV export](guide/file-actions.md#export-a-file-list)
+**Compare and share a list.** **Listi > Compare folders…** compares names and sizes or reads contents for SHA-256. The initial comparison writes nothing. For local SHA-256 comparisons, permission and modification-time checks are optional; BFS attributes are not compared. With a saved local baseline, [Review two-way sync](guide/search-and-compare.md#review-a-two-way-sync) lets you approve individual directions in one Apply. It never deletes a missing counterpart. A TAR can be compared with a folder without extracting or copying anything. **Copy as** puts names or paths on the clipboard; **Export file list…** writes selected or visible entries to a new CSV. Pasting clipboard text or an image into a writable folder can instead create a new text file or PNG. [Comparison](guide/search-and-compare.md#folder-comparison) · [CSV export](guide/file-actions.md#export-a-file-list)
 
 ![Folder comparison with Observations.md marked Different content and two unequal SHA-256 digests](../screenshots/folder-compare.png)
 
@@ -105,7 +105,7 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 ## Work inside archives and on servers
 
-**Archives.** Open a supported archive like a folder. If ZIP browsing is unavailable on a fresh Haiku installation, install `libarchive`. **Files > Archives** creates an archive from a selection or extracts to a new folder. Change format and compression for one job, or save preferences separately. Supported ZIP and 7z creation can use AES-256; 7z can also encrypt names.
+**Archives.** Open a supported archive like a folder. The 6466 test package requires a libarchive ABI 13 provider and was checked by extracting a ZIP member. **Files > Archives** creates an archive from a selection or extracts to a new folder. Change format and compression for one job, or save preferences separately. Supported ZIP and 7z creation can use AES-256; 7z can also encrypt names.
 
 ![Create archive dialog showing Observations.md.zip in the Issue 01 destination with ZIP selected](../screenshots/create-archive.png)
 

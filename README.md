@@ -1,20 +1,16 @@
 # Listi
 
-**[Install the 0.38.2-6466 test build and see its verified results](https://github.com/kambuziarendal/listi/blob/test/integrated-2026-12-07/testing/README.md)**
+A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see where your files will go, and keep browsing while a copy runs.
 
-**Internal test build 0.38.2-6466 for Haiku x86_64.** Use copies of your files. This build updates test revision 6435; it is not a stable release. The [previous test package and checksum](https://github.com/kambuziarendal/listi/blob/82c7f03f4d3898098b9344807080cc55aa366839/testing/packages/) are for 6435 only.
+**[Install the 0.38.2-6466 test package for Haiku x86_64](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/README.md)** for reviewed two-way copying between local folders. Use copies of your files. See [what was tested on this package](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md), including the upgrade from the earlier 6435 test package.
 
-A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see exactly where your files will go, and keep browsing while a copy runs.
-
-**[Download the 0.38.2-1 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg)** · [Release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1)
-
-[Which features were tested in a candidate rather than the public alpha?](docs/feature-status.md)
+**[Download the 0.38.2-1 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg)** if you want the tagged release instead. [Release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1) · [Feature status by version](docs/feature-status.md)
 
 [Documentation](docs/README.md) · [First launch](#first-launch) · [Features in pictures](docs/user/FEATURES.md) · [Keyboard shortcuts](#keyboard-shortcuts) · [Scripting with hey](docs/user/SCRIPTING.md) · [Workflow guide](docs/user/guide/index.md) · [Roadmap](docs/user/ROADMAP.md) · [Test results and known limits](docs/VERIFICATION.md)
 
 ## First launch
 
-1. **Install.** From the folder containing the internal test HPKG, run `pkgman install ./Listi-0.38.2-6466-x86_64.hpkg`. This updates Listi in place. Launch **Listi** from Deskbar > Applications.
+1. **Install.** From the folder containing the 6466 test HPKG, run `pkgman install ./Listi-0.38.2-6466-x86_64.hpkg`. This updates Listi in place. Launch **Listi** from Deskbar > Applications.
 2. **Choose a layout.** On a fresh profile, **Listi setup** offers four layouts. Pick **Tvískipt** for two file panels, then **Apply setup**. Prefer one folder? Pick **Einn**. **Skip** leaves the current layout alone. Reopen the introduction from **Help > Layout introduction…**, or switch directly from **View > Workspace**.
 3. **Try a copy.** Open a folder of test files in one panel and a different folder in the other. Click a file in the first panel; it is now the source. Check the destination named on the copy button, then choose **Files > Copy to other panel**. Read the result under **Details**. Switching tabs does not redirect a job you already started.
 
@@ -28,7 +24,7 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 | --- | --- |
 | Find an action, place or working set by name | **Command+Shift+K** |
 | Copy selected files to the opposite panel | **Command+Shift+C** |
-| Rename the selection | **Command+R** |
+| Rename the selection (default shortcut) | **Command+R** |
 | Undo / redo a supported file action | **Command+Z** / **Command+Shift+Z** |
 | Preview the selected file in Quick view | **Command+Shift+P** |
 | Open another file window | **Command+Shift+N** |
@@ -46,13 +42,13 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 
 ## Install
 
-The [public alpha HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg) is for **Haiku x86_64**. For the internal test build, pkgman resolves libarchive for DOCX excerpts and archive browsing. If using the older public alpha, install the runtime separately with `pkgman install libarchive` if needed. The installed README, illustrated tour, [scripting guide](docs/user/SCRIPTING.md), workflow guide and roadmap are also available offline under `/boot/system/documentation/packages/listi/` on a system-wide installation. The published HPKG keeps the original flat documentation layout; the chapter folders in this repository apply to packages built from the reorganized source.
+The [public alpha HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg) is for **Haiku x86_64**. For the 6466 test package, pkgman resolves libarchive for DOCX excerpts and archive browsing. If using the older public alpha, install the runtime separately with `pkgman install libarchive` if needed. The installed README, illustrated tour, [scripting guide](docs/user/SCRIPTING.md), workflow guide and roadmap are also available offline under `/boot/system/documentation/packages/listi/` on a system-wide installation. The 0.38.2-1 alpha keeps the older flat documentation layout; 6466 uses the chapter folders.
 
 **Use copies of your files for alpha testing.** A physical FAT/USB disconnect during a write has crashed Haiku. Finish the transfer and unmount normally before removal. This alpha does not claim to fix [the physical USB issue](docs/user/KNOWN-LIMITS.md).
 
 ### Which version should I try?
 
-Use the public alpha link above for revision 1, not to install the internal test build. For a source checkout, follow [Build from source](#build-from-source); a commit or roadmap entry is not proof a feature shipped. The [roadmap](docs/user/ROADMAP.md) separates available work from open decisions. This release is not a beta or a feature freeze.
+The test HPKG was built from [90baa341857d](https://github.com/kambuziarendal/listi/tree/90baa341857d7606b6ee58934d4b8d1e9af50005). Its changes were later merged into the product branch, `haiku-native`, in [8cbea7c](https://github.com/kambuziarendal/listi/commit/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0). That merge did not make 6466 a tagged release or rebuild the download. To build the checkout yourself, follow [Build from source](#build-from-source).
 
 ## Build from source
 
@@ -64,6 +60,6 @@ make
 make test
 ```
 
-Use `make package` to build an HPKG in `dist/`. The [testing guide](docs/development/TESTING.md#native-regression-audit-and-smoke-test) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. Hands-on testing includes intensive use on a physical PC running Haiku nightly and earlier testing on a ThinkPad X1 Carbon (6th Gen) running R1/beta6. The [field reports](docs/VERIFICATION.md#what-the-evidence-covers) are separate from automated VM results.
+Use `make package` to build an HPKG in `dist/`. The [testing guide](docs/development/TESTING.md#native-regression-audit-and-smoke-test) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. The [field reports](docs/VERIFICATION.md#what-the-evidence-covers) record earlier use on a physical Haiku nightly PC and a ThinkPad X1 Carbon (6th Gen) running R1/beta6; they are not physical-machine checks of 6466.
 
 [Report a bug](https://github.com/kambuziarendal/listi/issues) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/user/ROADMAP.md) · [MIT license](LICENSE) · [Third-party licenses and RAR restrictions](docs/development/LICENSING.md)

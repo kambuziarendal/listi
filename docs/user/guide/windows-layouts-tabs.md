@@ -138,7 +138,7 @@ still work without changing any settings.
   above tree**, **Shelf**, **Recent folders**, or **Hide sidebar**. To bring a hidden sidebar back
   in its last mode, right-click an empty area of the file panel and choose
   **Show sidebar**. Choices are remembered separately for each sidebar.
-  **Recent folders** lists successful visits in this panel during the current session, most recent first. Click a location to return to it.
+  **Recent folders** lists successful visits in this panel during the current session, most recent first by default. Choose **Most visited first** to rank these folders by visit count instead. Click a location to return to it.
   Right-click a folder in the file panel or tree and choose **Add to shortcuts…**.
   Right-click a shortcut in the sidebar and choose **Remove shortcut**, or
   right-click it under **Go > Places**. Both use the same saved destinations.

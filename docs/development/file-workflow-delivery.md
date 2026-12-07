@@ -1,6 +1,6 @@
 # File workflows: implementation order
 
-This is the December 6 addition to the development plan, not a list of shipped features. Keep the existing file-management work; use this order when choosing the next increment. Finish an already claimed job rather than starting a second one. Prove changes through the installed file manager, not only a helper or a screenshot.
+**Historical plan, December 6, 2026.** The order and future-tense items below record what was proposed on that date, not today’s implementation status or remaining work. For example, the [6435 package checks](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6435.md) cover navigation workflows, and the [6466 package checks](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md) cover reviewed two-way local sync and DOCX comparison. See the [feature status](../feature-status.md) for the distinction between source, test packages and releases.
 
 ## Next three user-visible changes
 
