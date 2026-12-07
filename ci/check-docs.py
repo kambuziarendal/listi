@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check tracked Markdown destinations and the current public package link, offline."""
 
+import csv
 import argparse
 import os
 from pathlib import Path
@@ -89,13 +90,46 @@ def check_version(root):
     arch = re.search(r'^architecture\s+(\S+)\s*$', info, re.M)
     if not (make and version and arch and re.fullmatch(re.escape(make[1]) + r'-[1-9]\d*', version[1])):
         return ['PackageInfo version/architecture or Makefile VERSION is missing or inconsistent']
-    expected = (f'https://github.com/kambuziarendal/listi/releases/download/v{version[1]}/'
-                f'Listi-{version[1]}-{arch[1]}.hpkg')
+    # Test packages have their own revision; the download link still names the published build.
+    published = re.search(r'^PUBLIC_PACKAGE_VERSION\s*:?=\s*(\S+)\s*$', (root / 'Makefile').read_text(), re.M)
+    if published and not re.fullmatch(re.escape(make[1]) + r'-[1-9]\d*', published[1]):
+        return ['Invalid public package version in Makefile']
+    public_version = published[1] if published else version[1]
+    expected = (f'https://github.com/kambuziarendal/listi/releases/download/v{public_version}/'
+                f'Listi-{public_version}-{arch[1]}.hpkg')
     urls = [u for u in destinations(markdown((root / 'README.md').read_text()))
             if urlsplit(u).path.endswith('.hpkg')]
     if not urls or any(u != expected for u in urls):
         return [f'README.md: expected the current HPKG link {expected}']
     return []
+
+
+def release_claim_errors(root, tracked):
+    page = 'docs/feature-status.md'
+    ledger = 'docs/feature-evidence.tsv'
+    if page not in tracked:
+        return []
+    claims = set()
+    in_table = False
+    for line in markdown((root / page).read_text(encoding='utf-8')).splitlines():
+        if '|' not in line:
+            in_table = False
+            continue
+        cells = [value.strip() for value in line.strip().strip('|').split('|')]
+        if cells == ['Feature', 'Status']:
+            in_table = True
+        elif in_table and len(cells) == 2 and cells[1].casefold() == 'released':
+            claims.add(cells[0])
+    if claims and ledger in tracked and (root / ledger).is_file():
+        with (root / ledger).open(encoding='utf-8', newline='') as stream:
+            for entry in csv.DictReader(stream, delimiter='\t'):
+                tested = (entry.get('tested_hpkg_sha256') or '').lower()
+                public = (entry.get('public_hpkg_sha256') or '').lower()
+                if (entry.get('status') == 'released' and tested == public
+                        and re.fullmatch('[0-9a-f]{64}', tested)
+                        and all((entry.get(key) or '').strip() for key in ('source_revision', 'user_path'))):
+                    claims.discard(entry.get('feature'))
+    return [f'{page}: unsupported release claim for {feature}' for feature in sorted(claims)]
 
 
 def main():
@@ -109,6 +143,7 @@ def main():
                        and not f.startswith(('src/vendor/', 'tests/fixtures/')))
     tracked = files.union(str(p) for f in files for p in Path(f).parents)
     errors = check_links(root, tracked, documents) + check_version(root)
+    errors.extend(release_claim_errors(root, files))
     if not errors:
         # The source can have a valid link to a file that packaging forgot.
         # Use the same staging step as the real HPKG; no Haiku tools required.

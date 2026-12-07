@@ -55,7 +55,7 @@ class SearchView : public BGroupView {
   int32 pane;
   BTextControl *root, *secondRoot, *expression, *name, *collectionName;
   BTextControl *extension, *minimum, *maximum, *fromDate, *throughDate;
-  BCheckBox *createdDate;
+  BCheckBox *createdDate, *groupReport;
   BButton *clearFilters;
   BPopUpMenu *savedMenu;
   BMenuField *savedField;
@@ -288,7 +288,7 @@ public:
         "File extension, case-insensitive, e.g. pdf or tar.gz. Not MIME or wildcards.");
     for (auto field : {minimum, maximum})
       field->SetToolTip(
-          "Inclusive size: whole bytes or B, KiB, MiB, GiB. Blank means no bound.");
+          "Inclusive size: whole bytes or B, kB, MB, GB, TB (decimal) or KiB, MiB, GiB, TiB (binary). Blank means no bound.");
     for (auto field : {fromDate, throughDate})
       field->SetToolTip(
           "YYYY-MM-DD in local time. Both calendar days included. Blank means no bound.");
@@ -314,6 +314,7 @@ public:
                        new BMessage(kShowSearchResult));
     preview = new BButton("preview search attributes", "Preview attributes…",
                           new BMessage(kPreviewAttributes));
+    groupReport = new BCheckBox("group report", "Group report by folder", nullptr);
     copyReport = new BButton("copy results report", "Copy results report", nullptr);
     copyReport->SetEnabled(false);
     copyReport->SetToolTip("Copy the displayed paths and search status as text. Stop a running or live search first.");
@@ -381,6 +382,9 @@ public:
         .AddGroup(B_HORIZONTAL, 4)
         .Add(selected)
         .Add(preview)
+        .End()
+        .AddGroup(B_HORIZONTAL, 4)
+        .Add(groupReport)
         .Add(copyReport)
         .End()
         .AddGroup(B_HORIZONTAL, 4)
@@ -444,7 +448,8 @@ public:
       const auto &request = item.request;
       const auto &filters = request.filters;
       std::string label = request.predicate ? "BFS: " : request.content ? "Text: " : "";
-      label += request.expression;
+      if (request.content && request.contentIndex) label = "Text (persistent index requested): ";
+      label += DisplayPathBytes(request.expression);
       if (!filters.extension.empty()) label += " ext:" + filters.extension;
       if (!filters.minimumSize.empty()) label += " min:" + filters.minimumSize;
       if (!filters.maximumSize.empty()) label += " max:" + filters.maximumSize;
@@ -872,7 +877,8 @@ public:
       if (!busy && copyReport->IsEnabled() && m->GetInt64("serial", -1) == serial) {
         try {
           PutClipboardText(results->ResultsReport(shownCriteria.GetString("root", ""), reportStatus,
-                                                  shownCriteria.GetString("secondRoot", "")));
+                                                  shownCriteria.GetString("secondRoot", ""),
+                                                  groupReport->Value() == B_CONTROL_ON));
           Status(reportStatus + " Report copied.");
         } catch (const std::exception &e) {
           Status(e.what());
@@ -953,8 +959,9 @@ public:
     case kSearchResultPicked: {
       const auto *hit = results->SelectedHit();
       const bool any = results->CurrentSelection() != nullptr;
-      selected->SetText(hit ? hit->path.c_str() : any ? "Multiple results selected" : "");
-      selected->SetToolTip(hit ? hit->path.c_str() : "");
+      const std::string displayPath = hit ? DisplayPathBytes(hit->path) : "";
+      selected->SetText(hit ? displayPath.c_str() : any ? "Multiple results selected" : "");
+      selected->SetToolTip(displayPath.c_str());
       preview->SetEnabled(any);
       show->SetEnabled(hit != nullptr);
       break;

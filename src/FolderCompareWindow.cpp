@@ -4,6 +4,7 @@
 #include "FolderCompare.h"
 #include "FolderCompareInspection.h"
 #include "ComparisonBaseline.h"
+#include "ComparedCopyJob.h"
 #include "ComparisonProfile.h"
 #include "ApplicationServices.h"
 #include "GitHubEpoch.h"
@@ -30,6 +31,8 @@
 #include <Window.h>
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -43,6 +46,7 @@ constexpr uint32 kCopySelected = 'cmcp', kQuick = 'cmqu', kHash = 'cmha', kDone 
                  kTick = 'cmtk', kCancel = 'cmca', kFilter = 'cmfi',
                  kSelected = 'cmse', kBrowse = 'cmbr', kChosen = 'cmch',
                  kSaveBaseline = 'cbsb', kProject = 'cmpr', kConfirmCopy = 'cmcf', kDirection = 'cmdr';
+constexpr uint32 kUpdateSelected = 'cmup';
 constexpr uint32 kInspectTextDifference = 'cmtd';
 constexpr uint32 kInspectByteDifference = 'cmbd';
 BTextView *Text(const char *name, float height) {
@@ -93,13 +97,13 @@ struct WorkState {
   Listi::CompareResult result;
   Listi::ComparisonHistory history;
   Listi::ComparedCopyBatch batch;
-  std::string inspection;
+  std::string inspection, updateReceipt;
   size_t inspectedRow = 0;
 };
 class CompareWindow : public BWindow {
   BTextControl *left, *right, *ignore, *ignoreDirectories;
   BButton *copy, *confirm, *quick, *hash, *project, *cancel, *browseLeft, *browseRight;
-  BButton *inspectText, *inspectBytes;
+  BButton *inspectText, *inspectBytes, *update;
   BCheckBox *matches, *conflictsOnly, *fromRight, *permissions;
   BMenuField *modificationTimes;
   BTextView *summary, *detail;
@@ -126,6 +130,7 @@ class CompareWindow : public BWindow {
   bool copying = false, inspecting = false, showingConfirmation = false, comparedPermissions = false;
   Listi::ModificationTimeCheck comparedModificationTimes = Listi::ModificationTimeCheck::Off;
   std::vector<size_t> pendingCopy;
+  bool updating = false;
   std::string summaryBeforePreview;
   void EnableInspection() {
     auto *row = static_cast<Row *>(rows->CurrentSelection());
@@ -187,6 +192,12 @@ class CompareWindow : public BWindow {
     else
       copy->SetLabel(rightToLeft ? "Copy selected right to left" : "Copy selected left to right");
     copy->SetEnabled(pendingCopy.empty() && (files || folders));
+    auto *row = static_cast<Row *>(rows->CurrentSelection());
+    update->SetEnabled(!busy && pendingCopy.empty() && haveResults && ComparedCriteriaCurrent() &&
+        rightToLeft == result.rightToLeft && row && !rows->CurrentSelection(row) &&
+        std::binary_search(history.updateRows.begin(), history.updateRows.end(), row->index) &&
+        Listi::CanUpdateComparedFile(result, row->index));
+
   }
   void UpdateGitHubPaths() {
     bool gitHub = false;
@@ -324,6 +335,7 @@ class CompareWindow : public BWindow {
     PublishGhosts();
     UpdateGitHubPaths();
     pendingCopy.clear();
+    updating = false;
     history = {};
     historyColumn->SetVisible(false);
     haveResults = false;
@@ -394,7 +406,7 @@ class CompareWindow : public BWindow {
                    ? " second." : " seconds.");
     if (result.planScope == Listi::ComparePlanScope::FtpToLocal) {
       if (result.ftpRowsValidated)
-        text += "\nSelect verified missing files to download to the local folder. Existing targets are never replaced.";
+        text += "\nSelect verified missing files to download to the local folder. This copy action never replaces existing targets.";
       else if (!result.checksum)
         text += "\nUse Compare with SHA-256 to prepare downloads.";
       else
@@ -410,7 +422,7 @@ class CompareWindow : public BWindow {
       text += "\nRun Review project copies again to prepare a new plan.";
     } else if (result.HasCopyPlan()) {
       text += result.complete
-                  ? std::string("\nSelect missing files to copy ") + (result.rightToLeft ? "right to left." : "left to right.") + " Existing targets are never replaced."
+                  ? std::string("\nSelect missing files to copy ") + (result.rightToLeft ? "right to left." : "left to right.") + " This copy action never replaces existing targets."
                   : "\nCopy preview incomplete. No copy candidates confirmed.";
     } else if (result.planScope == Listi::ComparePlanScope::Overlapping)
       text += "\nNo copy preview: one folder is inside the other.";
@@ -486,11 +498,18 @@ class CompareWindow : public BWindow {
         "\nDestination: " + Listi::DisplayPathBytes(result.Destination().canonical) +
         "\nExisting files are never replaced or deleted. Only the following outputs will be created:";
     std::set<std::string> folders;
+    uint64_t logicalBytes = 0;
+    bool knownBytes = true;
     std::string omitted;
     for (size_t i = 0; i < result.entries.size(); ++i) {
       const auto &entry = result.entries[i];
       if (entry.copyFile) {
         pendingCopy.push_back(i);
+        const auto bytes = result.rightToLeft ? entry.rightBytes : entry.leftBytes;
+        if (bytes < 0 || uint64_t(bytes) > std::numeric_limits<uint64_t>::max() - logicalBytes)
+          knownBytes = false;
+        else
+          logicalBytes += uint64_t(bytes);
         preview += "\n" + Listi::DisplayPathBytes(entry.relative) + " → " + Listi::DisplayPathBytes(entry.OutputRelative());
         folders.insert(entry.copyFile->missingFolders.begin(), entry.copyFile->missingFolders.end());
       } else if (entry.plan == Listi::ComparePlan::Review || entry.plan == Listi::ComparePlan::Conflict) {
@@ -501,6 +520,8 @@ class CompareWindow : public BWindow {
           omitted += entry.detail.empty() ? Listi::ComparePlanLabel(entry.plan) : Listi::DisplayPathBytes(entry.detail);
       }
     }
+    preview += "\nPlanned output files: " + std::to_string(pendingCopy.size()) +
+        ". Logical source bytes: " + (knownBytes ? std::to_string(logicalBytes) : "unknown") + ".";
     if (!folders.empty()) preview += "\nNew parent folders:";
     for (const auto &folder : folders) preview += "\n" + Listi::DisplayPathBytes(folder);
     if (!omitted.empty()) preview += "\nNot planned:" + omitted;
@@ -510,6 +531,76 @@ class CompareWindow : public BWindow {
         "Review the project copies below, then choose Confirm copy or Cancel. Nothing has been written.");
     detail->SetText(preview.c_str());
     detail->ScrollTo(0, 0);
+  }
+
+  void PreviewUpdate() {
+    EnableCopy();
+    if (!update->IsEnabled()) return;
+    const auto index = static_cast<Row *>(rows->CurrentSelection())->index;
+    const auto &row = result.entries[index];
+    const auto &source = result.rightToLeft ? row.right : row.left;
+    const auto &destination = result.rightToLeft ? row.left : row.right;
+    const std::string preview = "Source: " + Listi::DisplayPathBytes(source) +
+        "\nDestination: " + Listi::DisplayPathBytes(destination) +
+        "\nKeep a verified backup of the existing destination, then replace only this file. "
+        "No conflicting or missing file will be changed.";
+    summaryBeforePreview = summary->Text();
+    pendingCopy = {index};
+    updating = true;
+    confirm->SetLabel("Confirm update");
+    summary->SetText("Review the one-sided update, then confirm or cancel. Nothing has been written.");
+    detail->SetText(preview.c_str());
+    detail->ScrollTo(0, 0);
+    Controls();
+  }
+
+  void ConfirmUpdate() {
+    if (!updating || busy || pendingCopy.size() != 1 || !confirm->IsEnabled()) return;
+    if (!ComparedCriteriaCurrent() || result.rightToLeft != (fromRight->Value() == B_CONTROL_ON)) {
+      PathsChanged("The comparison changed. Compare again.");
+      return;
+    }
+    const auto index = pendingCopy.front();
+    pendingCopy.clear();
+    try {
+      work = std::make_shared<WorkState>();
+      work->result = std::move(result);
+      const BMessenger target(this);
+      startThread([state = work, target, index, version = history.version] {
+        Listi::TransferControl control;
+        control.proceed = [state] { return !state->cancel.load(); };
+        std::string receipt;
+        try {
+          receipt = Listi::ApplyComparisonUpdate(state->result, index, version, [&] {
+            const auto done = Listi::UpdateComparedFile(state->result, index, control);
+            std::string detail;
+            for (const auto &entry : done.outcomes) {
+              if (!entry.detail.empty()) detail += "\n" + entry.detail;
+            }
+            if (done.completed != 1 || !done.errors.empty() || done.cancelled) {
+              for (const auto &error : done.errors) detail += "\n" + error;
+              throw std::runtime_error(std::string(done.cancelled ? "Update cancelled." :
+                  "Update did not confirm delivery.") + detail);
+            }
+            return "Updated: " + Listi::DisplayPathBytes(done.outcomes.at(0).destination) + detail;
+          });
+        } catch (const std::exception &error) {
+          receipt = error.what();
+        }
+        {
+          std::lock_guard<std::mutex> lock(state->mutex);
+          state->updateReceipt = std::move(receipt);
+        }
+        target.SendMessage(kDone);
+      }).detach();
+    } catch (const std::exception &error) {
+      PathsChanged(error.what());
+      return;
+    }
+    busy = true;
+    ++activeComparisons;
+    Controls();
+    summary->SetText("Backing up and updating the confirmed file.");
   }
 
   void CopySelection(bool confirmed) {
@@ -639,6 +730,7 @@ public:
     rm->AddBool("right", true);
     browseLeft = new BButton("Choose...", lm);
     browseRight = new BButton("Choose...", rm);
+    update = new BButton("update one-sided", "Update selected file…", new BMessage(kUpdateSelected));
     copy = new BButton("copy selected candidates", "Copy selected left to right", new BMessage(kCopySelected));
     inspectText = new BButton("inspect text difference", "Inspect first text difference…", new BMessage(kInspectTextDifference));
     inspectBytes = new BButton("inspect byte difference", "Inspect first byte difference…", new BMessage(kInspectByteDifference));
@@ -741,6 +833,7 @@ public:
         .Add(inspectText)
         .Add(inspectBytes)
         .AddGlue()
+        .Add(update)
         .Add(project)
         .Add(copy)
         .Add(confirm)
@@ -806,6 +899,9 @@ public:
       if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
         PathsChanged("Modification time comparison changed. Run a new comparison.");
       return;
+    case kUpdateSelected:
+      PreviewUpdate();
+      return;
     case kCopySelected:
       CopySelection(false);
       return;
@@ -816,7 +912,8 @@ public:
       InspectSelection(Listi::CompareInspection::Bytes);
       return;
     case kConfirmCopy:
-      CopySelection(true);
+      if (updating) ConfirmUpdate();
+      else CopySelection(true);
       return;
     case kSaveProfile:
       SaveProfile();
@@ -827,8 +924,9 @@ public:
     case kSaveBaseline:
       if (saveBaseline->IsEnabled() && ComparedCriteriaCurrent()) {
         try {
-          Listi::SaveComparisonBaseline(result);
+          auto savedVersion = Listi::SaveComparisonBaseline(result, history.version);
           history = {};
+          history.version = std::move(savedVersion);
           history.summary = "Saved the baseline for this folder pair. Compare with SHA-256 again to see changes.";
           Render();
         } catch (const std::exception &error) {
@@ -855,6 +953,7 @@ public:
                                    : "Cancelling. Partial results will not be marked complete.");
       } else if (!pendingCopy.empty()) {
         pendingCopy.clear();
+        updating = false;
         summary->SetText(summaryBeforePreview.c_str());
         Controls();
         PostMessage(kSelected);
@@ -896,9 +995,19 @@ public:
                                                          : " not confirmed copied in this plan.");
         }
         if (closing) {
+          if (updating && !work->updateReceipt.empty())
+            PostMainWindowNotice(work->updateReceipt.c_str());
           if (copying && lostGitHubAccess)
             PostMainWindowNotice(("GitHub access changed. " + report).c_str());
           PostMessage(B_QUIT_REQUESTED);
+          return;
+        }
+        if (updating) {
+          const auto receipt = work->updateReceipt;
+          PathsChanged(receipt.rfind("Updated:", 0) == 0 ? "File updated. Compare again for current results."
+                                                         : "Update not confirmed. Compare again before retrying.");
+          detail->SetText(receipt.c_str());
+          detail->ScrollTo(0, 0);
           return;
         }
         if (inspecting) {
@@ -943,7 +1052,7 @@ public:
       }
       return;
     case kSelected: {
-      if (busy || !pendingCopy.empty())
+      if (!haveResults || busy || !pendingCopy.empty())
         return;
       EnableCopy();
       EnableInspection();

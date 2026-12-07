@@ -172,13 +172,14 @@ void CheckTargets(BulkRenamePreview &preview) {
   // A blocked rename will not release its original name. Follow the chain
   // backwards so that no dependent row is advertised as ready.
   while (!blocked.empty()) {
-    const auto &occupied = preview.rows[blocked.front()].before;
+    const size_t blockingRow = blocked.front();
+    const auto &occupied = preview.rows[blockingRow].before;
     blocked.pop_front();
     ++preview.blocked;
     const auto dependent = needsVacant.find(occupied);
     if (dependent != needsVacant.end()) {
       preview.rows[dependent->second].error =
-          "Another blocked entry cannot release this name.";
+          "Row " + std::to_string(blockingRow + 1) + " is blocked and cannot release this name.";
       blocked.push_back(dependent->second);
     }
   }

@@ -7,6 +7,7 @@
 #include "GitHubAccount.h"
 #include "GitHubEpoch.h"
 #include "ManifestFiles.h"
+#include "MountedVolumeScope.h"
 
 namespace Listi {
 namespace {
@@ -19,6 +20,71 @@ void CheckRoot(const ComparedFolder &root) {
     throw std::runtime_error(root.path + ": comparison folder changed.");
 }
 
+}
+
+bool CanUpdateComparedFile(const CompareResult &plan, size_t index) {
+  if (!plan.complete || !plan.checksum || plan.projectCopies || plan.HasExclusions() ||
+      plan.planScope != ComparePlanScope::Local || index >= plan.entries.size())
+    return false;
+  const auto &row = plan.entries[index];
+  if ((row.state != CompareState::ContentDifferent && row.state != CompareState::SizeDifferent) ||
+      !row.inspectionPair || !row.copyOutcome.empty() || row.leftHash.size() != 64 ||
+      row.rightHash.size() != 64 || row.leftHash == row.rightHash)
+    return false;
+  const auto &old = plan.rightToLeft ? row.inspectionPair->leftRevision : row.inspectionPair->rightRevision;
+  const auto &incoming = plan.rightToLeft ? row.inspectionPair->rightRevision : row.inspectionPair->leftRevision;
+  fs_info src{}, dst{};
+  return S_ISREG(incoming.st_mode) && S_ISREG(old.st_mode) &&
+      old.st_nlink == 1 && old.st_uid == geteuid() &&
+      !fs_stat_dev(incoming.st_dev, &src) && IsFixedLocalBfs(src) &&
+      !fs_stat_dev(old.st_dev, &dst) && IsFixedLocalBfs(dst) && !(dst.flags & B_FS_IS_READONLY);
+}
+
+Result UpdateComparedFile(const CompareResult &plan, size_t index, const TransferControl &control) {
+  Result refused;
+  try {
+    control.Check();
+    ManifestFiles::Require(CanUpdateComparedFile(plan, index), "No eligible local file pair. Compare again.");
+    const auto &row = plan.entries[index];
+    ManifestFiles::ValidateRelative(row.relative);
+    const auto source = Join(plan.Source().canonical, row.relative);
+    const auto destination = Join(plan.Destination().canonical, row.relative);
+    const auto &pair = *row.inspectionPair;
+    const auto &incoming = plan.rightToLeft ? pair.rightRevision : pair.leftRevision;
+    const auto &old = plan.rightToLeft ? pair.leftRevision : pair.rightRevision;
+    const auto &srcHash = plan.rightToLeft ? row.rightHash : row.leftHash;
+    const auto &dstHash = plan.rightToLeft ? row.leftHash : row.rightHash;
+    const ManifestFiles::Destination sourceParent(source), targetParent(destination);
+    const auto guard = [&] {
+      CheckRoot(plan.Source());
+      CheckRoot(plan.Destination());
+      sourceParent.directory.Verify("source folder");
+      targetParent.directory.Verify();
+      ManifestFiles::Require(ManifestFiles::Canonical(sourceParent.parent) == sourceParent.parent &&
+          ManifestFiles::Canonical(targetParent.parent) == targetParent.parent,
+          "A compared file's containing folder changed. Compare again.");
+      struct stat now;
+      ManifestFiles::Require(!fstatat(sourceParent.directory.Descriptor(), sourceParent.leaf.c_str(),
+          &now, AT_SYMLINK_NOFOLLOW) && ManifestFiles::SameRevision(now, incoming),
+          "The incoming file changed since comparison. Compare again.");
+    };
+    guard();
+    sourceParent.directory.RequireExactLeaf(sourceParent.leaf);
+    targetParent.directory.RequireExactLeaf(targetParent.leaf);
+    Job job{Action::Copy, {source}, targetParent.parent};
+    job.expectedSources.emplace(source, NodeIdentity{int32_t(incoming.st_dev), int64_t(incoming.st_ino)});
+    job.expectedDestination = {int32_t(targetParent.folder.st_dev), int64_t(targetParent.folder.st_ino)};
+    job.checkDestinationWindow = guard;
+    Hooks hooks;
+    hooks.proceed = control.proceed;
+    hooks.captureReceipt = true;
+    return RunComparedReplacement(job, hooks, incoming, {old, srcHash, dstHash});
+  } catch (const Cancelled &) {
+    refused.cancelled = true;
+  } catch (const std::exception &error) {
+    refused.errors.push_back(error.what());
+  }
+  return refused;
 }
 
 std::string CreateComparedEmptyFolder(const CompareResult &plan, size_t index,

@@ -22,7 +22,7 @@ public:
   std::vector<SearchHit> SelectedHits();
   ShelfSnapshot CollectionSnapshot() const;
   std::string ResultsReport(const std::string &root, const std::string &status,
-                            const std::string &secondRoot = {}) const;
+                            const std::string &secondRoot = {}, bool byFolder = false) const;
   void ShowOriginal(const SearchHit &hit);
   void UpdateColors();
 

@@ -102,8 +102,9 @@ If a job is waiting for an answer in another browser window, choose **Listi > Pe
 - **Operations:** file jobs appear at the bottom of the browser by default. To make progress, errors and conflict prompts easier to see, choose the separate window in Settings. You can stack, tile or minimize it. A decision appears at the top of its browser. Choose **Review decision** to answer it. A stacked Operations tab may come forward; a detached window does not take focus. The same job controls are available in either location: pause/resume,
   cancel, skip a conflict or choose **Keep both** when offered. For a local copy
   or move onto an existing regular file, Keep both gives the incoming file a
-  separate numbered name. Listi does not move the existing file aside to replace
-  it. For a new file, allow space for both the staging file and the final copy.
+  separate numbered name without moving the existing file. A single ordinary local BFS
+  copy can instead offer [Back up and replace](#replace-one-local-file-with-a-backup).
+  For a new file, allow space for both the staging file and the final copy.
   During publication the **new** name may be visible before all bytes arrive.
   If interrupted, consult the job report before using the new file.
 - The live queue lists the active job and the jobs waiting behind it. Each job
@@ -184,6 +185,28 @@ If a job is waiting for an answer in another browser window, choose **Listi > Pe
   Recent timings can survive a Listi restart within the same boot; a remounted
   volume starts without history rather than inheriting a speed by name or port.
   An unavailable estimate never disables copying.
+
+## Replace one local file with a backup
+
+When copying one regular file between fixed local BFS volumes, **Back up and replace**
+can be offered for an existing regular file owned by you and without other hard links.
+Listi stages the incoming file and independently copies, reads back and syncs the
+existing revision. The confirmation shows its path inside a visible **Listi backup-…**
+folder beside the destination. **Abort** here keeps the backup and leaves the target alone.
+
+Choose **Publish replacement** to check both entries again. Listi moves the old entry
+to the backup folder, then creates the new destination exclusively. It never writes
+through a newly arrived file. If a different file arrives during capture itself, the
+job stops and reports the capture folder; inspect it before moving anything back.
+The captured inode is kept as well as the snapshot
+because a different application might still have that inode open for writing.
+
+This is not an atomic swap. If the job stops, inspect the destination and backup
+folder. The destination may be absent, complete, or only partially written.
+Use the file in **Saved** (**Saved revision** if the original was named **Saved**) to
+recover the old revision, copying it to an unused name first. Listi does not replay
+a replacement automatically. Before the confirmation appears a backup can still be
+incomplete; the existing destination has not yet been moved.
 
 ## Copy when a backup disk reconnects
 
@@ -433,3 +456,21 @@ Keep the receipt with the copied tree. Its paths are relative, so after moving t
 you can use **Files > Verify SHA-256 manifest** again. This verifies file contents,
 not attributes, folder contents or future disk durability. Receipts are available while
 the corresponding job report is retained, for copies to local folders, not uploads.
+
+### Update one changed side of a saved folder pair
+
+In **View > Compare folders…**, compare separate local folders with SHA-256
+and save a baseline for the pair. When one regular file later changes on one
+side, set the copy direction from that side and compare with SHA-256 again.
+Select the row and choose **Update selected file…**. Review both full paths.
+Nothing is written unless you choose **Confirm update**. This action keeps a
+verified backup of the existing file in the destination folder before publishing
+the reviewed version. The result gives its location.
+
+A successful delivery advances only that row in this pair's baseline. Run a
+new comparison before another update. If saving the baseline itself could not
+be confirmed, read the result and compare again; the file may already have been
+delivered. A different folder pair, missing file or two-sided conflict is never
+resolved by this action. Updates require owned, ordinary single-link targets
+on supported fixed local BFS. Attributes and ownership are preserved by copying,
+but are not used to choose which side changed.

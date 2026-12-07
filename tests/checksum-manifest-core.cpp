@@ -110,7 +110,9 @@ int main() {
       assert(unlink(empty.c_str()) == 0);
     }
   };
-  rows = VerifyChecksumManifest(manifest, race);
+  ContentCoverage coverage;
+  rows = VerifyChecksumManifest(manifest, race, {}, ChecksumFormat::Sha256, &coverage);
+  assert(coverage.found == 1 && coverage.requested == 3);
   assert(rows[0].status == ChecksumStatus::Unreadable && rows[1].status == ChecksumStatus::Missing &&
          rows[2].status == ChecksumStatus::Match);
   assert(Get(manifest) == originalManifest);

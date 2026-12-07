@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <optional>
 
 #include <GroupView.h>
 #include <Messenger.h>
@@ -37,7 +38,7 @@ public:
   void EnableTools(bool enabled);
   void FocusCurrent();
   void OpenFlat(const std::shared_ptr<Shelf> &shelf);
-  void OpenPathList(SearchHit list, std::string folder, PathListFormat format);
+  void OpenPathList(SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> text = {}, bool fromStdin = false);
   bool OpenHistory(const char *source);
   bool OpenCollection(const ShelfCollection &, const std::string &store);
   bool OpenSearch(const BMessage &store);

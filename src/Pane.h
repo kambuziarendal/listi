@@ -5,6 +5,7 @@
 #include "IconCache.h"
 #include "MediaFolderKind.h"
 #include "PaneModel.h"
+#include "PaneFolderTotals.h"
 #include "ScanRows.h"
 #include "PaneNavigationState.h"
 #include "QuickNameFilter.h"
@@ -96,7 +97,7 @@ public:
     const auto *entry = entries.OnlySelected();
     return entry && !entry->unmountedDisk ? entry->path : "";
   }
-  const std::vector<std::string> &RecentFolders() const { return history.RecentFolders(); }
+  std::vector<std::string> RecentFolders() const;
   const char *Path() const { return path.String(); }
   std::vector<PaneEntry *> DisplayedRows() const;
   const SelectionSummary &LastSelectionSummary() const { return lastSummary; }
@@ -138,6 +139,7 @@ public:
   void RefreshShelf();
   SidebarMode Sidebar() const { return prefs.Sidebar(id); }
   void RememberChangedSort();
+  void CalculateFolderTotals(const struct stat &folder);
   FolderView CaptureFolderLayout();
   void ApplyFolderLayout(const FolderView &view);
   void SetNamedFolderLayouts(const FolderViews &layouts);
@@ -153,7 +155,7 @@ private:
   SelectionSummary lastSummary;
   int64 navigationIntent = 0, selectionRevision = 0;
   void SelectByPattern(const BMessage &, InlineAction &, OperationQueue &);
-  const PaneEntry *SelectedDng() const;
+  const PaneEntry *SelectedFamilyImage() const;
   void SelectDngFamily();
   std::vector<std::string> attributeColumns;
   // Unremembered visits share these session defaults. Remembering a visit
@@ -254,7 +256,12 @@ private:
   };
   std::unique_ptr<BMessageRunner> progressTimer;
   std::map<std::string, Transfer> transfers;
-  Listi::ReadWorker *scanner = nullptr;
+  Listi::ReadWorker *scanner = nullptr, *totalsReader = nullptr;
+  std::shared_ptr<FolderTotalsScan> totalsScan;
+  int64 totalsRequest = 0;
+  void ClearFolderTotals();
+  void StopFolderTotalsReader();
+  void FolderTotalsReady(int64 request);
   void StartDirectoryReader();
   void AfterInterruptedCopy();
   bool mediaReadSuspended = false;

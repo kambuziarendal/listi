@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "BoardStatus.h"
 #include "TextConvert.h"
+#include "PathListPanel.h"
 #include "FileRevisionKey.h"
 #include "ShortcutHintInput.h"
 #include "PaneContextMenu.h"
@@ -175,6 +176,15 @@ PaneContextMenuResult RunPaneContextMenu(
       folder != pane.Path() || destination != other.Path())
     throw std::runtime_error(
         "The panel changed. Open the file menu again.");
+  if (action == kImportLineList || action == kImportPathList) {
+    if (!options.convertText || selected.size() != 1 || revision != pane.SelectionRevision())
+      throw std::runtime_error("The selection changed. Open the file menu again.");
+    const auto &file = selected.front();
+    struct stat current;
+    if (lstat(file.c_str(), &current) || FileRevisionKey(current) != textJob.textRevisions.at(file))
+      throw std::runtime_error("The selected path list changed. Open the file menu again.");
+    return {BMessage(action), {}};
+  }
   if (action == kConvertText) {
     if (!options.convertText || revision != pane.SelectionRevision() || !TextConversionLabel(choice.value))
       throw std::runtime_error("The text selection changed. Open the file menu again.");
@@ -255,6 +265,10 @@ PaneContextMenuResult RunPaneContextMenu(
       command.AddInt32("pane", owner);
       command.AddInt64("scan", musicScan);
       pane.MessageReceived(&command);
+      return {};
+    }
+    if (action == kCalculateFolderTotals && folderLocal && options.view == 0) {
+      pane.CalculateFolderTotals(folderAfter);
       return {};
     }
     if (action == kSort) {

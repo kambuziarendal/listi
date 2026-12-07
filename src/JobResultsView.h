@@ -16,6 +16,7 @@ class CopyRateGraph;
 class BListView;
 class BStringItem;
 class BTextView;
+class BTextControl;
 namespace Listi {
 std::string TimestampedActivity(const std::string &line);
 }
@@ -55,6 +56,9 @@ private:
     BMenuItem *pickerItem = nullptr;
     bool canReorder = false;
   };
+  void FindRecent();
+  BTextControl *activityQuery;
+  BStringView *searchStatus;
   void DisplayRate();
   BGroupView *ratePanel;
   BStringView *destinationLabel, *rateLabel;

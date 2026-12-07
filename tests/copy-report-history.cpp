@@ -2,6 +2,10 @@
 #include "CopyReportHistory.h"
 #include "ComparedCopyJob.h"
 #include "FileRevisionKey.h"
+#include "RecoveryInventory.h"
+#include "MessageStore.h"
+#include <FindDirectory.h>
+#include <Path.h>
 #include <algorithm>
 #include <cassert>
 #include <csignal>
@@ -9,6 +13,7 @@
 #include <sqlite3.h>
 #include <filesystem>
 #include <fstream>
+#include <fcntl.h>
 #include <unistd.h>
 
 using namespace Listi;
@@ -197,6 +202,155 @@ static void TestCrashPlan(const fs::path &base, bool legacyRollback) {
          wal ? "WAL" : "rollback");
 }
 
+static fs::path FindOwnedSegment(const fs::path &target, const std::string &id) {
+  BPath settings;
+  assert(find_directory(B_USER_SETTINGS_DIRECTORY, &settings) == B_OK);
+  const auto inventory = fs::path(settings.Path()) / "Listi-recovery";
+  fs::path match;
+  for (const auto &entry : fs::directory_iterator(inventory)) {
+    if (!fs::is_regular_file(entry.symlink_status())) continue;
+    BMessage anchor;
+    try { anchor = LoadMessageStore(entry.path(), true); }
+    catch (const std::runtime_error &) { continue; }
+    if ((anchor.GetInt32("copy_segment", 0) == 1 ||
+         anchor.GetInt32("fixed_copy_segment", 0) == 1 ||
+         anchor.GetInt32("moving_copy_segment", 0) == 1) && id == anchor.GetString("copy_plan_id", "") &&
+        target == fs::path(anchor.GetString("path", "")).parent_path()) {
+      assert(match.empty());
+      match = entry.path();
+    }
+  }
+  assert(!match.empty());
+  return match;
+}
+
+static void TestMissingSegmentReceipt() {
+  // This path must be fixed BFS even when the audit binaries are on a RAM disk.
+  auto pattern = (fs::path(getenv("HOME")) / "Listi-receipt-XXXXXX").string();
+  assert(mkdtemp(pattern.data()));
+  const fs::path root(pattern), target = root / "target";
+  fs::create_directory(target);
+  Job copy{Action::Copy, {}, target.string()};
+  struct stat st;
+  assert(!lstat(target.c_str(), &st));
+  copy.expectedDestination = {int32_t(st.st_dev), int64_t(st.st_ino)};
+  for (auto name : {"A", "B"}) {
+    auto src = root / name;
+    std::ofstream(src) << name;
+    copy.sources.push_back(src.string());
+  }
+  std::string id, planDir;
+  {
+    CopyPlanJournal journal;
+    Hooks hooks;
+    hooks.report = JobReportStore::ForJob(copy, true);
+    hooks.captureReceipt = true;
+    hooks.saveCopyPlan = [&](const auto &revisions) {
+      id = journal.Start(copy, revisions);
+      planDir = journal.DirectoryPath();
+      return id;
+    };
+    hooks.beginPlannedRoot = [&](const std::string &src) {
+      assert(src == copy.sources[0]);
+      journal.Begin(src);
+    };
+    hooks.confirmPlannedRoot = [&](EntryOutcome row) {
+      assert(row.source == copy.sources[0] && row.status == "copied");
+      row.source += "-missing"; // Real SQLite refuses a nonexistent plan row.
+      journal.Confirm(row);
+    };
+    int done = 0;
+    hooks.fileDone = [&](const auto &, const auto &) { ++done; };
+    const auto result = Run(copy, hooks);
+    assert(result.copyPlanUnconfirmed && done == 0 && result.completed == 0 && result.completedRoots.empty());
+    assert(hooks.report->FindOutcome(copy.sources[0]).status == "outcome unknown");
+    assert(hooks.report->ErrorCount() && fs::exists(target / "A") && !fs::exists(target / "B"));
+  }
+  std::string title, summary;
+  auto plan = JobReportStore::OpenSnapshot(planDir + "/plan.sqlite", title, summary, 1);
+  const auto page = plan->Page(0, 2);
+  assert(page.outcomes.size() == 2 && page.outcomes[0].status == "outcome unknown" &&
+         page.outcomes[1].status == "unprocessed");
+  plan.reset();
+  fs::remove_all(planDir);
+  // Even without the plan/report the inventory describes this exact target.
+  const auto review = ReviewRecovery("", RecoveryReview::JournalOnly);
+  assert(review.find("consult the copy plan for the delivery receipt") != std::string::npos &&
+         review.find(copy.sources[0]) != std::string::npos && review.find((target / "A").string()) != std::string::npos);
+  assert(fs::remove(FindOwnedSegment(target, id)));
+  fs::remove_all(root);
+  puts("PASS unconfirmed segment receipt retains independent evidence, stops next file and sends no success");
+}
+
+static void TestOccupiedSegmentStage() {
+  auto pattern = (fs::path(getenv("HOME")) / "Listi-slot-race-XXXXXX").string();
+  assert(mkdtemp(pattern.data()));
+  const fs::path root(pattern), target = root / "target";
+  fs::create_directory(target);
+  Job job{Action::Copy, {}, target.string()};
+  struct stat st;
+  assert(!lstat(target.c_str(), &st));
+  job.expectedDestination = {int32_t(st.st_dev), int64_t(st.st_ino)};
+  for (auto name : {"A", "B"}) {
+    const auto src = root / name;
+    std::ofstream(src) << name;
+    job.sources.push_back(src.string());
+  }
+  std::string id, planDir;
+  fs::path named, stage;
+  struct stat inserted;
+  {
+    CopyPlanJournal journal;
+    Hooks hooks;
+    hooks.report = JobReportStore::ForJob(job, true);
+    hooks.captureReceipt = true;
+    hooks.saveCopyPlan = [&](const auto &revisions) {
+      id = journal.Start(job, revisions);
+      planDir = journal.DirectoryPath();
+      return id;
+    };
+    hooks.beginPlannedRoot = [&](const auto &src) { journal.Begin(src); };
+    size_t confirms = 0, done = 0, failed = 0;
+    hooks.confirmPlannedRoot = [&](const auto &row) {
+      assert(row.source == job.sources.front());
+      journal.Confirm(row);
+      ++confirms;
+    };
+    hooks.fileDone = [&](const auto &src, const auto &) {
+      assert(src == job.sources.front() && confirms == 1 && done == 0);
+      ++done;
+      named = FindOwnedSegment(target, id);
+      stage = LoadMessageStore(named, true).GetString("path", "");
+      const int fd = open(stage.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+      assert(fd >= 0 && write(fd, "foreign", 7) == 7 && !fsync(fd) && !close(fd));
+      assert(!lstat(stage.c_str(), &inserted));
+    };
+    hooks.fileFailed = [&](const auto &src, const auto &) {
+      assert(src == job.sources.back());
+      ++failed;
+    };
+    const auto result = Run(job, hooks);
+    assert(done == 1 && confirms == 1 && failed == 1 && result.completed == 1);
+    assert(hooks.report->ErrorCount() && hooks.report->FindOutcome(job.sources.back()).status != "copied");
+  }
+  assert(!lstat(stage.c_str(), &st) && FileRevisionKey(st) == FileRevisionKey(inserted));
+  std::ifstream sentinel(stage, std::ios::binary);
+  assert(std::string(std::istreambuf_iterator<char>(sentinel), {}) == "foreign");
+  assert(fs::exists(target / "A") && !fs::exists(target / "B"));
+  std::string title, summary;
+  auto plan = JobReportStore::OpenSnapshot(planDir + "/plan.sqlite", title, summary, 1);
+  const auto rows = plan->Page(0, 2).outcomes;
+  assert(rows.size() == 2 && rows[0].status == "copied" && rows[1].status == "outcome unknown");
+  plan.reset();
+  const auto orphan = LoadMessageStore(named, true);
+  assert(id == orphan.GetString("copy_plan_id", "") && stage == orphan.GetString("path", "") &&
+         job.sources.back() == orphan.GetString("source", ""));
+  assert(fs::remove(named));
+  fs::remove_all(planDir);
+  fs::remove_all(root);
+  puts("PASS occupied reused stage: external node and bytes intact, no second publication, confirmation or event");
+}
+
 int main() {
   char scratch[] = "/tmp/listi-copy-report-XXXXXX";
   assert(mkdtemp(scratch));
@@ -270,6 +424,8 @@ int main() {
   }
   puts("PASS simulated uncertain publication, unprocessed entry and empty historical snapshot never confirm delivery");
   report.reset();
+  TestMissingSegmentReceipt();
+  TestOccupiedSegmentStage();
   TestInterruptedSelection(root);
   TestCrashPlan(root / "legacy", true);
   TestCrashPlan(root / "current", false);

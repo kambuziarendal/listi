@@ -123,10 +123,10 @@ void PanelTools::OpenFlat(const std::shared_ptr<Shelf> &shelf) {
          CreateFlatView(BMessenger(Window()), shelf, files.Path(), pane));
 }
 
-void PanelTools::OpenPathList(SearchHit list, std::string folder, PathListFormat format) {
+void PanelTools::OpenPathList(SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> text, bool fromStdin) {
   if (current == PanelPage::Files)
     Open(PanelPage::Imported,
-         CreatePathListPanel(BMessenger(Window()), pane, std::move(list), std::move(folder), format));
+         CreatePathListPanel(BMessenger(Window()), pane, std::move(list), std::move(folder), format, std::move(text), fromStdin));
 }
 
 bool PanelTools::OpenCollection(const ShelfCollection &saved, const std::string &store) {

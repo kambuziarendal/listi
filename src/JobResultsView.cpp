@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <Button.h>
 #include <LayoutBuilder.h>
+#include <TextControl.h>
 #include <ListView.h>
 #include <StringItem.h>
 #include <StringView.h>
@@ -27,6 +28,7 @@ constexpr uint32 kSelectReport = 'jslr', kPreviousPage = 'jprp',
 constexpr uint32 kLoadSaved = 'jlds', kPreviewRetry = 'jprr', kConfirmRetry = 'jcrr',
                  kCancelRetry = 'jcnr', kChooseRetry = 'jchr', kReviewRemainder = 'jrrm', kConfirmRemainder = 'jcrm';
 
+constexpr uint32 kFindRecent = 'jfrc';
 constexpr uint32 kRemainderSelection = 'jrsl';
 
 constexpr size_t kPageSize = Listi::JobReportStore::kPageSize;
@@ -209,9 +211,14 @@ JobResultsView::JobResultsView(OperationQueue *owner)
       .AddGlue()
       .Add(close)
       .End();
+  activityQuery = new BTextControl("activity-query", "Find in recent summaries:", "",
+                                   new BMessage(kFindRecent));
+  searchStatus = new BStringView("activity-search-status", "");
   BLayoutBuilder::Group<>(recentGroup)
       .AddGroup(B_HORIZONTAL, 4)
       .AddGlue()
+      .Add(activityQuery)
+      .Add(searchStatus)
       .Add(clear)
       .End();
   BLayoutBuilder::Group<>(this, B_VERTICAL, 3)
@@ -238,6 +245,8 @@ void JobResultsView::AttachedToWindow() {
   jobs->SetTargetForItems(this);
   active->SetTarget(this);
   recent->SetTarget(this);
+  activityQuery->SetTarget(this);
+  activityQuery->SetToolTip("Enter literal text and press Enter to find the next matching summary.");
   remainderFiles->SetTarget(this);
   queueOrder->Menu()->SetTargetForItems(this);
   for (auto button : {previous, next, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, reviewRemainder, cancelRetry, confirmRetry})
@@ -378,6 +387,26 @@ void JobResultsView::Remove(int64 id) {
   if (selected == id)
     Select(0);
 }
+void JobResultsView::FindRecent() {
+  const std::string query = activityQuery->Text();
+  searchStatus->SetText("");
+  if (query.empty()) return;
+  const int32 count = recent->CountItems();
+  int32 index = recent->CurrentSelection();
+  for (int32 visited = 0; visited < count; ++visited) {
+    index = (index + 1) % count;
+    const auto *item = static_cast<ResultItem *>(recent->ItemAt(index));
+    const auto &row = rows.at(item->id);
+    if (std::string(item->Text()).find(query) != std::string::npos ||
+        row.receipt.find(query) != std::string::npos ||
+        row.notes.find(query) != std::string::npos) {
+      ShowReceipt(item->id);
+      return;
+    }
+  }
+  searchStatus->SetText("No match");
+}
+
 void JobResultsView::ShowRecent() {
   Select(0);
   recent->ScrollTo(B_ORIGIN);
@@ -682,6 +711,7 @@ void JobResultsView::UpdateRemainderSelection() {
 
 void JobResultsView::MessageReceived(BMessage *m) {
   switch (m->what) {
+  case kFindRecent: FindRecent(); break;
   case kLoadSaved: LoadSaved(); break;
   case kPreviewRetry: PreviewRetry(); break;
   case kReviewRemainder: PreviewRemainder(); break;

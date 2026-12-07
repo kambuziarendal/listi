@@ -1,8 +1,12 @@
 # Listi
 
+This branch builds **0.38.2-6435**, an x86_64 test package. It is not the published alpha linked below. Install it with HaikuDepot or pkgman and use a copy of your working files.
+
 A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see exactly where your files will go, and keep browsing while a copy runs.
 
 **[Download the 0.38.2-1 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg)** · [Release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1)
+
+[Which features were tested in a candidate rather than the public alpha?](docs/feature-status.md)
 
 [Documentation](docs/README.md) · [First launch](#first-launch) · [Features in pictures](docs/user/FEATURES.md) · [Keyboard shortcuts](#keyboard-shortcuts) · [Scripting with hey](docs/user/SCRIPTING.md) · [Workflow guide](docs/user/guide/index.md) · [Roadmap](docs/user/ROADMAP.md) · [Test results and known limits](docs/VERIFICATION.md)
 

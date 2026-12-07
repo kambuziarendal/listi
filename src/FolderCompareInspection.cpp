@@ -1,11 +1,17 @@
+#include "ByteDifference.h"
+#include <iterator>
 // SPDX-License-Identifier: MIT
 #include "FolderCompareInspection.h"
 #include "DisplayPathBytes.h"
+#include "DocxExcerpt.h"
+#include "OdtBodySearch.h"
 #include "FolderCompare.h"
 #include "PlainUtf8.h"
 #include "UnavailableVolume.h"
 #include "Utf8Prefix.h"
 #include <algorithm>
+#include <fcntl.h>
+#include <strings.h>
 #include <unistd.h>
 
 namespace Listi {
@@ -55,6 +61,9 @@ std::string InspectText(std::string_view left, std::string_view right, const Tra
     ++line;
   }
   auto inspection = "First text difference at line " + std::to_string(line) + ".";
+  const auto mismatch = std::mismatch(leftLine.begin(), leftLine.end(), rightLine.begin(), rightLine.end());
+  const auto column = std::distance(leftLine.begin(), mismatch.first) + 1;
+  inspection += " Byte column " + std::to_string(column) + " (one-based).";
   if (line > 1) inspection += "\nPrevious shared line: " + TextLinePreview(previous);
   inspection += "\nLeft: " + TextLinePreview(leftLine) + "\nRight: " + TextLinePreview(rightLine);
   if (!left.empty()) inspection += "\nNext on left: " + TextLinePreview(NextTextLine(left));
@@ -62,21 +71,74 @@ std::string InspectText(std::string_view left, std::string_view right, const Tra
   return inspection;
 }
 
-std::string ByteAt(std::string_view contents, size_t offset) {
-  if (offset == contents.size()) return "[end of file]";
-  constexpr char digits[] = "0123456789ABCDEF";
-  const auto byte = static_cast<unsigned char>(contents[offset]);
-  return {'0', 'x', digits[byte >> 4], digits[byte & 0xf]};
+std::string_view DocumentType(const std::string &path) {
+  const auto dot = path.rfind('.');
+  if (dot != path.npos) {
+    if (strcasecmp(path.c_str() + dot, ".odt") == 0) return "ODT";
+    if (strcasecmp(path.c_str() + dot, ".docx") == 0) return "DOCX";
+  }
+  return {};
 }
 
-std::string InspectBytes(std::string_view left, std::string_view right) {
-  const auto [leftByte, rightByte] = std::mismatch(left.begin(), left.end(), right.begin(), right.end());
-  if (leftByte == left.end() && rightByte == right.end())
-    return "No byte difference. The file contents are identical.";
-  const auto offset = static_cast<size_t>(leftByte - left.begin());
-  return "First byte difference at offset " + std::to_string(offset) + " (zero-based)." +
-         "\nLeft: " + ByteAt(left, offset) + "\nRight: " + ByteAt(right, offset);
+std::string ReadOdtExcerpt(int fd, off_t size, const std::function<bool()> &proceed,
+                           bool &clipped) {
+  std::string text;
+  bool first = true;
+  const auto append = [&](std::string_view part) {
+    if (clipped) return;
+    const auto keep = Utf8PrefixBytes(part, 64 * 1024 - text.size());
+    text.append(part.substr(0, keep));
+    clipped = keep < part.size();
+  };
+  const auto result = SearchOdtBody(fd, size, {}, proceed, [&](std::string_view paragraph) {
+    if (!first) append("\n");
+    first = false;
+    append(paragraph);
+  });
+  if (result == OdtMatch::Cancelled) throw Cancelled{};
+  Need(result != OdtMatch::Unreadable, "ODT text excerpt unavailable: cannot read document body.");
+  return text;
 }
+
+std::string InspectDocument(const std::string &leftPath, const std::string &rightPath,
+                            const ComparedFilePair &pair, const TransferControl &control,
+                            const std::string &type) {
+  const auto read = [&](const std::string &path, const struct stat &expected, bool &clipped) {
+    control.Check();
+    struct Descriptor {
+      int fd;
+      ~Descriptor() { if (fd >= 0) close(fd); }
+    } file{open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)};
+    struct stat st;
+    Need(file.fd >= 0 && !fstat(file.fd, &st) && SameLocalRevision(expected, st),
+         "Cannot open the observed " + type + " revision: " + DisplayPathBytes(path));
+    const auto proceed = [&] { return !control.proceed || control.proceed(); };
+    try {
+      if (type == "ODT") return ReadOdtExcerpt(file.fd, st.st_size, proceed, clipped);
+      return ReadDocxExcerpt(file.fd, st.st_size, proceed, clipped);
+    } catch (const std::exception &) {
+      control.Check();
+      throw;
+    }
+  };
+  bool leftClipped = false, rightClipped = false;
+  const auto left = read(leftPath, pair.leftRevision, leftClipped);
+  const auto right = read(rightPath, pair.rightRevision, rightClipped);
+  const auto limit = "Excerpt truncated at the " + std::to_string(kDocxExcerptKiB) + " KiB limit";
+  const auto common = std::min(left.size(), right.size());
+  if (left.compare(0, common, right, 0, common) == 0) {
+    if ((leftClipped && left.size() <= right.size()) ||
+        (rightClipped && right.size() <= left.size()))
+      return "Observed " + type + " text prefix matches. " + limit + "; remaining text is unknown.";
+    if (left == right)
+      return "Extracted " + type + " body text matches. This does not establish identical documents.";
+  }
+  auto report = type + " body-text excerpt (lines, not paragraphs):\n" + InspectText(left, right, control);
+  if (leftClipped || rightClipped) report += "\n" + limit + "; context may be incomplete.";
+  return report;
+}
+
+
 void VerifyRoot(const ComparedFolder &root) {
   struct stat current;
   const char *error = "A compared folder changed. Run the comparison again.";
@@ -117,7 +179,15 @@ std::string InspectObservedFiles(const std::string &leftPath, const std::string 
   verifyFile(leftPath, pair.leftRevision);
   verifyFile(rightPath, pair.rightRevision);
   if (pair.leftRevision.st_size > kInspectionFileLimit || pair.rightRevision.st_size > kInspectionFileLimit)
-    return "File inspection is limited to 256 KiB per file. No file contents were read.";
+    return "File inspection is limited to 256 KiB per file. Left: " + std::to_string(pair.leftRevision.st_size)
+        + " bytes; right: " + std::to_string(pair.rightRevision.st_size) + " bytes. No file contents were read.";
+  const auto type = DocumentType(leftPath);
+  if (mode == CompareInspection::Text && !type.empty() && type == DocumentType(rightPath)) {
+    auto receipt = InspectDocument(leftPath, rightPath, pair, control, std::string(type));
+    verifyFile(leftPath, pair.leftRevision);
+    verifyFile(rightPath, pair.rightRevision);
+    return receipt;
+  }
   const auto read = [&](const std::string &path, const struct stat &revision) {
     std::string bytes;
     ReadLocalPrefix(path, revision, static_cast<size_t>(revision.st_size),

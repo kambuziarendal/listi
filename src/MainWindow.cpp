@@ -69,6 +69,7 @@
 #include "SearchWindow.h"
 #include "OfflineCatalog.h"
 #include "PathListPanel.h"
+#include "ClipboardLock.h"
 #include "ShelfController.h"
 #include "ShelfWindow.h"
 #include "ShelfCollections.h"
@@ -736,6 +737,31 @@ class MainWindow : public Listi::WorkingWindow {
         PostMainWindowNotice(e.what());
       }
       break;
+    case Listi::kPastePathPanel: try {
+      auto &panel = split->Panel(source);
+      auto &pane = *panes[source];
+      if (panel.Current() != PanelPage::Files || !pane.LocationValid() ||
+          pane.IsSearchList() || pane.IsScanning() || pane.Path()[0] != '/')
+        throw std::runtime_error("Open a local working folder first.");
+      std::string text;
+      {
+        Listi::ClipboardLock lock(be_clipboard);
+        const auto *data = be_clipboard->Data();
+        const void *bytes = nullptr;
+        ssize_t size = 0;
+        if (!data || data->FindData("text/plain", B_MIME_TYPE, &bytes, &size) != B_OK ||
+            size <= 0 || size_t(size) > Listi::MaxPastedPathBytes)
+          throw std::runtime_error("Copy a plain-text list of paths (up to 1 MiB) first.");
+        text.assign(static_cast<const char *>(bytes), size_t(size));
+      }
+      panel.OpenPathList({}, pane.Path(), Listi::PathListFormat::Lines, std::move(text));
+      split->RefreshPanels();
+      split->Focus();
+      break;
+    } catch (const std::exception &e) {
+      PostMainWindowNotice(e.what());
+      break;
+    }
     case Listi::kImportLineList:
     case Listi::kImportPathList: try {
       if (pathListFolder && pathListFolder->IsShowing()) {
@@ -1142,8 +1168,16 @@ public:
           detachedWorkNotice += "CLI not transferred. Check the original window.";
         }
       }
-    } else if (!request.path.empty())
-      panes[split->Source()]->Navigate(request.path.c_str());
+    } else if (!request.path.empty()) {
+      const int side = split->Source();
+      panes[side]->Navigate(request.path.c_str());
+      if (request.stdinPaths) {
+        split->Panel(side).OpenPathList({}, request.path, request.nulPaths ? Listi::PathListFormat::Nul : Listi::PathListFormat::Lines,
+                                       std::move(request.stdinPaths), true);
+        split->RefreshPanels();
+        split->Focus();
+      }
+    }
   }
   ~MainWindow() override {
     if (quickNameWindow.IsValid())
@@ -1224,8 +1258,10 @@ public:
     const bool flat = page == PanelPage::Flat;
     const auto &bar = split->Panel(split->Source()).FolderBar();
     const bool filePage = page == PanelPage::Files;
+    menu->FindItem(kPreviewProjectTemplate)->SetEnabled(filePage && pane.LocationValid() && !pane.IsScanning() && !pane.IsSearchList() && pane.Path()[0] == '/' && pane.FolderIdentity().second >= 0);
     menu->FindItem(kPeekFolder)->SetEnabled(filePage && Listi::CanPeekSelectedFolder(pane));
     const bool localFolder = filePage && pane.LocationValid() && !pane.IsSearchList() && path[0] == '/';
+    menu->FindItem(Listi::kPastePathPanel)->SetEnabled(localFolder && !pane.IsScanning());
     for (auto command : {Listi::kAlbumView, Listi::kAudiobooksView, Listi::kPodcastsView})
       menu->FindItem(command)->SetEnabled(localFolder);
     menu->FindItem(Listi::kFolderPlay)->SetEnabled(localFolder && prefs.embeddedPlayback);
@@ -1276,6 +1312,9 @@ public:
     menu->FindItem(Listi::kTabReopen)->SetEnabled(filePage && bar.CanReopen());
     menu->FindItem(Listi::kTabAlways)->SetMarked(prefs.alwaysFolderTabs);
     const auto selectedPath = pane.SelectedPath();
+    menu->FindItem(kReviewBeforeMove)->SetEnabled(filePage && pane.SelectionRevision() >= 0 &&
+        !selectedPath.empty() && selectedPath.front() == '/' && pane.SelectedFolder().empty() &&
+        !pane.IsSearchList());
     menu->FindItem(kFindSimilar)->SetEnabled(filePage && !selectedPath.empty() &&
         selectedPath.front() == '/' && pane.SelectedFolder().empty());
     menu->FindItem(kSelectedBrowser)->SetEnabled(filePage && !pane.SelectedFolder().empty());
@@ -1966,7 +2005,7 @@ public:
     const Pane &destination = *panes[panelTransfer ? 1 - source : source];
     const bool needsOtherFolder = panelTransfer || m->what == kCreateLink ||
         m->what == kCreateArchive || m->what == kExtractArchive || m->what == kCompareFolders;
-    const bool needsCurrentFolder = writesHere || m->what == kBulkRename || m->what == kCorrectBulkRename ||
+    const bool needsCurrentFolder = writesHere || m->what == kReviewBeforeMove || m->what == kBulkRename || m->what == kCorrectBulkRename ||
         m->what == kRename || m->what == kCompareFolders ||
         m->what == kCommand || m->what == Listi::kTerminalWindow;
     if ((needsOtherFolder && panes[prefs.SinglePane() ? source : 1 - source]->IsSearchList()) ||
@@ -2148,6 +2187,12 @@ public:
       }
       if (shortcutHintUntil && system_time() >= shortcutHintUntil) HideShortcutHint();
       PresentQueueEvents();
+      break;
+    case kPreviewProjectTemplate:
+      if (panel.Current() == PanelPage::Files && pane.LocationValid() && !pane.IsScanning() && !pane.IsSearchList() && pane.Path()[0] == '/' && pane.FolderIdentity().second >= 0) {
+        const auto text = pane.ExportModel().PreviewProjectTemplate(pane.Path());
+        (new BAlert("Project template preview", text.c_str(), "Close"))->Go(nullptr);
+      }
       break;
     case kPeekFolder:
       if (panel.Current() == PanelPage::Files) Listi::PeekSelectedFolder(*this, pane);

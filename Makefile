@@ -1,4 +1,5 @@
 VERSION := 0.38.2
+PUBLIC_PACKAGE_VERSION := 0.38.2-1
 .PHONY: all test audit audit-transfer audit-sanitize fuzz-parsers package clean
 all:
 	$(MAKE) -C src

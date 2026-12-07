@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "CommandPalette.h"
+#include "DisplayPathBytes.h"
 #include "SavedPlaces.h"
 #include "WorkingSets.h"
 #include <LayoutBuilder.h>
@@ -11,6 +12,7 @@
 #include <TextControl.h>
 #include <TextView.h>
 #include <Window.h>
+#include <algorithm>
 #include <set>
 
 namespace Listi {
@@ -51,13 +53,34 @@ class Palette : public BWindow {
     filtered = query->Text();
     while (list->CountItems()) delete list->RemoveItem(int32(0));
     matches.clear();
-    for (size_t i = 0; i < choices.size(); ++i) {
-      if (!filtered.empty() && BString(choices[i].label.c_str()).IFindFirst(filtered.c_str()) < 0) continue;
-      matches.push_back(i);
-      list->AddItem(new BStringItem(choices[i].label.c_str()));
+    std::vector<std::string> words;
+    for (auto pos = filtered.find_first_not_of(" \t"); pos != filtered.npos;
+         pos = filtered.find_first_not_of(" \t", pos)) {
+      const auto end = filtered.find_first_of(" \t", pos);
+      words.push_back(filtered.substr(pos, end - pos));
+      if (end == filtered.npos) break;
+      pos = end;
     }
+    // Keep the original first choice for Enter whenever the whole phrase matches.
+    std::vector<size_t> scattered;
+    for (size_t i = 0; i < choices.size(); ++i) {
+      const BString label(choices[i].label.c_str());
+      if (filtered.empty() || label.IFindFirst(filtered.c_str()) >= 0)
+        matches.push_back(i);
+      else if (words.size() >= 2 && std::all_of(words.begin(), words.end(),
+          [&](const std::string &word) { return label.IFindFirst(word.c_str()) >= 0; }))
+        scattered.push_back(i);
+    }
+    matches.insert(matches.end(), scattered.begin(), scattered.end());
+    const auto count = matches.size();
+    matches.erase(std::remove_if(matches.begin(), matches.end(), [&](size_t index) {
+      auto *item = new BStringItem(choices[index].label.c_str());
+      if (list->AddItem(item)) return false;
+      delete item;
+      return true;
+    }), matches.end());
     if (!matches.empty()) list->Select(0);
-    status->SetText(matches.empty() ? "No matches" : "↑ ↓ to select, Enter to open, Esc to cancel");
+    status->SetText(matches.size() != count ? "Could not display all matches." : matches.empty() ? "No matches" : "↑ ↓ to select, Enter to open, Esc to cancel");
   }
   void Choose() {
     if (filtered != query->Text()) Filter();
@@ -73,6 +96,7 @@ public:
                 B_MODAL_SUBSET_WINDOW_FEEL, B_AUTO_UPDATE_SIZE_LIMITS),
         owner(&parent), choices(std::move(items)) {
     query = new BTextControl("palette query", "Search:", "", nullptr);
+    query->SetToolTip("Search words in any order. Exact phrases appear first.");
     query->SetModificationMessage(new BMessage(kFilterPalette));
     list = new BListView("palette results");
     list->SetInvocationMessage(new BMessage(kChooseResult));
@@ -133,7 +157,7 @@ void OpenCommandPalette(BWindow &window, BMenu &menu, const SavedPlaces &places,
     BMessage request(kPaletteFolder);
     request.AddString("path", path.c_str());
     request.AddInt32("side", side);
-    choices.push_back({"Folder: " + label, request});
+    choices.push_back({"Folder: " + DisplayPathBytes(label), request});
   };
   for (const auto &place : places.Items()) folder(place.path, place.name + " / " + place.path);
   for (const auto &path : recent) folder(path, path);

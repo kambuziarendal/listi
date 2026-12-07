@@ -4,14 +4,17 @@
 
 ## Select a DNG with its companions
 
-Select one DNG in a local folder and choose **Select > DNG family (JPEG and
-XMP)**. For example, selecting `IMG_1234.DNG` adds visible files named
+Select one DNG or JPEG in a local folder and choose **Select > DNG family from DNG or JPEG (with XMP)**. For example, selecting `IMG_1234.DNG` adds visible files named
 `IMG_1234.jpg`, `IMG_1234.jpeg` or `IMG_1234.xmp` in the same folder.
 The part before the extension must match exactly, including case. Extensions
 are case-insensitive. Hidden rows, folders and links are not added. If no
 companions match, only the DNG stays selected. Use the regular Copy command
 afterward if you want to copy the selection; selecting a DNG alone never
 includes its companions.
+
+Starting from a JPEG requires exactly one visible regular DNG with the same
+stem. If none or more than one is visible, Listi leaves the JPEG selected by
+itself. Check the folder filter if an expected DNG is not visible.
 
 ## Shelf and saved collections
 

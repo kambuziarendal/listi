@@ -2,6 +2,8 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Private candidates between revisions 24 and 48 are retained for traceability; revision 37 also had a public release. Only entries with a corresponding release record identify published downloads. Dates below are GitHub publication dates (UTC).
 
+For later candidate-only results, see [which package was tested](docs/feature-status.md). They are not changes to the published alpha below.
+
 ## 0.38.2-1 alpha
 
 Published 2026-12-03.

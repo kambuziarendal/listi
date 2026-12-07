@@ -204,10 +204,10 @@ ShelfSnapshot SearchResultsView::CollectionSnapshot() const {
 }
 
 std::string SearchResultsView::ResultsReport(const std::string &root, const std::string &status,
-                                             const std::string &secondRoot) const {
+                                             const std::string &secondRoot, bool byFolder) const {
   return BuildSearchResultsReport(root, status, CountRows(), [this](size_t index) -> const std::string & {
     return static_cast<const HitRow *>(RowAt(index))->hit.path;
-  }, kClipboardTextLimit, secondRoot);
+  }, kClipboardTextLimit, secondRoot, byFolder);
 }
 
 void SearchResultsView::Reconcile(const std::vector<SearchHit> &hits) {

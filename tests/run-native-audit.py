@@ -17,6 +17,12 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
+# Standalone C++17 tests of production queue/space headers; no UI objects or
+# SettingsPath wrapper. Three need writable fixture directories at runtime.
+QUEUE_CASES = """
+background-copy-close deferred-reconnect-queue destination-resource-queue
+live-volume-jobs new-bfs-copy-space operation-queue-priority
+""".split()
 REQUIRED = """
 file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
 operation-queue file-history subtitle-providers subtitle-download-window copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
@@ -29,11 +35,11 @@ workspace-layout workspace-editor selection-action miller-columns navigation-his
 pane-filter pane-search-list file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller content-search-index file-search offline-catalog
 live-search query-builder search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert text-convert
 inspector-content inspector-document inspector-editor inspector-photo
-terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window shelf shelf-collections
+terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window rename-reference-review shelf shelf-collections
 shelf-collections-window named-entry file-properties file-comment attribute-columns
 attribute-columns-ui media-organizer board-status-details board-status-names album-model album-edition spoken-library folder-playback spoken-playback-seek recording-match music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
 audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-retention folder-history-window
-""".split()
+""".split() + QUEUE_CASES
 
 WRAPS = {
     "subtitle-providers": ["_ZN5Listi11SubtitleGetERKSsmm"],
@@ -73,7 +79,7 @@ WRAPS = {
     "file-operation-faults": ['unlinkat', 'lstat', 'fs_stat_dev', 'openat', 'write', 'renameat', 'stat', 'close', 'fsync', '_ZN5BNode10RemoveAttrEPKc'],
     "trash-metadata": ["_ZNK5BNode8ReadAttrEPKcjlPvm", "_ZN5BNode9WriteAttrEPKcjlPKvm",
                        "_ZN6BEntry6MoveToEP10BDirectoryPKcb"],
-    "recovery-inventory": ["lstat", "access", "write", "fsync"],
+    "recovery-inventory": ["lstat", "access", "write", "fsync", "fs_stat_dev"],
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
     "bulk-rename-music": ["_Z12SettingsPathPKc"],
     "file-history": ["read", "pread", "fs_read_attr"],
@@ -170,10 +176,16 @@ def run_mounted_io_case(binary, name):
             raise RuntimeError(f"Cannot identify file device for {image}: {registration}")
         subprocess.run(["mount", "-t", filesystem, device[1], mountpoint], check=True)
         try:
-            cases = [["row"], ["readdir"]] if name == "scanner-media-loss" else [[]]
-            for args in cases:
-                subprocess.run([binary, *args], cwd=ROOT, check=True, timeout=90,
-                               env={**os.environ, variable: str(mountpoint)})
+            if name == "destination-resource-queue":
+                # Its assertion checks distinct st_dev, not just distinct paths.
+                with tempfile.TemporaryDirectory(dir=scratch) as first, \
+                     tempfile.TemporaryDirectory(dir=mountpoint) as second:
+                    subprocess.run([binary, first, second], cwd=ROOT, check=True, timeout=90)
+            else:
+                cases = [["row"], ["readdir"]] if name == "scanner-media-loss" else [[]]
+                for args in cases:
+                    subprocess.run([binary, *args], cwd=ROOT, check=True, timeout=90,
+                                   env={**os.environ, variable: str(mountpoint)})
         finally:
             subprocess.run(["unmount", mountpoint], check=True)
     finally:
@@ -422,7 +434,7 @@ def run():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for name in names:
         print("TEST", name, flush=True)
-        inputs = objects
+        inputs = [] if name in QUEUE_CASES else objects
         if name == "virtual-operation-faults":
             inputs = [SRC / "JobReportStore.cpp", SRC / "DirectoryFinalization.cpp",
                       SRC / "RemovableCopy.cpp",
@@ -446,9 +458,12 @@ def run():
         if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")
                 and os.getenv("LISTI_QUALIFICATION_LINK_IMAGE")):
             run_hardlink_case(binary, name, os.environ["LISTI_QUALIFICATION_LINK_IMAGE"])
-        elif (name in ("scanner-media-loss", "mounted-transfer-io")
+        elif (name in ("scanner-media-loss", "mounted-transfer-io", "destination-resource-queue")
               or (name == "fat-move-choice" and os.getenv("LISTI_QUALIFICATION_FAT_IMAGE"))):
             run_mounted_io_case(binary, name)
+        elif name in ("deferred-reconnect-queue", "new-bfs-copy-space"):
+            with tempfile.TemporaryDirectory(prefix="listi-queue-") as folder:
+                subprocess.run([binary, folder], cwd=ROOT, check=True, timeout=90)
         elif name in ("media-folder-kind", "media-folder-hints"):
             import runpy
             script = "run.py" if name == "media-folder-kind" else "run-hints.py"

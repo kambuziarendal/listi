@@ -117,6 +117,8 @@ class QuickNameWindow : public BWindow {
   }
 
   void Render() {
+    const auto *selected = Selected();
+    const std::string selectedPath = selected ? selected->hit.path : "";
     ClearList();
     std::string lastParent;
     const bool grouped = tree->Value();
@@ -130,7 +132,14 @@ class QuickNameWindow : public BWindow {
       }
       if (!grouped)
         name += "    " + DisplayPathBytes(parent);
-      list->AddItem(new FileItem(name, grouped ? 1 : 0, hit));
+      auto *item = new FileItem(name, grouped ? 1 : 0, hit);
+      if (list->AddItem(item)) {
+        if (hit.path == selectedPath && !selectedPath.empty()) {
+          list->Select(list->IndexOf(item));
+          list->ScrollToSelection();
+        }
+      } else
+        delete item;
     }
   }
 

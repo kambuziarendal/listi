@@ -15,6 +15,16 @@ struct BfsCopySpace {
   std::optional<uint64_t> reportedFree;
   BfsCopySpaceState state = BfsCopySpaceState::Unknown;
 
+  // Only shown for a representable shortfall in the last capacity sample.
+  std::optional<uint64_t> shortfallBytes;
+
+  std::string ShortfallNotice() const {
+    if (!shortfallBytes)
+      return " Not enough space was available at the last check.";
+    return " At the last check, available space was " + std::to_string(*shortfallBytes) +
+        " bytes below the estimate including allocation allowances and reserve.";
+  }
+
   std::string Requirement(const char *staging) const {
     return "The volume needs room for " + std::to_string(stageGrowth) +
         staging + " and " + std::to_string(newTarget) +
@@ -46,6 +56,13 @@ inline BfsCopySpace EstimateBfsCopySpace(
       stageBlocks <= sample->freeBlocks - reserve &&
       targetBlocks <= sample->freeBlocks - reserve - stageBlocks;
   result.state = fits ? BfsCopySpaceState::Enough : BfsCopySpaceState::Insufficient;
+  if (!fits) {
+    const auto max = std::numeric_limits<uint64_t>::max();
+    if (stageBlocks <= max - reserve && targetBlocks <= max - reserve - stageBlocks) {
+      const auto missing = reserve + stageBlocks + targetBlocks - sample->freeBlocks;
+      if (missing <= max / block) result.shortfallBytes = missing * block;
+    }
+  }
   return result;
 }
 

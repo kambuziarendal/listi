@@ -10,6 +10,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <limits.h>
+#include <set>
+#include <string_view>
+#include <stdexcept>
 #include <sys/stat.h>
 
 namespace Listi {
@@ -118,6 +121,31 @@ OfflineCatalog OfflineCatalog::Read(const std::string &file) {
     snapshot.names.emplace_back(name);
   }
   return snapshot;
+}
+
+std::vector<std::string> OfflineCatalog::PairedNames(const std::string &first,
+                                                     const std::string &second) const {
+  const auto leafName = [](const std::string &s) {
+    return !s.empty() && s != "." && s != ".." && s.find('/') == s.npos;
+  };
+  if (!leafName(first) || !leafName(second) || first == second)
+    throw std::invalid_argument("Enter two distinct exact names, without folder paths.");
+
+  std::set<std::string_view> companionFolders;
+  for (std::string_view path : names) {
+    const auto leaf = path.rfind('/') + 1;
+    if (path.substr(leaf) == second)
+      companionFolders.insert(path.substr(0, leaf));
+  }
+  std::vector<std::string> found;
+  const auto prefix = root == "/" ? root : root + "/";
+  for (const auto &name : names) {
+    std::string_view path(name);
+    const auto leaf = path.rfind('/') + 1;
+    if (path.substr(leaf) == first && companionFolders.count(path.substr(0, leaf)))
+      found.push_back(prefix + name);
+  }
+  return found;
 }
 
 std::vector<std::string> OfflineCatalog::Matches(const std::string &needle) const {

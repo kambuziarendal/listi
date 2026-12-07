@@ -21,7 +21,7 @@ namespace Listi {
 // attempt to restore by renaming over a newly occupied public name.
 class HeldEntry {
 public:
-  enum class Access { Private, PublicReadOnlyFatFile };
+  enum class Access { Private, PublicReadOnlyFatFile, VisibleBackup, BackupOriginal };
   HeldEntry(int parent, const std::string &folder, const std::string &name,
             const std::string &recoveryFolder = {}, Access access = Access::Private)
       : parent(parent), parentPath(folder), leaf(name), path(recoveryFolder) {
@@ -31,7 +31,9 @@ public:
       // A publicly readable file may be held under its existing source parent
       // in an owner-writable directory. Other users must never be able to
       // replace the captured name. All other callers still require mode 0700.
-      const char *pattern = publicFile ? "Listi-held-XXXXXX" : ".listi-held-XXXXXX";
+      const char *pattern = access == Access::BackupOriginal ? "Original-XXXXXX" :
+                            access == Access::VisibleBackup ? "Listi backup-XXXXXX" :
+                            publicFile ? "Listi-held-XXXXXX" : ".listi-held-XXXXXX";
       path = folder + (folder.back() == '/' ? "" : "/") + pattern;
       if (!mkdtemp(path.data()))
         Error("Cannot reserve a private recovery directory");
@@ -57,16 +59,21 @@ public:
       unlinkat(parent, nameInParent.c_str(), AT_REMOVEDIR);
     close(fd);
   }
+  int DirectoryDescriptor() const { return fd; }
+  const std::string &DirectoryPath() const { return path; }
   bool HasEntry() const { return occupied; }
   std::string Location() const { return path + "/" + leaf; }
-  void Take(const struct stat &expected, bool *uncertainCapture = nullptr) {
+  void Take(const struct stat &expected, bool *uncertainCapture = nullptr, int sourceDirectory = -1) {
+    const int from = sourceDirectory >= 0 ? sourceDirectory : parent;
+    if (sourceDirectory >= 0 && !S_ISREG(expected.st_mode))
+      throw std::logic_error("Only ordinary files can be captured from a different directory.");
     if (S_ISDIR(expected.st_mode))
       CheckEmptyDirectory();
     struct stat current;
-    if (!StillNamed() || fstatat(parent, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
+    if (!StillNamed() || fstatat(from, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
         !SameRevision(expected, current, true))
       throw std::runtime_error(leaf + ": entry changed before capture; not removed");
-    if (renameat(parent, leaf.c_str(), fd, leaf.c_str())) {
+    if (renameat(from, leaf.c_str(), fd, leaf.c_str())) {
       if (uncertainCapture) *uncertainCapture = NamespaceOutcomeUncertain(errno);
       Error("Cannot move selected entry to recovery");
     }

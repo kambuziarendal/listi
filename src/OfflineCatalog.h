@@ -22,6 +22,7 @@ struct OfflineCatalog : CatalogSource {
                                 const CatalogSource *expected = nullptr);
   static OfflineCatalog Read(const std::string &file);
   void Save(const std::string &file) const;
+  std::vector<std::string> PairedNames(const std::string &first, const std::string &second) const;
   std::vector<std::string> Matches(const std::string &needle) const;
 };
 void OpenOfflineCatalog(const char *initialFolder);

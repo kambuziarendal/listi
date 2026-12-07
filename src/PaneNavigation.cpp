@@ -115,7 +115,8 @@ Listi::PaneNavigationState Pane::CaptureNavigation() {
   state.folderView = restoredView >= 0 ? restoredView : prefs.PaneMode(id);
   state.sorting = Sorting();
   if (mode == 0) state.sortAttribute = AttributeForSort(state.sorting);
-  if (state.sortAttribute.empty() && activePreset && state.sorting.column >= 3)
+  if (state.sorting.column == kFolderTotalColumn ||
+      (state.sortAttribute.empty() && activePreset && state.sorting.column >= 3))
     state.sorting = {}; // A temporary preset column has no saved slot.
   state.scroll = ScrollPosition();
   state.archiveVersion = entries.archiveVersion;

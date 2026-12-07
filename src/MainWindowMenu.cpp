@@ -132,9 +132,11 @@ void MainWindowMenu::AddFilesMenu() {
   AddCommand(files, "Copy when backup disk reconnects", kDeferCopy);
   AddCommand(files, "Check before copying…", kCheckCopy);
   AddCommand(files, "Copy to other panel", kCopy, 'C', B_SHIFT_KEY);
+  AddCommand(files, "Review references before move…", kReviewBeforeMove);
   AddCommand(files, "Move to other panel", kMove, 'M');
   AddCommand(files, "Rename", kRename, 'R');
   AddCommand(files, "Bulk rename...", kBulkRename);
+  AddCommand(files, "Preview project folder template…", kPreviewProjectTemplate);
   AddCommand(files, "New folder", kMkdir, 'N');
   AddCommand(files, "Move to Trash", kDelete, 'D');
   AddCommand(files, "Restore from Trash", kRestore);
@@ -182,7 +184,7 @@ void MainWindowMenu::AddSelectMenu() {
   AddCommand(select, "None", kNone, 'A', B_SHIFT_KEY);
   AddCommand(select, "Invert", kInvert, 'I');
   AddCommand(select, "Same file type", kSelectType);
-  AddCommand(select, "DNG family (JPEG and XMP)", kSelectDngFamily);
+  AddCommand(select, "DNG family from DNG or JPEG (with XMP)", kSelectDngFamily);
   AddCommand(select, "By pattern…", kSelectPattern);
   AddCommand(select, "Use filter as selection", kSelectFilter);
   collectionRules = new BMenu("Apply saved name rule");
@@ -287,6 +289,7 @@ void MainWindowMenu::AddListiMenu() {
   AddCommand(view, "Find files...", kSearch, 'F', B_SHIFT_KEY);
   AddCommand(view, "Offline file catalog...", kOfflineCatalog);
   AddCommand(view, "Find similar files…", kFindSimilar);
+  AddCommand(view, "Paste paths as panel…", Listi::kPastePathPanel);
   AddCommand(view, "Import selected line-separated path list…", Listi::kImportLineList);
   AddCommand(view, "Import selected NUL path list…", Listi::kImportPathList);
   AddCommand(view, "Compare folders...", kCompareFolders);

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "OfflineCatalog.h"
+#include "CatalogNameChanges.h"
+#include <Alert.h>
 #include "DisplayPathBytes.h"
 #include "MessageStore.h"
 #include "ReadWorker.h"
@@ -15,6 +17,7 @@
 #include <Window.h>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 
 namespace Listi {
 namespace {
@@ -68,7 +71,7 @@ public:
 };
 
 class CatalogWindow : public BWindow {
-  BTextControl *folder, *name;
+  BTextControl *folder, *name, *companion;
   BButton *capture, *refresh, *find;
   BStringView *status, *origin;
   BTextView *results;
@@ -77,7 +80,7 @@ class CatalogWindow : public BWindow {
   std::shared_ptr<CaptureResult> result = std::make_shared<CaptureResult>();
   ReadWorker *reader = nullptr;
   int64 serial = 0;
-  bool capturing = false;
+  bool capturing = false, reviewingRefresh = false;
 
   void UpdateButtons() {
     capture->SetLabel(catalog.root.empty() ? "Catalog folder" : "Replace catalog");
@@ -87,19 +90,30 @@ class CatalogWindow : public BWindow {
   }
   void Lookup() {
     if (catalog.root.empty() || capturing) return;
-    const auto hits = catalog.Matches(name->Text());
+    ++serial;
+    const bool paired = companion->Text()[0] != 0;
+    std::vector<std::string> hits;
+    try {
+      hits = paired ? catalog.PairedNames(name->Text(), companion->Text()) : catalog.Matches(name->Text());
+    } catch (const std::invalid_argument &error) {
+      results->SetText("");
+      count.clear();
+      status->SetText(error.what());
+      return;
+    }
     std::string text;
     constexpr size_t displayLimit = 200;
     for (size_t i = 0; i < hits.size() && i < displayLimit; ++i)
       text += DisplayPathBytes(hits[i]) + "\n";
     results->SetText(text.c_str());
     count = std::to_string(hits.size()) + (hits.size() == 1 ? " match." : " matches.");
+    if (paired) count += " Exact names recorded in the same folder; contents not verified.";
     if (hits.size() > displayLimit) count += " Showing the first 200.";
     origin->SetText(("Last known paths from " + DisplayPathBytes(catalog.root)).c_str());
     status->SetText(("Catalog snapshot: source not checked. " + count).c_str());
     if (!reader) return;
     BMessage check(kCheck);
-    if (check.AddInt64("serial", ++serial) == B_OK && AddSource(check, catalog))
+    if (check.AddInt64("serial", serial) == B_OK && AddSource(check, catalog))
       reader->PostMessage(&check);
   }
 public:
@@ -109,7 +123,10 @@ public:
     folder = new BTextControl("catalog source", "Source folder:", initial[0] == '/' ? initial : "", nullptr);
     capture = new BButton("catalog folder", "Catalog folder", new BMessage(kCapture));
     refresh = new BButton("refresh catalog", "Refresh catalog", new BMessage(kRefresh));
-    name = new BTextControl("catalog query", "Name contains:", "", new BMessage(kFind));
+    name = new BTextControl("catalog query", "Name:", "", new BMessage(kFind));
+    name->SetToolTip("Substring search, or an exact name when a companion is entered.");
+    companion = new BTextControl("catalog companion", "Second name (optional):", "", new BMessage(kFind));
+    companion->SetToolTip("With two names, find exact, case-sensitive pairs in the same recorded folder.");
     find = new BButton("search catalog", "Search catalog", new BMessage(kFind));
     origin = new BStringView("origin", "Last known paths");
     origin->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
@@ -120,6 +137,7 @@ public:
         .SetInsets(B_USE_DEFAULT_SPACING)
         .AddGroup(B_HORIZONTAL).Add(folder).Add(capture).End()
         .AddGroup(B_HORIZONTAL).Add(name).Add(find).Add(refresh).End()
+        .Add(companion)
         .Add(origin).Add(new BScrollView("scroll", results, 0, false, true)).Add(status);
     reader = new CatalogReader(BMessenger(this), result);
     if (!StartReadWorker(reader)) status->SetText("Could not start the catalog reader.");
@@ -157,6 +175,7 @@ public:
         return;
       }
       ++serial;
+      reviewingRefresh = refreshing;
       capturing = true;
       UpdateButtons();
       status->SetText("Cataloging filenames…");
@@ -167,9 +186,12 @@ public:
       capturing = false;
       try {
         if (!result->error.empty()) throw std::runtime_error(result->error);
+        const auto changes = reviewingRefresh ? CatalogNameChanges(catalog.names, result->catalog.names) : std::string();
         result->catalog.Save(file);
         catalog = std::move(result->catalog);
         Lookup();
+        if (reviewingRefresh)
+          (new BAlert("Catalog refresh", changes.c_str(), "Close"))->Go(nullptr);
       } catch (const SettingsReplacedError &e) {
         catalog = std::move(result->catalog);
         Lookup();

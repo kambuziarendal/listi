@@ -3,6 +3,7 @@
 #include "BulkRenameWindow.h"
 #include "BulkRename.h"
 #include "BulkRenameRecipes.h"
+#include "RenameReferences.h"
 #include "JobSnapshot.h"
 #include "NamedEntry.h"
 #include "ClipboardLock.h"
@@ -32,7 +33,7 @@
 namespace {
 constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
                  kSelectRow = 'brsr', kSetName = 'brsn', kResetName = 'brrn',
-                 kPasteNames = 'brps',
+                 kPasteNames = 'brps', kReferences = 'brrf',
                  kRowNameChanged = 'brne', kTagMode = 'brtm',
                  kSaveRecipe = 'brsv', kLoadRecipe = 'brld',
                  kLoadNamedRecipe = 'brln', kRenameRecipe = 'brrc';
@@ -88,7 +89,7 @@ class BulkRenameWindow : public BWindow {
   std::map<std::string, std::string> overrides;
   BTextControl *rowName;
   BButton *setName, *resetName, *apply;
-  BButton *pasteNames;
+  BButton *pasteNames, *references;
   BTextControl *search, *replacement, *prefix, *suffix, *start, *digits;
   BCheckBox *number, *expandDate, *expandCapture, *fromTags, *regex;
   BTextControl *musicTemplate, *recipeName;
@@ -119,7 +120,7 @@ class BulkRenameWindow : public BWindow {
     digits->SetEnabled(start->IsEnabled());
     musicTemplate->SetEnabled(tags);
     if (tags)
-      hint->SetText("Template fields: {track}, {title}, {artist}, {album}. File extensions are kept.");
+      hint->SetText("Template fields: {track}, {title}, {artist}, {album}. Type {{ or }} for a literal brace. File extensions are kept.");
     else if (regex->Value() == B_CONTROL_ON)
       hint->SetText("Regex is case-sensitive. Use $1 to $9 for groups and $$ for a dollar sign.");
     else
@@ -148,8 +149,17 @@ class BulkRenameWindow : public BWindow {
     return options;
   }
 
+  BCheckBox *keepRowNames;
+
   void RestoreRules(const Listi::BulkRenameOptions &rules) {
-    overrides.clear();
+    if (keepRowNames->Value() == B_CONTROL_ON) {
+      if (HasPendingName())
+        throw std::runtime_error("Set or reset the edited row name before loading a recipe.");
+      if (!overrides.empty() && (FromTags() || rules.musicTemplate))
+        throw std::runtime_error("Row names cannot be combined with a music template. Uncheck Keep row names to replace them.");
+    } else {
+      overrides.clear();
+    }
     regex->SetValue(rules.regex ? B_CONTROL_ON : B_CONTROL_OFF);
     search->SetText(rules.search.c_str());
     replacement->SetText(rules.replacement.c_str());
@@ -184,8 +194,8 @@ class BulkRenameWindow : public BWindow {
     if (const auto *selected = choices.Go(loadNamedRecipe->ConvertToScreen(anchor),
                                           false, true, false)) {
       const auto item = recipes.find(selected->Label());
-      SelectRecipe(Listi::NamedRenameRecipe{item->first, item->second});
       RestoreRules(item->second);
+      SelectRecipe(Listi::NamedRenameRecipe{item->first, item->second});
       recipeStatus->SetText("Recipe loaded. Review the new preview.");
     }
   }
@@ -275,7 +285,9 @@ class BulkRenameWindow : public BWindow {
     const bool pending = HasPendingName();
     pasteNames->SetEnabled(!submitted && !FromTags() && !pending && current &&
                            frozen.sources.size() == preview.rows.size());
-    apply->SetEnabled(!submitted && current && !pending && preview.HasValidChanges());
+    const bool ready = !submitted && current && !pending && preview.HasValidChanges();
+    apply->SetEnabled(ready);
+    references->SetEnabled(ready);
     if (!preview.error.empty()) {
       status->SetText(preview.error.c_str());
     } else if (!current) {
@@ -362,12 +374,15 @@ public:
                             new BMessage(kResetName));
     hint = new BStringView("rename hint", "");
     status = new BStringView("rename status", "");
+    keepRowNames = new BCheckBox("keep recipe row names", "Keep row names when loading a recipe", nullptr);
+    keepRowNames->SetValue(B_CONTROL_OFF);
     recipeName = new BTextControl("recipe-name", "Recipe name:", "", nullptr);
     loadNamedRecipe = new BButton("load-named-recipe", "Load named…",
                                   new BMessage(kLoadNamedRecipe));
     renameRecipe = new BButton("rename-recipe", "Rename recipe", new BMessage(kRenameRecipe));
     renameRecipe->SetEnabled(false);
     recipeStatus = new BStringView("recipe status", "Leave the name blank for the quick recipe.");
+    references = new BButton("review references", "Review folder references…", new BMessage(kReferences));
     apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
     apply->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
@@ -400,6 +415,7 @@ public:
             .Add(loadNamedRecipe)
             .Add(renameRecipe)
         .End()
+        .Add(keepRowNames)
         .Add(recipeStatus)
         .Add(hint)
         .Add(rows, 1)
@@ -415,6 +431,7 @@ public:
         .AddGroup(B_HORIZONTAL, 8)
             .Add(new BButton("update-preview", "Update preview",
                              new BMessage(kPreview)))
+            .Add(references)
             .AddGlue()
             .Add(new BButton("close-rename", "Close", new BMessage(B_QUIT_REQUESTED)))
             .Add(apply)
@@ -428,6 +445,10 @@ public:
 
   void MessageReceived(BMessage *message) override {
     switch (message->what) {
+    case kReferences:
+      if (!submitted && HasCurrentPreview() && !HasPendingName() && preview.HasValidChanges())
+        Listi::ShowRenameReferences(preview);
+      break;
     case kBulkRename:
       Activate();
       break;

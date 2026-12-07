@@ -2,9 +2,11 @@
 #include "ShortcutHintInput.h"
 #include "BoardStatus.h"
 #include "TextConvert.h"
+#include "PathListPanel.h"
 #include "FileContextMenu.h"
 #include "Common.h"
 #include "RecordingMatchWindow.h"
+#include "CommandPalette.h"
 #include "FolderHistory.h"
 #include "MainWindow.h"
 #include "CopyTextMenu.h"
@@ -31,6 +33,7 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
     add(*history, "Preview in other panel", Listi::kPreviewHistory, options.dual);
     menu.AddItem(history);
   }
+  add(menu, "Find a command…", Listi::kCommandPalette, true);
   add(menu, "Detach to Einn", Listi::kTabDetach, true);
   const auto sort = options.sort;
   auto sorting = new BMenu("Sort by");
@@ -47,6 +50,8 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
   const char *columns[] = {"Name", "Size", "Modified"};
   for (int i = 0; i < 3; ++i)
     sortItem(columns[i], i, sort.ascending, sort.column == i);
+  if (options.folderLocal && options.view == 0)
+    add(*sorting, "Calculate folder totals (bytes)", kCalculateFolderTotals, true);
   sorting->AddSeparatorItem();
   sortItem("Ascending", sort.column, true, sort.ascending);
   sortItem("Descending", sort.column, false, !sort.ascending);
@@ -132,6 +137,14 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
         lanes->AddItem(item);
       }
       menu.AddItem(lanes);
+    }
+    // The existing conversion eligibility check already verifies regular local
+    // entries in this folder against the identities frozen when the menu opened.
+    if (single && options.convertText) {
+      auto *formats = new BMenu("Import path list");
+      formats->AddItem(new BMenuItem("Line-separated paths…", new BMessage(Listi::kImportLineList)));
+      formats->AddItem(new BMenuItem("NUL-separated paths…", new BMessage(Listi::kImportPathList)));
+      menu.AddItem(formats);
     }
     if (options.convertText) {
       auto *formats = new BMenu("Convert text to new file");

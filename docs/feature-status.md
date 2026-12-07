@@ -1,0 +1,23 @@
+# Which package was tested?
+
+The entries below describe installed Haiku candidates, not release notes for the [public 0.38.2-1 alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1). They share a version number with the download, but their package hashes differ. This does not establish whether the public alpha has or lacks a particular feature.
+
+| Feature | Status |
+|---|---|
+| recently-modified | candidate-tested |
+| find-file-by-name | candidate-tested |
+| linked-panels | candidate-tested |
+| archive-folder-coverage | candidate-tested |
+| find-similar-delivery | candidate-tested |
+
+## What was verified
+
+- **recently-modified** (source `ab778d0bfa51cfb5`): Open Recently modified after an external edit; open or reveal the right one of two files with the same name.
+- **find-file-by-name** (source `ab778d0bfa51cfb5`): Type a narrower name; open the intended document and verify zero hits cannot reopen an old result.
+- **linked-panels** (source `ab778d0bfa51cfb5`): Follow matching folders from either root; a missing counterpart leaves the other panel in place.
+- **archive-folder-coverage** (source `d95a979edf823fd9`): Compare by content, copy the missing XMP, then rescan: all five originals have a verified counterpart.
+- **find-similar-delivery** (source `d95a979edf823fd9`): Save criteria from a sample, reopen after a file changes date, and copy only the two current matches.
+
+The [evidence register](feature-evidence.tsv) records the source ID, tested package SHA-256, public comparison digest and user action. These were local VM tests, not physical-device results. The two groups of tests used different candidate packages.
+
+For this table, **released** requires evidence for the distributed package, **candidate-tested** means the action was observed in an identified installed candidate, **implemented but untested** means there is code without that check, and **idea** is a proposal only. When preparing a release, compare the tested artifact with the actual release record; the offline documentation check cannot do that external verification for you.

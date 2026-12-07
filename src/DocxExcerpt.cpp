@@ -10,7 +10,7 @@ constexpr std::string_view transitional = "http://schemas.openxmlformats.org/wor
 constexpr std::string_view strict = "http://purl.oclc.org/ooxml/wordprocessingml/main|";
 constexpr std::string_view mainType =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
-constexpr size_t maxExcerpt = 64 * 1024;
+constexpr size_t maxExcerpt = kDocxExcerptKiB * 1024;
 
 std::string ExtractParagraphs(DynamicLibrary &xml, const std::string &body,
                               const std::function<bool()> &proceed, bool &truncated) {

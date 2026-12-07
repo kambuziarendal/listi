@@ -600,6 +600,22 @@ class DetailsView : public FileDetails {
   Preferences prefs;
   bool active = false;
   std::vector<BColumn *> attributes;
+  AttributeColumn *totalsColumn = nullptr;
+  PaneSort beforeTotals;
+  FolderTotals folderTotals;
+
+  void SetTotalField(FileRow &row) {
+    AttributeCellPreview cell;
+    const PaneEntry &entry = *row.entry;
+    if (entry.directory && !entry.parent && entry.kind != 2) {
+      const auto found = folderTotals.find({entry.device, entry.node});
+      if (found != folderTotals.end())
+        cell = {std::to_string(found->second), B_UINT64_TYPE};
+      else
+        cell.text = "Unknown";
+    }
+    row.SetField(new GroupField<AttributeField>(row.group, cell), totalsColumn->LogicalFieldNum());
+  }
 
 public:
   DetailsView(Pane *pane, PaneModel *state, const Preferences &p)
@@ -627,7 +643,35 @@ public:
     // SaveState is the native API for inspecting header-selected sort order.
     BMessage state;
     list->SaveState(&state);
-    return {state.GetInt32("sortID", 0), state.GetBool("sortascending", true)};
+    int column = state.GetInt32("sortID", 0);
+    if (totalsColumn && column == totalsColumn->LogicalFieldNum()) column = kFolderTotalColumn;
+    return {column, state.GetBool("sortascending", true)};
+  }
+  void SetFolderTotals(FolderTotals *values) override {
+    if (totalsColumn) {
+      auto primary = Sorting();
+      // Remove the native sort reference even when it is a secondary key.
+      Sort(primary.column == kFolderTotalColumn ? beforeTotals : primary);
+      // Native BRow stores fields densely. This slot may next display a
+      // custom attribute; never leave a previous total in such a cell.
+      for (auto &item : rows) {
+        auto &row = *item.second;
+        row.SetField(new GroupField<AttributeField>(row.group, AttributeCellPreview{}),
+                     totalsColumn->LogicalFieldNum());
+      }
+      list->RemoveColumn(totalsColumn);
+      delete totalsColumn;
+      totalsColumn = nullptr;
+      folderTotals.clear();
+    }
+    if (!values) return;
+    beforeTotals = Sorting();
+    folderTotals = std::move(*values);
+    totalsColumn = new GroupColumn<AttributeColumn, AttributeField>("Folder total (B)");
+    list->AddColumn(totalsColumn, 3 + attributes.size());
+    list->MoveColumn(totalsColumn, 1);
+    for (auto &row : rows) SetTotalField(*row.second);
+    Sort({kFolderTotalColumn, false});
   }
   void Sort(PaneSort value) override {
     BColumn *column = value.column == 1   ? static_cast<BColumn *>(list->size)
@@ -636,6 +680,7 @@ public:
     const int32 attribute = value.column - 3;
     if (attribute >= 0 && size_t(attribute) < attributes.size())
       column = attributes[attribute];
+    if (value.column == kFolderTotalColumn && totalsColumn) column = totalsColumn;
     list->SetSortColumn(column, false, value.ascending);
     SyncSelection();
   }
@@ -700,6 +745,8 @@ public:
       if (names[keep] != title.String()) break;
       ++keep;
     }
+    if (totalsColumn && (keep != attributes.size() || keep != names.size()))
+      SetFolderTotals(nullptr);
     if (keep < attributes.size()) {
       // Native RemoveColumn leaves its pointer in the sort list. Preserve
       // the sort order of surviving columns before dropping the old suffix.
@@ -785,6 +832,7 @@ public:
                                             ? entry->attributeCells[i]
                                             : AttributeCellPreview{}),
                       3 + i);
+      if (totalsColumn) SetTotalField(*row);
       rows.emplace(entry->path, row);
       added.AddItem(row);
       list->rowsHeight += row->Height() + 1;

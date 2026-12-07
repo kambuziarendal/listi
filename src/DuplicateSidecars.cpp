@@ -24,7 +24,7 @@ void DuplicateSidecars::Compare(int root, std::vector<DuplicateFile> &group, con
     control.Check();
     const auto type = FileTypeKey(file.path.substr(file.path.rfind('/') + 1));
     if (type != ".jpg" && type != ".jpeg" && type != ".dng" && type != ".png" &&
-        type != ".tif" && type != ".tiff") continue;
+        type != ".tif" && type != ".tiff" && type != ".nef" && type != ".cr2") continue;
     try {
       const auto parent = Parent(file.path);
       const auto folder = folders.find(parent);
@@ -36,6 +36,9 @@ void DuplicateSidecars::Compare(int root, std::vector<DuplicateFile> &group, con
       checkFolder();
       const auto found = byStem.find(file.path.substr(0, file.path.rfind('.')));
       if (found == byStem.end()) {
+        CheckNamed(root, "/", file.path.substr(1), file.revision);
+        checkFolder();
+        file.xmpFinding = XmpFinding::Missing;
         file.xmpComparison = "none found";
         continue;
       }
@@ -54,9 +57,13 @@ void DuplicateSidecars::Compare(int root, std::vector<DuplicateFile> &group, con
         CheckNamed(root, "/", reference->path.substr(1), reference->revision);
         file.xmpComparison = referenceDigest == digest ? "bytes match reference" : "bytes differ from reference";
       }
+      file.xmpFinding = XmpFinding::Present;
       file.xmpComparison += ": " + sidecar.path;
     } catch (const Cancelled &) { throw; }
-    catch (const std::exception &e) { file.xmpComparison = std::string("not verified: ") + e.what(); }
+    catch (const std::exception &e) {
+      file.xmpFinding = XmpFinding::Unverified;
+      file.xmpComparison = std::string("not verified: ") + e.what();
+    }
   }
 }
 }

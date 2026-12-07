@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -43,6 +44,14 @@ public:
   int PendingTarget() const { return waiting ? destination : -1; }
   int Position() const { return cursor; }
   const std::vector<std::string> &RecentFolders() const { return recentFolders; }
+  std::vector<std::string> FrequentFolders() const {
+    auto ranked = recentFolders;
+    // Recency breaks ties without changing the list used by other callers.
+    std::stable_sort(ranked.begin(), ranked.end(), [&](const auto &left, const auto &right) {
+      return visitCounts.at(left) > visitCounts.at(right);
+    });
+    return ranked;
+  }
   void Begin(int64_t serial, const std::string &requested, int target = -1,
              bool unresolved = false) {
     pending = serial;
@@ -58,6 +67,7 @@ public:
       detached = true;
       return true;
     }
+    const bool changedFolder = cursor < 0 || visits[cursor].path != resolved;
     if (destination >= 0 && destination < int(visits.size())) {
       cursor = destination;
       visits[cursor].path = resolved;
@@ -72,13 +82,17 @@ public:
     // The volume overview is navigable but is not itself a folder.
     if (resolved != "@disks" && resolved.rfind("@query:", 0) != 0 &&
         resolved.rfind("@set-query:", 0) != 0 &&
-        (recentFolders.empty() || recentFolders.front() != resolved)) {
+        changedFolder) {
+      auto &count = visitCounts[resolved];
+      if (count < std::numeric_limits<uint64_t>::max()) ++count;
       auto previous = std::find(recentFolders.begin(), recentFolders.end(), resolved);
       if (previous != recentFolders.end())
         recentFolders.erase(previous);
       recentFolders.insert(recentFolders.begin(), resolved);
-      if (recentFolders.size() > Limit)
+      if (recentFolders.size() > Limit) {
+        visitCounts.erase(recentFolders.back());
         recentFolders.pop_back();
+      }
     }
     return true;
   }
@@ -93,6 +107,8 @@ public:
       if (i == destination) destination = -1;
       else if (destination > i) --destination;
     }
+    for (const auto &path : recentFolders)
+      if (GitHubPath(path)) visitCounts.erase(path);
     recentFolders.erase(std::remove_if(recentFolders.begin(), recentFolders.end(), GitHubPath),
                         recentFolders.end());
   }
@@ -102,6 +118,7 @@ private:
   std::vector<Visit> visits;
   // Visit order is independent of the Back/Forward branch and its cursor.
   std::vector<std::string> recentFolders;
+  std::map<std::string, uint64_t> visitCounts;
   int cursor = -1, destination = -1;
   int64_t pending = 0;
   bool waiting = false, detached = false;

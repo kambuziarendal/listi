@@ -420,7 +420,7 @@ class ProgressView : public BView {
   BGroupView *choices;
   BCheckBox *repeat;
   BMenuBar *sizeRules;
-  BButton *previewChoice, *previewNewer, *replaceChoice, *skipChoice, *keepChoice, *abortChoice, *ftpServerChoice;
+  BButton *previewChoice, *previewNewer, *replaceChoice, *skipChoice, *keepChoice, *backupChoice, *abortChoice, *ftpServerChoice;
   void AddChoice(BButton *&button, const char *label, Listi::Decision decision) {
     auto message = new BMessage(kAnswer);
     message->AddInt32("decision", int(decision));
@@ -506,6 +506,7 @@ public:
     }
     sizeRules->AddItem(sizeMenu);
     AddChoice(ftpServerChoice, "Server name (keep both)", Listi::Decision::FtpServerName);
+    AddChoice(backupChoice, "Back up and replace", Listi::Decision::BackupReplace);
     AddChoice(keepChoice, "Keep both", Listi::Decision::KeepBoth);
     AddChoice(skipChoice, "Skip", Listi::Decision::Skip);
     AddChoice(replaceChoice, "Replace", Listi::Decision::Replace);
@@ -787,14 +788,18 @@ public:
       const bool fat = m->GetBool("fat", false);
       const bool ftp = m->GetBool("ftpName", false);
       Listi::SetViewVisible(ftpServerChoice, ftp);
+      const bool backup = m->GetBool("offerBackup", false);
+      const bool confirmed = m->HasString("verifiedBackup");
+      backupChoice->SetLabel(confirmed ? "Publish replacement" : "Back up and replace");
+      Listi::SetViewVisible(backupChoice, backup);
       const bool separate = m->GetBool("separateOnly", false);
       repeat->SetValue(B_CONTROL_OFF);
       repeat->SetLabel(separate ? "Repeat Skip for remaining conflicts"
                                 : "Repeat Replace or Skip for remaining conflicts");
-      Listi::SetViewVisible(repeat, !singleRename && !fat && !ftp);
+      Listi::SetViewVisible(repeat, !singleRename && !fat && !ftp && !backup);
       Listi::SetViewVisible(replaceChoice, !separate && !ftp);
-      Listi::SetViewVisible(keepChoice, !ftp && !fat && !m->GetBool("skipOnly", false) && m->HasString("detail"));
-      Listi::SetViewVisible(skipChoice, !fat);
+      Listi::SetViewVisible(keepChoice, !confirmed && !ftp && !fat && !m->GetBool("skipOnly", false) && m->HasString("detail"));
+      Listi::SetViewVisible(skipChoice, !confirmed && !fat);
       replaceChoice->SetLabel(fat ? "Copy without attributes" : "Replace");
       abortChoice->SetLabel(m->GetBool("fatMove", false) ? "Cancel move" : fat ? "Cancel copy" : "Abort");
       Listi::SetViewVisible(previewChoice, m->GetBool("copyRulePreview", false));
@@ -805,13 +810,14 @@ public:
         answer->SetInt64("request", conflictRequest);
         choice->SetMessage(answer);
       };
-      for (auto *button : {previewChoice, previewNewer, replaceChoice, skipChoice, keepChoice, abortChoice, ftpServerChoice})
+      for (auto *button : {previewChoice, previewNewer, replaceChoice, skipChoice, keepChoice, backupChoice, abortChoice, ftpServerChoice})
         bindRequest(button);
       for (int32 i = 0; auto *item = sizeRules->SubmenuAt(0)->ItemAt(i); ++i)
         bindRequest(item);
       const char *conflictPath = m->GetString("path", "");
       const auto leaf = Listi::DisplayPathBytes(Listi::LocationLeaf(conflictPath));
-      const auto question = ftp ? "Upload " + leaf + " under a server-chosen name?"
+      const auto question = confirmed ? "Backup verified. Publish the replacement for " + leaf + "?"
+          : ftp ? "Upload " + leaf + " under a server-chosen name?"
           : m->GetBool("fatMove", false) ? std::string("Copy without attributes instead of moving? The original stays in place.")
           : fat ? std::string("Omit Haiku attributes for this job on this FAT volume?")
           : leaf + " already exists. What should Listi do?";
@@ -1791,14 +1797,18 @@ bool OperationQueue::Answer(Listi::Decision d, int64 request) {
     if (cancel || stopping || !awaitingAnswer || request != conflictSerial ||
         answer >= 0 || (askingFat && d != Listi::Decision::Replace && d != Listi::Decision::Abort))
       return false;
-    if (askingFtpName) {
+    if (d == Listi::Decision::BackupReplace) {
+      if (!offerBackup) return false;
+    } else if (confirmBackup) {
+      if (d != Listi::Decision::Abort) return false;
+    } else if (askingFtpName) {
       if (d != Listi::Decision::FtpServerName &&
           d != Listi::Decision::Skip && d != Listi::Decision::Abort)
         return false;
     } else if (int(d) < int(Listi::Decision::Replace) ||
                int(d) > int(allowKeepBoth ? Listi::Decision::KeepBoth : Listi::Decision::Abort))
       return false;
-    if (separateOnly && d != Listi::Decision::KeepBoth && d != Listi::Decision::Skip &&
+    if (separateOnly && d != Listi::Decision::BackupReplace && d != Listi::Decision::KeepBoth && d != Listi::Decision::Skip &&
         d != Listi::Decision::SkipAll &&
         d != Listi::Decision::Abort)
       return false;
@@ -1855,6 +1865,8 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
     operation = runningOperation;
     allowKeepBoth = copy != nullptr;
     separateOnly = skipOnly || (copy && copy->separateOnly);
+    offerBackup = copy && copy->offerBackup;
+    confirmBackup = copy && !copy->verifiedBackup.empty();
     askingFat = fatDestination != nullptr;
     askingFtpName = ftpName;
     awaitingAnswer = true;
@@ -1885,7 +1897,12 @@ Listi::Decision OperationQueue::Ask(const std::string &path, const Listi::CopyCo
     m.AddBool("skipOnly", true);
     m.AddString("detail", "This transfer cannot safely replace the existing file.");
   }
-  if (copy) {
+  if (copy && copy->offerBackup) m.AddBool("offerBackup", true);
+  if (copy && !copy->verifiedBackup.empty()) {
+    m.AddString("verifiedBackup", copy->verifiedBackup.c_str());
+    m.AddString("detail", ("Saved revision: " + copy->verifiedBackup).c_str());
+    m.AddString("detail", "Abort leaves the existing destination and the backup in place.");
+  } else if (copy) {
     if (copy->preview) m.AddBool("copyRulePreview", true);
     m.AddString("detail", ("Incoming: " + DescribeFile(copy->source, copy->sourceSize,
                                                        copy->sourceModified)).c_str());
@@ -2442,7 +2459,8 @@ void OperationQueue::Loop() {
     done.AddBool("idle", count.load() == 0);
     if (!copyPlan.DirectoryPath().empty()) {
       copyPlan.CloseWriter();
-      done.AddString("copyPlanDirectory", copyPlan.DirectoryPath().c_str());
+      if (!result.copyPlanUnconfirmed)
+        done.AddString("copyPlanDirectory", copyPlan.DirectoryPath().c_str());
     }
     Finish(done, std::move(hooks.report));
   }

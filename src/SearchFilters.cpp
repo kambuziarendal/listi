@@ -28,17 +28,27 @@ int64_t Size(const std::string &raw) {
   }
   if (!i)
     throw std::runtime_error(
-        "Sizes must be whole numbers, optionally followed by B, KiB, MiB or GiB.");
+        "Sizes must be whole numbers, optionally followed by B, kB, MB, GB, TB, KiB, MiB, GiB or TiB.");
   auto unit = Trim(s.substr(i));
   int64_t factor = 1;
-  if (unit == "KiB")
+  if (unit == "kB" || unit == "KB")
+    factor = 1000;
+  else if (unit == "MB")
+    factor = 1000000;
+  else if (unit == "GB")
+    factor = 1000000000;
+  else if (unit == "TB")
+    factor = 1000000000000LL;
+  else if (unit == "KiB")
     factor = 1024;
   else if (unit == "MiB")
     factor = 1024 * 1024;
   else if (unit == "GiB")
     factor = 1024LL * 1024 * 1024;
+  else if (unit == "TiB")
+    factor = 1024LL * 1024 * 1024 * 1024;
   else if (!unit.empty() && unit != "B")
-    throw std::runtime_error("Use B, KiB, MiB or GiB for file sizes.");
+    throw std::runtime_error("Use B, kB, MB, GB, TB, KiB, MiB, GiB or TiB for file sizes.");
   if (value > INT64_MAX / factor)
     throw std::runtime_error("File size is too large.");
   return value * factor;
@@ -47,13 +57,13 @@ int64_t CalendarDay(const struct tm &date) {
   return (int64_t(date.tm_year) + 1900) * 10000 +
          (date.tm_mon + 1) * 100 + date.tm_mday;
 }
-int64_t Date(const std::string &raw) {
+int64_t Date(const std::string &raw, const char *field) {
   auto s = Trim(raw);
   if (s.empty())
     return 0;
-  auto invalid = [] {
+  auto invalid = [field] {
     throw std::runtime_error(
-        "Use a valid local date: YYYY-MM-DD (1970 to 9999).");
+        std::string(field) + ": use a valid local date: YYYY-MM-DD (1970 to 9999).");
   };
   if (s.size() != 10 || s[4] != '-' || s[7] != '-')
     invalid();
@@ -101,8 +111,8 @@ CompiledSearchFilters CompileSearchFilters(const SearchFilters &f) {
   if (out.minimum >= 0 && out.maximum >= 0 && out.minimum > out.maximum)
     throw std::runtime_error(
         "Minimum file size must not exceed maximum file size.");
-  out.fromDay = Date(f.fromDate);
-  out.throughDay = Date(f.throughDate);
+  out.fromDay = Date(f.fromDate, "From");
+  out.throughDay = Date(f.throughDate, "Through");
   if (out.fromDay && out.throughDay && out.fromDay > out.throughDay)
     throw std::runtime_error("From date must not be later than through date.");
   return out;

@@ -2,6 +2,7 @@
 #pragma once
 #include "FileOperation.h"
 #include "PaneSort.h"
+#include "ProjectTemplatePreview.h"
 #include "DiskActions.h"
 #include "FolderCompareInspection.h"
 #include <cstdint>
@@ -70,6 +71,9 @@ public:
   void Sort(PaneSort value);
   PaneSort Sorting() const { return sorting; }
   const std::vector<PaneEntry *> &Visible() const { return visible; }
+  std::string PreviewProjectTemplate(const std::string &folder) const {
+    return Listi::ProjectTemplatePreview(folder, entries);
+  }
   size_t HiddenCount() const { return entries.size() - visible.size(); }
   bool IsSelected(const std::string &path) const {
     return selection.count(path);

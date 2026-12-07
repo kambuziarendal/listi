@@ -92,6 +92,29 @@ static void CheckPhotoSidecars(const fs::path &root) {
   puts("PASS photo XMP bytes, mixed extension case, distinct stem, missing, ambiguous and link sidecars.");
 }
 
+static void CheckFolderCoverage(const fs::path &root) {
+  const auto source = root / "source", archive = root / "archive";
+  fs::create_directories(source / "Album" / "Edits");
+  fs::create_directories(archive);
+  std::ofstream(source / "Album" / "photo") << "picture";
+  std::ofstream(source / "Album" / "Edits" / "sidecar") << "edits";
+  std::ofstream(source / "index") << "local index";
+  std::ofstream(archive / "renamed") << "picture";
+  const auto uncertain = archive / "unreadable";
+  std::ofstream(uncertain) << "other";
+  const auto coverage = [&] { return Listi::ReviewArchiveCoverage({source.string(), archive.string()}, {}); };
+  const auto complete = coverage();
+  assert(complete.find("Album/: 1 matched, 1 without a content match, 0 unknown.") != std::string::npos);
+  assert(complete.find("./: 0 matched, 1 without a content match, 0 unknown.") != std::string::npos);
+  assert(stat(uncertain.c_str(), &unreadable) == 0);
+  const auto incomplete = coverage();
+  unreadable = {};
+  assert(incomplete.find("Incomplete archive:") != std::string::npos);
+  assert(incomplete.find("Album/: 1 matched, 0 without a content match, 1 unknown.") != std::string::npos);
+  assert(incomplete.find("./: 0 matched, 0 without a content match, 1 unknown.") != std::string::npos);
+  puts("PASS per-folder coverage: nested sidecar, direct root file and unreadable archive.");
+}
+
 static void Exercise(BApplication &app) {
   char scratch[] = "/boot/home/listi-duplicates-XXXXXX";
   assert(mkdtemp(scratch));
@@ -347,6 +370,7 @@ static void Exercise(BApplication &app) {
   puts("PASS exact-name review: unequal bytes and sizes, case-sensitive entire filename, full paths, overlap, read-only inventory, mode reset, missing root and cancellation.");
   puts("PASS unreadable content, missing folder, replacement after hashing, unique-size file not read, cancellation.");
   CheckPhotoSidecars(root / "sidecars");
+  CheckFolderCoverage(root / "coverage");
   fs::remove_all(root);
 }
 

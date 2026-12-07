@@ -59,43 +59,52 @@ bool Pane::BindFilterSelection(BMessage &command) const {
       command.AddInt32("filterMode", static_cast<int32>(FilterMode())) == B_OK;
 }
 
-const PaneEntry *Pane::SelectedDng() const {
+const PaneEntry *Pane::SelectedFamilyImage() const {
   if (!FilterModesAvailable() || SelectionRevision() < 0 ||
       directoryRefreshPending || refreshPending || mediaReadSuspended)
     return nullptr;
   const auto *row = entries.OnlySelected();
-  return row && IsLocalRegularRow(*row) && FileTypeKey(row->name) == ".dng"
-      ? row : nullptr;
+  if (!row || !IsLocalRegularRow(*row)) return nullptr;
+  const auto type = FileTypeKey(row->name);
+  return type == ".dng" || type == ".jpeg" || type == ".jpg" ? row : nullptr;
 }
 
 bool Pane::CanSelectDngFamily() const {
-  return SelectedDng() != nullptr;
+  return SelectedFamilyImage() != nullptr;
 }
 
 void Pane::SelectDngFamily() {
-  const auto *raw = SelectedDng();
-  if (!raw) {
-    SetStatus("Select one local DNG file. Selection unchanged.");
+  const auto *image = SelectedFamilyImage();
+  if (!image) {
+    SetStatus("Select one local DNG or JPEG file. Selection unchanged.");
     return;
   }
 
-  const std::string_view stem = std::string_view(raw->name).substr(0, raw->name.rfind('.'));
-  std::vector<std::string> paths{raw->path};
+  const std::string_view stem = std::string_view(image->name).substr(0, image->name.rfind('.'));
+  std::vector<std::string> paths{image->path};
+  const bool fromJpeg = FileTypeKey(image->name) != ".dng";
+  size_t rawCount = 0;
   for (const auto *row : entries.Visible()) {
     const std::string_view name = row->name;
     const size_t dot = name.rfind('.');
     if (dot != stem.size() || name.substr(0, dot) != stem || !IsLocalRegularRow(*row))
       continue;
     const auto type = FileTypeKey(row->name);
-    if (type == ".jpg" || type == ".jpeg" || type == ".xmp")
+    if (row == image) continue;
+    if (fromJpeg && type == ".dng") ++rawCount;
+    if ((fromJpeg && type == ".dng") || type == ".jpg" || type == ".jpeg" || type == ".xmp")
       paths.push_back(row->path);
   }
 
+  if (fromJpeg && rawCount != 1) {
+    SetStatus("Expected exactly one visible same-stem DNG. Selection unchanged.");
+    return;
+  }
   if (paths.size() == 1) {
     SetStatus("No visible JPEG or XMP companions. Selection unchanged.");
     return;
   }
-  entries.SetSelection(paths, raw->path);
+  entries.SetSelection(paths, image->path);
   SendSelection();
 }
 

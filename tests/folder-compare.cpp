@@ -2,6 +2,8 @@
 #include "ArchiveJobs.h"
 #include "FolderCompare.h"
 #include "ComparisonBaseline.h"
+#include "ComparedCopyJob.h"
+#include <filesystem>
 #include "Sha256.h"
 #include "UnavailableVolume.h"
 #include <Application.h>
@@ -123,6 +125,71 @@ bool NumericSizeOrder(const std::string &left,
   }
   target.SendMessage(B_QUIT_REQUESTED);
   return sorted;
+}
+bool PartialUpdateKeepsBaseline(const std::string &root) {
+  const auto left = root + "/update-left", right = root + "/update-right";
+  if (mkdir(left.c_str(), 0700) || mkdir(right.c_str(), 0700)) return false;
+  put(left + "/pair", "prior");
+  put(right + "/pair", "prior");
+  CompareRequest request{left, right, true};
+  SaveComparisonBaseline(CompareFolders(request));
+  put(left + "/pair", "new bytes");
+  ComparisonHistory history;
+  const auto plan = CompareWithBaseline(request, history);
+  if (history.updateRows != std::vector<size_t>{0}) return false;
+  bool called = false;
+  try {
+    ApplyComparisonUpdate(plan, 0, history.version, [&]() -> std::string {
+      called = true;
+      throw std::runtime_error("unconfirmed publication");
+    });
+    return false;
+  } catch (const std::runtime_error &error) {
+    if (!called || std::string(error.what()) != "unconfirmed publication") return false;
+  }
+  ComparisonHistory after;
+  CompareWithBaseline(request, after);
+  if (history.version != after.version || history.updateRows != after.updateRows) return false;
+  // Cancel a real transfer while its visible backup is being prepared.
+  // The file operation is allowed to leave recovery evidence, not to advance
+  // the pair. Only exercise this additional branch on a supported mount.
+  if (CanUpdateComparedFile(plan, 0)) {
+    bool sawBackup = false;
+    TransferControl stop;
+    stop.proceed = [&] {
+      for (const auto &item : std::filesystem::directory_iterator(right)) {
+        if (item.path().filename().string().find("Listi backup-") == 0)
+          sawBackup = true;
+      }
+      return !sawBackup;
+    };
+    try {
+      ApplyComparisonUpdate(plan, 0, history.version, [&]() -> std::string {
+        const auto outcome = UpdateComparedFile(plan, 0, stop);
+        if (!outcome.completed && (outcome.cancelled || !outcome.errors.empty()))
+          throw std::runtime_error("transfer stopped");
+        return "unexpected delivery";
+      });
+      return false;
+    } catch (const std::runtime_error &error) {
+      if (!sawBackup || std::string(error.what()) != "transfer stopped") return false;
+    }
+    std::ifstream original(right + "/pair");
+    std::string bytes;
+    std::getline(original, bytes);
+    CompareWithBaseline(request, after);
+    if (bytes != "prior" || after.version != history.version || after.updateRows.empty()) return false;
+    std::cout << "PASS real cancelled transfer after backup creation retained target and prior baseline" << std::endl;
+  }
+  // A different window deliberately saves this newer snapshot.
+  SaveComparisonBaseline(plan, history.version);
+  called = false;
+  try {
+    ApplyComparisonUpdate(plan, 0, history.version, [&] { called = true; return "unexpected"; });
+    return false;
+  } catch (const std::runtime_error &) {
+    return !called;
+  }
 }
 bool HistoryRowsAndConflictFilter(const std::string &left, const std::string &right) {
   const std::map<std::string, std::string> labels = {
@@ -362,6 +429,7 @@ int main() {
     std::string historyLeft = root + "/history-left", historyRight = root + "/history-right";
     mkdir(historyLeft.c_str(), 0700);
     mkdir(historyRight.c_str(), 0700);
+    check(PartialUpdateKeepsBaseline(root), "Unconfirmed update keeps the baseline; a stale approval cannot run");
     check(HistoryRowsAndConflictFilter(historyLeft, historyRight),
           "history identifies changed sides without selection; the conflict filter clears an old copy selection");
     put(l + "/single", "checked");

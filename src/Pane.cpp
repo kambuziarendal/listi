@@ -265,6 +265,7 @@ Pane::Pane(int32 number, const Preferences &p,
   SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
 }
 Pane::~Pane() {
+  StopFolderTotalsReader();
   if (ftpSourceView) ftpSourceView->Leave();
   generation->store(-1);
   Listi::RetireReadWorker(queryWorker);
@@ -345,6 +346,7 @@ void Pane::AfterInterruptedCopy() {
     return;
   history.Complete(serial, path.String(), false);
   generation->store(++serial);
+  ClearFolderTotals();
   Listi::RetireReadWorker(scanner);
   Listi::RetireReadWorker(queryWorker);
   Listi::RetireReadWorker(iconReader);
@@ -461,6 +463,7 @@ void Pane::SetDisplayMode(int32 value, bool appendedDetails) {
   auto focus = Window() ? Window()->CurrentFocus() : nullptr;
   while (focus && focus != cards)
     focus = focus->Parent();
+  if (mode == 0 && value != 0) ClearFolderTotals();
   if (mode == 0)
     entries.Sort(list->Sorting());
   mode = std::clamp(value, int32(0), ViewModeCount - 1);
@@ -598,6 +601,8 @@ bool Pane::FileListContains(const BView *view) const {
       return true;
   return false;
 }
+std::vector<std::string> Pane::RecentFolders() const { return sidebar->OrderedRecentFolders(); }
+
 void Pane::ToggleTreeFocus() { sidebar->ToggleFocus(); }
 bool Pane::CanToggleTree() const {
   return !einn && (prefs.HasConfigurableSidebar() || mode != MillerMode);
@@ -942,6 +947,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     RejectAddress(error.what());
     return;
   }
+  ClearFolderTotals();
   if (!refresh) {
     static std::atomic<int64> nextIntent{0};
     navigationIntent = ++nextIntent;
@@ -1380,6 +1386,9 @@ void Pane::MessageReceived(BMessage *m) {
       progressTimer.reset();
     break;
   }
+  case kFolderTotalsReady:
+    FolderTotalsReady(m->GetInt64("request", -1));
+    break;
   case kRefreshDirectory:
     directoryRefreshTimer.reset();
     if (directoryRefreshPending) {

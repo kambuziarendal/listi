@@ -52,6 +52,22 @@ int main() {
   fs::rename(list, root / "previous");
   std::ofstream(list) << "replacement";
   assert(!read().incomplete.empty() && read().hits.empty());
+  auto paste = [&](const std::string &text) {
+    return Listi::ResolvePastedPaths(text, folder.string(), [] { return false; });
+  };
+  const std::string clipboard = literal + "\r\n" + (folder / "ordinary").string() + "\nmissing";
+  auto pasted = paste(clipboard);
+  assert(pasted.incomplete.empty() && pasted.hits.size() == 2 && pasted.problems == first.problems);
+  assert(pasted.hits[0].path == folder / literal && pasted.hits[1].path == folder / "ordinary");
+  assert(lstat(pasted.hits[1].path.c_str(), &st) == 0 && pasted.hits[1].node == int64_t(st.st_ino));
+  assert(paste("./ordinary").hits.size() == 1);
+  assert(paste("ordinary\n").incomplete.empty());
+  assert(!paste("ordinary\n\n").incomplete.empty());
+  assert(paste(std::string("ordinary\n\0hidden", 16)).hits.empty());
+  assert(!paste(std::string(Listi::MaxPastedPathBytes + 1, 'a')).incomplete.empty());
+  assert(!Listi::ResolvePastedPaths("ordinary", folder.string(), [] { return true; }).incomplete.empty());
+  assert(!fs::exists(folder / "missing"));
+  std::cout << "Clipboard: LF/CRLF, final unterminated line, literal paths, resolved identity, missing, NUL, limit and cancel passed\n";
   fs::remove_all(root);
   std::cout << "Complete and truncated NUL input, explicit folder, newline, missing and replaced list: passed\n";
 }

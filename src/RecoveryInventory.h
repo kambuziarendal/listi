@@ -7,6 +7,7 @@
 #include <optional>
 class BMessage;
 #include <string>
+#include <vector>
 #include <sys/stat.h>
 
 namespace Listi {
@@ -17,6 +18,27 @@ struct PartialCopyReview {
   CopyCheckpointWitness checkpoint;
   BfsCopySpace space;
 };
+// Only a durably retired segment is transferable to a later root. Outstanding
+// records are owned by the recovery inventory, not by the final copy report.
+class CopyJournalSlot {
+public:
+  CopyJournalSlot() = default;
+  CopyJournalSlot(const CopyJournalSlot &) = delete;
+  CopyJournalSlot &operator=(const CopyJournalSlot &) = delete;
+  bool AwaitingReceipt(const std::string &source) const;
+  void ConfirmReceipt(const std::string &source);
+  void Close();
+private:
+  friend class RecoveryRecord;
+  struct Idle {
+    std::string path, stage, digest, source;
+    struct stat record, inventory;
+    off_t size;
+    bool fixed;
+    bool confirmed = false;
+  };
+  std::optional<Idle> idle;
+};
 class RecoveryRecord {
 public:
   RecoveryRecord(const std::string &kind, const std::string &path,
@@ -26,7 +48,7 @@ public:
   RecoveryRecord(const std::string &kind, const std::string &folder,
                  const std::string &prefix, const std::string &source,
                  const std::string &destination, const std::string &inventory = {},
-                 const std::string &copyPlanId = {});
+                 const std::string &copyPlanId = {}, CopyJournalSlot *slot = nullptr);
   ~RecoveryRecord();
   explicit RecoveryRecord(const PartialCopyReview &);
   RecoveryRecord(const RecoveryRecord &) = delete;
@@ -40,6 +62,9 @@ public:
 private:
   void SavePhase(RecoveryPhase next);
   void AppendPlannedPhase(RecoveryPhase next);
+  void AppendSegmentFrame();
+  void AppendChecked(std::vector<char>, const std::string &digest);
+  CopyJournalSlot *slot = nullptr;
   int Reserve(const std::string &directory, bool keepDescriptor = false);
   void Save();
   std::unique_ptr<BMessage> message;
@@ -47,6 +72,7 @@ private:
   struct stat identity{}, inventoryIdentity{};
   RecoveryPhase phase = RecoveryPhase::Intent;
   off_t logSize = 0;
+  bool fixedSegment = false;
   std::string logDigest;
 };
 enum class RecoveryReview { JournalOnly, CheckLocalPaths };

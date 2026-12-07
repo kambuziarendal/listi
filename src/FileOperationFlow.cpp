@@ -19,6 +19,7 @@
 #include "Trash.h"
 #include "ReadWorker.h"
 #include "RenameDate.h"
+#include "RenameReferences.h"
 #include <algorithm>
 #include <cerrno>
 #include <sys/stat.h>
@@ -412,6 +413,20 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
       if (auto job = DecodeSubmittedJob(
               message, {Action::CreateArchive, Action::ExtractArchive}))
         queue.Enqueue(*job);
+      break;
+    }
+    case kReviewBeforeMove: {
+      if (!CanBegin()) break;
+      const auto path = source.SelectedPath();
+      if (source.SelectionRevision() < 0 || path.empty() ||
+          source.Path()[0] != '/' || source.IsSearchList() || !source.SelectedFolder().empty())
+        throw std::runtime_error("Select one regular file in its local project folder.");
+      const auto entries = source.SelectedLocalIdentities(1);
+      const auto selected = entries.find(path);
+      const auto [device, node] = source.FolderIdentity();
+      if (selected == entries.end() || device < 0 || node < 0)
+        throw std::runtime_error("Reload the folder and select the file again.");
+      ShowMoveReferences({source.Path(), path, {int32_t(device), node}, selected->second});
       break;
     }
     case kCheckCopy: {

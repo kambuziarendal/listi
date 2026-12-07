@@ -37,12 +37,6 @@ struct ReviewRead {
   }
 };
 
-std::string DisplayPath(std::string path) {
-  for (char &byte : path)
-    if (static_cast<unsigned char>(byte) < ' ' || byte == 127) byte = '?';
-  return path;
-}
-
 class JournalWorker : public ReadWorker {
   std::string folder;
   std::shared_ptr<ReviewRead> read;
@@ -75,7 +69,7 @@ public:
         const auto result = RunPartialCopy(*read->partial, hooks);
         destination.Release();
         if (result.completed == 1 && result.errors.empty() && !result.cancelled) {
-          read->text = "Resumed copy delivered: " + DisplayPath(read->partial->destination);
+          read->text = "Resumed copy delivered: " + DisplayPathBytes(read->partial->destination);
           if (!result.outcomes.empty()) read->text += "\n" + result.outcomes.front().detail;
         } else {
           read->text = result.cancelled ? "Resume cancelled." : "Resume did not confirm delivery.";
@@ -183,9 +177,9 @@ class ReviewWindow : public WorkingWindow {
     check->SetEnabled(false);
     resume->SetEnabled(false);
     const auto &copy = *reviewed;
-    auto description = "Source: " + DisplayPath(copy.source) +
-        "\nDestination: " + DisplayPath(copy.destination) +
-        "\nPrivate part: " + DisplayPath(copy.stage) + "\n\nListi will verify " +
+    auto description = "Source: " + DisplayPathBytes(copy.source) +
+        "\nDestination: " + DisplayPathBytes(copy.destination) +
+        "\nPrivate part: " + DisplayPathBytes(copy.stage) + "\n\nListi will verify " +
         std::to_string(copy.stageIdentity.st_size) + " existing bytes, then copy the missing " +
         std::to_string(copy.space.stageGrowth) +
         " source bytes. The destination must remain unused.\n\n" + copy.space.Requirement(" remaining bytes") +
@@ -193,7 +187,7 @@ class ReviewWindow : public WorkingWindow {
     if (copy.space.state == BfsCopySpaceState::Unknown)
       description += " Available space could not be checked.";
     else if (copy.space.state == BfsCopySpaceState::Insufficient)
-      description += " Not enough space was available at the last check.";
+      description += copy.space.ShortfallNotice();
     description += " This estimate does not reserve space. Listi checks again before writing.";
     auto *alert = new BAlert("Resume one partial copy", description.c_str(),
                             "Cancel", "Verify and resume", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);

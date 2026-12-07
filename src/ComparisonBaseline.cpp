@@ -8,6 +8,9 @@
 #include <fs_info.h>
 #include <limits.h>
 #include <optional>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 #include <stdexcept>
 #include <string_view>
 
@@ -114,7 +117,27 @@ bool BaselineEligible(const CompareResult &result) {
   return result.complete && BaselineScope(result);
 }
 
-void SaveComparisonBaseline(const CompareResult &result) {
+namespace {
+class PairWriter {
+  int fd = -1;
+public:
+  explicit PairWriter(const std::string &path) {
+    const auto slash = path.rfind('/');
+    const auto lockPath = path.substr(0, slash + 1) + "." + path.substr(slash + 1) + ".lock";
+    fd = open(lockPath.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        st.st_nlink != 1 || (st.st_mode & 0077) || flock(fd, LOCK_EX | LOCK_NB)) {
+      if (fd >= 0) close(fd);
+      throw std::runtime_error("Cannot lock this folder pair. Check for another baseline writer and compare again.");
+    }
+  }
+  ~PairWriter() { close(fd); }
+  PairWriter(const PairWriter &) = delete;
+  PairWriter &operator=(const PairWriter &) = delete;
+};
+
+std::string CheckedSavePath(const CompareResult &result) {
   Check(BaselineEligible(result), "Run a complete SHA-256 comparison of separate local folders without exclusions first.");
   const auto leftVolume = CurrentVolume(result.leftFolder), rightVolume = CurrentVolume(result.rightFolder);
   const auto path = PairBaselinePath(result, leftVolume, rightVolume);
@@ -126,6 +149,29 @@ void SaveComparisonBaseline(const CompareResult &result) {
     Check(folder != "/" && parent != folder && parent.compare(0, folder.size() + 1, folder + "/") != 0,
           "Cannot save a baseline inside either compared folder.");
   }
+  return path;
+}
+
+BMessage ReadPair(const std::string &path, std::string &version) {
+  auto bytes = ReadMessageStoreBytes(path, true);
+  if (bytes.empty())
+    bytes = ReadMessageStoreBytes(SettingsPath(FileName).String(), true);
+  Sha256 digest;
+  if (!bytes.empty()) digest.Update(bytes.data(), bytes.size());
+  version = digest.Finish();
+  return DecodeMessageStore(bytes);
+}
+}
+
+std::string SaveComparisonBaseline(const CompareResult &result, std::string_view expectedVersion) {
+  const auto path = CheckedSavePath(result);
+  PairWriter writer(path);
+  if (!expectedVersion.empty()) {
+    std::string current;
+    ReadPair(path, current);
+    Check(current == expectedVersion, "This baseline changed since comparison. Compare again before saving.");
+  }
+  const auto leftVolume = CurrentVolume(result.leftFolder), rightVolume = CurrentVolume(result.rightFolder);
   BMessage message(Format);
   AddRoot(message, "left", result.leftFolder, leftVolume);
   AddRoot(message, "right", result.rightFolder, rightVolume);
@@ -142,6 +188,9 @@ void SaveComparisonBaseline(const CompareResult &result) {
   Check(!bytes.empty(), "No regular file pairs were hashed; previous baseline kept.");
   Check(message.AddData("pairs", B_RAW_TYPE, bytes.data(), bytes.size()) == B_OK, "Cannot encode comparison baseline.");
   SaveMessageStore(path, message);
+  std::string version;
+  ReadPair(path, version);
+  return version;
 }
 
 namespace {
@@ -149,15 +198,16 @@ struct SavedBaseline {
   std::string status;
   std::map<std::string, std::string, std::less<>> pairs;
   bool reversed = false;
+  std::string version;
+  BMessage message;
 };
 
 SavedBaseline LoadBaseline(const CompareResult &result) {
   SavedBaseline baseline;
   try {
     const auto leftVolume = CurrentVolume(result.leftFolder), rightVolume = CurrentVolume(result.rightFolder);
-    auto saved = LoadMessageStore(PairBaselinePath(result, leftVolume, rightVolume), true);
-    if (saved.what == 'none')
-      saved = LoadMessageStore(SettingsPath(FileName).String(), true);
+    auto &saved = baseline.message;
+    saved = ReadPair(PairBaselinePath(result, leftVolume, rightVolume), baseline.version);
     Check(saved.what == 'none' || saved.what == Format, "Invalid comparison baseline.");
     const bool sameOrder = saved.what == Format &&
         SameRoot(saved, "left", result.leftFolder, leftVolume) &&
@@ -217,6 +267,7 @@ CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHisto
   });
   if (!BaselineEligible(result)) return result;
   const auto &saved = snapshot(result);
+  history.version = saved.version;
   if (!saved.status.empty()) {
     history.summary = saved.status;
     return result;
@@ -233,6 +284,9 @@ CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHisto
       change = saved.reversed ? Classify(entry, storedRight, storedLeft)
                               : Classify(entry, storedLeft, storedRight);
     }
+    if (change == (result.rightToLeft ? RightOnly : LeftOnly) &&
+        entry.leftHash != entry.rightHash && entry.inspectionPair)
+      history.updateRows.push_back(history.labels.size());
     if (change == Diverged)
       history.conflicts.push_back(history.labels.size());
     history.labels.push_back(Labels[change]);
@@ -249,5 +303,50 @@ CompareResult CompareWithBaseline(const CompareRequest &request, ComparisonHisto
         std::to_string(missingLeft) + " on left, " + std::to_string(missingRight) +
         " on right. Review these rows before restoring a file.";
   return result;
+}
+std::string ApplyComparisonUpdate(const CompareResult &plan, size_t index, std::string_view expectedVersion,
+                                  const std::function<std::string()> &update) {
+  const auto path = CheckedSavePath(plan);
+  PairWriter writer(path);
+  auto saved = LoadBaseline(plan);
+  Check(!expectedVersion.empty() && saved.status.empty() && saved.version == expectedVersion,
+        "This folder pair's baseline changed or is unavailable. Compare again.");
+  const auto &row = plan.entries.at(index);
+  const auto found = saved.pairs.find(row.relative);
+  Check(found != saved.pairs.end() && row.inspectionPair && row.leftHash != row.rightHash,
+        "This is not a verified file pair.");
+  const std::string_view prior = found->second;
+  const auto left = prior.substr(saved.reversed ? 64 : 0, 64);
+  const auto right = prior.substr(saved.reversed ? 0 : 64, 64);
+  Check(Classify(row, left, right) == (plan.rightToLeft ? RightOnly : LeftOnly),
+        "The selected row is not a one-sided update in this direction.");
+
+  // Prepare the next record before mutating files. Preserve the two roots,
+  // every unrelated record and its order, including conflict and missing rows.
+  const void *data;
+  ssize_t size;
+  Check(saved.message.FindData("pairs", B_RAW_TYPE, &data, &size) == B_OK, "Missing baseline payload.");
+  std::string bytes(static_cast<const char *>(data), size);
+  const auto &hash = plan.rightToLeft ? row.rightHash : row.leftHash;
+  for (size_t start = 0; start < bytes.size();) {
+    const auto end = bytes.find('\0', start); // LoadBaseline validated all record boundaries.
+    if (bytes.compare(start, end - start, row.relative) == 0) {
+      bytes.replace(end + 1, 128, hash + hash);
+      break;
+    }
+    start = end + 129;
+  }
+  Check(saved.message.ReplaceData("pairs", B_RAW_TYPE, bytes.data(), bytes.size()) == B_OK,
+        "Cannot prepare the updated baseline.");
+  const auto receipt = update();
+  try {
+    std::string current;
+    ReadPair(path, current);
+    Check(current == expectedVersion, "The prior baseline was changed outside this update.");
+    SaveMessageStore(path, saved.message);
+  } catch (const std::exception &error) {
+    return receipt + "\nFile delivered; baseline save not confirmed: " + error.what();
+  }
+  return receipt + "\nOnly this file pair was advanced in the saved baseline.";
 }
 }
