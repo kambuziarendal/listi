@@ -123,10 +123,21 @@ def named_entries(root, browser):
     assert source.read_text() == "link fixture"
 
 
+def shell_recipe(guide, heading):
+    sections = guide.split(f"\n## {heading}\n")
+    assert len(sections) == 2, f"Expected one section named {heading!r}"
+    body = sections[1].split("\n## ", 1)[0]
+    examples = re.findall(r"^```sh\n(.*?)^```$", body, re.M | re.S)
+    assert len(examples) == 1, f"Expected one shell example in {heading!r}"
+    return examples[0]
+
+
 def installed_scripting_examples(browser, folder, expected):
     guide = Path("/boot/system/documentation/packages/listi/docs/user/SCRIPTING.md").read_text()
     assert guide.splitlines()[0] == "# Scripting Listi with hey"
-    discover, navigate, collect = re.findall(r"^```sh\n(.*?)^```$", guide, re.M | re.S)
+    discover = shell_recipe(guide, "1. Find the file window you mean")
+    navigate = shell_recipe(guide, "2. Navigate and wait for a usable listing")
+    collect = shell_recipe(guide, "3. Pass the current selection to a local tool")
     destination = folder.parent / "script destination"
     destination.mkdir()
     def fixture_path(example, assignment, path):
