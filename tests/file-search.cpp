@@ -13,7 +13,9 @@
 #include <Path.h>
 #include <Query.h>
 #include <Volume.h>
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include <ctime>
@@ -117,41 +119,62 @@ int main() {
   check(result.error.empty() && !result.skipped && result.firstSkipped.empty() && result.matched == 1 &&
             hits.size() == 1 && hits.front().path == contentFile,
         "literal text crosses blocks, excludes external files and both symlink types");
-  const std::string blockedFile = root + "/blocked\ntext";
+  // A root-run native audit can open mode-000 entries. Run only the denial
+  // cases as an ordinary reader; the later mount and index tests keep their UID.
+  const uid_t originalUid = geteuid();
+  const uid_t readerUid = 65534;
+  std::string permissionRoot = (originalUid == 0 ? "/boot" : root) + "/listi-search-access-XXXXXX";
+  if (!mkdtemp(permissionRoot.data())) return 2;
+  if (originalUid == 0 && (chown(permissionRoot.c_str(), readerUid, -1) ||
+                           seteuid(readerUid))) {
+    perror("prepare unprivileged search fixture");
+    rmdir(permissionRoot.c_str());
+    return 2;
+  }
+  request.root = permissionRoot;
+  const std::string readableFile = permissionRoot + "/same-readable.txt";
+  const std::string otherFile = permissionRoot + "/same-other.txt";
+  std::ofstream(readableFile) << literal;
+  file(otherFile);
+  const std::string blockedFile = permissionRoot + "/blocked\ntext";
   std::ofstream(blockedFile) << literal;
   if (chmod(blockedFile.c_str(), 0000)) return 2;
-  if (access(blockedFile.c_str(), R_OK) != 0) {
-    result = run();
-    check(result.error.empty() && result.skipped == 1 && result.matched == 1 &&
-              hits.size() == 1 && hits.front().path == contentFile &&
-              result.firstSkipped.find("Could not open file") != std::string::npos &&
-              result.firstSkipped.find(DisplayPathBytes(blockedFile)) != std::string::npos &&
-              result.firstSkipped.find('\n') == std::string::npos,
-          "blocked content is explained without dropping the valid hit");
-  } else
-    std::cout << "SKIP unreadable file fixture: current credentials can still read it\n";
-  if (chmod(blockedFile.c_str(), 0600) || unlink(blockedFile.c_str())) return 2;
+  result = run();
+  check(result.error.empty() && result.skipped == 1 && result.matched == 1 &&
+            hits.size() == 1 && hits.front().path == readableFile &&
+            result.firstSkipped.find("Could not open file") != std::string::npos &&
+            result.firstSkipped.find(strerror(EACCES)) != std::string::npos &&
+            result.firstSkipped.find(DisplayPathBytes(blockedFile)) != std::string::npos &&
+            result.firstSkipped.find('\n') == std::string::npos,
+        "blocked content is explained without dropping the valid hit");
+  if (unlink(blockedFile.c_str())) return 2;
 
-  const std::string blockedFolder = root + "/blocked\nfolder";
+  const std::string blockedFolder = permissionRoot + "/blocked\nfolder";
   if (mkdir(blockedFolder.c_str(), 0700)) return 2;
   file(blockedFolder + "/same.txt");
   if (chmod(blockedFolder.c_str(), 0000)) return 2;
   request.content = false;
   request.expression = "same";
-  if (access(blockedFolder.c_str(), R_OK) != 0) {
-    result = run();
-    check(result.error.empty() && result.skipped == 1 && result.matched == 2 &&
-              result.firstSkipped.find("Could not open folder") != std::string::npos &&
-              result.firstSkipped.find(DisplayPathBytes(blockedFolder)) != std::string::npos,
-          "blocked folder explains incomplete name coverage and other matches are kept");
-  } else
-    std::cout << "SKIP unreadable folder fixture: current credentials can still read it\n";
+  result = run();
+  check(result.error.empty() && result.skipped == 1 && result.matched == 2 &&
+            hits.size() == 2 &&
+            ((hits[0].path == readableFile && hits[1].path == otherFile) ||
+             (hits[0].path == otherFile && hits[1].path == readableFile)) &&
+            result.firstSkipped.find("Could not open folder") != std::string::npos &&
+            result.firstSkipped.find(strerror(EACCES)) != std::string::npos &&
+            result.firstSkipped.find(DisplayPathBytes(blockedFolder)) != std::string::npos &&
+            result.firstSkipped.find('\n') == std::string::npos,
+        "blocked folder explains incomplete name coverage and other matches are kept");
   if (chmod(blockedFolder.c_str(), 0700) || unlink((blockedFolder + "/same.txt").c_str()) ||
       rmdir(blockedFolder.c_str()))
     return 2;
   result = run();
   check(result.matched == 2 && !result.skipped && result.firstSkipped.empty(),
         "a later complete search does not reuse the previous coverage issue");
+  if (unlink(readableFile.c_str()) || unlink(otherFile.c_str()) ||
+      (originalUid == 0 && seteuid(originalUid)) || rmdir(permissionRoot.c_str()))
+    return 2;
+  request.root = root;
   request.content = true;
   request.expression = literal;
   request.filters.extension = "txt";
