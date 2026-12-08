@@ -77,6 +77,12 @@ FileEntry Entry(const std::string &p, const struct stat &st) {
   return e;
 }
 } // namespace
+bool HasCompatibleAccount(const ServerLink &link) {
+  const auto route = ParseLocation(link.location).CanonicalAuthority();
+  std::lock_guard<std::mutex> guard(connectionsMutex);
+  const auto it = connections.find(route);
+  return it != connections.end() && (link.username.empty() || link.username == it->second.username);
+}
 bool SetConnection(const std::string &url, const Connection &auth) {
   const auto location = ParseLocation(url);
   if (location.Local() || location.Archive() || location.GitHub())
