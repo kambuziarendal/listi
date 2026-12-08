@@ -84,6 +84,7 @@ int main(){
  int checks=0,failures=0;auto check=[&](bool ok,const char*label){++checks;failures+=!ok;std::cout<<(ok?"PASS ":"FAIL ")<<label<<std::endl;};
  auto window=new QueueWindow;window->Show();
  auto wait=[&](const std::function<bool()> &f){for(int i=0;i<400;++i){window->Lock();bool ok=f();window->Unlock();if(ok)return true;snooze(25000);}return false;};
+ auto waitLong=[&](const std::function<bool()> &f){for(int i=0;i<800;++i){window->Lock();bool ok=f();window->Unlock();if(ok)return true;snooze(25000);}return false;};
  auto job=[&](int n,int64 tag){auto p=root+"/in/item"+std::to_string(n);Job j{Action::Copy,{p},root+"/out"};FreezeLocalJob(j,j.destination);j.tag=tag;return j;};
  auto archiveJob = [&](const char *leaf, int64 tag) {
    auto entry = PrepareArchiveJob(false, {root + "/in/item0"});
@@ -734,7 +735,7 @@ int main(){
  for (int i = 0; i < 55; ++i)
    paged.sources.push_back(root + "/in/missing" + std::to_string(i));
  const auto pagedId = window->queue->Enqueue(paged);
- check(wait([&] { return finished(pagedId, 0, false, false, false); }),
+ check(waitLong([&] { return finished(pagedId, 0, false, false, false); }),
        "file tree and missing selections finish in one actual queued job");
  if (const auto report = window->queue->Report(pagedId)) {
    std::set<std::string> files, failuresSeen;

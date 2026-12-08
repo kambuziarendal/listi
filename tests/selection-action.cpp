@@ -9,6 +9,7 @@
 #include "PanelTools.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
+#include "ApplicationServices.h"
 #include "WorkspaceEditor.h"
 #include <Application.h>
 #include <Autolock.h>
