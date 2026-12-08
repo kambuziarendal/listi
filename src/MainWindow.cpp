@@ -926,6 +926,7 @@ public:
         .Add(menu, 0)
         .Add(toolbar.Top(), 0)
         .Add(queue.TakeAttentionView(), 0)
+        .Add(openGuidance, 0)
         .AddGroup(B_HORIZONTAL, 0)
           .Add(toolbar.Left(), 0).Add(terminalSplit).Add(toolbar.Right(), 0)
         .End()
