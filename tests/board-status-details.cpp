@@ -6,6 +6,7 @@
 #include "Pane.h"
 #include "PaneContextMenu.h"
 #include "PanelTools.h"
+#include "PropertiesWindow.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
 #include <Application.h>
