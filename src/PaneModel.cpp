@@ -10,6 +10,8 @@
 #include <tuple>
 #include <stdexcept>
 #include <strings.h>
+#include <Collator.h>
+#include <Locale.h>
 std::string FileTypeKey(const std::string &name) {
   const auto folded = Listi::FoldName(name);
   // A compressed TAR is a different type from a single compressed stream.
@@ -188,7 +190,12 @@ void PaneModel::Sort(PaneSort value) {
       else if ((a->kind == 1) != (b->kind == 1))
         order = a->kind == 1 ? -1 : 1;
       else
-        order = strcasecmp(a->name.c_str(), b->name.c_str());
+        {
+          BCollator collator;
+          BLocale::Default()->GetCollator(&collator);
+          order = collator.Compare(a->name.c_str(), b->name.c_str(),
+                                   B_COLLATE_NATURAL | B_COLLATE_FOLD_CASE);
+        }
     }
     return sorting.ascending ? order < 0 : order > 0;
   });
