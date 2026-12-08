@@ -21,10 +21,7 @@ requires {
  lib:libarchive >= 13
  lib:libcurl
  lib:libssh2
- lib:libsmbclient
  lib:libsqlite3
- cmd:mutool
- cmd:pdftoppm
 }
 post-install-scripts { boot/post-install/register-listi-types.sh }
 urls { "https://github.com/kambuziarendal/listi" }

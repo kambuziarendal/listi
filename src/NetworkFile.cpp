@@ -113,7 +113,8 @@ struct SMBSession {
       : auth(GetConnection(l.URL(), c.connectionAttempt)), control(c) {
     if (!lib.Available())
       throw std::runtime_error(
-          "Install samba4 from HaikuDepot to connect to SMB shares");
+          "SMB support requires libsmbclient. Install it with:\n"
+          "  pkgman install samba4");
     SMBPermit permit(&control);
     ctx = LIBCALL(lib, smbc_new_context)();
     if (!ctx)
