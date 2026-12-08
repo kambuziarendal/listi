@@ -344,6 +344,16 @@ int main() {
   const auto zipRoot = OpenArchive((root / "sample.zip").string());
   const auto zipFolder = ChildLocation(zipRoot, folderName);
   Preferences prefs;
+  // Closing destination tabs populates this window's Reopen history. Keep
+  // the fresh-window visibility checks below independent of that history.
+  auto *copyWindow = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  copyWindow->Show();
+  copyWindow->Lock();
+  Panel(*copyWindow).Files().Navigate(a.c_str());
+  Ready(*copyWindow);
+  CheckCopyDestinationTab(*copyWindow, root);
+  copyWindow->Quit();
+
   std::optional<BrowserRequest> pending;
   bool accepting = false;
   auto open = [&](BrowserRequest request) {
@@ -377,7 +387,6 @@ int main() {
   files.Navigate(a.c_str());
   target.Navigate(c.c_str());
   Ready(*window);
-  CheckCopyDestinationTab(*window, root);
   CheckCollectionTab(*window, root);
   window->Layout(true);
   const float leftWidth = files.Bounds().Width(), rightWidth = target.Bounds().Width();
