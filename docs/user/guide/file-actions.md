@@ -19,7 +19,7 @@ itself. Check the folder filter if an expected DNG is not visible.
 ## Shelf and saved collections
 
 **Shelf:** Select local entries and press Command+Shift+Y
-(**Files > Add to Shelf**), or right-click the selection and choose **Add to Shelf**. **Copy path as text** copies the address rather than file references; multiple paths are separated by newlines. Open **Listi > Show Shelf** to see their names,
+(**Files > Transfer and clipboard > Add to Shelf**), or right-click the selection and choose **Add to Shelf**. **Copy path as text** copies the address rather than file references; multiple paths are separated by newlines. Open **Listi > Panels and folders > Show Shelf** to see their names,
 original folders and status. You can also drop local entries onto the list.
 Select one or more rows and click **Remove from Shelf** to remove just those
 references. **Actions > Clear Shelf** removes every reference. Neither action deletes or
@@ -180,6 +180,22 @@ a separate step. If another program creates that exact name between the two
 steps, the rename can overwrite its entry. This narrow race is possible even
 though you never chose Replace.
 
+## Trash or permanently delete a selection
+
+With files or folders selected in the local file list, press **Delete** for
+**Move to Trash**, or **Shift+Delete** for **Delete permanently...**. Read the
+confirmation before continuing. Cancel leaves the selection on disk. Permanent
+deletion bypasses Trash and cannot be undone. On ext4, where Listi cannot use
+Trash, Delete shows the existing permanent-deletion question instead; it does
+not delete automatically. The commands are also under
+**Files > Files and folders** by default; **Command+D** still means Move to Trash.
+These keys also work on selected local search results, but not on Disks or
+inside an archive. In an SFTP folder or inside an SMB share, **Shift+Delete**
+asks for confirmation just like **Files > Files and folders > Delete permanently...**.
+Server permissions still apply. Plain **Delete** does not remove remote files.
+Neither key removes an SMB share, FTP/FTPS or GitHub content, or archive members.
+Delete in a text field or terminal is not a file command.
+
 ## Undo and redo file actions
 
 In the Files panel, choose **Undo** (Command+Z) or **Redo**
@@ -228,7 +244,7 @@ rather than retrying. History is not restored after a crash.
 ## Bulk rename
 
 Select two or more entries in one local
-folder and choose **Files > Bulk rename...**. Enter a prefix, suffix, case-sensitive replacement or sequence number, then
+folder and choose **Files > Files and folders > Bulk rename...**. Enter a prefix, suffix, case-sensitive replacement or sequence number, then
 choose **Update preview** to compare current and proposed names.
 Rules preserve extensions. To date several proposals, turn on **Expand {mtime}
 in prefix and suffix**, enter `{mtime}-` as the prefix, then update the
@@ -296,12 +312,12 @@ Listi copies and verifies them before discarding the captured originals.
 A batch is not atomic: intermediate names can be visible. On failure or
 cancellation, Listi tries to restore captured files to free original names. It
 does not overwrite an occupied name or remove a possibly changed output. If
-recovery material remains, read **Operations > Details** or, after reopening Listi, **Listi >
+recovery material remains, read **Operations > Details** or, after reopening Listi, **Listi > Jobs >
 Review interrupted operations** before trying again.
 
 ## Properties, file comments and attributes
 
-**Files > Properties** pins one local entry and exposes timestamps, numeric
+**Files > File tools > Properties** pins one local entry and exposes timestamps, numeric
 ownership, ordinary octal permissions and supported typed BFS attributes. Saves
 are explicit. System namespaces, unsupported binary data and metadata beyond the
 editor's limits remain read-only; this is not a MIME editor or bulk attribute tool.
@@ -345,16 +361,16 @@ and is not a filesystem snapshot.
 
 ## File types, favorites and Open with
 
-**Listi > Add to Haiku file panel favorites…** adds the active local folder to
+**Listi > Panels and folders > Add to Haiku file panel favorites…** adds the active local folder to
 the favorites in Haiku Open and Save panels. Choose another name if one is
 already taken. This does not modify Listi Places.
 
-**Files > File type and icon…** opens Haiku FileTypes for one selected local
+**Files > File tools > File type and icon…** opens Haiku FileTypes for one selected local
 file or folder. Use it for that item's icon, type or preferred application,
 rather than changing the default for every file of its type. Select the
 original item, not a symbolic link.
 
-**Files > Open with...** offers installed native applications for one local
+**Files > Open and edit > Open with...** offers installed native applications for one local
 regular file. **Open once** does not change associations. To change what Haiku uses for other files of the displayed type, select an application and choose **Set type default**. This changes the Haiku association, not just Listi, and does not open the file. A file with its own preferred application keeps that override. If the type is unknown, use **Open once** instead. Remote/archive members
 must be copied locally for that dialog; ordinary archive Edit has its own
 [save-back workflow](archives.md#editing-an-archive-member).
@@ -373,7 +389,7 @@ in search results. A newline in a filename remains a newline in the text.
 
 ## Export a file list
 
-In a Files panel (including a search list), choose **Files > Export file list…**.
+In a Files panel (including a search list), choose **Files > File tools > Export file list…**.
 Choose selected or all visible items and review the count and first three rows.
 Both choices use the filtered order and values captured when the window opened.
 Save to a new filename; existing files are not replaced. Import the CSV as UTF-8
@@ -385,21 +401,21 @@ starting with a tab or line break, or whose first non-whitespace character is
 ## SHA-256 manifests
 
 In a Files panel, select the local regular files to include and choose
-**Files > Create SHA-256 manifest…**. Save the new manifest in the same
+**Files > File tools > Create SHA-256 manifest…**. Save the new manifest in the same
 folder or a common parent of the files. Paths in it are relative to the
 manifest, so you can move the set together. Existing files are not replaced.
 
-To check the files later, select just the manifest and choose **Files > Verify
+To check the files later, select just the manifest and choose **Files > File tools > Verify
 SHA-256 manifest**. Each entry is reported as a match, changed, missing or
 unreadable. Only a complete check with every entry matching reports success.
 Verification does not write to the files or the manifest.
 
 ## SFV (CRC-32) manifests
 
-For exchange with SFV tools, select local files, choose **Files > Create SFV
+For exchange with SFV tools, select local files, choose **Files > File tools > Create SFV
 manifest…**, and save to a new filename in their folder or a common parent.
 Each record contains a relative filename and its eight-digit CRC-32/IEEE.
-Use **Files > Verify SFV manifest** on a received manifest to see which files
+Use **Files > File tools > Verify SFV manifest** on a received manifest to see which files
 match, changed, are missing or could not be read. Verification never writes.
 CRC-32 detects accidental damage; it is not a cryptographic digest.
 
@@ -412,7 +428,7 @@ trailing spaces. Use SHA-256 manifests for these names instead.
 
 ## Split and combine files
 
-Select one local regular file and choose **Files > Split file…**. Enter the
+Select one local regular file and choose **Files > File tools > Split file…**. Enter the
 maximum number of bytes per part and a **new** set folder. Listi streams the
 file into numbered parts and saves `manifest.listi-parts` last. It records
 the order, sizes and SHA-256 digests of the parts and the size and digest
@@ -420,7 +436,7 @@ of the original. Keep the manifest and parts together; moving the entire set
 is fine. An empty source produces a manifest with no parts. A set can contain
 up to 10,000 parts.
 
-To reconstruct the bytes, select **manifest.listi-parts**, choose **Files >
+To reconstruct the bytes, select **manifest.listi-parts**, choose **Files > File tools >
 Combine file parts…**, then choose a **new** output filename. Existing names
 are never replaced. Listi checks every part and the whole file before reporting
 success. This restores file contents only, not permissions or BFS attributes.
@@ -436,10 +452,9 @@ new name; neither the old output nor its marker is replaced.
 
 ## File board
 
-In Details, **Board status** shows the same status for local BFS files.
+In Details, **Board status** appears automatically when a file in the current BFS folder has a stored status, including an explicitly saved Draft. Files without the attribute do not trigger the column. You can still choose `Listi:Status` explicitly as an attribute column.
 A normal click still selects. To change one writable file, right-click its row
-and choose **Set board status > Draft, In review, or Done**. A missing status
-means Draft; unrecognized attributes are not overwritten by this menu.
+and choose **Set board status > Draft, In review, or Done**. An unmarked file has a blank status cell and no checked menu item. Choosing **Draft** explicitly saves it. Opening or dismissing the menu does not mark the file. Unrecognized attributes are not overwritten by this menu.
 
 Open a local BFS folder and choose **View > File board…**. The board shows
 the files directly in that folder; it does not follow links or open subfolders.

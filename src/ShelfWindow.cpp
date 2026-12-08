@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ShelfWindow.h"
+#include "Common.h"
 #include "ArchiveWindow.h"
 #include "FileClipboard.h"
 #include "InlineAction.h"
@@ -111,10 +112,24 @@ class ShelfWindow : public BWindow {
   int64 pickerSerial = 0;
   std::string relinking;
   bool resolving = false;
+  bool popupFeedback;
 
   void Status(const std::string &text) {
     status->SetText(text.c_str());
     status->SetToolTip(text.c_str());
+  }
+
+  void Error(const std::string &text) {
+    if (!popupFeedback) {
+      Status(text);
+      return;
+    }
+    auto *alert = new BAlert("Shelf error", text.c_str(), "OK", nullptr, nullptr,
+                             B_WIDTH_AS_USUAL, B_STOP_ALERT);
+    alert->SetFeel(B_MODAL_SUBSET_WINDOW_FEEL);
+    alert->AddToSubset(this);
+    alert->SetShortcut(0, B_ESCAPE);
+    alert->Go();
   }
 
   std::set<std::string> Selected() const {
@@ -549,11 +564,12 @@ class ShelfWindow : public BWindow {
 
 public:
   ShelfWindow(BRect frame, BMessenger receiver, std::shared_ptr<Shelf> collection,
-              const std::string &settingsFile)
+              const std::string &settingsFile, bool showPopups)
       : BWindow(frame, "Listi: Shelf", B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS),
         owner(receiver), shelf(std::move(collection)),
-        collectionsFile(settingsFile.empty() ? ShelfCollections::SettingsFile() : settingsFile) {
+        collectionsFile(settingsFile.empty() ? ShelfCollections::SettingsFile() : settingsFile),
+        popupFeedback(showPopups) {
     auto menu = new BMenuBar("shelf menu");
     auto actions = new BMenu("Actions");
     copy = new BMenuItem("Copy all...", new BMessage(kPickCopy));
@@ -603,13 +619,14 @@ public:
     rows->SetSelectionMessage(new BMessage(kSelect));
     rows->SetTarget(this);
     status = new BStringView(
-        "shelf status", "Drop local entries, or use Files > Add to Shelf.");
+        "shelf status", "Drop local entries, or choose Add to Shelf in the Files menu.");
     status->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     status->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     status->SetTruncation(B_TRUNCATE_END);
     remove = new BButton("Remove from Shelf", new BMessage(kRemove));
     relink = new BButton("Relink...", new BMessage(kPickRelink));
     question = new InlineAction(BMessenger(this));
+    question->SetPopup(popupFeedback);
     question->SetName("shelf collection prompt");
     question->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
@@ -647,6 +664,10 @@ public:
   void MessageReceived(BMessage *message) override {
     try {
       switch (message->what) {
+      case kSharedPreferences:
+        popupFeedback = message->GetBool("popupFeedback", popupFeedback);
+        question->SetPopup(popupFeedback);
+        return;
       case kShowShelf:
         Activate();
         [[fallthrough]];
@@ -659,7 +680,7 @@ public:
         Render(message->HasString("loaded"));
         ShelfChanged();
         if (const char *error = message->GetString("error", nullptr))
-          Status(error);
+          Error(error);
         else if (const char *loaded = message->GetString("loaded", nullptr))
           Status(std::string("Loaded “") + loaded +
                  "”. Relink any unavailable references.");
@@ -747,19 +768,20 @@ public:
       }
     } catch (const std::exception &e) {
       Render();
-      Status(e.what());
+      Error(e.what());
     }
   }
 };
 } // namespace
 
 void OpenShelfWindow(BMessenger owner, const std::shared_ptr<Shelf> &shelf,
-                     BMessenger &window, BRect listerFrame, const std::string &settingsFile) {
+                     BMessenger &window, BRect listerFrame, const std::string &settingsFile,
+                     bool popupFeedback) {
   if (window.SendMessage(kShowShelf) == B_OK)
     return;
   BRect frame(0, 0, listerFrame.Width() * 0.6f, listerFrame.Height() * 0.8f);
   frame.OffsetTo(listerFrame.LeftTop() + BPoint(12, 12));
-  auto shelfWindow = new ShelfWindow(frame, owner, shelf, settingsFile);
+  auto shelfWindow = new ShelfWindow(frame, owner, shelf, settingsFile, popupFeedback);
   shelfWindow->MoveOnScreen();
   window = BMessenger(shelfWindow);
   shelfWindow->Show();

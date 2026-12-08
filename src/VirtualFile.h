@@ -115,6 +115,7 @@ struct Connection {
 };
 Location ParseLocation(const std::string &);
 bool IsVirtual(const std::string &);
+bool IsPermanentDeleteNetworkFolder(const std::string &);
 bool IsFtpLocation(const std::string &);
 void RegisterArchiveStage(const std::string &path, dev_t device, ino_t inode);
 void ForgetArchiveStage(const std::string &path);

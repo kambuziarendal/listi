@@ -202,7 +202,7 @@ def details_case(folder):
     other.write_bytes(b"control")
     run("addattr", STATUS, "external", other)
     original = contents(folder)
-    print("In Details verify Article = Draft and Other = Unrecognized. "
+    print("In Details verify Article has a blank status and Other shows Unrecognized. "
           "Click Article once; press Enter without editing.", flush=True)
     input()
     assert attribute(card) is None
@@ -283,7 +283,7 @@ def main(binary):
             else:
                 writable_case(folder)
                 readonly_case(root, folder)
-            menu(window(folder), "Quit Listi")
+            menu(window(folder), "Quit Listi", "Windows", "Files")
             assert app.wait(timeout=15) == 0
         finally:
             support["stop"](app)

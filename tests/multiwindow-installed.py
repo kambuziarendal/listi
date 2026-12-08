@@ -103,7 +103,7 @@ def named_entries(root, browser):
                  command + " refreshed panel")
         if command == "link":
             menu(browser, "All", "Select")
-            menu(browser, "Create symbolic link...", "More file actions", "Files")
+            menu(browser, "Create symbolic link...", "File tools", "Files")
         elif command == "mkdr":
             menu(browser, "New folder")
         else:
@@ -392,13 +392,13 @@ def run(root, cleanup, entries_only=False, selection_only=False):
         folder.mkdir()
         browser = index(first)
         selection_properties(browser, index(second), folder)
-        menu(browser, "Quit Listi")
+        menu(browser, "Quit Listi", "Windows", "Files")
         assert app.wait(timeout=10) == 0
         return
     named_entries(root, index(first))
     browser = index(str(root / "entry commands"))
     if entries_only:
-        menu(browser, "Quit Listi")
+        menu(browser, "Quit Listi", "Windows", "Files")
         assert app.wait(timeout=10) == 0
         return
     move_selection_history(root, browser)
@@ -482,19 +482,19 @@ def run(root, cleanup, entries_only=False, selection_only=False):
         # Drop earlier operation messages and unread errors before the next case.
         wait_for(lambda: hey("get", "Busy", "of", "Window", index(str(shown))) == "false",
                  "installed " + route + " Paste finished")
-        menu(index(str(shown)), "Quit Listi")
+        menu(index(str(shown)), "Quit Listi", "Windows", "Files")
         assert app.wait(timeout=10) == 0
         app = launch("--new-window", first)
         paths(first)
-    menu(index(first), "New window")
+    menu(index(first), "New window", "Windows", "Files")
     paths(first, first)
-    menu(index(first), "New window")
+    menu(index(first), "New window", "Windows", "Files")
     paths(first, first, first)
     hey("set", "SourcePath", "of", "Window", index(first), "to", second)
     paths(first, first, second)
     menu(index(second), "Detach tab to Einn window", "Window")
     paths(first, first, second, "/boot/home")
-    menu(index("/boot/home"), "Close window")
+    menu(index("/boot/home"), "Close window", "Windows", "Files")
     paths(first, first, second)
     launch("--new-window", "beta", cwd=root)
     paths(first, first, second, second)
@@ -503,12 +503,12 @@ def run(root, cleanup, entries_only=False, selection_only=False):
     hey("set", "Active", "of", "Window", index(first), "to", "true")
     assert len(windows()) == 5
     print("PASS activation did not open another browser")
-    menu(index(first), "Quit Listi")
+    menu(index(first), "Quit Listi", "Windows", "Files")
     assert app.wait(timeout=10) == 0
 
     app = launch()
     wait_for(lambda: len(windows()) == 1, "cold default opens only one browser")
-    menu(next(iter(windows())), "Close window")
+    menu(next(iter(windows())), "Close window", "Windows", "Files")
     assert app.wait(timeout=10) == 0
     print("PASS closing the last browser exits Listi")
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "ShortcutHintInput.h"
+#include "FileListKeyMenuItem.h"
 #include "MainWindowMenu.h"
 #include "OfflineGuide.h"
 #include "MediaFolderKindWindow.h"
@@ -33,6 +33,99 @@
 #include <memory>
 #include "WindowOverview.h"
 
+const std::vector<Listi::MenuCommand> &Listi::MenuCommands() {
+  static const std::vector<MenuCommand> commands = {
+      {"Files", "Open and edit", "Open with...", kOpenWith, false, 'O', B_SHIFT_KEY},
+      {"Files", "Open and edit", "Open with system application", kOpenSystem, false},
+      {"Files", "Open and edit", "View", kView, false, 'V', B_SHIFT_KEY},
+      {"Files", "Open and edit", "View as hex", kHexView, false},
+      {"Files", "Open and edit", "Edit", kEdit, false, 'E'},
+      {"Files", "Open and edit", "Edit in external editor", kEditExternally, false},
+      {"Files", "Transfer and clipboard", "Copy", kClipboardCopy, true, 'C'},
+      {"Files", "Transfer and clipboard", "Cut", kClipboardCut, true, 'X'},
+      {"Files", "Transfer and clipboard", "Paste into active folder", kClipboardPaste, true, 'V'},
+      {"Files", "Transfer and clipboard", "Copy to other panel", kCopy, false, 'C', B_SHIFT_KEY},
+      {"Files", "Transfer and clipboard", "Move to other panel", kMove, false, 'M'},
+      {"Files", "Transfer and clipboard", "Copy to window…", kCopyToWindow, false},
+      {"Files", "Transfer and clipboard", "Check before copying…", kCheckCopy, false},
+      {"Files", "Transfer and clipboard", "Review references before move…", kReviewBeforeMove, false},
+      {"Files", "Transfer and clipboard", "Copy when backup disk reconnects", kDeferCopy, false},
+      {"Files", "Transfer and clipboard", "Save clipboard text as file...", kClipboardSaveText, false},
+      {"Files", "Transfer and clipboard", "Save clipboard image as PNG...", kClipboardSaveImage, false},
+      {"Files", "Transfer and clipboard", "Add to Shelf", Listi::kAddToShelf, false, 'Y', B_SHIFT_KEY},
+      {"Files", "Files and folders", "Undo file action", kUndoFileAction, true, 'Z'},
+      {"Files", "Files and folders", "Redo file action", kRedoFileAction, true, 'Z', B_SHIFT_KEY},
+      {"Files", "Files and folders", "Rename", kRename, true, 'R'},
+      {"Files", "Files and folders", "New folder", kMkdir, true, 'N'},
+      {"Files", "Files and folders", "Bulk rename...", kBulkRename, false},
+      {"Files", "Files and folders", "Duplicate...", kDuplicate, false, 'D', B_SHIFT_KEY},
+      {"Files", "Files and folders", "Preview project folder template…", kPreviewProjectTemplate, false},
+      {"Files", "Files and folders", "Move to Trash", kDelete, false, 'D'},
+      {"Files", "Files and folders", "Restore from Trash", kRestore, false},
+      {"Files", "Files and folders", "Delete permanently...", kPermanentDelete, false},
+      {"Files", "Archives", "Create archive...", kCreateArchive, false, 'B', B_SHIFT_KEY},
+      {"Files", "Archives", "Extract to folder...", kExtractArchive, false, 'E', B_SHIFT_KEY},
+      {"Files", "Archives", "Resume archive edits...", kResumeArchiveEdits, false},
+      {"Files", "Archives", "Add or replace files...", kAddArchive, false},
+      {"Files", "Archives", "Remove selected entries...", kRemoveArchive, false},
+      {"Files", "Archives", "Forget archive passwords", 'apfg', false},
+      {"Files", "File tools", "Create symbolic link...", kCreateLink, false, 'L', B_SHIFT_KEY},
+      {"Files", "File tools", "Create SHA-256 manifest…", kCreateChecksumManifest, false},
+      {"Files", "File tools", "Verify SHA-256 manifest", kVerifyChecksumManifest, false},
+      {"Files", "File tools", "Create SFV manifest…", kCreateSfvManifest, false},
+      {"Files", "File tools", "Verify SFV manifest", kVerifySfvManifest, false},
+      {"Files", "File tools", "Split file…", kSplitFile, false},
+      {"Files", "File tools", "Combine file parts…", kCombineParts, false},
+      {"Files", "File tools", "Export file list…", kExportFileList, false},
+      {"Files", "File tools", "File type and icon…", kFileTypeIcon, false},
+      {"Files", "File tools", "Properties...", kProperties, false, 'I', B_SHIFT_KEY},
+      {"Files", "Media", "Organize media…", Listi::kOrganizeMedia, false},
+      {"Files", "Media", "Download subtitles…", Listi::kDownloadSubtitles, false},
+      {"Files", "Media", "Media type of current folder…", Listi::kInspectMediaFolder, false},
+      {"Files", "Folder history", "Folder history…", Listi::kFolderHistory, false},
+      {"Files", "Folder history", "Open saved folder history…", Listi::kOpenSavedFolderHistory, false},
+      {"Files", "Folder history", "Automatic history settings…", Listi::kAutomaticHistorySettings, false},
+      {"Files", "Windows", "New window", kNewBrowser, false, 'N', B_SHIFT_KEY},
+      {"Files", "Windows", "Open in new window", kSelectedBrowser, false},
+      {"Files", "Windows", "Close window", B_QUIT_REQUESTED, false, 'W'},
+      {"Files", "Windows", "Quit Listi", kQuitListi, false, 'Q'},
+      {"Listi", "Panels and folders", "Switch panel", kSwitch, true, 'S'},
+      {"Listi", "Panels and folders", "Same folder in other panel", kSame, false, 'S', B_SHIFT_KEY},
+      {"Listi", "Panels and folders", "Refresh", kRefresh, true, 'L'},
+      {"Listi", "Panels and folders", "Peek inside folder…", kPeekFolder, false},
+      {"Listi", "Panels and folders", "Compare folders...", kCompareFolders, false},
+      {"Listi", "Panels and folders", "Add to Haiku file panel favorites…", kFilePanelFavorite, false},
+      {"Listi", "Panels and folders", "Paste paths as panel…", Listi::kPastePathPanel, false},
+      {"Listi", "Panels and folders", "Import selected line-separated path list…", Listi::kImportLineList, false},
+      {"Listi", "Panels and folders", "Import selected NUL path list…", Listi::kImportPathList, false},
+      {"Listi", "Panels and folders", "Show Shelf", Listi::kShowShelf, false},
+      {"Listi", "Search", "Find files...", kSearch, true, 'F', B_SHIFT_KEY},
+      {"Listi", "Search", "Filter names", kFilter, false, 'F'},
+      {"Listi", "Search", "Find similar files…", kFindSimilar, false},
+      {"Listi", "Search", "Offline file catalog...", kOfflineCatalog, false},
+      {"Listi", "Search", "Photo calendar…", kPhotoCalendar, false},
+      {"Listi", "Search", "Photo calendar including subfolders…", kPhotoCalendarRecursive, false},
+      {"Listi", "Connections", "Connect to server...", kNetwork, false, 'K'},
+      {"Listi", "Connections", "Sign in to GitHub…", Listi::kGitHubAccount, false},
+      {"Listi", "Terminal here", "Active lister", kTerminal, false, 'T'},
+      {"Listi", "Terminal here", "Left CLI", Listi::kLeftCLI, false},
+      {"Listi", "Terminal here", "Right CLI", Listi::kRightCLI, false},
+      {"Listi", "Terminal here", "Detached Listi CLI", Listi::kShowFloatingTerminal, false, 'T', B_SHIFT_KEY},
+      {"Listi", "Terminal here", "External terminal window", Listi::kTerminalWindow, false},
+      {"Listi", "Terminal dock position", "Below file panels", Listi::kTerminalBelow, false},
+      {"Listi", "Terminal dock position", "Right of file panels", Listi::kTerminalBeside, false},
+      {"Listi", "Terminal dock position", "Above file panels", Listi::kTerminalAbove, false},
+      {"Listi", "Terminal dock position", "Left of file panels", Listi::kTerminalLeft, false},
+      {"Listi", "Jobs", "Operations", kShowJobs, true, 'O'},
+      {"Listi", "Jobs", "Jobs in all windows…", Listi::kOpenLiveJobs, false},
+      {"Listi", "Jobs", "Pending job decisions…", Listi::kOpenDecisions, false},
+      {"Listi", "Jobs", "Review saved jobs…", kReviewSavedJobs, false},
+      {"Listi", "Jobs", "Review interrupted operations…", kReviewRecovery, false},
+      {"Listi", "Preferences", "Settings…", kPreferences, true, ','},
+  };
+  return commands;
+}
+
 namespace {
 BMenuItem *AddCommand(BMenu *menu, const char *label, uint32 action,
                       char shortcut = 0, uint32 modifiers = 0) {
@@ -53,11 +146,18 @@ void SetHistoryItem(BMenuItem &item, const char *fallback,
 }
 }
 
-MainWindowMenu::MainWindowMenu() : BMenuBar("menu") {
-  AddFilesMenu();
+MainWindowMenu::MainWindowMenu(const std::map<uint32, bool> &direct)
+    : BMenuBar("menu"), placement(direct) {
+  filesMenu = AddPersonalMenu("Files");
+  undoFileItem = filesMenu->FindItem(kUndoFileAction);
+  redoFileItem = filesMenu->FindItem(kRedoFileAction);
+  undoFileItem->SetEnabled(false);
+  redoFileItem->SetEnabled(false);
+  saveClipboardTextItem = filesMenu->FindItem(kClipboardSaveText);
+  saveClipboardImageItem = filesMenu->FindItem(kClipboardSaveImage);
   AddSelectMenu();
   AddViewMenu();
-  AddListiMenu();
+  listiMenu = AddPersonalMenu("Listi");
   auto *windows = new Listi::ShortcutMenu<BMenu>("Window");
   AddCommand(windows, "Name window…", Listi::kNameWindow);
   AddCommand(windows, "Use folder name", Listi::kUseFolderName);
@@ -89,6 +189,62 @@ MainWindowMenu::MainWindowMenu() : BMenuBar("menu") {
   AddItem(help);
 }
 
+BMenu *MainWindowMenu::AddPersonalMenu(const char *name) {
+  auto *menu = new Listi::ShortcutMenu<BMenu>(name);
+  for (const auto &entry : Listi::MenuCommands()) {
+    if (strcmp(entry.menu, name) != 0) continue;
+    auto *message = new BMessage(entry.command);
+    BMenuItem *item;
+    if (Listi::WindowKeyFilter::DeleteShortcut(entry.command)) {
+      item = new Listi::FileListKeyMenuItem(entry.label, message, entry.shortcut, entry.modifiers);
+    } else {
+      item = new Listi::ShortcutMenuItem(entry.label, message, entry.shortcut, entry.modifiers);
+    }
+    commandItems.emplace(entry.command, item);
+  }
+  ArrangePersonalMenu(*menu);
+  AddItem(menu);
+  return menu;
+}
+
+void MainWindowMenu::ArrangePersonalMenu(BMenu &menu) {
+  // Move the actual leaves, not copies: enabled state, custom shortcuts and
+  // the history step captured by the undo/redo item must survive regrouping.
+  for (const auto &entry : Listi::MenuCommands()) {
+    if (strcmp(entry.menu, menu.Name()) != 0) continue;
+    auto *item = commandItems.at(entry.command);
+    if (item->Menu()) item->Menu()->RemoveItem(item);
+  }
+  while (auto *wrapper = menu.RemoveItem(int32(0)))
+    delete wrapper;
+
+  std::vector<BMenu *> groups;
+  for (const auto &entry : Listi::MenuCommands()) {
+    if (strcmp(entry.menu, menu.Name()) != 0) continue;
+    auto *item = commandItems.at(entry.command);
+    const auto choice = placement.find(entry.command);
+    const bool direct = choice == placement.end() ? entry.defaultDirect : choice->second;
+    if (direct) {
+      menu.AddItem(item);
+    } else {
+      if (groups.empty() || strcmp(groups.back()->Name(), entry.group) != 0)
+        groups.push_back(new Listi::ShortcutMenu<BMenu>(entry.group));
+      groups.back()->AddItem(item);
+    }
+  }
+  if (menu.CountItems() && !groups.empty())
+    menu.AddSeparatorItem();
+  for (auto *group : groups)
+    menu.AddItem(group);
+}
+
+void MainWindowMenu::SetMenuPlacement(const std::map<uint32, bool> &direct) {
+  if (direct == placement) return;
+  placement = direct;
+  ArrangePersonalMenu(*filesMenu);
+  ArrangePersonalMenu(*listiMenu);
+}
+
 void MainWindowMenu::SetTabDestinations(int64 sourceWindow, int side, int64 tab, bool enabled) {
   while (auto *item = tabDestinations->RemoveItem(int32(0)))
     delete item;
@@ -106,83 +262,12 @@ void MainWindowMenu::SetTabDestinations(int64 sourceWindow, int side, int64 tab,
   tabDestinations->SetEnabled(tabDestinations->CountItems() > 0);
 }
 
-void MainWindowMenu::AddFilesMenu() {
-  auto files = new Listi::ShortcutMenu<BMenu>("Files");
-  AddCommand(files, "New window", kNewBrowser, 'N', B_SHIFT_KEY);
-  AddCommand(files, "Open in new window", kSelectedBrowser);
-  files->AddSeparatorItem();
-  undoFileItem = AddCommand(files, "Undo file action", kUndoFileAction, 'Z');
-  redoFileItem = AddCommand(files, "Redo file action", kRedoFileAction, 'Z', B_SHIFT_KEY);
-  undoFileItem->SetEnabled(false);
-  redoFileItem->SetEnabled(false);
-  files->AddSeparatorItem();
-  AddCommand(files, "Copy", kClipboardCopy, 'C');
-  AddCommand(files, "Cut", kClipboardCut, 'X');
-  AddCommand(files, "Paste into active folder", kClipboardPaste, 'V');
-  auto clipboard = new Listi::ShortcutMenu<BMenu>("Save clipboard as");
-  saveClipboardTextItem = AddCommand(clipboard, "Save clipboard text as file...", kClipboardSaveText);
-  saveClipboardImageItem = AddCommand(clipboard, "Save clipboard image as PNG...", kClipboardSaveImage);
-  files->AddItem(clipboard);
-  files->AddSeparatorItem();
-  AddCommand(files, "View", kView, 'V', B_SHIFT_KEY);
-  AddCommand(files, "View as hex", kHexView);
-  AddCommand(files, "Edit", kEdit, 'E');
-  AddCommand(files, "Edit in external editor", kEditExternally);
-  AddCommand(files, "Copy to window…", kCopyToWindow);
-  AddCommand(files, "Copy when backup disk reconnects", kDeferCopy);
-  AddCommand(files, "Check before copying…", kCheckCopy);
-  AddCommand(files, "Copy to other panel", kCopy, 'C', B_SHIFT_KEY);
-  AddCommand(files, "Review references before move…", kReviewBeforeMove);
-  AddCommand(files, "Move to other panel", kMove, 'M');
-  AddCommand(files, "Rename", kRename, 'R');
-  AddCommand(files, "Bulk rename...", kBulkRename);
-  AddCommand(files, "Preview project folder template…", kPreviewProjectTemplate);
-  AddCommand(files, "New folder", kMkdir, 'N');
-  AddCommand(files, "Move to Trash", kDelete, 'D');
-  AddCommand(files, "Restore from Trash", kRestore);
-  AddCommand(files, "Organize media…", Listi::kOrganizeMedia);
-  AddCommand(files, "Download subtitles…", Listi::kDownloadSubtitles);
-  AddCommand(files, "Media type of current folder…", Listi::kInspectMediaFolder);
-  AddCommand(files, "Folder history…", Listi::kFolderHistory);
-  AddCommand(files, "Open saved folder history…", Listi::kOpenSavedFolderHistory);
-  AddCommand(files, "Automatic history settings…", Listi::kAutomaticHistorySettings);
-  AddCommand(files, "Delete permanently...", kPermanentDelete);
-  AddCommand(files, "Open with...", kOpenWith, 'O', B_SHIFT_KEY);
-  AddCommand(files, "Open with system application", kOpenSystem);
-  AddCommand(files, "Add to Shelf", Listi::kAddToShelf, 'Y', B_SHIFT_KEY);
-  auto more = new Listi::ShortcutMenu<BMenu>("More file actions");
-  AddCommand(more, "Duplicate...", kDuplicate, 'D', B_SHIFT_KEY);
-  AddCommand(more, "Create symbolic link...", kCreateLink, 'L', B_SHIFT_KEY);
-  files->AddItem(more);
-  auto archives = new Listi::ShortcutMenu<BMenu>("Archives");
-  AddCommand(archives, "Create archive...", kCreateArchive, 'B', B_SHIFT_KEY);
-  AddCommand(archives, "Extract to folder...", kExtractArchive, 'E', B_SHIFT_KEY);
-  AddCommand(archives, "Resume archive edits...", kResumeArchiveEdits);
-  AddCommand(archives, "Add or replace files...", kAddArchive);
-  AddCommand(archives, "Remove selected entries...", kRemoveArchive);
-  archives->AddSeparatorItem();
-  AddCommand(archives, "Forget archive passwords", 'apfg');
-  files->AddItem(archives);
-  AddCommand(files, "Create SHA-256 manifest…", kCreateChecksumManifest);
-  AddCommand(files, "Verify SHA-256 manifest", kVerifyChecksumManifest);
-  AddCommand(files, "Create SFV manifest…", kCreateSfvManifest);
-  AddCommand(files, "Verify SFV manifest", kVerifySfvManifest);
-  AddCommand(files, "Split file…", kSplitFile);
-  AddCommand(files, "Combine file parts…", kCombineParts);
-  AddCommand(files, "Export file list…", kExportFileList);
-  AddCommand(files, "File type and icon…", kFileTypeIcon);
-  AddCommand(files, "Properties...", kProperties, 'I', B_SHIFT_KEY);
-  files->AddSeparatorItem();
-  AddCommand(files, "Close window", B_QUIT_REQUESTED, 'W');
-  AddCommand(files, "Quit Listi", kQuitListi, 'Q');
-  AddItem(files);
-}
-
 void MainWindowMenu::AddSelectMenu() {
   auto select = new Listi::ShortcutMenu<BMenu>("Select");
   AddCommand(select, "All", kAll, 'A');
   AddCommand(select, "None", kNone, 'A', B_SHIFT_KEY);
   AddCommand(select, "Invert", kInvert, 'I');
+  AddCommand(select, "Restore previous selection", kRestorePreviousSelection);
   AddCommand(select, "Same file type", kSelectType);
   AddCommand(select, "DNG family from DNG or JPEG (with XMP)", kSelectDngFamily);
   AddCommand(select, "By pattern…", kSelectPattern);
@@ -275,50 +360,6 @@ void MainWindowMenu::AddViewMenu() {
   compactActions = new Listi::ShortcutMenu<BMenu>("Function actions");
   viewMenu->AddItem(compactActions);
   AddItem(viewMenu);
-}
-
-void MainWindowMenu::AddListiMenu() {
-  auto view = new Listi::ShortcutMenu<BMenu>("Listi");
-  AddCommand(view, "Switch panel", kSwitch, 'S');
-  AddCommand(view, "Same folder in other panel", kSame, 'S', B_SHIFT_KEY);
-  AddCommand(view, "Sign in to GitHub…", Listi::kGitHubAccount);
-  AddCommand(view, "Connect to server...", kNetwork, 'K');
-  AddCommand(view, "Add to Haiku file panel favorites…", kFilePanelFavorite);
-  AddCommand(view, "Refresh", kRefresh, 'L');
-  AddCommand(view, "Filter names", kFilter, 'F');
-  AddCommand(view, "Find files...", kSearch, 'F', B_SHIFT_KEY);
-  AddCommand(view, "Offline file catalog...", kOfflineCatalog);
-  AddCommand(view, "Find similar files…", kFindSimilar);
-  AddCommand(view, "Paste paths as panel…", Listi::kPastePathPanel);
-  AddCommand(view, "Import selected line-separated path list…", Listi::kImportLineList);
-  AddCommand(view, "Import selected NUL path list…", Listi::kImportPathList);
-  AddCommand(view, "Compare folders...", kCompareFolders);
-  auto terminalMenu = new Listi::ShortcutMenu<BMenu>("Terminal here");
-  AddCommand(terminalMenu, "Active lister", kTerminal, 'T');
-  AddCommand(terminalMenu, "Left CLI", Listi::kLeftCLI);
-  AddCommand(terminalMenu, "Right CLI", Listi::kRightCLI);
-  terminalMenu->AddSeparatorItem();
-  auto dockMenu = new Listi::ShortcutMenu<BMenu>("Dock position");
-  AddCommand(dockMenu, "Below file panels", Listi::kTerminalBelow);
-  AddCommand(dockMenu, "Right of file panels", Listi::kTerminalBeside);
-  AddCommand(dockMenu, "Above file panels", Listi::kTerminalAbove);
-  AddCommand(dockMenu, "Left of file panels", Listi::kTerminalLeft);
-  terminalMenu->AddItem(dockMenu);
-  AddCommand(terminalMenu, "Detached Listi CLI", Listi::kShowFloatingTerminal, 'T', B_SHIFT_KEY);
-  AddCommand(terminalMenu, "External terminal window", Listi::kTerminalWindow);
-  view->AddItem(terminalMenu);
-  AddCommand(view, "Peek inside folder…", kPeekFolder);
-  AddCommand(view, "Photo calendar…", kPhotoCalendar);
-  AddCommand(view, "Photo calendar including subfolders…", kPhotoCalendarRecursive);
-  AddCommand(view, "Operations", kShowJobs, 'O');
-  AddCommand(view, "Jobs in all windows…", Listi::kOpenLiveJobs);
-  AddCommand(view, "Pending job decisions…", Listi::kOpenDecisions);
-  AddCommand(view, "Review saved jobs…", kReviewSavedJobs);
-  AddCommand(view, "Review interrupted operations…", kReviewRecovery);
-  AddCommand(view, "Show Shelf", Listi::kShowShelf);
-  view->AddSeparatorItem();
-  AddCommand(view, "Settings…", kPreferences, ',');
-  AddItem(view);
 }
 
 void MainWindowMenu::SetTransferDirection(const char *direction, const char *estimate) {

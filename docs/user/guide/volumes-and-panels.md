@@ -4,7 +4,9 @@
 
 ## Mount or unmount a volume
 
-Open **Disks**. Right-click an unmounted volume and choose **Mount** to make it available, or right-click a mounted volume and choose **Unmount**. Double-clicking a mounted volume still opens it. Listi does not offer to format unrecognized partitions.
+Open **Disks**. Right-click an unmounted volume and choose **Mount** for normal access or **Mount read-only** to browse without writing to it. If Haiku refuses the read-only mount, Listi reports the error without retrying in writable mode. To unmount a mounted volume, right-click it and choose **Unmount**. Double-clicking a mounted volume still opens it. Listi does not offer to format unrecognized partitions.
+
+Disks lists recognized disk partitions first, whether mounted or not, followed by other volumes. A mounted volume marked **(read-only)** can be browsed but not written to, including when mounted from Tracker. The label does not change its name or path.
 
 Finish transfers before unmounting. If Haiku reports that the volume is busy, close files using it and retry. Unmount every mounted volume on a removable drive before unplugging it. This feature does not fix the known Haiku FAT crash on unexpected removal.
 
@@ -53,6 +55,7 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 
 ## Navigation, views and selection
 
+- **Select > Restore previous selection:** recover the previous selection in this panel’s current local folder. Only entries that are still visible and have the same identity can be selected again. This does not undo file operations.
 - Independent Back/Forward history per panel; double-click folders, use an
   editable path, or go up with Backspace while browsing the list.
 - **Go:** Parent, Root, Home, Desktop, Disks and Trash on the current volume.
@@ -149,7 +152,7 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   shell in that CLI's saved starting folder. If no folder was saved or it no
   longer exists, Listi uses the panel folder. **Active lister** still starts
   here. Working sets do not store commands, history or jobs.
-- **Dock position:** move the shared CLI dock below, right, above or left of the
+- **Listi > Terminal dock position:** move the shared CLI dock below, right, above or left of the
   file panels. The **Move** control on either docked CLI cycles these positions.
   **Detach CLI** moves only that shell to its own window. **Dock CLI** or the
   detached window's close button returns it to the dock. Moving a CLI preserves
@@ -164,7 +167,7 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 
   *Check the shell’s working directory with `pwd`. Browsing to another folder above does not redirect a running shell.*
 
-- **View as hex:** select one local regular file and choose **Files > View as hex** or use its context menu. Each read-only page shows up to 256 bytes with hexadecimal offsets and printable ASCII. Use **Previous page** and **Next page** to browse. This also works for text files and names without extensions; it does not change how files normally open.
+- **View as hex:** select one local regular file and choose **Files > Open and edit > View as hex** or use its context menu. Each read-only page shows up to 256 bytes with hexadecimal offsets and printable ASCII. Use **Previous page** and **Next page** to browse. This also works for text files and names without extensions; it does not change how files normally open.
 - **Open with:** open one file with another application, or change the Haiku default for that file type.
 - **Properties:** inspect metadata and explicitly save supported local typed
   attributes or ordinary permissions; opening the window alone changes nothing.

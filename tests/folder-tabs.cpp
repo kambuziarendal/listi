@@ -4,6 +4,9 @@
 #include "VirtualFile.h"
 #include "FolderTabs.h"
 #include "MainWindow.h"
+#include "OperationQueue.h"
+#include "UnavailableVolume.h"
+#include <sys/stat.h>
 #include "StoredFields.h"
 #include <atomic>
 #include <cstring>
@@ -153,6 +156,49 @@ void CheckWorkingSetRetry(BApplication &app, WorkingWindow &owner, const BMessag
   dialog->Unlock();
 }
 
+void CheckCopyDestinationTab(BWindow &window, const fs::path &root) {
+  auto &panel = Panel(window);
+  auto &bar = panel.FolderBar();
+  const auto original = bar.Snapshot();
+  const auto count = bar.Count();
+  const auto path = root / "copy-result";
+  fs::create_directory(path);
+  struct stat info;
+  Check(stat(path.c_str(), &info) == 0, "record copied-to folder identity");
+  BMessage destination(kOpenCopyDestination);
+  destination.AddString("path", path.c_str());
+  destination.AddInt32("device", info.st_dev);
+  destination.AddInt64("node", info.st_ino);
+  window.MessageReceived(&destination);
+  Ready(window);
+  Check(bar.Count() == count + 1 && panel.Files().Path() == path.string() &&
+        bar.ActiveId() != original.id, "completed destination opens in a new folder tab");
+  const auto firstVisit = bar.ActiveId();
+  window.MessageReceived(&destination);
+  Ready(window);
+  Check(bar.Count() == count + 2 && bar.ActiveId() != firstVisit &&
+        panel.Files().Path() == path.string(), "an already active destination still opens in a new tab");
+  Command(window, kTabClose);
+  Ready(window);
+  Command(window, kTabClose);
+  Ready(window);
+  Check(bar.Count() == count && bar.ActiveId() == original.id &&
+        bar.Snapshot().state.location == original.state.location, "original tab remains available");
+
+  fs::rename(path, root / "original-result");
+  window.MessageReceived(&destination);
+  Check(bar.Count() == count, "missing target does not open a tab");
+  fs::create_directory(path);
+  window.MessageReceived(&destination);
+  Check(bar.Count() == count, "same-name replacement does not open a tab");
+  fs::remove(path);
+  fs::rename(root / "original-result", path);
+  InterruptedVolumes().Block(path.string());
+  window.MessageReceived(&destination);
+  Check(bar.Count() == count && bar.ActiveId() == original.id,
+        "an unavailable destination leaves the active tab in place");
+}
+
 void CheckCollectionTab(BWindow &window, const fs::path &root) {
   const auto first = root / "shelf-first", second = root / "shelf-second";
   fs::create_directory(first);
@@ -298,6 +344,16 @@ int main() {
   const auto zipRoot = OpenArchive((root / "sample.zip").string());
   const auto zipFolder = ChildLocation(zipRoot, folderName);
   Preferences prefs;
+  // Closing destination tabs populates this window's Reopen history. Keep
+  // the fresh-window visibility checks below independent of that history.
+  auto *copyWindow = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  copyWindow->Show();
+  copyWindow->Lock();
+  Panel(*copyWindow).Files().Navigate(a.c_str());
+  Ready(*copyWindow);
+  CheckCopyDestinationTab(*copyWindow, root);
+  copyWindow->Quit();
+
   std::optional<BrowserRequest> pending;
   bool accepting = false;
   auto open = [&](BrowserRequest request) {

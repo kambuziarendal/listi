@@ -372,10 +372,17 @@ public:
       BMessage error(*m);
       error.what = kInlineNotice;
       BMessenger origin;
-      if (m->FindMessenger("origin", &origin) == B_OK)
+      if (m->FindMessenger("origin", &origin) == B_OK) {
         origin.SendMessage(&error);
-      else
+      } else if (prefs.popupFeedback) {
+        // A service-wide failure has no originating browser. Show it once.
+        for (const auto &browser : browsers) {
+          if (browser.second.SendMessage(&error) == B_OK)
+            break;
+        }
+      } else {
         Broadcast(&error);
+      }
       return;
     }
     BApplication::MessageReceived(m);

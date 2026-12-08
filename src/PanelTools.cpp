@@ -86,8 +86,7 @@ bool PanelTools::CloseEditor() {
 
 void PanelTools::EnableTools(bool enabled) {
   toolsEnabled = enabled;
-  if (!enabled && current != PanelPage::Flat && current != PanelPage::History && current != PanelPage::Imported &&
-      current != PanelPage::Collection)
+  if (!enabled && !IsTransientPanelPage(current) && current != PanelPage::Collection)
     ShowPage(PanelPage::Files);
   else
     UpdateTabs();
@@ -99,8 +98,9 @@ void PanelTools::FocusCurrent() {
     files.FocusList();
     break;
   case PanelPage::Search:
-  case PanelPage::Flat: {
-    BMessage focus(current == PanelPage::Flat ? kFlatView : kSearch);
+  case PanelPage::Flat:
+  case PanelPage::RecentlyModified: {
+    BMessage focus(current == PanelPage::Search ? kSearch : kFlatView);
     Page(current)->MessageReceived(&focus);
     break;
   }
@@ -121,6 +121,19 @@ void PanelTools::OpenFlat(const std::shared_ptr<Shelf> &shelf) {
   if (current == PanelPage::Files)
     Open(PanelPage::Flat,
          CreateFlatView(BMessenger(Window()), shelf, files.Path(), pane));
+}
+
+bool PanelTools::OpenRecentlyModified() {
+  if (current == PanelPage::RecentlyModified) {
+    BMessage refresh(kRefresh);
+    Page(current)->MessageReceived(&refresh);
+    return true;
+  }
+  if (!CanLeaveCurrent()) return false;
+  auto *view = CreateRecentlyModifiedView(BMessenger(Window()), pane);
+  if (!view) return false;
+  Open(PanelPage::RecentlyModified, view);
+  return true;
 }
 
 void PanelTools::OpenPathList(SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> text, bool fromStdin) {
@@ -201,7 +214,7 @@ void PanelTools::RemovePage(PanelPage page) {
 
 void PanelTools::ShowPage(PanelPage page) {
   if (current != page) {
-    if (current == PanelPage::Flat || current == PanelPage::History || current == PanelPage::Imported)
+    if (IsTransientPanelPage(current))
       RemovePage(current);
     else
       Page(current)->Hide();

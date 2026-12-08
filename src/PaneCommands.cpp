@@ -108,9 +108,66 @@ void Pane::SelectDngFamily() {
   SendSelection();
 }
 
+// Only committed selections belong here, not intermediate rubber-band frames.
+void Pane::RememberSelection() {
+  if (selectionHistory.folder != folderIdentity || !locationValid)
+    selectionHistory = {};
+  if (!locationValid || path[0] != '/' || folderIdentity.first < 0 || folderIdentity.second < 0)
+    return;
+  selectionHistory.folder = folderIdentity;
+  std::map<std::string, SelectionHistory::Identity> now;
+  if (lastSummary.selected) {
+    for (const auto* row : entries.Visible()) {
+      if (!row->parent && row->device >= 0 && row->node >= 0 && entries.IsSelected(row->path))
+        now.emplace(row->path, SelectionHistory::Identity{row->device, row->node});
+    }
+  }
+  if (now != selectionHistory.current) {
+    // Some native selection changes clear the old rows before selecting new ones.
+    if (!selectionHistory.current.empty())
+      selectionHistory.previous = std::move(selectionHistory.current);
+    selectionHistory.current = std::move(now);
+  }
+}
+
+bool Pane::CanRestorePreviousSelection() const {
+  return SelectionRevision() >= 0 && !mediaReadSuspended && path[0] == '/' &&
+         selectionHistory.folder == folderIdentity && !selectionHistory.previous.empty();
+}
+
+void Pane::RestorePreviousSelection() {
+  if (!CanRestorePreviousSelection() ||
+      Listi::InterruptedVolumes().ContainsDevice(folderIdentity.first) ||
+      Listi::InterruptedVolumes().Contains(path.String()) ||
+      !Listi::SameSearchEntry({path.String(), folderIdentity.first, folderIdentity.second})) {
+    SetStatus("Previous selection unavailable. Selection unchanged.");
+    return;
+  }
+  std::vector<std::string> matches;
+  for (const auto* row : entries.Visible()) {
+    const auto old = selectionHistory.previous.find(row->path);
+    if (!row->parent && old != selectionHistory.previous.end() &&
+        old->second == SelectionHistory::Identity{row->device, row->node} &&
+        !Listi::InterruptedVolumes().ContainsDevice(row->device) &&
+        !Listi::InterruptedVolumes().Contains(row->path) &&
+        Listi::SameSearchEntry({row->path, row->device, row->node}))
+      matches.push_back(row->path);
+  }
+  if (matches.empty()) {
+    SetStatus("No previous entries are still visible and unchanged. Selection unchanged.");
+    return;
+  }
+  selectionHistory.previous.clear();
+  entries.SetSelection(matches, matches.front());
+  SendSelection();
+}
+
 bool Pane::HandleSelectionCommand(const BMessage &request, InlineAction &prompt,
                                   OperationQueue &queue) {
   switch (request.what) {
+  case kRestorePreviousSelection:
+    RestorePreviousSelection();
+    return true;
   case kSelectFilter:
     if (!HasActiveLocalNameFilter() || request.GetInt32("pane", -1) != id ||
         request.GetInt64("revision", -1) != SelectionRevision() ||

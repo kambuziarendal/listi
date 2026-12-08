@@ -129,12 +129,12 @@ void FolderTabs::RestoreTabs(const BMessage &archive) {
   }
 }
 
-void FolderTabs::OpenDirectory(const char *path) {
+void FolderTabs::OpenDirectory(const char *path, const VisitPosition::Identity *expected) {
   SaveActive();
   FolderTab tab{++nextTab, {}, {}};
   tab.state.location = path;
   Insert(std::move(tab));
-  Restore();
+  Restore(expected);
 }
 void FolderTabs::Adopt(FolderTab tab) {
   tabs[active] = std::move(tab);
@@ -152,8 +152,8 @@ void FolderTabs::Remove(size_t index) {
     --active;
   active = std::min(active, tabs.size() - 1);
 }
-void FolderTabs::Restore() {
-  pane.RestoreNavigation(tabs[active].state);
+void FolderTabs::Restore(const VisitPosition::Identity *expected) {
+  pane.RestoreNavigation(tabs[active].state, expected);
   Rebuild();
 }
 std::optional<FolderTab> FolderTabs::CopyTab(int64 id) {

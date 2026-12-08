@@ -5,6 +5,7 @@
 #include "InspectorEditor.h"
 #include "Pane.h"
 #include "TerminalPanel.h"
+#include "VirtualFile.h"
 #include <Clipboard.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
@@ -50,8 +51,26 @@ int WindowKeyFilter::CommanderFunctionKey(uint32 action, BView *focus) {
   return 0;
 }
 
-WindowKeyFilter::WindowKeyFilter(CommanderAction commanderAction)
-    : BMessageFilter(B_KEY_DOWN), commanderAction(std::move(commanderAction)) {}
+const char *WindowKeyFilter::DeleteShortcut(uint32 action) {
+  if (action == kDelete) return "Delete";
+  if (action == kPermanentDelete) return "Shift+Delete";
+  return nullptr;
+}
+
+bool WindowKeyFilter::CanUseDeleteShortcut(uint32 action, BView *focus) {
+  auto *pane = OwningPane(focus);
+  // Only the current Miller column is navigable. Its preview and ancestors
+  // must not apply a key to the selection of a different column.
+  return pane && pane->FileListContains(focus) && (focus->Flags() & B_NAVIGABLE) &&
+         !focus->IsHidden() && !dynamic_cast<BTextView *>(focus) &&
+         pane->SelectionRevision() >= 0 && pane->LastSelectionSummary().selected > 0 &&
+         (pane->Path()[0] == '/' || pane->IsSearchList() ||
+          (action == kPermanentDelete && IsPermanentDeleteNetworkFolder(pane->Path())));
+}
+
+WindowKeyFilter::WindowKeyFilter(const bool &commanderKeys, FileKeyAction fileKeyAction)
+    : BMessageFilter(B_KEY_DOWN), commanderKeys(commanderKeys),
+      fileKeyAction(std::move(fileKeyAction)) {}
 
 filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   const char *bytes = m->GetString("bytes", "");
@@ -146,6 +165,17 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   }
   // Browsing-only shortcuts: text fields and inline questions retain their
   // own editing keys. Resolve the actual focused pane, not a queued role.
+  if (bytes[0] == B_DELETE && bytes[1] == '\0') {
+    constexpr uint32 shift = B_SHIFT_KEY | B_LEFT_SHIFT_KEY | B_RIGHT_SHIFT_KEY;
+    constexpr uint32 locks = B_CAPS_LOCK | B_NUM_LOCK | B_SCROLL_LOCK;
+    const uint32 action = (modifiers & shift) ? kPermanentDelete : kDelete;
+    if (*target != focus || (modifiers & ~(shift | locks)) ||
+        !CanUseDeleteShortcut(action, focus))
+      return B_DISPATCH_MESSAGE;
+    if (!m->GetInt32("be:key_repeat", 0))
+      fileKeyAction(action, focus);
+    return B_SKIP_MESSAGE;
+  }
   if (bytes[0] == B_FUNCTION_KEY) {
     const int32 key = m->GetInt32("key", 0);
     if (text || (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY |
@@ -153,8 +183,8 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
         key < B_F5_KEY || key > B_F8_KEY)
       return B_DISPATCH_MESSAGE;
     const uint32 action = commanderActions[key - B_F5_KEY];
-    if (CommanderFunctionKey(action, focus) && m->GetInt32("be:key_repeat", 0) == 0 &&
-        commanderAction(action, focus))
+    if (commanderKeys && CommanderFunctionKey(action, focus) && m->GetInt32("be:key_repeat", 0) == 0 &&
+        fileKeyAction(action, focus))
       return B_SKIP_MESSAGE;
     return B_DISPATCH_MESSAGE;
   }

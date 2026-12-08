@@ -235,7 +235,7 @@ static void TestPalette(BApplication &app, BWindow *owner, const fs::path &left,
   bool foundBulkRename = false;
   for (int32 i = 1; i < rows->CountItems(); ++i) {
     auto *row = static_cast<BStringItem *>(rows->ItemAt(i));
-    if (!strcmp(row->Text(), "Action: Files / Bulk rename...")) foundBulkRename = true;
+    if (!strcmp(row->Text(), "Action: Files / Files and folders / Bulk rename...")) foundBulkRename = true;
   }
   assert(foundBulkRename);
   FinishPalette(palette, B_ENTER);

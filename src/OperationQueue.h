@@ -17,7 +17,7 @@ class BView;
 class BGroupView;
 class BMessageRunner;
 constexpr uint32 kOpenGuidanceDismissed = 'ogad';
-constexpr uint32 kRestoreCopyOwner = 'rcow';
+constexpr uint32 kRestoreCopyOwner = 'rcow', kOpenCopyDestination = 'ocdt';
 class OperationQueue {
 public:
   explicit OperationQueue(BMessenger main);
@@ -37,9 +37,11 @@ public:
   int64 EnqueueBulkRenameUndo();
   void SetCompact(bool);
   void SetSeparateWindow(bool);
+  void SetPopupFeedback(bool);
   bool SetOwnerBackgrounded(bool);
   Listi::CloseWork WorkForWindowClose();
   void Show(bool reviewSaved = false);
+  void ShowDecision(int64 request);
   void Collapse();
   void ErrorInfo(const char *, const char *caption = nullptr);
   void OpenGuidance(const char *, int64 request, const char *caption = nullptr);
@@ -114,6 +116,11 @@ private:
                       const std::string *fatDestination = nullptr,
                       bool skipOnly = false, bool ftpName = false, const std::string *moveAttribute = nullptr);
   void RefreshAttention();
+  void RefreshFeedback();
+  void CloseFeedback();
+  BMessenger feedback;
+  int64 feedbackSerial = 0, feedbackFloor = 0;
+  bool popupFeedback = false;
   BGroupView *dock, *attentionRow;
   class WrappedLabel *attentionText;
   class BButton *attentionOpen, *attentionDismiss, *attentionCorrect;

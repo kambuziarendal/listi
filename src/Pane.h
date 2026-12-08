@@ -55,7 +55,8 @@ public:
                           BPoint at = {}, const PaneEntry *clicked = nullptr,
                           const std::string &archiveVersion = {});
   Listi::PaneNavigationState CaptureNavigation();
-  void RestoreNavigation(const Listi::PaneNavigationState &);
+  void RestoreNavigation(const Listi::PaneNavigationState &,
+                         const Listi::VisitPosition::Identity *expected = nullptr);
   bool IsSearchList() const { return queries.count(path.String()) != 0; }
   std::string LocationLabel() const;
   const char *SearchRoot() const {
@@ -76,6 +77,8 @@ public:
                               OperationQueue &);
   bool BindFilterSelection(BMessage &) const;
   bool CanSelectDngFamily() const;
+  bool CanRestorePreviousSelection() const;
+  void RestorePreviousSelection();
   bool HandleOpenCommand(uint32, const BString &editor,
                          const std::function<void(const std::string &)> &openPreview);
   int64 SelectionRevision() const {
@@ -85,7 +88,7 @@ public:
   std::string SelectedFileType() const { return entries.FocusedFileType(); }
   std::vector<std::string> Selected() const;
   const PaneEntry *SelectedDisk() const;
-  void ChangeDiskMount(const PaneEntry &disk, bool mount);
+  void ChangeDiskMount(const PaneEntry &disk, uint32 action);
   std::map<std::string, Listi::NodeIdentity> SelectedLocalIdentities(size_t limit = SIZE_MAX) const {
     return entries.SelectedLocalIdentities(limit);
   }
@@ -153,6 +156,12 @@ private:
   BString path = "/boot/home";
   PaneModel entries;
   SelectionSummary lastSummary;
+  struct SelectionHistory {
+    using Identity = Listi::VisitPosition::Identity;
+    Identity folder{-1, -1};
+    std::map<std::string, Identity> current, previous;
+  } selectionHistory;
+  void RememberSelection();
   int64 navigationIntent = 0, selectionRevision = 0;
   void SelectByPattern(const BMessage &, InlineAction &, OperationQueue &);
   const PaneEntry *SelectedFamilyImage() const;
@@ -170,6 +179,7 @@ private:
   PaneSort ResolveSort(PaneSort, const std::string &) const;
   bool SavePrimarySort(FolderView &);
   bool attributeDetails = false;
+  bool folderHasStoredBoardStatus = false;
   uint32 suggestedPreset = 0, activePreset = 0; // View command IDs, zero for none.
   void ConfigureDetails(BMessage *scan = nullptr);
   IconCache icons;

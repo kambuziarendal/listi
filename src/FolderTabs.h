@@ -22,7 +22,7 @@ class FolderTabs : public BView {
 public:
   FolderTabs(int32 side, Pane &);
   bool Change(uint32 command, int64 chosen = -1);
-  void OpenDirectory(const char *path);
+  void OpenDirectory(const char *path, const VisitPosition::Identity *expected = nullptr);
   FolderTab Snapshot();
   BMessage ArchiveTabs();
   void RestoreTabs(const BMessage &);
@@ -79,6 +79,6 @@ private:
   void SaveActive();
   void Insert(FolderTab tab);
   void Remove(size_t index);
-  void Restore();
+  void Restore(const VisitPosition::Identity *expected = nullptr);
 };
 }

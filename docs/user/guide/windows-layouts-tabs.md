@@ -34,7 +34,7 @@ retry in the same dialog to open just the remaining ones. Opening a set does not
 shells, repeat file operations or overwrite the saved set. If a folder is
 unavailable, reconnect its volume and reload, or enter another location.
 
-Select local files and choose **Files > Copy to window…** to copy to the
+Select local files and choose **Files > Transfer and clipboard > Copy to window…** to copy to the
 active file panel of another window. The chooser shows each window's name,
 ID and current writable local folder. Navigation after ordering the copy
 does not redirect it. Search results and virtual locations are not destinations.
@@ -84,7 +84,9 @@ While browsing files, use **Command+Option+T** for a new tab, **Command+Option+[
 
 ## Independent file windows
 
-Choose **Files > New window** (Command+Shift+N) to browse the active folder in another native window. The new browser uses the saved workspace layout and starts its own history, selection, filter and operation queue; Command+N still creates a folder. Choose **Open in new window** from Files or a folder’s context menu to start in the selected folder. The windows can show the same location, and Haiku’s usual Stack & Tile controls work on them.
+Choose **Files > Windows > New window** (Command+Shift+N) to browse the active folder in another native window. The new browser uses the saved workspace layout and starts its own history, selection, filter and operation queue; Command+N still creates a folder. Choose **Files > Windows > Open in new window** to start in the selected folder. The windows can show the same location, and Haiku’s usual Stack & Tile controls work on them.
+
+Right-click a folder and choose **Open in > New tab** to make that folder the active tab in the panel you clicked. Your original tab stays open and the other panel does not change. Choose **Open in > New window** for a separate window, or **Open** to use the current tab.
 
 ![Field notes and Publication window title tabs sharing one frame](../../screenshots/stack.png)
 
@@ -112,11 +114,14 @@ still work without changing any settings.
 - **Action buttons:** remove buttons you rarely use and move the others into
   your preferred order. Removing a button does not remove its menu command
   or keyboard shortcut.
-- **Toolbars:** edit an ordered collection of named button bars. For example,
+- **Toolbars:** **File actions** is the default bar. You can also create named bars
+  with built-in commands and your own saved selection actions. For example,
   select **File actions**, choose **Between panels** and click **Update toolbar**.
-  Enter **Foto**, choose **Top**, and click **New toolbar**. Pick a command and
-  click **Add button** for each button you want. An optional label belongs only
-  to that occurrence. **Move to toolbar** preserves its identity; removing a
+  Click **New toolbar** to start with a blank name and no buttons. Enter **Foto**,
+  choose **Top**, then pick a command and click **Add button** for each button
+  you want. **Create toolbar** adds Foto to the workspace draft; **Cancel new
+  toolbar** leaves File actions unchanged. Click **Save** to apply the draft.
+  An optional button label belongs only to that occurrence. **Move to toolbar** preserves its identity; removing a
   button does not delete its command. Use **Earlier** and **Later** to change
   order without dragging. Top, bottom, left, right and between are available;
   between uses the bottom in a single-panel workspace.
@@ -160,7 +165,7 @@ choices.
 
 ## Commander shortcuts
 
-Select a local folder and choose **Listi > Peek inside folder…**; close the preview with Escape or its close button. With Commander shortcuts enabled and the file list focused, point at a local folder and hold **F3** to peek at up to 12 immediate entries. Release F3 to dismiss the preview without navigating, selecting the folder or moving the list. Folder links are not followed.
+Select a local folder and choose **Listi > Panels and folders > Peek inside folder…**; close the preview with Escape or its close button. With Commander shortcuts enabled and the file list focused, point at a local folder and hold **F3** to peek at up to 12 immediate entries. Release F3 to dismiss the preview without navigating, selecting the folder or moving the list. Folder links are not followed.
 
 Peek shows a small album cover beside that same list when it finds usable local
 artwork. It checks cover, folder and front images before supported embedded

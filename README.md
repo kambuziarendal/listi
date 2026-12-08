@@ -2,7 +2,7 @@
 
 A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see where your files will go, and keep browsing while a copy runs.
 
-**[Install the 0.38.2-6466 test package for Haiku x86_64](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md)** for reviewed two-way copying between local folders. Use copies of your files. See [what was tested on this package](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md), including the upgrade from the earlier 6435 test package.
+**[Download and install the 0.38.2-6731 test package for Haiku x86_64](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md)** to try grouped Files and Listi menus, optional pop-up questions, and opening a folder in a new tab from its context menu. Use copies of your files.
 
 **[Download the 0.38.2-1 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg)** if you want the tagged release instead. [Release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1) · [Feature status by version](docs/feature-status.md)
 
@@ -10,7 +10,7 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 
 ## First launch
 
-1. **Install.** From the folder containing the 6466 test HPKG, run `pkgman install ./Listi-0.38.2-6466-x86_64.hpkg`. This updates Listi in place. Launch **Listi** from Deskbar > Applications.
+1. **Install.** From the folder containing the 6731 test HPKG, run `pkgman install ./Listi-0.38.2-6731-x86_64.hpkg`. This updates Listi in place. Launch **Listi** from Deskbar > Applications.
 2. **Choose a layout.** On a fresh profile, **Listi setup** offers four layouts. Pick **Tvískipt** for two file panels, then **Apply setup**. Prefer one folder? Pick **Einn**. **Skip** leaves the current layout alone. Reopen the introduction from **Help > Layout introduction…**, or switch directly from **View > Workspace**.
 3. **Try a copy.** Open a folder of test files in one panel and a different folder in the other. Click a file in the first panel; it is now the source. Check the destination named on the copy button, then choose **Files > Copy to other panel**. Read the result under **Details**. Switching tabs does not redirect a job you already started.
 
@@ -42,13 +42,13 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 
 ## Install
 
-The [public alpha HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg) is for **Haiku x86_64**. For the 6466 test package, pkgman resolves libarchive for DOCX excerpts and archive browsing. If using the older public alpha, install the runtime separately with `pkgman install libarchive` if needed. The installed README, illustrated tour, [scripting guide](docs/user/SCRIPTING.md), workflow guide and roadmap are also available offline under `/boot/system/documentation/packages/listi/` on a system-wide installation. The 0.38.2-1 alpha keeps the older flat documentation layout; 6466 uses the chapter folders. Building with `make package` stages the README and guides from your checkout, but not the repository’s `testing/` directory. Download instructions and package receipts therefore open on GitHub.
+The [public alpha HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg) is for **Haiku x86_64**. For the current test package, pkgman resolves libarchive for DOCX excerpts and archive browsing. If using the older public alpha, install the runtime separately with `pkgman install libarchive` if needed. The installed README, illustrated tour, [scripting guide](docs/user/SCRIPTING.md), workflow guide and roadmap are also available offline under `/boot/system/documentation/packages/listi/` on a system-wide installation. The 0.38.2-1 alpha keeps the older flat documentation layout; the current test package uses the chapter folders. Building with `make package` stages the README and guides from your checkout, but not the repository’s `testing/` directory. Download instructions and package receipts therefore open on GitHub.
 
 **Use copies of your files for alpha testing.** A physical FAT/USB disconnect during a write has crashed Haiku. Finish the transfer and unmount normally before removal. This alpha does not claim to fix [the physical USB issue](docs/user/KNOWN-LIMITS.md).
 
 ### Which version should I try?
 
-The test HPKG was built from [90baa341857d](https://github.com/kambuziarendal/listi/tree/90baa341857d7606b6ee58934d4b8d1e9af50005). Its changes were later merged into the product branch, `haiku-native`, in [8cbea7c](https://github.com/kambuziarendal/listi/commit/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0). That merge did not make 6466 a tagged release or rebuild the download. To build the checkout yourself, follow [Build from source](#build-from-source).
+The [test package guide](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md) lists each download, its SHA-256 checksum and the tested source revision. A test package is not a tagged release. To build the checkout yourself, follow [Build from source](#build-from-source).
 
 ## Build from source
 
@@ -60,6 +60,6 @@ make
 make test
 ```
 
-Use `make package` to build an HPKG in `dist/`. The [testing guide](docs/development/TESTING.md#native-regression-audit-and-smoke-test) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. The [field reports](docs/VERIFICATION.md#what-the-evidence-covers) record earlier use on a physical Haiku nightly PC and a ThinkPad X1 Carbon (6th Gen) running R1/beta6; they are not physical-machine checks of 6466.
+Use `make package` to build an HPKG in `dist/`. The [testing guide](docs/development/TESTING.md#native-regression-audit-and-smoke-test) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. The [field reports](docs/VERIFICATION.md#what-the-evidence-covers) record earlier use on a physical Haiku nightly PC and a ThinkPad X1 Carbon (6th Gen) running R1/beta6; they are not physical-machine checks of this test build.
 
 [Report a bug](https://github.com/kambuziarendal/listi/issues) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/user/ROADMAP.md) · [MIT license](LICENSE) · [Third-party licenses and RAR restrictions](docs/development/LICENSING.md)

@@ -101,7 +101,8 @@ def guest(args):
         return next((i for i, path in windows().items() if path == str(source)), None)
 
     def copy_menu(w):
-        files = ["Menu", "Files", "of", "MenuBar", "of", "Window", w]
+        files = ["Menu", "Transfer and clipboard", "of", "Menu", "Files",
+                 "of", "MenuBar", "of", "Window", w]
         for n in range(int(hey("count", "MenuItem", "of", *files))):
             item = ["MenuItem", n, "of", *files]
             try:
@@ -111,7 +112,7 @@ def guest(args):
             if label == "Copy to other panel" or (label.startswith("Copy ") and "→" in label):
                 if hey("get", "Enabled", "of", *item) != "true":
                     raise RuntimeError(f"Copy command is disabled: {label}")
-                print("Using Files → " + label, flush=True)
+                print("Using Files → Transfer and clipboard → " + label, flush=True)
                 hey("do", *item)
                 return
         raise RuntimeError("No directional Copy command in the Files menu")
@@ -185,7 +186,7 @@ def guest(args):
             if prop(w, "Workspace") != "Tvískipt":
                 menu(w, "Tvískipt: side-by-side file panels", "Workspace", "View")
             wait(lambda: prop(w, "Workspace") == "Tvískipt", "two-panel workspace")
-            menu(w, "Connect to server...", "Listi")
+            menu(w, "Connect to server...", "Connections", "Listi")
             wait(lambda: hey("get", "InternalName", "of", "View", "network address", "of",
                              "Window", w) == "network address", "Connect dialog")
             fields = {"network address": target, "network username": "listitest",
@@ -213,7 +214,7 @@ def guest(args):
             wait(lambda: prop(browser(source), "Busy") == "false", "queue idle")
             print("Retained local source:", flush=True)
             verify(source, data)
-            menu(browser(source), "Quit Listi")
+            menu(browser(source), "Quit Listi", "Windows", "Files")
             if app.wait(timeout=10) != 0:
                 raise RuntimeError("Candidate exited with failure")
         finally:

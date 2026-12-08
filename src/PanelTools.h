@@ -18,7 +18,11 @@ enum class PathListFormat;
 class Shelf;
 struct ShelfCollection;
 class FolderTabs;
-enum class PanelPage : int32 { Files, Search, Preview, Flat, History, Imported, Collection };
+enum class PanelPage : int32 { Files, Search, Preview, Flat, History, Imported, Collection, RecentlyModified };
+inline bool IsTransientPanelPage(PanelPage page) {
+  return page == PanelPage::Flat || page == PanelPage::History ||
+         page == PanelPage::Imported || page == PanelPage::RecentlyModified;
+}
 inline constexpr uint32 kPanelPage = 'ptpg', kClosePanelPage = 'ptcl';
 
 // Keep the Pane and any open tools attached when switching pages. Detaching
@@ -37,6 +41,7 @@ public:
   bool CloseEditor();
   void EnableTools(bool enabled);
   void FocusCurrent();
+  bool OpenRecentlyModified();
   void OpenFlat(const std::shared_ptr<Shelf> &shelf);
   void OpenPathList(SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> text = {}, bool fromStdin = false);
   bool OpenHistory(const char *source);
@@ -62,7 +67,7 @@ private:
   FolderTabs *folderBar;
   bool alwaysFolderTabs = false;
   BButton *collectionButton, *closeButton;
-  std::array<BView *, 7> pages{};
+  std::array<BView *, size_t(PanelPage::RecentlyModified) + 1> pages{};
   std::array<BButton *, 3> buttons{};
 };
 } // namespace Listi

@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+class BWindow;
 class BCheckBox;
 class BTextControl;
 class BStringView;
@@ -18,6 +19,8 @@ constexpr uint32 kInlineClosed = 'icls';
 class InlineAction : public BGroupView {
 public:
   explicit InlineAction(BMessenger target, std::function<void()> beforeOpen = {});
+  void SetPopup(bool usePopup) { preferPopup = usePopup; }
+  void DetachedFromWindow() override;
   int64 Ticket() const { return serial; }
   bool Pending() const { return pending; }
   using ChoicePreview = std::function<bool(int32, std::string &)>;
@@ -31,6 +34,10 @@ public:
   void MessageReceived(BMessage *) override;
 
 private:
+  bool preferPopup = false;
+  BWindow *popup = nullptr;
+  BGroupView *BeginForm(const char *title, bool connection = false);
+  void PresentForm();
   BMessenger target;
   std::function<void()> beforeOpen;
   BMessage result;

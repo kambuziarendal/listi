@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "ShortcutHintInput.h"
+#include "FileListKeyMenuItem.h"
 #include "BoardStatus.h"
 #include "TextConvert.h"
 #include "PathListPanel.h"
@@ -107,6 +107,7 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
   };
   if (options.diskAction == Listi::kMountDisk) {
     add("Mount", Listi::kMountDisk);
+    add("Mount read-only", Listi::kMountDiskReadOnly);
     return;
   }
   add("Open", kInvoke, single);
@@ -115,7 +116,10 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     add("Find possible recording matches…", Listi::kMatchRecordings, directory || options.selected > 1);
   }
   if (single && directory) {
-    add("Open in new window", kSelectedBrowser);
+    auto *openIn = new Listi::ShortcutMenu<BMenu>("Open in");
+    openIn->AddItem(new BMenuItem("New window", new BMessage(kSelectedBrowser)));
+    openIn->AddItem(new BMenuItem("New tab", new BMessage(Listi::kTabNew)));
+    menu.AddItem(openIn);
     if (options.diskAction == Listi::kUnmountDisk)
       add("Unmount", Listi::kUnmountDisk);
     add("Detach to Einn", Listi::kTabDetach);
@@ -127,7 +131,7 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
         kPreviewOtherPanel, single);
     add("Preview in window", kView, single);
     add("View as hex", kHexView, single && local);
-    if (options.boardLane >= 0) {
+    if (options.canSetBoardStatus) {
       auto lanes = new BMenu("Set board status");
       for (size_t i = 0; i < Listi::kBoardLanes.size(); ++i) {
         auto message = new BMessage(Listi::kSetBoardStatus);
@@ -180,8 +184,11 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     add("Bulk rename...", kBulkRename, local && options.folderLocal);
   add("Duplicate...", kDuplicate, single && local);
   add("Create symbolic link...", kCreateLink, single && local);
-  add(options.archiveRemove ? "Delete from archive..." : "Move to Trash...",
-      kDelete, local || options.archiveRemove);
+  if (local && options.folderLocal && !options.archiveRemove)
+    menu.AddItem(new Listi::FileListKeyMenuItem("Move to Trash...", new BMessage(kDelete)));
+  else
+    add(options.archiveRemove ? "Delete from archive..." : "Move to Trash...",
+        kDelete, local || options.archiveRemove);
   auto archives = new Listi::ShortcutMenu<BMenu>("Archives");
   auto pack = new BMenuItem("Create archive...", new BMessage(kCreateArchive));
   pack->SetEnabled(local);

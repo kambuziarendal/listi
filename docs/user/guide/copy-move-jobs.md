@@ -15,7 +15,7 @@ still available whether or not the system can play the sound.
 
 ![Two files selected in Field notes, with the Copy button naming Issue 01 and the direction line showing its full path](../../screenshots/copy-destination.png)
 
-*Copy → Issue 01 sends the two selected files to the folder on the right. Check the full path above the panels before starting.*
+*Copy → Issue 01 sends the two selected files to the folder on the right. Hover over the Copy button to check the full destination path before starting.*
 
 In a writable local folder, use ordinary **Paste** (Command+V in the file
 panel or **Paste here** in its context menu). File references keep their
@@ -25,7 +25,7 @@ selected: type e.g. `Notes.md` and press Enter, or keep
 contents when opened and never replaces an existing file. Pasting in an
 editable text field still inserts text into that field.
 
-If Haiku rejects a local document as mistakenly executable, ordinary double-click checks the file type and bytes. For a confirmed text document, Listi sends the original file to its assigned application, including a preference inherited from the Haiku text type. It does not change file permissions or associations. For an unrecognized file or unavailable handler, choose **Files > Open with...** to pick an application explicitly.
+If Haiku rejects a local document as mistakenly executable, ordinary double-click checks the file type and bytes. For a confirmed text document, Listi sends the original file to its assigned application, including a preference inherited from the Haiku text type. It does not change file permissions or associations. For an unrecognized file or unavailable handler, choose **Files > Open and edit > Open with...** to pick an application explicitly.
 
 Open **Operations > Details** and choose a job by
 number to review its result, even after another job has started. **Recent
@@ -35,6 +35,8 @@ specific job shows its source and destination paths where available. Large
 reports have multiple pages, with errors first.
 For a local **Copy** with a known destination, select its job number to see
 the destination folder and a graph of measured transfer rates in MiB/s.
+After a successful local copy, click the destination path, or focus it with Tab and press Enter or Space, to open the folder in a new tab in the same Listi window. Your existing tab is kept. If the folder is missing or no longer matches the recorded destination, Listi does not open a replacement.
+
 Read up to 24 intervals from oldest to newest. The label shows the last
 measurement and the peak in that graph. Rates count payload blocks written
 to the target, not an estimate of disk flush speed or a delivery receipt.
@@ -55,7 +57,7 @@ choose a timestamped job in the **Job** menu. This only reads the reports; it
 does not open the recorded source files or start a job. **Clear finished**
 clears the window’s list; it does not remove saved copies or recovery records.
 
-For **Files > Move to other panel** between local folders, choose **Move:
+For **Files > Transfer and clipboard > Move to other panel** between local folders, choose **Move:
 _first selected name_**. The report identifies each **Selected entry** and its
 intended or chosen destination. A directory rename can be recorded as one
 move without listing its contents. For a copy followed by source cleanup,
@@ -97,9 +99,14 @@ archive, member and destination names, not passwords, staged paths or tool outpu
 
 ## Operations and copy conflicts
 
-If a job is waiting for an answer in another browser window, choose **Listi > Pending job decisions…** in any browser. Select the job and choose **Show decision** to bring its original Operations controls forward. Opening the list does not answer the question or enqueue the job again. You can close the browsing window you used to find the job; the window that started it still owns its queue.
+Choose **Listi > Settings… > Workflow > Errors and questions** to keep feedback
+**In window** (the default) or use a **Pop-up dialog**. This choice is independent
+of where Operations appears. Progress and successful jobs do not open dialogs;
+you can still review job history in Operations.
 
-- **Operations:** file jobs appear at the bottom of the browser by default. To make progress, errors and conflict prompts easier to see, choose the separate window in Settings. You can stack, tile or minimize it. A decision appears at the top of its browser. Choose **Review decision** to answer it. A stacked Operations tab may come forward; a detached window does not take focus. The same job controls are available in either location: pause/resume,
+If a job is waiting for an answer in another browser window, choose **Listi > Jobs > Pending job decisions…** in any browser. Select the job and choose **Show decision** to bring its decision dialog or Operations controls forward. Opening the list does not answer the question or enqueue the job again. You can close the browsing window you used to find the job; the window that started it still owns its queue.
+
+- **Operations:** file jobs appear at the bottom of the browser by default. To move the job list, choose **Workflow > File operations > Separate window** in Settings. You can stack, tile or minimize it. With in-window feedback, a decision appears at the top of its browser. Choose **Review decision** to answer it. A stacked Operations tab may come forward; a detached window does not take focus. The same job controls are available in either location: pause/resume,
   cancel, skip a conflict or choose **Keep both** when offered. For a local copy
   or move onto an existing regular file, Keep both gives the incoming file a
   separate numbered name without moving the existing file. A single ordinary local BFS
@@ -160,7 +167,7 @@ If a job is waiting for an answer in another browser window, choose **Listi > Pe
 
 ## Check the destination and estimate copy time
 
-- **Files > Check before copying…** checks the local selection against the folder
+- **Files > Transfer and clipboard > Check before copying…** checks the local selection against the folder
   in the other panel without copying anything. Open **Show details** for names
   and reasons. At the top level, the check distinguishes an occupied name from
   a destination that is the source entry itself and cannot be copied. It also
@@ -171,8 +178,8 @@ If a job is waiting for an answer in another browser window, choose **Listi > Pe
   space for both the staging copy and the complete final file. The ordinary
   Copy command rechecks that space after waiting in the queue, before writing.
   Multiple selections, folders, and replacements do not get this space estimate.
-- Before choosing **Files > Copy to other panel**, look for **Rough copy time**
-  beside the copy command or in the transfer direction line. It uses the selected
+- Before choosing **Files > Transfer and clipboard > Copy to other panel**, look for **Rough copy time**
+  beside the copy command in the Files menu. It uses the selected
   files’ listed sizes and the most recent measured copy to that mounted volume.
   **No history for this volume** means no usable sample; **size unknown** means
   the total is not known (for example, a selection includes a folder or link).
@@ -212,7 +219,7 @@ incomplete; the existing destination has not yet been moved.
 
 - To schedule a backup rather than copy now, mount the backup disk, open its
   existing destination folder in the other Files panel, select regular local
-  files outside that disk, and choose **Files > Copy when backup disk reconnects**.
+  files outside that disk, and choose **Files > Transfer and clipboard > Copy when backup disk reconnects**.
   **Operations** lists the source selection and destination. Wait for **Waiting
   for reconnect** while Listi records SHA-256 fingerprints. You can browse,
   run ordinary copies, or select that waiting job and choose **Cancel selected**.
@@ -312,7 +319,7 @@ hashes or a snapshot of lost source data.
 
 ## Continue an interrupted local copy
 
-After restarting Listi, choose **Listi > Review saved jobs…** and select the
+After restarting Listi, choose **Listi > Jobs > Review saved jobs…** and select the
 interrupted copy in the **Job** menu. Opening the list does not touch the
 source or destination. Choose **Review remaining files…** to check the entire
 recorded selection, not just the displayed page. In the ready-files list,
@@ -343,7 +350,7 @@ Older reports do not acquire a resume selection.
 
 ## Recovery and transfer limits
 
-**Listi > Review interrupted operations…** shows recorded paths without touching
+**Listi > Jobs > Review interrupted operations…** shows recorded paths without touching
 the affected volumes. Choose **Check local paths** for an optional identity
 check. Opening the window or checking paths never starts a copy. You can
 close the review while a check is pending.
@@ -453,7 +460,7 @@ or unverified entries are omitted, with a count and up to 100 examples. If none 
 no file is created. An existing receipt is never replaced.
 
 Keep the receipt with the copied tree. Its paths are relative, so after moving the set
-you can use **Files > Verify SHA-256 manifest** again. This verifies file contents,
+you can use **Files > File tools > Verify SHA-256 manifest** again. This verifies file contents,
 not attributes, folder contents or future disk durability. Receipts are available while
 the corresponding job report is retained, for copies to local folders, not uploads.
 

@@ -3,6 +3,7 @@
 #include "ColumnRows.h"
 #include "AdaptiveColumnList.h"
 #include "FlatView.h"
+#include "PanelTools.h"
 #include "PaneModel.h"
 #include "CopyTextMenu.h"
 #include "FileClipboard.h"
@@ -220,6 +221,8 @@ public:
   }
 };
 
+enum class FlatKind { Directory, RecentPanel, RecentWindow };
+
 class FlatView : public BGroupView {
   struct File {
     SearchHit hit;
@@ -241,7 +244,7 @@ class FlatView : public BGroupView {
   std::deque<File> files;
   BTextControl *filter = nullptr;
   BStringView *status, *shelfStatus;
-  BButton *stop, *collect;
+  BButton *stop, *collect, *back = nullptr;
   FlatResults *results;
   std::string needle, scanState = "Scanning…";
   ScanRows receivedRows;
@@ -361,13 +364,13 @@ class FlatView : public BGroupView {
 
 public:
   FlatView(BMessenger target, std::shared_ptr<Shelf> collection,
-           const char *path, int32 panel, bool recentlyModified = false)
-      : BGroupView("flat view", B_VERTICAL, 5), rootPath(path), owner(target),
-        shelf(std::move(collection)), recent(recentlyModified), pane(panel) {
+           const char *path, int32 panel, FlatKind kind = FlatKind::Directory)
+      : BGroupView(kind == FlatKind::RecentPanel ? "recently modified view" : "flat view", B_VERTICAL, 5),
+        rootPath(path), owner(target), shelf(std::move(collection)), recent(kind != FlatKind::Directory), pane(panel) {
     auto root = Line("flat root", (std::string("Folder: ") + path).c_str());
     BView *display;
     if (recent) {
-      root->SetText(("Last seven days in " + rootPath).c_str());
+      root->SetText(("Recently modified: last seven days in " + rootPath).c_str());
       root->SetToolTip(root->Text());
       auto *refresh = new BButton("refresh recently modified", "Refresh", new BMessage(kRefresh));
       display = refresh;
@@ -407,6 +410,12 @@ public:
     if (recent)
       actions.Add(stop);
     actions.Add(collect);
+    if (kind == FlatKind::RecentPanel) {
+      auto *close = new BMessage(kClosePanelPage);
+      close->AddInt32("pane", pane);
+      back = new BButton("back to folder", "Back to folder", close);
+      actions.Add(back);
+    }
     Colors();
   }
 
@@ -428,7 +437,8 @@ public:
     collect->SetTarget(this);
     if (recent)
       static_cast<BButton *>(FindView("refresh recently modified"))->SetTarget(this);
-    if (!worker && !recent)
+    if (back) back->SetTarget(Window());
+    if (!worker && (!recent || back))
       StartScan();
   }
 
@@ -443,6 +453,8 @@ public:
     case kFlatView:
       if (filter)
         filter->MakeFocus();
+      else
+        results->MakeFocus();
       break;
     case kRecentlyModified:
       pane = message->GetInt32("pane", pane);
@@ -629,7 +641,7 @@ public:
   RecentlyModifiedWindow(BMessenger owner, const char *home, int32 pane)
       : BWindow(BRect(100, 90, 935, 620), "Recently modified",
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
-        view(new FlatView(owner, nullptr, home, pane, true)) {
+        view(new FlatView(owner, nullptr, home, pane, FlatKind::RecentWindow)) {
     BLayoutBuilder::Group<>(this, B_VERTICAL).Add(view);
     AddShortcut('L', B_COMMAND_KEY, new BMessage(kRefresh), view);
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
@@ -647,6 +659,18 @@ public:
 private:
   FlatView *view;
 };
+
+bool RecentRoot(BPath &home) {
+  if (find_directory(B_USER_DIRECTORY, &home) == B_OK) return true;
+  PostMainWindowNotice("Could not find the home folder.");
+  return false;
+}
+}
+
+BView *CreateRecentlyModifiedView(BMessenger owner, int32 pane) {
+  BPath home;
+  if (!RecentRoot(home)) return nullptr;
+  return new FlatView(owner, nullptr, home.Path(), pane, FlatKind::RecentPanel);
 }
 
 void OpenRecentlyModified(BMessenger owner, BMessenger &window, int32 pane) {
@@ -655,10 +679,7 @@ void OpenRecentlyModified(BMessenger owner, BMessenger &window, int32 pane) {
   if (window.IsValid() && window.SendMessage(&reopen) == B_OK)
     return;
   BPath home;
-  if (find_directory(B_USER_DIRECTORY, &home) != B_OK) {
-    PostMainWindowNotice("Could not find the home folder.");
-    return;
-  }
+  if (!RecentRoot(home)) return;
   auto *opened = new RecentlyModifiedWindow(owner, home.Path(), pane);
   window = BMessenger(opened);
   opened->Show();

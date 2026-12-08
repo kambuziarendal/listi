@@ -25,7 +25,7 @@ std::string TimestampedActivity(const std::string &line);
 // from Waiting through its final receipt; negative IDs identify non-job events.
 class JobResultsView : public BGroupView {
 public:
-  explicit JobResultsView(OperationQueue *);
+  JobResultsView(OperationQueue *, BMessenger browser);
   ~JobResultsView() override;
   void Accepted(int64 id, const char *title, bool deferred = false,
                 const char *destination = "", bool canReorder = false);
@@ -55,12 +55,15 @@ private:
     Listi::CopyRateHistory rates;
     BMenuItem *pickerItem = nullptr;
     bool canReorder = false;
+    std::optional<BMessage> openDestination;
   };
   void FindRecent();
   BTextControl *activityQuery;
   BStringView *searchStatus;
   void DisplayRate();
   BGroupView *ratePanel;
+  BMessenger browser;
+  BButton *destinationLink;
   BStringView *destinationLabel, *rateLabel;
   CopyRateGraph *rateGraph;
   void PreviewRemainder();

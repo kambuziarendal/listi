@@ -6,8 +6,8 @@
 - **Make a playlist:** In [View > Album view…](#albums-and-m3u8-playlists), Command-click the tracks you want and choose **Export Selected Tracks…**. The M3U8 lists them in display order and points to the original files.
 - **See artist names:** In a local Details folder containing mostly audio, choose [View > Music columns (Artist, Title, Album, Track)](#music-and-mail-columns). Listi reads Haiku attributes and local tags without looking anything up online.
 - **Resume an audiobook or find an episode:** Open your library folder and choose [View > Audiobooks… or View > Podcasts…](../AUDIOBOOKS-PODCASTS.md). Resume an audiobook at its saved part and time, choose an embedded chapter when available, or find unplayed episodes.
-- **Find subtitles:** [Add a subtitle beside a video](#subtitles) or choose **Files > Download subtitles…** to look for timed captions on Wikimedia Commons or Internet Archive.
-- **Browse pictures by date:** Open a local picture folder and choose [Listi > Photo calendar…](#photo-calendar). Browse by day, month or year using JPEG capture dates. Photos without a usable date appear under **Unknown**.
+- **Find subtitles:** [Add a subtitle beside a video](#subtitles) or choose **Files > Media > Download subtitles…** to look for timed captions on Wikimedia Commons or Internet Archive.
+- **Browse pictures by date:** Open a local picture folder and choose [Listi > Search > Photo calendar…](#photo-calendar). Browse by day, month or year using JPEG capture dates. Photos without a usable date appear under **Unknown**.
 
 ## Folder player
 
@@ -173,7 +173,7 @@ data, embedded tags and filename are never edited by this action.
 
 ## Label a local media folder
 
-Open the folder in the active Files panel and choose **Files > Media type of
+Open the folder in the active Files panel and choose **Files > Media > Media type of
 current folder…**. Listi checks the files when you ask, not while you browse.
 If Haiku recognizes every file as audio, choose **Music**, **Podcast** or
 **Audiobook** yourself. If every file contains video, choose **Video**.
@@ -220,19 +220,19 @@ folder without changing it. To switch off the strip everywhere, clear
 
 ## Photo calendar
 
-In a local picture folder, choose **Listi > Photo calendar…**. Group by Day,
+In a local picture folder, choose **Listi > Search > Photo calendar…**. Group by Day,
 Month or Year, then choose a date and a filename to see its image. The calendar
 reads this folder only. It uses the JPEG EXIF capture date, not the file's
 modification time; images without a valid capture date appear under **Unknown**.
 
-Choose **Listi > Photo calendar including subfolders…** to include images in
+Choose **Listi > Search > Photo calendar including subfolders…** to include images in
 nested folders. Entries show paths relative to the starting folder, so files
 with the same name in different folders remain distinct. The calendar does not
 follow symbolic links or change the source files.
 
 ## Organize media
 
-Choose **Files > Organize media…** in a local folder, including a mixed one.
+Choose **Files > Media > Organize media…** in a local folder, including a mixed one.
 Preview all media, just movies, or just series. Nothing changes until **Apply**.
 
 - **Group by BFS attribute** shows files grouped by `Listi:MediaGroup`.
@@ -258,7 +258,7 @@ To add subtitles yourself, put the file beside the video. For example,
 are recognized; a subtitle that could belong to more than one video stays put.
 
 For a public film with timed captions, select one local video and choose
-**Files > Download subtitles…**. Enter a language code and choose a source:
+**Files > Media > Download subtitles…**. Enter a language code and choose a source:
 
 - **Wikimedia Commons:** enter a public file title or find titles by prefix.
   For example, try `Sintel` and `nb` (Norwegian Bokmål), then select

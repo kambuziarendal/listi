@@ -18,7 +18,6 @@
 #include "WorkspaceActions.h"
 #include <GroupLayout.h>
 #include <GroupView.h>
-#include <StringView.h>
 #include <TextControl.h>
 #include <TextView.h>
 #include <Window.h>
@@ -31,8 +30,7 @@ WorkspaceToolbar::WorkspaceToolbar(BWindow &window, MainWindowMenu &menu,
       fTop(new BGroupView(B_VERTICAL, 5)),
       fBottom(new BGroupView(B_VERTICAL, 5)),
       fBank(new FunctionButtonBank(menu)),
-      fCommand(new BTextControl("Command:", "", nullptr)),
-      fTransferTarget(new BStringView("panel transfer target", "")) {
+      fCommand(new BTextControl("Command:", "", nullptr)) {
   fTop->SetName("top workspace tools");
   fTop->GroupLayout()->SetInsets(8, 4, 8, 4);
   fBottom->SetName("bottom workspace tools");
@@ -41,11 +39,6 @@ WorkspaceToolbar::WorkspaceToolbar(BWindow &window, MainWindowMenu &menu,
       new ExplicitSubmit(BMessenger(&window), BMessage(kCommand)));
   fCommand->SetToolTip(
       "Runs a shell command in the active directory using Terminal.");
-  fTransferTarget->SetTruncation(B_TRUNCATE_MIDDLE);
-  fTransferTarget->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
-  fTransferTarget->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
-  fTransferTarget->Hide();
-  fTop->AddChild(fTransferTarget);
   fBottom->AddChild(fBank);
   fBottom->AddChild(fCommand);
   fSelection = new BButton("user selection action", "", nullptr);
@@ -63,16 +56,6 @@ void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char 
   const char *direction =
       fPrefs.panelsStacked ? (source == 0 ? "Top → Bottom" : "Bottom → Top")
                            : (source == 0 ? "Left → Right" : "Right → Left");
-  BString label;
-  if (available) {
-    label << "Copy / Move: " << direction << "   "
-          << (destination ? destination : "Open a destination folder");
-  }
-  if (*estimate) label << "   " << estimate;
-  if (label != fTransferTarget->Text()) {
-    fTransferTarget->SetText(label);
-    fTransferTarget->SetToolTip(label.IsEmpty() ? nullptr : label.String());
-  }
   const char *arrow = fPrefs.panelsStacked ? (source == 0 ? "↓" : "↑")
                                           : (source == 0 ? "→" : "←");
   this->arrow = available ? arrow : "";
@@ -85,8 +68,6 @@ void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char 
     entry.first->SetEnabled(available);
   }
   fBank->SetDestination(available ? arrow : "", available && destination ? destination : "");
-  SetViewVisible(fTransferTarget, available);
-  SetBankVisible(!fBank->IsHidden(fBank));
   fMenu.SetTransferDirection(available ? direction : nullptr, estimate);
 }
 
@@ -210,9 +191,7 @@ void WorkspaceToolbar::SetBankVisible(bool visible) {
     const bool hasBank = fBank->Parent() == zone && !fBank->IsHidden(fBank);
     const bool hasCommand =
         fCommand->Parent() == zone && !fCommand->IsHidden(fCommand);
-    const bool hasTransfer =
-        fTransferTarget->Parent() == zone && !fTransferTarget->IsHidden(fTransferTarget);
-    SetViewVisible(zone, hasBank || hasCommand || hasTransfer ||
+    SetViewVisible(zone, hasBank || hasCommand ||
                          (zone == fBottom && (!fSelection->IsHidden(fSelection) || !zones[1]->IsHidden(zones[1]))) ||
                          (zone == fTop && !zones[0]->IsHidden(zones[0])));
   }

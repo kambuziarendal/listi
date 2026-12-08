@@ -20,6 +20,26 @@ int main() {
   check(!live.copyCompletionSound && !other.copyCompletionSound, "new and legacy preferences are silent");
   check(!live.shortcutHints && !other.shortcutHints, "new and legacy settings leave shortcut hints off");
   check(!live.renameBinding && !other.renameBinding, "default Rename shortcut for new and legacy settings");
+  check(other.menuPlacement.empty(), "older preferences inherit the menu catalog defaults");
+  Preferences menuEditor = live;
+  menuEditor.menuPlacement[kCreateLink] = true;
+  auto linkDelta = menuEditor.SharedChanges(&live);
+  Preferences concurrent = live;
+  concurrent.menuPlacement[kPreferences] = false;
+  auto menuDialog = menuEditor.Save();
+  menuDialog.AddMessage("sharedChanges", &linkDelta);
+  concurrent.ApplyDialog(menuDialog);
+  Preferences restoredMenus;
+  restoredMenus.Load(concurrent.Save());
+  check(restoredMenus.menuPlacement.size() == 2 && restoredMenus.menuPlacement.at(kCreateLink) &&
+            !restoredMenus.menuPlacement.at(kPreferences),
+        "a stale menu editor changes only its commands and both choices survive restart");
+  restoredMenus.ApplyShared(live.SharedChanges(&menuEditor));
+  check(!restoredMenus.menuPlacement.count(kCreateLink) && restoredMenus.menuPlacement.count(kPreferences),
+        "resetting a menu override leaves the concurrent edit intact");
+  concurrent.ApplyShared(restoredMenus.SharedChanges());
+  check(concurrent.menuPlacement == restoredMenus.menuPlacement,
+        "the full shared snapshot replaces stale overrides on a primary-window save");
   Preferences custom = live;
   custom.renameBinding = 2;
   other.ApplyShared(custom.SharedChanges(&live));
@@ -85,6 +105,19 @@ int main() {
   check(other.operationsInWindow, "unrelated stale settings dialog preserves the live mode");
   other.ApplyShared(staleDialog.SharedChanges(&popupSettings));
   check(!other.operationsInWindow, "shared edits can restore integrated presentation");
+  check(!live.popupFeedback && !other.popupFeedback, "new and legacy preferences use in-window feedback");
+  auto feedbackSettings = other;
+  feedbackSettings.popupFeedback = true;
+  const auto feedbackDelta = feedbackSettings.SharedChanges(&other);
+  check(!feedbackDelta.HasBool("operationsInWindow"), "feedback edits leave Operations placement alone");
+  other.ApplyShared(feedbackDelta);
+  other.ApplyDialog(dialogResult);
+  Preferences reopenedFeedback;
+  reopenedFeedback.Load(other.Save());
+  check(reopenedFeedback.popupFeedback && !reopenedFeedback.operationsInWindow,
+        "popup feedback survives a stale dialog and restart with integrated Operations");
+  other.ApplyShared(staleDialog.SharedChanges(&feedbackSettings));
+  check(!other.popupFeedback, "explicit in-window selection propagates");
   Preferences edited = other;
   edited.separateWindows = false;
   BMessage delta = edited.SharedChanges(&other);

@@ -411,7 +411,7 @@ int main() {
                  list.CountColumns() == 5 &&
                  Values(list) ==
                      std::set<std::pair<std::string, std::string>>{
-                         {"alpha", "Draft"}, {"(empty)", "Draft"}, {"(missing)", "Draft"}};
+                         {"alpha", ""}, {"(empty)", ""}, {"(missing)", ""}};
         }),
         "Details shows stored, empty and absent values without changing the other pane");
 
