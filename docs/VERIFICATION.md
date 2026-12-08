@@ -2,7 +2,7 @@
 
 ## December 8 field test: two physical Haiku machines
 
-On December 8, 2026, the maintainer ran the same five checks on two physical machines and reported the same outcomes on both. The checks used an earlier Listi build; the exact running revision was not confirmed. The second machine's model and Haiku revision were not recorded.
+On December 8, 2026, the maintainer ran the same five checks on two physical machines and reported the same outcomes on both. The checks used an earlier Listi build; the exact running revision was not confirmed. The second machine was a Lenovo ThinkPad T420; its Haiku revision was not recorded.
 
 | Check | What the maintainer observed |
 | --- | --- |
