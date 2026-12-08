@@ -1,6 +1,6 @@
 # Which package was tested?
 
-For the current test download, start with the [0.38.2-6466 installed-package record](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md). It covers reviewed two-way sync on local BFS, including late changes and a saved baseline reopened after Apply. The [earlier 6435 record](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6435.md) covers ten workflows on that package. Neither record is a release note for the [0.38.2-1 alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1).
+For the current test download and its verification record, see the [test package guide](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md). For the earlier two-way sync build, see the [0.38.2-6466 installed-package record](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md). It covers reviewed two-way sync on local BFS, including late changes and a saved baseline reopened after Apply. The [earlier 6435 record](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6435.md) covers ten workflows on that package. Neither record is a release note for the [0.38.2-1 alpha](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1).
 
 ## Earlier candidate checks
 
