@@ -1,8 +1,27 @@
 # Testing and verification
 
+## December 8 field test: two physical Haiku machines
+
+On December 8, 2026, the maintainer ran the same five checks on two physical machines and reported the same outcomes on both. The checks used an earlier Listi build; the exact running revision was not confirmed. The second machine's model and Haiku revision were not recorded.
+
+| Check | What the maintainer observed |
+| --- | --- |
+| Find two same-named files in **Recently modified** and open B’s copy | The list distinguished the copies in folders A and B. Double-clicking B’s entry opened the text from B. |
+| Use **Show Original** on B’s entry | The tester reported seeing A’s note instead. Which panel changed was not established; this remains open. |
+| Copy A’s file to B and choose **Keep both** | The numbered copy, `notat (2).txt`, opened with A’s text. |
+| Open another Listi window from Deskbar | A new window opened. |
+| Detach a folder tab into an **Einn** window | The tab left the original window. Browsing other folders in Einn did not change the original window’s folder. |
+
+**How hands-on testing changed the UI.** Two changes in 0.38.2-6731 came directly from earlier hands-on use:
+
+- After trying the detached tab, the maintainer asked for the same choice when right-clicking a folder. The folder menu now offers **Open in > New tab** and **Open in > New window**.
+- The maintainer noticed a scrollbar briefly appear while a folder loaded. The Details view now waits until it finds a stored board status before showing the automatic **Board status** column.
+
+**What was tested on 0.38.2-6731:** the new folder menu was exercised in the [installed package under QEMU](https://github.com/kambuziarendal/listi/blob/233403ce7793d57aee2313138ae4418f6a169ee0/testing/evidence/0.38.2-6731.md). As of this report, there is no physical retest result for that package. Repeating the earlier checks on the second machine did not test the resulting changes.
+
 ## Downloadable test packages
 
-**0.38.2-6466** is the newer of the two [x86_64 test downloads](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md). In its [installed-package check](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md), one Apply copied five approved files in both directions between local BFS folders. Two destinations changed after preview and were not overwritten; Cancel left the folders and baseline unchanged. The test also covered upgrading from 6435. It did not test remote synchronization, deletion mirroring or physical media. For the earlier package’s ten workflows, use the [6435 record](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6435.md).
+For the current and earlier HPKGs, see the [x86_64 test downloads](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md). In the **0.38.2-6466** [installed-package check](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md), one Apply copied five approved files in both directions between local BFS folders. Two destinations changed after preview and were not overwritten; Cancel left the folders and baseline unchanged. The test also covered upgrading from 6435. It did not test remote synchronization, deletion mirroring or physical media. For the earlier package’s ten workflows, use the [6435 record](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6435.md).
 
 ## Product branch qualification
 

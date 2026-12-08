@@ -8,6 +8,8 @@ A native file manager for Haiku, inspired by Directory Opus. Open two folders si
 
 [Documentation](docs/README.md) · [First launch](#first-launch) · [Features in pictures](docs/user/FEATURES.md) · [Keyboard shortcuts](#keyboard-shortcuts) · [Scripting with hey](docs/user/SCRIPTING.md) · [Workflow guide](docs/user/guide/index.md) · [Roadmap](docs/user/ROADMAP.md) · [Test results and known limits](docs/VERIFICATION.md)
 
+The maintainer [repeated five workflows on two physical Haiku machines](docs/VERIFICATION.md#december-8-field-test-two-physical-haiku-machines). Feedback from the first round prompted UI changes, including the folder’s **Open in** menu. The report separates the hardware observations from the later QEMU checks of 0.38.2-6731.
+
 ## First launch
 
 1. **Install.** From the folder containing the 6731 test HPKG, run `pkgman install ./Listi-0.38.2-6731-x86_64.hpkg`. This updates Listi in place. Launch **Listi** from Deskbar > Applications.
