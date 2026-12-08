@@ -4,7 +4,7 @@ Pick a task below to see how it works on Haiku. If you're new to Listi, start wi
 
 [Install on Haiku](../../README.md#install) · [Detailed workflow guide](guide/index.md) · [Release history](../../CHANGELOG.md)
 
-This tour covers **Listi 0.38.2-1**. To try the file workflows, start with copies on BFS. The copy example shows this version. Other images are from revisions 23 and 49. [Screenshot notes and credits](../screenshots/CREDITS.md) · [Verification records and field limits](../VERIFICATION.md)
+This tour describes the product branch. For the workflows actually exercised on a particular package, see [feature and package status](../feature-status.md). Start with copies on BFS. The copy example shows the 0.38.2-1 alpha; other images are from revisions 23 and 49. [Screenshot notes and credits](../screenshots/CREDITS.md) · [Verification records and field limits](../VERIFICATION.md)
 
 [Browse](#browse-in-a-window-that-fits) · [Find and select](#find-and-select-the-right-files) · [Transfer](#copy-move-and-recover) · [Folder history](#keep-history-of-selected-folders) · [Preview and edit](#look-inside-a-file) · [Organize](#organize-files-across-folders) · [Archives and servers](#work-inside-archives-and-on-servers) · [Haiku tools](#use-haikus-tools-without-losing-your-place)
 
@@ -25,7 +25,7 @@ Choose **View > Workspace**. Switching layouts keeps your locations, selections 
 
 **Choose what the folder shows.** Under **View > Active pane view**, use Details to sort a list, Thumbnails to browse pictures and supported local videos, or Miller columns to keep ancestor folders visible. Remember a view for a particular folder without changing the workspace default. Details loads large folders in batches, so you can navigate before every row appears.
 
-**Keep your place.** Each panel has its own Back and Forward history. Type a path, revisit Recent folders or choose a saved Place from Go. Duplicate, name or reorder folder tabs; reopen a closed tab at the tab strip. **Window > Detach tab to Einn window** moves the active tab to its own compact window. Open another browser with **Files > New window** or **Open in new window**. Name windows and switch among them in **Window > Open windows…**.
+**Keep your place.** Each panel has its own Back and Forward history. Type a path, revisit Recent folders or choose a saved Place from Go. Duplicate, name or reorder folder tabs; reopen a closed tab at the tab strip. **Window > Detach tab to Einn window** moves the active tab to its own compact window. Open another browser with **Files > Windows > New window** or **Open in new window**. Name windows and switch among them in **Window > Open windows…**.
 
 **Reuse a setup.** A *working set* reopens selected windows with their folders and tabs: preview its contents before adding those windows to your desktop. A *workspace profile* saves an arrangement of tools, not open folders. Customize buttons, panel orientation, filters and sidebars, or use **Help > Layout introduction…** to choose a starting layout. [Workspace controls](guide/windows-layouts-tabs.md#custom-workspaces) · [Window and tab behavior](guide/windows-layouts-tabs.md#folder-tabs)
 
@@ -46,13 +46,13 @@ Type the start of a name to focus an entry; Space toggles selection. Filtered-ou
 
 ## Copy, move and recover
 
-1. In **Tvískipt**, open the destination on one side and select files on the other. **Copy to other panel** (Command+Shift+C) uses the target shown at the button. For another window, **Files > Copy to window…** lets you choose its writable local folder. Accepted jobs do not follow later navigation.
+1. In **Tvískipt**, open the destination on one side and select files on the other. **Copy to other panel** (Command+Shift+C) uses the target shown at the button. For another window, **Files > Transfer and clipboard > Copy to window…** lets you choose its writable local folder. Accepted jobs do not follow later navigation.
 2. On a name conflict, choose for **this file** unless you explicitly apply the choice to the rest. **Keep both** proposes a numbered name when a local copy or move would replace an existing regular file. Dragging onto a highlighted local subfolder offers Copy or Move; clipboard Paste targets the active folder.
 3. Read the one-line result. **Listi > Operations > Details** shows paths and results; recent activity lists the newest event first with its time. Pause/resume, cancel a running or waiting job, or cancel the queue. Cancellation does not undo completed files.
 
 ![Two files selected in Field notes, with Issue 01 named as their copy destination](../screenshots/copy-destination.png)
 
-*Check the destination before starting the copy: the button names Issue 01, and the direction line shows its path.*
+*Check the destination before starting the copy: the button names Issue 01, and its tooltip gives the full path.*
 
 **Moving between disks:** Listi copies and checks a root before sending its original to the source volume's Trash. If no supported source Trash is available, use Copy. If FAT cannot store a selected file's Haiku attributes during a move, choose **Copy without attributes** or **Cancel move**. Copying this way leaves the original in its folder with its attributes. The receipt counts a copy, not a move. Verify important copies after remounting. Unmount a FAT drive before removal; see [known limits](KNOWN-LIMITS.md).
 
@@ -64,7 +64,7 @@ Type the start of a name to focus an entry; Space toggles selection. Filtered-ou
 
 ## Keep history of selected folders
 
-Open a local BFS folder and choose **Files > Folder history…**. Choose a dedicated BFS history folder outside the source and save a version. To save changed trees periodically instead, use **Automatic history settings…**: enable the helper for up to three source/store pairs. Its clock in Deskbar opens settings, even with Listi closed.
+Open a local BFS folder and choose **Files > Folder history > Folder history…**. Choose a dedicated BFS history folder outside the source and save a version. To save changed trees periodically instead, use **Automatic history settings…**: enable the helper for up to three source/store pairs. Its clock in Deskbar opens settings, even with Listi closed.
 
 In a configured folder the version count is clickable. Right-click the background to choose a separate history window or a read-only preview in the other panel. Drag the timeline, use the arrows or scroll between dates. Additions, removals and changes are relative to the preceding version; browsing never restores anything.
 
@@ -76,13 +76,13 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 ## Look inside a file
 
-**Quick view** (Command+Shift+P) uses the space of the opposite panel without navigating it. **View > Inspector panel** keeps a preview beside the panels, while **Files > View** opens a separate viewer.
+**Quick view** (Command+Shift+P) uses the space of the opposite panel without navigating it. **View > Inspector panel** keeps a preview beside the panels, while **Files > Open and edit > View** opens a separate viewer.
 
 - **Images:** fit, zoom to actual pixels or pan. Read recognized JPEG EXIF data locally; showing GPS coordinates is a separate choice. Drop an image on a local panel and choose **Convert here** for a new file. JPEG turns transparency white; choose PNG to retain it.
 - **PDF, audio and video:** turn PDF pages or play a short media sample with installed Haiku codecs. In the Thumbnails grid a supported local video shows a still frame. If Haiku cannot decode it, the file keeps its normal icon. Use Quick view to preview the clip. Selecting the file does not start playback. For full playback in Listi, select a local audio or video file and choose [**View > Play from this folder…**](guide/music-and-media.md#folder-player). **MediaPlayer** opens it in a separate app.
 - **Audiobooks and podcasts:** [Resume an audiobook or find an unplayed episode](AUDIOBOOKS-PODCASTS.md).
 - **Music and photos:** [Show artist names, export an M3U8 playlist or browse a picture folder by date](guide/music-and-media.md).
-- **EPUBs and subtitles:** Use Previous and Next in Inspector for an unprotected reflowable [EPUB](guide/preview-and-edit.md#photos-pdf-and-media). Choose [Download subtitles…](guide/music-and-media.md#subtitles) to choose an available track for a local video before saving it.
+- **EPUB e-books and subtitles:** Use Previous and Next in Inspector for an unprotected reflowable [EPUB](guide/preview-and-edit.md#photos-pdf-and-media). Choose [Download subtitles…](guide/music-and-media.md#subtitles) to choose an available track for a local video before saving it.
 - **Text and code:** Markdown and HTML are shown as source. Choose **Edit** for supported writable local UTF-8 files up to 256 KiB. Find and replace, jump to a line, wrap text, undo or detach the draft. Save checks for external changes; Discard leaves the original alone. **Edit in external editor** is a separate command.
 
 ![Listi editing palette.py beside the project files, with syntax colors, Detach and Done controls](../screenshots/source-editor.png)
@@ -97,7 +97,7 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 **Name and create.** Right-click a writable folder's background for **New file** or **New folder**. Duplicate creates a copy; a symbolic link points to the original. Preview a [bulk rename](guide/file-actions.md#bulk-rename) or [undo a supported local file job](guide/file-actions.md#undo-and-redo-file-actions).
 
-**Compare and share a list.** **Listi > Compare folders…** compares names and sizes or reads contents for SHA-256. It shows differences rather than synchronizing or deleting, and doesn't compare permissions or BFS attributes. A TAR can be compared with a folder without extracting or copying anything. **Copy as** puts names or paths on the clipboard; **Export file list…** writes selected or visible entries to a new CSV. Pasting clipboard text or an image into a writable folder can instead create a new text file or PNG. [Comparison](guide/search-and-compare.md#folder-comparison) · [CSV export](guide/file-actions.md#export-a-file-list)
+**Compare and share a list.** **Listi > Panels and folders > Compare folders…** compares names and sizes or reads contents for SHA-256. The initial comparison writes nothing. For local SHA-256 comparisons, permission and modification-time checks are optional; BFS attributes are not compared. With a saved local baseline, [Review two-way sync](guide/search-and-compare.md#review-a-two-way-sync) lets you approve individual directions in one Apply. It never deletes a missing counterpart. A TAR can be compared with a folder without extracting or copying anything. **Copy as** puts names or paths on the clipboard; **Export file list…** writes selected or visible entries to a new CSV. Pasting clipboard text or an image into a writable folder can instead create a new text file or PNG. [Comparison](guide/search-and-compare.md#folder-comparison) · [CSV export](guide/file-actions.md#export-a-file-list)
 
 ![Folder comparison with Observations.md marked Different content and two unequal SHA-256 digests](../screenshots/folder-compare.png)
 
@@ -105,7 +105,7 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 ## Work inside archives and on servers
 
-**Archives.** Open a supported archive like a folder. If ZIP browsing is unavailable on a fresh Haiku installation, install `libarchive`. **Files > Archives** creates an archive from a selection or extracts to a new folder. Change format and compression for one job, or save preferences separately. Supported ZIP and 7z creation can use AES-256; 7z can also encrypt names.
+**Archives.** Open a supported archive like a folder. The 6466 test package requires a libarchive ABI 13 provider and was checked by extracting a ZIP member. **Files > Archives** creates an archive from a selection or extracts to a new folder. Change format and compression for one job, or save preferences separately. Supported ZIP and 7z creation can use AES-256; 7z can also encrypt names.
 
 ![Create archive dialog showing Observations.md.zip in the Issue 01 destination with ZIP selected](../screenshots/create-archive.png)
 
@@ -113,7 +113,7 @@ Choose **Restore file…** for one regular file or **Restore folder…** for the
 
 Supported local formats can be rebuilt under a new name with selected additions, renames or removals. Choose **Edit** on a supported regular member to work on a private copy and save a separate archive. To open an ordinary member in its associated application, copy it to a local folder and open the copy. Listi's notice names the member and the archive. An archived Haiku package can instead be opened in HaikuDepot without installing it. Retained working copies can be resumed later. Decrypted working copies can remain on disk. Reading a format does not imply it is writable: examples include selected multipart archives (read only) and single-volume RAR5 (Store writer). [ZIP, 7z, TAR, RAR, ISO and other formats](guide/archives.md#archives) · [Archive editing](guide/archives.md#editing-an-archive-member)
 
-**Servers.** **Listi > Connect to server…** opens SMB, SFTP, FTP or FTPS in a panel. Browse, preview or transfer against a local folder using the usual queue. Supply passwords separately from the URL; Advanced includes the SMB domain and SSH keys/known hosts. A second login cannot silently change the account used by an existing route. Plain FTP is unencrypted. FTP and implicit FTPS support browsing, comparison and downloads. To upload a local regular file, choose **Server name (keep both)** on a server that supports STOU. The server chooses an unused name; Listi checks the uploaded bytes. FTP folder uploads and moves are not supported. Network copies do not carry BFS attributes; available timestamps, operations and recovery depend on the server. [Connections and transfer limits](guide/servers-and-github.md#network-locations)
+**Servers.** **Listi > Connections > Connect to server…** opens SMB, SFTP, FTP or FTPS in a panel. Browse, preview or transfer against a local folder using the usual queue. Supply passwords separately from the URL; Advanced includes the SMB domain and SSH keys/known hosts. A second login cannot silently change the account used by an existing route. Plain FTP is unencrypted. FTP and implicit FTPS support browsing, comparison and downloads. To upload a local regular file, choose **Server name (keep both)** on a server that supports STOU. The server chooses an unused name; Listi checks the uploaded bytes. FTP folder uploads and moves are not supported. Network copies do not carry BFS attributes; available timestamps, operations and recovery depend on the server. [Connections and transfer limits](guide/servers-and-github.md#network-locations)
 
 **Browse GitHub without a clone.** Enter a [repository URL](guide/servers-and-github.md#browse-a-public-github-repository) in a panel to browse the default branch or copy a selected file into the other local panel. Public browsing needs no account; [private access](guide/servers-and-github.md#optional-access-to-private-github-repositories) is opt-in and read-only.
 

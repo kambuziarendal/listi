@@ -119,6 +119,7 @@ class WorkspaceEditor : public BWindow {
   int activeAction=-1;
   BMenuField *actionChoice;
   ToolbarEditor *barEditor=nullptr;
+  BTabView *tabs;
   std::optional<WorkspaceLayout> previousLayout;
   void StoreAction() {
     BMessage empty;
@@ -509,7 +510,7 @@ public:
                 B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS |
                     B_NOT_ZOOMABLE),
         target(owner), layout(prefs.CaptureLayout()), profiles(prefs.profiles) {
-    auto tabs = new BTabView("workspace tabs", B_WIDTH_FROM_LABEL);
+    tabs = new BTabView("workspace tabs", B_WIDTH_FROM_LABEL);
     tabs->AddTab(ActionPage());
     tabs->AddTab(ModulePage());
     tabs->AddTab(ProfilePage());
@@ -571,6 +572,15 @@ public:
       }
       return;
     }
+    // Do not save an incomplete toolbar or replace the layout under its draft.
+    if (barEditor->Creating() &&
+        (message->what == kSave || message->what == kLoadProfile ||
+         message->what == kAddProfile || message->what == kUpdateProfile ||
+         message->what == kReset || message->what == 'tbun')) {
+      tabs->Select(4);
+      status->SetText("Create or cancel the new toolbar first.");
+      return;
+    }
     switch (message->what) {
     case 'uane': case 'uake': case 'uasl':
       try {
@@ -587,17 +597,19 @@ public:
     case 'tbun':
       if(previousLayout){std::swap(layout,*previousLayout);ShowLayout();}
       break;
-    case 'tbsl': case 'tbit': case 'tbne': case 'tbup': case 'tbrm': case 'tbpr':
+    case 'tbcr': case 'tbca': case 'tbsl': case 'tbit': case 'tbne': case 'tbup': case 'tbrm': case 'tbpr':
     case 'tbnx': case 'tbad': case 'tblb': case 'tbdl': case 'tbmv': case 'tbip': case 'tbin':
       try {
         ReadModules();
-        if(message->what!='tbsl' && message->what!='tbit')previousLayout=layout;
-        barEditor->Change(message->what,message->GetInt32("index",0));
+        auto before = layout;
+        if (barEditor->Change(*message))
+          previousLayout = std::move(before);
         UpdateActionButtons();
         fullBank->SetEnabled(!layout.toolbars.customized && layout.buttons);
         bankZone->SetEnabled(!layout.toolbars.customized);
         adaptive->SetEnabled(!layout.toolbars.customized);
-        status->SetText("Toolbar draft. Save to apply, Cancel to discard.");
+        status->SetText(barEditor->Creating() ? "New toolbar. Choose Create toolbar or Cancel new toolbar."
+                                             : "Toolbar draft. Save to apply, Cancel to discard.");
       } catch(const std::exception &e){status->SetText(e.what());}
       break;
     case 'uapk': {

@@ -26,7 +26,7 @@
 
 namespace Listi {
 namespace {
-constexpr uint32 kRefresh = 'fbRf', kMoveCard = 'fbMv';
+constexpr uint32 kRefresh = 'fbRf', kMoveCard = 'fbMv', kUndoStatus = 'fbUn';
 
 struct Card {
   std::string name;
@@ -91,7 +91,8 @@ public:
     rowHeight = textHeight + 18;
   }
 
-  void Connect(AdaptiveScrollView *scrollView, BStringView *statusView) {
+  void Connect(AdaptiveScrollView *scrollView, BStringView *statusView, BButton *undoButton) {
+    undo = undoButton;
     scroll = scrollView;
     notice = statusView;
   }
@@ -101,6 +102,26 @@ public:
     for (const auto &lane : lanes)
       longest = std::max(longest, lane.size());
     return {0, headerHeight + rowHeight * longest + 4};
+  }
+
+  void UndoStatus() {
+    if (!lastChange) return;
+    // Consume the receipt even on refusal: a later edit back to the same
+    // value must not revive a change the board has already found stale.
+    auto change = std::move(*lastChange);
+    lastChange.reset();
+    undo->SetEnabled(false);
+    try {
+      if (change.before)
+        change.session->Save(&change.after, kBoardStatus, change.before->type, change.before->text);
+      else
+        change.session->Remove(change.after);
+      if (Refresh())
+        notice->SetText((change.name + ": previous board status restored.").c_str());
+    } catch (const std::runtime_error &error) {
+      Refresh();
+      notice->SetText(error.what());
+    }
   }
 
   bool Refresh() {
@@ -275,6 +296,14 @@ private:
   const std::string folder;
   struct stat folderIdentity{};
   Lanes lanes;
+  struct StatusChange {
+    std::unique_ptr<PropertySession> session;
+    std::string name;
+    std::optional<FileAttribute> before;
+    FileAttribute after;
+  };
+  std::optional<StatusChange> lastChange;
+  BButton *undo = nullptr;
   BStringView *notice = nullptr;
   AdaptiveScrollView *scroll = nullptr;
   float headerHeight, rowHeight, textAscent, textHeight;
@@ -337,13 +366,26 @@ private:
       if (!SameNode(current, folderIdentity))
         throw std::runtime_error(
             "The folder was moved or replaced. Refresh the board.");
-      PropertySession session(ChildPath(folder, card.name));
+      auto session = std::make_unique<PropertySession>(ChildPath(folder, card.name));
       bool regular = false;
-      session.Inspect(kBoardStatus, card.identity.st_dev, card.identity.st_ino, &regular);
+      session->Inspect(kBoardStatus, card.identity.st_dev, card.identity.st_ino, &regular);
       if (!regular)
         throw std::runtime_error("The file was replaced. Refresh the board.");
-      session.Save(card.status ? &*card.status : nullptr, kBoardStatus,
+      FileAttribute after;
+      after.name = kBoardStatus;
+      after.type = B_STRING_TYPE;
+      after.text = kBoardLanes[lane];
+      after.bytes = EncodeAttribute(after.type, after.text);
+      after.size = after.bytes.size();
+      after.editable = true;
+      session->Save(card.status ? &*card.status : nullptr, kBoardStatus,
                    B_STRING_TYPE, kBoardLanes[lane]);
+      // A live session pins the edited node. Do not retain it on an
+      // unmountable data volume just to offer undo.
+      lastChange.reset();
+      if (current.st_dev == dev_for_path("/boot"))
+        lastChange.emplace(StatusChange{std::move(session), card.name, card.status, std::move(after)});
+      undo->SetEnabled(lastChange.has_value());
       const std::string feedback = card.name + ": " + kBoardLanes[lane];
       if (Refresh())
         notice->SetText(feedback.c_str());
@@ -372,15 +414,17 @@ public:
     notice->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     auto refresh =
         new BButton("refresh file board", "Refresh", new BMessage(kRefresh));
+    auto undo = new BButton("undo board status", "Undo status change", new BMessage(kUndoStatus));
+    undo->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
         .SetInsets(B_USE_WINDOW_INSETS)
-        .AddGroup(B_HORIZONTAL, 8).Add(path, 1).Add(refresh).End()
+        .AddGroup(B_HORIZONTAL, 8).Add(path, 1).Add(undo).Add(refresh).End()
         .Add(scroll, 1)
         .Add(notice);
     GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
-    board->Connect(scroll, notice);
+    board->Connect(scroll, notice, undo);
     // Enumerate on the board looper, not on the file browser that opened it.
     PostMessage(kRefresh);
   }
@@ -388,6 +432,8 @@ public:
   void MessageReceived(BMessage *message) override {
     if (message->what == kRefresh)
       board->Refresh();
+    else if (message->what == kUndoStatus)
+      board->UndoStatus();
     else
       BWindow::MessageReceived(message);
   }

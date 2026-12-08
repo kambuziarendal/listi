@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "FileOperation.h"
+#include "SelectionDocument.h"
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sys/stat.h>
 
 namespace Listi {
 enum class ShelfState { Ready, Missing, Replaced, Ambiguous };
@@ -33,13 +35,19 @@ struct ShelfEntry {
   bool unresolved = false;
   ShelfState restoredState = ShelfState::Ambiguous;
 
+  bool VerifiedRegularFile(struct stat &info) const;
   ShelfState State() const;
   ShelfState DisplayState() const { return restored ? restoredState : State(); }
 };
 
+// Map selected references by unambiguous object identity, independently of order.
+std::set<std::string> MatchShelfSelection(const std::vector<ShelfEntry> &previous,
+    const std::set<std::string> &paths, const std::vector<ShelfEntry> &entries);
+
 struct ShelfSnapshot {
   std::vector<ShelfEntry> entries;
   size_t revision = 0;
+  std::vector<SelectionDocument> SelectedDocuments(const std::set<std::string> &paths) const;
   std::set<std::string> RetainSelection(const ShelfSnapshot &previous,
                                         const std::set<std::string> &paths) const;
 };
@@ -53,6 +61,7 @@ public:
              const std::map<std::string, NodeIdentity> &expected = {});
   void Remove(const std::set<std::string> &paths,
               std::optional<size_t> expectedRevision = std::nullopt);
+  void Reorder(const std::vector<std::string> &paths, size_t expectedRevision);
   void Clear();
   void Load(std::vector<ShelfEntry> entries, size_t revision);
   // False if a newer Shelf revision displaced the lookup.

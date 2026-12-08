@@ -2,6 +2,8 @@
 
 These are Listi’s file-window shortcuts on Haiku. **Command** means the key Haiku uses as its Command modifier. With text or a terminal focused, editing and terminal keys take precedence. An unavailable menu action does not become available through its shortcut.
 
+[Choose which Files and Listi actions appear directly in each menu](guide/settings-and-upgrades.md#choose-what-appears-directly-in-files-and-listi). Moving an action does not change its shortcut.
+
 ## Files menu
 
 | Shortcut | Action |
@@ -16,13 +18,14 @@ These are Listi’s file-window shortcuts on Haiku. **Command** means the key Ha
 | Command+E | Edit |
 | Command+Shift+C | Copy to other panel |
 | Command+M | Move to other panel |
-| Command+R | Rename |
+| Command+R | Rename (default). Choose another listed combination in **Listi > Settings… > Workflow > Rename shortcut**. |
 | Command+N | New folder |
-| Command+D | Move to Trash |
+| Delete (local file list), or Command+D | Move the selection to Trash |
+| Shift+Delete (local, SFTP or SMB file list) | Delete the selection permanently; confirmation required |
 | Command+Shift+O | Open with... |
 | Command+Shift+Y | Add to Shelf |
-| Command+Shift+D | More file actions > Duplicate... |
-| Command+Shift+L | More file actions > Create symbolic link... |
+| Command+Shift+D | Files and folders > Duplicate... |
+| Command+Shift+L | File tools > Create symbolic link... |
 | Command+Shift+B | Archives > Create archive... |
 | Command+Shift+E | Archives > Extract to folder... |
 | Command+Shift+I | Properties... |
@@ -67,6 +70,8 @@ These are Listi’s file-window shortcuts on Haiku. **Command** means the key Ha
 | Command+[ / Command+] | Go back / forward in this panel’s history |
 | Command+Option+T / Command+Option+W | Open / close a folder tab |
 | Command+Option+[ / Command+Option+] | Previous / next folder tab |
+| Command+Shift+U | Show Recently modified in the active panel |
+| Command+Option+F | Go > Find file by name… |
 | Backspace / Enter | Go up to the parent / open the focused item |
 | Tab | Switch panels in a two-panel workspace |
 | Space | Toggle the focused entry’s selection |

@@ -4,12 +4,19 @@
 #include "VirtualFile.h"
 #include "FolderTabs.h"
 #include "MainWindow.h"
+#include "OperationQueue.h"
+#include "UnavailableVolume.h"
+#include <sys/stat.h>
 #include "StoredFields.h"
 #include <atomic>
 #include <cstring>
 #include "WorkingSets.h"
 #include "WindowOverview.h"
 #include "PanelTools.h"
+#include "ShelfCollections.h"
+#include "ShelfCollectionTab.h"
+#include <ColumnListView.h>
+#include <ColumnTypes.h>
 #include "Pane.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
@@ -149,6 +156,135 @@ void CheckWorkingSetRetry(BApplication &app, WorkingWindow &owner, const BMessag
   dialog->Unlock();
 }
 
+void CheckCopyDestinationTab(BWindow &window, const fs::path &root) {
+  auto &panel = Panel(window);
+  auto &bar = panel.FolderBar();
+  const auto original = bar.Snapshot();
+  const auto count = bar.Count();
+  const auto path = root / "copy-result";
+  fs::create_directory(path);
+  struct stat info;
+  Check(stat(path.c_str(), &info) == 0, "record copied-to folder identity");
+  BMessage destination(kOpenCopyDestination);
+  destination.AddString("path", path.c_str());
+  destination.AddInt32("device", info.st_dev);
+  destination.AddInt64("node", info.st_ino);
+  window.MessageReceived(&destination);
+  Ready(window);
+  Check(bar.Count() == count + 1 && panel.Files().Path() == path.string() &&
+        bar.ActiveId() != original.id, "completed destination opens in a new folder tab");
+  const auto firstVisit = bar.ActiveId();
+  window.MessageReceived(&destination);
+  Ready(window);
+  Check(bar.Count() == count + 2 && bar.ActiveId() != firstVisit &&
+        panel.Files().Path() == path.string(), "an already active destination still opens in a new tab");
+  Command(window, kTabClose);
+  Ready(window);
+  Command(window, kTabClose);
+  Ready(window);
+  Check(bar.Count() == count && bar.ActiveId() == original.id &&
+        bar.Snapshot().state.location == original.state.location, "original tab remains available");
+
+  fs::rename(path, root / "original-result");
+  window.MessageReceived(&destination);
+  Check(bar.Count() == count, "missing target does not open a tab");
+  fs::create_directory(path);
+  window.MessageReceived(&destination);
+  Check(bar.Count() == count, "same-name replacement does not open a tab");
+  fs::remove(path);
+  fs::rename(root / "original-result", path);
+  InterruptedVolumes().Block(path.string());
+  window.MessageReceived(&destination);
+  Check(bar.Count() == count && bar.ActiveId() == original.id,
+        "an unavailable destination leaves the active tab in place");
+}
+
+void CheckCollectionTab(BWindow &window, const fs::path &root) {
+  const auto first = root / "shelf-first", second = root / "shelf-second";
+  fs::create_directory(first);
+  fs::create_directory(second);
+  std::ofstream(first / "Note.txt") << "first";
+  std::ofstream(second / "Note.txt") << "second";
+  Shelf shelf;
+  shelf.Add({(second / "Note.txt").string(), (first / "Note.txt").string()});
+  const auto store = (root / "test-collections").string();
+  ShelfCollections::SaveCurrent(store, "Reverse order", shelf.Snapshot(), nullptr);
+  const auto collection = ShelfCollections::Load(store);
+  auto &panel = Panel(window);
+  const auto folder = panel.Files().CaptureNavigation().location;
+  const auto tab = panel.FolderBar().ActiveId();
+  Check(panel.OpenCollection(*collection.Find("Reverse order"), store) &&
+        panel.Current() == PanelPage::Collection, "open a saved collection beside Files");
+  auto *rows = dynamic_cast<BColumnListView *>(panel.Page(panel.Current())->FindView("collection references"));
+  WaitFor(window, [&] { return rows && rows->CountRows() == 2; }, "render both references");
+  for (int i = 0; i < 2; ++i) {
+    auto *row = rows->RowAt(i);
+    Check(std::string(static_cast<BStringField *>(row->GetField(0))->String()) == "Note.txt" &&
+          std::string(static_cast<BStringField *>(row->GetField(1))->String()) ==
+              (i ? first : second).string(),
+          "duplicate names retain distinct original folders in saved order");
+  }
+  rows->AddToSelection(rows->RowAt(0));
+  auto *remember = dynamic_cast<BButton *>(panel.Page(panel.Current())->FindView("remember selection"));
+  Check(remember && remember->Invoke() == B_OK, "remember the second folder's reference");
+  const std::set<std::string> selected{(second / "Note.txt").string()};
+  WaitFor(window, [&] { return ShelfCollections::Load(store).Find("Reverse order")->selectedPaths == selected; },
+          "write the selected reference to its named collection");
+  auto reordered = shelf.Snapshot();
+  std::swap(reordered.entries[0], reordered.entries[1]);
+  const auto updated = ShelfCollections::SaveCurrent(store, "Reverse order", reordered,
+                                                      collection.Find("Reverse order"));
+  Check(panel.OpenCollection(*updated.Find("Reverse order"), store), "reopen reordered named collection");
+  rows = dynamic_cast<BColumnListView *>(panel.Page(panel.Current())->FindView("collection references"));
+  WaitFor(window, [&] { return rows && rows->CountRows() == 2; }, "restore after reordered load");
+  Check(rows->CurrentSelection() == rows->RowAt(1) &&
+        !rows->CurrentSelection(rows->CurrentSelection()), "restore the verified file, not its former row");
+  ApplyCollectionNameRule(*panel.Page(panel.Current()), "nOtE");
+  Check(rows->CurrentSelection() && rows->CurrentSelection(rows->CurrentSelection()),
+        "literal name rule selects both matching collection references");
+  ApplyCollectionNameRule(*panel.Page(panel.Current()), "shelf-first");
+  Check(!rows->CurrentSelection() &&
+        ShelfCollections::Load(store).Find("Reverse order")->selectedPaths == selected,
+        "no basename matches: clear live rows without changing the remembered selection");
+  SearchRequest sizeRule;
+  sizeRule.expression = "nOtE";
+  sizeRule.filters.minimumSize = "7 B";
+  sizeRule.filters.maximumSize = "7";
+  std::ofstream(first / "Note.txt", std::ios::trunc) << "1234567";
+  ApplyCollectionSizeRule(*panel.Page(panel.Current()), sizeRule);
+  WaitFor(window, [&] { return rows->CurrentSelection() == rows->RowAt(0) &&
+                               !rows->CurrentSelection(rows->CurrentSelection()); },
+          "inclusive size bounds use updated bytes on the original reference");
+  fs::remove(second / "Note.txt");
+  std::ofstream(second / "Note.txt") << "different original";
+  Check(panel.OpenCollection(*updated.Find("Reverse order"), store), "reopen with a replacement at the saved path");
+  rows = dynamic_cast<BColumnListView *>(panel.Page(panel.Current())->FindView("collection references"));
+  WaitFor(window, [&] { return rows && rows->CountRows() == 2; }, "check replaced reference");
+  Check(!rows->CurrentSelection(), "replacement at the remembered path is not selected");
+
+  sizeRule.filters.minimumSize = "1";
+  sizeRule.filters.maximumSize = "100 B";
+  ApplyCollectionSizeRule(*panel.Page(panel.Current()), sizeRule);
+  WaitFor(window, [&] { return rows->CurrentSelection() == rows->RowAt(0) &&
+                               !rows->CurrentSelection(rows->CurrentSelection()); },
+          "matching size on a replacement cannot select the wrong object");
+
+  auto select = [&](PanelPage page) {
+    BMessage choice(kPanelPage);
+    choice.AddInt32("pane", 0);
+    choice.AddInt32("page", int32(page));
+    window.MessageReceived(&choice);
+    return panel.Current() == page;
+  };
+  Check(select(PanelPage::Files) && panel.FolderBar().ActiveId() == tab &&
+        panel.Files().CaptureNavigation().location == folder && select(PanelPage::Collection),
+        "switch back to the same folder tab and return to the same collection");
+  Command(window, kClosePanelPage);
+  Check(panel.Current() == PanelPage::Files && !panel.Page(PanelPage::Collection) &&
+        panel.FolderBar().ActiveId() == tab && shelf.Snapshot().entries.size() == 2,
+        "closing the collection tab leaves the ordinary tab and Shelf intact");
+}
+
 void CheckManyTabs(BWindow &window, const fs::path &left, const fs::path &right) {
   auto &panel = Panel(window);
   auto &bar = panel.FolderBar();
@@ -208,6 +344,16 @@ int main() {
   const auto zipRoot = OpenArchive((root / "sample.zip").string());
   const auto zipFolder = ChildLocation(zipRoot, folderName);
   Preferences prefs;
+  // Closing destination tabs populates this window's Reopen history. Keep
+  // the fresh-window visibility checks below independent of that history.
+  auto *copyWindow = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  copyWindow->Show();
+  copyWindow->Lock();
+  Panel(*copyWindow).Files().Navigate(a.c_str());
+  Ready(*copyWindow);
+  CheckCopyDestinationTab(*copyWindow, root);
+  copyWindow->Quit();
+
   std::optional<BrowserRequest> pending;
   bool accepting = false;
   auto open = [&](BrowserRequest request) {
@@ -241,6 +387,7 @@ int main() {
   files.Navigate(a.c_str());
   target.Navigate(c.c_str());
   Ready(*window);
+  CheckCollectionTab(*window, root);
   window->Layout(true);
   const float leftWidth = files.Bounds().Width(), rightWidth = target.Bounds().Width();
   auto checkWidths = [&](const char *description) {

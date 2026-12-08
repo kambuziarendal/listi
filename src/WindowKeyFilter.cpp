@@ -5,15 +5,20 @@
 #include "InspectorEditor.h"
 #include "Pane.h"
 #include "TerminalPanel.h"
+#include "VirtualFile.h"
 #include <Clipboard.h>
+#include <MenuBar.h>
+#include <MenuItem.h>
 #include <TextView.h>
 #include <Window.h>
 #include <cstring>
+#include <utility>
 
 namespace {
 struct TabBinding { char key; uint32 command; };
 constexpr TabBinding tabBindings[] = {{'T', Listi::kTabNew}, {'W', Listi::kTabClose},
                                      {'[', Listi::kTabPrevious}, {']', Listi::kTabNext}};
+constexpr uint32 commanderActions[] = {kCopy, kMove, kMkdir, kDelete};
 
 Pane *OwningPane(BView *view) {
   for (; view; view = view->Parent())
@@ -37,7 +42,35 @@ char WindowKeyFilter::TabShortcut(uint32 action, BView *focus) {
   return 0;
 }
 
-WindowKeyFilter::WindowKeyFilter() : BMessageFilter(B_KEY_DOWN) {}
+int WindowKeyFilter::CommanderFunctionKey(uint32 action, BView *focus) {
+  auto *pane = OwningPane(focus);
+  if (!(pane ? pane->FileListContains(focus) : InFlatResults(focus)))
+    return 0;
+  for (int i = 0; i < 4; ++i)
+    if (commanderActions[i] == action) return 5 + i;
+  return 0;
+}
+
+const char *WindowKeyFilter::DeleteShortcut(uint32 action) {
+  if (action == kDelete) return "Delete";
+  if (action == kPermanentDelete) return "Shift+Delete";
+  return nullptr;
+}
+
+bool WindowKeyFilter::CanUseDeleteShortcut(uint32 action, BView *focus) {
+  auto *pane = OwningPane(focus);
+  // Only the current Miller column is navigable. Its preview and ancestors
+  // must not apply a key to the selection of a different column.
+  return pane && pane->FileListContains(focus) && (focus->Flags() & B_NAVIGABLE) &&
+         !focus->IsHidden() && !dynamic_cast<BTextView *>(focus) &&
+         pane->SelectionRevision() >= 0 && pane->LastSelectionSummary().selected > 0 &&
+         (pane->Path()[0] == '/' || pane->IsSearchList() ||
+          (action == kPermanentDelete && IsPermanentDeleteNetworkFolder(pane->Path())));
+}
+
+WindowKeyFilter::WindowKeyFilter(const bool &commanderKeys, FileKeyAction fileKeyAction)
+    : BMessageFilter(B_KEY_DOWN), commanderKeys(commanderKeys),
+      fileKeyAction(std::move(fileKeyAction)) {}
 
 filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   const char *bytes = m->GetString("bytes", "");
@@ -110,6 +143,17 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
         Looper()->PostMessage(edit, text);
         return B_SKIP_MESSAGE;
       }
+      // A custom Rename accelerator belongs to the file panel, not to the
+      // path/filter field. Consult the actual menu binding, not a second list.
+      constexpr uint32 chordMask = B_COMMAND_KEY | B_SHIFT_KEY | B_OPTION_KEY | B_CONTROL_KEY;
+      if ((modifiers & chordMask) == (B_COMMAND_KEY | B_SHIFT_KEY)) {
+        auto *bar = window->KeyMenuBar();
+        auto *rename = bar ? bar->FindItem(uint32(kRename)) : nullptr;
+        uint32 bound = 0;
+        const int32 upper = key >= 'a' && key <= 'z' ? key - 'a' + 'A' : key;
+        if (rename && rename->Shortcut(&bound) == upper && (bound & B_SHIFT_KEY))
+          return B_SKIP_MESSAGE;
+      }
       // Do not invoke file actions while editing a path, filter or command.
       // Command+F remains available to enter the active pane's name filter.
       if (key != 0 && strchr("eEmMrRnNdDiIsSlLtToO", key))
@@ -121,6 +165,29 @@ filter_result WindowKeyFilter::Filter(BMessage *m, BHandler **target) {
   }
   // Browsing-only shortcuts: text fields and inline questions retain their
   // own editing keys. Resolve the actual focused pane, not a queued role.
+  if (bytes[0] == B_DELETE && bytes[1] == '\0') {
+    constexpr uint32 shift = B_SHIFT_KEY | B_LEFT_SHIFT_KEY | B_RIGHT_SHIFT_KEY;
+    constexpr uint32 locks = B_CAPS_LOCK | B_NUM_LOCK | B_SCROLL_LOCK;
+    const uint32 action = (modifiers & shift) ? kPermanentDelete : kDelete;
+    if (*target != focus || (modifiers & ~(shift | locks)) ||
+        !CanUseDeleteShortcut(action, focus))
+      return B_DISPATCH_MESSAGE;
+    if (!m->GetInt32("be:key_repeat", 0))
+      fileKeyAction(action, focus);
+    return B_SKIP_MESSAGE;
+  }
+  if (bytes[0] == B_FUNCTION_KEY) {
+    const int32 key = m->GetInt32("key", 0);
+    if (text || (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY |
+                              B_SHIFT_KEY | B_MENU_KEY)) ||
+        key < B_F5_KEY || key > B_F8_KEY)
+      return B_DISPATCH_MESSAGE;
+    const uint32 action = commanderActions[key - B_F5_KEY];
+    if (commanderKeys && CommanderFunctionKey(action, focus) && m->GetInt32("be:key_repeat", 0) == 0 &&
+        fileKeyAction(action, focus))
+      return B_SKIP_MESSAGE;
+    return B_DISPATCH_MESSAGE;
+  }
   if (!text && window && OwningPane(window->CurrentFocus()) &&
       (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY | B_SHIFT_KEY)) ==
           (B_COMMAND_KEY | B_OPTION_KEY)) {

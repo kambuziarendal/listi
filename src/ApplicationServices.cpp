@@ -46,8 +46,8 @@ BString LaunchFailure(const BString &mode, const BString &path,
   if ((mode == "open" || mode == "system") &&
       status == B_LAUNCH_FAILED_EXECUTABLE)
     text
-        << ". If this is a document, select it and choose Files > Open with... "
-           "to open it once with an application. For text, choose Files > Edit in external editor.";
+        << ". If this is a document, select it and choose Open with... in the Files menu "
+           "to open it once with an application. For text, choose Edit in external editor in the Files menu.";
   return text;
 }
 
@@ -185,7 +185,27 @@ public:
             });
         return;
       }
-      if (mode == "open" && !package) {
+      // A local shortcut is a native open, not an archive part. Resolve it
+      // once for the roster instead of asking the archive reader to follow it.
+      entry_ref linkTarget;
+      bool openLink = false;
+      if (mode == "open" && !Listi::IsVirtual(path.String())) {
+        struct stat entry {};
+        if (lstat(path.String(), &entry) == 0 && S_ISLNK(entry.st_mode)) {
+          BEntry target(path.String(), true);
+          status_t status = target.InitCheck();
+          if (status == B_OK)
+            status = target.GetRef(&linkTarget);
+          if (status != B_OK)
+            throw std::runtime_error(std::string("Cannot resolve symbolic link: ") +
+                                     path.String() + ": " + strerror(status));
+          if (!target.IsFile())
+            throw std::runtime_error(std::string("Symbolic link no longer points to a regular file: ") +
+                                     path.String());
+          openLink = true;
+        }
+      }
+      if (mode == "open" && !package && !openLink) {
         auto archive = Listi::OpenArchive(path.String());
         if (!archive.empty() && pane.IsValid()) {
           BMessage navigate(kNavigate);
@@ -242,7 +262,10 @@ public:
         }
       } else {
         entry_ref ref;
-        s = get_ref_for_path(path, &ref);
+        if (openLink)
+          ref = linkTarget;
+        else
+          s = get_ref_for_path(path, &ref);
         if (s == B_OK) {
           BMessage refs(B_REFS_RECEIVED);
           refs.AddRef("refs", &ref);
@@ -255,7 +278,7 @@ public:
               s = be_roster->Launch(&editor, &refs);
           } else {
             struct stat before {};
-            const bool ordinaryFile = mode == "open" && !package &&
+            const bool ordinaryFile = mode == "open" && !package && !openLink &&
                                       lstat(path.String(), &before) == 0 &&
                                       S_ISREG(before.st_mode);
             s = be_roster->Launch(&ref);

@@ -13,12 +13,15 @@ struct ContextMenuOptions {
   bool folder = false, history = false;
   size_t selected = 0;
   bool directory = false, local = false, dual = false, folderLocal = false;
+  bool convertText = false;
   bool archiveAdd = false, archiveRemove = false, folderArchive = false;
   bool restoreSidebar = false, addShortcut = false;
   bool rememberView = false, addToShelf = false, singlePane = false;
   bool musicSelection = false, musicColumnsAvailable = false, musicColumnsShown = false;
   std::string fileType;
+  bool canSetBoardStatus = false;
   int boardLane = -1;
+  bool groupByType = false;
   PaneSort sort;
   int view = 0;
   uint32 diskAction = 0;

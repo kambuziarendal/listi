@@ -21,6 +21,15 @@ public:
     return &step.job;
   }
 
+  void AdoptRestartUndo(Job job) {
+    if (!undo.empty() || !redo.empty()) return;
+    Step next;
+    next.total = job.sources.size();
+    next.serial = ++serial;
+    next.job = std::move(job);
+    undo.push_back(std::move(next));
+  }
+
   bool CanReclaimPin() const {
     return std::any_of(redo.begin(), redo.end(), OwnsLocalStep) ||
            std::any_of(undo.begin(), undo.end(), OwnsLocalStep);

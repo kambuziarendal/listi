@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "PptxExcerpt.h"
 #include <DataIO.h>
 #include <functional>
 #include <memory>
@@ -19,7 +20,7 @@ namespace Inspector {
 bool DecodeVideoFormat(BMediaTrack&, media_format&);
 std::unique_ptr<BBitmap> ReadVideoFrame(BMediaTrack&, const media_video_display_info&,
                                         bigtime_t* timestamp = nullptr);
-enum class Kind { Unknown, Image, Text, Code, Markdown, Html, Pdf, Audio, Video, Epub };
+enum class Kind { Unknown, Image, Text, Code, Markdown, Html, Pdf, Audio, Video, Epub, Docx, Xlsx, Pptx };
 
 // Pins one file after a nonblocking open; never hands a mutable source path to
 // a decoder. Owns the descriptor, not the selected file.
@@ -34,6 +35,8 @@ public:
   off_t Seek(off_t, uint32) override;
   off_t Position() const override;
   status_t GetSize(off_t *) const override;
+  std::string ReadOfficeExcerpt(Kind, const std::function<bool()> &proceed, bool &truncated) const;
+  Listi::SlideExcerpt ReadSlide(int page, const std::function<bool()> &proceed) const;
   bool MatchesNode(int64 device, int64 inode) const;
 
 private:
@@ -41,7 +44,9 @@ private:
   off_t position = 0, length = 0;
 };
 
-inline bool IsPaged(Kind kind) { return kind == Kind::Pdf || kind == Kind::Epub; }
+inline bool IsPaged(Kind kind) {
+  return kind == Kind::Pdf || kind == Kind::Epub || kind == Kind::Pptx;
+}
 bool IsVideoExtension(std::string_view);
 // Content only; incomplete track metadata cannot establish audio-only eligibility.
 Kind ProbeInstalledReaders(Input &, bool rejectIncompleteAudio = false);

@@ -10,7 +10,7 @@ assignees: ""
 
 **Haiku version/revision and architecture:**
 
-**For a release package:** Did the HPKG checksum match its release record?
+**For an HPKG:** Did its SHA-256 match the tagged release record or the corresponding test-package receipt?
 
 **Steps to reproduce with disposable files:**
 

@@ -11,6 +11,16 @@ app-icon archive-backends archive-extraction archive-job-fixtures archive-module
 cross-volume-move directory-scaling github-panel folder-compare-network native-preview network-disconnect network-interruptions network-metadata
 installed-folder-handler open-with open-with-receiver parsing-fuzz staging-budget theme
 """.split())
+# Not zero-argument native tests: the Python drivers supply the actual
+# documents, arguments and assertions. Inventory presence is not execution.
+fixture_drivers = {
+    "odt-body-search": "test_odt_body_search.py",  # unittest discovery builds the ZIP probe
+    "j4-recovery-host": "j4-recovery-host.py",  # python3 driver /path/to/Linux-adapter
+}
+for case, driver in fixture_drivers.items():
+    if not (ROOT / "tests" / driver).is_file():
+        raise SystemExit(f"Missing fixture driver for {case}: tests/{driver}")
+other.update(fixture_drivers)
 sources = {p.stem for p in (ROOT / "tests").glob("*.cpp")}
 expected = set(required)
 if (len(required) < 80 or len(required) != len(expected) or expected & other

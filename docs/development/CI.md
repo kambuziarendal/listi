@@ -1,8 +1,8 @@
 # Qualification gates
 
-The workflow is configured for pushes and pull requests to `haiku-native`. Check the [run history](https://github.com/kambuziarendal/listi/actions/workflows/qualification.yml) for the exact commit and job. A configured workflow is not proof of a successful run or an enforced branch rule. A local Haiku
+The workflow runs on pushes and pull requests to `haiku-native` and can also be dispatched manually. Both jobs are restricted to public repositories. Check the [run history](https://github.com/kambuziarendal/listi/actions/workflows/qualification.yml) for the exact commit and job. A configured workflow is not proof of a successful run or an enforced branch rule. A local Haiku
 audit does not prove that GitHub Actions, the extended driver or physical
-hardware passed. Keep the outcome for each separate lane.
+hardware passed. [PR #32 checks](https://github.com/kambuziarendal/listi/pull/32/checks) concern the integration of the test branch. They are not the checks of the [downloadable 6466 HPKG](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md): that VM ran the focused folder-comparison regression and installed self-test, not all 158 required native programs.
 
 ## Portable (Linux)
 
@@ -10,8 +10,7 @@ In a clean checkout with Git, Bash, Python 3, Make and a C++17 compiler with
 ASan/UBSan and SQLite, libarchive and Expat development packages, run `bash ci/portable.sh BASE`, replacing BASE with the commit on
 which the change is based. This checks documentation links and versions, changed-line whitespace, Python syntax,
 the native test inventory, deliberate runner failures, the F12 history tests, the POSIX transfer
-fault suite and seeded parser/digest tests. It also runs the offline Python
-music tests. Install FFmpeg (with AAC, MP3, Vorbis and Opus encoders) and
+fault suite and seeded parser/digest tests. It also runs the Python tests under `tests/`, including documentation, feature claims, document excerpts and offline music tests. Install FFmpeg (with AAC, MP3, Vorbis and Opus encoders) and
 Chromaprint's `fpcalc` to include the real encoded-file and fingerprint checks;
 missing tools are reported as skips. On GitHub a PR tests the merge SHA
 against its base SHA. Logs record the checkout SHA, not just a branch name.
@@ -111,4 +110,4 @@ Partial overrides and checksum mismatches fail the native job.
 
 ### Enforced on haiku-native
 
-The [repository ruleset](https://github.com/kambuziarendal/listi/rules/28035107) requires an up-to-date pull request and both GitHub Actions checks: **Portable** and **Haiku native**. [PR #14](https://github.com/kambuziarendal/listi/pull/14) is a completed example. If a check fails, inspect its log and keep the first failure when reporting a retry. A local run cannot substitute for a missing required check.
+Use the [repository ruleset](https://github.com/kambuziarendal/listi/rules/28035107) to check current enforcement. As checked on December 7, 2026, `haiku-native` requires an up-to-date pull request and both checks, **Portable** and **Haiku native**, from GitHub Actions (app ID 15368). No approving review is required, and administrators have no bypass. [PR #14](https://github.com/kambuziarendal/listi/pull/14) is a historical example. If a check fails, inspect its log and keep the first failure when reporting a retry. A local run cannot substitute for a missing required check.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <optional>
 
 #include <GroupView.h>
 #include <Messenger.h>
@@ -15,8 +16,13 @@ namespace Listi {
 struct SearchHit;
 enum class PathListFormat;
 class Shelf;
+struct ShelfCollection;
 class FolderTabs;
-enum class PanelPage : int32 { Files, Search, Preview, Flat, History, Imported };
+enum class PanelPage : int32 { Files, Search, Preview, Flat, History, Imported, Collection, RecentlyModified };
+inline bool IsTransientPanelPage(PanelPage page) {
+  return page == PanelPage::Flat || page == PanelPage::History ||
+         page == PanelPage::Imported || page == PanelPage::RecentlyModified;
+}
 inline constexpr uint32 kPanelPage = 'ptpg', kClosePanelPage = 'ptcl';
 
 // Keep the Pane and any open tools attached when switching pages. Detaching
@@ -35,9 +41,11 @@ public:
   bool CloseEditor();
   void EnableTools(bool enabled);
   void FocusCurrent();
+  bool OpenRecentlyModified();
   void OpenFlat(const std::shared_ptr<Shelf> &shelf);
-  void OpenPathList(SearchHit list, std::string folder, PathListFormat format);
+  void OpenPathList(SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> text = {}, bool fromStdin = false);
   bool OpenHistory(const char *source);
+  bool OpenCollection(const ShelfCollection &, const std::string &store);
   bool OpenSearch(const BMessage &store);
   BMessenger SearchMessenger() const;
   ImagePreview &OpenPreview();
@@ -58,8 +66,8 @@ private:
   BGroupView *tabs;
   FolderTabs *folderBar;
   bool alwaysFolderTabs = false;
-  BButton *closeButton;
-  std::array<BView *, 6> pages{};
+  BButton *collectionButton, *closeButton;
+  std::array<BView *, size_t(PanelPage::RecentlyModified) + 1> pages{};
   std::array<BButton *, 3> buttons{};
 };
 } // namespace Listi

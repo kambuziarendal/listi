@@ -10,7 +10,7 @@ class BMessenger;
 
 namespace Listi {
 
-constexpr uint32 kMountDisk = 'dsmn', kUnmountDisk = 'dsun';
+constexpr uint32 kMountDisk = 'dsmn', kMountDiskReadOnly = 'dsro', kUnmountDisk = 'dsun';
 constexpr uint32 kDiskDeviceUpdate = 'DUPD', kDiskActionDone = 'dsdn';
 
 // A snapshot of a Haiku disk-manager partition, not a filesystem path.
@@ -39,7 +39,8 @@ void StopWatchingDiskPartitions(const BMessenger &target);
 
 // Resolve and verify the current target before changing it. Unmount never
 // forces a busy volume or ejects its backing device.
-status_t MountDisk(const DiskPartition &expected);
+enum class MountMode { Normal, ReadOnly };
+status_t MountDisk(const DiskPartition &expected, MountMode mode = MountMode::Normal);
 status_t UnmountDisk(const DiskPartition &expected, const std::string &path,
                      int64 device, int64 node);
 std::string DiskActionError(bool mount, status_t status);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "StoredFields.h"
+#include "DisplayPathBytes.h"
 #include "FolderHistoryListing.h"
 #include "FolderHistory.h"
 #include "Sha256.h"
@@ -54,7 +55,8 @@ void Collect(const BMessage &dir, const std::string &prefix, HistoryRows &rows, 
       throw std::runtime_error("Invalid name in saved version.");
     auto path = prefix + name;
     mode_t mode = child.GetInt32("mode", 0);
-    rows.emplace(path, HistoryRow{path, Revision(child, cancel), {}, mode});
+    if (!rows.emplace(path, HistoryRow{path, Revision(child, cancel), {}, mode}).second)
+      throw std::runtime_error("Duplicate path in saved version: " + DisplayPathBytes(path));
     if (S_ISDIR(mode)) Collect(child, path + "/", rows, depth + 1, truncated, cancel);
     if (truncated) return;
   }

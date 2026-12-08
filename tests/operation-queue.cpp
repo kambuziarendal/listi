@@ -156,11 +156,21 @@ int main(){
    return 2;
  }
  auto *compactTitle = dynamic_cast<BStringView *>(popup->FindView("operation"));
+ auto *destinationLink = dynamic_cast<BButton *>(popup->FindView("open completed copy destination"));
  auto *compactPath = dynamic_cast<BStringView *>(popup->FindView("current-file"));
  auto *compactSummary = dynamic_cast<BStringView *>(popup->FindView("summary"));
  check(compactTitle && std::string(compactTitle->Text()).find("Copied item19 to ") == 0 &&
            compactPath && compactPath->IsHidden() && compactSummary && compactSummary->IsHidden(),
        "ordinary success is one concise line with the destination");
+ struct stat targetInfo;
+ const auto *openMessage = destinationLink ? destinationLink->Message() : nullptr;
+ check(destinationLink && !destinationLink->IsHidden() && (destinationLink->Flags() & B_NAVIGABLE) &&
+           compactTitle && compactTitle->IsHidden() && destinationLink->Messenger() == BMessenger(window) &&
+           openMessage && openMessage->what == kOpenCopyDestination &&
+           openMessage->GetString("path", "") == root + "/out" && stat((root + "/out").c_str(), &targetInfo) == 0 &&
+           openMessage->GetInt32("device", -1) == targetInfo.st_dev &&
+           openMessage->GetInt64("node", -1) == int64(targetInfo.st_ino),
+       "completed local copy links carry the witnessed destination and target the owning browser from the popup");
  check(!popup->IsHidden() && !popup->IsActive() && !window->FindView("operations") &&
            !(popup->Flags() & (B_AVOID_FRONT | B_AVOID_FOCUS)),
        "ordinary work opens the separate window in the background and leaves it focusable");
@@ -396,16 +406,22 @@ int main(){
      auto *v = compactWindow->FindView(name);
      return v->ConvertToScreen(v->Bounds());
    };
-   const auto first = frame("Keep both"), second = frame("Skip"), last = frame("Abort");
+   // A single-file conflict on fixed BFS offers a backup before Keep both.
+   const bool offersBackup = oldConflict.GetBool("offerBackup", false);
+   auto *backup = compactWindow->FindView("Back up and replace");
+   if (!backup || (!backup->IsHidden()) != offersBackup) return false;
+   const auto keep = frame("Keep both"), skipFrame = frame("Skip"), last = frame("Abort");
+   const auto first = offersBackup ? frame("Back up and replace") : keep;
    const auto header = frame("queue count"), pauseFrame = frame("pause");
    const auto foldFrame = frame("queue fold"), detail = frame("operation details");
    const auto gap = [](BRect left, BRect right) { return right.left - left.right - 1; };
    const auto close = [&](BRect left, BRect right) { return gap(left, right) >= 5 && gap(left, right) <= 8; };
    if (detail.right > compactWindow->Frame().right || last.bottom > compactWindow->Frame().bottom) return false;
    std::cout << "Compact " << compactWindow->Bounds().Width() << "x" << compactWindow->Bounds().Height()
-             << ": answer gaps " << gap(first, second) << ", " << gap(second, last)
+             << ": Keep both/Skip gap " << gap(keep, skipFrame) << "; Skip/Abort gap " << gap(skipFrame, last)
              << "; view controls gap " << gap(foldFrame, detail) << std::endl;
-   return close(first, second) && close(second, last) && first.top == last.top &&
+   return (!offersBackup || (close(first, keep) && first.top == keep.top)) &&
+          close(keep, skipFrame) && close(skipFrame, last) && keep.top == skipFrame.top && keep.top == last.top &&
           first.left == frame("summary").left && first.top > frame("summary").bottom &&
           pauseFrame.top == foldFrame.top && close(header, pauseFrame) && close(foldFrame, detail) &&
           detail.right <= compactWindow->Frame().right;
@@ -1294,6 +1310,86 @@ int main(){
  check(awaitSoundJob(window->queue->Enqueue(lost)) && completionBeeps == 1 &&
        access((root + "/out/no-longer-here").c_str(), F_OK) != 0,
        "failed copy does not play sound");
+
+ // Only newly delivered problems prompt. Old reports and routine completions
+ // remain inspectable without becoming new dialogs.
+ auto dialog = [&](const char *title) -> BWindow * {
+   for (int32 i = 0; i < app.CountWindows(); ++i) {
+     auto *candidate = app.WindowAt(i);
+     if (candidate && !strcmp(candidate->Title(), title)) return candidate;
+   }
+   return nullptr;
+ };
+ window->Lock();
+ window->queue->SetPopupFeedback(true);
+ window->queue->PresentEvent(moveDone);
+ check(!dialog("Listi: Notice"), "changing mode and successful completion do not replay notices");
+ window->queue->ErrorInfo("First explicit open failed");
+ window->Unlock();
+ auto feedbackAction = [&](const char *title, const char *expected, const char *action) {
+   auto *shown = dialog(title);
+   if (!shown || !shown->Lock()) return false;
+   auto *text = dynamic_cast<BTextView *>(shown->FindView("feedback text"));
+   auto *button = dynamic_cast<BButton *>(shown->FindView(action));
+   const bool matched = text && strstr(text->Text(), expected) && button && button->Invoke() == B_OK;
+   shown->Unlock();
+   return matched;
+ };
+ // Keep the first dialog visible while another failure and a newer warning
+ // arrive. Its Dismiss button must only acknowledge the bound older notice.
+ if (!wait([&] { return dialog("Listi: Notice") != nullptr; })) return 2;
+ window->Lock();
+ BMessage newerError(kFileErrorSelected);
+ newerError.AddString("error", "Second explicit open failed");
+ window->queue->PresentEvent(newerError);
+ window->queue->PresentEvent(retained);
+ window->Unlock();
+ check(wait([&] { return feedbackAction("Listi: Notice", "First explicit open failed", "Dismiss notice"); }) &&
+       wait([&] { return feedbackAction("Listi: Notice", "Second explicit open failed", "Dismiss notice"); }) &&
+       wait([&] { return !dialog("Listi: Notice"); }),
+       "queued errors retain their own dialogs and exact dismissals; warnings do not interrupt");
+ window->Lock();
+ window->queue->SetSeparateWindow(true);
+ window->Unlock();
+ const auto beforeDialog = bytes(destination);
+ const auto dialogJob = window->queue->Enqueue(job(0, 557));
+ if (!waitForQuestion(dialogJob)) return 2;
+ const auto previewRequest = window->queue->PendingDecision();
+ check(wait([&] { return feedbackAction("Listi: Decision", "item0", "Preview identical files…"); }) &&
+       wait([&] {
+         auto *preview = dialog("Skip verified identical files");
+         if (!preview || !preview->Lock()) return false;
+         auto *close = dynamic_cast<BButton *>(preview->FindView("cancel conflict preview"));
+         const bool closing = close && close->Invoke() == B_OK;
+         preview->Unlock();
+         return closing;
+       }) && wait([&] { return !dialog("Skip verified identical files"); }) &&
+       previewRequest && previewRequest == window->queue->PendingDecision(),
+       "detached Operations: closing the popup's rule preview leaves its same request pending");
+ check(wait([&] { return feedbackAction("Listi: Decision", "item0", "Skip"); }) &&
+       awaitSoundJob(dialogJob) && !window->queue->PendingDecision() &&
+       bytes(destination) == beforeDialog,
+       "popup Skip answers only the waiting conflict and leaves its destination unchanged");
+ const auto cancelDialogJob = window->queue->Enqueue(job(0, 558));
+ if (!waitForQuestion(cancelDialogJob)) return 2;
+ window->Lock();
+ const auto currentRequest = window->queue->PendingDecision();
+ window->queue->ShowDecision(currentRequest);
+ auto *decisionWindow = dialog("Listi: Decision");
+ const bool closePosted = decisionWindow && decisionWindow->PostMessage(B_QUIT_REQUESTED) == B_OK;
+ window->Unlock();
+ check(closePosted && awaitSoundJob(cancelDialogJob) &&
+       !window->queue->Answer(Decision::Replace, currentRequest) && bytes(destination) == beforeDialog,
+       "closing the actual decision dialog aborts that request without replacing the destination");
+ const auto failedPopupJob = window->queue->Enqueue(lost);
+ check(awaitSoundJob(failedPopupJob) && wait([&] {
+     return feedbackAction("Listi: Notice", "no-longer-here", "Dismiss notice");
+   }) && wait([&] { return !dialog("Listi: Notice"); }) && window->queue->Report(failedPopupJob),
+   "final failure prompts once and keeps its operation report after dismissal");
+ window->Lock();
+ window->queue->SetPopupFeedback(false);
+ window->queue->SetSeparateWindow(false);
+ window->Unlock();
  const auto shutdownJob = window->queue->Enqueue(job(0, 402));
  check(waitForQuestion(shutdownJob), "shutdown fixture is genuinely waiting at conflict");
  window->Lock();

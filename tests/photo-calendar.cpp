@@ -74,6 +74,10 @@ void Run(BApplication &app, const fs::path &root) {
   photo("d.jpg","2025:02:28",false);
   photo("bad.jpg","2025:02:29",true);
   photo("none.jpg",nullptr,false);
+  fs::create_directories(root / "nested" / "deeper");
+  photo("nested/deeper/a.jpg","2024:02:29",false);
+  fs::create_directory_symlink(root, root / "nested" / "loop");
+  fs::create_symlink(root / "a.jpg", root / "linked.jpg");
   std::ofstream(root/"not-image.txt") << "not a picture";
   auto *w=CreateMainWindow(Preferences{}, {}, {}, false, {}, false);
   BMessage layout(kWorkspace);
@@ -81,19 +85,22 @@ void Run(BApplication &app, const fs::path &root) {
   w->MessageReceived(&layout);
   auto &pane=dynamic_cast<Listi::PanelTools *>(w->FindView("first panel tools"))->Files();
   w->Show();
-  auto openCalendar = [&](const fs::path &folder, const char *expectedStatus) {
+  auto openCalendar = [&](const fs::path &folder, const char *expectedStatus,
+                          uint32 command = kPhotoCalendar) {
+    const char *title = command == kPhotoCalendarRecursive
+        ? "Photo calendar including subfolders" : "Photo calendar";
     w->Lock(); pane.Navigate(folder.c_str()); w->Unlock();
-    Wait(w,"View > Photo calendar", [&] {
+    Wait(w,title, [&] {
       if (pane.IsScanning() || pane.Path()!=folder) return false;
       pane.FocusList(); w->MenusBeginning();
-      auto *item=dynamic_cast<BMenuBar *>(w->FindView("menu"))->FindItem(kPhotoCalendar);
+      auto *item=dynamic_cast<BMenuBar *>(w->FindView("menu"))->FindItem(command);
       return item && item->IsEnabled() && static_cast<BInvoker *>(item)->Invoke()==B_OK;
     });
     BWindow *calendar=nullptr;
     Wait(w,"calendar window",[&]{
       for (int i=0;i<app.CountWindows();++i) {
         auto *win=app.WindowAt(i);
-        if (win && std::string(win->Title())=="Photo calendar") calendar=win;
+        if (win && std::string(win->Title())==title) calendar=win;
       }
       return calendar!=nullptr;
     });
@@ -166,6 +173,20 @@ void Run(BApplication &app, const fs::path &root) {
                   {"Unknown",{"bad.jpg","none.jpg"}}});
   groups("Year",{{"2024",{"a.jpg","b.jpg","c.jpg"}},{"2025",{"d.jpg"}},{"Unknown",{"bad.jpg","none.jpg"}}});
   calendar->Lock();calendar->Quit();
+
+  calendar = openCalendar(root, "7 images", kPhotoCalendarRecursive);
+  calendar->Lock();
+  dates = dynamic_cast<BListView *>(calendar->FindView("capture dates"));
+  files = dynamic_cast<BListView *>(calendar->FindView("calendar images"));
+  preview = dynamic_cast<ImagePreview *>(calendar->FindView("inspector"));
+  period = dynamic_cast<BMenuField *>(calendar->FindView("calendar period"));
+  calendar->Activate();
+  calendar->Unlock();
+  groups("Day",{{"2024-02-28",{"b.jpg"}},{"2024-02-29",{"a.jpg","nested/deeper/a.jpg"}},
+                {"2024-03-01",{"c.jpg"}},{"2025-02-28",{"d.jpg"}},{"Unknown",{"bad.jpg","none.jpg"}}});
+  calendar->Lock();calendar->Quit();
+  calendar = openCalendar(root, "6 images");
+  calendar->Lock();calendar->Quit();
   const auto single = root / "single", empty = root / "empty";
   fs::create_directory(single);
   fs::create_directory(empty);
@@ -180,7 +201,7 @@ void Run(BApplication &app, const fs::path &root) {
     Require(Bytes(root/name)==bytes && stat((root/name).c_str(),&st)==0 && st.st_mtime==946684800,
             "photo bytes or mtime changed");
   }
-  puts("PASS all six source files unchanged; non-photo excluded");
+  puts("PASS all source photos unchanged; non-photo and symbolic links excluded");
   w->Lock();w->Quit();
 }
 int main() {

@@ -34,7 +34,7 @@ retry in the same dialog to open just the remaining ones. Opening a set does not
 shells, repeat file operations or overwrite the saved set. If a folder is
 unavailable, reconnect its volume and reload, or enter another location.
 
-Select local files and choose **Files > Copy to window…** to copy to the
+Select local files and choose **Files > Transfer and clipboard > Copy to window…** to copy to the
 active file panel of another window. The chooser shows each window's name,
 ID and current writable local folder. Navigation after ordering the copy
 does not redirect it. Search results and virtual locations are not destinations.
@@ -84,7 +84,9 @@ While browsing files, use **Command+Option+T** for a new tab, **Command+Option+[
 
 ## Independent file windows
 
-Choose **Files > New window** (Command+Shift+N) to browse the active folder in another native window. The new browser uses the saved workspace layout and starts its own history, selection, filter and operation queue; Command+N still creates a folder. Choose **Open in new window** from Files or a folder’s context menu to start in the selected folder. The windows can show the same location, and Haiku’s usual Stack & Tile controls work on them.
+Choose **Files > Windows > New window** (Command+Shift+N) to browse the active folder in another native window. The new browser uses the saved workspace layout and starts its own history, selection, filter and operation queue; Command+N still creates a folder. Choose **Files > Windows > Open in new window** to start in the selected folder. The windows can show the same location, and Haiku’s usual Stack & Tile controls work on them.
+
+Right-click a folder and choose **Open in > New tab** to make that folder the active tab in the panel you clicked. Your original tab stays open and the other panel does not change. Choose **Open in > New window** for a separate window, or **Open** to use the current tab.
 
 ![Field notes and Publication window title tabs sharing one frame](../../screenshots/stack.png)
 
@@ -112,11 +114,14 @@ still work without changing any settings.
 - **Action buttons:** remove buttons you rarely use and move the others into
   your preferred order. Removing a button does not remove its menu command
   or keyboard shortcut.
-- **Toolbars:** edit an ordered collection of named button bars. For example,
+- **Toolbars:** **File actions** is the default bar. You can also create named bars
+  with built-in commands and your own saved selection actions. For example,
   select **File actions**, choose **Between panels** and click **Update toolbar**.
-  Enter **Foto**, choose **Top**, and click **New toolbar**. Pick a command and
-  click **Add button** for each button you want. An optional label belongs only
-  to that occurrence. **Move to toolbar** preserves its identity; removing a
+  Click **New toolbar** to start with a blank name and no buttons. Enter **Foto**,
+  choose **Top**, then pick a command and click **Add button** for each button
+  you want. **Create toolbar** adds Foto to the workspace draft; **Cancel new
+  toolbar** leaves File actions unchanged. Click **Save** to apply the draft.
+  An optional button label belongs only to that occurrence. **Move to toolbar** preserves its identity; removing a
   button does not delete its command. Use **Earlier** and **Later** to change
   order without dragging. Top, bottom, left, right and between are available;
   between uses the bottom in a single-panel workspace.
@@ -138,7 +143,7 @@ still work without changing any settings.
   above tree**, **Shelf**, **Recent folders**, or **Hide sidebar**. To bring a hidden sidebar back
   in its last mode, right-click an empty area of the file panel and choose
   **Show sidebar**. Choices are remembered separately for each sidebar.
-  **Recent folders** lists successful visits in this panel during the current session, most recent first. Click a location to return to it.
+  **Recent folders** lists successful visits in this panel during the current session, most recent first by default. Choose **Most visited first** to rank these folders by visit count instead. Click a location to return to it.
   Right-click a folder in the file panel or tree and choose **Add to shortcuts…**.
   Right-click a shortcut in the sidebar and choose **Remove shortcut**, or
   right-click it under **Go > Places**. Both use the same saved destinations.
@@ -158,11 +163,9 @@ discards both. **Reset layout**, followed by **Save**, restores the standard lay
 without deleting named profiles, folder-specific views, colors or application
 choices.
 
-<a id="commander-shortcuts"></a>
+## Commander shortcuts
 
-## Peek inside a folder
-
-Select a local folder and choose **Listi > Peek inside folder…** to see up to 12 immediate entries without opening it. Close the preview with Escape or its close button. Folder links are not followed.
+Select a local folder and choose **Listi > Panels and folders > Peek inside folder…**; close the preview with Escape or its close button. With Commander shortcuts enabled and the file list focused, point at a local folder and hold **F3** to peek at up to 12 immediate entries. Release F3 to dismiss the preview without navigating, selecting the folder or moving the list. Folder links are not followed.
 
 Peek shows a small album cover beside that same list when it finds usable local
 artwork. It checks cover, folder and front images before supported embedded
@@ -177,3 +180,10 @@ the files.
 To learn keyboard equivalents, enable **Show keyboard shortcuts after mouse actions** in
 **Listi > Settings… > Workflow**. A short hint appears in the browser after you click a
 supported command with a shortcut. It does not take focus. The option is off by default.
+
+Enable **Commander shortcuts (F3, F5 to F8)** in **Listi > Settings… > Workflow**.
+In the focused file list, F5 copies to the other panel, F6 moves to the other
+panel, F7 opens the new-folder prompt, and F8 opens the normal **Move to
+Trash** flow. The same selection, destination and confirmation rules apply as
+for the Files menu. The option is off by default and leaves modified keys,
+text fields and focused terminals unchanged.

@@ -33,6 +33,9 @@ namespace {
 std::string copyFolder;
 std::atomic<bool> holdNextStat{false}, chooseDestination{false};
 sem_id statEntered, releaseStat;
+enum class ContextChoice { Detach, InspectFile, NewWindow, NewTab };
+ContextChoice contextChoice = ContextChoice::Detach;
+bool contextShapeOK = false;
 }
 extern "C" int __real_stat(const char *, struct stat *);
 extern "C" int __wrap_stat(const char *path, struct stat *info) {
@@ -45,6 +48,24 @@ extern "C" int __wrap_stat(const char *path, struct stat *info) {
 extern "C" BMenuItem *__real__ZN10BPopUpMenu2GoE6BPointbbb(BPopUpMenu *, BPoint, bool, bool, bool);
 extern "C" BMenuItem *__wrap__ZN10BPopUpMenu2GoE6BPointbbb(
     BPopUpMenu *menu, BPoint at, bool deliver, bool open, bool asynchronous) {
+  if (std::strcmp(menu->Name(), "File actions") == 0 && contextChoice != ContextChoice::Detach) {
+    auto *open = menu->FindItem("Open");
+    auto *group = menu->FindItem("Open in");
+    contextShapeOK = open && open->Menu() == menu && open->IsEnabled() &&
+                     !menu->FindItem("Open in new window");
+    if (contextChoice == ContextChoice::InspectFile) {
+      contextShapeOK &= !group && menu->FindItem("Open with...");
+      return nullptr;
+    }
+    BMenu *submenu = group ? group->Submenu() : nullptr;
+    auto *windowItem = submenu ? submenu->ItemAt(0) : nullptr;
+    auto *tabItem = submenu ? submenu->ItemAt(1) : nullptr;
+    contextShapeOK &= submenu && group->Menu() == menu && submenu->CountItems() == 2 &&
+                      windowItem && windowItem->IsEnabled() && !strcmp(windowItem->Label(), "New window") &&
+                      tabItem && tabItem->IsEnabled() && !strcmp(tabItem->Label(), "New tab");
+    if (!contextShapeOK) return nullptr;
+    return contextChoice == ContextChoice::NewWindow ? windowItem : tabItem;
+  }
   if (std::strcmp(menu->Name(), "File actions") == 0 ||
       std::strcmp(menu->Name(), "Folder actions") == 0)
     return menu->FindItem("Detach to Einn");
@@ -251,6 +272,75 @@ void CheckContextDetach() {
   Check(Wait([&] { return !owner.IsValid(); }), "context menu fixture closes");
 }
 
+void CheckOpenIn(Workspace layout) {
+  char temp[] = "/boot/home/Listi-open-in-XXXXXX";
+  Check(mkdtemp(temp), "create disposable Open in fixture");
+  const std::string parent(temp), child = parent + "/clicked", peer = parent + "/other";
+  const std::string file = parent + "/note.txt", guard = peer + "/guard.txt";
+  Check(!mkdir(child.c_str(), 0700) && !mkdir(peer.c_str(), 0700), "create distinct test folders");
+  std::ofstream(file) << "file";
+  std::ofstream(guard) << "guard";
+  Preferences prefs;
+  prefs.workspace = layout;
+  std::string opened;
+  auto captureWindow = [&](BrowserRequest request) { opened = request.path; return true; };
+  auto *window = CreateMainWindow(prefs, {}, {}, false, {}, false, {}, captureWindow);
+  BMessenger owner(window);
+  auto *first = static_cast<PanelTools *>(window->FindView("first panel tools"));
+  auto *second = static_cast<PanelTools *>(window->FindView("second panel tools"));
+  const bool einn = layout == Workspace::einn;
+  auto &clicked = *(einn ? first : second);
+  auto &other = *(einn ? second : first);
+  clicked.Files().Navigate(parent.c_str());
+  other.Files().Navigate(peer.c_str());
+  window->Show();
+  Check(Wait([&] { return With(owner, [&](BWindow &) {
+    return clicked.Files().SelectionRevision() >= 0 && other.Files().SelectionRevision() >= 0 &&
+           parent == clicked.Files().Path() && peer == other.Files().Path();
+  }); }), "load distinct clicked and opposite panels");
+  const auto original = clicked.FolderBar().ActiveId(), opposite = other.FolderBar().ActiveId();
+  Check(With(owner, [&](BWindow &w) {
+    if (other.Files().MatchPattern("guard.txt", true) != 1) return false;
+    contextChoice = ContextChoice::InspectFile;
+    contextShapeOK = false;
+    clicked.Files().ContextMenu(file, BPoint(90, 95));
+    if (!contextShapeOK) return false;
+    BMessage activate(kActivate);
+    activate.AddInt32("pane", 0); // Left active before the dual layout's right-click.
+    w.MessageReceived(&activate);
+    if (!first->Files().IsSource()) return false;
+    contextChoice = ContextChoice::NewWindow;
+    contextShapeOK = false;
+    clicked.Files().ContextMenu(child, BPoint(90, 95));
+    return contextShapeOK && opened == child && clicked.FolderBar().Count() == 1 &&
+           clicked.FolderBar().ActiveId() == original && parent == clicked.Files().Path();
+  }), "plain file has no Open in; folder New window requests the clicked folder without navigating");
+  Check(With(owner, [&](BWindow &w) {
+    BMessage activate(kActivate);
+    activate.AddInt32("pane", 0);
+    w.MessageReceived(&activate);
+    opened.clear();
+    contextChoice = ContextChoice::NewTab;
+    contextShapeOK = false;
+    clicked.Files().ContextMenu(child, BPoint(90, 95));
+    contextChoice = ContextChoice::Detach;
+    return contextShapeOK && opened.empty();
+  }), "choose New tab through the folder context menu");
+  Check(Wait([&] { return With(owner, [&](BWindow &) {
+    const auto originalTab = clicked.FolderBar().CopyTab(original);
+    return clicked.Files().SelectionRevision() >= 0 && clicked.Files().IsSource() &&
+           clicked.FolderBar().Count() == 2 && clicked.FolderBar().ActiveId() != original &&
+           clicked.Files().Path() == child && originalTab && originalTab->state.location == parent &&
+           other.FolderBar().Count() == 1 && other.FolderBar().ActiveId() == opposite &&
+           other.Files().Path() == peer && other.Files().Selected() == std::vector<std::string>{guard};
+  }); }), einn ? "Einn opens the clicked folder in a new active tab without changing the original or hidden pane"
+              : "right panel opens the clicked folder in a new active tab and preserves the original and left panel");
+  owner.SendMessage(B_QUIT_REQUESTED);
+  Check(Wait([&] { return !owner.IsValid(); }), "Open in fixture closes");
+  Check(!unlink(file.c_str()) && !unlink(guard.c_str()) && !rmdir(child.c_str()) &&
+        !rmdir(peer.c_str()) && !rmdir(parent.c_str()), "fixture contents and directories remain intact");
+}
+
 void CheckCopyWindows() {
   char temp[] = "/boot/home/Listi-copy-window-XXXXXX";
   Check(mkdtemp(temp), "create disposable copy-window fixture");
@@ -343,6 +433,16 @@ int main() {
   Name(preview, "Project");
   Check(HasTitle(preview, "Project · Listi"), "another window accepts the same alias");
 
+  file.SendMessage(kOpenDecisions);
+  auto decisions = Dialog("Pending job decisions");
+  Check(With(decisions, [&](BWindow &w) {
+    auto *list = dynamic_cast<BListView *>(w.FindView("open windows"));
+    auto *show = dynamic_cast<BButton *>(w.FindView("Show decision"));
+    return list && list->CountItems() == 0 && show && !show->IsEnabled();
+  }), "idle windows are not offered as pending decisions");
+  decisions.SendMessage(B_QUIT_REQUESTED);
+  Check(Wait([&] { return !decisions.IsValid(); }), "decision list closes independently");
+
   file.SendMessage(kOpenWindowOverview);
   auto overview = Dialog("Open windows");
   Check(Wait([&] { return With(overview, [&](BWindow &w) {
@@ -405,4 +505,6 @@ int main() {
   CheckCopyWindows();
   CheckMoveToWindow();
   CheckContextDetach();
+  CheckOpenIn(Workspace::tviskipt);
+  CheckOpenIn(Workspace::einn);
 }

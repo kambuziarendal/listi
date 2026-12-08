@@ -58,19 +58,21 @@ struct ScanMount {
   }
 };
 // Only the board's exact, terminated BFS strings identify a lane.
-int ReadBoardLane(BNode &node) {
+const char *BoardStatusCell(BNode &node, bool &folderHasStoredStatus) {
   attr_info info;
   const auto result = node.GetAttrInfo(Listi::kBoardStatus, &info);
   if (result == B_ENTRY_NOT_FOUND)
-    return 0;
+    return "";
+  if (result == B_OK) folderHasStoredStatus = true;
   char bytes[sizeof("In review")];
   if (result != B_OK || info.type != B_STRING_TYPE || info.size <= 0 ||
       info.size > off_t(sizeof(bytes)) ||
       node.ReadAttr(Listi::kBoardStatus, info.type, 0, bytes, info.size) != info.size)
-    return -1;
+    return "Unrecognized";
   if (bytes[info.size - 1] != 0)
-    return -1;
-  return Listi::NamedBoardLane(std::string_view(bytes, size_t(info.size - 1)));
+    return "Unrecognized";
+  const int lane = Listi::NamedBoardLane(std::string_view(bytes, size_t(info.size - 1)));
+  return lane < 0 ? "Unrecognized" : Listi::kBoardLanes[lane];
 }
 
 void ReadLocalIcon(const entry_ref &ref, int32 pixels, BMessage &row) {
@@ -358,14 +360,15 @@ public:
     };
     bool hintPossible = false;
     std::vector<std::string> hintLeaves;
-    bool boardVolume = false;
+    bool boardVolume = false, folderHasStoredStatus = false;
     bool checkColumnPresets = false;
     const bool musicFields = m->GetBool("musicFields", false);
     int64 regularFiles = 0, audioFiles = 0, mailFiles = 0;
     std::string inspectionWarning, scanError;
     auto row = [&](const char *full, const char *label, bool parent = false,
                    int directory = -1, const struct stat *opened = nullptr,
-                   const Listi::DiskListing *disk = nullptr, const ScanMount *mount = nullptr) {
+                   const Listi::DiskListing *disk = nullptr, const ScanMount *mount = nullptr,
+                   const BVolume *volume = nullptr) {
       if (deliveryFailed || generation->load() != serial ||
           Listi::InterruptedVolumes().Contains(full)) {
         if (directory >= 0) hintPossible = false;
@@ -426,12 +429,22 @@ public:
           item.AddInt64("size", st.st_size) != B_OK ||
           (!link && !dir && !S_ISREG(st.st_mode) && item.AddBool("sizeKnown", false) != B_OK) ||
           item.AddInt64("date", st.st_mtime) != B_OK ||
+          item.AddInt32("nativeModifiedNanos", st.st_mtim.tv_nsec) != B_OK ||
+          item.AddInt64("nativeChanged", st.st_ctim.tv_sec) != B_OK ||
+          item.AddInt32("nativeChangedNanos", st.st_ctim.tv_nsec) != B_OK ||
           item.AddBool("modifiedKnown", true) != B_OK) {
         deliveryFailed = true;
         return;
       }
-      if (disk && st.st_dev == disk->mountedDevice && !disk->protectedVolume &&
-          !disk->partition.WriteTo(item)) {
+      if (volume && st.st_dev == volume->Device() && volume->IsReadOnly() &&
+          item.AddBool("readOnlyVolume", true) != B_OK) {
+        deliveryFailed = true;
+        return;
+      }
+      // A boot partition still sorts with disks, but carries no unmount action.
+      if (disk && st.st_dev == disk->mountedDevice &&
+          (item.AddBool("partitionVolume", true) != B_OK ||
+           (!disk->protectedVolume && !disk->partition.WriteTo(item)))) {
         deliveryFailed = true;
         return;
       }
@@ -480,8 +493,7 @@ public:
             std::string cell;
             if (!strcmp(key, Listi::kBoardStatus)) {
               if (boardVolume && S_ISREG(st.st_mode)) {
-                const int lane = same ? ReadBoardLane(node) : -1;
-                cell = lane < 0 ? "Unrecognized" : Listi::kBoardLanes[lane];
+                cell = same ? BoardStatusCell(node, folderHasStoredStatus) : "Unrecognized";
                 type = B_STRING_TYPE;
               }
             } else {
@@ -657,13 +669,15 @@ public:
           const auto disk = mounted.find(volume.Device());
           const ScanMount scope(volume.Device(), p.Path());
           row(p.Path(), name, false, -1, nullptr,
-              disk != mounted.end() ? &disk->second : nullptr, &scope);
+              disk != mounted.end() ? &disk->second : nullptr, &scope, &volume);
         }
       }
     } else {
       char resolved[PATH_MAX];
       if (!realpath(path.String(), resolved)) {
         scanError = strerror(errno);
+      } else if (m->HasInt64("expectedFolderDevice") && path != resolved) {
+        scanError = "Linked folder path changed before opening.";
       } else if (Listi::InterruptedVolumes().Contains(resolved)) {
         scanError = Listi::kUnavailableVolumeText;
       } else {
@@ -676,6 +690,15 @@ public:
         else {
           struct stat opened;
           const bool identified = fstat(dirfd(dir), &opened) == 0;
+          if (m->HasInt64("expectedFolderDevice") &&
+              (!identified || opened.st_dev != m->GetInt64("expectedFolderDevice", -1) ||
+               int64(opened.st_ino) != m->GetInt64("expectedFolderNode", -1))) {
+            closedir(dir);
+            done.AddString("path", path);
+            done.AddString("error", "Linked folder changed before opening.");
+            Complete(done, serial);
+            return;
+          }
           const ScanMount mount(identified ? opened.st_dev : -1, path.String());
           if (identified) {
             fs_info info;
@@ -807,6 +830,8 @@ public:
         if (audioFiles > regularFiles / 2) done.AddUInt32("columnPreset", kMusicColumns);
         else if (mailFiles > regularFiles / 2) done.AddUInt32("columnPreset", kMailColumns);
       }
+      if (folderHasStoredStatus && done.AddBool("storedBoardStatus", true) != B_OK)
+        scanError = "Incomplete directory listing. Reload to try again.";
       if (scanError.empty())
         done.AddInt64("rowTotal", total);
       else

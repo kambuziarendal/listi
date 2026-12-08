@@ -7,6 +7,7 @@
 #include <memory>
 #include <thread>
 #include <string>
+#include <string_view>
 #include <vector>
 namespace Listi {
 enum class CompareState {
@@ -20,11 +21,17 @@ enum class CompareState {
   DirectoryMatch,
   LinkMatch,
   Unverified,
-  Error
+  Error,
+  PermissionsDifferent,
+  ModificationTimesDifferent,
+  PermissionsAndModificationTimesDifferent,
+  LinkTargetDifferent,
+  PotentialCaseCollision
 };
 enum class ComparePlan {
   None,
   CopyFile,
+  CopyAlongside,
   MissingFolder,
   MissingLocalFile,
   LocalNotListed,
@@ -32,20 +39,31 @@ enum class ComparePlan {
   KeepLeft,
   Conflict,
   UncheckedContent,
-  Review
+  Review,
+  CreateEmptyFolder
 };
 enum class ComparePlanScope { NotLocal, Local, ZipToLocal, FtpToLocal, GitHubToLocal, Overlapping };
 struct ComparedFolder {
   std::string path, canonical;
   dev_t device = -1;
   ino_t node = -1;
+#ifdef __HAIKU__
+  timespec created {};
+#endif
 };
 class PinnedDirectory;
 struct ComparedFile {
   FileEntry remoteEntry;
-  struct stat revision {};
+  struct stat revision {}, originalTarget {};
   std::vector<std::shared_ptr<const PinnedDirectory>> sourceParents, destinationParents;
   std::vector<std::string> missingFolders; // Relative to the destination comparison root.
+};
+struct ComparedEmptyFolder {
+  struct stat revision {};
+  std::shared_ptr<const PinnedDirectory> sourceRoot, sourceFolder, destinationParent;
+};
+struct ComparedFilePair {
+  struct stat leftRevision, rightRevision;
 };
 struct CompareEntry {
   std::string relative, left, right, leftHash, rightHash, detail;
@@ -53,19 +71,46 @@ struct CompareEntry {
   int64_t leftBytes = -1, rightBytes = -1;
   ComparePlan plan = ComparePlan::None;
   std::shared_ptr<const ComparedFile> copyFile;
+  std::shared_ptr<const ComparedFile> syncNewFile; // Pinned new-name candidate, in either direction.
   std::string copyOutcome;
+  std::shared_ptr<const ComparedEmptyFolder> emptyFolder;
+  std::shared_ptr<const ComparedFilePair> inspectionPair;
+  bool regularFileWithMissingPeer = false; // Ordinary local inventory, regardless of content verification.
+  std::string OutputRelative() const { return plan == ComparePlan::CopyAlongside ? relative + ".incoming" : relative; }
+};
+enum class ModificationTimeCheck { Off = -1, Exact = 0, OneSecond = 1, TwoSeconds = 2 };
+struct CompareCriteria {
+  bool checksum = false;
+  std::string ignoreGlob, ignoreDirectoryGlob;
+  bool comparePermissions = false;
+  ModificationTimeCheck modificationTimes = ModificationTimeCheck::Off;
+  void Validate() const;
 };
 struct CompareRequest {
   std::string left, right;
   bool checksum = false;
   size_t entryLimit = 100000;
-  bool rightToLeft = false, collectGhosts = false;
+  bool rightToLeft = false, collectGhosts = false, projectCopies = false;
+  std::string ignoreGlob = {}, ignoreDirectoryGlob = {}; // Local name patterns.
+  bool comparePermissions = false;
+  ModificationTimeCheck modificationTimes = ModificationTimeCheck::Off;
+
+  CompareCriteria Criteria() const {
+    return {checksum, ignoreGlob, ignoreDirectoryGlob, comparePermissions, modificationTimes};
+  }
+  void SetCriteria(const CompareCriteria &criteria) {
+    checksum = criteria.checksum;
+    ignoreGlob = criteria.ignoreGlob;
+    ignoreDirectoryGlob = criteria.ignoreDirectoryGlob;
+    comparePermissions = criteria.comparePermissions;
+    modificationTimes = criteria.modificationTimes;
+  }
 };
 struct CompareResult {
   std::vector<CompareEntry> entries;
   ComparedFolder leftFolder, rightFolder;
   GhostSnapshot ghosts;
-  bool rightToLeft = false;
+  bool rightToLeft = false, projectCopies = false;
   bool ftpRowsValidated = false; // Both visible inventories were read and rechecked.
   bool CanCopy() const { return HasCopyPlan() && (complete || ftpRowsValidated); }
   bool HasPlan() const { return HasCopyPlan() || planScope == ComparePlanScope::GitHubToLocal; }
@@ -76,8 +121,12 @@ struct CompareResult {
   const ComparedFolder &Source() const { return rightToLeft ? rightFolder : leftFolder; }
   const ComparedFolder &Destination() const { return rightToLeft ? leftFolder : rightFolder; }
   std::string gitHubTreeIdentity; // Selected folder tree ID and account generation.
+  std::string ignoreGlob, ignoreDirectoryGlob;
+  size_t ignored = 0, ignoredDirectories = 0; // Relative paths excluded on both sides.
+  bool HasExclusions() const { return !ignoreGlob.empty() || !ignoreDirectoryGlob.empty(); }
   std::string zipVersion; // Nonempty only for a ZIP-to-local plan.
-  bool complete = false, cancelled = false, checksum = false;
+  bool complete = false, cancelled = false, checksum = false, comparePermissions = false;
+  ModificationTimeCheck modificationTimes = ModificationTimeCheck::Off;
   size_t different = 0, verified = 0, sizeOnly = 0, unverified = 0;
   std::string error;
   ComparePlanScope planScope = ComparePlanScope::NotLocal;
@@ -88,13 +137,17 @@ struct CompareRows {
 };
 CompareRows SelectCompareRows(const CompareResult &, bool showMatches,
                               size_t limit);
-CompareResult CompareFolders(const CompareRequest &,
-                             const TransferControl & = {});
+enum class BaselineName { NoBaseline, Paired, Untracked };
+using BaselineLookup = std::function<BaselineName(const CompareResult &, std::string_view)>;
+CompareResult CompareFolders(const CompareRequest &, const TransferControl & = {},
+                             const BaselineLookup & = {});
 struct ComparedCopyBatch {
   std::map<std::string, std::shared_ptr<const PinnedDirectory>> createdFolders;
 };
 std::string CopyComparedFile(const CompareResult &, size_t index, const TransferControl &,
-                             ComparedCopyBatch *batch = nullptr);
+                             ComparedCopyBatch *batch = nullptr, bool *confirmedSync = nullptr);
+std::string CreateComparedEmptyFolder(const CompareResult &, size_t index,
+                                      const TransferControl & = {});
 const char *CompareLabel(CompareState);
 const char *ComparePlanLabel(ComparePlan);
 bool CompareMatch(CompareState);

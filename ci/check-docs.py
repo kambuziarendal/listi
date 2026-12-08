@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check tracked Markdown destinations and the current public package link, offline."""
 
+import csv
+import hashlib
 import argparse
 import os
 from pathlib import Path
@@ -89,13 +91,94 @@ def check_version(root):
     arch = re.search(r'^architecture\s+(\S+)\s*$', info, re.M)
     if not (make and version and arch and re.fullmatch(re.escape(make[1]) + r'-[1-9]\d*', version[1])):
         return ['PackageInfo version/architecture or Makefile VERSION is missing or inconsistent']
-    expected = (f'https://github.com/kambuziarendal/listi/releases/download/v{version[1]}/'
-                f'Listi-{version[1]}-{arch[1]}.hpkg')
+    # Test packages have their own revision; the download link still names the published build.
+    published = re.search(r'^PUBLIC_PACKAGE_VERSION\s*:?=\s*(\S+)\s*$', (root / 'Makefile').read_text(), re.M)
+    if published and not re.fullmatch(re.escape(make[1]) + r'-[1-9]\d*', published[1]):
+        return ['Invalid public package version in Makefile']
+    public_version = published[1] if published else version[1]
+    expected = (f'https://github.com/kambuziarendal/listi/releases/download/v{public_version}/'
+                f'Listi-{public_version}-{arch[1]}.hpkg')
     urls = [u for u in destinations(markdown((root / 'README.md').read_text()))
             if urlsplit(u).path.endswith('.hpkg')]
     if not urls or any(u != expected for u in urls):
         return [f'README.md: expected the current HPKG link {expected}']
     return []
+
+
+def receipt_identity(path):
+    fields = {}
+    for line in path.read_text(encoding='utf-8').splitlines():
+        cells = [cell.strip() for cell in line.strip().split('|')]
+        if len(cells) != 4 or cells[0] or cells[-1]:
+            continue
+        label, value = cells[1:3]
+        if label in ('Installed package SHA-256', 'Build source'):
+            if label in fields:
+                return None
+            fields[label] = value
+    digest = re.fullmatch(r'`([0-9a-f]{64})`', fields.get('Installed package SHA-256', ''))
+    source = re.fullmatch(r'\[[^]]+\]\(https://github\.com/kambuziarendal/listi/tree/([0-9a-f]{40})\)(?:; .*)?',
+                          fields.get('Build source', ''))
+    return (digest[1], source[1]) if digest and source else None
+
+
+def distributed_test_errors(root, tracked):
+    ledger = 'docs/feature-evidence.tsv'
+    if ledger not in tracked:
+        return []
+    errors = []
+    digests = {}
+    identities = {}
+    with (root / ledger).open(encoding='utf-8', newline='') as stream:
+        for row in csv.DictReader(stream, delimiter='\t'):
+            artifact = row.get('artifact') or ''
+            receipt = row.get('receipt') or ''
+            if row['status'] != 'distributed-test' and not (artifact or receipt):
+                continue
+            if (row['status'] != 'distributed-test' or not row['feature'] or not row['user_path']
+                    or row['public_hpkg_sha256'] or not re.fullmatch(r'[0-9a-f]{40}', row['source_revision'] or '')
+                    or not re.fullmatch(r'testing/packages/[^/]+\.hpkg', artifact)
+                    or not re.fullmatch(r'testing/evidence/[^/]+\.md', receipt)
+                    or any(p not in tracked or not (root / p).is_file() for p in (artifact, receipt))):
+                errors.append(f'{ledger}: incomplete distributed-test record for {row["feature"]}')
+                continue
+            if artifact not in digests:
+                digests[artifact] = hashlib.sha256((root / artifact).read_bytes()).hexdigest()
+            if digests[artifact] != row['tested_hpkg_sha256']:
+                errors.append(f'{ledger}: {row["feature"]}: tested digest does not match {artifact}')
+            if receipt not in identities:
+                identities[receipt] = receipt_identity(root / receipt)
+            if identities[receipt] != (row['tested_hpkg_sha256'], row['source_revision']):
+                errors.append(f'{ledger}: {row["feature"]}: package digest or source does not match {receipt}')
+    return errors
+
+
+def release_claim_errors(root, tracked):
+    page = 'docs/feature-status.md'
+    ledger = 'docs/feature-evidence.tsv'
+    if page not in tracked:
+        return []
+    claims = set()
+    in_table = False
+    for line in markdown((root / page).read_text(encoding='utf-8')).splitlines():
+        if '|' not in line:
+            in_table = False
+            continue
+        cells = [value.strip() for value in line.strip().strip('|').split('|')]
+        if cells == ['Feature', 'Status']:
+            in_table = True
+        elif in_table and len(cells) == 2 and cells[1].casefold() == 'released':
+            claims.add(cells[0])
+    if claims and ledger in tracked and (root / ledger).is_file():
+        with (root / ledger).open(encoding='utf-8', newline='') as stream:
+            for entry in csv.DictReader(stream, delimiter='\t'):
+                tested = (entry.get('tested_hpkg_sha256') or '').lower()
+                public = (entry.get('public_hpkg_sha256') or '').lower()
+                if (entry.get('status') == 'released' and tested == public
+                        and re.fullmatch('[0-9a-f]{64}', tested)
+                        and all((entry.get(key) or '').strip() for key in ('source_revision', 'user_path'))):
+                    claims.discard(entry.get('feature'))
+    return [f'{page}: unsupported release claim for {feature}' for feature in sorted(claims)]
 
 
 def main():
@@ -109,6 +192,8 @@ def main():
                        and not f.startswith(('src/vendor/', 'tests/fixtures/')))
     tracked = files.union(str(p) for f in files for p in Path(f).parents)
     errors = check_links(root, tracked, documents) + check_version(root)
+    errors.extend(release_claim_errors(root, files))
+    errors.extend(distributed_test_errors(root, files))
     if not errors:
         # The source can have a valid link to a file that packaging forgot.
         # Use the same staging step as the real HPKG; no Haiku tools required.
@@ -117,6 +202,17 @@ def main():
             subprocess.run(['sh', 'packaging/stage-docs.sh', stage], cwd=root, check=True)
             packaged = [f for f in documents if '/' not in f or f.startswith('docs/')]
             errors += check_links(stage, tracked, packaged)
+            info = (root / 'PackageInfo').read_text()
+            version = re.search(r'^version\s+(\S+)', info, re.M)[1]
+            arch = re.search(r'^architecture\s+(\S+)', info, re.M)[1]
+            expected = f'pkgman install ./Listi-{version}-{arch}.hpkg'
+            commands = re.findall(r'`(pkgman install \./Listi-[^`]+\.hpkg)`',
+                                  (stage / 'README.md').read_text())
+            if commands != [expected]:
+                errors.append(f'Packaged README.md: expected the install command {expected}')
+            requires = re.search(r'^requires\s*\{([^}]*)\}', info, re.M)
+            if not requires or 'lib:libarchive >= 13' not in map(str.strip, requires[1].splitlines()):
+                errors.append('PackageInfo: requires must declare lib:libarchive >= 13')
     for error in errors:
         print(error, file=sys.stderr)
     if not errors:

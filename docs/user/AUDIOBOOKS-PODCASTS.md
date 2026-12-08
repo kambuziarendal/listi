@@ -10,13 +10,11 @@ not guess their genre or subscribe to online feeds.
 
 ## Audiobooks
 
-![Audiobooks and authors in the local development build](../screenshots/audiobook-view.png)
-
-Choose an audiobook and then a part or chapter. The list uses the album title and
-author tags (album artist or artist when no author is recorded). Sources in
+Choose an audiobook and then a part or chapter. The list uses the album tag for the title and the author tag for the author
+(album artist or artist when no author is recorded). Sources in
 different audiobook directories stay separate; numbered CD/disc subdirectories
-belong to the parent audiobook. Without an album title, Listi uses the folder name, or
-the title/filename for a standalone M4B. Unknown authors are labeled as such.
+belong to the parent audiobook. Without an album tag, Listi uses the folder name, or
+the title/filename for an M4B or a file with embedded chapters. Unknown authors are labeled as such.
 Disc and track tags order the files; names such as “Part 2” and “Part 10”
 sort numerically. Readable embedded chapters appear in time order. An audiobook
 without a supported chapter table remains playable as a whole file.

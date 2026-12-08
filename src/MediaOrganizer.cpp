@@ -158,7 +158,14 @@ std::string OrganizerConflict(const OrganizePlan& plan) {
       return "Not a local directory: "+row.group;
     const auto target = Join(Join(plan.path,row.group),row.leaf);
     struct stat st{};
-    if (!lstat(target.c_str(),&st) || errno != ENOENT) return "Target unavailable: "+target;
+    if (lstat(target.c_str(), &st) == 0) {
+      const char* kind = S_ISREG(st.st_mode) ? "file" : S_ISDIR(st.st_mode) ? "folder" :
+                         S_ISLNK(st.st_mode) ? "symbolic link" : "special entry";
+      return "Target already exists (" + std::string(kind) + "): " + target;
+    }
+    const int lookupError = errno;
+    if (lookupError != ENOENT)
+      return "Cannot check target: " + target + " (" + std::strerror(lookupError) + ")";
   }
   return {};
 }

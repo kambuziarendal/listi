@@ -7,6 +7,8 @@
 #include <Application.h>
 #include <Button.h>
 #include <Entry.h>
+#include <Node.h>
+#include <TypeConstants.h>
 #include <ListView.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
@@ -63,8 +65,58 @@ template<class F> static void Wait(BWindow *window, const char *label, F ready) 
   abort();
 }
 
+static void CheckPhotoSidecars(const fs::path &root) {
+  fs::create_directories(root / "A");
+  fs::create_directory(root / "B");
+  const auto first = root / "A/Frame.dng", second = root / "B/Frame.JPG";
+  const auto a = root / "A/Frame.XmP", b = root / "B/Frame.xmp";
+  std::ofstream(first) << "image payload"; std::ofstream(second) << "image payload";
+  std::ofstream(a) << "edits A"; std::ofstream(b) << "edits B";
+  std::ofstream(root / "B/frame.xmp") << "distractor";
+  auto comparison = [&] {
+    auto review = Listi::ReviewDuplicates({root.string()});
+    for (const auto &group : review.groups)
+      for (const auto &file : group)
+        if (file.path == second.string()) return file.xmpComparison;
+    return std::string();
+  };
+  assert(comparison() == "bytes differ from reference: " + b.string());
+  std::ofstream(b) << "edits A";
+  assert(comparison() == "bytes match reference: " + b.string());
+  fs::create_symlink(a, root / "B/Frame.XMP");
+  assert(comparison().find("not verified: multiple") == 0);
+  fs::remove(b);
+  assert(comparison().find("not verified:") == 0);
+  fs::remove(root / "B/Frame.XMP");
+  assert(comparison() == "none found");
+  puts("PASS photo XMP bytes, mixed extension case, distinct stem, missing, ambiguous and link sidecars.");
+}
+
+static void CheckFolderCoverage(const fs::path &root) {
+  const auto source = root / "source", archive = root / "archive";
+  fs::create_directories(source / "Album" / "Edits");
+  fs::create_directories(archive);
+  std::ofstream(source / "Album" / "photo") << "picture";
+  std::ofstream(source / "Album" / "Edits" / "sidecar") << "edits";
+  std::ofstream(source / "index") << "local index";
+  std::ofstream(archive / "renamed") << "picture";
+  const auto uncertain = archive / "unreadable";
+  std::ofstream(uncertain) << "other";
+  const auto coverage = [&] { return Listi::ReviewArchiveCoverage({source.string(), archive.string()}, {}); };
+  const auto complete = coverage();
+  assert(complete.find("Album/: 1 matched, 1 without a content match, 0 unknown.") != std::string::npos);
+  assert(complete.find("./: 0 matched, 1 without a content match, 0 unknown.") != std::string::npos);
+  assert(stat(uncertain.c_str(), &unreadable) == 0);
+  const auto incomplete = coverage();
+  unreadable = {};
+  assert(incomplete.find("Incomplete archive:") != std::string::npos);
+  assert(incomplete.find("Album/: 1 matched, 0 without a content match, 1 unknown.") != std::string::npos);
+  assert(incomplete.find("./: 0 matched, 0 without a content match, 1 unknown.") != std::string::npos);
+  puts("PASS per-folder coverage: nested sidecar, direct root file and unreadable archive.");
+}
+
 static void Exercise(BApplication &app) {
-  char scratch[] = "/tmp/listi-duplicates-XXXXXX";
+  char scratch[] = "/boot/home/listi-duplicates-XXXXXX";
   assert(mkdtemp(scratch));
   auto root = fs::canonical(scratch);
   auto left = root / "left", nested = left / "nested", right = root / "right";
@@ -88,6 +140,17 @@ static void Exercise(BApplication &app) {
   const auto firstEmpty = nested / "empty-a", secondEmpty = extra / "empty-b";
   std::ofstream{firstEmpty};
   std::ofstream{secondEmpty};
+  auto attribute = [](const fs::path &path, const char *name, type_code type, const char *value) {
+    BNode node(path.c_str());
+    assert(node.InitCheck() == B_OK && node.WriteAttr(name, type, 0, value, 4) == 4);
+  };
+  attribute(a, "QA:status", B_STRING_TYPE, "old");
+  attribute(b, "QA:status", B_STRING_TYPE, "new");
+  attribute(a, "QA:typed", B_RAW_TYPE, "old");
+  attribute(b, "QA:typed", B_STRING_TYPE, "old");
+  attribute(a, "QA:only", B_STRING_TYPE, "one");
+  attribute(b, "QA:extra", B_STRING_TYPE, "one");
+  for (const auto &path : {firstEmpty, secondEmpty}) attribute(path, "QA:control", B_STRING_TYPE, "one");
   const auto before = Inventory(root);
 
   BrowserRequest request;
@@ -196,6 +259,11 @@ static void Exercise(BApplication &app) {
       const auto at = text.find(match.string() + "    Modified: " + modified);
       assert(at != std::string::npos && text.find(match.string(), at + 1) == std::string::npos);
     }
+    const auto different = text.substr(text.find(b.string()));
+    assert(different.find("BFS attributes: differ from reference:") != std::string::npos);
+    for (const char *detail : {"QA:status (value differs)", "QA:typed (type differs)",
+                               "QA:only (missing)", "QA:extra (additional)"})
+      assert(different.find(detail) != std::string::npos);
     for (auto &excluded : {left / "different", right / "unique", left / "link", nameA, nameB})
       assert(text.find(excluded.string()) == std::string::npos);
     return true;
@@ -254,6 +322,7 @@ static void Exercise(BApplication &app) {
     return text.find("verified by SHA-256") != std::string::npos &&
            text.find(a.string()) != std::string::npos && text.find(b.string()) != std::string::npos &&
            text.find(firstEmpty.string()) != std::string::npos && text.find(secondEmpty.string()) != std::string::npos &&
+           text.find("BFS attributes: match reference") != std::string::npos &&
            text.find(firstFive.string()) == std::string::npos && text.find(secondFive.string()) == std::string::npos &&
            text.find((left / "different").string()) == std::string::npos &&
            text.find(nameA.string()) == std::string::npos && text.find(nameB.string()) == std::string::npos;
@@ -300,6 +369,8 @@ static void Exercise(BApplication &app) {
   catch (const Listi::Cancelled &) {}
   puts("PASS exact-name review: unequal bytes and sizes, case-sensitive entire filename, full paths, overlap, read-only inventory, mode reset, missing root and cancellation.");
   puts("PASS unreadable content, missing folder, replacement after hashing, unique-size file not read, cancellation.");
+  CheckPhotoSidecars(root / "sidecars");
+  CheckFolderCoverage(root / "coverage");
   fs::remove_all(root);
 }
 

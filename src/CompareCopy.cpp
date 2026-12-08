@@ -7,6 +7,7 @@
 #include "GitHubAccount.h"
 #include "GitHubEpoch.h"
 #include "ManifestFiles.h"
+#include "MountedVolumeScope.h"
 
 namespace Listi {
 namespace {
@@ -21,12 +22,136 @@ void CheckRoot(const ComparedFolder &root) {
 
 }
 
+bool CanUpdateComparedFile(const CompareResult &plan, size_t index) {
+  if (!plan.complete || !plan.checksum || plan.projectCopies || plan.HasExclusions() ||
+      plan.planScope != ComparePlanScope::Local || index >= plan.entries.size())
+    return false;
+  const auto &row = plan.entries[index];
+  if ((row.state != CompareState::ContentDifferent && row.state != CompareState::SizeDifferent) ||
+      !row.inspectionPair || !row.copyOutcome.empty() || row.leftHash.size() != 64 ||
+      row.rightHash.size() != 64 || row.leftHash == row.rightHash)
+    return false;
+  const auto &old = plan.rightToLeft ? row.inspectionPair->leftRevision : row.inspectionPair->rightRevision;
+  const auto &incoming = plan.rightToLeft ? row.inspectionPair->rightRevision : row.inspectionPair->leftRevision;
+  fs_info src{}, dst{};
+  return S_ISREG(incoming.st_mode) && S_ISREG(old.st_mode) &&
+      old.st_nlink == 1 && old.st_uid == geteuid() &&
+      !fs_stat_dev(incoming.st_dev, &src) && IsFixedLocalBfs(src) &&
+      !fs_stat_dev(old.st_dev, &dst) && IsFixedLocalBfs(dst) && !(dst.flags & B_FS_IS_READONLY);
+}
+
+Result UpdateComparedFile(const CompareResult &plan, size_t index, const TransferControl &control) {
+  Result refused;
+  try {
+    control.Check();
+    ManifestFiles::Require(CanUpdateComparedFile(plan, index), "No eligible local file pair. Compare again.");
+    const auto &row = plan.entries[index];
+    ManifestFiles::ValidateRelative(row.relative);
+    const auto source = Join(plan.Source().canonical, row.relative);
+    const auto destination = Join(plan.Destination().canonical, row.relative);
+    const auto &pair = *row.inspectionPair;
+    const auto &incoming = plan.rightToLeft ? pair.rightRevision : pair.leftRevision;
+    const auto &old = plan.rightToLeft ? pair.leftRevision : pair.rightRevision;
+    const auto &srcHash = plan.rightToLeft ? row.rightHash : row.leftHash;
+    const auto &dstHash = plan.rightToLeft ? row.leftHash : row.rightHash;
+    const ManifestFiles::Destination sourceParent(source), targetParent(destination);
+    const auto guard = [&] {
+      CheckRoot(plan.Source());
+      CheckRoot(plan.Destination());
+      sourceParent.directory.Verify("source folder");
+      targetParent.directory.Verify();
+      ManifestFiles::Require(ManifestFiles::Canonical(sourceParent.parent) == sourceParent.parent &&
+          ManifestFiles::Canonical(targetParent.parent) == targetParent.parent,
+          "A compared file's containing folder changed. Compare again.");
+      struct stat now;
+      ManifestFiles::Require(!fstatat(sourceParent.directory.Descriptor(), sourceParent.leaf.c_str(),
+          &now, AT_SYMLINK_NOFOLLOW) && ManifestFiles::SameRevision(now, incoming),
+          "The incoming file changed since comparison. Compare again.");
+    };
+    guard();
+    sourceParent.directory.RequireExactLeaf(sourceParent.leaf);
+    targetParent.directory.RequireExactLeaf(targetParent.leaf);
+    Job job{Action::Copy, {source}, targetParent.parent};
+    job.expectedSources.emplace(source, NodeIdentity{int32_t(incoming.st_dev), int64_t(incoming.st_ino)});
+    job.expectedDestination = {int32_t(targetParent.folder.st_dev), int64_t(targetParent.folder.st_ino)};
+    job.checkDestinationWindow = guard;
+    Hooks hooks;
+    hooks.proceed = control.proceed;
+    hooks.captureReceipt = true;
+    return RunComparedReplacement(job, hooks, incoming, {old, srcHash, dstHash});
+  } catch (const Cancelled &) {
+    refused.cancelled = true;
+  } catch (const std::exception &error) {
+    refused.errors.push_back(error.what());
+  }
+  return refused;
+}
+
+std::string CreateComparedEmptyFolder(const CompareResult &plan, size_t index,
+                                      const TransferControl &control) {
+  if (!plan.complete || plan.projectCopies || plan.planScope != ComparePlanScope::Local ||
+      index >= plan.entries.size())
+    return "Skipped: no complete local folder plan.";
+  const auto &row = plan.entries[index];
+  if (row.plan != ComparePlan::CreateEmptyFolder || !row.emptyFolder)
+    return "Skipped: not a verified empty folder.";
+  bool created = false;
+  std::string target;
+  try {
+    control.Check();
+    const auto &leaf = row.relative;
+    ManifestFiles::ValidateRelative(leaf);
+    ManifestFiles::Require(leaf.find('/') == std::string::npos,
+                           "Only top-level empty folders can be created.");
+    const auto &pins = *row.emptyFolder;
+    target = ChildLocation(plan.Destination().canonical, leaf);
+    CheckRoot(plan.Source());
+    CheckRoot(plan.Destination());
+    pins.sourceRoot->Verify("source root");
+    pins.destinationParent->Verify();
+    const auto destinationFd = pins.destinationParent->Descriptor();
+    struct stat current;
+    if (!fstatat(destinationFd, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW))
+      throw std::runtime_error("Destination already exists; it was not replaced.");
+    if (errno != ENOENT)
+      ManifestFiles::SystemError("Check destination");
+
+    control.Check();
+    if (!pins.sourceFolder->IsEmpty())
+      throw std::runtime_error("Source folder is no longer empty.");
+    // Check the source name through its pinned parent after the unfiltered scan.
+    if (fstatat(pins.sourceRoot->Descriptor(), leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
+        !ManifestFiles::SameRevision(pins.revision, current))
+      throw std::runtime_error("Source folder changed since comparison.");
+    pins.destinationParent->Verify();
+    if (mkdirat(destinationFd, leaf.c_str(), 0777))
+      ManifestFiles::SystemError("Create empty folder");
+    created = true;
+
+    if (fstatat(destinationFd, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW))
+      ManifestFiles::SystemError("Inspect new folder");
+    PinnedDirectory directory(target, current.st_dev, current.st_ino);
+    pins.destinationParent->RequireExactLeaf(leaf);
+    FinalizeDirectory(directory, *pins.destinationParent);
+    if (!directory.IsEmpty())
+      throw std::runtime_error("The created folder is no longer empty.");
+    return "Created empty folder: " + target;
+  } catch (const Cancelled &) {
+    return "Skipped: cancelled before folder creation.";
+  } catch (const std::exception &error) {
+    if (created)
+      return "Check destination: folder creation occurred at " + target + "; " + error.what();
+    return std::string("Skipped: ") + error.what();
+  }
+}
+
 std::string CopyComparedFile(const CompareResult &plan, size_t index,
-                             const TransferControl &control, ComparedCopyBatch *batch) {
+                             const TransferControl &control, ComparedCopyBatch *batch, bool *confirmedSync) {
+  if (confirmedSync) *confirmedSync = false;
   if (!plan.CanCopy() || !plan.HasCopyPlan() || index >= plan.entries.size())
     return "Skipped: no complete copy plan.";
   const auto &row = plan.entries[index];
-  if (row.plan != ComparePlan::CopyFile || !row.copyFile)
+  if (!row.copyFile || (row.plan != ComparePlan::CopyFile && row.plan != ComparePlan::CopyAlongside))
     return "Skipped: " + (row.detail.empty() ? std::string("not a confirmed file candidate.") : row.detail);
 
   ComparedCopyBatch single;
@@ -64,6 +189,10 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
       for (const auto &parent : parents)
         parent->Verify();
       struct stat current;
+      if (row.plan == ComparePlan::CopyAlongside &&
+          (fstatat(parents.back()->Descriptor(), Leaf(row.relative).c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
+           !ManifestFiles::SameRevision(file.originalTarget, current)))
+        throw std::runtime_error(row.relative + ": original destination changed since comparison.");
       if (!remote && (lstat(path.c_str(), &current) || !ManifestFiles::SameRevision(src, current)))
         throw std::runtime_error(path + ": source changed since comparison.");
     };
@@ -123,6 +252,8 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     if (fstat(parents.back()->Descriptor(), &target))
       ManifestFiles::SystemError("Inspect " + dest);
     Job job{Action::Copy, {path}, dest};
+    if (row.plan == ComparePlan::CopyAlongside)
+      job.entryName = Leaf(row.OutputRelative());
     if (zip) {
       job.expectedArchiveSets.emplace(archive, plan.zipVersion);
       job.expectedRemoteSources.emplace(path, file.remoteEntry);
@@ -171,14 +302,23 @@ std::string CopyComparedFile(const CompareResult &plan, size_t index,
     if (download)
       copied = RunComparedDownload(job, hooks, file.remoteEntry,
           expectedHash, control, publishGitHub);
+    else if (confirmedSync)
+      copied = RunComparedSyncCopy(job, hooks, src, expectedHash);
     else
       copied = zip ? Run(job, hooks) : RunComparedCopy(job, hooks, src);
     std::string detail;
     if (!copied.outcomes.empty()) {
       const auto &out = copied.outcomes.front();
       detail = out.detail;
-      if (out.status == "copied") return report("Copied: " + out.destination +
-          (detail.empty() ? "" : " (" + detail + ")"));
+      if (out.status == "copied") {
+        if (confirmedSync) {
+          *confirmedSync = copied.completed == 1 && !copied.cancelled && copied.errors.empty();
+          if (!*confirmedSync)
+            return report("Check destination: copy not confirmed. " +
+                          (copied.errors.empty() ? detail : copied.errors.front()));
+        }
+        return report("Copied: " + out.destination + (detail.empty() ? "" : " (" + detail + ")"));
+      }
       if (out.status != "unprocessed" && out.status != "failed" && out.status != "skipped")
         return report("Check destination (" + out.status + "): " + detail);
     }

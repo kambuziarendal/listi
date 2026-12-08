@@ -29,8 +29,10 @@ Its interface uses Haiku controls, system colors, MIME icons and Layout Kit.
   generations distinguish current results from obsolete replies.
 - `OperationQueue` runs file work on a worker thread and communicates with the
   native progress interface. A window's [Undo/Redo history](../user/guide/file-actions.md#undo-and-redo-file-actions)
-  records the verified inverse of eligible completed file actions, not commands
-  to replay after a restart. Saved copy reports and SHA-256 receipts do not
+  records the verified inverse of eligible completed file actions. On clean exit,
+  Listi can retain one eligible bulk-rename inverse for the next launch. Nothing
+  is replayed automatically: explicit Undo still checks identities and refuses an
+  occupied original name. Saved copy reports and SHA-256 receipts do not
   authorize a rename or move. The filesystem engine does not manipulate widgets.
 - Regular copies use temporary sibling files. Symlinks are copied as links rather
   than followed recursively. Moves check source identities before cleanup;
@@ -54,7 +56,7 @@ Text previews may read a bounded prefix. The native editor never uses that
 prefix as a document: `Inspector::Document` opens the regular local file,
 checks its complete bytes and remembers the original encoding marker and line
 endings. An editor draft can be detached into its own window.
-Command+E opens the built-in editor for supported local text. **Files > Edit in external editor** is a separate command.
+Command+E opens the built-in editor for supported local text. **Files > Open and edit > Edit in external editor** is a separate command.
 
 On save, the document locks its open node and compares the current path,
 identity and bytes. It syncs an original-byte recovery file in the same folder

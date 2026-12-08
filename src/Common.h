@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "WorkspaceLayout.h"
+#include "PaneSort.h"
+#include <optional>
 #include <Font.h>
 #include <InterfaceDefs.h>
 #include <Message.h>
@@ -18,9 +20,13 @@ enum : uint32 {
   kGridMode = 'gmod',
   kMusicColumns = 'mcol', kMailColumns = 'emcl',
   kRecognizeMusic = 'mrcg', kMusicRecognitionApplied = 'mrap',
+  kGroupByType = 'grty',
   kRememberView = 'grem',
   kForgetView = 'gfor',
+  kSaveFolderLayout = 'nfsv', kFolderLayoutNamed = 'nfnm', kApplyFolderLayout = 'nfap',
   kSort = 'sort',
+  kCalculateFolderTotals = 'cftb',
+  kFolderTotalsReady = 'rftr',
   kWorkspace = 'wksp',
   kContextMenu = 'ctxm',
   kActivate = 'actv',
@@ -74,7 +80,9 @@ enum : uint32 {
   kRemoveArchive = 'arrm',
   kCopyToWindow = 'cpwi',
   kCheckCopy = 'ckcp',
+  kReviewBeforeMove = 'rvbm',
   kPhotoCalendar = 'phcl',
+  kPhotoCalendarRecursive = 'phcr',
   kCopy = 'copy',
   kDeferCopy = 'dfcp',
   kMove = 'move',
@@ -82,10 +90,11 @@ enum : uint32 {
   kPermanentDelete = 'pdel',
   kRestore = 'rest',
   kTrashFolder = 'trsh',
+  kPreviewProjectTemplate = 'ftpv',
   kMkdir = 'mkdr',
   kNewFile = 'nefl',
   kRename = 'rnam',
-  kBulkRename = 'brnm',
+  kBulkRename = 'brnm', kCorrectBulkRename = 'brcr',
   kBulkRenameAccepted = 'brac',
   kUndoBulkRename = 'ubrn',
   kUndoFileAction = 'fuNd',
@@ -95,14 +104,19 @@ enum : uint32 {
   kEdit = 'edit',
   kAll = 'sall',
   kSelectType = 'styp',
+  kSelectDngFamily = 'sdng',
+  kRestorePreviousSelection = 'rpsl',
   kSelectPattern = 'spat',
+  kSelectFilter = 'sflt',
   kCompareFolders = 'fcmp',
+  kInspectFilePair = 'ifpr',
   kFileBoard = 'fbrd',
   kNone = 'snon',
   kInvert = 'sinv',
   kSwap = 'swap',
   kSame = 'same',
   kRefresh = 'rfsh',
+  kOfflineCatalog = 'ofcw',
   kSearch = 'srch',
   kFindSimilar = 'fsim',
   kRevealSearch = 'srev',
@@ -131,10 +145,24 @@ enum : uint32 {
   kAnswer = 'answ',
   kPeekFolder = 'pkfl',
   kShowJobs = 'jobs',
+  kReviewSavedJobs = 'jrvw',
   kReviewRecovery = 'rvrc',
   kNameAccepted = 'name',
   kOpenPaths = 'opth'
 };
+struct FolderView {
+  int32 mode = 0;
+  // A custom primary key is identified by its BFS name, never a pane-local slot.
+  std::optional<PaneSort> sorting;
+  std::string sortAttribute;
+  // Absent in older records: inherit the panel columns. Empty: show none.
+  std::optional<std::vector<std::string>> columns;
+  bool groupByType = false;
+  void LoadDetails(const BMessage &);
+  void StoreDetails(BMessage &) const;
+};
+using FolderViews = std::map<std::string, FolderView>;
+
 struct Preferences : WorkspaceLayout {
   BFont font = *be_plain_font;
   enum FolderOpening : int32 { NewWindow, NewTab, Ask };
@@ -144,12 +172,30 @@ struct Preferences : WorkspaceLayout {
   bool separateWindows = true;
   bool embeddedPlayback = true;
   bool operationsInWindow = false, copyCompletionSound = false;
+  bool popupFeedback = false;
+  std::map<uint32, bool> menuPlacement; // Only overrides, keyed by stable command message.
   bool showMediaFolderHints = true;
   static std::string MediaHintKey(const std::string &path, int64 node);
   bool MediaHintDismissed(const std::string &path, int64 node) const;
   std::set<std::string> dismissedMediaHints;
   bool shortcutHints = false;
   bool icons = true, size = true, date = true, alwaysFolderTabs = false;
+  struct RenameBinding {
+    const char *label;
+    char key;
+    uint32 modifiers;
+  };
+  // Stored by index. Keep the default first and append any new choices.
+  inline static constexpr RenameBinding RenameBindings[] = {
+      {"Command+R (default)", 'R', B_COMMAND_KEY},
+      {"Command+Shift+R", 'R', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+M", 'M', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+G", 'G', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+H", 'H', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+J", 'J', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+U", 'U', B_COMMAND_KEY | B_SHIFT_KEY},
+      {"Command+Shift+W", 'W', B_COMMAND_KEY | B_SHIFT_KEY}};
+  uint8 renameBinding = 0;
   // Quick overrides are independent of saved layout profiles.
   int32 tviskiptButtons = -1, smidjaButtons = -1;
   bool ActionButtonsVisible() const {
@@ -166,7 +212,7 @@ struct Preferences : WorkspaceLayout {
     static_cast<WorkspaceLayout &>(*this) = layout;
   }
   void ResetLayout() { ApplyLayout(WorkspaceLayout{}); }
-  std::map<std::string, int32> folderModes;
+  FolderViews folderViews, namedFolderLayouts;
   BString editor = "/boot/system/apps/StyledEdit",
           terminal = "/boot/system/apps/Terminal";
   BString folders = "system", files = "system", links = "system";

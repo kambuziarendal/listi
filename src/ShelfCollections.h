@@ -7,6 +7,7 @@ namespace Listi {
 struct ShelfCollection {
   std::string name;
   std::vector<ShelfEntry> entries;
+  std::set<std::string> selectedPaths;
 };
 
 class ShelfCollections {
@@ -17,12 +18,15 @@ public:
   void Put(const std::string &name, const ShelfSnapshot &, bool replace);
   void Remove(const std::string &name);
   static std::string Name(const std::string &);
+  static std::string SettingsFile();
   static ShelfCollections Load(const std::string &file);
   void Save(const std::string &file) const;
   static ShelfCollections SaveCurrent(const std::string &file,
                                       const std::string &name,
                                       const ShelfSnapshot &,
                                       const ShelfCollection *expected);
+  static void SaveSelection(const std::string &file, const ShelfCollection &expected,
+                            const std::set<std::string> &selected);
   static ShelfCollections DeleteSaved(const std::string &file,
                                       const ShelfCollection &expected);
 

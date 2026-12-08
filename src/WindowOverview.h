@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "LiveVolumeJobs.h"
 #include <Messenger.h>
 #include <Window.h>
 #include <memory>
@@ -8,7 +9,10 @@
 
 namespace Listi {
 inline constexpr uint32 kNameWindow = 'wnam', kUseFolderName = 'waut',
-                        kOpenWindowOverview = 'wovw', kShowLayoutGuide = 'wgde';
+                        kOpenWindowOverview = 'wovw', kOpenDecisions = 'wdcn',
+                        kAttendDecision = 'wsjd', kShowLayoutGuide = 'wgde',
+                        kOpenLiveJobs = 'wljb', kAttendLiveJob = 'wajb';
+enum class WindowOverviewMode { Windows, Decisions, LiveJobs };
 
 // Only independent working surfaces participate. Prompts, popup menus and
 // background loopers are not destinations; their existing ownership is unchanged.
@@ -24,6 +28,10 @@ public:
   const std::string &Alias() const { return alias; }
   void SetAlias(const std::string &value) { alias = value; Publish(); }
   void SetCopyFolder(const std::string &path, const NodeIdentity &);
+  void SetPendingDecision(int64 request, const std::string &label);
+  void SetLiveVolumeJobs(std::vector<LiveVolumeJob>);
+  virtual void RaiseWindow();
+  void SetBackgroundOperations(bool);
   void PickCopyFolder(Job job);
   bool HandleCopyFolder(BMessage &, Job &);
   void Describe(const std::string &automaticTitle, const std::string &location,
@@ -32,11 +40,12 @@ public:
   bool HandleWindowAction(BMessage *);
 
 private:
-  std::string automatic, location, alias, setName, copyFolder;
+  std::string automatic, location, alias, setName, copyFolder, decisionLabel;
   const std::string kind;
-  int64 id;
-  bool modified = false;
+  int64 id, pendingDecision = 0;
+  bool modified = false, backgroundOperations = false;
   BMessenger nameDialog;
+  std::vector<LiveVolumeJob> liveJobs;
   std::unique_ptr<Job> pendingCopy;
   ReadWorker *copyProbe = nullptr;
   int64 copyRequest = 0, copyFolderRevision = 0;
@@ -47,5 +56,6 @@ private:
 
 struct BrowserChoice { std::string label; BMessenger target; int64 id; };
 std::vector<BrowserChoice> WorkingSetChoices();
-BMessenger OpenWindowOverview(WorkingWindow &, BMessenger previous);
+BMessenger OpenWindowOverview(WorkingWindow &, BMessenger previous,
+                              WindowOverviewMode = WindowOverviewMode::Windows);
 }

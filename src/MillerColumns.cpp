@@ -174,7 +174,7 @@ public:
       }
       const bool arrow = row->directory && !row->parent;
       BString label(row->transferState == 3 ? "Failed: " : "");
-      label << row->name.c_str();
+      label << row->name.c_str() << row->DisplaySuffix();
       textFont.TruncateString(
           &label, B_TRUNCATE_MIDDLE,
           std::max(0.f, rect.right - left - (arrow ? 20 : 8)));

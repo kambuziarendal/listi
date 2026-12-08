@@ -1,6 +1,12 @@
 # Changelog
 
-The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the public downloads. Private candidates between revisions 24 and 48 are retained for traceability; revision 37 also had a public release. Only entries with a corresponding release record identify published downloads. Dates below are GitHub publication dates (UTC).
+The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the tagged release downloads. Private candidates between revisions 24 and 48 are retained for traceability; revision 37 also had a public release. Only entries with a corresponding release record identify tagged releases. Release publication dates below are UTC.
+
+## December 7, 2026: product branch and test packages
+
+[PR #32](https://github.com/kambuziarendal/listi/pull/32) brought reviewed two-way local folder sync into `haiku-native`. Users can approve either direction per file in a single preview. On local BFS, replacements retain backups; a target changed after preview is not overwritten. Missing files are not automatically deleted, and conflicts have no automatic winner.
+
+The [0.38.2-6466 test HPKG](https://github.com/kambuziarendal/listi/blob/8cbea7cb2c19f9f15843f5cbe3782f3eb0183bb0/testing/evidence/0.38.2-6466.md) was built before the merge, from `90baa341857d`. It is a test download, not a new tagged release. See the [verification summary](docs/VERIFICATION.md) for the separate 6466, 6435, PR and alpha results.
 
 ## 0.38.2-1 alpha
 

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __HAIKU__
@@ -15,41 +16,63 @@
 
 namespace Listi {
 // Sample the shared volume, not just the current file: nested stages and
-// other jobs consume the same available blocks. Keep a small reserve relative
-// to volume capacity (0.25%, capped at 16 MiB, at least one volume block).
-inline bool StagingSpaceAvailable(int fd, uint64_t growth) {
-  uint64_t blocks, free, block;
+// other jobs consume the same available blocks.
+struct StagingSpaceSample {
+  uint64_t totalBlocks, freeBlocks, blockSize;
+};
+
+inline std::optional<StagingSpaceSample> ReadStagingSpace(int fd) {
+  StagingSpaceSample sample;
 #ifdef __HAIKU__
   struct stat st;
   fs_info volume;
   if (fstat(fd, &st) || fs_stat_dev(st.st_dev, &volume))
-    return false;
-  blocks = volume.total_blocks;
-  free = std::max<off_t>(0, volume.free_blocks);
-  block = volume.block_size;
+    return std::nullopt;
+  if (volume.total_blocks < 0 || volume.free_blocks < 0 || volume.block_size <= 0) {
+    errno = EIO;
+    return std::nullopt;
+  }
+  sample = {uint64_t(volume.total_blocks), uint64_t(volume.free_blocks), uint64_t(volume.block_size)};
 #else
   struct statvfs volume;
   if (fstatvfs(fd, &volume))
-    return false;
-  blocks = volume.f_blocks;
-  free = volume.f_bavail;
-  block = volume.f_frsize;
+    return std::nullopt;
+  sample = {volume.f_blocks, volume.f_bavail, volume.f_frsize};
 #endif
-  if (block == 0) {
+  if (!sample.blockSize || sample.freeBlocks > sample.totalBlocks) {
     errno = EIO;
-    return false;
+    return std::nullopt;
   }
-  const auto reserve = std::max<uint64_t>(
-      1, std::min<uint64_t>(blocks / 400, 16 * 1024 * 1024 / block));
+  return sample;
+}
+
+// Keep the existing reserve: relative to volume capacity (0.25%, capped at
+// 16 MiB, at least one volume block).
+inline uint64_t StagingReserveBlocks(const StagingSpaceSample &sample) {
+  return std::max<uint64_t>(
+      1, std::min<uint64_t>(sample.totalBlocks / 400, 16 * 1024 * 1024 / sample.blockSize));
+}
+
+inline uint64_t StagingBlocksForGrowth(uint64_t growth, uint64_t block, bool bfs) {
   auto needed = growth / block + (growth % block != 0);
-#ifdef __HAIKU__
-  // BFS may preallocate beyond the byte count, and allocate extent metadata.
-  // Allow another 256 KiB for those allocations on a growing write.
-  if (growth && needed < std::numeric_limits<uint64_t>::max())
+  // BFS may preallocate beyond the byte count and allocate extent metadata.
+  if (bfs && growth)
     needed += std::min<uint64_t>(std::numeric_limits<uint64_t>::max() - needed,
                                  std::max<uint64_t>(1, 256 * 1024 / block));
+  return needed;
+}
+
+inline bool StagingSpaceAvailable(int fd, uint64_t growth) {
+  const auto sample = ReadStagingSpace(fd);
+  if (!sample) return false;
+#ifdef __HAIKU__
+  constexpr bool bfsAllowance = true;
+#else
+  constexpr bool bfsAllowance = false;
 #endif
-  if (free < reserve || needed > free - reserve) {
+  const auto reserve = StagingReserveBlocks(*sample);
+  if (sample->freeBlocks < reserve ||
+      StagingBlocksForGrowth(growth, sample->blockSize, bfsAllowance) > sample->freeBlocks - reserve) {
     errno = ENOSPC;
     return false;
   }

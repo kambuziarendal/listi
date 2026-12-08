@@ -19,7 +19,7 @@ namespace {
 enum class Trial { Success, IdentityFailure, ShortWrite };
 Trial trial = Trial::Success;
 int claimed = -1;
-bool faultDelivered = false, prefixWritten = false;
+bool faultDelivered = false, prefixWritten = false, claimBeforeReplacement = false;
 constexpr char finalName[] = "payload (2)";
 
 std::string Read(const fs::path &path) {
@@ -41,6 +41,12 @@ extern "C" int __wrap_openat(int parent, const char *name, int flags, ...) {
   va_start(ap, flags);
   int mode = va_arg(ap, int);
   va_end(ap);
+  if (claimBeforeReplacement && (flags & O_EXCL) && !strcmp(name, "occupied")) {
+    claimBeforeReplacement = false;
+    int outside = __real_openat(parent, name, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    Require(outside >= 0 && write(outside, "outside", 7) == 7 && close(outside) == 0,
+            "outside file arrives between capture and exclusive publication");
+  }
   int fd = __real_openat(parent, name, flags, mode);
   if ((flags & O_EXCL) && !strcmp(name, finalName))
     claimed = fd;
@@ -70,7 +76,54 @@ extern "C" ssize_t __wrap_write(int fd, const void *data, size_t size) {
   return __real_write(fd, data, size);
 }
 
+void CheckLateBackupCollision() {
+  char path[] = "/boot/home/Listi-backup-receipt-XXXXXX";
+  Require(mkdtemp(path) != nullptr, "create private backup fixture");
+  const auto root = fs::canonical(path), out = root / "out", source = root / "occupied";
+  fs::create_directory(out);
+  const auto target = out / "occupied";
+  std::ofstream(source) << "incoming";
+  std::ofstream(target) << "old";
+  int old = open(target.c_str(), O_RDWR);
+  Require(old >= 0, "outside descriptor for the previous revision");
+  fs::path snapshot;
+  Hooks hooks;
+  hooks.report = std::make_shared<JobReportStore>();
+  hooks.copyConflict = [&](const CopyConflict &question) {
+    Require(question.offerBackup && question.destination == target.string(), "scoped backup offer");
+    if (!question.verifiedBackup.empty()) {
+      snapshot = question.verifiedBackup;
+      Require(Read(snapshot) == "old" && Read(target) == "old", "verified before capture");
+      std::ofstream(snapshot.parent_path().parent_path() / "occupied") << "unrelated in backup folder";
+      claimBeforeReplacement = true;
+    }
+    return Decision::BackupReplace;
+  };
+  const auto result = Run({Action::Copy, {source.string()}, out.string()}, hooks);
+  hooks.report->Seal();
+  const auto receipt = hooks.report->Page(0, 10);
+  Require(!snapshot.empty() && !claimBeforeReplacement && result.completed == 0 &&
+          receipt.errors.size() == 1 && receipt.outcomes.size() == 1, "late arrival stops replacement");
+  const auto &row = receipt.outcomes.front();
+  Require(row.status == "partial" && row.detail.find(snapshot.string()) != std::string::npos &&
+          row.detail.find("already exists") != std::string::npos,
+          "receipt identifies the backup and unsuccessful publication");
+  fs::path held;
+  for (const auto &entry : fs::directory_iterator(snapshot.parent_path().parent_path()))
+    if (entry.is_directory() && entry.path().filename().string().find("Original-") == 0)
+      held = entry.path() / "occupied";
+  Require(!held.empty() && Read(snapshot.parent_path().parent_path() / "occupied") ==
+          "unrelated in backup folder", "user-added entry in visible backup folder is untouched");
+  Require(Read(held) == "old" && Read(target) == "outside" && Read(source) == "incoming",
+          "publication did not overwrite the outside file");
+  Require(pwrite(old, "new", 3, 0) == 3 && close(old) == 0 && Read(held) == "new" &&
+          Read(snapshot) == "old" && Read(target) == "outside", "verified snapshot is independent");
+  std::cout << "PASS backup: late exclusive collision and external writer after capture\n";
+  fs::remove_all(root);
+}
+
 int main() {
+  CheckLateBackupCollision();
   const std::string payload = "complete original file";
   for (const Trial mode : {Trial::IdentityFailure, Trial::ShortWrite, Trial::Success}) {
     char path[] = "/boot/home/Listi-publication-receipt-XXXXXX";

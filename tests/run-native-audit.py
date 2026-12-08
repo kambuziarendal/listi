@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Link native regression cases against the current Haiku build and run them."""
 from pathlib import Path
+import errno
 import hashlib
 import io
 import os
@@ -12,11 +13,18 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
+# Standalone C++17 tests of production queue/space headers; no UI objects or
+# SettingsPath wrapper. Three need writable fixture directories at runtime.
+QUEUE_CASES = """
+background-copy-close deferred-reconnect-queue destination-resource-queue
+live-volume-jobs new-bfs-copy-space operation-queue-priority
+""".split()
 REQUIRED = """
 file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
 operation-queue file-history subtitle-providers subtitle-download-window copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
@@ -26,16 +34,17 @@ archive-folder-operations transfer-races transfer-preflight archive-ambiguity ar
 sevenzip-backend archive-passwords archive-jobs ar-writer arj-writer rar-store
 cab-writer lha-writer preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows working-set-selection folder-tabs application-services settings-window
 workspace-layout workspace-editor selection-action miller-columns navigation-history selection-model type-to-select commander-keys shortcut-hints
-pane-server-links pane-filter pane-search-list file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller file-search
-live-search query-builder search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
+pane-filter pane-search-list pane-rejected-reveal-refresh file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller content-search-index content-search-index-bfs file-search offline-catalog
+live-search query-builder search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert text-convert
 inspector-content inspector-document inspector-editor inspector-photo
-terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window shelf shelf-collections
+terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window rename-reference-review shelf shelf-collections
 shelf-collections-window named-entry file-properties file-comment attribute-columns
 attribute-columns-ui media-organizer board-status-details board-status-names album-model album-edition spoken-library folder-playback spoken-playback-seek recording-match music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
-audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-window
-""".split()
+audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-retention folder-history-window
+""".split() + QUEUE_CASES
 
 WRAPS = {
+    "content-search-index-bfs": ["_ZN5Listi18ContentSearchIndex11DefaultPathEv"],
     "subtitle-providers": ["_ZN5Listi11SubtitleGetERKSsmm"],
     "subtitle-download-window": ["_ZN5Listi17FindCommonsTitlesERKSsS1_", "_ZN5Listi15FetchCommonsVttERKSsS1_",
                                  "_ZN5Listi18SearchArchiveItemsERKSsS1_", "_ZN5Listi20FindArchiveSubtitlesERKSsS1_",
@@ -73,7 +82,7 @@ WRAPS = {
     "file-operation-faults": ['unlinkat', 'lstat', 'fs_stat_dev', 'openat', 'write', 'renameat', 'stat', 'close', 'fsync', '_ZN5BNode10RemoveAttrEPKc'],
     "trash-metadata": ["_ZNK5BNode8ReadAttrEPKcjlPvm", "_ZN5BNode9WriteAttrEPKcjlPKvm",
                        "_ZN6BEntry6MoveToEP10BDirectoryPKcb"],
-    "recovery-inventory": ["lstat", "access"],
+    "recovery-inventory": ["lstat", "access", "write", "fsync", "fs_stat_dev"],
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
     "bulk-rename-music": ["_Z12SettingsPathPKc"],
     "file-history": ["read", "pread", "fs_read_attr"],
@@ -115,6 +124,22 @@ WRAPS = {
 }
 
 
+def unmount_fixture(mountpoint):
+    # Haiku can still report B_BUSY just after the fixture process exits.
+    # Retry only the normal unmount, never the test or a forced detach.
+    busy = ": " + os.strerror(errno.EBUSY)
+    for attempt in range(11):
+        result = subprocess.run(["unmount", mountpoint], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        if result.stdout:
+            print(result.stdout, end="", flush=True)
+        if result.returncode == 0:
+            return
+        if attempt == 10 or not result.stdout.rstrip().endswith(busy):
+            result.check_returncode()
+        time.sleep(0.5)
+
+
 def run_hardlink_case(binary, name, seed):
     # Only mount a private copy; these tests deliberately rename/delete links.
     # Never recursively remove a directory if unmount or unregister failed.
@@ -139,7 +164,7 @@ def run_hardlink_case(binary, name, seed):
                 env["LISTI_HARDLINK_TEST_PAIR"] = str(mountpoint / "move-pair")
             subprocess.run([binary], cwd=ROOT, check=True, timeout=90, env=env)
         finally:
-            subprocess.run(["unmount", mountpoint], check=True)
+            unmount_fixture(mountpoint)
     finally:
         if os.path.ismount(mountpoint):
             raise RuntimeError(f"Hard-link image still mounted at {mountpoint}")
@@ -170,12 +195,18 @@ def run_mounted_io_case(binary, name):
             raise RuntimeError(f"Cannot identify file device for {image}: {registration}")
         subprocess.run(["mount", "-t", filesystem, device[1], mountpoint], check=True)
         try:
-            cases = [["row"], ["readdir"]] if name == "scanner-media-loss" else [[]]
-            for args in cases:
-                subprocess.run([binary, *args], cwd=ROOT, check=True, timeout=90,
-                               env={**os.environ, variable: str(mountpoint)})
+            if name == "destination-resource-queue":
+                # Its assertion checks distinct st_dev, not just distinct paths.
+                with tempfile.TemporaryDirectory(dir=scratch) as first, \
+                     tempfile.TemporaryDirectory(dir=mountpoint) as second:
+                    subprocess.run([binary, first, second], cwd=ROOT, check=True, timeout=90)
+            else:
+                cases = [["row"], ["readdir"]] if name == "scanner-media-loss" else [[]]
+                for args in cases:
+                    subprocess.run([binary, *args], cwd=ROOT, check=True, timeout=90,
+                                   env={**os.environ, variable: str(mountpoint)})
         finally:
-            subprocess.run(["unmount", mountpoint], check=True)
+            unmount_fixture(mountpoint)
     finally:
         if os.path.ismount(mountpoint):
             raise RuntimeError(f"Scratch media still mounted: {mountpoint}")
@@ -422,7 +453,7 @@ def run():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for name in names:
         print("TEST", name, flush=True)
-        inputs = objects
+        inputs = [] if name in QUEUE_CASES else objects
         if name == "virtual-operation-faults":
             inputs = [SRC / "JobReportStore.cpp", SRC / "DirectoryFinalization.cpp",
                       SRC / "RemovableCopy.cpp",
@@ -446,9 +477,12 @@ def run():
         if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")
                 and os.getenv("LISTI_QUALIFICATION_LINK_IMAGE")):
             run_hardlink_case(binary, name, os.environ["LISTI_QUALIFICATION_LINK_IMAGE"])
-        elif (name in ("scanner-media-loss", "mounted-transfer-io")
+        elif (name in ("scanner-media-loss", "mounted-transfer-io", "destination-resource-queue")
               or (name == "fat-move-choice" and os.getenv("LISTI_QUALIFICATION_FAT_IMAGE"))):
             run_mounted_io_case(binary, name)
+        elif name in ("deferred-reconnect-queue", "new-bfs-copy-space"):
+            with tempfile.TemporaryDirectory(prefix="listi-queue-") as folder:
+                subprocess.run([binary, folder], cwd=ROOT, check=True, timeout=90)
         elif name in ("media-folder-kind", "media-folder-hints"):
             import runpy
             script = "run.py" if name == "media-folder-kind" else "run-hints.py"

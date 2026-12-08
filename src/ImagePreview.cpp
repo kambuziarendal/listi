@@ -274,6 +274,29 @@ public:
         result.AddString("text", text.c_str());
         break;
       }
+      case Inspector::Kind::Docx:
+      case Inspector::Kind::Xlsx: {
+        bool truncated = false;
+        const auto excerpt = input.ReadOfficeExcerpt(kind, c.proceed, truncated);
+        const bool spreadsheet = kind == Inspector::Kind::Xlsx;
+        BString caption(spreadsheet ? "XLSX cell excerpt" : "DOCX text excerpt");
+        if (truncated) caption << (spreadsheet ? " (limited)" : " (first 64 KiB)");
+        if (excerpt.empty()) caption << ": no paragraph text";
+        result.AddString("caption", caption);
+        if (!excerpt.empty()) result.AddString("text", excerpt.c_str());
+        break;
+      }
+      case Inspector::Kind::Pptx: {
+        const auto slide = input.ReadSlide(page, c.proceed);
+        BString caption("PPTX · slide ");
+        caption << page << " of " << slide.count;
+        if (slide.truncated) caption << " (first 64 KiB)";
+        result.AddString("caption", caption);
+        result.AddString("text", slide.text.empty() ? "(No slide text)" : slide.text.c_str());
+        result.AddInt32("pageCount", slide.count);
+        result.AddBool("pageValid", true);
+        break;
+      }
       case Inspector::Kind::Epub: {
         int last = 0;
         image = Inspector::RenderEpub(input,page,c,last);
@@ -690,8 +713,13 @@ void ImagePreview::Request(int requestedPage, bool playback) {
   }
   UpdateControls();
 }
+bool ImagePreview::CanPage() const {
+  if (editor) return false;
+  if (kind == Inspector::Kind::Pptx) return ready && lastPage > 0 && textScroll->Parent();
+  return bitmap && Inspector::IsPaged(kind);
+}
 void ImagePreview::UpdateControls() {
-  const bool paged = !editor && bitmap && Inspector::IsPaged(kind);
+  const bool paged = CanPage();
   const bool media =
       !editor && (kind == Inspector::Kind::Audio || kind == Inspector::Kind::Video);
   const bool sourceText = kind == Inspector::Kind::Text || kind == Inspector::Kind::Code ||
@@ -783,11 +811,11 @@ void ImagePreview::MessageReceived(BMessage *m) {
     return;
   }
   case kPrevious:
-    if (bitmap && Inspector::IsPaged(kind) && page > 1)
+    if (CanPage() && page > 1)
       Request(page - 1);
     return;
   case kNext:
-    if (bitmap && Inspector::IsPaged(kind) && page != lastPage && page < INT_MAX)
+    if (CanPage() && page != lastPage && page < INT_MAX)
       Request(page + 1);
     return;
   case kPlay:
@@ -1004,11 +1032,12 @@ void ImagePreview::LayoutControls() {
     editor->MoveTo(1, 35);
     editor->ResizeTo(std::max(0.f, width - 2), std::max(0.f, height - 36));
   }
-  if (textScroll->Parent()) {
-    textScroll->MoveTo(8, 35);
-    textScroll->ResizeTo(std::max(32.f, width - 16), std::max(32.f, height - 70));
-  }
   const float buttonTop = height - 44 - previous->Bounds().Height();
+  if (textScroll->Parent()) {
+    const float textHeight = kind == Inspector::Kind::Pptx ? buttonTop - 42 : height - 70;
+    textScroll->MoveTo(8, 35);
+    textScroll->ResizeTo(std::max(32.f, width - 16), std::max(32.f, textHeight));
+  }
   previous->MoveTo(12, buttonTop);
   next->MoveTo(20 + previous->Bounds().Width(), buttonTop);
   play->MoveTo(12, buttonTop);

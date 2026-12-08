@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ArchiveVolumes.h"
 #include "ArchivePasswords.h"
+#include "DisplayPathBytes.h"
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -102,13 +103,16 @@ ArchiveVolumes FindArchiveVolumes(const std::string &path) {
     auto name = Parse(entry->d_name);
     if (name.kind != selected.kind || name.family != selected.family)
       continue;
-    if (!found.emplace(name.index, entry->d_name).second) {
+    const auto [previous, inserted] = found.emplace(name.index, entry->d_name);
+    if (!inserted) {
       // Standalone .rar files can differ only by case. They are ambiguous
       // roots only when numbered siblings actually need a root.
       if (selected.kind == 3 && name.index == 0)
         ambiguousRarRoot = true;
       else
-        throw std::runtime_error("Duplicate archive part number.");
+        throw std::runtime_error("Duplicate archive part number: " +
+                                 DisplayPathBytes(previous->second, PathByteDisplay::QuotedLiteral) + " and " +
+                                 DisplayPathBytes(entry->d_name, PathByteDisplay::QuotedLiteral) + ".");
     }
     if (found.size() > 256)
       throw std::runtime_error("Archive has more than 256 parts; this set "
@@ -122,6 +126,8 @@ ArchiveVolumes FindArchiveVolumes(const std::string &path) {
     return out;
   }
   const int first = selected.kind == 3 ? 0 : 1;
+  if (first == 1 && found.count(0))
+    throw std::runtime_error("Archive part number 0 is invalid; this series starts at 1.");
   if (found.empty() || found.begin()->first != first)
     throw std::runtime_error("The first archive part is missing. Keep all "
                              "parts together in one folder.");

@@ -49,7 +49,11 @@ int main(){
  Check(!binary.editable && binary.bytes==std::vector<uint8>({0,12,255}),"unknown binary preserved for inspection");
  Refuse([&]{session.Remove(binary);},"binary removal blocked");
  std::vector<uint8> huge(65537,42);raw.WriteAttr("test:large",B_RAW_TYPE,0,huge.data(),huge.size());
- Check(!Get(session,"test:large").editable && Get(session,"test:large").size==65537,"oversized attribute is bounded and read-only");
+ const auto preview=Get(session,"test:large");
+ std::string expectedHex="Hex:";
+ for(int i=0;i<32;++i)expectedHex+=" 2a";
+ Check(!preview.editable && preview.bytes.empty() && preview.size==65537 && preview.text==expectedHex+" ...",
+       "oversized attribute retains exact byte count and only a 32-byte read-only preview");
  auto typed=Get(session,"test:Int32");session.Remove(typed);attr_info info;Check(raw.GetAttrInfo("test:Int32",&info)==B_ENTRY_NOT_FOUND,"explicit remove deletes only selected attribute");
  Check(Get(session,"test:UInt32").text=="4294967295","unrelated attributes preserved");
  session.Permissions(0644,"600");Check((session.Read().stat.st_mode&07777)==0600,"explicit permission change verified");

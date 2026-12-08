@@ -144,6 +144,56 @@ def writable_case(folder):
     close_board()
 
 
+def undo_case(folder):
+    card = folder / "Invoice"
+    card.write_bytes(b"original payload")
+    run("addattr", "BoardTest:Marker", "untouched", card)
+    original = contents(folder)
+    button = ("View", "undo board status", "of", "Window", "File Board")
+
+    def undo():
+        assert hey("get", "Enabled", "of", *button) == "true"
+        hey("let", *button, "do", "_KYD", "with", "bytes= ")
+        wait(lambda: hey("get", "Enabled", "of", *button) == "false", "undo consumed")
+
+    open_board(folder)
+    assert hey("get", "Enabled", "of", *button) == "false"
+    gesture("Invoice", "Draft", "In review")
+    wait(lambda: attribute(card) == b"In review\0", "first status set")
+    undo()
+    assert attribute(card) is None
+    print("PASS restored absence of status, not explicit Draft", flush=True)
+
+    run("addattr", STATUS, "Draft", card)
+    hey("let", "View", "refresh file board", "of", "Window", "File Board",
+        "do", "_KYD", "with", "bytes= ")
+    gesture("Invoice", "Draft", "Done")
+    wait(lambda: attribute(card) == b"Done\0", "explicit Draft changed")
+    undo()
+    assert attribute(card) == b"Draft\0"
+    print("PASS restored explicit Draft bytes", flush=True)
+
+    gesture("Invoice", "Draft", "Done")
+    wait(lambda: attribute(card) == b"Done\0", "second change saved")
+    run("addattr", STATUS, "In review", card)
+    undo()
+    assert "changed" in board_notice().lower() and attribute(card) == b"In review\0"
+    assert contents(folder) == original and run("catattr", "-r", "BoardTest:Marker", card) == b"untouched\0"
+    print("PASS refused later status; payload, identity and unrelated metadata unchanged", flush=True)
+
+    gesture("Invoice", "In review", "Done")
+    wait(lambda: attribute(card) == b"Done\0", "change before replacement")
+    held = folder / "original"
+    card.rename(held)
+    card.write_bytes(b"replacement")
+    run("addattr", STATUS, "Done", card)
+    undo()
+    assert attribute(card) == attribute(held) == b"Done\0"
+    assert card.read_bytes() == b"replacement" and held.read_bytes() == b"original payload"
+    print("PASS refused same-status replacement and left both files intact", flush=True)
+    close_board()
+
+
 def details_case(folder):
     """Interactive regression: actual Details rows, context menu and board drag."""
     card = folder / "Article"
@@ -152,7 +202,7 @@ def details_case(folder):
     other.write_bytes(b"control")
     run("addattr", STATUS, "external", other)
     original = contents(folder)
-    print("In Details verify Article = Draft and Other = Unrecognized. "
+    print("In Details verify Article has a blank status and Other shows Unrecognized. "
           "Click Article once; press Enter without editing.", flush=True)
     input()
     assert attribute(card) is None
@@ -226,12 +276,14 @@ def main(binary):
         folder.mkdir()
         app = sp.Popen([binary, "--new-window", folder])
         try:
-            if "--details" in sys.argv[2:]:
+            if "--undo" in sys.argv[2:]:
+                undo_case(folder)
+            elif "--details" in sys.argv[2:]:
                 details_case(folder)
             else:
                 writable_case(folder)
                 readonly_case(root, folder)
-            menu(window(folder), "Quit Listi")
+            menu(window(folder), "Quit Listi", "Windows", "Files")
             assert app.wait(timeout=15) == 0
         finally:
             support["stop"](app)

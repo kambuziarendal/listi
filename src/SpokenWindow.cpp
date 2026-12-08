@@ -36,6 +36,43 @@ struct Scan {
   std::string error;
 };
 
+// Rebind paths in the read snapshot only. Save keeps the original row's key
+// and revision so concurrent windows still go through the same SQLite CAS.
+void ResolveAudiobookMarks(SpokenLibrary& library, ListeningMarks& marks) {
+  std::map<std::string, std::string> paths;
+  for (const auto& group : library.groups) {
+    for (const auto& part : group.parts) {
+      auto entry = paths.emplace(part.stamp, part.path);
+      if (!entry.second && entry.first->second != part.path)
+        entry.first->second.clear(); // Ambiguous hard links, not chapters.
+    }
+  }
+  std::map<std::string, std::string> legacy;
+  for (auto& entry : marks) {
+    auto& mark = entry.second;
+    if (entry.first.compare(0, 5, "book:") == 0) {
+      auto inserted = legacy.emplace(mark.stamp, entry.first);
+      if (!inserted.second) inserted.first->second.clear();
+    } else if (entry.first.compare(0, 10, "book-node:") != 0) {
+      continue;
+    }
+    const auto path = paths.find(mark.stamp);
+    if (path != paths.end() && !path->second.empty()) mark.path = path->second;
+  }
+  for (auto& group : library.groups) {
+    if (marks.count(group.key)) continue;
+    std::string latest;
+    for (const auto& part : group.parts) {
+      const auto old = legacy.find(part.stamp);
+      if (old == legacy.end() || old->second.empty()) continue;
+      const auto& mark = marks.at(old->second);
+      if (mark.path == part.path && (latest.empty() || mark.revision > marks.at(latest).revision))
+        latest = old->second;
+    }
+    if (!latest.empty()) group.key = latest;
+  }
+}
+
 std::string Safe(const std::string& text) {
   return DisplayPathBytes(text);
 }
@@ -350,7 +387,10 @@ public:
         std::lock_guard<std::mutex> guard(result->lock);
         try {
           result->library = ReadSpokenLibrary(folder, mode, result->cancelled);
-          if (!result->cancelled) result->marks = LoadListeningMarks(file);
+          if (!result->cancelled) {
+            result->marks = LoadListeningMarks(file);
+            if (!mode) ResolveAudiobookMarks(result->library, result->marks);
+          }
         } catch (const std::exception& e) { result->error = e.what(); }
       }
       if (!result->cancelled) target.SendMessage(kLoaded);

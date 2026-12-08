@@ -4,12 +4,15 @@
 #include "Common.h"
 #include "JobSnapshot.h"
 #include <Application.h>
+#include <Clipboard.h>
 #include <Button.h>
 #include <ColumnListView.h>
 #include <CheckBox.h>
 #include <ColumnTypes.h>
 #include <Looper.h>
+#include <Mime.h>
 #include <TextControl.h>
+#include <StringView.h>
 #include <Window.h>
 #include <cstdio>
 #include <cstdlib>
@@ -54,6 +57,14 @@ public:
   std::optional<Listi::Job> job;
 };
 
+bool NoSubmission(Submission *owner) {
+  if (!owner->Lock())
+    return false;
+  const bool none = owner->count == 0;
+  owner->Unlock();
+  return none;
+}
+
 std::string Read(const std::string &path) {
   std::ifstream file(path);
   return {std::istreambuf_iterator<char>(file), {}};
@@ -84,6 +95,41 @@ std::string PreviewName(BColumnListView &rows, int index) {
       row ? dynamic_cast<BStringField *>(row->GetField(1)) : nullptr;
   return field ? field->String() : "";
 }
+
+class ClipboardFixture {
+public:
+  ClipboardFixture() {
+    if (!be_clipboard->Lock())
+      throw std::runtime_error("Could not lock test clipboard.");
+    previous = *be_clipboard->Data();
+    sequence = be_clipboard->SystemCount();
+    be_clipboard->Unlock();
+  }
+  ~ClipboardFixture() {
+    if (be_clipboard->Lock()) {
+      if (be_clipboard->SystemCount() == sequence) {
+        *be_clipboard->Data() = previous;
+        be_clipboard->Commit(true);
+      }
+      be_clipboard->Unlock();
+    }
+  }
+  bool SetText(const std::string &text) {
+    if (!be_clipboard->Lock())
+      return false;
+    be_clipboard->Clear();
+    const bool ok = be_clipboard->Data()->AddData(
+        "text/plain", B_MIME_TYPE, text.data(), text.size()) == B_OK &&
+        be_clipboard->Commit(true) == B_OK;
+    sequence = be_clipboard->SystemCount();
+    be_clipboard->Unlock();
+    return ok;
+  }
+
+private:
+  BMessage previous;
+  uint32 sequence = 0;
+};
 } // namespace
 
 int main() {
@@ -109,7 +155,7 @@ int main() {
   auto editor = [](BWindow &window) {
     return dynamic_cast<BTextControl *>(window.FindView("row-name"));
   };
-  auto select = [&](int index, const char *expected) {
+  auto select = [&](int index, const char *expected, bool hasOverride = false) {
     return WithWindow(dialog,
                       [&](BWindow &window) {
                         auto list = rows(window);
@@ -127,7 +173,7 @@ int main() {
                     // Both rows can now display the same proposed name. Wait
                     // for the editor to bind to the selected row, not merely
                     // for its text to resemble the previous row.
-                    !button(window, "reset-row-name")->IsEnabled();
+                    button(window, "reset-row-name")->IsEnabled() == hasOverride;
            });
   };
   auto edit = [&](const char *text, bool save) {
@@ -245,11 +291,63 @@ int main() {
   ok &= check(toggleTags(true) && WaitFor(dialog, [&](BWindow &window) {
                 auto *field = dynamic_cast<BTextControl *>(window.FindView("music-template"));
                 auto *apply = button(window, "apply-rename");
-                return field && field->IsEnabled() && apply && !apply->IsEnabled();
+                auto *paste = button(window, "paste-names");
+                return field && field->IsEnabled() && apply && !apply->IsEnabled() &&
+                       paste && !paste->IsEnabled();
               }) && Read(a) == "first" && Read(b) == "second",
               "tag mode cannot use stale manual overrides to rename nonmusic files");
   ok &= check(toggleTags(false) && WaitFor(dialog, swapPreview),
               "leaving tag mode restores both ordinary row overrides");
+
+  ClipboardFixture clipboard;
+  auto pasteNames = [&](const std::string &text) {
+    return clipboard.SetText(text) && WithWindow(dialog, [&](BWindow &window) {
+      auto paste = button(window, "paste-names");
+      return paste && paste->IsEnabled() && paste->Invoke() == B_OK;
+    });
+  };
+  ok &= check(pasteNames("gamma\\name\r\nbeta\n") &&
+                  WaitFor(dialog, [&](BWindow &window) {
+                    auto list = rows(window);
+                    auto apply = button(window, "apply-rename");
+                    return list && apply && apply->IsEnabled() &&
+                           PreviewName(*list, 0) == "gamma\\name" &&
+                           PreviewName(*list, 1) == "beta";
+                  }) && Read(a) == "first" && Read(b) == "second" && NoSubmission(owner),
+              "paste maps exact plain-text names in frozen order into preview only; backslash remains legal");
+
+  ok &= check(pasteNames("only one name\n") &&
+                  WaitFor(dialog, [&](BWindow &window) {
+                    auto list = rows(window);
+                    auto apply = button(window, "apply-rename");
+                    auto status = dynamic_cast<BStringView *>(window.FindView("rename status"));
+                    return list && apply && apply->IsEnabled() &&
+                           status && std::string(status->Text()).find("one name per") != std::string::npos &&
+                           PreviewName(*list, 0) == "gamma\\name" &&
+                           PreviewName(*list, 1) == "beta";
+                  }),
+              "a wrong row count leaves all previous overrides and preview intact");
+
+  ok &= check(select(0, "gamma\\name", true) && edit("manual draft", false) &&
+                  WaitFor(dialog, [&](BWindow &window) {
+                    return !button(window, "paste-names")->IsEnabled() &&
+                           std::string(editor(window)->Text()) == "manual draft";
+                  }),
+              "an uncommitted manual row edit protects the paste action");
+  ok &= check(edit("manual draft", true) &&
+                  WaitFor(dialog, [&](BWindow &window) {
+                    auto list = rows(window);
+                    return list && PreviewName(*list, 0) == "manual draft";
+                  }) &&
+                  pasteNames("beta\r\nalpha\r\n") &&
+                  WaitFor(dialog, [&](BWindow &window) {
+                    auto list = rows(window);
+                    auto apply = button(window, "apply-rename");
+                    return list && apply && apply->IsEnabled() &&
+                           PreviewName(*list, 0) == "beta" &&
+                           PreviewName(*list, 1) == "alpha";
+                  }) && Read(a) == "first" && Read(b) == "second" && NoSubmission(owner),
+              "a committed paste replaces selected overrides with a valid swap; paste itself does not submit");
 
   ok &= check(WithWindow(dialog, [&](BWindow &window) {
                 auto apply = button(window, "apply-rename");

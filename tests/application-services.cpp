@@ -157,6 +157,46 @@ int main() {
       assert(openedDocument == expected);
     }
   }
+  // A shortcut to a real executable reaches the normal roster boundary.
+  // The wrapper records the resolved ref instead of starting another app.
+  app_info running;
+  assert(app.GetAppInfo(&running) == B_OK);
+  BPath executable(&running.ref);
+  assert(executable.InitCheck() == B_OK);
+  const auto link = Listi::Join(settings, "app shortcut");
+  assert(symlink(executable.Path(), link.c_str()) == 0);
+  BMessage shortcut(kOpenPaths);
+  shortcut.AddString("path", link.c_str());
+  shortcut.AddMessenger("pane", BMessenger(pane));
+  assert(worker->PostMessage(&shortcut) == B_OK);
+  assert(acquire_sem_etc(defaultLaunch, 1, B_RELATIVE_TIMEOUT, 5000000) == B_OK);
+  assert(openedDocument == running.ref);
+  assert(unlink(link.c_str()) == 0);
+
+  assert(symlink("missing executable", link.c_str()) == 0);
+  assert(worker->PostMessage(&shortcut) == B_OK);
+  const auto broken = notices->Next();
+  assert(broken.what == kServiceError);
+  const std::string reason = broken.GetString("error", "");
+  assert(reason.find("Cannot resolve symbolic link") != std::string::npos &&
+         reason.find(link) != std::string::npos);
+  assert(unlink(link.c_str()) == 0);
+
+  // A symlink encountered as a member of an actual archive set stays invalid.
+  const auto first = Listi::Join(settings, "parts.7z.001");
+  const auto second = Listi::Join(settings, "parts.7z.002");
+  std::ofstream(first) << "part";
+  assert(symlink(executable.Path(), second.c_str()) == 0);
+  BMessage multipart(kOpenPaths);
+  multipart.AddString("path", first.c_str());
+  multipart.AddMessenger("pane", BMessenger(pane));
+  assert(worker->PostMessage(&multipart) == B_OK);
+  const auto unsafe = notices->Next();
+  assert(unsafe.what == kServiceError);
+  assert(std::string(unsafe.GetString("error", "")) ==
+         "Archive part is missing or is not a regular file: " + second);
+  assert(unlink(second.c_str()) == 0 && unlink(first.c_str()) == 0);
+  assert(acquire_sem_etc(defaultLaunch, 1, B_RELATIVE_TIMEOUT, 0) != B_OK);
   delete_sem(defaultLaunch.exchange(-1));
 
   // Ordinary native opening must not copy or launch an archive entry.

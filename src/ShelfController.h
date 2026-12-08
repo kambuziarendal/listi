@@ -23,6 +23,7 @@ public:
   void Add(Pane &active,
            const std::map<std::string, NodeIdentity> &expected = {});
   void Refresh();
+  void SetPopupFeedback(bool enabled);
 
 private:
   void RefreshSidebars();
@@ -31,6 +32,7 @@ private:
   const std::array<Pane *, 2> &fPanes;
   std::shared_ptr<Shelf> fShelf = std::make_shared<Shelf>();
   BMessenger fShelfWindow;
+  bool fPopupFeedback = false;
 };
 
 } // namespace Listi

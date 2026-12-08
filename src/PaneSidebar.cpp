@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "PaneSidebar.h"
 #include "FolderTree.h"
+#include "FlatView.h"
+#include <Button.h>
+#include <CheckBox.h>
 #include "NavigationHistory.h"
 #include "Pane.h"
 #include "Shelf.h"
@@ -23,7 +26,7 @@
 namespace {
 constexpr uint32 kFavoriteNavigate = 'fnav', kRecentNavigate = 'rnav',
                  kRemoveShortcut = 'prms', kRemoveShelfEntry = 'sfre',
-                 kSidebarShelfDrop = 'sfsd';
+                 kSidebarShelfDrop = 'sfsd', kRecentOrder = 'rfrq';
 
 constexpr const char *kPlaceCommands[] = {
     "Save this place...", "Rename this saved place...", "Forget this saved place..."};
@@ -195,19 +198,29 @@ PaneSidebar::PaneSidebar(Pane &pane, int32 paneId, BMenu &goMenu,
       new DestinationList(&pane, "favorite destinations", kFavoriteNavigate);
   favoriteScroll = new Listi::AdaptiveScrollView("favorite destinations scroll", favorites, true);
   favoriteScroll->SetExplicitMinSize(BSize(0, 32));
-  auto navigation = new BGroupView(B_VERTICAL, 3);
+  auto navigationCard = [&] {
+    auto *card = new BGroupView(B_VERTICAL, 3);
+    auto *recent = new BButton("recently modified", "Recently modified",
+                               new BMessage(Listi::kRecentlyModified));
+    card->GroupLayout()->AddView(recent);
+    AddChild(card);
+    return card;
+  };
+  auto *navigation = navigationCard();
   navigation->GroupLayout()->AddView(favoriteScroll, 0.35f);
   navigation->GroupLayout()->AddView(tree, 0.65f);
   favoriteScroll->Hide();
-  AddChild(navigation);
   shelfList = new ShelfSidebarList(&pane);
   auto shelfScroll =
       new Listi::AdaptiveScrollView("sidebar shelf scroll", shelfList, true);
-  AddChild(shelfScroll);
+  navigationCard()->GroupLayout()->AddView(shelfScroll);
   recentFolders = new DestinationList(&pane, "recent folders", kRecentNavigate);
   auto recentScroll =
       new Listi::AdaptiveScrollView("recent folders scroll", recentFolders, true);
-  AddChild(recentScroll);
+  auto *recentCard = navigationCard();
+  frequentFirst = new BCheckBox("recent frequency", "Most visited first", new BMessage(kRecentOrder));
+  recentCard->GroupLayout()->AddView(frequentFirst);
+  recentCard->GroupLayout()->AddView(recentScroll);
   InstallSidebarInput(this, this);
   CardLayout()->SetVisibleItem(0);
   UpdatePlaces();
@@ -215,7 +228,12 @@ PaneSidebar::PaneSidebar(Pane &pane, int32 paneId, BMenu &goMenu,
 
 void PaneSidebar::AttachedToWindow() {
   BCardView::AttachedToWindow();
+  frequentFirst->SetTarget(&pane);
   placesMenu->SetTargetForItems(&pane);
+  for (auto *card = ChildAt(0); card; card = card->NextSibling()) {
+    if (auto *button = dynamic_cast<BButton *>(card->FindView("recently modified")))
+      button->SetTarget(&pane);
+  }
 }
 
 void PaneSidebar::UpdateLocation() {
@@ -441,7 +459,8 @@ void PaneSidebar::SetPlaces(const Listi::SavedPlaces &value, bool writable) {
   }
   favoriteScroll->InvalidateLayout();
   if (pane.Window())
-    placesMenu->SetTargetForItems(&pane);
+    frequentFirst->SetTarget(&pane);
+  placesMenu->SetTargetForItems(&pane);
   UpdatePlaces();
 }
 void PaneSidebar::UpdatePlaces() {
@@ -461,11 +480,15 @@ void PaneSidebar::UpdatePlaces() {
   else
     favorites->DeselectAll();
 }
+std::vector<std::string> PaneSidebar::OrderedRecentFolders() const {
+  return frequentFirst->Value() == B_CONTROL_ON ? history.FrequentFolders() : history.RecentFolders();
+}
+
 void PaneSidebar::RefreshRecentFolders() {
   if (visibleSidebar != SidebarMode::RecentFolders)
     return;
   ClearSidebarItems(*recentFolders);
-  for (const auto &folder : history.RecentFolders()) {
+  for (const auto &folder : OrderedRecentFolders()) {
     auto label = Listi::LocationLeaf(folder);
     if (label.empty())
       label = folder;
@@ -544,6 +567,9 @@ bool PaneSidebar::HandleCommand(const BMessage &message) {
     OpenDestination(destination);
     break;
   }
+  case kRecentOrder:
+    RefreshRecentFolders();
+    break;
   case kRecentNavigate: {
     if (visibleSidebar != SidebarMode::RecentFolders)
       break;

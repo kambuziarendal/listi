@@ -95,4 +95,32 @@ The dot prevents command substitution from stripping newlines that belong to a f
 
 With `app` and `w` from the window lookup, `hey "$app" do MenuItem All of Menu Select of MenuBar of Window "$w"` is the same **Select > All** used in the file list. It changes the selection; it does not copy or launch the files. To read the other panel without changing focus, use `hey -o "$app" count DestinationSelection of Window "$w"` and substitute `DestinationSelection` in the indexed reads above.
 
+For **Files** and **Listi**, look up a unique command label from the top menu
+rather than spelling out its group. For example, this reads the enabled state
+without creating a link, whether the command is direct or in **File tools**:
+
+```sh
+hey -o "$app" get Enabled of MenuItem "Create symbolic link..." of Menu Files of MenuBar of Window "$w"
+```
+
+Haiku searches submenus by label. A script that names an old group explicitly
+needs the current path. [Menu settings](guide/settings-and-upgrades.md#choose-what-appears-directly-in-files-and-listi)
+do not change Listi’s window scripting properties.
+
 Menu commands use the visible label and the normal UI rules, including disabled commands and confirmation prompts. A scripted menu lookup does not open a menu: the file Undo/Redo labels and their enabled states are refreshed when the **Files** menu opens. Do not use a cached label as a history API. There is no separate property to undo a file by name. For a reusable toolbar button that sends selected files straight to a native Haiku application, see [Send the selection to a chosen application](guide/file-actions.md#send-the-selection-to-a-chosen-application).
+
+## Open a terminal path list as a panel
+
+Run the pipeline from the directory its relative paths refer to. For example:
+
+```sh
+find . -name '*.txt' -print0 | listi-paths -0
+```
+
+Without `-0`, supply one path per line. With `-0`, terminate each path with NUL;
+this also works for names containing line breaks. Input is limited to 32 KiB.
+Listi opens a new window with the available entries and reports unresolved
+paths separately. Select a row and choose **Show original** to reveal the file.
+The command neither writes a list file nor uses the clipboard. An exit status
+of zero means Haiku accepted the request, not that the producer succeeded,
+the paths exist, or the panel finished opening.

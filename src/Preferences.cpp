@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Common.h"
+#include "MainWindowMenu.h"
 #include "ScrollableForm.h"
 #include "WrappedLabel.h"
 #include "WorkspaceEditor.h"
@@ -16,11 +17,13 @@
 #include <ScrollBar.h>
 #include <ScrollView.h>
 #include <StringView.h>
+#include <StorageDefs.h>
 #include <TextControl.h>
 #include <Window.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <iterator>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,7 +41,62 @@ std::string Preferences::MediaHintKey(const std::string &path, int64 node) {
 bool Preferences::MediaHintDismissed(const std::string &path, int64 node) const {
   return dismissedMediaHints.count(MediaHintKey(path, node)) != 0;
 }
+void FolderView::LoadDetails(const BMessage &message) {
+  groupByType = message.GetBool("groupByType", false);
+  columns.reset();
+  if (message.GetBool("hasColumns", false)) {
+    columns.emplace();
+    const char *name;
+    for (int32 i = 0; i < 4 && message.FindString("column", i, &name) == B_OK; ++i) {
+      if (*name && strlen(name) < B_ATTR_NAME_LENGTH &&
+          std::find(columns->begin(), columns->end(), name) == columns->end())
+        columns->emplace_back(name);
+    }
+  }
+  PaneSort order{message.GetInt32("sort", -1), message.GetBool("ascending", true)};
+  sortAttribute = message.GetString("sortAttribute", "");
+  if (!sortAttribute.empty() && sortAttribute.size() < B_ATTR_NAME_LENGTH)
+    sorting = PaneSort{3, order.ascending};
+  else {
+    sorting = order.StandardColumn() ? std::optional(order) : std::nullopt;
+    sortAttribute.clear();
+  }
+}
+void FolderView::StoreDetails(BMessage &message) const {
+  if (groupByType) message.AddBool("groupByType", true);
+  if (columns) {
+    message.AddBool("hasColumns", true);
+    for (const auto &name : *columns) message.AddString("column", name.c_str());
+  }
+  if (!sorting) return;
+  if (sortAttribute.empty())
+    message.AddInt32("sort", sorting->column);
+  else
+    message.AddString("sortAttribute", sortAttribute.c_str());
+  message.AddBool("ascending", sorting->ascending);
+}
+
+static uint8 ReadRenameBinding(const BMessage &m, uint8 fallback) {
+  int32 value = m.GetInt32("renameBinding", fallback);
+  return value >= 0 && value < int32(std::size(Preferences::RenameBindings)) ? value : 0;
+}
+
+static void ApplyMenuPlacement(const BMessage &m, std::map<uint32, bool> &placement) {
+  BMessage edits;
+  if (m.FindMessage("menuPlacement", &edits) != B_OK) return;
+  if (edits.GetBool("replace", false)) placement.clear();
+  uint32 id;
+  for (int32 i = 0; edits.FindUInt32("direct", i, &id) == B_OK; ++i)
+    placement[id] = true;
+  for (int32 i = 0; edits.FindUInt32("grouped", i, &id) == B_OK; ++i)
+    placement[id] = false;
+  for (int32 i = 0; edits.FindUInt32("default", i, &id) == B_OK; ++i)
+    placement.erase(id);
+}
+
 void Preferences::Load(const BMessage &m) {
+  menuPlacement.clear();
+  ApplyMenuPlacement(m, menuPlacement);
   WorkspaceLayout::Load(m);
   int32 opening = m.GetInt32("folderOpening", NewWindow);
   folderOpening = opening >= NewWindow && opening <= Ask ? FolderOpening(opening) : NewWindow;
@@ -51,15 +109,21 @@ void Preferences::Load(const BMessage &m) {
   selectionAction.MakeEmpty();
   m.FindMessage("selectionAction", &selectionAction);
   profiles.Load(m);
-  folderModes.clear();
-  BMessage folder;
-  for (int32 i = 0; i < 4096 && m.FindMessage("folderView", i, &folder) == B_OK;
-       ++i) {
-    const char *path = folder.GetString("path", "");
-    int32 mode = folder.GetInt32("mode", -1);
-    if (*path && mode >= 0 && mode < ViewModeCount)
-      folderModes[path] = mode;
-  }
+  auto readViews = [&](const char *record, const char *key, FolderViews &views) {
+    views.clear();
+    BMessage item;
+    for (int32 i = 0; i < 4096 && m.FindMessage(record, i, &item) == B_OK; ++i) {
+      const char *name = item.GetString(key, "");
+      const int32 mode = item.GetInt32("mode", -1);
+      if (*name && mode >= 0 && mode < ViewModeCount) {
+        auto &view = views[name];
+        view.mode = mode;
+        view.LoadDetails(item);
+      }
+    }
+  };
+  readViews("folderView", "path", folderViews);
+  readViews("namedFolderLayout", "name", namedFolderLayouts);
   alwaysFolderTabs = m.GetBool("alwaysFolderTabs", false);
   separateWindows = m.GetBool("separateWindows", true);
   embeddedPlayback = m.GetBool("embeddedPlayback", true);
@@ -70,7 +134,10 @@ void Preferences::Load(const BMessage &m) {
   for (int32 i = 0; m.FindString("dismissMediaHint", i, &key) == B_OK; ++i)
     dismissedMediaHints.insert(key);
   operationsInWindow = m.GetBool("operationsInWindow", false);
+  popupFeedback = m.GetBool("popupFeedback", false);
   shortcutHints = m.GetBool("shortcutHints", false);
+  commanderKeys = m.GetBool("commanderKeys", false);
+  renameBinding = ReadRenameBinding(m, 0);
   icons = m.GetBool("icons", true);
   size = m.GetBool("size", true);
   date = m.GetBool("date", true);
@@ -113,7 +180,8 @@ void Preferences::ApplyDialog(const BMessage &message) {
   updated.ApplyLayout(layout);
   updated.selectionAction = selectionAction;
   updated.profiles = profiles;
-  updated.folderModes = folderModes;
+  updated.folderViews = folderViews;
+  updated.namedFolderLayouts = namedFolderLayouts;
   updated.dismissedMediaHints = dismissedMediaHints;
   BMessage delta;
   if (message.FindMessage("sharedChanges", &delta) == B_OK) {
@@ -129,16 +197,36 @@ BMessage Preferences::Save() const {
   m.AddInt32("tviskiptButtons", tviskiptButtons);
   m.AddInt32("smidjaButtons", smidjaButtons);
   profiles.Archive(m);
-  for (auto &entry : folderModes) {
-    BMessage folder;
-    folder.AddString("path", entry.first.c_str());
-    folder.AddInt32("mode", entry.second);
-    m.AddMessage("folderView", &folder);
-  }
+  auto writeViews = [&](const char *record, const char *key, const FolderViews &views) {
+    for (const auto &[name, view] : views) {
+      BMessage item;
+      item.AddString(key, name.c_str());
+      item.AddInt32("mode", view.mode);
+      view.StoreDetails(item);
+      m.AddMessage(record, &item);
+    }
+  };
+  writeViews("folderView", "path", folderViews);
+  writeViews("namedFolderLayout", "name", namedFolderLayouts);
   return m;
 }
 BMessage Preferences::SharedChanges(const Preferences *before) const {
   BMessage m(kSharedPreferences);
+  BMessage placement;
+  if (!before) placement.AddBool("replace", true);
+  for (const auto &[id, direct] : menuPlacement) {
+    if (before) {
+      auto previous = before->menuPlacement.find(id);
+      if (previous != before->menuPlacement.end() && previous->second == direct) continue;
+    }
+    placement.AddUInt32(direct ? "direct" : "grouped", id);
+  }
+  // Send only individually changed commands, not a stale dialog's whole menu.
+  if (before) {
+    for (const auto &entry : before->menuPlacement)
+      if (!menuPlacement.count(entry.first)) placement.AddUInt32("default", entry.first);
+  }
+  if (!placement.IsEmpty()) m.AddMessage("menuPlacement", &placement);
   if (!before || !selectionAction.HasSameData(before->selectionAction))
     m.AddMessage("selectionAction", &selectionAction);
   if (!before || folderOpening != before->folderOpening)
@@ -158,8 +246,14 @@ BMessage Preferences::SharedChanges(const Preferences *before) const {
     m.AddBool("copyCompletionSound", copyCompletionSound);
   if (!before || operationsInWindow != before->operationsInWindow)
     m.AddBool("operationsInWindow", operationsInWindow);
+  if (!before || popupFeedback != before->popupFeedback)
+    m.AddBool("popupFeedback", popupFeedback);
   if (!before || shortcutHints != before->shortcutHints)
     m.AddBool("shortcutHints", shortcutHints);
+  if (!before || renameBinding != before->renameBinding)
+    m.AddInt32("renameBinding", renameBinding);
+  if (!before || commanderKeys != before->commanderKeys)
+    m.AddBool("commanderKeys", commanderKeys);
   if (!before || alwaysFolderTabs != before->alwaysFolderTabs)
     m.AddBool("alwaysFolderTabs", alwaysFolderTabs);
   if (!before || icons != before->icons)
@@ -190,6 +284,7 @@ BMessage Preferences::SharedChanges(const Preferences *before) const {
   return m;
 }
 void Preferences::ApplyShared(const BMessage &m) {
+  ApplyMenuPlacement(m, menuPlacement);
   BMessage action;
   if (m.FindMessage("selectionAction", &action) == B_OK) selectionAction = action;
   int32 opening = m.GetInt32("folderOpening", folderOpening);
@@ -203,7 +298,10 @@ void Preferences::ApplyShared(const BMessage &m) {
   for (int32 i = 0; m.FindString("dismissMediaHint", i, &key) == B_OK; ++i)
     dismissedMediaHints.insert(key);
   operationsInWindow = m.GetBool("operationsInWindow", operationsInWindow);
+  popupFeedback = m.GetBool("popupFeedback", popupFeedback);
   shortcutHints = m.GetBool("shortcutHints", shortcutHints);
+  commanderKeys = m.GetBool("commanderKeys", commanderKeys);
+  renameBinding = ReadRenameBinding(m, renameBinding);
   alwaysFolderTabs = m.GetBool("alwaysFolderTabs", alwaysFolderTabs);
   icons = m.GetBool("icons", icons);
   size = m.GetBool("size", size);
@@ -224,7 +322,7 @@ void Preferences::ApplyShared(const BMessage &m) {
 namespace {
 constexpr Workspace kSettingsWorkspaces[] = {
     Workspace::einn, Workspace::tviskipt, Workspace::askr, Workspace::smidja};
-constexpr uint32 kSettingsCategory = 'stct';
+constexpr uint32 kSettingsCategory = 'stct', kResetMenuDefaults = 'rmdf';
 constexpr int32 kAppearancePage = 1;
 
 // Clip to a fixed viewport, but give the page enough height for every
@@ -236,10 +334,40 @@ class PreferencesWindow : public BWindow {
   BPopUpMenu *categories;
   BPopUpMenu *defaultModes[sizeof(kSettingsWorkspaces) /
                            sizeof(kSettingsWorkspaces[0])];
-  BPopUpMenu *folderOpening, *operationsPresentation;
+  BPopUpMenu *folderOpening, *operationsPresentation, *feedbackPresentation, *renameShortcut;
   BCheckBox *icons, *size, *date, *buttons, *command, *separateWindows,
-            *embeddedPlayback, *copySound, *mediaHints, *shortcutHints;
+            *commanderKeys, *embeddedPlayback, *copySound, *mediaHints, *shortcutHints;
   BTextControl *family, *fontSize, *folders, *files, *links, *editor, *terminal;
+
+  std::map<uint32, BCheckBox *> menuChecks;
+
+  void AddMenuPage(const char *title, const char *menuName) {
+    auto *page = new BGroupView(title, B_VERTICAL);
+    auto form = BLayoutBuilder::Group<>(page);
+    auto reset = new BMessage(kResetMenuDefaults);
+    reset->AddString("menu", menuName);
+    form.SetInsets(B_USE_WINDOW_SPACING)
+        .Add(new WrappedLabel("menu placement help",
+            "Check a command to show it directly in the menu. Unchecked commands stay in their groups."), 0)
+        .Add(new BButton("menu defaults", "Restore menu defaults", reset));
+    const char *lastGroup = "";
+    for (const auto &entry : Listi::MenuCommands()) {
+      if (strcmp(entry.menu, menuName) != 0) continue;
+      if (strcmp(lastGroup, entry.group) != 0) {
+        lastGroup = entry.group;
+        auto heading = new BStringView("menu group", entry.group);
+        heading->SetFont(be_bold_font);
+        form.Add(heading);
+      }
+      auto check = new BCheckBox(entry.label, entry.label, nullptr);
+      auto choice = prefs.menuPlacement.find(entry.command);
+      check->SetValue(choice == prefs.menuPlacement.end() ? entry.defaultDirect : choice->second);
+      form.Add(check);
+      menuChecks.emplace(entry.command, check);
+    }
+    form.AddGlue();
+    AddPage(page);
+  }
 
   void AddPage(BView *page) {
     auto choose = new BMessage(kSettingsCategory);
@@ -373,23 +501,39 @@ public:
     operationsPresentation->AddItem(new BMenuItem("Integrated", nullptr));
     operationsPresentation->AddItem(new BMenuItem("Separate window", nullptr));
     operationsPresentation->ItemAt(p.operationsInWindow ? 1 : 0)->SetMarked(true);
+    feedbackPresentation = new BPopUpMenu("Errors and questions");
+    feedbackPresentation->AddItem(new BMenuItem("In window", nullptr));
+    feedbackPresentation->AddItem(new BMenuItem("Pop-up dialog", nullptr));
+    feedbackPresentation->ItemAt(p.popupFeedback ? 1 : 0)->SetMarked(true);
     embeddedPlayback = new BCheckBox("embedded playback", "Allow built-in audio and video playback", nullptr);
     embeddedPlayback->SetValue(p.embeddedPlayback);
     copySound = new BCheckBox("copy completion sound", "Play system sound after a successful copy", nullptr);
     copySound->SetValue(p.copyCompletionSound);
     mediaHints = new BCheckBox("show media folder hints", "Show media folder suggestions", nullptr);
     mediaHints->SetValue(p.showMediaFolderHints);
+    commanderKeys = new BCheckBox("commander keys", "Commander shortcuts (F3, F5 to F8)",
+                                  nullptr);
+    commanderKeys->SetValue(p.commanderKeys);
     shortcutHints = new BCheckBox("shortcut hints", "Show keyboard shortcuts after mouse actions", nullptr);
     shortcutHints->SetValue(p.shortcutHints);
+    renameShortcut = new BPopUpMenu("Rename shortcut");
+    for (const auto &binding : Preferences::RenameBindings)
+      renameShortcut->AddItem(new BMenuItem(binding.label, nullptr));
+    renameShortcut->ItemAt(p.renameBinding)->SetMarked(true);
     auto workflow = new BGroupView("Workflow", B_VERTICAL);
     BLayoutBuilder::Group<>(workflow)
         .SetInsets(B_USE_WINDOW_SPACING)
+        .Add(new BMenuField("rename shortcut", "Rename shortcut:", renameShortcut))
         .Add(buttons)
         .Add(command)
         .Add(new BMenuField("operations presentation", "File operations:",
                             operationsPresentation))
+        .Add(new BMenuField("feedback presentation", "Errors and questions:",
+                            feedbackPresentation))
         .Add(copySound).Add(embeddedPlayback).Add(mediaHints)
-        .Add(shortcutHints)
+        .Add(shortcutHints).Add(commanderKeys)
+        .Add(new WrappedLabel("commander keys help",
+                              "Hold F3 over a folder to peek. F5 Copy, F6 Move, F7 New folder, F8 Move to Trash."), 0)
         .AddGlue();
     AddPage(workflow);
 
@@ -404,6 +548,8 @@ public:
         .End()
         .AddGlue();
     AddPage(applications);
+    AddMenuPage("Files menu", "Files");
+    AddMenuPage("Listi menu", "Listi");
 
     auto save = new BButton("settings save", "Save",
                             new BMessage(kApplyPreferences));
@@ -433,6 +579,12 @@ public:
       Reveal(CurrentFocus());
   }
   void MessageReceived(BMessage *m) override {
+    if (m->what == kResetMenuDefaults) {
+      for (const auto &entry : Listi::MenuCommands())
+        if (strcmp(entry.menu, m->GetString("menu", "")) == 0)
+          menuChecks.at(entry.command)->SetValue(entry.defaultDirect);
+      return;
+    }
     if (m->what == kSettingsCategory) {
       SelectPage(m->GetInt32("page", -1));
       return;
@@ -468,13 +620,23 @@ public:
       return;
     }
     const Preferences before = prefs;
+    for (const auto &entry : Listi::MenuCommands()) {
+      const bool direct = menuChecks.at(entry.command)->Value() == B_CONTROL_ON;
+      if (direct == entry.defaultDirect)
+        prefs.menuPlacement.erase(entry.command);
+      else
+        prefs.menuPlacement[entry.command] = direct;
+    }
     prefs.folderOpening = Preferences::FolderOpening(folderOpening->IndexOf(folderOpening->FindMarked()));
     prefs.separateWindows = separateWindows->Value();
     prefs.operationsInWindow = operationsPresentation->ItemAt(1)->IsMarked();
+    prefs.popupFeedback = feedbackPresentation->ItemAt(1)->IsMarked();
     prefs.embeddedPlayback = embeddedPlayback->Value();
     prefs.copyCompletionSound = copySound->Value();
     prefs.showMediaFolderHints = mediaHints->Value();
     prefs.shortcutHints = shortcutHints->Value();
+    prefs.renameBinding = renameShortcut->IndexOf(renameShortcut->FindMarked());
+    prefs.commanderKeys = commanderKeys->Value();
     prefs.font = selectedFont;
     prefs.font.SetSize(n);
     prefs.icons = icons->Value();

@@ -3,6 +3,7 @@
 #include "Shelf.h"
 #include "ArchiveJobs.h"
 #include "ShelfIdentity.h"
+#include "UnavailableVolume.h"
 #include <algorithm>
 #include <cstdlib>
 #include <iterator>
@@ -67,6 +68,13 @@ bool SameObject(const ShelfEntry &a, const ShelfEntry &b) {
 }
 } // namespace
 
+bool ShelfEntry::VerifiedRegularFile(struct stat &info) const {
+  return !unresolved && proof && !InterruptedVolumes().ContainsDevice(identity.device) &&
+         !InterruptedVolumes().ContainsResolved(path) && !lstat(path.c_str(), &info) &&
+         S_ISREG(info.st_mode) && Matches(identity, info) &&
+         CheckShelfProof(*proof, info) == ShelfState::Ready;
+}
+
 ShelfState ShelfEntry::State() const {
   if (restored && unresolved)
     return restoredState;
@@ -130,8 +138,13 @@ std::set<std::string> ShelfSnapshot::RetainSelection(
     const ShelfSnapshot &previous, const std::set<std::string> &paths) const {
   if (paths.empty() || revision == previous.revision)
     return paths;
+  return MatchShelfSelection(previous.entries, paths, entries);
+}
+
+std::set<std::string> MatchShelfSelection(const std::vector<ShelfEntry> &previous,
+    const std::set<std::string> &paths, const std::vector<ShelfEntry> &entries) {
   std::set<std::string> retained;
-  for (const auto &old : previous.entries) {
+  for (const auto &old : previous) {
     if (!paths.count(old.path))
       continue;
     const auto matches = [&](const ShelfEntry &item) {
@@ -140,7 +153,7 @@ std::set<std::string> ShelfSnapshot::RetainSelection(
     auto found = std::find_if(entries.begin(), entries.end(), matches);
     if (found != entries.end() &&
         std::none_of(std::next(found), entries.end(), matches) &&
-        std::count_if(previous.entries.begin(), previous.entries.end(), matches) == 1)
+        std::count_if(previous.begin(), previous.end(), matches) == 1)
       retained.insert(found->path);
   }
   return retained;
@@ -158,6 +171,28 @@ void Shelf::Remove(const std::set<std::string> &paths,
     entries.erase(end, entries.end());
     ++current.revision;
   }
+}
+
+void Shelf::Reorder(const std::vector<std::string> &paths, size_t expectedRevision) {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (current.revision != expectedRevision)
+    throw std::runtime_error("The Shelf changed. Choose the reference again.");
+  if (paths.size() != current.entries.size())
+    throw std::runtime_error("The new order must include every reference.");
+  std::map<std::string, const ShelfEntry *> remaining;
+  for (const auto &entry : current.entries)
+    remaining.emplace(entry.path, &entry);
+  std::vector<ShelfEntry> ordered;
+  ordered.reserve(paths.size());
+  for (const auto &path : paths) {
+    auto found = remaining.find(path);
+    if (found == remaining.end())
+      throw std::runtime_error("The new order includes a duplicate or unknown reference.");
+    ordered.push_back(*found->second);
+    remaining.erase(found);
+  }
+  current.entries.swap(ordered);
+  ++current.revision;
 }
 
 void Shelf::Clear() {
@@ -230,6 +265,23 @@ void Shelf::Relink(const std::string &oldPath, const std::string &newPath,
 ShelfSnapshot Shelf::Snapshot() const {
   std::lock_guard<std::mutex> lock(mutex);
   return current;
+}
+
+std::vector<SelectionDocument> ShelfSnapshot::SelectedDocuments(const std::set<std::string> &paths) const {
+  if (paths.empty())
+    throw std::runtime_error("Select regular files in the collection first.");
+  std::vector<SelectionDocument> documents;
+  for (const auto &entry : entries) {
+    if (!paths.count(entry.path)) continue;
+    struct stat info;
+    if (!entry.VerifiedRegularFile(info))
+      throw std::runtime_error("Not a verified local regular file: " + entry.path);
+    documents.push_back({entry.path, entry.identity.device, entry.identity.inode,
+                         info.st_size, info.st_mtime});
+  }
+  if (documents.size() != paths.size())
+    throw std::runtime_error("The collection selection changed. Reopen the collection.");
+  return documents;
 }
 
 void CheckShelfSources(const ShelfSnapshot &shelf, Action action) {

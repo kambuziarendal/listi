@@ -19,6 +19,8 @@
 #include "Trash.h"
 #include "ReadWorker.h"
 #include "RenameDate.h"
+#include "RenameReferences.h"
+#include <algorithm>
 #include <cerrno>
 #include <sys/stat.h>
 #include <exception>
@@ -243,9 +245,37 @@ void FileOperationFlow::ShowBulkRename(const Pane &source) {
   if (bulkRenameWindow.IsValid() &&
       bulkRenameWindow.SendMessage(kBulkRename) == B_OK)
     return;
-  auto job = FreezeBulkRename(source.Path(), source.Selected(),
-                              source.SelectedLocalIdentities());
+  auto job = CorrectableRename(source) ? *renameDraft :
+      FreezeBulkRename(source.Path(), source.Selected(), source.SelectedLocalIdentities());
   bulkRenameWindow = OpenBulkRenameWindow(std::move(job), owner);
+  queue.SetCorrectableRename(0);
+  renamePane = &source;
+  rejectedRename = 0;
+  renameOperation = 0;
+  renameDraft.reset();
+}
+
+int64 FileOperationFlow::CorrectableRename(const Pane &source) const {
+  if (!rejectedRename || !renameDraft || renamePane != &source ||
+      renameDraft->destinationFolder != source.Path() || source.IsScanning() ||
+      !source.LocationValid() || source.IsSearchList())
+    return 0;
+  const auto selection = source.Selected();
+  // Match the set, not its current display order. Only the original frozen
+  // job supplies rows, expected identities and submitted revision stamps.
+  const bool sameSources = selection.size() == renameDraft->sources.size() &&
+      std::all_of(selection.begin(), selection.end(),
+          [&](const auto &path) { return renameDraft->expectedSources.count(path) != 0; });
+  return sameSources ? rejectedRename : 0;
+}
+
+void FileOperationFlow::JobFinished(const BMessage &done) {
+  if (!renameOperation || done.GetInt64("operation", 0) != renameOperation)
+    return;
+  rejectedRename = done.GetBool("bulkRenameTargetsRejected", false) ? renameOperation : 0;
+  renameOperation = 0;
+  if (!rejectedRename)
+    renameDraft.reset();
 }
 
 void FileOperationFlow::SubmitTransfer(Job job) {
@@ -385,6 +415,20 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
         queue.Enqueue(*job);
       break;
     }
+    case kReviewBeforeMove: {
+      if (!CanBegin()) break;
+      const auto path = source.SelectedPath();
+      if (source.SelectionRevision() < 0 || path.empty() ||
+          source.Path()[0] != '/' || source.IsSearchList() || !source.SelectedFolder().empty())
+        throw std::runtime_error("Select one regular file in its local project folder.");
+      const auto entries = source.SelectedLocalIdentities(1);
+      const auto selected = entries.find(path);
+      const auto [device, node] = source.FolderIdentity();
+      if (selected == entries.end() || device < 0 || node < 0)
+        throw std::runtime_error("Reload the folder and select the file again.");
+      ShowMoveReferences({source.Path(), path, {int32_t(device), node}, selected->second});
+      break;
+    }
     case kCheckCopy: {
       if (!CanBegin()) break;
       if (singlePane || source.SelectionRevision() < 0 || source.Path()[0] != '/' ||
@@ -442,6 +486,13 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
     case kRename:
       BeginOperation(Action::Rename, source, target, singlePane);
       break;
+    case kCorrectBulkRename: {
+      const auto operation = message.GetInt64("operation", 0);
+      if (!message.IsSourceRemote() && queue.OffersRenameCorrection(operation) &&
+          operation == CorrectableRename(source))
+        ShowBulkRename(source);
+      break;
+    }
     case kBulkRename:
       ShowBulkRename(source);
       break;
@@ -480,8 +531,19 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
         queue.Show();
       break;
     case kBulkRenameAccepted: {
-      if (auto job = DecodeSubmittedJob(message, {Action::BulkRename}))
-        queue.Enqueue(*job);
+      if (auto job = DecodeSubmittedJob(message, {Action::BulkRename})) {
+        const int64 operation = queue.Enqueue(*job);
+        BMessenger dialog;
+        if (message.FindMessenger("renameDialog", &dialog) == B_OK && dialog == bulkRenameWindow) {
+          bulkRenameWindow = BMessenger();
+          // Tag-based names depend on a template and must not be replayed as
+          // literal overrides. This correction path is for ordinary names.
+          if (operation && !job->bulkMusicTemplate) {
+            renameDraft = std::move(*job);
+            renameOperation = operation;
+          }
+        }
+      }
       break;
     }
     case kNewFile:

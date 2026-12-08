@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Pane.h"
+#include "QuickNameFilter.h"
 #include "UnavailableVolume.h"
 #include <Window.h>
 #include <Entry.h>
@@ -18,6 +19,13 @@
 
 namespace {
 constexpr uint32 kPreviewPattern = 'sppv';
+
+bool IsLocalRegularRow(const PaneEntry &row) {
+  // The local scanner marks special files as size-unknown and links as kind 2.
+  return !row.parent && !row.unmountedDisk && !row.directory && row.kind == 0 &&
+      row.sizeKnown && row.device >= 0 && row.node >= 0 &&
+      !row.path.empty() && row.path.front() == '/';
+}
 }
 
 void Pane::BindTransferDestination(Listi::Job &job) const {
@@ -35,9 +43,145 @@ void Pane::BindTransferDestination(Listi::Job &job) const {
   }
 }
 
+bool Pane::HasActiveLocalNameFilter() const {
+  const auto &applied = CurrentNameFilter();
+  return FilterModesAvailable() && !einn && SelectionRevision() >= 0 &&
+      !directoryRefreshPending && !refreshPending && !mediaReadSuspended &&
+      nameFilter.Error().empty() && applied.Active() &&
+      applied.Query() == filter->Text() && applied.Mode() == FilterMode();
+}
+
+bool Pane::BindFilterSelection(BMessage &command) const {
+  return HasActiveLocalNameFilter() &&
+      command.AddInt32("pane", id) == B_OK &&
+      command.AddInt64("revision", SelectionRevision()) == B_OK &&
+      command.AddString("filter", filter->Text()) == B_OK &&
+      command.AddInt32("filterMode", static_cast<int32>(FilterMode())) == B_OK;
+}
+
+const PaneEntry *Pane::SelectedFamilyImage() const {
+  if (!FilterModesAvailable() || SelectionRevision() < 0 ||
+      directoryRefreshPending || refreshPending || mediaReadSuspended)
+    return nullptr;
+  const auto *row = entries.OnlySelected();
+  if (!row || !IsLocalRegularRow(*row)) return nullptr;
+  const auto type = FileTypeKey(row->name);
+  return type == ".dng" || type == ".jpeg" || type == ".jpg" ? row : nullptr;
+}
+
+bool Pane::CanSelectDngFamily() const {
+  return SelectedFamilyImage() != nullptr;
+}
+
+void Pane::SelectDngFamily() {
+  const auto *image = SelectedFamilyImage();
+  if (!image) {
+    SetStatus("Select one local DNG or JPEG file. Selection unchanged.");
+    return;
+  }
+
+  const std::string_view stem = std::string_view(image->name).substr(0, image->name.rfind('.'));
+  std::vector<std::string> paths{image->path};
+  const bool fromJpeg = FileTypeKey(image->name) != ".dng";
+  size_t rawCount = 0;
+  for (const auto *row : entries.Visible()) {
+    const std::string_view name = row->name;
+    const size_t dot = name.rfind('.');
+    if (dot != stem.size() || name.substr(0, dot) != stem || !IsLocalRegularRow(*row))
+      continue;
+    const auto type = FileTypeKey(row->name);
+    if (row == image) continue;
+    if (fromJpeg && type == ".dng") ++rawCount;
+    if ((fromJpeg && type == ".dng") || type == ".jpg" || type == ".jpeg" || type == ".xmp")
+      paths.push_back(row->path);
+  }
+
+  if (fromJpeg && rawCount != 1) {
+    SetStatus("Expected exactly one visible same-stem DNG. Selection unchanged.");
+    return;
+  }
+  if (paths.size() == 1) {
+    SetStatus("No visible JPEG or XMP companions. Selection unchanged.");
+    return;
+  }
+  entries.SetSelection(paths, image->path);
+  SendSelection();
+}
+
+// Only committed selections belong here, not intermediate rubber-band frames.
+void Pane::RememberSelection() {
+  if (selectionHistory.folder != folderIdentity || !locationValid)
+    selectionHistory = {};
+  if (!locationValid || path[0] != '/' || folderIdentity.first < 0 || folderIdentity.second < 0)
+    return;
+  selectionHistory.folder = folderIdentity;
+  std::map<std::string, SelectionHistory::Identity> now;
+  if (lastSummary.selected) {
+    for (const auto* row : entries.Visible()) {
+      if (!row->parent && row->device >= 0 && row->node >= 0 && entries.IsSelected(row->path))
+        now.emplace(row->path, SelectionHistory::Identity{row->device, row->node});
+    }
+  }
+  if (now != selectionHistory.current) {
+    // Some native selection changes clear the old rows before selecting new ones.
+    if (!selectionHistory.current.empty())
+      selectionHistory.previous = std::move(selectionHistory.current);
+    selectionHistory.current = std::move(now);
+  }
+}
+
+bool Pane::CanRestorePreviousSelection() const {
+  return SelectionRevision() >= 0 && !mediaReadSuspended && path[0] == '/' &&
+         selectionHistory.folder == folderIdentity && !selectionHistory.previous.empty();
+}
+
+void Pane::RestorePreviousSelection() {
+  if (!CanRestorePreviousSelection() ||
+      Listi::InterruptedVolumes().ContainsDevice(folderIdentity.first) ||
+      Listi::InterruptedVolumes().Contains(path.String()) ||
+      !Listi::SameSearchEntry({path.String(), folderIdentity.first, folderIdentity.second})) {
+    SetStatus("Previous selection unavailable. Selection unchanged.");
+    return;
+  }
+  std::vector<std::string> matches;
+  for (const auto* row : entries.Visible()) {
+    const auto old = selectionHistory.previous.find(row->path);
+    if (!row->parent && old != selectionHistory.previous.end() &&
+        old->second == SelectionHistory::Identity{row->device, row->node} &&
+        !Listi::InterruptedVolumes().ContainsDevice(row->device) &&
+        !Listi::InterruptedVolumes().Contains(row->path) &&
+        Listi::SameSearchEntry({row->path, row->device, row->node}))
+      matches.push_back(row->path);
+  }
+  if (matches.empty()) {
+    SetStatus("No previous entries are still visible and unchanged. Selection unchanged.");
+    return;
+  }
+  selectionHistory.previous.clear();
+  entries.SetSelection(matches, matches.front());
+  SendSelection();
+}
+
 bool Pane::HandleSelectionCommand(const BMessage &request, InlineAction &prompt,
                                   OperationQueue &queue) {
   switch (request.what) {
+  case kRestorePreviousSelection:
+    RestorePreviousSelection();
+    return true;
+  case kSelectFilter:
+    if (!HasActiveLocalNameFilter() || request.GetInt32("pane", -1) != id ||
+        request.GetInt64("revision", -1) != SelectionRevision() ||
+        std::string_view(request.GetString("filter", "")) != filter->Text() ||
+        request.GetInt32("filterMode", -1) != static_cast<int32>(FilterMode())) {
+      SetStatus("The panel or filter changed. Selection unchanged.");
+    } else if (!entries.SelectFilteredLocal(CurrentNameFilter())) {
+      SetStatus("No selectable local matches. Filter and selection unchanged.");
+    } else {
+      filter->SetText("");
+      ApplyFilter();
+      FocusList();
+    }
+    return true;
   case kSelectPattern:
   case kPreviewPattern:
   case Listi::kApplyPattern:
@@ -50,6 +194,9 @@ bool Pane::HandleSelectionCommand(const BMessage &request, InlineAction &prompt,
       PostMainWindowNotice(
           "Choose a file with a filename extension. Only visible files of that "
           "type are selected; folders and links are excluded.");
+    return true;
+  case kSelectDngFamily:
+    SelectDngFamily();
     return true;
   case kAll:
   case kNone:

@@ -19,7 +19,7 @@ bool ShelfController::Handle(const BMessage &message, Pane &active,
   switch (message.what) {
   case kShowShelf:
     OpenShelfWindow(fOwner, fShelf, fShelfWindow,
-                    active.ConvertToScreen(active.Bounds()));
+                    active.ConvertToScreen(active.Bounds()), {}, fPopupFeedback);
     break;
   case kAddToShelf:
     Add(active);
@@ -59,6 +59,17 @@ void ShelfController::Add(Pane &active,
     Refresh();
   } catch (const std::exception &e) {
     PostMainWindowNotice(e.what());
+  }
+}
+
+void ShelfController::SetPopupFeedback(bool enabled) {
+  if (fPopupFeedback == enabled)
+    return;
+  fPopupFeedback = enabled;
+  if (fShelfWindow.IsValid()) {
+    BMessage update(kSharedPreferences);
+    update.AddBool("popupFeedback", enabled);
+    fShelfWindow.SendMessage(&update);
   }
 }
 

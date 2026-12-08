@@ -11,6 +11,7 @@
 #include "FileOperation.h"
 #include "InspectorEditor.h"
 #include "MainWindow.h"
+#include "StdinPathRequest.h"
 #include "WindowOverview.h"
 #include "MessageStore.h"
 #include "OpenWith.h"
@@ -278,6 +279,20 @@ public:
     return true;
   }
   void MessageReceived(BMessage *m) override {
+    if (m->what == Listi::kOpenStdinPaths || m->what == Listi::kOpenNulPaths) {
+      const char *folder = m->GetString("folder", "");
+      const void *data = nullptr;
+      ssize_t size = 0;
+      if (folder[0] != '/' || m->FindData("paths", B_RAW_TYPE, &data, &size) != B_OK ||
+          size <= 0 || size_t(size) > Listi::kStdinPathsLimit) return;
+      BrowserRequest request;
+      request.path = folder;
+      request.stdinPaths.emplace(static_cast<const char *>(data), size_t(size));
+      request.nulPaths = m->what == Listi::kOpenNulPaths;
+      if (Listi::ValidStdinPaths(*request.stdinPaths, request.nulPaths))
+        Queue(std::move(request));
+      return;
+    }
     if (m->what == kConfirmAppCLIQuit) {
       cliQuitAlert = {};
       if (m->GetInt32("which", 0) == 1)
@@ -357,10 +372,17 @@ public:
       BMessage error(*m);
       error.what = kInlineNotice;
       BMessenger origin;
-      if (m->FindMessenger("origin", &origin) == B_OK)
+      if (m->FindMessenger("origin", &origin) == B_OK) {
         origin.SendMessage(&error);
-      else
+      } else if (prefs.popupFeedback) {
+        // A service-wide failure has no originating browser. Show it once.
+        for (const auto &browser : browsers) {
+          if (browser.second.SendMessage(&error) == B_OK)
+            break;
+        }
+      } else {
         Broadcast(&error);
+      }
       return;
     }
     BApplication::MessageReceived(m);

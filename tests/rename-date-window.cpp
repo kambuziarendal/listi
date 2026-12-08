@@ -352,6 +352,9 @@ int main() {
   pane.FocusList();
   auto undoItem = historyItem(kUndoFileAction);
   assert(static_cast<BInvoker *>(undoItem)->Invoke() == B_OK);
+  // BFS can expose a restored name before the history job has finished copying
+  // the bytes and attributes. Use the user's completion receipt as the fence.
+  waitForResult("Undo rename: 1 completed, 0 skipped, 0 errors");
   Wait(*browser, "Files > Undo file action restores the old name", [&] {
     return fs::exists(first) && !fs::exists(folder / dated);
   });
@@ -359,6 +362,7 @@ int main() {
   historyItem(kRedoFileAction);
   pane.FocusList();
   historyKey(true);
+  waitForResult("Redo rename: 1 completed, 0 skipped, 0 errors");
   Wait(*browser, "Shift+Command+Z restores the new name", [&] {
     return !fs::exists(first) && fs::exists(folder / dated);
   });

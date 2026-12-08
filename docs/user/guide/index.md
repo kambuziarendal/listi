@@ -18,7 +18,7 @@ For a FAT drive, finish the write and unmount before removal. See [known limits]
 
 ## File actions and metadata
 
-[Shelf and saved collections](file-actions.md#shelf-and-saved-collections) · [Drag files and convert images](file-actions.md#drag-files-and-convert-images) · [Send the selection to a chosen application](file-actions.md#send-the-selection-to-a-chosen-application) · [Rename one file or folder](file-actions.md#rename-one-file-or-folder) · [Undo and redo file actions](file-actions.md#undo-and-redo-file-actions) · [Bulk rename](file-actions.md#bulk-rename) · [Properties, file comments and attributes](file-actions.md#properties-file-comments-and-attributes) · [File types, favorites and Open with](file-actions.md#file-types-favorites-and-open-with) · [Copy paths as text](file-actions.md#copy-paths-as-text) · [Export a file list](file-actions.md#export-a-file-list) · [SHA-256 manifests](file-actions.md#sha-256-manifests) · [SFV (CRC-32) manifests](file-actions.md#sfv-crc-32-manifests) · [Split and combine files](file-actions.md#split-and-combine-files) · [File board](file-actions.md#file-board)
+[Shelf and saved collections](file-actions.md#shelf-and-saved-collections) · [Convert plain text or CSV/TSV](file-actions.md#convert-plain-text) · [Drag files and convert images](file-actions.md#drag-files-and-convert-images) · [Send the selection to a chosen application](file-actions.md#send-the-selection-to-a-chosen-application) · [Rename one file or folder](file-actions.md#rename-one-file-or-folder) · [Trash or permanently delete a selection](file-actions.md#trash-or-permanently-delete-a-selection) · [Undo and redo file actions](file-actions.md#undo-and-redo-file-actions) · [Bulk rename](file-actions.md#bulk-rename) · [Properties, file comments and attributes](file-actions.md#properties-file-comments-and-attributes) · [File types, favorites and Open with](file-actions.md#file-types-favorites-and-open-with) · [Copy paths as text](file-actions.md#copy-paths-as-text) · [Export a file list](file-actions.md#export-a-file-list) · [SHA-256 manifests](file-actions.md#sha-256-manifests) · [SFV (CRC-32) manifests](file-actions.md#sfv-crc-32-manifests) · [Split and combine files](file-actions.md#split-and-combine-files) · [File board](file-actions.md#file-board)
 
 ## Preview and edit files
 
@@ -30,7 +30,7 @@ For a FAT drive, finish the write and unmount before removal. See [known limits]
 
 ## Search, compare and find duplicates
 
-[Filtering and search](search-and-compare.md#filtering-and-search) · [Use a local search as a file list](search-and-compare.md#use-a-local-search-as-a-file-list) · [Folder comparison](search-and-compare.md#folder-comparison) · [Review duplicate files](search-and-compare.md#review-duplicate-files)
+[Filtering and search](search-and-compare.md#filtering-and-search) · [Use a local search as a file list](search-and-compare.md#use-a-local-search-as-a-file-list) · [Folder comparison](search-and-compare.md#folder-comparison) · [Review a two-way sync](search-and-compare.md#review-a-two-way-sync) · [Review duplicate files](search-and-compare.md#review-duplicate-files)
 
 ## Create, browse and edit archives
 
@@ -46,4 +46,4 @@ For a FAT drive, finish the write and unmount before removal. See [known limits]
 
 ## Settings and upgrades
 
-[Settings and older versions](settings-and-upgrades.md#settings-and-older-versions) · [Folder history order](settings-and-upgrades.md#folder-history-order)
+[Choose what appears directly in Files and Listi](settings-and-upgrades.md#choose-what-appears-directly-in-files-and-listi) · [Settings and older versions](settings-and-upgrades.md#settings-and-older-versions) · [Folder history order](settings-and-upgrades.md#folder-history-order)

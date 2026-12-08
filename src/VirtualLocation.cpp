@@ -43,6 +43,15 @@ std::string_view VirtualScheme(std::string_view url) {
 } // namespace
 bool IsVirtual(const std::string &p) { return !VirtualScheme(p).empty(); }
 bool IsFtpLocation(const std::string &p) { return VirtualScheme(p) == "ftp"; }
+bool IsPermanentDeleteNetworkFolder(const std::string &path) {
+  try {
+    const auto folder = ParseLocation(path);
+    // The SMB server root lists shares, not deletable directory entries.
+    return folder.scheme == "sftp" || (folder.scheme == "smb" && folder.path != "/");
+  } catch (const std::runtime_error &) {
+    return false;
+  }
+}
 std::string EncodePath(const std::string &s) {
   const char *hex = "0123456789ABCDEF";
   std::string out;

@@ -97,7 +97,8 @@ ClipboardFile PrepareClipboardFile(const std::string &folder,
       return file;
     Fail("Check suggested filename");
   }
-  // Leave the field editable even if all default names are in use.
+  // Do not suggest a name already known to be occupied.
+  file.suggestedName.clear();
   return file;
 }
 

@@ -26,7 +26,7 @@
 
 ## Archives
 
-Available formats depend on optional system libraries and engines. Listi can
+The 6466 test package requires libarchive ABI 13. Some formats also need additional libraries or engines. Listi can
 browse many formats, but reading, creation and editing are different
 capabilities. A successful listing does not establish member-data integrity.
 

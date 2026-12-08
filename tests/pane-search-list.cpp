@@ -161,6 +161,28 @@ int main() {
   check(await(folder), "return from volume-scoped search");
   if (system(("unmount " + mountpoint).c_str()) || rmdir(mountpoint.c_str()))
     return 2;
+  SavedSearch paired{"Paired documents", {a, prefix}, false};
+  paired.request.secondRoot = b;
+  BMessage pairedList(kOpenSearchList);
+  check(paired.WriteTo(pairedList), "encode both scopes for a named file list");
+  pane->MessageReceived(&pairedList);
+  check(matches(2) && pane->LocationLabel().find(b) != std::string::npos,
+        "file list loads and displays both named scopes");
+  pane->MatchPattern("*.live", true);
+  const auto pairedIds = pane->SelectedLocalIdentities();
+  check(pairedIds.size() == 2 && pairedIds.count(left) && pairedIds.count(right),
+        "paired file-list results retain both original identities");
+  const auto unavailable = b + "-temporarily-unavailable";
+  check(rename(b.c_str(), unavailable.c_str()) == 0, "hide the second file-list scope");
+  pane->Reload();
+  check(await([&] { return !pane->IsScanning() && !pane->LocationValid(); }) &&
+            pane->MatchPattern("*.live", false) == 2 && pane->SelectedLocalIdentities().empty(),
+        "missing second scope keeps the cached rows stale and not actionable");
+  check(rename(unavailable.c_str(), b.c_str()) == 0, "restore the second file-list scope");
+  pane->Reload();
+  check(matches(2), "complete retry makes the paired file list usable");
+  pane->Navigate(root.c_str());
+  check(await(folder), "return from paired file list");
   BMessage open(kOpenSearchList);
   SavedSearch saved{"Live documents", {root, "name==\"" + prefix + "*.live\"", true}, true};
   saved.WriteTo(open);

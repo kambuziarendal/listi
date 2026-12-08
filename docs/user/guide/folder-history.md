@@ -4,13 +4,13 @@
 
 ## Manual folder history
 
-Open a local BFS folder, then choose **Files > Folder history…**. The window
+Open a local BFS folder, then choose **Files > Folder history > Folder history…**. The window
 keeps that source even if you navigate elsewhere. A configured folder opens
 its saved versions directly. For a manual history, click **Choose history
 folder…** and select an existing dedicated BFS folder outside the source.
 Connecting does not write. **Save version** records the current tree.
 
-If the source has moved or no longer exists, choose **Files > Open saved folder history…**
+If the source has moved or no longer exists, choose **Files > Folder history > Open saved folder history…**
 and select the history store itself. This read-only view shows the recorded source
 path and can restore to a new location; it cannot save versions or enable automatic history.
 
@@ -30,6 +30,16 @@ the entire version. Choose the containing folder and name the new copy.
 Restore never merges, overwrites or writes into the original tree or store.
 Browsing history alone does not restore anything.
 
+To keep a particular version, select it on the timeline and click **Protect
+version**. Its label shows **Protected**. To reverse that choice, click
+**Unprotect version**. In the source folder's history window, **Clean up
+versions…** shows how many older, unprotected versions can be removed.
+Cancel keeps them all. **Remove versions** removes their timeline manifests;
+the newest and protected versions stay restorable. Refresh and review again
+if the history changed before confirmation. This is version cleanup, not
+disk-space recovery: stored content objects, which can be shared by several
+versions, are not deleted.
+
 Use a quiet source and a trusted store. This is not an atomic live filesystem
 snapshot or an in-place rollback. For optional scheduled points, see below.
 Identical file bytes share an object independently of the name and BFS attributes. The store
@@ -40,7 +50,7 @@ not ownership, hard-link relationships or volume indexes.
 
 Canceling a save before publication leaves existing points readable. An
 interrupted save can leave complete, unreferenced blobs (or private temporary
-files after a process crash); there is no removal or retention action.
+files after a process crash); version cleanup does not remove these.
 An interrupted restore can leave an incomplete **new** file or folder; Listi reports
 its path and never removes or overwrites an existing destination. Inspect an
 interrupted folder's BFS attributes (for example, with
@@ -60,7 +70,7 @@ Use a destination parent that other processes do not edit. When a
 connected history folder is gone or replaced, close the history window and
 reopen it to explicitly connect again.
 
-In **Files > Folder history…**, select a version and a regular file, then
+In **Files > Folder history > Folder history…**, select a version and a regular file, then
 choose **Compare with current**. The read-only columns show saved and current content at
 the same relative path. No restore is needed. Each side can show complete
 UTF-8 text up to 256 KiB or a PNG or JPEG identified by its contents,
@@ -69,7 +79,7 @@ or oversized side shows its own error without hiding the other side.
 
 ## Automatic folder history (optional)
 
-1. In Listi, choose **Files > Automatic history settings…**. It starts off
+1. In Listi, choose **Files > Folder history > Automatic history settings…**. It starts off
    and nothing is monitored until you enable it. **How it works** opens the built-in walkthrough.
 2. Set up to three source/history pairs. Use **Choose…** or enter absolute
    paths. Each source and each existing, dedicated history folder must be
