@@ -11,6 +11,7 @@
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <Node.h>
+#include <fs_attr.h>
 #include <StringView.h>
 #include <TextControl.h>
 #include <Window.h>

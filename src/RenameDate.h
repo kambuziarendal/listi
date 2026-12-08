@@ -9,6 +9,9 @@
 namespace Listi {
 // An empty result is unavailable, not today's date or the Unix epoch.
 inline bool LocalCalendarTime(int64_t seconds, struct tm &local) {
+  // Reject timestamps outside the representable calendar range (year 0–9999).
+  if (seconds < -62167219200LL || seconds > 253402300799LL)
+    return false;
   const time_t value = static_cast<time_t>(seconds);
   return static_cast<int64_t>(value) == seconds && localtime_r(&value, &local);
 }
