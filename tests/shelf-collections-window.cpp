@@ -121,7 +121,7 @@ bool NarrowShelf(BWindow *window) {
   return InWindow(window, [](BWindow &locked) {
     if (locked.Bounds().Width() > 330)
       return false;
-    for (const auto *label : {"Refresh", "Relink...", "Remove from Shelf"}) {
+    for (const auto *label : {"Save collection…", "Refresh", "Relink...", "Remove from Shelf"}) {
       BButton *button = nullptr;
       for (int32 i = 0; i < locked.CountChildren() && !button; ++i)
         button = Button(*locked.ChildAt(i), label);
@@ -454,11 +454,15 @@ int main() {
           "invoke Cancel in the visible naming prompt");
     Check(Until([&] { return PromptClosed(window); }) && !fs::exists(store),
           "cancel name prompt without creating settings");
-    Check(Menu(window, "Save current Shelf...") &&
+    Check(Click(window, "Save collection…") &&
               Until([&] { return NamePrompt(window, "Dinner", "Save"); }) &&
-              Until([&] { return Status(window, "Saved collection"); }) &&
-              ShelfCollections::Load(store).Find("Dinner"),
-          "submit actual save name prompt into isolated settings");
+              Until([&] { return Status(window, "Saved collection"); }),
+          "save the populated Shelf using its direct button");
+    const auto saved = ShelfCollections::Load(store);
+    const auto *dinner = saved.Find("Dinner");
+    Check(dinner && dinner->entries.size() == 1 &&
+              dinner->entries.front().path == original.string(),
+          "direct button saves the named collection without selecting a row");
 
     shelf->Clear();
     shelf->Add({selected.string()});
@@ -479,6 +483,15 @@ int main() {
     Check(Menu(window, "Clear Shelf", nullptr, "Actions") &&
               Until([&] { return shelf->Snapshot().entries.empty(); }),
           "clear current Shelf through its Actions menu");
+    Check(Until([&] {
+            return InWindow(window, [](BWindow &locked) {
+              auto *button = dynamic_cast<BButton *>(locked.FindView("save collection"));
+              auto *menu = ShelfMenu(locked, "Collections");
+              auto *item = menu ? menu->FindItem("Save current Shelf...") : nullptr;
+              return button && !button->IsHidden() && !button->IsEnabled() &&
+                     item && !item->IsEnabled();
+            });
+          }), "empty Shelf keeps Save visible and disables both save controls");
     fs::create_directory(movedFolder);
     const auto moved = movedFolder / "renamed";
     fs::rename(original, moved);

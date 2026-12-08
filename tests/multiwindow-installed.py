@@ -295,7 +295,7 @@ def selection_properties(browser, other, folder):
     refused("count", "SourceSelection", *pane)
 
 
-def move_selection_history(root, browser):
+def move_selection_history(root, browser, screenshots=None):
     source = root / "History source"
     target = root / "History destination"
     source.mkdir()
@@ -335,6 +335,25 @@ def move_selection_history(root, browser):
             assert subprocess.check_output(["catattr", "-r", attribute, entry]) == markers[name]
         assert os.path.samestat(guard_stat, guard.stat()) and guard.read_bytes() == b"leave me here"
 
+    def capture_target(name, expected_names):
+        # The file assertions check disk contents; also wait for the visible
+        # panel to catch up before taking a picture of the installed window.
+        assert hey("get", "SourcePath", *window) == str(target)
+        hey("set", "Active", *window, "to", "true")
+
+        def rows_match():
+            menu(browser, "All", "Select")
+            count = int(hey("count", "SourceSelection", *window))
+            return {hey("get", "SourceSelection", i, *window) for i in range(count)} == {
+                str(target / entry) for entry in expected_names}
+
+        wait_for(rows_match, "capture visible rows: " + name)
+        image = screenshots / name
+        subprocess.run(["screenshot", "-s", "-w", "-b", "-d", "1", str(image)],
+                       check=True, timeout=10)
+        if not image.is_file() or not image.stat().st_size:
+            raise RuntimeError("Screenshot not saved: " + name)
+
     browse(source)
     menu(browser, "All", "Select")
     wait_for(lambda: hey("count", "SourceSelection", *window) == "2",
@@ -345,6 +364,8 @@ def move_selection_history(root, browser):
     browse(target)
     menu(browser, "Paste into active folder")
     verify(target, source, "installed Cut and Paste moved the selected group", original_move=True)
+    if screenshots:
+        capture_target("before-undo.png", [*payloads, guard.name])
     for command, location, absent in (("Undo move: 2 files", source, target),
                                       ("Redo move: 2 files", target, source)):
         item = ("of", "MenuItem", command, "of", "Menu", "Files", "of", "MenuBar", *window)
@@ -361,10 +382,12 @@ def move_selection_history(root, browser):
             for key in ("\x1d", " "):
                 hey("let", *bar, "do", "_KYD", "with", "bytes=" + key)
         verify(location, absent, "installed " + command + " moved both files in one step")
+        if screenshots and location == source:
+            capture_target("after-undo.png", [guard.name])
     print("PASS installed hey selection, grouped file Undo/Redo, identities, bytes and unrelated file")
 
 
-def run(root, cleanup, entries_only=False, selection_only=False):
+def run(root, cleanup, entries_only=False, selection_only=False, screenshots=None):
     def launch(*args, cwd=None):
         process = subprocess.Popen([APP, *map(str, args)], cwd=cwd, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -401,7 +424,7 @@ def run(root, cleanup, entries_only=False, selection_only=False):
         menu(browser, "Quit Listi", "Windows", "Files")
         assert app.wait(timeout=10) == 0
         return
-    move_selection_history(root, browser)
+    move_selection_history(root, browser, screenshots)
     hey("set", "SourcePath", "of", "Window", browser, "to", first)
     paths(first)
     helper = Path(__file__).resolve().parents[1] / "build/native-audit-tests/file-clipboard"
@@ -517,9 +540,15 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("--named-entries-only", action="store_true")
     args.add_argument("--selection-only", action="store_true")
+    args.add_argument("--screenshots", type=Path, help="new directory for installed Undo screenshots")
     options = args.parse_args()
+    if options.screenshots:
+        if options.selection_only or options.named_entries_only:
+            args.error("--screenshots requires the full multiwindow workflow")
+        options.screenshots = options.screenshots.resolve()
+        options.screenshots.mkdir()
     print("TEST installed multiwindow", flush=True)
     with tempfile.TemporaryDirectory(prefix="listi-multi-", dir="/boot/home") as folder:
         with ExitStack() as cleanup:
-            run(Path(folder), cleanup, options.named_entries_only, options.selection_only)
+            run(Path(folder), cleanup, options.named_entries_only, options.selection_only, options.screenshots)
     print("PASS installed multiwindow", flush=True)

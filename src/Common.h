@@ -178,7 +178,7 @@ struct Preferences : WorkspaceLayout {
   static std::string MediaHintKey(const std::string &path, int64 node);
   bool MediaHintDismissed(const std::string &path, int64 node) const;
   std::set<std::string> dismissedMediaHints;
-  bool commanderKeys = false, shortcutHints = false;
+  bool shortcutHints = false;
   bool icons = true, size = true, date = true, alwaysFolderTabs = false;
   struct RenameBinding {
     const char *label;

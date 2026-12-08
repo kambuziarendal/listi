@@ -153,7 +153,7 @@ class ConnectionView : public BGroupView {
   }
 
 public:
-  ConnectionView(BMessenger target, BMessenger close, const BMessage &message)
+  ConnectionView(BMessenger target, BMessenger close, const BMessage &message, const Listi::ServerLink *link)
       : BGroupView(B_VERTICAL, 6), pane(target), closeTarget(close),
         closeMessage(message) {
     // BTextControl invokes its message on focus loss as well as Enter. Never
@@ -182,6 +182,22 @@ public:
     error = new WrappedLabel("network hint",
                              "SMB and SFTP support writing. On FTP or FTPS, use Copy to upload local files. Credentials are kept only "
                              "for this session. FTP is unencrypted.");
+    if (link) {
+      url->SetText(link->location.c_str());
+      url->TextView()->MakeEditable(false);
+      user->SetText(link->username.c_str());
+      const auto scheme = Listi::ParseLocation(link->location).scheme;
+      if (scheme != "smb") domain->Hide();
+      if (scheme != "sftp") {
+        key->Hide();
+        hosts->Hide();
+        keyPassphrase->Hide();
+      }
+      error->SetMessage(scheme == "ftp" ? "FTP sends credentials without encryption."
+                                        : "Credentials are kept only for this session.");
+    }
+    auto *settings = new BButton("Advanced", "Advanced", new BMessage(kAdvanced));
+    if (link && domain->IsHidden(domain) && key->IsHidden(key)) settings->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
         .Add(url)
         .AddGroup(B_HORIZONTAL, 12)
@@ -191,10 +207,10 @@ public:
         .Add(advanced)
         .Add(error, 0)
         .AddGroup(B_HORIZONTAL, 8)
-        .Add(new BButton("Advanced", new BMessage(kAdvanced)))
+        .Add(settings)
         .AddGlue()
-        .Add(new BButton("Cancel", new BMessage(kCancelConnect)))
-        .Add(new BButton("Connect", new BMessage(kConnect)))
+        .Add(new BButton("Cancel", "Cancel", new BMessage(kCancelConnect)))
+        .Add(new BButton("Connect", "Connect", new BMessage(kConnect)))
         .End();
   }
   void AttachedToWindow() override {
@@ -216,7 +232,9 @@ public:
   }
   void AllAttached() override {
     BGroupView::AllAttached();
-    Listi::FocusTextAtEnd(*url);
+    auto *focus = url;
+    if (!url->TextView()->IsEditable()) focus = user->Text()[0] ? password : user;
+    Listi::FocusTextAtEnd(*focus);
   }
   void DetachedFromWindow() override {
     DismissPassphrase();
@@ -280,6 +298,18 @@ public:
 };
 } // namespace
 BView *CreateConnectionView(BMessenger pane, BMessenger close,
-                            const BMessage &message) {
-  return new ConnectionView(pane, close, message);
+                            const BMessage &message, const Listi::ServerLink *link) {
+  return new ConnectionView(pane, close, message, link);
+}
+
+void ShowServerConnection(BWindow *owner, BMessenger pane, const Listi::ServerLink &link) {
+  auto *window = new BWindow(BRect(0, 0, 450, 175), "Connect to server", B_TITLED_WINDOW_LOOK,
+      B_MODAL_SUBSET_WINDOW_FEEL, B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE |
+      B_NOT_MINIMIZABLE | B_NOT_ZOOMABLE);
+  auto *form = CreateConnectionView(pane, BMessenger(window), BMessage(B_QUIT_REQUESTED), &link);
+  BLayoutBuilder::Group<>(window, B_VERTICAL).SetInsets(10).Add(form);
+  window->AddToSubset(owner);
+  window->CenterIn(owner->Frame());
+  window->MoveOnScreen();
+  window->Show();
 }

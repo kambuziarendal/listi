@@ -182,7 +182,9 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
   that folder’s path. The shell stays open after the command finishes.
   Showing the field does not start a shell or run anything.
 
-## Navigation, selection and native tools
+<a id="navigation-selection-and-native-tools"></a>
+
+## Select files by pattern or extension
 
 **Select > By pattern** previews the number of visible
 names matching a case-sensitive shell pattern, for example `*.pdf`. A question
@@ -198,9 +200,7 @@ selects the visible matches and clears the filter so you can see the rest of the
 folder. It uses the current Literal, Glob, or Regex mode without asking for another pattern.
 If there are no selectable matches, it leaves the filter and selection alone.
 
-Panels offer details, icon and thumbnail views, history, saved places and optional
-folder trees. Switching workspace retains the panel objects rather than
-restarting file work. **Select same file type** replaces the active panel's
+**Select same file type** replaces the active panel's
 selection with visible ordinary files sharing an extension; it is not MIME or
 content detection. `.jpg` and `.jpeg` remain distinct.
 

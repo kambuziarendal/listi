@@ -104,6 +104,40 @@ std::string DecodeURLPath(const std::string &s, bool localArchivePath) {
 
 std::string DecodePath(const std::string &s) { return DecodeURLPath(s, false); }
 
+bool ParseServerLink(const std::string &text, ServerLink &link) {
+  const auto split = text.find("://");
+  if (split == std::string::npos) return false;
+  auto scheme = text.substr(0, split);
+  std::transform(scheme.begin(), scheme.end(), scheme.begin(),
+                 [](unsigned char c) { return std::tolower(c); });
+  if (scheme == "ssh") scheme = "sftp";
+  if (scheme != "sftp" && scheme != "smb" && scheme != "ftp" && scheme != "ftps")
+    return false;
+  const auto start = split + 3, slash = text.find('/', start);
+  auto authority = text.substr(start, slash - start);
+  const auto at = authority.find('@');
+  std::string user;
+  if (at != std::string::npos) {
+    user = DecodePath(authority.substr(0, at));
+    if (user.empty() || user.find_first_of(":/") != std::string::npos ||
+        authority.find('@', at + 1) != std::string::npos)
+      throw std::runtime_error("Use only a username in the address. Enter passwords in the connection dialog.");
+    authority.erase(0, at + 1);
+  }
+  const auto percent = authority.find('%');
+  if (percent != std::string::npos) {
+    const auto end = authority.find(']');
+    // RFC 6874: the percent introducing an IPv6 zone is itself escaped.
+    if (authority.front() != '[' || end == std::string::npos ||
+        authority.find(':') >= percent || authority.compare(percent, 3, "%25") != 0 ||
+        percent + 3 >= end || authority.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~", percent + 3) != end)
+      throw std::runtime_error("Invalid scoped server name.");
+  }
+  const auto path = slash == std::string::npos ? "/" : text.substr(slash);
+  link = {ParseLocation(scheme + "://" + authority + path).URL(), user};
+  return true;
+}
 Location ParseLocation(const std::string &s) {
   Location l;
   auto split = s.find("://");
@@ -145,7 +179,9 @@ Location ParseLocation(const std::string &s) {
       throw std::runtime_error("Invalid server port");
     l.host.resize(colon);
   }
-  std::transform(l.host.begin(), l.host.end(), l.host.begin(),
+  // IPv6 literals are case-insensitive, but a zone can name a case-sensitive interface.
+  const auto zone = l.host.front() == '[' ? l.host.find('%') : std::string::npos;
+  std::transform(l.host.begin(), zone == std::string::npos ? l.host.end() : l.host.begin() + zone, l.host.begin(),
                  [](unsigned char c) { return std::tolower(c); });
   if (l.GitHub()) {
     if (l.host != "github.com" || l.port || slash == std::string::npos ||

@@ -6,11 +6,11 @@ For a FAT drive, finish the write and unmount before removal. See [known limits]
 
 ## Windows, layouts and tabs
 
-[Window names and layouts](windows-layouts-tabs.md#window-names-and-layouts) · [Choose a workspace](windows-layouts-tabs.md#choose-a-workspace) · [Folder tabs](windows-layouts-tabs.md#folder-tabs) · [Independent file windows](windows-layouts-tabs.md#independent-file-windows) · [Custom workspaces](windows-layouts-tabs.md#custom-workspaces) · [Commander shortcuts](windows-layouts-tabs.md#commander-shortcuts)
+[Window names and layouts](windows-layouts-tabs.md#window-names-and-layouts) · [Choose a workspace](windows-layouts-tabs.md#choose-a-workspace) · [Folder tabs](windows-layouts-tabs.md#folder-tabs) · [Independent file windows](windows-layouts-tabs.md#independent-file-windows) · [Custom workspaces](windows-layouts-tabs.md#custom-workspaces) · [Peek inside a folder](windows-layouts-tabs.md#peek-inside-a-folder)
 
 ## Volumes and panels
 
-[Mount or unmount a volume](volumes-and-panels.md#mount-or-unmount-a-volume) · [Panel controls](volumes-and-panels.md#panel-controls) · [Right-click: the selection or the current folder](volumes-and-panels.md#right-click-the-selection-or-the-current-folder) · [Navigation, views and selection](volumes-and-panels.md#navigation-views-and-selection) · [Search and comparison controls](volumes-and-panels.md#search-and-comparison-controls) · [Tools and preferences](volumes-and-panels.md#tools-and-preferences) · [Navigation, selection and native tools](volumes-and-panels.md#navigation-selection-and-native-tools) · [BFS columns and searchable attributes](volumes-and-panels.md#bfs-columns-and-searchable-attributes) · [Make an attribute searchable](volumes-and-panels.md#make-an-attribute-searchable)
+[Mount or unmount a volume](volumes-and-panels.md#mount-or-unmount-a-volume) · [Panel controls](volumes-and-panels.md#panel-controls) · [Right-click: the selection or the current folder](volumes-and-panels.md#right-click-the-selection-or-the-current-folder) · [Navigation, views and selection](volumes-and-panels.md#navigation-views-and-selection) · [Search and comparison controls](volumes-and-panels.md#search-and-comparison-controls) · [Tools and preferences](volumes-and-panels.md#tools-and-preferences) · [Select files by pattern or extension](volumes-and-panels.md#select-files-by-pattern-or-extension) · [BFS columns and searchable attributes](volumes-and-panels.md#bfs-columns-and-searchable-attributes) · [Make an attribute searchable](volumes-and-panels.md#make-an-attribute-searchable)
 
 ## Copy, move and recover jobs
 

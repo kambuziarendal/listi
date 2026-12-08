@@ -132,6 +132,12 @@ void CheckNetworkTransferDestination(const std::vector<std::string> &sources,
                                      const Location &destination, bool copying);
 // Interim single-account mode: a normalized route can be registered only
 // once per process. Existing panes and queued work never adopt new credentials.
+struct ServerLink {
+  std::string location, username;
+};
+// Only the address field accepts userinfo; providers and history use clean URLs.
+bool ParseServerLink(const std::string &text, ServerLink &link);
+bool HasCompatibleAccount(const ServerLink &link);
 bool SetConnection(const std::string &url, const Connection &);
 void RequireConnection(const std::string &url);
 Connection GetConnection(const std::string &url, int64_t attempt = 0);
