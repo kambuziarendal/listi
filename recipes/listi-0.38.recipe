@@ -1,0 +1,129 @@
+SUMMARY="Native Haiku file manager with background copy, dual panels and folder comparison"
+DESCRIPTION="Browse one folder or keep a source and destination side by \
+side. Compare folders and TAR archives, copy files in the background and \
+inspect the results. Script individual file windows with Haiku hey and \
+undo supported local moves and renames."
+HOMEPAGE="https://github.com/kambuziarendal/listi"
+COPYRIGHT="2026 Kambuzi EDB"
+LICENSE="MIT"
+REVISION="1"
+SOURCE_URI="https://github.com/kambuziarendal/listi/archive/refs/tags/v$portVersion.tar.gz"
+CHECKSUM_SHA256="FIXME"
+SOURCE_DIR="listi-$portVersion"
+
+ARCHITECTURES="x86_64"
+
+PROVIDES="
+	listi = $portVersion
+	app:Listi = $portVersion
+	cmd:listi_paths = $portVersion
+	"
+REQUIRES="
+	haiku >= r1~beta6
+	lib:libarchive >= 13
+	lib:libcurl
+	lib:libgcc_s
+	lib:libsqlite3
+	lib:libssh2
+	lib:libstdc++
+	"
+
+# Optional runtime packages listed here for reference.  They are not hard
+# requirements and the application shows an install hint when the feature
+# is used without them.
+#
+#   samba4           — SMB/CIFS network browsing (libsmbclient)
+#   poppler_utils    — PDF page preview (pdftoppm)
+#   mupdf            — EPUB reflowed preview (mutool)
+
+BUILD_REQUIRES="
+	haiku_devel
+	devel:libarchive >= 13
+	devel:libcurl
+	devel:libsqlite3
+	devel:libssh2
+	"
+BUILD_PREREQUIRES="
+	makefile_engine
+	cmd:g++
+	cmd:make
+	cmd:python3
+	"
+
+# Private Haiku headers used (see docs/DISTRIBUTION.md):
+#   private/interface/WindowStack.h  — tabbed window stacking in OperationQueue
+#   ColumnListView (libcolumnlistview) — detail-mode file list
+#
+# Both are widely used by third-party Haiku applications and have been
+# stable across beta releases.  A vendored fallback is planned for
+# ColumnListView (see docs/DISTRIBUTION.md §3).
+
+BUILD()
+{
+	make $jobArgs -C src
+}
+
+INSTALL()
+{
+	# Use the project's own packaging script which stages the binary,
+	# Tracker add-on, CLI tools, helper daemon, documentation and MIME
+	# database entries.
+	make package VERSION=$portVersion
+
+	# The package script writes dist/Listi-<ver>-x86_64.hpkg.
+	# HaikuPorts expects us to populate the standard directories instead.
+	local staging="build/_haikuports_stage"
+	rm -rf "$staging"
+	mkdir -p "$staging"
+
+	# Binary
+	mkdir -p "$staging/$appsDir"
+	cp src/objects.*-release/Listi "$staging/$appsDir/Listi"
+
+	# CLI helper
+	mkdir -p "$staging/$binDir"
+	cp src/objects.*-release/listi-paths "$staging/$binDir/listi-paths" \
+		2>/dev/null || \
+	g++ -std=c++17 -Wno-multichar packaging/ListiPaths.cpp \
+		-o "$staging/$binDir/listi-paths" -lbe
+
+	# Tracker add-on
+	mkdir -p "$staging/$addOnsDir/Tracker"
+	g++ -std=c++17 -shared -fPIC packaging/OpenFolderInListi.cpp \
+		-o "$staging/$addOnsDir/Tracker/Open current folder in Listi" -lbe
+
+	# History helper daemon
+	mkdir -p "$staging/$libDir/listi"
+	cp src/objects.*-release/ListiHistory \
+		"$staging/$libDir/listi/ListiHistory" 2>/dev/null || true
+
+	# Post-install MIME registration
+	mkdir -p "$staging/$postInstallDir"
+	cp packaging/register-listi-types.sh "$staging/$postInstallDir/"
+
+	# Deskbar link
+	mkdir -p "$staging/$dataDir/deskbar/menu/Applications"
+	ln -s "$appsDir/Listi" \
+		"$staging/$dataDir/deskbar/menu/Applications/Listi"
+
+	# Documentation
+	mkdir -p "$staging/$docDir"
+	cp README.md LICENSE "$staging/$docDir/"
+	cp -r docs/user "$staging/$docDir/user" 2>/dev/null || true
+
+	# Licenses
+	mkdir -p "$staging/$dataDir/licenses"
+	cp LICENSE "$staging/$dataDir/licenses/MIT"
+	cp src/vendor/p7zip/copying.txt \
+		"$staging/$dataDir/licenses/LGPL-2.1" 2>/dev/null || true
+
+	# Let HaikuPorts create the .hpkg from the staging tree.
+	packageEntries listi \
+		"$staging/$appsDir" \
+		"$staging/$binDir" \
+		"$staging/$addOnsDir" \
+		"$staging/$libDir" \
+		"$staging/$postInstallDir" \
+		"$staging/$dataDir" \
+		"$staging/$docDir"
+}
