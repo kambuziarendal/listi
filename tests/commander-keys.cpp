@@ -203,8 +203,12 @@ int main() {
           }) && Await([&] { return with([&] {
             return PromptContains(*window, trashName) &&
                    PromptContains(*window, "You can restore from Trash");
-          }); }) && with([&] { return Click(*window, "Cancel"); }) && barrier() &&
-          Read(leftPath / trashName) == "trash payload" && !fs::exists(trashed),
+          }); }) && with([&] { return Click(*window, "Cancel"); }) &&
+          Await([&] { return with([&] {
+            // Closing the question posts kInlineClosed, which restores focus
+            // after the button is gone. A single queue barrier can precede it.
+            return !window->FindView("question") && left.FileListContains(window->CurrentFocus());
+          }); }) && Read(leftPath / trashName) == "trash payload" && !fs::exists(trashed),
           "Delete uses the ordinary Trash confirmation; Cancel preserves the selected file");
 
     // Post to the previously focused list, then switch before the looper can
