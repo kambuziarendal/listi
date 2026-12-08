@@ -23,25 +23,25 @@ inline const char *WorkspaceId(Workspace workspace) {
 inline const char *WorkspaceName(Workspace workspace) {
   switch (workspace) {
   case Workspace::einn:
-    return "Einn";
+    return "Single";
   case Workspace::askr:
-    return "Askr";
+    return "Tree";
   case Workspace::smidja:
-    return "Smiðja";
+    return "Workbench";
   default:
-    return "Tvískipt";
+    return "Dual";
   }
 }
 inline const char *WorkspaceMenuLabel(Workspace workspace) {
   switch (workspace) {
   case Workspace::einn:
-    return "Einn: simple single-panel browsing";
+    return "Single: simple single-panel browsing";
   case Workspace::askr:
-    return "Askr: folder tree and file list";
+    return "Tree: folder tree and file list";
   case Workspace::smidja:
-    return "Smiðja: workbench with more tools";
+    return "Workbench: workbench with more tools";
   default:
-    return "Tvískipt: side-by-side file panels";
+    return "Dual: side-by-side file panels";
   }
 }
 constexpr int32 MillerMode = 4;
