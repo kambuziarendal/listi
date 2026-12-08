@@ -238,6 +238,9 @@ public:
         throw std::runtime_error(Listi::kUnavailableVolumeText);
       CachedPreview file(source, c);
       Inspector::Input input(file.path);
+      if (m->HasInt64("selectedInode") &&
+          !input.MatchesNode(m->GetInt64("selectedDevice", -1), m->GetInt64("selectedInode", -1)))
+        throw std::runtime_error("Selected file is no longer available.");
       kind = Inspector::Identify(Listi::LocationLeaf(source), input);
       off_t length = 0;
       input.GetSize(&length);
@@ -269,6 +272,40 @@ public:
           caption << ": " << reason;
         result.AddString("caption", caption);
         result.AddString("text", text.c_str());
+        break;
+      }
+      case Inspector::Kind::Docx:
+      case Inspector::Kind::Xlsx: {
+        bool truncated = false;
+        const auto excerpt = input.ReadOfficeExcerpt(kind, c.proceed, truncated);
+        const bool spreadsheet = kind == Inspector::Kind::Xlsx;
+        BString caption(spreadsheet ? "XLSX cell excerpt" : "DOCX text excerpt");
+        if (truncated) caption << (spreadsheet ? " (limited)" : " (first 64 KiB)");
+        if (excerpt.empty()) caption << ": no paragraph text";
+        result.AddString("caption", caption);
+        if (!excerpt.empty()) result.AddString("text", excerpt.c_str());
+        break;
+      }
+      case Inspector::Kind::Pptx: {
+        const auto slide = input.ReadSlide(page, c.proceed);
+        BString caption("PPTX · slide ");
+        caption << page << " of " << slide.count;
+        if (slide.truncated) caption << " (first 64 KiB)";
+        result.AddString("caption", caption);
+        result.AddString("text", slide.text.empty() ? "(No slide text)" : slide.text.c_str());
+        result.AddInt32("pageCount", slide.count);
+        result.AddBool("pageValid", true);
+        break;
+      }
+      case Inspector::Kind::Epub: {
+        int last = 0;
+        image = Inspector::RenderEpub(input,page,c,last);
+        page = std::min(page,last);
+        BString caption("EPUB · page ");
+        caption << page << " of " << last;
+        result.AddString("caption",caption);
+        result.AddInt32("pageCount",last);
+        result.AddBool("pageValid",true);
         break;
       }
       case Inspector::Kind::Pdf: {
@@ -551,6 +588,11 @@ void ImagePreview::DetachedFromWindow() {
   replies->Clear();
   BView::DetachedFromWindow();
 }
+void ImagePreview::ShowSelectedFile(const std::string &file, const node_ref &node) {
+  selectedNode = node;
+  ShowFile(file);
+}
+
 bool ImagePreview::ShowFile(const std::string &selection) {
   const std::string p = Listi::InterruptedVolumes().Contains(selection) ? "" : selection;
   if (editor) {
@@ -660,6 +702,10 @@ void ImagePreview::Request(int requestedPage, bool playback) {
     m.AddInt32("page", requestedPage);
     m.AddBool("play", playback);
     m.AddBool("standalone", standalone);
+    if (selectedNode) {
+      m.AddInt64("selectedDevice", selectedNode->device);
+      m.AddInt64("selectedInode", selectedNode->node);
+    }
     if (loader->PostMessage(&m) != B_OK) {
       submissionFailed = true;
       caption = "Preview reader busy. Select the file again.";
@@ -667,8 +713,13 @@ void ImagePreview::Request(int requestedPage, bool playback) {
   }
   UpdateControls();
 }
+bool ImagePreview::CanPage() const {
+  if (editor) return false;
+  if (kind == Inspector::Kind::Pptx) return ready && lastPage > 0 && textScroll->Parent();
+  return bitmap && Inspector::IsPaged(kind);
+}
 void ImagePreview::UpdateControls() {
-  const bool pdf = !editor && kind == Inspector::Kind::Pdf;
+  const bool paged = CanPage();
   const bool media =
       !editor && (kind == Inspector::Kind::Audio || kind == Inspector::Kind::Video);
   const bool sourceText = kind == Inspector::Kind::Text || kind == Inspector::Kind::Code ||
@@ -680,16 +731,16 @@ void ImagePreview::UpdateControls() {
   fileAction->SetLabel(label);
   fileAction->ResizeToPreferred();
   fileAction->SetEnabled(media || canEdit);
-  Listi::SetViewVisible(fileAction, !editor && ready && !path.empty() &&
+  Listi::SetViewVisible(fileAction, !selectedNode && !editor && ready && !path.empty() &&
                        (sourceText || unknown || (media && local)));
   Listi::SetViewVisible(reload, !editor && !path.empty());
   Listi::SetViewVisible(detachEditor, editor);
   Listi::SetViewVisible(doneEditing, editor);
-  previous->SetEnabled(pdf && page > 1);
-  next->SetEnabled(pdf && page != lastPage);
-  Listi::SetViewVisible(previous, pdf);
+  previous->SetEnabled(paged && page > 1);
+  next->SetEnabled(paged && page != lastPage);
+  Listi::SetViewVisible(previous, paged);
   Listi::SetViewVisible(photoActions, !editor && kind == Inspector::Kind::Image && bitmap);
-  Listi::SetViewVisible(next, pdf);
+  Listi::SetViewVisible(next, paged);
   Listi::SetViewVisible(play, media);
   play->SetLabel(playing ? "Stop preview" : "Play preview");
   LayoutControls();
@@ -741,7 +792,7 @@ void ImagePreview::MessageReceived(BMessage *m) {
       Request(1);
     return;
   case kFileAction: {
-    if (!ready || path.empty() || Listi::IsVirtual(path) ||
+    if (selectedNode || !ready || path.empty() || Listi::IsVirtual(path) ||
         Listi::InterruptedVolumes().Contains(path))
       return;
     if (kind == Inspector::Kind::Audio || kind == Inspector::Kind::Video) {
@@ -760,11 +811,11 @@ void ImagePreview::MessageReceived(BMessage *m) {
     return;
   }
   case kPrevious:
-    if (kind == Inspector::Kind::Pdf && page > 1)
+    if (CanPage() && page > 1)
       Request(page - 1);
     return;
   case kNext:
-    if (kind == Inspector::Kind::Pdf && page != lastPage && page < INT_MAX)
+    if (CanPage() && page != lastPage && page < INT_MAX)
       Request(page + 1);
     return;
   case kPlay:
@@ -787,9 +838,9 @@ void ImagePreview::MessageReceived(BMessage *m) {
       return;
     }
     const int confirmedLast = m->GetInt32("pdfLastPage", 0);
-    const bool keepPdf = kind == Inspector::Kind::Pdf && bitmap &&
+    const bool keepPage = Inspector::IsPaged(kind) && bitmap &&
                          !confirmedLast && m->GetBool("failed", false);
-    if (!keepPdf)
+    if (!keepPage)
       kind = static_cast<Inspector::Kind>(m->GetInt32("kind", 0));
     cameraDetails = m->GetString("camera", "");
     hasLocation = m->FindDouble("latitude", &latitude) == B_OK &&
@@ -800,18 +851,20 @@ void ImagePreview::MessageReceived(BMessage *m) {
     const bool validPage = m->GetBool("pageValid", false);
     if (validPage) {
       page = resultPage;
-      if (confirmedLast || page > lastPage)
+      if (m->HasInt32("pageCount"))
+        lastPage = m->GetInt32("pageCount", 0);
+      else if (confirmedLast || page > lastPage)
         lastPage = confirmedLast;
     } else if (confirmedLast) {
       page = 1;
       lastPage = 0;
     }
-    if (!keepPdf && !m->GetBool("keepBitmap", false)) {
+    if (!keepPage && !m->GetBool("keepBitmap", false)) {
       delete bitmap;
       bitmap = image.release();
     }
     caption = m->GetString("caption", "");
-    if (keepPdf) {
+    if (keepPage) {
       const auto shown = "Showing page " + std::to_string(page);
       caption = shown + "; page " + std::to_string(resultPage) +
                 " could not be loaded. Try again. " + caption;
@@ -979,11 +1032,12 @@ void ImagePreview::LayoutControls() {
     editor->MoveTo(1, 35);
     editor->ResizeTo(std::max(0.f, width - 2), std::max(0.f, height - 36));
   }
-  if (textScroll->Parent()) {
-    textScroll->MoveTo(8, 35);
-    textScroll->ResizeTo(std::max(32.f, width - 16), std::max(32.f, height - 70));
-  }
   const float buttonTop = height - 44 - previous->Bounds().Height();
+  if (textScroll->Parent()) {
+    const float textHeight = kind == Inspector::Kind::Pptx ? buttonTop - 42 : height - 70;
+    textScroll->MoveTo(8, 35);
+    textScroll->ResizeTo(std::max(32.f, width - 16), std::max(32.f, textHeight));
+  }
   previous->MoveTo(12, buttonTop);
   next->MoveTo(20 + previous->Bounds().Width(), buttonTop);
   play->MoveTo(12, buttonTop);

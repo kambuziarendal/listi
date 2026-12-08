@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include "BulkRenameInternal.h"
+#include "VerifiedBfsBackup.h"
+#include "StagingSpace.h"
+#include "LocalFileHistory.h"
+#include "VirtualFile.h"
 #include "ArchiveJobChecks.h"
 #include "DirectoryFinalization.h"
 #include "EmptyAttribute.h"
+#include "DisplayPathBytes.h"
 #include "NamedEntry.h"
 #include "NamespaceOutcome.h"
 #include "RecoveryInventory.h"
@@ -25,8 +30,6 @@ using namespace BulkRenameInternal;
 namespace {
 using ArchiveJobChecks::FD;
 using ArchiveJobChecks::Require;
-
-struct Cancelled {};
 
 // BNode uses this same syscall for SetCreationTime(). Use the open file,
 // not a second lookup of the public name, and retain the full precision.
@@ -65,9 +68,9 @@ void Continue(const Hooks &hooks) {
     throw Cancelled();
 }
 
-void WriteAll(int fd, const char *data, size_t size) {
+void WriteAll(int fd, const char *data, size_t size, bool reserveSpace = false) {
   while (size) {
-    const auto written = write(fd, data, size);
+    const auto written = reserveSpace ? WriteStaging(fd, data, size) : write(fd, data, size);
     if (written < 0 && errno == EINTR)
       continue;
     Require(written > 0, "Cannot finish writing: " + std::string(strerror(errno)));
@@ -111,6 +114,7 @@ struct DigestControl {
   const Hooks *hooks = nullptr;
   CopySpace *space = nullptr;
   const std::string *progressPath = nullptr;
+  bool reserveSpace = false;
 
   void Poll() const {
     if (hooks)
@@ -138,7 +142,7 @@ std::string FileDigest(int file, const struct stat &st, int output = -1,
     Require(read > 0, "Cannot read all selected file bytes.");
     bytes.Update(buffer.data(), read);
     if (output >= 0) {
-      WriteAll(output, buffer.data(), read);
+      WriteAll(output, buffer.data(), read, control.reserveSpace);
       control.Copied(read);
     }
     offset += read;
@@ -161,6 +165,9 @@ std::string FileDigest(int file, const struct stat &st, int output = -1,
             "Cannot inspect Haiku attribute " + name + ".");
     if (control.space)
       control.space->Add(attr.size ? uint64_t(attr.size) : 16 * 1024, 4);
+    if (output >= 0 && control.reserveSpace)
+      Require(StagingSpaceAvailable(output, attr.size ? uint64_t(attr.size) : 16 * 1024),
+              "Cannot reserve space for the backup attribute " + name + ".");
     if (output >= 0 && !attr.size)
       RestoreEmptyAttribute(output, name.c_str(), attr.type);
     Sha256 attribute;
@@ -197,6 +204,14 @@ struct RenameRow {
   struct stat original{}, staged{}, published{}, restored{};
   size_t index;
   bool captureUncertain = false, captured = false, publicationRisk = false;
+  // Bulk rows share one directory. Ordinary move history may span folders.
+  const LocalHistoryRow *history = nullptr;
+  const PinnedDirectory &From(const PinnedDirectory &common) const {
+    return history ? *history->pins->from : common;
+  }
+  const PinnedDirectory &To(const PinnedDirectory &common) const {
+    return history ? *history->pins->to : common;
+  }
 };
 
 void Journal(int manifest, const std::string &event) {
@@ -226,6 +241,15 @@ void CheckPublished(const PinnedDirectory &parent, const RenameRow &row) {
           "The published entry changed or was replaced: " + row.after);
 }
 
+// File stamps cover the embedded tags and Tracker attributes, but accepting a
+// different private Listi match does not modify the file. Re-render the name.
+void CheckMusicName(const Job &job, const std::string &source,
+                    const struct stat &st, const std::string &after) {
+  if (job.bulkMusicTemplate)
+    Require(MusicName(source, st, *job.bulkMusicTemplate) == after,
+            "Music metadata changed after preview. Reopen the preview: " + source);
+}
+
 void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &parent,
                   Result &result, std::vector<RenameRow> &rows, CopySpace &space) {
   const auto count = job.sources.size();
@@ -248,12 +272,20 @@ void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &par
             "This rename contains an invalid or repeated source.");
     ValidateEntryLeaf(before);
     ValidateEntryLeaf(after->second);
-    const auto current = InspectRenameSource(job, source);
-    parent.RequireExactLeaf(before);
     Require(undo ? job.bulkFingerprints.count(source) : stamps.count(source),
             "This rename lacks a validated revision for " + source + ".");
     const auto &stamp = undo ? job.bulkFingerprints.at(source).rootStamp : stamps.at(source);
-    Require(Stamp(current) == stamp, "A selected entry changed after preview: " + source);
+    struct stat current{};
+    try {
+      current = InspectRenameSource(job, source);
+      parent.RequireExactLeaf(before);
+      Require(Stamp(current) == stamp, "A selected entry changed after preview: " + source);
+    } catch (const std::runtime_error &failure) {
+      result.bulkRenameRejectedSource = source;
+      result.outcomes[i].detail = failure.what();
+      throw;
+    }
+    CheckMusicName(job, source, current, after->second);
     preview.rows.push_back({before, after->second, ""});
     if (before == after->second) {
       result.outcomes[i].status = "unchanged";
@@ -275,11 +307,62 @@ void PrepareBatch(const Job &job, const Hooks &hooks, const PinnedDirectory &par
   }
   CheckTargets(preview);
   if (!preview.HasValidChanges()) {
+    // This is still read-only preparation. A later zero-completion result can
+    // mean that originals were captured or restoration was incomplete.
+    result.bulkRenameTargetsRejected = job.action == Action::BulkRename && preview.blocked != 0;
     for (size_t i = 0; i < count; ++i)
-      if (!preview.rows[i].error.empty())
-        result.outcomes[i].detail = preview.rows[i].error;
+      if (!preview.rows[i].error.empty()) {
+        const auto &row = preview.rows[i];
+        result.outcomes[i].detail = row.error;
+        if (preview.blocked == 1) {
+          result.bulkRenameRejectedSource = job.sources[i];
+          throw std::runtime_error("Destination " + DisplayPathBytes(row.after) + ": " + row.error);
+        }
+      }
     throw std::runtime_error(preview.blocked ? "A destination is occupied or not a unique available name."
                                              : "There are no changed names to apply.");
+  }
+}
+
+// Validate all items and both public names before taking the first original.
+// Stage and Publish recheck the individual pinned parents at the point of use.
+void PrepareHistory(const Job &job, const Hooks &hooks,
+                    std::vector<RenameRow> &rows, CopySpace &space) {
+  std::set<std::string> sources, targets;
+  for (const auto &entry : job.localHistory->rows) {
+    Continue(hooks);
+    Require(entry.pins && entry.pins->file && entry.pins->from && entry.pins->to &&
+            sources.insert(entry.source).second && targets.insert(entry.target).second,
+            "File history contains an incomplete or repeated item.");
+    auto &from = *entry.pins->from;
+    auto &to = *entry.pins->to;
+    from.Verify("original directory");
+    to.Verify("return directory");
+    const auto before = Leaf(entry.source), after = Leaf(entry.target);
+    ValidateEntryLeaf(before);
+    ValidateEntryLeaf(after);
+    from.RequireExactLeaf(before);
+    const auto named = LeafStat(from.Descriptor(), before);
+    const auto opened = OpenStat(entry.pins->file->n);
+    Require(SameNode(named, entry.sourceIdentity) && Stamp(named) == entry.guard.rootStamp &&
+            Stamp(opened) == entry.guard.rootStamp,
+            "File history refused: the selected file changed or was replaced: " + entry.source);
+    struct stat occupied{};
+    Require(fstatat(to.Descriptor(), after.c_str(), &occupied, AT_SYMLINK_NOFOLLOW) < 0 &&
+                errno == ENOENT,
+            "File history refused: the destination is occupied or unavailable: " + entry.target);
+    space.Add(uint64_t(opened.st_size), 12);
+    // Ordinary forward renames never read payloads or enumerate attributes.
+    // A live descriptor binds that inode; the unchanged stamp around this
+    // first digest binds the replay. Later directions also require the digest.
+    auto digest = FileDigest(entry.pins->file->n, opened, -1, {&hooks, &space});
+    Require(entry.guard.contents.empty() || digest == entry.guard.contents,
+            "File history refused: file contents or attributes changed: " + entry.source);
+    const auto index = rows.size();
+    RenameRow row{entry.source, before, after, "original-" + std::to_string(index + 1),
+                  std::move(digest), opened, {}, {}, {}, index};
+    row.history = &entry;
+    rows.push_back(std::move(row));
   }
 }
 
@@ -524,6 +607,17 @@ void Restore(const PinnedDirectory &parent, const PinnedDirectory &vault,
     outcome.status = "restored";
 }
 
+struct stat PublishedRevision(const PinnedDirectory &parent, const RenameRow &row, int file) {
+  const auto current = OpenStat(file);
+  Require(SameNode(current, Identity(row.published)) &&
+              EquivalentMetadata(current, row.published) && current.st_nlink == 1 &&
+              (row.published.st_nlink == 1 ? Stamp(current) == Stamp(row.published)
+                                            : FileDigest(file, current) == row.digest) &&
+              Stamp(LeafStat(parent.Descriptor(), row.after)) == Stamp(current),
+          "The published file changed before Undo could be recorded: " + row.after);
+  return current;
+}
+
 Job UndoJob(const Job &job, const std::vector<RenameRow> &rows,
             const PinnedDirectory &parent) {
   Job undo;
@@ -534,13 +628,7 @@ Job UndoJob(const Job &job, const std::vector<RenameRow> &rows,
     parent.Verify();
     FD file(openat(parent.Descriptor(), row.after.c_str(),
                    O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
-    const auto current = OpenStat(file.n);
-    Require(SameNode(current, Identity(row.published)) &&
-                EquivalentMetadata(current, row.published) && current.st_nlink == 1 &&
-                (row.published.st_nlink == 1 ? Stamp(current) == Stamp(row.published)
-                                              : FileDigest(file.n, current) == row.digest) &&
-                Stamp(LeafStat(parent.Descriptor(), row.after)) == Stamp(current),
-            "The published file changed before Undo could be recorded: " + row.after);
+    const auto current = PublishedRevision(parent, row, file.n);
     const auto source = Join(undo.destinationFolder, row.after);
     undo.sources.push_back(source);
     undo.bulkNames.emplace(source, row.before);
@@ -549,11 +637,29 @@ Job UndoJob(const Job &job, const std::vector<RenameRow> &rows,
   }
   return undo;
 }
+std::shared_ptr<LocalHistoryStep> InvertFileHistory(const std::vector<RenameRow> &rows) {
+  auto next = std::make_shared<LocalHistoryStep>();
+  for (const auto &row : rows) {
+    const auto &previous = *row.history;
+    auto pins = std::make_shared<LocalHistoryPins>(*previous.pins);
+    std::swap(pins->from, pins->to);
+    pins->from->Verify();
+    pins->file = std::make_shared<FD>(openat(pins->from->Descriptor(), row.after.c_str(),
+                                     O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    const auto st = PublishedRevision(*pins->from, row, pins->file->n);
+    next->rows.push_back({previous.target, previous.source, previous.guard.rootStamp,
+                          Identity(st), previous.targetParent, previous.sourceParent,
+                          {row.digest, Stamp(st)}, std::move(pins)});
+  }
+  return next;
+}
+
 void WriteManifest(int manifest, const Job &job, const std::vector<RenameRow> &rows) {
   std::string map = "Listi bulk rename recovery v1\nFolder " + EscapedName(job.destinationFolder) +
                     "\nOriginal slot | original name | intended name | device | inode | digest\n";
   for (const auto &row : rows)
-    map += row.slot + " " + EscapedName(row.before) + " " + EscapedName(row.after) +
+    map += row.slot + " " + EscapedName(row.history ? row.source : row.before) + " " +
+           EscapedName(row.history ? row.history->target : row.after) +
            " " + std::to_string(row.original.st_dev) + " " +
            std::to_string(row.original.st_ino) + " " + row.digest + "\n";
   Journal(manifest, map + "\nEvents (last event may be incomplete):");
@@ -578,7 +684,7 @@ bool RestoreBatch(const PinnedDirectory &parent, const PinnedDirectory &vault,
     auto &outcome = result.outcomes[row.index];
     if (row.captured && !row.captureUncertain) {
       try {
-        Restore(parent, vault, row, outcome);
+        Restore(row.From(parent), vault, row, outcome);
       } catch (const std::exception &failure) {
         outcome.detail += " Original slot retained; restoration could not be verified: " +
                           std::string(failure.what());
@@ -596,11 +702,12 @@ void DiscardOriginalSlots(const PinnedDirectory &parent, const PinnedDirectory &
       continue;
     vault.Verify("private recovery directory");
     if (committed) {
-      CheckPublished(parent, row);
+      CheckPublished(row.To(parent), row);
     } else {
-      parent.Verify();
-      parent.RequireExactLeaf(row.before);
-      Require(Stamp(LeafStat(parent.Descriptor(), row.before)) == Stamp(row.restored),
+      const auto &from = row.From(parent);
+      from.Verify();
+      from.RequireExactLeaf(row.before);
+      Require(Stamp(LeafStat(from.Descriptor(), row.before)) == Stamp(row.restored),
               "The restored name changed before cleanup: " + row.before);
     }
     const auto current = LeafStat(vault.Descriptor(), row.slot);
@@ -623,21 +730,28 @@ void RecordFailure(Result &result) {
 
 void Execute(const Job &job, const Hooks &hooks, Result &result) {
   Continue(hooks);
-  InspectFolder(job);
-  PinnedDirectory parent(job.destinationFolder, job.expectedDestination.device,
-                         job.expectedDestination.inode, true);
+  if (!job.localHistory)
+    InspectFolder(job);
+  const auto &folder = job.localHistory
+      ? ParentLocation(job.localHistory->rows.front().source) : job.destinationFolder;
+  const auto parentNode = job.localHistory
+      ? job.localHistory->rows.front().sourceParent : job.expectedDestination;
+  PinnedDirectory parent(folder, parentNode.device, parentNode.inode, true);
   std::vector<RenameRow> rows;
   CopySpace space{VolumeSpace(parent.Descriptor()).f_frsize};
-  PrepareBatch(job, hooks, parent, result, rows, space);
+  if (job.localHistory)
+    PrepareHistory(job, hooks, rows, space);
+  else
+    PrepareBatch(job, hooks, parent, result, rows, space);
   Continue(hooks);
   parent.Verify();
 
-  auto recovery = Join(job.destinationFolder, ".listi-bulk-XXXXXX");
+  auto recovery = Join(folder, ".listi-bulk-XXXXXX");
   Require(mkdtemp(recovery.data()) != nullptr, "Cannot create a private bulk rename recovery directory.");
   const auto recoveryLeaf = Leaf(recovery);
   struct stat directory{};
   Require(!lstat(recovery.c_str(), &directory) && S_ISDIR(directory.st_mode) &&
-              directory.st_dev == static_cast<dev_t>(job.expectedDestination.device) &&
+              directory.st_dev == static_cast<dev_t>(parentNode.device) &&
               directory.st_uid == geteuid() && !(directory.st_mode & 0077),
           "Cannot verify the newly created private recovery directory: " + recovery);
   Require(SameNode(LeafStat(parent.Descriptor(), recoveryLeaf), Identity(directory)),
@@ -652,7 +766,12 @@ void Execute(const Job &job, const Hooks &hooks, Result &result) {
   try {
     Require(manifest.n >= 0, "Cannot prepare the bulk rename manifest.");
     WriteManifest(manifest.n, job, rows);
-    CheckFilesystem(backup, rows, space);
+    // Ordinary history is restricted to boot BFS; identical leaves in different
+    // folders are valid. Its actual (parent, leaf) pairs were checked above.
+    if (job.localHistory)
+      CheckFilesystem(backup, {rows.front()}, space);
+    else
+      CheckFilesystem(backup, rows, space);
     Sync(backup, "the bulk rename recovery directory");
     Sync(parent.Descriptor(), "the selected folder");
     Continue(hooks);
@@ -662,16 +781,17 @@ void Execute(const Job &job, const Hooks &hooks, Result &result) {
       if (hooks.progress)
         hooks.progress(row.source, 0);
       Continue(hooks);
-      Stage(parent, vault, manifest.n, row, result.outcomes[row.index]);
+      CheckMusicName(job, row.source, row.original, row.after);
+      Stage(row.From(parent), vault, manifest.n, row, result.outcomes[row.index]);
     }
     for (auto &row : rows) {
       if (hooks.progress)
         hooks.progress(result.outcomes[row.index].destination, 0);
       Continue(hooks);
-      Publish(parent, vault, manifest.n, row, result.outcomes[row.index], hooks);
+      Publish(row.To(parent), vault, manifest.n, row, result.outcomes[row.index], hooks);
     }
     for (const auto &row : rows)
-      CheckPublished(parent, row);
+      CheckPublished(row.To(parent), row);
     Sync(parent.Descriptor(), "the completed bulk rename directory");
     Journal(manifest.n, "complete (all destinations verified; private copies may now be retired)");
     committed = true;
@@ -682,18 +802,27 @@ void Execute(const Job &job, const Hooks &hooks, Result &result) {
   // Do not rely on additional journal writes after failure or cancellation.
   // The durable intent still identifies the backups if this recovery itself
   // is interrupted. Leave every possibly created public target alone.
+  result.localHistoryConsumed = std::any_of(rows.begin(), rows.end(), [](const RenameRow &row) {
+    return row.captured || row.captureUncertain || row.publicationRisk;
+  });
   const bool safeToClean = committed || RestoreBatch(parent, vault, rows, result);
   if (safeToClean) {
     try {
       DiscardOriginalSlots(parent, vault, rows, committed);
-      if (committed && job.action == Action::BulkRename)
-        result.bulkRenameUndo = UndoJob(job, rows, parent);
+      if (committed) {
+        if (job.localHistory) {
+          if (hooks.captureFileHistory)
+            result.localHistoryUndo = InvertFileHistory(rows);
+        } else if (job.action == Action::BulkRename || hooks.captureFileHistory) {
+          result.bulkRenameUndo = UndoJob(job, rows, parent);
+        }
+      }
       RemoveVault(parent, vault, recoveryLeaf, manifest.n);
       if (inventory)
         inventory->Retire();
       if (committed) {
         for (const auto &row : rows)
-          result.completedRoots.emplace_back(row.source, Join(job.destinationFolder, row.after));
+          result.completedRoots.emplace_back(row.source, result.outcomes[row.index].destination);
         result.completed = int(rows.size());
       }
       return;
@@ -702,6 +831,7 @@ void Execute(const Job &job, const Hooks &hooks, Result &result) {
     }
   }
   result.bulkRenameUndo.reset();
+  result.localHistoryUndo.reset();
   result.bulkRenameRecoveryNeeded = true;
   result.errors.push_back("Check original slots and manifest.txt in " + recovery +
                           " if present. Do not replace any occupied name during recovery.");
@@ -713,6 +843,61 @@ void Execute(const Job &job, const Hooks &hooks, Result &result) {
   }
 }
 } // namespace
+
+struct stat CloneVerifiedBfsFile(int input, const struct stat &selected, int output,
+                                 const Hooks &hooks) {
+  const auto sample = ReadStagingSpace(output);
+  Require(bool(sample), "Cannot inspect free space for the backup.");
+  CopySpace space{sample->blockSize};
+  space.Add(uint64_t(selected.st_size), 12);
+  const auto digest = FileDigest(input, selected, -1, {&hooks, &space});
+  Require(space.required <= std::numeric_limits<uint64_t>::max() / sample->blockSize &&
+              StagingSpaceAvailable(output, space.required * sample->blockSize),
+          "Not enough space for the backup. The destination was not replaced.");
+  return CopyFile(input, selected, output, digest, {&hooks, nullptr, nullptr, true});
+}
+
+Result RunFileHistory(const Job &job, const Hooks &hooks) {
+  Result result;
+  try {
+    Require(job.localHistory && !job.localHistory->rows.empty() &&
+            (job.action == Action::Rename || job.action == Action::Move),
+            "This file history step is incomplete.");
+    for (const auto &entry : job.localHistory->rows)
+      result.outcomes.push_back({entry.source, entry.target, "unprocessed", {}});
+    Execute(job, hooks, result);
+  } catch (...) {
+    RecordFailure(result);
+  }
+  return result;
+}
+
+std::string BulkRenameRecoverySummary(const Result &result) {
+  if (!result.bulkRenameRecoveryNeeded)
+    return {};
+  // Count terminal destination evidence, not captures, restored source names
+  // or the transaction-level completed count. A published name is historical:
+  // the existing recovery details still ask the user to check its current state.
+  size_t published = 0, unconfirmed = 0;
+  for (const auto &row : result.outcomes) {
+    if (row.status == "published")
+      ++published;
+    else if (row.status == "publication-unconfirmed")
+      ++unconfirmed;
+  }
+  std::string summary = "batch incomplete; ";
+  if (published)
+    summary += std::to_string(published) +
+        (published == 1 ? " destination published" : " destinations published");
+  if (unconfirmed) {
+    if (published) summary += ", ";
+    summary += std::to_string(unconfirmed) +
+        (unconfirmed == 1 ? " publication unconfirmed" : " publications unconfirmed");
+  }
+  if (!published && !unconfirmed)
+    summary += "no confirmed publication";
+  return summary;
+}
 
 Result RunBulkRename(const Job &job, const Hooks &hooks) {
   Result result;

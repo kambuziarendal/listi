@@ -95,6 +95,7 @@ void WorkspaceLayout::Load(const BMessage &m) {
         actionButtons = std::move(selection);
     }
   }
+  toolbars.Load(m);
   float weights[3];
   for (int32 i = 0; i < 3; ++i)
     if (m.FindFloat("splitWeight", i, &weights[i]) != B_OK ||
@@ -162,6 +163,7 @@ void WorkspaceLayout::Archive(BMessage &m) const {
   m.AddBool("treeRight", treeRight);
   m.AddBool("filterBottom", filterBottom);
   m.AddBool("adaptive", adaptive);
+  toolbars.Archive(m);
   BMessage bank;
   bank.AddInt32("count", static_cast<int32>(actionButtons.size()));
   for (int32 button : actionButtons)
@@ -171,7 +173,6 @@ void WorkspaceLayout::Archive(BMessage &m) const {
     m.AddFloat("splitWeight", weight);
 }
 
-namespace {
 std::string ProfileName(const std::string &raw) {
   auto first = raw.find_first_not_of(" \t\r\n");
   auto name =
@@ -185,7 +186,6 @@ std::string ProfileName(const std::string &raw) {
         "Use a profile name of 1 to 80 bytes without control characters.");
   return name;
 }
-} // namespace
 
 const WorkspaceProfile *WorkspaceProfiles::Find(const std::string &name) const {
   auto found = std::find_if(items.begin(), items.end(), [&](const auto &item) {
@@ -263,4 +263,43 @@ void WorkspaceProfiles::Archive(BMessage &settings) const {
     profiles.AddMessage("profile", &item);
   }
   settings.AddMessage("workspaceProfiles", &profiles);
+}
+
+void ToolbarLayout::Archive(BMessage &m) const {
+  if (!customized) return;
+  BMessage group;
+  for (const auto &bar : bars) {
+    BMessage b;
+    b.AddInt64("id",bar.id); b.AddString("name",bar.name.c_str());
+    b.AddInt32("dock",int32(bar.dock)); b.AddBool("shown",bar.shown);
+    for (const auto &item : bar.items) {
+      BMessage entry;
+      entry.AddInt64("id",item.id); entry.AddInt64("command",item.command);
+      entry.AddString("label",item.label.c_str());
+      b.AddMessage("item",&entry);
+    }
+    group.AddMessage("bar",&b);
+  }
+  m.AddMessage("namedToolbars",&group);
+}
+
+void ToolbarLayout::Load(const BMessage &m) {
+  *this = {};
+  BMessage group, b, entry;
+  if (m.FindMessage("namedToolbars",&group)!=B_OK) return;
+  customized = true;
+  std::set<int64> ids;
+  for (int i=0;i<32 && group.FindMessage("bar",i,&b)==B_OK;++i) {
+    const int64 id=b.GetInt64("id",0);
+    const int32 dock=b.GetInt32("dock",1);
+    std::string name=b.GetString("name","");
+    if (id<=0 || name.empty() || name.size()>80 || !ids.insert(id).second) continue;
+    NamedToolbar bar{id,name,ToolbarDock(dock>=0 && dock<=4?dock:1),b.GetBool("shown",true),{}};
+    for(int j=0;j<64 && b.FindMessage("item",j,&entry)==B_OK;++j) {
+      ToolbarItem item{entry.GetInt64("id",0),entry.GetInt64("command",-1),entry.GetString("label","")};
+      if(item.id>0 && item.command>=0 && item.label.size()<=80 && ids.insert(item.id).second)
+        bar.items.push_back(item);
+    }
+    bars.push_back(std::move(bar));
+  }
 }

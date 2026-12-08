@@ -26,6 +26,8 @@ struct BrowserRequest {
   std::string detachedWorkNotice = {};
   BMessenger cliSource = {};
   int64 cliPlacement = 0;
+  std::optional<std::string> stdinPaths = {};
+  bool nulPaths = false;
 };
 using BrowserOpener = std::function<bool(BrowserRequest)>;
 bool CheckSharedQuitBlockers();

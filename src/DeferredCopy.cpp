@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "DeferredCopy.h"
+#include "DeferredReconnect.h"
 #include "ChecksumManifest.h"
 #include "JobSnapshot.h"
 #include "ManifestFiles.h"
@@ -178,13 +179,14 @@ std::optional<std::string> DeferredCopy::ReturningFolder(dev_t mount) const {
   return path;
 }
 void DeferredCopy::CheckSelection(const Job &job, const Hooks &hooks) const {
-  auto returned = ReturningFolder(job.expectedDestination.device);
-  if (!returned || *returned != job.destination)
-    throw std::runtime_error("Backup disk changed again before the deferred copy started.");
-  for (const auto &[source, file] : files) {
-    RequireUnused(Join(*returned, Leaf(source)));
-    if (Digest(source, file, hooks.proceed) != file.digest)
-      throw std::runtime_error(source + ": contents changed since the copy was scheduled.");
-  }
+  RevalidateReconnectedDestination(job.expectedDestination.device, job.destination,
+      [this](int32_t device) { return ReturningFolder(device); }, [&] {
+        for (const auto &[source, file] : files) {
+          RequireUnused(Join(job.destination, Leaf(source)));
+          if (Digest(source, file, hooks.proceed) != file.digest)
+            throw std::runtime_error(source + ": contents changed since the copy was scheduled.");
+        }
+        if (hooks.proceed && !hooks.proceed()) throw Cancelled();
+      });
 }
 }

@@ -3,6 +3,7 @@
 #include "ViewVisibility.h"
 
 #include "ImagePreview.h"
+#include "SelectionQuickView.h"
 #include "MainWindowMenu.h"
 #include "Pane.h"
 #include "PaneSidebar.h"
@@ -43,9 +44,20 @@ WorkspaceSplit::WorkspaceSplit(Pane &first, Pane &second, Preferences &settings,
 }
 
 int WorkspaceSplit::SplitIndex(int logicalIndex) const {
-  if (inspectorOnLeft)
-    return logicalIndex == kInspector ? 0 : logicalIndex + 1;
-  return logicalIndex;
+  const int base = inspectorOnLeft ? (logicalIndex == kInspector ? 0 : logicalIndex+1) : logicalIndex;
+  return base + (middleAttached && base > (inspectorOnLeft ? 1 : 0));
+}
+
+void WorkspaceSplit::PlaceToolbars(BGroupView *middle, bool show) {
+  if (middleAttached == show) return;
+  if (show) {
+    int index = SplitIndex(0)+1;
+    AddChild(index, middle, 0.0f);
+    SetCollapsible(index,false);
+  } else {
+    GetLayout()->RemoveView(middle);
+  }
+  middleAttached = show;
 }
 
 void WorkspaceSplit::PlaceInspector(bool first, float weight) {
@@ -71,13 +83,10 @@ void WorkspaceSplit::SetPaneVisible(int pane, bool visible) {
 }
 
 void WorkspaceSplit::SetInspectorVisible(bool visible) {
-  if (inspectorVisible == visible)
-    return;
-
   inspectorVisible = visible;
   SetViewVisible(inspectorSlot, visible);
   if (!floatingInspector)
-    SetViewVisible(inspector, visible);
+    SetViewVisible(inspector, visible && !selectionView);
 }
 
 void WorkspaceSplit::ApplyGeometry(const WorkspaceLayout &layout, bool quickView,
@@ -185,22 +194,25 @@ bool WorkspaceSplit::AllowsCommand(uint32 action) const {
     return (Panel(source).Current() == PanelPage::Files ||
             Panel(source).Current() == PanelPage::Flat) &&
            Panel(1 - source).Current() == PanelPage::Files;
-  case kDeferCopy: case kSame: case kCreateLink:
+  case kCheckCopy: case kDeferCopy: case kSame: case kCreateLink:
   case kCompareFolders: case kCreateArchive: case kExtractArchive:
     return Panel(0).Current() == PanelPage::Files &&
            Panel(1).Current() == PanelPage::Files;
   case kDuplicate: case kClipboardPaste:
   case kClipboardSaveText: case kClipboardSaveImage: case kUndoBulkRename:
-  case kEdit: case kEditExternally: case kView: case kHexView: case kPreviewOtherPanel:
+  case kUndoFileAction: case kRedoFileAction:
+  case kEdit: case kEditExternally: case kView: case kHexView: case kPreviewOtherPanel: case kInspectFilePair:
   case kExportFileList: case kCreateChecksumManifest: case kVerifyChecksumManifest:
   case kCreateSfvManifest: case kVerifySfvManifest:
   case kSplitFile: case kCombineParts:
   case kFileTypeIcon: case kFilePanelFavorite:
   case kOpenWith: case kProperties:
   case kDelete: case kRestore: case kPermanentDelete: case kRename:
-  case kBulkRename: case kNewFile: case kMkdir: case kAddArchive: case kRemoveArchive:
+  case kReviewBeforeMove:
+  case kBulkRename: case kCorrectBulkRename: case kNewFile: case kMkdir: case kAddArchive: case kRemoveArchive:
   case kMusicColumns: case kMailColumns:
-  case kSelectType: case kSelectPattern:
+  case kSelectType: case kSelectPattern: case kSelectFilter:
+  case kSelectDngFamily: case kRestorePreviousSelection:
   case Listi::kApplyPattern: case kNetwork:
     return Panel(source).Current() == PanelPage::Files;
   case kAll: case kNone: case kInvert:
@@ -218,7 +230,7 @@ bool WorkspaceSplit::AllowsCommand(uint32 action) const {
 void WorkspaceSplit::Focus() { Panel(source).FocusCurrent(); }
 
 void WorkspaceSplit::SwitchPane() {
-  if (quickView)
+  if (QuickView())
     return;
   if (prefs.workspace == Workspace::askr && Panel(source).Current() == PanelPage::Files) {
     Panel(source).Files().ToggleTreeFocus();
@@ -232,11 +244,11 @@ void WorkspaceSplit::SwitchPane() {
 void WorkspaceSplit::RefreshPanels() {
   if (!floatingInspector)
     Inspector().SetQuickViewCloseVisible(quickView);
-  SetInspectorVisible(!floatingInspector &&
+  SetInspectorVisible(selectionView || (!floatingInspector &&
                       (quickView || (prefs.Preview() && !prefs.SinglePane() &&
-                                     !HasPanelPreview())));
+                                     !HasPanelPreview()))));
   UpdatePreviews();
-  menu.SetPreview(prefs, quickView || HasPanelPreview(), InspectorDetached());
+  menu.SetPreview(prefs, QuickView() || HasPanelPreview(), InspectorDetached());
 }
 
 void WorkspaceSplit::RefreshAndFocus() {
@@ -254,21 +266,44 @@ void WorkspaceSplit::ClosePanelTool(int pane) {
 }
 
 void WorkspaceSplit::ApplyWorkspace() {
-  PlaceInspector(quickView ? source == 1 : prefs.inspectorLeft, prefs.splitWeights[2]);
+  PlaceInspector(QuickView() ? source == 1 : prefs.inspectorLeft, prefs.splitWeights[2]);
   for (int i = 0; i < 2; ++i) {
     if (prefs.SinglePane() && Panel(i).Current() == PanelPage::History)
       Panel(i).CloseCurrent();
     Panel(i).EnableTools(prefs.IsSmidja());
-    SetPaneVisible(i, i == source || (!quickView && !prefs.SinglePane()));
+    SetPaneVisible(i, i == source || (!QuickView() && !prefs.SinglePane()));
     Panel(i).Files().SetWorkspace(prefs);
     Panel(i).Files().SetSource(i == source);
   }
   RefreshPanels();
-  ApplyGeometry(prefs, quickView, source);
-  menu.SetWorkspace(prefs, quickView);
+  ApplyGeometry(prefs, QuickView(), source);
+  menu.SetWorkspace(prefs, QuickView());
+}
+
+bool WorkspaceSplit::OpenSelectionView() {
+  if (selectionView || Panel(source).Current() != PanelPage::Files) return false;
+  selectionView = SelectionQuickView::Create(Panel(source).Files());
+  if (!selectionView) return false;
+  inspectorSlot->GroupLayout()->AddView(selectionView);
+  ApplyWorkspace();
+  Panel(source).Files().FocusList();
+  return true;
+}
+
+bool WorkspaceSplit::CloseSelectionView() {
+  if (!selectionView) return false;
+  auto *view = selectionView;
+  selectionView = nullptr;
+  inspectorSlot->GroupLayout()->RemoveView(view);
+  ApplyWorkspace();
+  Window()->UpdateIfNeeded();
+  view->RestoreOrigin();
+  delete view;
+  return true;
 }
 
 bool WorkspaceSplit::PrepareLayoutChange() {
+  CloseSelectionView();
   if ((!floatingInspector && !Inspector().CloseEditor()) || !Panel(0).CloseEditor() ||
       !Panel(1).CloseEditor())
     return false;
@@ -286,16 +321,17 @@ bool WorkspaceSplit::SetQuickView(bool enabled) {
 void WorkspaceSplit::HandlePageCommand(const BMessage &message) {
   const int pane = message.GetInt32("pane", -1);
   if (pane < 0 || pane > 1 || !paneVisible[pane] ||
-      (!prefs.IsSmidja() && Panel(pane).Current() != PanelPage::Flat &&
-       Panel(pane).Current() != PanelPage::History && Panel(pane).Current() != PanelPage::Imported))
+      (!prefs.IsSmidja() && !IsTransientPanelPage(Panel(pane).Current()) &&
+       !Panel(pane).Page(PanelPage::Collection)))
     return;
   if (message.what == kClosePanelPage) {
     ClosePanelTool(pane);
     return;
   }
   const int32 page = message.GetInt32("page", -1);
-  if (page >= int32(PanelPage::Files) && page <= int32(PanelPage::Flat) &&
-      (prefs.IsSmidja() || page == int32(PanelPage::Files) || page == int32(PanelPage::Flat)) &&
+  const bool standardPage = page >= int32(PanelPage::Files) && page <= int32(PanelPage::Flat) &&
+      (prefs.IsSmidja() || page == int32(PanelPage::Files) || page == int32(PanelPage::Flat));
+  if ((standardPage || page == int32(PanelPage::Collection)) &&
       Panel(pane).Select(PanelPage(page))) {
     SetSource(pane);
     RefreshAndFocus();
@@ -345,7 +381,9 @@ void WorkspaceSplit::TogglePanelPreview() {
 
 bool WorkspaceSplit::DismissPanelTool() {
   switch (Panel(source).Current()) {
+  case PanelPage::Collection:
   case PanelPage::Imported:
+  case PanelPage::RecentlyModified:
   case PanelPage::History:
   case PanelPage::Flat:
   case PanelPage::Preview:
@@ -365,7 +403,7 @@ bool WorkspaceSplit::DismissPanelTool() {
 }
 
 bool WorkspaceSplit::ToggleInspector() {
-  if (floatingInspector || prefs.SinglePane() || quickView || HasPanelPreview() ||
+  if (floatingInspector || prefs.SinglePane() || QuickView() || HasPanelPreview() ||
       !CloseVisibleInspectorEditor())
     return false;
   prefs.SetPreview(!prefs.Preview());
@@ -380,12 +418,15 @@ void WorkspaceSplit::RememberPaneDisplay(const BMessage &message) {
   if (message.HasString("folder")) {
     std::string folder = message.GetString("folder", "");
     if (message.GetBool("forget", false))
-      prefs.folderModes.erase(folder);
-    else
-      prefs.folderModes[folder] = message.GetInt32("mode", 0);
+      prefs.folderViews.erase(folder);
+    else {
+      auto &view = prefs.folderViews[folder];
+      view.mode = message.GetInt32("mode", 0);
+      view.LoadDetails(message);
+    }
   }
-  Panel(0).Files().FolderModes(prefs.folderModes);
-  Panel(1).Files().FolderModes(prefs.folderModes);
+  Panel(0).Files().SetFolderViews(prefs.folderViews);
+  Panel(1).Files().SetFolderViews(prefs.folderViews);
 }
 
 bool WorkspaceSplit::ApplyWorkspaceEdit(const BMessage &message) {
@@ -433,8 +474,9 @@ bool WorkspaceSplit::HandlePanelCommand(BMessage *m) {
       Panel(1 - source).Files().Navigate(Panel(source).Files().Path());
     break;
   case kRefresh:
-    if (auto &active = Panel(source); active.Current() == PanelPage::Flat) {
-      active.Page(PanelPage::Flat)->MessageReceived(m);
+    if (auto &active = Panel(source); active.Current() == PanelPage::Flat ||
+                                      active.Current() == PanelPage::RecentlyModified) {
+      active.Page(active.Current())->MessageReceived(m);
       break;
     }
     for (auto *panel : panes)

@@ -109,6 +109,8 @@ BMessage EncodeJob(const Job &job, uint32 what) {
   RequireJobField(m.AddInt64("destinationNode", job.expectedDestination.inode));
   for (const auto &path : job.sources)
     RequireJobField(m.AddString("source", path.c_str()));
+  if (job.bulkMusicTemplate)
+    RequireJobField(m.AddString("bulkMusicTemplate", job.bulkMusicTemplate->c_str()));
   for (const auto &rename : job.bulkNames) {
     BMessage item;
     RequireJobField(item.AddString("source", rename.first.c_str()));
@@ -189,6 +191,8 @@ Job DecodeJob(const BMessage &m) {
   ReadItems(m, "archiveRename", [&](const BMessage &item) {
     RequireSnapshot(job.archiveRenames.emplace(RequiredString(item, "from"), RequiredString(item, "to")).second);
   });
+  if (FieldCount(m, "bulkMusicTemplate", B_STRING_TYPE))
+    job.bulkMusicTemplate = RequiredString(m, "bulkMusicTemplate");
   ReadItems(m, "bulkName", [&](const BMessage &item) {
     const auto source = RequiredString(item, "source");
     RequireSnapshot(job.bulkNames.emplace(source, RequiredString(item, "name")).second);

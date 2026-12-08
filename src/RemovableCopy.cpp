@@ -3,10 +3,12 @@
 #include "Sha256.h"
 #include <optional>
 #include "StagingSpace.h"
+#include "VirtualFile.h"
 #ifdef __HAIKU__
 #include <Errors.h>
 #endif
 #include <array>
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -41,6 +43,12 @@ struct Transfer {
   size_t bytes = 0;
   int error = 0, closeError = 0;
   bool modeUnsupported = false;
+  bool readFailed = false;
+  TransferEndpoint FailedEndpoint() const {
+    if (readFailed && IsRemovableIOError(error))
+      return IsRemovableIOError(closeError) ? TransferEndpoint::Both : TransferEndpoint::Source;
+    return TransferEndpoint::Destination;
+  }
   std::optional<Sha256> digest;
 
   bool Next() {
@@ -67,8 +75,10 @@ int Stream(const Descriptors &fd, const struct stat &before, Transfer &state,
         return ECANCELED;
       count = read(fd.source, buffer.data(), buffer.size());
     } while (count < 0 && errno == EINTR);
-    if (count < 0)
+    if (count < 0) {
+      state.readFailed = true;
       return errno;
+    }
     if (!count) {
       const struct timespec times[] = {before.st_atim, before.st_mtim};
       if (state.stop)
@@ -76,12 +86,14 @@ int Stream(const Descriptors &fd, const struct stat &before, Transfer &state,
       if (permissions != StagingPermissions::KeepCreationMode &&
           fchmod(fd.staging, before.st_mode & 07777)) {
 #ifdef __HAIKU__
-        if (permissions != StagingPermissions::PreserveIfSupported || errno != B_UNSUPPORTED)
+        if (errno != B_UNSUPPORTED)
           return errno;
+        state.modeUnsupported = true;
+        if (permissions != StagingPermissions::PreserveIfSupported)
+          return B_UNSUPPORTED;
 #else
         return errno;
 #endif
-        state.modeUnsupported = true;
       }
       if (state.stop)
         return ECANCELED;
@@ -118,7 +130,7 @@ int Stream(const Descriptors &fd, const struct stat &before, Transfer &state,
 }
 void AwaitIO(std::thread &io, const std::shared_ptr<Transfer> &state,
              const std::function<void(size_t)> &checkpoint,
-             const char *pendingMessage) {
+             const char *pendingMessage, const char *mediaFailure) {
   try {
     for (;;) {
       std::unique_lock<std::mutex> lock(state->mutex);
@@ -127,7 +139,11 @@ void AwaitIO(std::thread &io, const std::shared_ptr<Transfer> &state,
       const auto bytes = state->bytes;
       const bool finished = state->finished;
       state->bytes = 0;
+      const bool deviceFailed = finished &&
+          (IsRemovableIOError(state->error) || IsRemovableIOError(state->closeError));
       lock.unlock();
+      if (deviceFailed)
+        break; // No new endpoint probe after a returned media error.
       checkpoint(bytes);
       if (finished)
         break;
@@ -151,7 +167,15 @@ void AwaitIO(std::thread &io, const std::shared_ptr<Transfer> &state,
       throw RemovableCopyInterrupted(pendingMessage);
     }
     io.join();
-    throw;
+    // A cancel request does not make a returned device error disappear.
+    // Keep other checkpoint exceptions, especially a known changed endpoint.
+    try {
+      throw;
+    } catch (const Cancelled &) {
+      if (IsRemovableIOError(state->error) || IsRemovableIOError(state->closeError))
+        throw RemovableCopyInterrupted(mediaFailure, state->FailedEndpoint());
+      throw;
+    }
   }
   io.join();
 }
@@ -176,36 +200,96 @@ bool WriteRemovableStagingFile(int source, int staging, const struct stat &befor
   auto state = std::make_shared<Transfer>();
   if (digest) state->digest.emplace();
   std::thread io([source, staging, before, state, privateStaging, permissions, flushBeforeTimes] {
-    int error;
+    int error, closeError;
     {
       Descriptors fd{source, staging};
       error = Stream(fd, before, *state, privateStaging, permissions, flushBeforeTimes);
-      if (close(fd.staging) && !error)
-        error = errno;
+      closeError = close(fd.staging) ? errno : 0;
       fd.staging = -1;
     }
     std::lock_guard<std::mutex> lock(state->mutex);
     state->error = error;
+    state->closeError = closeError;
     state->finished = true;
     state->changed.notify_one();
   });
   owned.source = owned.staging = -1;
+  constexpr char mediaFailure[] = "Removable disk I/O failed; no final file was published for this "
+                                  "entry. Check for a temporary copy after reconnecting.";
   AwaitIO(io, state, checkpoint,
           "Transfer stopped; disk I/O is still pending. No final file was "
           "published for this entry. Check the disk for a temporary copy "
-          "after reconnecting.");
+          "after reconnecting.", mediaFailure);
   // The driver can fail the descriptor before its devfs node disappears.
   // Suspend the suspected endpoint even if the last devfs checkpoint passed.
-  if (IsRemovableIOError(state->error))
-    throw RemovableCopyInterrupted(
-        "Removable disk I/O failed; no final file was published for this "
-        "entry. Check for a temporary copy after reconnecting.");
-  if (state->error)
+  if (IsRemovableIOError(state->error) || IsRemovableIOError(state->closeError))
+    throw RemovableCopyInterrupted(mediaFailure, state->FailedEndpoint());
+  if (state->modeUnsupported && permissions == StagingPermissions::Preserve)
+    throw std::runtime_error("The destination driver cannot preserve the source permissions. "
+                             "The transfer did not complete.");
+  const int error = state->error ? state->error : state->closeError;
+  if (error)
     throw std::runtime_error(std::string("Transfer involving removable disk: ") +
-                             strerror(state->error));
+                             strerror(error));
   if (digest) *digest = *state->digest;
   return !state->modeUnsupported;
 }
+void VerifyDeliveredBytes(int source, int destination, off_t size,
+                          const std::function<void(size_t)> &checkpoint) {
+  Descriptors owned{source, destination};
+  auto state = std::make_shared<Transfer>();
+  std::thread reader([source, destination, size, state] {
+    Descriptors files{source, destination};
+    std::array<char, 64 * 1024> other;
+    int error = 0;
+    // A positive short read is legal. Fill each side independently, comparing
+    // precisely the size whose identity and revision the caller checked.
+    for (off_t offset = 0; offset < size && !error && state->Next();) {
+      const size_t chunk = std::min<off_t>(other.size(), size - offset);
+      for (int side = 0; side < 2 && !error; ++side) {
+        char *buffer = side ? other.data() : state->buffer.data();
+        size_t filled = 0;
+        while (filled < chunk && !state->stop) {
+          auto n = pread(side ? destination : source, buffer + filled,
+                         chunk - filled, offset + filled);
+          if (n < 0 && errno == EINTR) continue;
+          if (n <= 0) {
+            error = n < 0 ? errno : EBADMSG;
+            state->readFailed = side == 0;
+            break;
+          }
+          filled += n;
+        }
+      }
+      if (state->stop) break;
+      if (!error && memcmp(state->buffer.data(), other.data(), chunk))
+        error = EBADMSG;
+      if (!error) state->Progress(chunk);
+      offset += chunk;
+    }
+    int closeError = close(files.staging) ? errno : 0;
+    files.staging = -1;
+    if (close(files.source) && !error) {
+      error = errno;
+      state->readFailed = true;
+    }
+    files.source = -1;
+    std::lock_guard<std::mutex> lock(state->mutex);
+    state->error = error;
+    state->closeError = closeError;
+    state->finished = true;
+    state->changed.notify_one();
+  });
+  owned.source = owned.staging = -1;
+  constexpr char mediaFailure[] = "Disk readback failed; original retained.";
+  AwaitIO(reader, state, checkpoint, "Disk readback still pending; original retained.", mediaFailure);
+  if (IsRemovableIOError(state->error) || IsRemovableIOError(state->closeError))
+    throw RemovableCopyInterrupted(mediaFailure, state->FailedEndpoint());
+  const int error = state->error ? state->error : state->closeError;
+  if (error == EBADMSG) throw std::runtime_error("Published file bytes differ; original retained.");
+  if (error) throw std::runtime_error(std::string("Readback failed; original retained: ") + strerror(error));
+}
+
 int FlushRemovableDirectory(int descriptor, const std::function<void()> &checkpoint,
                             int &closeError) {
   Descriptors owned{-1, descriptor};
@@ -223,7 +307,8 @@ int FlushRemovableDirectory(int descriptor, const std::function<void()> &checkpo
   owned.staging = -1;
   AwaitIO(io, state, poll,
           "Directory flush interrupted; disk I/O is still pending. "
-          "Durability after restart is unknown. Check both locations after reconnecting.");
+          "Durability after restart is unknown. Check both locations after reconnecting.",
+          "Removable directory flush failed. Durability after restart is unknown.");
   closeError = state->closeError;
   return state->error;
 }

@@ -58,7 +58,7 @@ int main() {
     auto category =
         dynamic_cast<BMenuField *>(window->FindView("settings category"));
     auto pages = dynamic_cast<BCardView *>(window->FindView("settings pages"));
-    if (!category || !pages || category->Menu()->CountItems() != 4)
+    if (!category || !pages || category->Menu()->CountItems() != 6)
       return 2;
     auto select = [&](int32 index, const char *label) {
       auto *item = category->Menu()->ItemAt(index);
@@ -120,6 +120,17 @@ int main() {
           "Workflow defaults to integrated file operations");
     if (operations)
       operations->Menu()->ItemAt(1)->SetMarked(true);
+    auto *feedback = dynamic_cast<BMenuField *>(window->FindView("feedback presentation"));
+    check(feedback && feedback->Menu()->CountItems() == 2 &&
+              feedback->Menu()->ItemAt(0)->IsMarked() &&
+              !strcmp(feedback->Menu()->ItemAt(0)->Label(), "In window") &&
+              !strcmp(feedback->Menu()->ItemAt(1)->Label(), "Pop-up dialog"),
+          "choosing separate Operations leaves errors and questions in the window");
+    if (feedback)
+      feedback->Menu()->ItemAt(1)->SetMarked(true);
+    auto *hints = dynamic_cast<BCheckBox *>(window->FindView("shortcut hints"));
+    check(hints && hints->Value() == B_CONTROL_OFF, "Workflow leaves shortcut hints off by default");
+    if (hints) hints->SetValue(B_CONTROL_ON);
     auto *commander = dynamic_cast<BCheckBox *>(window->FindView("commander keys"));
     check(commander && commander->Value() == B_CONTROL_OFF,
           "Workflow leaves Commander shortcuts off by default");
@@ -137,6 +148,27 @@ int main() {
           "both application fields fit the short, narrow settings window");
     if (editor)
       editor->SetText("Settings test editor");
+    check(select(4, "Files menu"), "Files menu settings are reachable");
+    auto *filesPage = pages->CardLayout()->VisibleItem()->View();
+    auto *link = dynamic_cast<BCheckBox *>(filesPage->FindView("Create symbolic link..."));
+    auto *reset = dynamic_cast<BButton *>(filesPage->FindView("menu defaults"));
+    check(link && !link->Value() && reset, "symbolic link starts in its group");
+    if (!link || !reset) return 2;
+    link->SetValue(B_CONTROL_ON);
+    check(select(5, "Listi menu"), "Listi menu settings are reachable");
+    auto *settings = dynamic_cast<BCheckBox *>(window->FindView("Settings…"));
+    if (!settings) return 2;
+    settings->SetValue(B_CONTROL_OFF);
+    check(select(4, "Files menu"), "return to Files menu draft");
+    if (reset->Invoke() != B_OK) return 2;
+    for (int i = 0; link->Value() && i < 100; ++i) {
+      window->Unlock();
+      snooze(10000);
+      window->Lock();
+    }
+    check(!link->Value() && !settings->Value(),
+          "Restore menu defaults resets Files only and keeps the Listi draft");
+    link->SetValue(B_CONTROL_ON);
     window->ResizeTo(408, 515);
     window->Layout(true);
     check(select(1, "Appearance"), "Appearance remains reachable after resize");
@@ -201,7 +233,12 @@ int main() {
   prefs.font.GetFamilyAndStyle(&appliedFamily, &validStyle);
   check(!strcmp(appliedFamily, validFamily) && prefs.font.Size() == 17,
         "corrected font family and retained size are applied together");
+  check(prefs.menuPlacement.count(kCreateLink) && prefs.menuPlacement.at(kCreateLink) &&
+            prefs.menuPlacement.count(kPreferences) && !prefs.menuPlacement.at(kPreferences),
+        "saving promotes the link action and groups Settings; Cancel sent no edits");
   check(prefs.operationsInWindow, "the separate operations option survives Settings Save");
+  check(prefs.popupFeedback, "Workflow saves pop-up dialogs for errors and questions");
+  check(prefs.shortcutHints, "Workflow saves the chosen shortcut hints setting");
   check(prefs.commanderKeys, "Commander shortcuts survive Settings Save");
   return failures ? 1 : 0;
 }

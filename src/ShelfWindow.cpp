@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 #include "ShelfWindow.h"
+#include "Common.h"
 #include "ArchiveWindow.h"
 #include "FileClipboard.h"
 #include "InlineAction.h"
+#include "PortableShelf.h"
+#include "NamedEntry.h"
 #include "JobSnapshot.h"
 #include "Shelf.h"
+#include "ShelfRows.h"
 #include "ShelfCollections.h"
 #include "VirtualFile.h"
 #include <Alert.h>
@@ -12,7 +16,6 @@
 #include "AdaptiveColumnList.h"
 #include <ColumnTypes.h>
 #include <FilePanel.h>
-#include <FindDirectory.h>
 #include <LayoutBuilder.h>
 #include <Menu.h>
 #include <MenuBar.h>
@@ -32,15 +35,9 @@ constexpr uint32 kRemove = 'sfrm', kSelect = 'sfsl', kPickMove = 'sfbw',
                  kSaveCollection = 'sfsc', kCollectionNamed = 'sfcn',
                  kLoadCollection = 'sflc', kDeleteCollection = 'sfxc',
                  kPickRelink = 'sfrl', kRelinkChosen = 'sfrc',
-                 kResolveFinished = 'sfrx';
-
-std::string CollectionsFile() {
-  BPath path;
-  if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK ||
-      path.Append("Lister_collections") != B_OK)
-    return {};
-  return path.Path();
-}
+                 kResolveFinished = 'sfrx', kReferenceUp = 'sfup',
+                 kReferenceDown = 'sfdn', kPickExport = 'sfpe',
+                 kPickImport = 'sfpi', kPortableSave = 'sfps', kPortableOpen = 'sfpo';
 
 std::string RefPath(const entry_ref &ref, bool traverse) {
   BEntry entry(&ref, traverse);
@@ -82,41 +79,6 @@ size_t AddShelfDrop(Shelf &shelf, const BMessage &drop) {
 }
 
 namespace {
-const char *StateLabel(ShelfState state) {
-  switch (state) {
-  case ShelfState::Missing:
-    return "Unavailable";
-  case ShelfState::Replaced:
-    return "Replaced";
-  case ShelfState::Ambiguous:
-    return "Needs relink";
-  default:
-    return "Ready";
-  }
-}
-
-class ShelfRow : public BRow {
-  ShelfState state;
-
-public:
-  std::string path;
-  explicit ShelfRow(const ShelfEntry &entry)
-      : state(entry.DisplayState()), path(entry.path) {
-    const auto slash = path.find_last_of('/');
-    SetField(new BStringField(path.substr(slash + 1).c_str()), 0);
-    SetField(new BStringField(path.substr(0, slash ? slash : 1).c_str()), 1);
-    SetField(new BStringField(StateLabel(state)), 2);
-  }
-
-  bool UpdateState(ShelfState current) {
-    if (current == state)
-      return false;
-    state = current;
-    static_cast<BStringField *>(GetField(2))->SetString(StateLabel(state));
-    return true;
-  }
-};
-
 class ShelfList : public Listi::AdaptiveColumnList {
 public:
   ShelfList()
@@ -137,8 +99,9 @@ class ShelfWindow : public BWindow {
   BButton *remove, *relink;
   BStringView *status;
   InlineAction *question;
-  BMenu *loadCollections, *deleteCollections;
-  BMenuItem *clear, *copy, *move, *archive, *saveCollection;
+  BMenu *loadCollections, *openCollectionTab, *deleteCollections;
+  BMenuItem *clear, *copy, *move, *archive, *saveCollection, *exportPortable;
+  BMenuItem *referenceUp, *referenceDown;
   const std::string collectionsFile;
   std::map<std::string, ShelfRow *> displayed;
   ShelfSnapshot rendered;
@@ -149,10 +112,24 @@ class ShelfWindow : public BWindow {
   int64 pickerSerial = 0;
   std::string relinking;
   bool resolving = false;
+  bool popupFeedback;
 
   void Status(const std::string &text) {
     status->SetText(text.c_str());
     status->SetToolTip(text.c_str());
+  }
+
+  void Error(const std::string &text) {
+    if (!popupFeedback) {
+      Status(text);
+      return;
+    }
+    auto *alert = new BAlert("Shelf error", text.c_str(), "OK", nullptr, nullptr,
+                             B_WIDTH_AS_USUAL, B_STOP_ALERT);
+    alert->SetFeel(B_MODAL_SUBSET_WINDOW_FEEL);
+    alert->AddToSubset(this);
+    alert->SetShortcut(0, B_ESCAPE);
+    alert->Go();
   }
 
   std::set<std::string> Selected() const {
@@ -165,6 +142,21 @@ class ShelfWindow : public BWindow {
 
   void UpdateSelection(const ShelfSnapshot &snapshot) {
     const auto selected = Selected();
+    const auto index = selected.size() == 1 ? rows->IndexOf(rows->CurrentSelection()) : -1;
+    for (auto item : {referenceUp, referenceDown}) {
+      const bool up = item == referenceUp;
+      auto message = new BMessage(up ? kReferenceUp : kReferenceDown);
+      message->AddInt64("revision", snapshot.revision);
+      message->AddInt32("index", index);
+      if (index >= 0)
+        message->AddString("path", selected.begin()->c_str());
+      const int32 neighbor = index + (up ? -1 : 1);
+      const bool enabled = index >= 0 && neighbor >= 0 && neighbor < rows->CountRows();
+      if (enabled)
+        message->AddString("neighbor", static_cast<ShelfRow *>(rows->RowAt(neighbor))->path.c_str());
+      item->SetMessage(message);
+      item->SetEnabled(enabled);
+    }
     remove->SetEnabled(!selected.empty());
     relink->SetEnabled(selected.size() == 1 &&
         std::any_of(snapshot.entries.begin(), snapshot.entries.end(),
@@ -179,7 +171,7 @@ class ShelfWindow : public BWindow {
     owner.SendMessage(&changed, (BHandler *)nullptr, 0);
   }
 
-  void Render() {
+  void Render(bool collectionOrder = false) {
     auto snapshot = shelf->Snapshot();
     const auto selected = Selected();
     const auto retained = snapshot.RetainSelection(rendered, selected);
@@ -211,6 +203,14 @@ class ShelfWindow : public BWindow {
         it = displayed.erase(it);
       }
     }
+    if (collectionOrder) {
+      rows->ClearSortColumns();
+      for (int32 i = 0; i < rows->CountRows(); ++i) {
+        auto row = displayed.at(snapshot.entries[i].path);
+        if (rows->RowAt(i) != row)
+          rows->SwapRows(i, rows->IndexOf(row));
+      }
+    }
     if (layoutChanged)
       rows->InvalidateLayout();
     if (retained != selected) {
@@ -228,16 +228,17 @@ class ShelfWindow : public BWindow {
     move->SetEnabled(!snapshot.entries.empty());
     archive->SetEnabled(!snapshot.entries.empty());
     saveCollection->SetEnabled(!snapshot.entries.empty());
+    exportPortable->SetEnabled(!snapshot.entries.empty());
     rendered = std::move(snapshot);
   }
 
   void RenderCollections(const ShelfCollections &collections) {
-    for (auto menu : {loadCollections, deleteCollections}) {
+    for (auto menu : {loadCollections, openCollectionTab, deleteCollections}) {
       while (auto item = menu->RemoveItem(int32(0)))
         delete item;
       for (const auto &collection : collections.Items()) {
         auto message = new BMessage(menu == loadCollections
-                                        ? kLoadCollection : kDeleteCollection);
+                                        ? kLoadCollection : (menu == openCollectionTab ? kOpenShelfCollectionTab : kDeleteCollection));
         message->AddString("collection", collection.name.c_str());
         auto item = new BMenuItem(collection.name.c_str(), message);
         menu->AddItem(item);
@@ -363,6 +364,76 @@ class ShelfWindow : public BWindow {
     ShelfChanged();
     Status(added ? "Added " + std::to_string(added) + " to the Shelf."
                  : "Already on the Shelf.");
+  }
+
+  void MoveReference(const BMessage &message) {
+    const auto revision = size_t(message.GetInt64("revision", -1));
+    const int32 index = message.GetInt32("index", -1);
+    const int32 neighbor = index + (message.what == kReferenceUp ? -1 : 1);
+    auto *row = static_cast<ShelfRow *>(rows->CurrentSelection());
+    if (!row || rows->CurrentSelection(row) || rows->IndexOf(row) != index ||
+        row->path != message.GetString("path", "") || revision != rendered.revision ||
+        neighbor < 0 || neighbor >= rows->CountRows() ||
+        static_cast<ShelfRow *>(rows->RowAt(neighbor))->path != message.GetString("neighbor", ""))
+      throw std::runtime_error("The selection changed. Choose the reference again.");
+    std::vector<std::string> order;
+    for (int32 i = 0; i < rows->CountRows(); ++i)
+      order.push_back(static_cast<ShelfRow *>(rows->RowAt(i))->path);
+    std::swap(order[index], order[neighbor]);
+    shelf->Reorder(order, revision);
+    Render(true);
+    if (auto selected = rows->CurrentSelection())
+      rows->ScrollTo(selected);
+    ShelfChanged();
+    Status("Shelf order changed. Save the collection to keep this order.");
+  }
+
+  void PickPortable(bool exporting) {
+    if (picker) {
+      picker->Show();
+      return;
+    }
+    pickerRevision = shelf->Snapshot().revision;
+    BMessenger here(this);
+    BMessage chosen(exporting ? kPortableSave : kPortableOpen);
+    chosen.AddInt64("shelf picker", ++pickerSerial);
+    picker = std::make_unique<BFilePanel>(exporting ? B_SAVE_PANEL : B_OPEN_PANEL,
+                                          &here, nullptr, B_FILE_NODE, false, &chosen);
+    picker->Window()->SetTitle(exporting ? "Listi: Export portable Shelf"
+                                         : "Listi: Import portable Shelf");
+    if (exporting)
+      picker->SetSaveText("Collection.listishelf");
+    picker->Show();
+  }
+
+  void PortableChosen(const BMessage &message) {
+    if (!picker || message.GetInt64("shelf picker", -1) != pickerSerial)
+      return;
+    picker.reset();
+    const auto snapshot = shelf->Snapshot();
+    if (snapshot.revision != pickerRevision)
+      throw std::runtime_error("The Shelf changed. Choose the portable collection again.");
+    entry_ref ref;
+    if (message.what == kPortableSave) {
+      if (message.FindRef("directory", &ref) != B_OK)
+        throw std::runtime_error("Choose a project folder.");
+      const std::string leaf = message.GetString("name", "");
+      ValidateEntryLeaf(leaf);
+      ExportPortableShelf(Join(RefPath(ref, true), leaf), snapshot);
+      Status("Exported portable Shelf. Keep the file with its project.");
+      return;
+    }
+    if (message.FindRef("refs", &ref) != B_OK)
+      throw std::runtime_error("Choose a portable Shelf file.");
+    const auto file = RefPath(ref, false);
+    if (!snapshot.entries.empty() &&
+        !Confirm("Import portable Shelf", "Replace the current Shelf with the verified references from "
+                 + file + "? Saved collections and original files will not change.", "Import"))
+      return;
+    ImportPortableShelf(file, *shelf, snapshot.revision);
+    Render(true);
+    ShelfChanged();
+    Status("Imported portable Shelf. Original files and saved collections were not changed.");
   }
 
   void PickFolder(Action action) {
@@ -493,11 +564,12 @@ class ShelfWindow : public BWindow {
 
 public:
   ShelfWindow(BRect frame, BMessenger receiver, std::shared_ptr<Shelf> collection,
-              const std::string &settingsFile)
+              const std::string &settingsFile, bool showPopups)
       : BWindow(frame, "Listi: Shelf", B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS),
         owner(receiver), shelf(std::move(collection)),
-        collectionsFile(settingsFile.empty() ? CollectionsFile() : settingsFile) {
+        collectionsFile(settingsFile.empty() ? ShelfCollections::SettingsFile() : settingsFile),
+        popupFeedback(showPopups) {
     auto menu = new BMenuBar("shelf menu");
     auto actions = new BMenu("Actions");
     copy = new BMenuItem("Copy all...", new BMessage(kPickCopy));
@@ -505,6 +577,13 @@ public:
     archive = new BMenuItem("Create archive...", new BMessage(kCreateArchive));
     clear = new BMenuItem("Clear Shelf", new BMessage(kClear));
     for (auto item : {copy, move, archive}) {
+      actions->AddItem(item);
+      item->SetTarget(this);
+    }
+    actions->AddSeparatorItem();
+    referenceUp = new BMenuItem("Move reference up", new BMessage(kReferenceUp));
+    referenceDown = new BMenuItem("Move reference down", new BMessage(kReferenceDown));
+    for (auto item : {referenceUp, referenceDown}) {
       actions->AddItem(item);
       item->SetTarget(this);
     }
@@ -519,31 +598,35 @@ public:
     saveCollection->SetTarget(this);
     collections->AddSeparatorItem();
     loadCollections = new BMenu("Load");
+    openCollectionTab = new BMenu("Open in main-window tab");
     deleteCollections = new BMenu("Delete");
     collections->AddItem(loadCollections);
+    collections->AddItem(openCollectionTab);
     collections->AddItem(deleteCollections);
+    collections->AddSeparatorItem();
+    exportPortable = new BMenuItem("Export portable Shelf...", new BMessage(kPickExport));
+    auto importPortable = new BMenuItem("Import portable Shelf...", new BMessage(kPickImport));
+    for (auto item : {exportPortable, importPortable}) {
+      collections->AddItem(item);
+      item->SetTarget(this);
+    }
     menu->AddItem(collections);
     // A normal titled window can remain independent or join Stack & Tile.
     rows = new ShelfList();
-    rows->AddColumn(new BStringColumn("Name", 145, 72, 500, B_TRUNCATE_MIDDLE),
-                    0);
-    rows->AddColumn(
-        new BStringColumn("Original folder", 246, 120, 1000, B_TRUNCATE_MIDDLE),
-        1);
-    rows->AddColumn(new BStringColumn("Status", 96, 80, 200, B_TRUNCATE_END),
-                    2);
+    AddShelfColumns(*rows);
     rows->SetExplicitMinSize(BSize(300, 130));
     rows->SetSelectionMode(B_MULTIPLE_SELECTION_LIST);
     rows->SetSelectionMessage(new BMessage(kSelect));
     rows->SetTarget(this);
     status = new BStringView(
-        "shelf status", "Drop local entries, or use Files > Add to Shelf.");
+        "shelf status", "Drop local entries, or choose Add to Shelf in the Files menu.");
     status->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     status->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     status->SetTruncation(B_TRUNCATE_END);
     remove = new BButton("Remove from Shelf", new BMessage(kRemove));
     relink = new BButton("Relink...", new BMessage(kPickRelink));
     question = new InlineAction(BMessenger(this));
+    question->SetPopup(popupFeedback);
     question->SetName("shelf collection prompt");
     question->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
@@ -574,12 +657,17 @@ public:
 
   void MenusBeginning() override {
     BWindow::MenusBeginning();
+    UpdateSelection(rendered);
     RefreshCollections();
   }
 
   void MessageReceived(BMessage *message) override {
     try {
       switch (message->what) {
+      case kSharedPreferences:
+        popupFeedback = message->GetBool("popupFeedback", popupFeedback);
+        question->SetPopup(popupFeedback);
+        return;
       case kShowShelf:
         Activate();
         [[fallthrough]];
@@ -589,10 +677,10 @@ public:
         return;
       case kResolveFinished:
         resolving = false;
-        Render();
+        Render(message->HasString("loaded"));
         ShelfChanged();
         if (const char *error = message->GetString("error", nullptr))
-          Status(error);
+          Error(error);
         else if (const char *loaded = message->GetString("loaded", nullptr))
           Status(std::string("Loaded “") + loaded +
                  "”. Relink any unavailable references.");
@@ -602,7 +690,7 @@ public:
           Status("The Shelf changed during lookup. Refresh again to check the current references.");
         return;
       case kSelect:
-        UpdateSelection(shelf->Snapshot());
+        UpdateSelection(rendered);
         return;
       case kSaveCollection:
         AskCollectionName();
@@ -613,8 +701,16 @@ public:
       case kLoadCollection:
         LoadCollection(message->GetString("collection", ""));
         return;
+      case kOpenShelfCollectionTab:
+        if (owner.SendMessage(message, (BHandler *)nullptr, 0) != B_OK)
+          throw std::runtime_error("The browser window could not open the collection tab.");
+        return;
       case kDeleteCollection:
         DeleteCollection(message->GetString("collection", ""));
+        return;
+      case kReferenceUp:
+      case kReferenceDown:
+        MoveReference(*message);
         return;
       case kPickRelink:
         PickRelink();
@@ -635,6 +731,14 @@ public:
         Render();
         ShelfChanged();
         Status("Shelf cleared. Original files were not changed.");
+        return;
+      case kPickExport:
+      case kPickImport:
+        PickPortable(message->what == kPickExport);
+        return;
+      case kPortableSave:
+      case kPortableOpen:
+        PortableChosen(*message);
         return;
       case kPickCopy:
         PickFolder(Action::Copy);
@@ -664,19 +768,20 @@ public:
       }
     } catch (const std::exception &e) {
       Render();
-      Status(e.what());
+      Error(e.what());
     }
   }
 };
 } // namespace
 
 void OpenShelfWindow(BMessenger owner, const std::shared_ptr<Shelf> &shelf,
-                     BMessenger &window, BRect listerFrame, const std::string &settingsFile) {
+                     BMessenger &window, BRect listerFrame, const std::string &settingsFile,
+                     bool popupFeedback) {
   if (window.SendMessage(kShowShelf) == B_OK)
     return;
   BRect frame(0, 0, listerFrame.Width() * 0.6f, listerFrame.Height() * 0.8f);
   frame.OffsetTo(listerFrame.LeftTop() + BPoint(12, 12));
-  auto shelfWindow = new ShelfWindow(frame, owner, shelf, settingsFile);
+  auto shelfWindow = new ShelfWindow(frame, owner, shelf, settingsFile, popupFeedback);
   shelfWindow->MoveOnScreen();
   window = BMessenger(shelfWindow);
   shelfWindow->Show();

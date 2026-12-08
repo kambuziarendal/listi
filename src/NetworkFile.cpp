@@ -227,6 +227,7 @@ struct CurlSession {
     curl = NewCurlHandle();
     try {
       Set(CURLOPT_URL, l.URL().c_str());
+      if (l.scheme == "ftps") UseFtpTrustStore(curl);
       if (l.scheme == "ftp") ftpObservers = FtpSnapshot::Watching(l, true);
       if (!l.GitHub()) {
         auth = GetConnection(l.URL(), c.connectionAttempt);

@@ -20,10 +20,12 @@ void ClipboardFlow::AskToSaveFile(Pane &pane, ClipboardContent content) {
   pane.BindTransferDestination(destination);
   auto file = PrepareClipboardFile(destination.destination, content, be_clipboard,
                                    destination.expectedDestination);
-  const auto prompt = (content == ClipboardContent::Image
+  auto prompt = (content == ClipboardContent::Image
                            ? "Save clipboard PNG in: "
                            : "Save clipboard text in: ") +
                       file.folder;
+  if (file.suggestedName.empty())
+    prompt += "\nAll default names are in use. Enter a different filename.";
   BMessage accepted(kClipboardFileAccepted);
   accepted.AddString("newEntryIn", file.folder.c_str());
   if (actionArea.Ask(prompt.c_str(), "Save", accepted,

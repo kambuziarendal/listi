@@ -2,6 +2,8 @@
 """Exercise the real runner's exit contract with a tiny POSIX-only build tree."""
 import os
 import runpy
+import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -15,12 +17,24 @@ def check_receipt_contract():
     receipts = runpy.run_path(str(ROOT / "ci/qualification_receipts.py"))
     validate = receipts["validate_full_audit"]
     multiwindow = receipts["validate_installed_multiwindow"]
-    installed = ["TEST installed multiwindow", "PASS closing the last browser exits Listi",
-                 "PASS installed multiwindow"]
+    start, end = "TEST installed multiwindow", "PASS installed multiwindow"
+    grouped_move = "PASS installed hey selection, grouped file Undo/Redo, identities, bytes and unrelated file"
+    close_window = "PASS closing the last browser exits Listi"
+    installed = [start, grouped_move, close_window, end]
     multiwindow(installed)
-    for lines in ([], installed[1:], installed[:-1], installed[::2]):
+    scripting = "PASS installed SCRIPTING.md: window discovery, navigation and three exact ls arguments"
+    selection = [start, scripting, end]
+    multiwindow(selection, selection_only=True)
+    invalid = [
+        ([], False), (installed[1:], False), (installed[:-1], False),
+        ([start, close_window, end], False), ([start, grouped_move, end], False),
+        (installed, True), (selection, False),
+        ([start, scripting, scripting, end], True),
+        ([start, "SKIP script examples", scripting, end], True),
+    ]
+    for lines, selection_only in invalid:
         try:
-            multiwindow(lines)
+            multiwindow(lines, selection_only=selection_only)
         except RuntimeError:
             pass
         else:
@@ -80,9 +94,39 @@ def check_receipt_contract():
     print("PASS gate/hardlinks: both fixture receipts and explicit Tracker state required in their own cases")
 
 
+def check_phase_transport(directory):
+    wrap = runpy.run_path(str(ROOT / "tests/run-ephemeral-audit.py"))["guest_phase_command"]
+    # A pipe models the remote SSH channel: it reaches EOF only after all
+    # inherited writers close. A regular output file would hide the regression.
+    for status in (0, 23):
+        proceed = Path(directory) / f"finish-{status}"
+        release = Path(directory) / f"release-{status}"
+        command = f"""set -e
+printf 'started\n'
+while ! test -e {shlex.quote(str(proceed))}; do sleep .1; done
+(while test -d {shlex.quote(str(directory))} && ! test -e {shlex.quote(str(release))}; do sleep .1; done) &
+printf 'final diagnostic' >&2
+exit {status}
+"""
+        with subprocess.Popen(["bash", "-c", wrap(command)], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT) as proc:
+            try:
+                if not select.select([proc.stdout], [], [], 5)[0] or proc.stdout.readline() != b"started\n":
+                    raise RuntimeError("Phase log was not streamed before completion")
+                proceed.touch()
+                final, _ = proc.communicate(timeout=5)
+                if proc.returncode != status or final != b"final diagnostic":
+                    raise RuntimeError(f"Phase returned {proc.returncode} with final bytes {final!r}")
+            finally:
+                proceed.touch()
+                release.touch()
+        print(f"PASS transport: live stdout, final stderr and exit {status} with inherited writer")
+
+
 def main():
     check_receipt_contract()
     with tempfile.TemporaryDirectory(prefix="listi-gate-") as directory:
+        check_phase_transport(directory)
         root = Path(directory)
         src = root / "src"
         tests = root / "tests"

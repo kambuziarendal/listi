@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <Message.h>
+#include "ToolbarLayout.h"
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -91,6 +92,7 @@ inline const char *SidebarModeLabel(SidebarMode mode) {
 struct WorkspaceLayout {
   static constexpr int32 ActionButtonCount = 14;
   bool buttons = true, command = false, fullActionButtons = false;
+  ToolbarLayout toolbars;
   bool bankTop = false, commandTop = false, inspectorLeft = false;
   bool panelsStacked = false;
   bool treeRight = false, filterBottom = false, adaptive = false;
@@ -167,6 +169,8 @@ struct WorkspaceLayout {
   void Load(const BMessage &);
   void Archive(BMessage &) const;
 };
+
+std::string ProfileName(const std::string &raw);
 
 struct WorkspaceProfile {
   std::string name;

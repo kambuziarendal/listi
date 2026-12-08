@@ -44,6 +44,11 @@ public:
                                        int64 inode, bool *writableKind = nullptr);
   void Save(const FileAttribute *expected, const std::string &name,
             type_code type, const std::string &text);
+  // Check the supplied file revision under the native node lock before writing;
+  // return its verified revision after the attribute change (which can alter ctime).
+  struct stat SaveAtRevision(const FileAttribute *expected, const std::string &name,
+                             type_code type, const std::string &text,
+                             const struct stat &revision);
   void Remove(const FileAttribute &expected);
   std::string MakeSearchable(const FileAttribute &expected);
   void Permissions(mode_t expected, const std::string &octal);
@@ -54,7 +59,7 @@ private:
   node_ref identity;
   void Guard();
   FileAttribute Attribute(const std::string &name);
-  void Change(const FileAttribute *, const std::string &, type_code,
-              const std::vector<uint8> *, bool remove);
+  struct stat Change(const FileAttribute *, const std::string &, type_code,
+                     const std::vector<uint8> *, bool remove, const struct stat *revision = nullptr);
 };
 }

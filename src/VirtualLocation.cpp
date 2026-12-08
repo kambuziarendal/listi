@@ -43,6 +43,15 @@ std::string_view VirtualScheme(std::string_view url) {
 } // namespace
 bool IsVirtual(const std::string &p) { return !VirtualScheme(p).empty(); }
 bool IsFtpLocation(const std::string &p) { return VirtualScheme(p) == "ftp"; }
+bool IsPermanentDeleteNetworkFolder(const std::string &path) {
+  try {
+    const auto folder = ParseLocation(path);
+    // The SMB server root lists shares, not deletable directory entries.
+    return folder.scheme == "sftp" || (folder.scheme == "smb" && folder.path != "/");
+  } catch (const std::runtime_error &) {
+    return false;
+  }
+}
 std::string EncodePath(const std::string &s) {
   const char *hex = "0123456789ABCDEF";
   std::string out;
@@ -170,8 +179,11 @@ std::string Location::CanonicalAuthority() const {
   return defaultPort && port == defaultPort ? scheme + "://" + host : Authority();
 }
 void CheckNetworkTransferDestination(const std::vector<std::string> &sources,
-                                     const Location &destination) {
-  destination.RequireNetworkWrite();
+                                     const Location &destination, bool copying) {
+  if (!destination.Ftp() || !copying)
+    destination.RequireNetworkWrite();
+  else if (std::any_of(sources.begin(), sources.end(), [](const auto &path) { return !ParseLocation(path).Local(); }))
+    throw std::runtime_error("FTP uploads support only regular files from a local folder.");
   for (const auto &path : sources) {
     if (ParseLocation(path).GitHub() && (!destination.Local() || sources.size() != 1))
       throw std::runtime_error("Copy one ordinary GitHub file to a local folder.");

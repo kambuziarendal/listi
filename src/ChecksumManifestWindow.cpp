@@ -1,3 +1,5 @@
+#include "FileClipboard.h"
+#include <Alert.h>
 // SPDX-License-Identifier: MIT
 #include "ChecksumManifestWindow.h"
 #include "AdaptiveColumnList.h"
@@ -6,9 +8,11 @@
 #include "ColumnRows.h"
 #include "Common.h"
 #include "FileParts.h"
+#include "FilePartCount.h"
 #include "Pane.h"
 #include "VirtualFile.h"
 #include <Button.h>
+#include <CheckBox.h>
 #include <ColumnTypes.h>
 #include <Directory.h>
 #include <FilePanel.h>
@@ -17,16 +21,34 @@
 #include <StringView.h>
 #include <TextControl.h>
 #include <Window.h>
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <memory>
+#include <limits>
+#include <string_view>
 #include <thread>
 
 namespace Listi {
 namespace {
-constexpr uint32 kReceipt = 'msrc';
+constexpr uint32 kReceipt = 'msrc', kPartPlan = 'mspp', kFilterResults = 'msfr', kCopyExceptions = 'msce';
 constexpr uint32 kRun = 'msgo', kDone = 'msdn', kStop = 'msst', kBrowse = 'msbr', kEdited = 'msed';
 std::atomic<int> active{0};
+
+uint64_t ParsePartSize(std::string_view input) {
+  if (input.empty()) return 0;
+  uint64_t amount = 0;
+  const auto end = input.data() + input.size();
+  const auto parsed = std::from_chars(input.data(), end, amount);
+  if (parsed.ec != std::errc() || !amount) return 0;
+  auto suffix = input.substr(parsed.ptr - input.data());
+  suffix.remove_prefix(std::min(suffix.size(), suffix.find_first_not_of(" \t")));
+  uint64_t unit = 1;
+  if (suffix == "KiB") unit = 1024;
+  else if (suffix == "MiB") unit = 1024 * 1024;
+  else if (!suffix.empty() && suffix != "B") return 0;
+  return amount <= std::numeric_limits<uint64_t>::max() / unit ? amount * unit : 0;
+}
 
 const char *ResultName(ChecksumStatus status) {
   switch (status) {
@@ -86,17 +108,36 @@ class ManifestWindow : public BWindow {
   const uint32 action;
   const bool hasDestination;
   size_t partCount = 0;
+  const int64_t listedSize;
+  BStringView *partPlan = nullptr;
+  void UpdatePartPlan() {
+    const auto size = ParsePartSize(partSize->Text());
+    if (!size)
+      partPlan->SetText("Enter a positive whole part size in B, KiB or MiB.");
+    else if (listedSize < 0)
+      partPlan->SetText("Part count unknown: no listed source size.");
+    else {
+      const auto count = CountFileParts(listedSize, size);
+      const auto text = count > MaxParts
+          ? "Too many parts. Use at least " + std::to_string(CountFileParts(listedSize, MaxParts)) + " bytes per part."
+          : "Based on listed size: " + std::to_string(count) + " numbered part(s), plus the manifest.";
+      partPlan->SetText(text.c_str());
+    }
+  }
   BTextControl *partSize = nullptr;
   const std::vector<std::string> sources;
   const std::map<std::string, NodeIdentity> identities;
   BTextControl *path;
   BButton *run, *cancel, *browse = nullptr;
   BStringView *summary;
+  BCheckBox *hideMatches = nullptr;
+  BButton *copyExceptions = nullptr;
   BColumnListView *table = nullptr;
   std::unique_ptr<BFilePanel> picker;
   std::thread worker;
   std::atomic<bool> stopped{false};
   std::vector<ChecksumRow> rows;
+  ContentCoverage coverage;
   std::string error;
   std::shared_ptr<const JobReportStore> report;
   ReceiptResult receipt;
@@ -119,14 +160,14 @@ class ManifestWindow : public BWindow {
     }
     uint64_t bytesPerPart = 0;
     if (partSize) {
-      const std::string field = partSize->Text();
-      const char *end = field.data() + field.size();
-      const auto parsed = std::from_chars(field.data(), end, bytesPerPart);
-      if (parsed.ec != std::errc() || parsed.ptr != end || !bytesPerPart) {
-        summary->SetText("Enter a positive whole number of bytes per part.");
+      bytesPerPart = ParsePartSize(partSize->Text());
+      if (!bytesPerPart) {
+        summary->SetText("Enter a positive whole part size in B, KiB or MiB.");
         return;
       }
     }
+    if (hideMatches) hideMatches->SetEnabled(false);
+    if (copyExceptions) copyExceptions->SetEnabled(false);
     if (table) ClearColumnRows(*table);
     rows.clear();
     error.clear();
@@ -146,7 +187,7 @@ class ManifestWindow : public BWindow {
             break;
           case kVerifySfvManifest:
           case kVerifyChecksumManifest:
-            rows = VerifyChecksumManifest(manifest, control, identities.at(manifest), FormatFor(action));
+            rows = VerifyChecksumManifest(manifest, control, identities.at(manifest), FormatFor(action), &coverage);
             break;
           case kSplitFile:
             partCount = SplitFile(sources.front(), manifest, bytesPerPart,
@@ -172,6 +213,28 @@ class ManifestWindow : public BWindow {
     } catch (const std::exception &failure) {
       summary->SetText(failure.what());
     }
+  }
+  void RenderVerification() {
+    ClearColumnRows(*table);
+    size_t matches = 0;
+    for (const auto &result : rows) {
+      matches += result.status == ChecksumStatus::Match;
+      if (hideMatches->Value() == B_CONTROL_ON && result.status == ChecksumStatus::Match) continue;
+      auto *row = new BRow;
+      row->SetField(new BStringField(DisplayName(result.name).c_str()), 0);
+      row->SetField(new BStringField(ResultName(result.status)), 1);
+      row->SetField(new BStringField(DisplayName(result.detail).c_str()), 2);
+      table->AddRow(row);
+    }
+    copyExceptions->SetEnabled(matches < rows.size());
+    std::string text = !rows.empty() && matches == rows.size()
+        ? "Verified: all " + std::to_string(matches) + " entries match."
+        : "Not verified: " + std::to_string(matches) + " of " +
+          std::to_string(rows.size()) + " entries match.";
+      if (coverage.requested && coverage.requested < rows.size())
+        text += " Distinct SHA-256 contents found: " + std::to_string(coverage.found) + " of "
+            + std::to_string(coverage.requested) + ".";
+    summary->SetText(text.c_str());
   }
   void Finish() {
     if (!worker.joinable()) return;
@@ -201,31 +264,19 @@ class ManifestWindow : public BWindow {
     } else if (CreatingManifest(action)) {
       summary->SetText(("Saved manifest for " + std::to_string(sources.size()) + " files.").c_str());
     } else {
-      size_t matches = 0;
-      for (const auto &result : rows) {
-        matches += result.status == ChecksumStatus::Match;
-        auto *row = new BRow;
-        row->SetField(new BStringField(DisplayName(result.name).c_str()), 0);
-        row->SetField(new BStringField(ResultName(result.status)), 1);
-        row->SetField(new BStringField(DisplayName(result.detail).c_str()), 2);
-        table->AddRow(row);
-      }
-      const std::string text = !rows.empty() && matches == rows.size()
-          ? "Verified: all " + std::to_string(matches) + " entries match."
-          : "Not verified: " + std::to_string(matches) + " of " +
-            std::to_string(rows.size()) + " entries match.";
-      summary->SetText(text.c_str());
+      hideMatches->SetEnabled(true);
+      RenderVerification();
     }
     if (closing) PostMessage(B_QUIT_REQUESTED);
   }
 public:
   ManifestWindow(uint32 command, std::vector<std::string> files,
                  std::map<std::string, NodeIdentity> selected,
-                 std::shared_ptr<const JobReportStore> copyReport = {})
+                 std::shared_ptr<const JobReportStore> copyReport = {}, int64_t sourceSize = -1)
       : BWindow(BRect(100, 100, 850, (VerifyingManifest(command) || command == kReceipt) ? 510 : 315),
                 TitleFor(command), B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
         action(command), hasDestination(!VerifyingManifest(command)),
-        sources(std::move(files)), identities(std::move(selected)), report(std::move(copyReport)) {
+        listedSize(sourceSize), sources(std::move(files)), identities(std::move(selected)), report(std::move(copyReport)) {
     const auto &first = report ? report->copyDestination : sources.front();
     const std::string folder = first.substr(0, first.rfind('/') + 1);
     std::string initial = DisplayName(first);
@@ -258,8 +309,11 @@ public:
       if (action == kReceipt) {
         summary->SetText("Recheck delivered files and save a new manifest in the copy destination.");
       } else if (action == kSplitFile) {
-        partSize = new BTextControl("part size", "Part size (bytes):", "1048576", nullptr);
-        layout.Add(partSize);
+        partSize = new BTextControl("part size", "Part size (B, KiB, MiB):", "1048576", nullptr);
+        partSize->SetModificationMessage(new BMessage(kPartPlan));
+        partPlan = new BStringView("file parts preview", "");
+        layout.Add(partSize).Add(partPlan);
+        UpdatePartPlan();
         summary->SetText("Choose a new folder for the numbered parts and their manifest.");
       } else if (action == kCombineParts) {
         summary->SetText("Choose a new filename for the verified contents.");
@@ -274,9 +328,20 @@ public:
     if (VerifyingManifest(action) || action == kReceipt) {
       table = new AdaptiveColumnList("manifest rows", B_WILL_DRAW | B_NAVIGABLE, B_FANCY_BORDER);
       table->SetSortingEnabled(false);
-      table->AddColumn(new BStringColumn("File", 300, 100, 2000, B_TRUNCATE_MIDDLE), 0);
-      table->AddColumn(new BStringColumn("Result", 100, 70, 300, B_TRUNCATE_END), 1);
+      constexpr float fileWidth = 300, resultWidth = 100;
+      table->AddColumn(new BStringColumn("File", fileWidth, 100, 2000, B_TRUNCATE_MIDDLE), 0);
+      table->AddColumn(new BStringColumn("Result", resultWidth, 70, 300, B_TRUNCATE_END), 1);
       table->AddColumn(new BStringColumn("Details", 290, 100, 2000, B_TRUNCATE_END), 2);
+      if (VerifyingManifest(action)) {
+        hideMatches = new BCheckBox("Hide matching entries", new BMessage(kFilterResults));
+        hideMatches->SetEnabled(false);
+        copyExceptions = new BButton("copy manifest exceptions", "Copy exception report", new BMessage(kCopyExceptions));
+        copyExceptions->SetEnabled(false);
+        layout.AddGroup(B_HORIZONTAL).Add(hideMatches).Add(copyExceptions).AddGlue().End();
+        // Keep File and Result visible together, with room for the list margin
+        // and vertical scrollbar. Details may be reached by scrolling.
+        table->SetExplicitMinSize(BSize(fileWidth + resultWidth + 40, B_SIZE_UNSET));
+      }
       layout.Add(table);
       if (VerifyingManifest(action)) PostMessage(kRun);
     }
@@ -301,6 +366,29 @@ public:
   }
   void MessageReceived(BMessage *msg) override {
     switch (msg->what) {
+    case kFilterResults:
+      if (!worker.joinable() && hideMatches && hideMatches->IsEnabled()) RenderVerification();
+      return;
+    case kCopyExceptions:
+      if (!worker.joinable() && copyExceptions && copyExceptions->IsEnabled()) {
+        try {
+          std::string report = "Manifest: " + DisplayName(sources.front()) + "\nResult\tFile\tDetails\n";
+          for (const auto &row : rows) {
+            if (row.status == ChecksumStatus::Match) continue;
+            report += std::string(ResultName(row.status)) + "\t" + DisplayName(row.name) +
+                      "\t" + DisplayName(row.detail) + "\n";
+            if (report.size() > kClipboardTextLimit)
+              throw std::runtime_error("Exception report exceeds the clipboard limit.");
+          }
+          PutClipboardText(report);
+        } catch (const std::exception &failure) {
+          (new BAlert("Copy exception report", failure.what(), "Close"))->Go(nullptr);
+        }
+      }
+      return;
+    case kPartPlan:
+      if (partPlan) UpdatePartPlan();
+      return;
     case kEdited:
       if (hasDestination && !worker.joinable())
         summary->SetText("Choose a new name; existing files and folders are not replaced.");
@@ -364,6 +452,8 @@ void ShowChecksumManifest(const Pane &pane, uint32 action) {
   for (const auto &file : files)
     if (file.empty() || file.front() != '/' || IsVirtual(file) || !expected.count(file))
       throw std::runtime_error("Select local files with known identities. Refresh and try again.");
-  (new ManifestWindow(action, std::move(files), std::move(expected)))->Show();
+  const auto *row = action == kSplitFile ? pane.ExportModel().OnlySelected() : nullptr;
+  const int64_t size = row && row->path == files.front() && row->sizeKnown ? row->size : -1;
+  (new ManifestWindow(action, std::move(files), std::move(expected), {}, size))->Show();
 }
 }

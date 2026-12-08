@@ -6,14 +6,30 @@
 #include <stdexcept>
 #include <utility>
 namespace Listi {
+bool SavedSearch::IsCollectionNameRule() const {
+  return !live && !request.content && !request.predicate && !request.expression.empty() &&
+         !request.filters.Active() && request.secondRoot.empty();
+}
+
+bool SavedSearch::IsCollectionSizeRule() const {
+  if (live || request.content || request.predicate || !request.secondRoot.empty()) return false;
+  const auto filters = CompileSearchFilters(request.filters);
+  return (filters.minimum >= 0 || filters.maximum >= 0) && filters.extension.empty() &&
+         !filters.fromDay && !filters.throughDay;
+}
+
 bool SavedSearch::WriteTo(BMessage &message) const {
-  return message.AddString("name", name.c_str()) == B_OK &&
+  return request.ValidSecondRoot() && (!live || request.secondRoot.empty()) &&
+         message.AddString("name", name.c_str()) == B_OK &&
          message.AddBool("live", live) == B_OK && request.WriteCriteria(message);
 }
 
 SavedSearch SavedSearch::FromMessage(const BMessage &message) {
-  return {message.GetString("name", ""), SearchRequest::ReadCriteria(message),
-          message.GetBool("live", false)};
+  auto request = SearchRequest::ReadCriteria(message);
+  const bool live = message.GetBool("live", false);
+  if (live && !request.secondRoot.empty())
+    throw std::runtime_error("A two-folder search cannot be live.");
+  return {message.GetString("name", ""), std::move(request), live};
 }
 
 const SavedSearch *SavedSearches::Find(const std::string &name) const {
@@ -35,13 +51,16 @@ std::string SavedSearches::Put(SavedSearch item, bool replace) {
     throw std::runtime_error(
         "Use a search name of 1 to 80 bytes without control characters.");
   const auto &r = item.request;
+  if (!r.ValidSecondRoot() || (item.live && !r.secondRoot.empty()))
+    throw std::runtime_error("A second folder requires a one-shot local name or content search.");
   auto filters = CompileSearchFilters(r.filters);
   if (r.root.empty() || r.root[0] != '/' ||
       r.root.size() >= B_PATH_NAME_LENGTH ||
       r.root.find('\0') != std::string::npos ||
-      (r.expression.empty() && (r.predicate || !filters.active)) ||
+      (r.expression.empty() && (r.predicate || r.content || !filters.active)) ||
       r.expression.size() > 4096 ||
       r.expression.find('\0') != std::string::npos ||
+      (r.content && r.predicate) ||
       (item.live && !r.predicate))
     throw std::runtime_error(
         "Use a local folder and valid search criteria. Live results require BFS.");
@@ -85,7 +104,11 @@ void SavedSearches::ApplyEdit(const BMessage &request) {
 }
 BMessage SavedSearches::Message() const {
   BMessage result;
-  CheckStoredField(result.AddInt32("version", 2));
+  const bool twoFolders = std::any_of(items.begin(), items.end(), [](const auto &item) {
+    return !item.request.secondRoot.empty();
+  });
+  // Older readers must not silently shorten a saved two-folder definition.
+  CheckStoredField(result.AddInt32("version", twoFolders ? 3 : 2));
   for (const auto &item : items) {
     BMessage entry;
     if (!item.WriteTo(entry))
@@ -95,7 +118,8 @@ BMessage SavedSearches::Message() const {
   return result;
 }
 SavedSearches SavedSearches::FromMessage(const BMessage &m) {
-  if (m.GetInt32("version", 0) != 1 && m.GetInt32("version", 0) != 2)
+  const auto version = m.GetInt32("version", 0);
+  if (version != 1 && version != 2 && version != 3)
     throw std::runtime_error("Unsupported saved-search format.");
   const auto count = StoredCount(m, "search", Limit);
   SavedSearches result;
@@ -107,7 +131,7 @@ SavedSearches SavedSearches::FromMessage(const BMessage &m) {
         entry.FindBool("trash", &trash) != B_OK ||
         entry.FindBool("live", &live) != B_OK)
       throw std::runtime_error("Invalid saved search.");
-    if (m.GetInt32("version", 0) == 2 && !entry.HasMessage("filters"))
+    if (version >= 2 && !entry.HasMessage("filters"))
       throw std::runtime_error("Missing saved file filters.");
     result.Put(SavedSearch::FromMessage(entry), false);
   }

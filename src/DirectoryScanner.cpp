@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
+#include "BoardStatus.h"
 #include "DirectoryScanner.h"
+#include "MediaFolderHint.h"
 #include "DirectoryFinalization.h"
 #include "InspectorContent.h"
 #include "UnavailableVolume.h"
+#include "MountedVolumeScope.h"
+#include "RemovableCopy.h"
 #include "ReadWorker.h"
 #include "Common.h"
 #include "FileOperation.h"
 #include "FileProperties.h"
+#include "MusicRecognitionStore.h"
 #include "Utf8Prefix.h"
 #include "VirtualFile.h"
 #include "Trash.h"
@@ -24,9 +29,52 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <fs_info.h>
+#include <fs_attr.h>
 #include <map>
+#include <optional>
 #include <sys/stat.h>
 namespace {
+// Capture the mount while healthy. Failure handling must not look up the
+// device or its root after a filesystem call has returned a hard I/O error.
+struct ScanMount {
+  dev_t device = -1;
+  std::string root;
+
+  explicit ScanMount(dev_t id = -1, const char *knownPath = nullptr) {
+    fs_info info{};
+    if (id >= 0 && !fs_stat_dev(id, &info) && Listi::IsWatchableVolume(info)) {
+      device = id;
+      root = Listi::CaptureMountRoot(id);
+      if (root.empty() && knownPath)
+        root = knownPath;
+    }
+  }
+
+  bool BlockOnError(int error) const {
+    if (device < 0 || !Listi::IsRemovableIOError(error))
+      return false;
+    Listi::InterruptedVolumes().Block(root, device);
+    return true;
+  }
+};
+// Only the board's exact, terminated BFS strings identify a lane.
+const char *BoardStatusCell(BNode &node, bool &folderHasStoredStatus) {
+  attr_info info;
+  const auto result = node.GetAttrInfo(Listi::kBoardStatus, &info);
+  if (result == B_ENTRY_NOT_FOUND)
+    return "";
+  if (result == B_OK) folderHasStoredStatus = true;
+  char bytes[sizeof("In review")];
+  if (result != B_OK || info.type != B_STRING_TYPE || info.size <= 0 ||
+      info.size > off_t(sizeof(bytes)) ||
+      node.ReadAttr(Listi::kBoardStatus, info.type, 0, bytes, info.size) != info.size)
+    return "Unrecognized";
+  if (bytes[info.size - 1] != 0)
+    return "Unrecognized";
+  const int lane = Listi::NamedBoardLane(std::string_view(bytes, size_t(info.size - 1)));
+  return lane < 0 ? "Unrecognized" : Listi::kBoardLanes[lane];
+}
+
 void ReadLocalIcon(const entry_ref &ref, int32 pixels, BMessage &row) {
   BBitmap bitmap(BRect(0, 0, pixels - 1, pixels - 1), B_RGBA32);
   if (bitmap.InitCheck() == B_OK &&
@@ -69,12 +117,12 @@ bool AddReadmeNote(BMessage &done, int directory, const std::string &folder,
   }
 }
 
-constexpr uint32 kCheckGhostZip = 'zcgh';
+constexpr uint32 kCheckGhostArchive = 'acgh';
 
 // All source checks run on the directory reader, not the window thread. The
 // node watch notices edits promptly; the lightweight path check also catches
-// an ancestor being moved or access lost without an event on the ZIP inode.
-struct ZipGhostWatch {
+// an ancestor being moved or access lost without an event on the archive inode.
+struct ArchiveGhostWatch {
   Listi::GhostSnapshot plan;
   int64 serial;
   BMessenger reader;
@@ -82,21 +130,22 @@ struct ZipGhostWatch {
   bool watching;
   BMessageRunner check;
 
-  ZipGhostWatch(Listi::GhostSnapshot snapshot, int64 generation, BMessenger target)
+  ArchiveGhostWatch(Listi::GhostSnapshot snapshot, int64 generation, BMessenger target)
       : plan(std::move(snapshot)), serial(generation), reader(target),
-        node{plan->zip->files.front().device, plan->zip->files.front().inode},
+        node{plan->archive->files.front().device,
+             plan->archive->files.front().inode},
         watching(watch_node(&node, B_WATCH_NAME | B_WATCH_STAT | B_WATCH_INTERIM_STAT, reader) == B_OK),
-        check(reader, BMessage(kCheckGhostZip), 1000000) {}
-  ~ZipGhostWatch() {
+        check(reader, BMessage(kCheckGhostArchive), 1000000) {}
+  ~ArchiveGhostWatch() {
     if (watching) watch_node(&node, B_STOP_WATCHING, reader);
   }
   bool Current() const {
-    const auto &source = plan->zip->files.front();
+    const auto &source = plan->archive->files.front();
     const auto &volumes = Listi::InterruptedVolumes();
     if (check.InitCheck() != B_OK || volumes.ContainsDevice(source.device) ||
         volumes.ContainsResolved(source.path) || access(source.path.c_str(), R_OK) != 0) return false;
     try {
-      plan->zip->Verify();
+      plan->archive->Verify();
       return true;
     } catch (const std::runtime_error &) {
       return false;
@@ -112,21 +161,21 @@ class Scanner : public Listi::ReadWorker {
   std::shared_ptr<DirectoryWatch> watch;
   std::shared_ptr<Listi::GhostFeed> ghosts;
 
-  std::unique_ptr<ZipGhostWatch> zipWatch;
-  bool CheckGhostZip() {
-    if (!zipWatch) return false;
-    if (generation->load() != zipWatch->serial || ghosts->Read().second != zipWatch->plan) {
-      zipWatch.reset();
+  std::unique_ptr<ArchiveGhostWatch> archiveWatch;
+  bool CheckGhostArchive() {
+    if (!archiveWatch) return false;
+    if (generation->load() != archiveWatch->serial || ghosts->Read().second != archiveWatch->plan) {
+      archiveWatch.reset();
       return false;
     }
-    if (zipWatch->Current()) return true;
+    if (archiveWatch->Current()) return true;
     // Only revoke the snapshot that failed, never a newer dialog's result.
-    if (ghosts->Revoke(zipWatch->plan)) {
+    if (ghosts->Revoke(archiveWatch->plan)) {
       BMessage clear(kGhostPlanChanged);
-      clear.AddInt64("serial", zipWatch->serial);
-      Send(clear, zipWatch->serial);
+      clear.AddInt64("serial", archiveWatch->serial);
+      Send(clear, archiveWatch->serial);
     }
-    zipWatch.reset();
+    archiveWatch.reset();
     return false;
   }
 
@@ -138,12 +187,12 @@ class Scanner : public Listi::ReadWorker {
     if (!plan || !plan->Current() || version != request.GetInt64("version", -1) || generation->load() != serial) return;
     const auto found = plan->folders.find(path);
     if (found == plan->folders.end()) return;
-    if (plan->zip) {
-      if (!zipWatch || zipWatch->serial != serial || zipWatch->plan != plan) {
-        zipWatch.reset();
-        zipWatch = std::make_unique<ZipGhostWatch>(plan, serial, BMessenger(this));
+    if (plan->archive) {
+      if (!archiveWatch || archiveWatch->serial != serial || archiveWatch->plan != plan) {
+        archiveWatch.reset();
+        archiveWatch = std::make_unique<ArchiveGhostWatch>(plan, serial, BMessenger(this));
       }
-      if (!CheckGhostZip()) return;
+      if (!CheckGhostArchive()) return;
     }
     const auto &folder = found->second;
     const auto &volumes = Listi::InterruptedVolumes();
@@ -170,7 +219,7 @@ class Scanner : public Listi::ReadWorker {
         ++displayed;
       }
       dir.Verify();
-      if (plan->Current() && (!plan->zip || CheckGhostZip())) Send(reply, serial);
+      if (plan->Current() && (!plan->archive || CheckGhostArchive())) Send(reply, serial);
     } catch (const std::runtime_error &) {
       // A replaced/inaccessible folder receives no placeholders.
     }
@@ -202,8 +251,8 @@ public:
           std::shared_ptr<Listi::GhostFeed> feed)
       : ReadWorker("directory reader"), target(t), generation(g), delivery(d), watch(w), ghosts(std::move(feed)) {}
   void MessageReceived(BMessage *m) override {
-    if (m->what == kCheckGhostZip || m->what == B_NODE_MONITOR) {
-      CheckGhostZip();
+    if (m->what == kCheckGhostArchive || m->what == B_NODE_MONITOR) {
+      CheckGhostArchive();
       return;
     }
     if (m->what == kReadComparisonGhosts) {
@@ -226,9 +275,12 @@ public:
         if (Listi::IsVirtual(path)) {
           ReadVirtualIcon(m->GetString("name", ""), m->GetBool("directory", false), pixels, reply);
         } else {
+          const ScanMount mount(m->GetInt64("device", -1));
           struct stat st, resolved;
           entry_ref ref;
-          if (lstat(path, &st) == 0 && st.st_dev == m->GetInt64("device", -1) &&
+          if (lstat(path, &st) != 0) {
+            mount.BlockOnError(errno);
+          } else if (st.st_dev == m->GetInt64("device", -1) &&
               st.st_ino == m->GetInt64("node", -1) && stat(path, &resolved) == 0 &&
               (S_ISDIR(resolved.st_mode) || S_ISREG(resolved.st_mode)) &&
               get_ref_for_path(path, &ref) == B_OK)
@@ -306,19 +358,31 @@ public:
       if (++count == batchLimit)
         send();
     };
+    bool hintPossible = false;
+    std::vector<std::string> hintLeaves;
+    bool boardVolume = false, folderHasStoredStatus = false;
     bool checkColumnPresets = false;
+    const bool musicFields = m->GetBool("musicFields", false);
     int64 regularFiles = 0, audioFiles = 0, mailFiles = 0;
-    std::string inspectionWarning;
+    std::string inspectionWarning, scanError;
     auto row = [&](const char *full, const char *label, bool parent = false,
                    int directory = -1, const struct stat *opened = nullptr,
-                   const Listi::DiskListing *disk = nullptr) {
+                   const Listi::DiskListing *disk = nullptr, const ScanMount *mount = nullptr,
+                   const BVolume *volume = nullptr) {
       if (deliveryFailed || generation->load() != serial ||
-          Listi::InterruptedVolumes().Contains(full))
+          Listi::InterruptedVolumes().Contains(full)) {
+        if (directory >= 0) hintPossible = false;
         return;
+      }
       struct stat st;
       if (directory < 0 ? lstat(full, &st)
                         : fstatat(directory, label, &st, AT_SYMLINK_NOFOLLOW)) {
         const int error = errno;
+        if (directory >= 0) hintPossible = false;
+        if (mount && mount->BlockOnError(error))
+          return;
+        if (parent && Listi::IsRemovableIOError(error))
+          scanError = std::string("Cannot inspect parent directory: ") + strerror(error);
         if (directory >= 0 && error != ENOENT && inspectionWarning.empty())
           inspectionWarning = std::string("Incomplete listing. Could not inspect ") +
                               label + ": " + strerror(error);
@@ -334,14 +398,29 @@ public:
         deliveryFailed = true;
         return;
       }
+      if (hintPossible && directory >= 0) {
+        if (hintLeaves.size() < 4096 && S_ISREG(st.st_mode) &&
+            opened && st.st_dev == opened->st_dev)
+          hintLeaves.emplace_back(label);
+        else
+          hintPossible = false;
+      }
       bool link = S_ISLNK(st.st_mode);
       bool dir = S_ISDIR(st.st_mode);
       struct stat resolved;
-      const bool resolvedLink = link && !Listi::InterruptedVolumes().ContainsResolved(full) &&
-          (directory < 0 ? stat(full, &resolved)
-                         : fstatat(directory, label, &resolved, 0)) == 0;
-      if (resolvedLink)
-        dir = S_ISDIR(resolved.st_mode);
+      bool resolvedLink = false;
+      if (link && !Listi::InterruptedVolumes().ContainsResolved(full)) {
+        resolvedLink = (directory < 0 ? stat(full, &resolved)
+                                      : fstatat(directory, label, &resolved, 0)) == 0;
+        if (!resolvedLink && Listi::IsRemovableIOError(errno)) {
+          // The target can be on another volume. Do not quarantine the
+          // directory containing the link or probe the failed target again.
+          scanError = std::string("Cannot resolve link while listing: ") + label;
+          return;
+        }
+        if (resolvedLink)
+          dir = S_ISDIR(resolved.st_mode);
+      }
       const mode_t targetMode = resolvedLink ? resolved.st_mode : st.st_mode;
       if (item.AddInt32("kind", link ? 2 : dir ? 1 : 0) != B_OK ||
           item.AddBool("directory", dir) != B_OK ||
@@ -350,12 +429,22 @@ public:
           item.AddInt64("size", st.st_size) != B_OK ||
           (!link && !dir && !S_ISREG(st.st_mode) && item.AddBool("sizeKnown", false) != B_OK) ||
           item.AddInt64("date", st.st_mtime) != B_OK ||
+          item.AddInt32("nativeModifiedNanos", st.st_mtim.tv_nsec) != B_OK ||
+          item.AddInt64("nativeChanged", st.st_ctim.tv_sec) != B_OK ||
+          item.AddInt32("nativeChangedNanos", st.st_ctim.tv_nsec) != B_OK ||
           item.AddBool("modifiedKnown", true) != B_OK) {
         deliveryFailed = true;
         return;
       }
-      if (disk && st.st_dev == disk->mountedDevice && !disk->protectedVolume &&
-          !disk->partition.WriteTo(item)) {
+      if (volume && st.st_dev == volume->Device() && volume->IsReadOnly() &&
+          item.AddBool("readOnlyVolume", true) != B_OK) {
+        deliveryFailed = true;
+        return;
+      }
+      // A boot partition still sorts with disks, but carries no unmount action.
+      if (disk && st.st_dev == disk->mountedDevice &&
+          (item.AddBool("partitionVolume", true) != B_OK ||
+           (!disk->protectedVolume && !disk->partition.WriteTo(item)))) {
         deliveryFailed = true;
         return;
       }
@@ -377,24 +466,53 @@ public:
           bool same = node.GetNodeRef(&observed) == B_OK &&
                       observed.device == st.st_dev &&
                       observed.node == st.st_ino;
+          bool audio = false;
+          const bool musicFilename = Listi::IsMusicFilename(label);
           if (checkType && same) {
-            char type[B_MIME_TYPE_LENGTH];
-            if (BNodeInfo(&node).GetType(type) == B_OK) {
-              if (!strncasecmp(type, "audio/", 6) && BMimeType::IsValid(type))
-                ++audioFiles;
-              else if (!strcasecmp(type, "text/x-email") || !strcasecmp(type, "text/x-partial-email") ||
-                       !strcasecmp(type, "message/rfc822"))
-                ++mailFiles;
-            }
+            char type[B_MIME_TYPE_LENGTH] = {};
+            const bool hasType = BNodeInfo(&node).GetType(type) == B_OK && BMimeType::IsValid(type);
+            audio = hasType && !strncasecmp(type, "audio/", 6);
+            // Files on non-BFS volumes typically have no stored MIME type.
+            if (audio || (musicFilename && (!hasType || !strcasecmp(type, "application/octet-stream"))))
+              ++audioFiles;
+            else if (hasType && (!strcasecmp(type, "text/x-email") || !strcasecmp(type, "text/x-partial-email") ||
+                                 !strcasecmp(type, "message/rfc822")))
+              ++mailFiles;
           }
+          const bool readMusic = same && S_ISREG(st.st_mode) && musicFields && (audio || musicFilename);
+          Listi::MusicTags chosen;
+          if (readMusic) chosen = Listi::RecognizedMusicTags(full, st);
+          std::optional<Listi::MusicTags> embedded;
           const char *key;
+          // Up to four manual columns, four music fields and the board status.
           for (int32 i = 0;
-               i < 4 && m->FindString("attribute", i, &key) == B_OK; ++i) {
+               i < 9 && m->FindString("attribute", i, &key) == B_OK; ++i) {
             type_code type = 0;
             uint32 expected = 0;
             m->FindUInt32("expectedType", i, &expected);
-            auto cell = same ? Listi::AttributeCell(node, key, &type, expected)
-                             : expected ? "" : "(unavailable)";
+            std::string cell;
+            if (!strcmp(key, Listi::kBoardStatus)) {
+              if (boardVolume && S_ISREG(st.st_mode)) {
+                cell = same ? BoardStatusCell(node, folderHasStoredStatus) : "Unrecognized";
+                type = B_STRING_TYPE;
+              }
+            } else {
+              cell = same ? Listi::AttributeCell(node, key, &type, expected)
+                          : expected ? "" : "(unavailable)";
+            }
+            if (readMusic && expected && strcmp(key, Listi::kBoardStatus)) {
+              auto override = MusicValue(chosen, key);
+              if (!override.empty()) {
+                cell = std::move(override);
+                type = expected;
+              } else if (cell.empty()) {
+                if (!embedded) embedded = Listi::ReadMusicTags(full, st);
+                cell = MusicValue(*embedded, key);
+                if (!cell.empty()) type = expected;
+              }
+              std::replace_if(cell.begin(), cell.end(),
+                  [](char c) { return c == '\t' || c == '\r' || c == '\n'; }, ' ');
+            }
             // Bound the BMessage batch even for large string attributes.
             if (cell.size() > Listi::AttributeColumnPreviewBytes) {
               cell.resize(Listi::Utf8PrefixBytes(cell, Listi::AttributeColumnPreviewBytes));
@@ -415,7 +533,6 @@ public:
       }
       append(item);
     };
-    std::string scanError;
     BMessage done(kScanDone);
     done.AddInt64("serial", serial);
     if (Listi::IsVirtual(path.String())) {
@@ -550,14 +667,17 @@ public:
             root.GetEntry(&e) == B_OK && e.GetPath(&p) == B_OK &&
             volume.GetName(name) == B_OK) {
           const auto disk = mounted.find(volume.Device());
+          const ScanMount scope(volume.Device(), p.Path());
           row(p.Path(), name, false, -1, nullptr,
-              disk != mounted.end() ? &disk->second : nullptr);
+              disk != mounted.end() ? &disk->second : nullptr, &scope, &volume);
         }
       }
     } else {
       char resolved[PATH_MAX];
       if (!realpath(path.String(), resolved)) {
         scanError = strerror(errno);
+      } else if (m->HasInt64("expectedFolderDevice") && path != resolved) {
+        scanError = "Linked folder path changed before opening.";
       } else if (Listi::InterruptedVolumes().Contains(resolved)) {
         scanError = Listi::kUnavailableVolumeText;
       } else {
@@ -570,10 +690,27 @@ public:
         else {
           struct stat opened;
           const bool identified = fstat(dirfd(dir), &opened) == 0;
+          if (m->HasInt64("expectedFolderDevice") &&
+              (!identified || opened.st_dev != m->GetInt64("expectedFolderDevice", -1) ||
+               int64(opened.st_ino) != m->GetInt64("expectedFolderNode", -1))) {
+            closedir(dir);
+            done.AddString("path", path);
+            done.AddString("error", "Linked folder changed before opening.");
+            Complete(done, serial);
+            return;
+          }
+          const ScanMount mount(identified ? opened.st_dev : -1, path.String());
           if (identified) {
             fs_info info;
-            checkColumnPresets = m->GetBool("checkColumnPresets", false) && !fs_stat_dev(opened.st_dev, &info) &&
-                         (info.flags & B_FS_HAS_ATTR) && !(info.flags & B_FS_IS_SHARED);
+            const bool checkHints = m->GetBool("checkMediaHint", false);
+            const bool presets = m->GetBool("checkColumnPresets", false);
+            const bool local = (presets || checkHints) && !fs_stat_dev(opened.st_dev, &info) &&
+                               !(info.flags & B_FS_IS_SHARED);
+            checkColumnPresets = presets && local;
+            hintPossible = checkHints && local && (info.flags & B_FS_HAS_ATTR) &&
+                           !(info.flags & B_FS_IS_READONLY) && !strcmp(info.fsh_name, "bfs") &&
+                           (opened.st_mode & 0222) && access(path.String(), W_OK | X_OK) == 0;
+            boardVolume = checkColumnPresets && (info.flags & B_FS_HAS_ATTR) && !strcmp(info.fsh_name, "bfs");
             done.AddInt64("folderDevice", opened.st_dev);
             done.AddInt64("folderNode", opened.st_ino);
           }
@@ -593,7 +730,9 @@ public:
             parent = parent.substr(0, parent.find_last_of('/'));
             if (parent.empty())
               parent = "/";
-            row(parent.c_str(), "..", true);
+            // At a mount root ".." belongs to a different filesystem.
+            row(parent.c_str(), "..", true, -1, nullptr, nullptr,
+                !mount.root.empty() && mount.root != path.String() ? &mount : nullptr);
           }
           // A copy can latch the device before its completion reaches the
           // pane. Dropping individual rows is not enough: readdir itself
@@ -606,25 +745,38 @@ public:
           const int32 previewLimit = m->GetInt32("previewLimit", 0);
           int32 previewEntries = 0;
           bool hasMarkdown = false, hasText = false;
-          while (!deliveryFailed && generation->load() == serial && !blocked()) {
+          while (!deliveryFailed && scanError.empty() && generation->load() == serial && !blocked()) {
             errno = 0;
             auto e = readdir(dir);
             if (!e) {
-              if (errno)
-                scanError = strerror(errno);
+              const int error = errno;
+              if (error && !mount.BlockOnError(error))
+                scanError = strerror(error);
               break;
             }
-            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") ||
-                Listi::IsListiPrivateEntry(Listi::Join(path.String(), e->d_name)))
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
               continue;
+            // Haiku readdir resolves covered mountpoints. Attribute a lookup
+            // failure to that entry's device, not to the containing folder.
+            const auto full = Listi::Join(path.String(), e->d_name);
+            if (Listi::InterruptedVolumes().ContainsDevice(e->d_dev)) {
+              hintPossible = false;
+              continue;
+            }
+            if (Listi::IsListiPrivateEntry(full)) {
+              hintPossible = false;
+              continue;
+            }
             if (previewLimit > 0 && previewEntries++ >= previewLimit) {
               done.AddBool("limited", true);
               break;
             }
             if (!strcmp(e->d_name, "README.md")) hasMarkdown = true;
             if (!strcmp(e->d_name, "README.txt")) hasText = true;
-            row(Listi::Join(path.String(), e->d_name).c_str(), e->d_name,
-                false, dirfd(dir), identified ? &opened : nullptr);
+            const ScanMount other(identified && e->d_dev != opened.st_dev ? e->d_dev : -1,
+                                  full.c_str());
+            row(full.c_str(), e->d_name, false, dirfd(dir), identified ? &opened : nullptr,
+                nullptr, identified && e->d_dev == opened.st_dev ? &mount : &other);
           }
           if ((hasMarkdown || hasText) && m->GetBool("readme", false) &&
               !deliveryFailed && scanError.empty() && identified && !blocked() && generation->load() == serial) {
@@ -638,6 +790,17 @@ public:
               // The scan's normal cancellation/unavailable-volume handling follows.
             }
           }
+          if (hintPossible && !deliveryFailed && !previewLimit && scanError.empty() &&
+              inspectionWarning.empty() && !blocked() && generation->load() == serial) {
+            try {
+              const auto suggestion = Listi::SuggestMediaFolderKind(hintLeaves);
+              if (suggestion != Listi::MediaFolderKind::None &&
+                  Listi::ReadStoredMediaFolderKind(dirfd(dir)) == Listi::MediaFolderKind::None)
+                done.AddInt32("mediaHint", int32(suggestion));
+            } catch (const std::exception &) {
+              // An unavailable suggestion must never prevent directory browsing.
+            }
+          }
           closedir(dir);
           if (generation->load() != serial)
             return;
@@ -645,10 +808,13 @@ public:
           if (blocked()) {
             count = 0;
             scanError = Listi::kUnavailableVolumeText;
-          } else if (identified && (stat(path.String(), &named) != 0 ||
-              named.st_dev != opened.st_dev || named.st_ino != opened.st_ino) &&
-              scanError.empty())
-            scanError = "Folder changed while reading. Reload to try again.";
+          } else if (identified && scanError.empty()) {
+            if (stat(path.String(), &named) != 0) {
+              scanError = mount.BlockOnError(errno) ? Listi::kUnavailableVolumeText
+                  : "Folder changed while reading. Reload to try again.";
+            } else if (named.st_dev != opened.st_dev || named.st_ino != opened.st_ino)
+              scanError = "Folder changed while reading. Reload to try again.";
+          }
         }
       }
     }
@@ -664,6 +830,8 @@ public:
         if (audioFiles > regularFiles / 2) done.AddUInt32("columnPreset", kMusicColumns);
         else if (mailFiles > regularFiles / 2) done.AddUInt32("columnPreset", kMailColumns);
       }
+      if (folderHasStoredStatus && done.AddBool("storedBoardStatus", true) != B_OK)
+        scanError = "Incomplete directory listing. Reload to try again.";
       if (scanError.empty())
         done.AddInt64("rowTotal", total);
       else

@@ -49,6 +49,12 @@ void VerifyLocationRegressions() {
     Require(ParseLocation(address).URL() == "ftp://fixture/Mixed");
     RequireRejected([&] { ParseLocation(address).RequireNetworkWrite(); });
   }
+  for (const char *folder : {"SFTP://fixture/", "sftp://fixture/folder", "smb://fixture/share"})
+    Require(Listi::IsPermanentDeleteNetworkFolder(folder));
+  for (const char *folder : {"smb://fixture", "smb://fixture/share/..", "ftp://fixture/path",
+                             "ftps://fixture/path", "https://github.com/owner/repo", archive.c_str(),
+                             "@disks", "/local", "sftp://fixture:0/path"})
+    Require(!Listi::IsPermanentDeleteNetworkFolder(folder));
   const std::string remote = "sftp://fixture:22/";
   Require(ParseLocation(remote).CanonicalAuthority() ==
           ParseLocation("sftp://FIXTURE/").CanonicalAuthority());

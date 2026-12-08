@@ -8,16 +8,19 @@
 #include <fcntl.h>
 #include <limits>
 #include <memory>
+#include <map>
 #include <set>
 #include <unistd.h>
 #include <vector>
 
 namespace Listi {
-void ModificationAges::Count(timespec modified, time_t scanTime, uint64_t bytes) {
+static size_t AgeBand(timespec modified, timespec scanTime) {
   size_t band = 4;
-  if (scanTime != time_t(-1) && modified.tv_nsec >= 0 && modified.tv_nsec < 1000000000 &&
+  if (scanTime.tv_nsec >= 0 && modified.tv_nsec >= 0 && modified.tv_nsec < 1000000000 &&
       (modified.tv_sec != 0 || modified.tv_nsec != 0)) {
-    const double seconds = std::difftime(scanTime, modified.tv_sec);
+    // Compare completed seconds; borrow one if the fractional part is negative.
+    const double seconds = std::difftime(scanTime.tv_sec, modified.tv_sec) -
+                           (scanTime.tv_nsec < modified.tv_nsec ? 1 : 0);
     if (seconds < 0)
       band = 3;
     else if (seconds < 30 * 86400)
@@ -27,6 +30,11 @@ void ModificationAges::Count(timespec modified, time_t scanTime, uint64_t bytes)
     else
       band = 2;
   }
+  return band;
+}
+
+void ModificationAges::Count(timespec modified, timespec scanTime, uint64_t bytes) {
+  const size_t band = AgeBand(modified, scanTime);
   ++bands[band].files;
   bands[band].bytes += bytes;
 }
@@ -62,7 +70,10 @@ struct Folder {
 
 class Scan {
 public:
-  explicit Scan(const std::atomic_bool &stop) : stop(stop) {}
+  explicit Scan(const std::atomic_bool &stop) : stop(stop) {
+    if (clock_gettime(CLOCK_REALTIME, &scanTime) != 0)
+      scanTime.tv_nsec = -1;
+  }
 
   FolderSizeResult Run(const std::string &path, const struct stat &expected) {
     if (path.empty() || path.front() != '/' || !S_ISDIR(expected.st_mode)) {
@@ -139,11 +150,14 @@ public:
 
 private:
   const std::atomic_bool &stop;
-  const time_t scanTime = std::time(nullptr);
+  timespec scanTime{};
   FolderSizeResult result;
   FolderSizeEntry *current = nullptr;
   dev_t volume = 0;
-  std::set<std::pair<dev_t, ino_t>> directories, files;
+  std::set<std::pair<dev_t, ino_t>> directories;
+  // entries does not grow during traversal. Track only the last subtree that
+  // counted this inode; immediate entries are traversed one at a time.
+  std::map<std::pair<dev_t, ino_t>, const FolderSizeEntry *> lastSubtree;
 
   bool Cancelled() {
     result.cancelled = stop.load(std::memory_order_relaxed);
@@ -256,8 +270,11 @@ private:
       Omit(ChildPath(parent, name), strerror(errno));
       return;
     }
-    if (immediate)
+    if (immediate) {
       current->directory = S_ISDIR(entry.st_mode);
+      current->device = entry.st_dev;
+      current->node = entry.st_ino;
+    }
     if (entry.st_dev != volume) {
       SkipVolume(ChildPath(parent, name));
       return;
@@ -267,8 +284,10 @@ private:
       const auto path = ChildPath(parent, name);
       if (directories.count(identity))
         Omit(path, "Directory already visited");
-      else if (Push(stack, name, path, &entry))
+      else if (Push(stack, name, path, &entry)) {
         directories.insert(identity);
+        Add(&FolderSizeCounts::folders);
+      }
       return;
     }
     if (S_ISLNK(entry.st_mode)) {
@@ -279,22 +298,47 @@ private:
       Add(&FolderSizeCounts::special);
       return;
     }
-    if (files.count({entry.st_dev, entry.st_ino})) {
-      Add(&FolderSizeCounts::duplicateLinks);
-      return;
-    }
+    if (immediate)
+      current->oldRegularFile = AgeBand(entry.st_mtim, scanTime) == 2;
+    const auto key = std::make_pair(entry.st_dev, entry.st_ino);
+    auto previous = lastSubtree.find(key);
+    const bool first = previous == lastSubtree.end();
     if (entry.st_size < 0 ||
-        uintmax_t(entry.st_size) > std::numeric_limits<uint64_t>::max() - result.bytes) {
+        (first && uintmax_t(entry.st_size) > std::numeric_limits<uint64_t>::max() - result.bytes) ||
+        ((first || previous->second != current) &&
+         uintmax_t(entry.st_size) > std::numeric_limits<uint64_t>::max() - current->subtreeBytes)) {
       Omit(ChildPath(parent, name), "File size unavailable or total too large");
       return;
     }
-    files.emplace(entry.st_dev, entry.st_ino);
+    if (first || previous->second != current)
+      current->subtreeBytes += uint64_t(entry.st_size);
+    if (!first) {
+      previous->second = current;
+      Add(&FolderSizeCounts::duplicateLinks);
+      return;
+    }
+    lastSubtree.emplace(key, current);
     Add(&FolderSizeCounts::bytes, uint64_t(entry.st_size));
     Add(&FolderSizeCounts::files);
     result.ages.Count(entry.st_mtim, scanTime, uint64_t(entry.st_size));
   }
 };
 } // namespace
+
+std::vector<size_t> FolderSizeResult::RankedFolders() const {
+  std::vector<size_t> order;
+  if (rootChanged) return order;
+  for (size_t i = 0; i < entries.size(); ++i)
+    if (entries[i].directory) order.push_back(i);
+  std::sort(order.begin(), order.end(), [&](size_t i, size_t j) {
+    const auto &a = entries[i], &b = entries[j];
+    if (a.Partial() != b.Partial()) return !a.Partial();
+    if (!a.Partial() && a.subtreeBytes != b.subtreeBytes)
+      return a.subtreeBytes > b.subtreeBytes;
+    return a.name < b.name;
+  });
+  return order;
+}
 
 FolderSizeResult MeasureFolderSize(const std::string &path,
                                    const struct stat &expected,

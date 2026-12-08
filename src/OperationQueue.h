@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "BackgroundCopyClose.h"
 #include "Common.h"
-#include "FileOperation.h"
+#include "DeferredReconnect.h"
+#include "FileActionHistory.h"
+#include "RestartRename.h"
 #include "JobReportStore.h"
+#include "LiveVolumeJobs.h"
+#include "OperationQueueOrder.h"
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -12,6 +17,7 @@ class BView;
 class BGroupView;
 class BMessageRunner;
 constexpr uint32 kOpenGuidanceDismissed = 'ogad';
+constexpr uint32 kRestoreCopyOwner = 'rcow', kOpenCopyDestination = 'ocdt';
 class OperationQueue {
 public:
   explicit OperationQueue(BMessenger main);
@@ -20,27 +26,45 @@ public:
   void DeferCopy(Listi::Job);
   void MountsChanged();
   int64 EnqueueRetry(const Listi::CopyRetry &);
+  void TakeRestartUndo();
+  void SaveRestartUndo();
+  bool CanUndoFileAction();
+  bool CanRedoFileAction();
+  std::string FileHistoryLabel(bool redo, bool *partial = nullptr, int64 *step = nullptr);
+  int64 EnqueueFileUndo(int64 expectedStep = 0);
+  int64 EnqueueFileRedo(int64 expectedStep = 0);
   bool CanUndoBulkRename();
   int64 EnqueueBulkRenameUndo();
   void SetCompact(bool);
   void SetSeparateWindow(bool);
-  void Show();
-  void Toggle();
+  void SetPopupFeedback(bool);
+  bool SetOwnerBackgrounded(bool);
+  Listi::CloseWork WorkForWindowClose();
+  void Show(bool reviewSaved = false);
+  void ShowDecision(int64 request);
   void Collapse();
-  void ErrorInfo(const char *, int64 operation = 0, const char *path = "");
-  void OpenGuidance(const char *, int64 request);
+  void ErrorInfo(const char *, const char *caption = nullptr);
+  void OpenGuidance(const char *, int64 request, const char *caption = nullptr);
+  BView *TakeAttentionView();
+  void SetCorrectableRename(int64 operation);
+  bool OffersRenameCorrection(int64 operation) const;
+  bool HasUnreadReceipt(int64 row) const;
   void DismissOpenGuidance(int64 request);
   bool ErrorDismissed(int64 operation, const char *path = "") const;
   BView *View();
   void Start();
   // Critical state is retained until the owning UI consumes it. Notifications are
   // only wakeups; a lost message must not strand a clipboard lease.
-  std::vector<BMessage> TakeEvents();
+  std::vector<BMessage> TakeEvents(bool copyCompletionSound = false);
   void PresentEvent(BMessage &);
+  int64 PendingDecision(std::string *jobLabel = nullptr);
+  std::vector<Listi::LiveVolumeJob> LiveVolumeJobs();
+  bool SelectLiveVolumeJob(int64 operation);
   bool Busy() const { return count.load() > 0; }
   bool Pause(int64 operation);
   bool CancelOperation(int64 operation);
   bool CancelWaiting(int64 operation);
+  Listi::QueueReorder ReorderWaitingCopy(int64 operation, Listi::QueuePosition);
   struct JobReport {
     std::string summary;
     std::shared_ptr<const Listi::JobReportStore> details;
@@ -62,16 +86,23 @@ private:
   std::shared_ptr<Listi::CopyRulePreview> rulePreview;
   bool canPreview = false;
   void NotifyErrorDismissed(int64 operation, const char *path);
+  struct RowNames {
+    std::string brief, full;
+  };
   struct QueuedJob {
     int64 operation = 0;
     Listi::Job job;
     std::optional<struct stat> retryRevision;
     std::shared_ptr<Listi::DeferredCopy> deferred;
-    bool ready = false;
-    std::string preparationError;
+    Listi::HistoryDirection direction = Listi::HistoryDirection::Forward;
+    Listi::DeferredReconnect reconnect;
+    std::shared_ptr<const RowNames> displayName;
+    int32_t destinationResource = -1;
   };
   int64 EnqueueLocked(const Listi::Job &, std::optional<struct stat> retry = {},
-                      std::shared_ptr<Listi::DeferredCopy> deferred = {});
+                      std::shared_ptr<Listi::DeferredCopy> deferred = {},
+                      Listi::HistoryDirection direction = Listi::HistoryDirection::Forward);
+  int64 EnqueueHistory(Listi::HistoryDirection, int64 expectedStep = 0, bool bulkOnly = false);
   void CheckDeferred();
   bool checkMounts = false, watchingMounts = false;
   void Loop();
@@ -83,10 +114,17 @@ private:
   bool Proceed(bigtime_t *waiting = nullptr);
   Listi::Decision Ask(const std::string &, const Listi::CopyConflict * = nullptr,
                       const std::string *fatDestination = nullptr,
-                      bool skipOnly = false);
-  void RefreshAttention(bool separate);
+                      bool skipOnly = false, bool ftpName = false, const std::string *moveAttribute = nullptr);
+  void RefreshAttention();
+  void RefreshFeedback();
+  void CloseFeedback();
+  BMessenger feedback;
+  int64 feedbackSerial = 0, feedbackFloor = 0;
+  bool popupFeedback = false;
   BGroupView *dock, *attentionRow;
   class WrappedLabel *attentionText;
+  class BButton *attentionOpen, *attentionDismiss, *attentionCorrect;
+  int64 correctableRename = 0;
   class ProgressView *view;
   class OperationWindow *popup = nullptr;
   bool compact = false;
@@ -95,7 +133,8 @@ private:
   std::mutex mutex;
   std::condition_variable changed;
   std::deque<QueuedJob> jobs;
-  std::optional<Listi::Job> lastBulkRename;
+  Listi::FileActionHistory fileHistory;
+  Listi::RestartRename restartUndo;
   std::vector<BMessage> events;
   std::deque<std::pair<int64, std::shared_ptr<const JobReport>>> reports;
   std::unique_ptr<BMessageRunner> eventTimer;
@@ -104,6 +143,10 @@ private:
   int answer = -1;
   int64 conflictSerial = 0, operationSerial = 0;
   int64 runningOperation = 0;
-  bool allowKeepBoth = false, askingFat = false, separateOnly = false;
+  int32_t runningDestinationResource = -1;
+  std::string runningDestination;
+  std::shared_ptr<const RowNames> runningName;
+  bool allowKeepBoth = false, askingFat = false, askingFtpName = false, separateOnly = false;
+  bool offerBackup = false, confirmBackup = false;
   bool awaitingAnswer = false;
 };

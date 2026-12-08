@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "ApplicationServices.h"
 #include "PackageOpen.h"
+#include "OpenWith.h"
+#include <NodeInfo.h>
+#include "PlaybackPolicy.h"
+#include <Roster.h>
+#include <filesystem>
 #include <fstream>
 #include "Common.h"
 #include "SavedSearches.h"
@@ -20,6 +25,21 @@
 namespace {
 char settings[] = "/tmp/listi-navigation-XXXXXX";
 std::atomic<bool> failDirectorySync{false};
+}
+
+static std::atomic<sem_id> defaultLaunch{-1};
+static entry_ref openedDocument;
+extern "C" status_t __real__ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi(
+    const BRoster*, const entry_ref*, const BMessage*, team_id*);
+extern "C" status_t __wrap__ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi(
+    const BRoster* roster, const entry_ref* document, const BMessage* initial, team_id* team) {
+  const sem_id observed = defaultLaunch.load();
+  if (observed < B_OK)
+    return __real__ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi(roster, document, initial, team);
+  assert(document && !initial);
+  openedDocument = *document;
+  release_sem(observed);
+  return B_OK;
 }
 
 extern "C" status_t __real__Z14find_directory15directory_whichP5BPathbP7BVolume(
@@ -119,6 +139,66 @@ int main() {
   auto *worker = CreateApplicationServices(BMessenger(notices), false);
   worker->Run();
 
+  // Same kOpenPaths request as ordinary row invocation: give the document,
+  // not a Listi/player executable, to the system roster under either policy.
+  defaultLaunch = create_sem(0, "default media launch");
+  assert(defaultLaunch >= B_OK);
+  for (bool enabled : {false, true}) {
+    Listi::embeddedPlaybackEnabled = enabled;
+    for (const char* name : {"tests/folder-motion.mp4", "tests/spoken-playback-vorbis.ogg"}) {
+      const auto path = std::filesystem::canonical(name);
+      entry_ref expected;
+      assert(get_ref_for_path(path.c_str(), &expected) == B_OK);
+      BMessage invoke(kOpenPaths);
+      invoke.AddString("path", path.c_str());
+      invoke.AddMessenger("pane", BMessenger(pane));
+      assert(worker->PostMessage(&invoke) == B_OK);
+      assert(acquire_sem_etc(defaultLaunch, 1, B_RELATIVE_TIMEOUT, 5000000) == B_OK);
+      assert(openedDocument == expected);
+    }
+  }
+  // A shortcut to a real executable reaches the normal roster boundary.
+  // The wrapper records the resolved ref instead of starting another app.
+  app_info running;
+  assert(app.GetAppInfo(&running) == B_OK);
+  BPath executable(&running.ref);
+  assert(executable.InitCheck() == B_OK);
+  const auto link = Listi::Join(settings, "app shortcut");
+  assert(symlink(executable.Path(), link.c_str()) == 0);
+  BMessage shortcut(kOpenPaths);
+  shortcut.AddString("path", link.c_str());
+  shortcut.AddMessenger("pane", BMessenger(pane));
+  assert(worker->PostMessage(&shortcut) == B_OK);
+  assert(acquire_sem_etc(defaultLaunch, 1, B_RELATIVE_TIMEOUT, 5000000) == B_OK);
+  assert(openedDocument == running.ref);
+  assert(unlink(link.c_str()) == 0);
+
+  assert(symlink("missing executable", link.c_str()) == 0);
+  assert(worker->PostMessage(&shortcut) == B_OK);
+  const auto broken = notices->Next();
+  assert(broken.what == kServiceError);
+  const std::string reason = broken.GetString("error", "");
+  assert(reason.find("Cannot resolve symbolic link") != std::string::npos &&
+         reason.find(link) != std::string::npos);
+  assert(unlink(link.c_str()) == 0);
+
+  // A symlink encountered as a member of an actual archive set stays invalid.
+  const auto first = Listi::Join(settings, "parts.7z.001");
+  const auto second = Listi::Join(settings, "parts.7z.002");
+  std::ofstream(first) << "part";
+  assert(symlink(executable.Path(), second.c_str()) == 0);
+  BMessage multipart(kOpenPaths);
+  multipart.AddString("path", first.c_str());
+  multipart.AddMessenger("pane", BMessenger(pane));
+  assert(worker->PostMessage(&multipart) == B_OK);
+  const auto unsafe = notices->Next();
+  assert(unsafe.what == kServiceError);
+  assert(std::string(unsafe.GetString("error", "")) ==
+         "Archive part is missing or is not a regular file: " + second);
+  assert(unlink(second.c_str()) == 0 && unlink(first.c_str()) == 0);
+  assert(acquire_sem_etc(defaultLaunch, 1, B_RELATIVE_TIMEOUT, 0) != B_OK);
+  delete_sem(defaultLaunch.exchange(-1));
+
   // Ordinary native opening must not copy or launch an archive entry.
   BMessage open(kOpenPaths);
   open.AddString("path", "archive:///Arkiv%20%C3%A6%C3%B8%C3%A5.zip!/tekst%20%C3%A6%C3%B8%C3%A5");
@@ -158,6 +238,93 @@ int main() {
     assert(std::string(rejected.GetString("error", "")) ==
            "Reload the archive and select the package again.");
   }
+
+  // Binary content named .txt must not be sent to a text handler, even with FAT-style mode bits.
+  const std::string marked = Listi::Join(settings, "New file æøå.txt");
+  std::ofstream(marked, std::ios::binary).write("not text\0\x01", 10);
+  assert(chmod(marked.c_str(), 0755) == 0);
+  for (const char *mode : {"open", "system"}) {
+    BMessage request(kOpenPaths);
+    request.AddString("mode", mode);
+    request.AddString("path", marked.c_str());
+    assert(worker->PostMessage(&request) == B_OK);
+    const auto result = notices->Next();
+    const std::string message = result.GetString("error", "");
+    assert(result.what == kServiceError &&
+           message.find(marked) != std::string::npos);
+    assert(message.find("system application") != std::string::npos &&
+           message.find("Open with...") != std::string::npos &&
+           message.find("Edit in external editor") != std::string::npos);
+  }
+  struct stat after;
+  assert(stat(marked.c_str(), &after) == 0 && (after.st_mode & 0777) == 0755);
+  assert(unlink(marked.c_str()) == 0);
+
+  // A missing per-file preference must not silently open a different
+  // application. Revalidation also rejects a changed file after native open.
+  const std::string document = Listi::Join(settings, "document.txt");
+  std::ofstream(document) << "A confirmed text document.";
+  BNode documentNode(document.c_str());
+  BNodeInfo documentInfo(&documentNode);
+  assert(documentInfo.SetType("text/plain") == B_OK);
+  assert(documentInfo.SetPreferredApp("application/x-vnd.Listi-Missing5033") ==
+         B_OK);
+  entry_ref original;
+  struct stat originalStat;
+  assert(get_ref_for_path(document.c_str(), &original) == B_OK);
+  assert(lstat(document.c_str(), &originalStat) == 0);
+  // Native MIME sniffing can update attributes on first open without changing data.
+  assert(documentInfo.SetType("text/plain") == B_OK);
+  try {
+    Listi::OpenWithSession(document).LaunchPreferredText(original,
+                                                         originalStat);
+    assert(false);
+  } catch (const std::exception &e) {
+    assert(std::string(e.what()).find("assigned document application") !=
+           std::string::npos);
+  }
+  // A stock FAT volume reports a generic type for extensionless entries.
+  // The copied BFS attribute must not hide confirmed text or override the
+  // file's explicitly unavailable handler. The chooser must stay generic.
+  const auto fatText = Listi::Join(settings, "New file");
+  std::ofstream(fatText) << "Text written by an editor.";
+  BNode fatNode(fatText.c_str());
+  BNodeInfo fatInfo(&fatNode);
+  assert(fatInfo.SetType("application/octet-stream") == B_OK);
+  assert(fatInfo.SetPreferredApp("application/x-vnd.Listi-Missing5033") == B_OK);
+  entry_ref fatRef;
+  struct stat fatStat;
+  assert(get_ref_for_path(fatText.c_str(), &fatRef) == B_OK);
+  assert(lstat(fatText.c_str(), &fatStat) == 0);
+  Listi::OpenWithSession fatDocument(fatText);
+  assert(!fatDocument.Inspect().CanSetTypeDefault());
+  try {
+    fatDocument.LaunchPreferredText(fatRef, fatStat);
+    assert(false);
+  } catch (const std::exception &e) {
+    assert(std::string(e.what()).find("assigned document application") !=
+           std::string::npos);
+  }
+  assert(fatInfo.SetType("application/pdf") == B_OK);
+  assert(lstat(fatText.c_str(), &fatStat) == 0);
+  assert(!Listi::OpenWithSession(fatText).LaunchPreferredText(fatRef, fatStat));
+  assert(fatInfo.SetType("application/octet-stream") == B_OK);
+  for (const std::string &payload : {std::string(), std::string("#!test"),
+                                     std::string("a\0b", 3)}) {
+    std::ofstream(fatText, std::ios::binary) << payload;
+    assert(lstat(fatText.c_str(), &fatStat) == 0);
+    assert(!Listi::OpenWithSession(fatText).LaunchPreferredText(fatRef, fatStat));
+  }
+  assert(unlink(fatText.c_str()) == 0);
+  std::ofstream(document, std::ios::app) << "Changed.";
+  try {
+    Listi::OpenWithSession(document).LaunchPreferredText(original,
+                                                         originalStat);
+    assert(false);
+  } catch (const std::exception &e) {
+    assert(std::string(e.what()).find("changed") != std::string::npos);
+  }
+  assert(unlink(document.c_str()) == 0);
 
   // Even a rejected image probe answers the requesting pane with its token.
   BMessage probe(kImageDropProbe);

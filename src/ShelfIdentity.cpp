@@ -174,6 +174,13 @@ void ResolveByName(ShelfEntry &entry, dev_t device, size_t &budget,
 }
 }
 
+std::string BfsVolumeIdentity(dev_t device) {
+  const auto proof = IdentifyVolume(device);
+  if (!proof) return {};
+  return std::to_string(proof->root.inode) + ":" + std::to_string(proof->root.seconds) +
+         ":" + std::to_string(proof->root.nanoseconds) + ":" + proof->device;
+}
+
 std::optional<ShelfProof> CaptureShelfProof(const std::string &path,
                                             const struct stat &entry) {
   const auto volume = IdentifyVolume(entry.st_dev);

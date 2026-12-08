@@ -226,8 +226,18 @@ static void TestPalette(BApplication &app, BWindow *owner, const fs::path &left,
   PaletteKey(palette, B_ENTER);
   FinishPalette(palette, B_ESCAPE);
 
-  palette = PaletteQuery(app, owner, "Action: Files / Rename");
-  assert(results(palette)->CountItems() == 1);
+  const char *renameAction = "Action: Files / Rename";
+  palette = PaletteQuery(app, owner, renameAction);
+  rows = results(palette);
+  auto *first = static_cast<BStringItem *>(rows->ItemAt(0));
+  assert(first && !strcmp(first->Text(), renameAction) && rows->CurrentSelection() == 0);
+  // Bulk rename matches the same words, but not the whole phrase.
+  bool foundBulkRename = false;
+  for (int32 i = 1; i < rows->CountItems(); ++i) {
+    auto *row = static_cast<BStringItem *>(rows->ItemAt(i));
+    if (!strcmp(row->Text(), "Action: Files / Files and folders / Bulk rename...")) foundBulkRename = true;
+  }
+  assert(foundBulkRename);
   FinishPalette(palette, B_ENTER);
   Wait("ordinary rename confirmation", [&] {
     assert(owner->Lock());

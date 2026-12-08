@@ -4,6 +4,7 @@
 #include "InspectorContent.h"
 #include "InspectorPhoto.h"
 #include <View.h>
+#include <Node.h>
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -32,6 +33,7 @@ public:
   void SetQuickViewCloseVisible(bool visible);
   void SetDockControl(bool floating);
   bool ShowFile(const std::string &);
+  void ShowSelectedFile(const std::string &, const node_ref &);
   bool HasEditor() const { return editor != nullptr; }
   bool BeginEditing(const std::string &);
   bool CloseEditor();
@@ -41,6 +43,7 @@ private:
   std::shared_ptr<TerminalReplies> terminal = std::make_shared<TerminalReplies>();
   void ReloadFile();
   void Request(int page, bool playback = false);
+  bool CanPage() const;
   void UpdateControls();
   void RemoveEditor();
   void LayoutControls();
@@ -64,6 +67,7 @@ private:
   BButton *reload, *fileAction, *closeQuickView, *dockControl;
   BButton *detachEditor, *doneEditing;
   BView *editor = nullptr;
+  std::optional<node_ref> selectedNode;
   bool submissionFailed = false;
   bool ready = false, canEdit = false;
   Inspector::Kind kind = Inspector::Kind::Unknown;

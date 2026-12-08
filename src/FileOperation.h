@@ -29,9 +29,10 @@ enum class Action {
   BulkRename,
   ConvertImage,
   UndoBulkRename,
-  MakeFile
+  MakeFile,
+  ConvertText
 };
-enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth, ApplyPreview };
+enum class Decision { Replace, ReplaceAll, Skip, SkipAll, Abort, KeepBoth, ApplyPreview, FtpServerName, BackupReplace };
 struct CopyRulePreview;
 struct CopyConflict {
   std::string source, destination, proposed;
@@ -39,6 +40,8 @@ struct CopyConflict {
   bool separateOnly = false; // Never replace a prior output or merge an alias.
   std::function<void(const std::function<bool()> &, CopyRulePreview &)> preview;
   std::function<void(CopyRulePreview &)> applyPreview;
+  bool offerBackup = false;
+  std::string verifiedBackup = {}; // Nonempty only for the separate publication decision.
 };
 struct NodeIdentity {
   int32_t device = -1;
@@ -47,6 +50,21 @@ struct NodeIdentity {
 struct BulkRenameGuard {
   std::string contents, rootStamp;
 };
+class PreviewPinBudget;
+struct LocalHistoryPins;
+struct LocalHistoryRow {
+  std::string source, target, priorStamp;
+  NodeIdentity sourceIdentity, sourceParent, targetParent;
+  BulkRenameGuard guard;
+  std::shared_ptr<LocalHistoryPins> pins;
+};
+struct LocalHistoryStep {
+  std::vector<LocalHistoryRow> rows;
+};
+// Call only with a worker-confirmed successor of this exact earlier revision.
+bool RebindLocalHistorySource(LocalHistoryRow &, const BulkRenameGuard &);
+std::shared_ptr<PreviewPinBudget> TakeFileHistoryBudget(const LocalHistoryStep &);
+
 struct RestoreTarget {
   std::string path;
   NodeIdentity parent;
@@ -70,6 +88,8 @@ struct Job {
   // In-process only: fixed names and source revisions from the drop preview.
   std::string imageExtension;
   std::map<std::string, std::string> imageRevisions;
+  int textOption = -1; // Explicit in-process source/target encoding and line-ending choice.
+  std::map<std::string, std::string> textRevisions;
   std::string archiveFormat = "zip";
   int archiveLevel = 6;
   // A process-local handle, never the password itself. Jobs cannot survive an
@@ -87,6 +107,8 @@ struct Job {
   std::map<std::string, std::string> archiveRenames;
   // BulkRename maps each frozen source to its previewed leaf (also unchanged).
   std::map<std::string, std::string> bulkNames;
+  // Tag-derived names must still match their metadata when the queue runs.
+  std::optional<std::string> bulkMusicTemplate;
   // Snapshot of each previewed source revision; checked again before mutation.
   std::map<std::string, std::string> bulkSourceStamps;
   // Undo guards are worker-owned; never supplied by a submitted BMessage.
@@ -109,8 +131,13 @@ struct Job {
   std::map<std::string, NodeIdentity> siblingPasteSources;
   // Internal publisher: the source is a private adapter download, not a local selection.
   bool adapterStage = false;
+  // Process-local inverse, never accepted from a scripting/clipboard message.
+  std::shared_ptr<LocalHistoryStep> localHistory;
+  // Process-local: reviewed missing-name copies, never decoded from UI messages.
+  std::map<std::string, struct stat> resumeSources;
 };
 class JobReportStore;
+struct EntryOutcome;
 struct Hooks {
   std::function<bool()> proceed;
   std::function<void(const std::string &, uint64_t)> progress;
@@ -125,15 +152,29 @@ struct Hooks {
   std::function<void(const std::string &, const struct stat &)> discardStagedMember;
   // Optional disk-backed detail stream owned by the operation queue.
   std::shared_ptr<JobReportStore> report;
+  std::function<std::string(const std::map<std::string, std::string> &)> saveCopyPlan;
+  std::function<void(const std::string &)> beginPlannedRoot;
+  std::function<void(const EntryOutcome &)> confirmPlannedRoot;
   // Only for regular-file collisions in a user-facing local copy.
   std::function<Decision(const CopyConflict &)> copyConflict;
   // Offered only by ordinary Copy, never Move or private staging.
   std::function<bool(const std::string &, const std::string &)> confirmFatCopy;
+  // Only for a selected BFS file going to attribute-less FAT. Consent applies
+  // to this copy, never to retiring the source or to other selected files.
+  std::function<bool(const std::string &, const std::string &, const std::string &)> confirmFatMoveCopy;
   // Outlives private staging, whose temporary file is NOT the only input.
   std::function<void(const std::string &, const struct stat &)> checkOverwrite;
   bool captureReceipt = false;
+  bool captureFileHistory = false;
+  // Called only after a verified first change when the normal pin pool was full.
+  std::function<std::shared_ptr<PreviewPinBudget>()> reclaimFileHistoryBudget;
   // Optional monotonic microseconds, excluding queue pauses and user decisions.
   std::function<int64_t()> activeCopyClock;
+  // One explicit naming decision for this exact FTP destination; never a generic Replace.
+  std::function<Decision(const std::string &requested)> chooseFtpUploadName;
+  // Called immediately before copying a regular file payload, after pinning
+  // its staging mount. -1 excludes a shared endpoint from local telemetry.
+  std::function<void(int32_t)> beginCopyPayload;
 };
 enum class Publication { NotAttempted, Unknown, Published };
 struct UploadVerification {
@@ -153,8 +194,11 @@ struct EntryOutcome {
 struct Result {
   int completed = 0, skipped = 0;
   bool cancelled = false;
+  // Preserve the durable plan separately when a stage was cleared but the
+  // corresponding receipt commit returned no trustworthy acknowledgement.
+  bool copyPlanUnconfirmed = false;
   bool copyLimitations = false;
-  int recoverableMoves = 0;
+  int recoverableMoves = 0, copiedInsteadOfMoved = 0;
   std::vector<std::string> errors;
   std::vector<std::pair<std::string, std::string>> completedRoots;
   // A cancelled local move left a complete copy and removed no source entries.
@@ -162,9 +206,15 @@ struct Result {
   // Selected roots and individual entries visited during a non-atomic transfer.
   std::vector<EntryOutcome> outcomes;
   std::optional<Job> bulkRenameUndo;
+  std::shared_ptr<LocalHistoryStep> localHistoryUndo;
   bool bulkRenameRecoveryNeeded = false;
+  std::string bulkRenameRejectedSource; // One identified source row failed read-only validation.
+  bool bulkRenameTargetsRejected = false; // Target checks refused this plan before any mutation.
+  bool localHistoryConsumed = false; // A capture may have changed the replay identity.
   // Do not reread this folder automatically after a removable transfer lost it.
   std::string interruptedCopyFolder;
+  // The compact notice names one stage; the job report records every path.
+  std::string firstUnconfirmedStage;
   // For EditArchive, identifies the verified output under its published name.
   std::string publishedArchiveVersion;
   int partialDeletions = 0;
@@ -180,6 +230,8 @@ struct Result {
   bool fat32PreflightBlocked = false; // Whole local selection stopped before staging.
 };
 Result Run(const Job &, const Hooks &);
+struct PartialCopyReview;
+Result RunPartialCopy(const PartialCopyReview &, const Hooks &);
 std::string Join(const std::string &, const std::string &);
 std::string Leaf(const std::string &);
 int SelfTest();

@@ -9,6 +9,7 @@
 
 namespace Listi {
 inline constexpr size_t kFileSelectionLimit = 1024;
+inline constexpr size_t kClipboardTextLimit = 4 * 1024 * 1024;
 struct ClipboardItem {
   entry_ref ref;
   NodeIdentity node;
@@ -22,6 +23,7 @@ struct ClipboardPaste {
   bool archiveCut = false;
 };
 std::string ReadClipboardText(BClipboard *clipboard = be_clipboard);
+void PutClipboardText(const std::string &, BClipboard *clipboard = be_clipboard);
 void PutPathsAsText(const std::vector<std::string> &,
                     BClipboard *clipboard = be_clipboard);
 void CopySelectionText(uint32 action, const std::vector<std::string> &paths,

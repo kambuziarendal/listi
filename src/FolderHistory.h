@@ -23,6 +23,8 @@ public:
   ~HistoryStore();
   const std::string &SourcePath() const;
   BMessage Points() const;
+  void SetProtected(const std::string &point, bool protect) const;
+  int32 CleanUp(const BMessage &reviewed) const;
   BMessage Browse(const std::string &point) const;
   std::string ReadSavedFile(const std::string &point, const std::string &relative, size_t limit) const;
   std::string ReadCurrentFile(const std::string &relative, size_t limit) const;

@@ -256,21 +256,55 @@ int main() {
       const auto journal = Join(session->Directory(), "session");
       const auto oldJournal = bytes(journal), oldVersion = session->ArchiveVersion();
       writeFile(session->WorkingFile(), "private draft");
+      const auto unconfirmed = Join(root, "unconfirmed.zip");
+      Hooks changeOutput;
+      changeOutput.fileDone = [&](const std::string &, const std::string &destination) {
+        if (destination == unconfirmed)
+          writeFile(destination, "different bytes");
+      };
+      std::string message;
+      try {
+        session->SaveAs(Leaf(unconfirmed), changeOutput);
+      } catch (const std::exception &e) {
+        message = e.what();
+      }
+      check(message.find("changed after publication") != std::string::npos &&
+                message.find("Saved new archive") == std::string::npos &&
+                bytes(unconfirmed) == "different bytes" && bytes(session->WorkingFile()) == "private draft",
+            "changed output is not reported as a confirmed save");
       bool replaced = false;
       Hooks replaceAfterPublication;
       replaceAfterPublication.fileDone = [&](const std::string &, const std::string &destination) {
         if (destination != archivePath && bytes(member(OpenArchive(destination))) == "private draft")
           replaced = rename(externalPath.c_str(), archivePath.c_str()) == 0;
       };
-      check(rejects([&] { saveCopy(session, replaceAfterPublication); }) && replaced &&
-                bytes(archivePath) == externalBytes && bytes(journal) == oldJournal && session->ArchiveVersion() == oldVersion &&
-                bytes(session->WorkingFile()) == "private draft",
-            "external replacement before editor receipt keeps the private draft and old journal");
+      const auto exportLeaf = "late-change.zip", refusedLeaf = "stale-session.zip";
+      const auto output = Join(root, exportLeaf);
+      message.clear();
+      try {
+        session->SaveAs(exportLeaf, replaceAfterPublication);
+      } catch (const std::exception &e) {
+        message = e.what();
+      }
+      check(replaced && message.find("Saved new archive: " + output) != std::string::npos &&
+                message.find("Draft kept") != std::string::npos &&
+                message.find("original archive") != std::string::npos &&
+                bytes(member(OpenArchive(output))) == "private draft" &&
+                bytes(archivePath) == externalBytes && bytes(journal) == oldJournal &&
+                session->ArchiveVersion() == oldVersion && bytes(session->WorkingFile()) == "private draft",
+            "external replacement after export reports the verified copy path and retained draft");
       writeFile(session->WorkingFile(), "later private draft");
-      check(rejects([&] { saveCopy(ArchiveEditSession::Resume(session->Directory())); }) &&
-                bytes(session->WorkingFile()) == "later private draft" &&
-                bytes(archivePath) == externalBytes,
-            "resumed export refuses the unrelated archive");
+      message.clear();
+      try {
+        ArchiveEditSession::Resume(session->Directory())->SaveAs(refusedLeaf);
+      } catch (const std::exception &e) {
+        message = e.what();
+      }
+      check(message.find("Archive changed") != std::string::npos &&
+                message.find("Saved new archive") == std::string::npos &&
+                access(Join(root, refusedLeaf).c_str(), F_OK) != 0 &&
+                bytes(session->WorkingFile()) == "later private draft" && bytes(archivePath) == externalBytes,
+            "resumed export refuses the unrelated archive without claiming a copy");
     }
     for (const auto &format : WritableArchiveFormats()) {
       const auto a = archive(format.id);

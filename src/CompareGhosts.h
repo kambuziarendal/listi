@@ -30,7 +30,7 @@ struct CompareGhosts {
   bool Current() const {
     return (!github || GitHubObservations::Current(*github)) && (!ftp || ftp->Current());
   }
-  std::optional<ArchiveVolumes> zip; // Captured local ZIP, never an editable source or a member path.
+  std::optional<ArchiveVolumes> archive; // Captured local source for display-only labels.
 };
 using GhostSnapshot = std::shared_ptr<const CompareGhosts>;
 using GhostPublisher = std::function<void(GhostSnapshot)>;

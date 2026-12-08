@@ -4,14 +4,19 @@
 #include "ReadWorker.h"
 #include "PaneNavigationState.h"
 #include "SearchWindow.h"
+#include "ShelfCollections.h"
 #include "Common.h"
+#include "DisplayPathBytes.h"
 #include "ExplicitSubmit.h"
+#include "FileClipboard.h"
 #include "FileSearch.h"
 #include "SearchWorker.h"
 #include "SearchResultsView.h"
 #include "SearchHistory.h"
 #include "QueryBuilder.h"
 #include "StoredFields.h"
+#include "UnavailableVolume.h"
+#include "ViewVisibility.h"
 #include <sys/stat.h>
 #include <Application.h>
 #include <GroupView.h>
@@ -37,7 +42,8 @@ constexpr uint32 kStart = 'ssrt', kStop = 'sstp', kHit = 'shit',
                  kLoad = 'sqld', kName = 'sqnm', kMode = 'smod',
                  kClearFilters = 'sclr', kDeliveryCheck = 'sdck',
                  kRemember = 'shon', kErase = 'shcl', kRecall = 'shld',
-                 kSection = 'ssec', kOrder = 'sord', kPreviewAttributes = 'spat';
+                 kSection = 'ssec', kOrder = 'sord', kPreviewAttributes = 'spat',
+                 kCopyResultsReport = 'srpt', kSaveResultCollection = 'srcl';
 class SearchView : public BGroupView {
   bool embedded;
   BPopUpMenu *sectionMenu = nullptr, *orderMenu;
@@ -47,9 +53,9 @@ class SearchView : public BGroupView {
   bool initialized = false;
   BMessenger owner;
   int32 pane;
-  BTextControl *root, *expression, *name;
+  BTextControl *root, *secondRoot, *expression, *name, *collectionName;
   BTextControl *extension, *minimum, *maximum, *fromDate, *throughDate;
-  BCheckBox *createdDate;
+  BCheckBox *createdDate, *groupReport;
   BButton *clearFilters;
   BPopUpMenu *savedMenu;
   BMenuField *savedField;
@@ -64,10 +70,11 @@ class SearchView : public BGroupView {
   int64 storeRevision = 0, resultRevision = 0;
   bool writable = true, saving = false, initial = true, hasSnapshot = false;
   BMessage shownCriteria;
+  std::string reportStatus;
   std::vector<SearchHit> pending;
-  BCheckBox *predicate, *trash, *live;
+  BCheckBox *predicate, *content, *contentIndex, *trash, *live;
   BStringView *status, *selected, *scope, *hint;
-  BButton *start, *stop, *show, *openList, *preview;
+  BButton *start, *stop, *show, *openList, *preview, *copyReport, *saveCollection;
   SearchResultsView *results;
   Listi::ReadWorker *worker = nullptr;
   std::shared_ptr<std::atomic<int64>> generation;
@@ -88,6 +95,19 @@ class SearchView : public BGroupView {
     status->SetText(text.c_str());
     status->SetToolTip(text.c_str());
   }
+  void SetReportStatus(const std::string &text) {
+    reportStatus = text;
+    auto action = std::make_unique<BMessage>(kCopyResultsReport);
+    const bool bound = action->AddInt64("serial", serial) == B_OK;
+    copyReport->SetMessage(bound ? action.release() : nullptr);
+    copyReport->SetEnabled(bound && !busy);
+    Status(text);
+  }
+  void ClearReport() {
+    saveCollection->SetEnabled(false);
+    reportStatus.clear();
+    copyReport->SetEnabled(false);
+  }
   void Busy(bool value) {
     busy = value;
     if (!busy)
@@ -95,14 +115,18 @@ class SearchView : public BGroupView {
     start->SetEnabled(!busy);
     stop->SetEnabled(busy);
     root->SetEnabled(!busy);
+    secondRoot->SetEnabled(!busy && !predicate->Value());
     expression->SetEnabled(!busy);
-    predicate->SetEnabled(!busy);
+    predicate->SetEnabled(!busy && !content->Value());
+    content->SetEnabled(!busy && !predicate->Value());
+    contentIndex->SetEnabled(!busy && content->Value());
     trash->SetEnabled(!busy);
     for (auto field : {extension, minimum, maximum, fromDate, throughDate})
       field->SetEnabled(!busy);
     createdDate->SetEnabled(!busy);
     clearFilters->SetEnabled(!busy);
     live->SetEnabled(!busy && predicate->Value() == B_CONTROL_ON);
+    if (busy) copyReport->SetEnabled(false);
   }
   SearchFilters Filters() const {
     return {extension->Text(),   minimum->Text(),
@@ -120,10 +144,14 @@ class SearchView : public BGroupView {
   bool ValidateFilters(const SearchRequest &request) {
     try {
       CompileSearchFilters(request.filters);
+      if (request.predicate && !request.secondRoot.empty())
+        throw std::runtime_error("Clear the second folder before using a BFS formula.");
+      if (!request.ValidSecondRoot())
+        throw std::runtime_error("Enter an absolute local path for the second folder.");
       if (request.expression.empty() &&
-          (request.predicate || !request.filters.Active()))
+          (request.predicate || request.content || !request.filters.Active()))
         throw std::runtime_error(
-            "Enter a name, at least one file filter, or a BFS formula.");
+            "Enter search text, a name, a file filter, or a BFS formula.");
       return true;
     } catch (const std::exception &e) {
       Status(e.what());
@@ -135,6 +163,9 @@ class SearchView : public BGroupView {
     request.root = root->Text();
     request.expression = expression->Text();
     request.predicate = predicate->Value() == B_CONTROL_ON;
+    request.secondRoot = secondRoot->Text();
+    request.content = content->Value() == B_CONTROL_ON;
+    request.contentIndex = request.content && contentIndex->Value() == B_CONTROL_ON;
     request.includeTrash = trash->Value() == B_CONTROL_ON;
     request.filters = Filters();
     return request;
@@ -186,7 +217,8 @@ class SearchView : public BGroupView {
     for (const auto &item : saved.Items()) {
       auto pick = new BMessage(kLoad);
       pick->AddString("name", item.name.c_str());
-      auto entry = new BMenuItem(item.name.c_str(), pick);
+      const auto label = item.name + (item.request.secondRoot.empty() ? "" : " (two folders)");
+      auto entry = new BMenuItem(label.c_str(), pick);
       savedMenu->AddItem(entry);
       entry->SetMarked(item.name == chosen);
     }
@@ -224,12 +256,19 @@ public:
         embedded(compact), owner(target), pane(which),
         generation(std::make_shared<std::atomic<int64>>(0)) {
     root = new BTextControl("search scope", "Folder (including subfolders):", path, nullptr);
+    secondRoot = new BTextControl("second search scope", "Second folder (optional):", "", nullptr);
+    secondRoot->SetToolTip("Search a second local folder with the same criteria. BFS formulas and live searches use one folder.");
     expression =
         new BTextControl("search expression", "Name contains:", "", nullptr);
     root->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH - 1);
+    secondRoot->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH - 1);
     expression->TextView()->SetMaxBytes(4096);
     predicate =
         new BCheckBox("bfs formula", "BFS formula", new BMessage(kMode));
+    content = new BCheckBox("content search", "Search file contents", new BMessage(kMode));
+    content->SetToolTip("Find exact, case-sensitive text in ordinary files in this folder and its subfolders.");
+    contentIndex = new BCheckBox("persistent content index", "Use persistent content index", nullptr);
+    contentIndex->SetToolTip("Remember small local BFS file signatures in your private cache to rule out nonmatches.");
     live = new BCheckBox("live results", "Live", nullptr);
     trash = new BCheckBox("include trash", "Include Trash", nullptr);
     extension = new BTextControl("file extension", "Extension:", "", nullptr);
@@ -249,7 +288,7 @@ public:
         "File extension, case-insensitive, e.g. pdf or tar.gz. Not MIME or wildcards.");
     for (auto field : {minimum, maximum})
       field->SetToolTip(
-          "Inclusive size: whole bytes or B, KiB, MiB, GiB. Blank means no bound.");
+          "Inclusive size: whole bytes or B, kB, MB, GB, TB (decimal) or KiB, MiB, GiB, TiB (binary). Blank means no bound.");
     for (auto field : {fromDate, throughDate})
       field->SetToolTip(
           "YYYY-MM-DD in local time. Both calendar days included. Blank means no bound.");
@@ -257,7 +296,7 @@ public:
         "Unchecked: last modification. Checked: native creation time, not metadata-change time.");
     hint = Line(
         "search hint",
-        "Names: literal, case-insensitive. Subfolders on this volume; no link traversal.");
+        "Names: literal, case-insensitive. Each folder stays on its volume; no link traversal.");
     scope = Line("result scope", which == 0
                                      ? "Show original uses the left panel."
                                      : "Show original uses the right panel.");
@@ -268,12 +307,21 @@ public:
                     "Select a result to see its full original path.");
     start = new BButton("start search", "Search", new BMessage(kStart));
     openList = new BButton("open search list", "Open as file list", new BMessage(kOpenSearchList));
+    openList->SetToolTip("Run the current criteria in a file panel to select and act on the matching originals.");
     stop = new BButton("stop search", "Stop", new BMessage(kStop));
     show = new BButton("show original",
                        compact ? "Show original" : "Show original in panel",
                        new BMessage(kShowSearchResult));
     preview = new BButton("preview search attributes", "Preview attributes…",
                           new BMessage(kPreviewAttributes));
+    groupReport = new BCheckBox("group report", "Group report by folder", nullptr);
+    copyReport = new BButton("copy results report", "Copy results report", nullptr);
+    copyReport->SetEnabled(false);
+    copyReport->SetToolTip("Copy the displayed paths and search status as text. Stop a running or live search first.");
+    collectionName = new BTextControl("result collection name", "Collection name:", "", nullptr);
+    saveCollection = new BButton("save results as collection", "Save results as collection", nullptr);
+    saveCollection->SetEnabled(false);
+    saveCollection->SetToolTip("Save all displayed hits as a new named collection, without changing the Shelf.");
     results = new SearchResultsView(target, which);
     orderMenu = new BPopUpMenu("result order");
     const char *orders[] = {"As found", "Name ↑", "Name ↓", "Folder ↑", "Folder ↓"};
@@ -318,7 +366,11 @@ public:
     sectionField->SetToolTip("Choose results, file filters, saved searches or the query builder");
     BLayoutBuilder::Group<>(sections[0], B_VERTICAL, 4)
         .Add(root)
+        .Add(secondRoot)
         .Add(expression)
+        .AddGroup(B_HORIZONTAL, 4)
+        .Add(content).Add(contentIndex).AddGlue()
+        .End()
         .AddGroup(B_HORIZONTAL, 4)
         .Add(start)
         .Add(stop)
@@ -330,6 +382,14 @@ public:
         .AddGroup(B_HORIZONTAL, 4)
         .Add(selected)
         .Add(preview)
+        .End()
+        .AddGroup(B_HORIZONTAL, 4)
+        .Add(groupReport)
+        .Add(copyReport)
+        .End()
+        .AddGroup(B_HORIZONTAL, 4)
+        .Add(collectionName)
+        .Add(saveCollection)
         .End();
     BLayoutBuilder::Group<>(sections[1], B_VERTICAL, 3)
         .Add(extension)
@@ -387,8 +447,9 @@ public:
       auto item = SavedSearch::FromMessage(entry);
       const auto &request = item.request;
       const auto &filters = request.filters;
-      std::string label = request.predicate ? "BFS: " : "";
-      label += request.expression;
+      std::string label = request.predicate ? "BFS: " : request.content ? "Text: " : "";
+      if (request.content && request.contentIndex) label = "Text (persistent index requested): ";
+      label += DisplayPathBytes(request.expression);
       if (!filters.extension.empty()) label += " ext:" + filters.extension;
       if (!filters.minimumSize.empty()) label += " min:" + filters.minimumSize;
       if (!filters.maximumSize.empty()) label += " max:" + filters.maximumSize;
@@ -397,7 +458,9 @@ public:
       if (filters.created) label += " (creation date)";
       if (request.includeTrash) label += " (include Trash)";
       if (item.live) label += " (live)";
-      label += " | " + item.request.root;
+      label += " | " + DisplayPathBytes(request.root);
+      if (!request.secondRoot.empty())
+        label += " | Second folder: " + DisplayPathBytes(request.secondRoot);
       auto pick = new BMessage(kRecall);
       CheckStoredField(pick->AddMessage("criteria", &entry));
       menu->AddItem(new BMenuItem(label.c_str(), pick));
@@ -423,8 +486,8 @@ public:
     // Controls and asynchronous updates belong to this search, not the host
     // window (which may contain a second independent search).
     for (BControl *control : std::initializer_list<BControl *>{
-             root, expression, name, predicate, start, stop, show, openList, preview, save, forget,
-             clearFilters, remember, eraseHistory})
+             root, secondRoot, expression, name, predicate, content, start, stop, show, openList, preview, save, forget,
+             clearFilters, remember, eraseHistory, copyReport, saveCollection})
       control->SetTarget(this);
     savedMenu->SetTargetForItems(this);
     if (sectionMenu)
@@ -433,7 +496,7 @@ public:
     StartWatching(BMessenger(be_app), kSearchHistoryChanged);
     results->SetReceiver(this);
     if (!initialized) {
-      for (auto field : {root, expression, extension, minimum, maximum, fromDate,
+      for (auto field : {root, secondRoot, expression, extension, minimum, maximum, fromDate,
                          throughDate})
         field->TextView()->AddFilter(
             new Listi::ExplicitSubmit(BMessenger(this), BMessage(kStart)));
@@ -508,27 +571,39 @@ public:
           historical = SavedSearch::FromMessage(entry);
           item = &historical;
           savedMenu->ItemAt(0)->SetMarked(true);
-          struct stat folder;
-          missing = stat(item->request.root.c_str(), &folder) || !S_ISDIR(folder.st_mode);
+          const auto unavailable = [](const std::string &path) {
+            struct stat folder;
+            return InterruptedVolumes().ContainsResolved(path) ||
+                stat(path.c_str(), &folder) || !S_ISDIR(folder.st_mode);
+          };
+          missing = unavailable(item->request.root) ||
+              (!item->request.secondRoot.empty() && unavailable(item->request.secondRoot));
         } catch (const std::exception &e) {
           Status(e.what());
           break;
         }
       }
       Cancel();
+      ClearReport();
+      secondRoot->SetText("");
       chosenChanged = false;
       chosen = requested;
       name->SetText(chosen.c_str());
       if (item) {
         root->SetText(item->request.root.c_str());
+        secondRoot->SetText(item->request.secondRoot.c_str());
         expression->SetText(item->request.expression.c_str());
         predicate->SetValue(item->request.predicate);
+        content->SetValue(item->request.content);
+        contentIndex->SetValue(item->request.contentIndex);
         trash->SetValue(item->request.includeTrash);
         live->SetValue(item->live);
         Filters(item->request.filters);
       } else {
         expression->SetText("");
         predicate->SetValue(0);
+        content->SetValue(0);
+        contentIndex->SetValue(0);
         trash->SetValue(0);
         live->SetValue(0);
         Filters({});
@@ -547,8 +622,12 @@ public:
       StoreControls();
       SelectSection(0);
       expression->MakeFocus();
-      Status(missing ? "Recorded folder is unavailable. Choose an existing folder before searching." :
-             "Criteria loaded. Press Search to obtain current results.");
+      if (!missing)
+        Status("Criteria loaded. Press Search to obtain current results.");
+      else if (!item->request.secondRoot.empty())
+        Status("A recorded folder is unavailable. Restore access or search the folders that are available.");
+      else
+        Status("Recorded folder is unavailable. Choose an existing folder before searching.");
       break;
     }
     case kSave:
@@ -601,7 +680,7 @@ public:
     case kClearFilters:
       if (!busy) {
         Filters({});
-        Status("File filters cleared. Name or BFS formula is unchanged.");
+        Status("File filters cleared. Search expression is unchanged.");
       }
       break;
     case kOrder:
@@ -619,14 +698,26 @@ public:
       break;
     case kMode: {
       bool formula = predicate->Value() == B_CONTROL_ON;
+      if (formula && *secondRoot->Text()) {
+        predicate->SetValue(B_CONTROL_OFF);
+        formula = false;
+        Status("Clear the second folder before using a BFS formula.");
+      }
       if (!formula)
         live->SetValue(0);
       live->SetEnabled(formula && !busy);
-      expression->SetLabel(formula ? "BFS formula:" : "Name contains:");
+      Listi::SetViewVisible(secondRoot, !formula);
+      secondRoot->SetEnabled(!formula && !busy);
+      const bool inFiles = content->Value() == B_CONTROL_ON;
+      contentIndex->SetEnabled(inFiles && !busy);
+      predicate->SetEnabled(!inFiles && !busy);
+      content->SetEnabled(!formula && !busy);
+      expression->SetLabel(formula ? "BFS formula:" : inFiles ? "Text contains:" : "Name contains:");
       const char *text =
           formula
               ? "Example: name==\"*.txt\". Native indexed BFS syntax; Live keeps this folder updated."
-              : "Names: literal, case-insensitive. Subfolders on this volume; no link traversal.";
+              : inFiles ? "File contents: literal, case-sensitive bytes; no link traversal."
+              : "Names: literal, case-insensitive. Each folder stays on its volume; no link traversal.";
       hint->SetText(text);
       hint->SetToolTip(text);
       break;
@@ -692,6 +783,7 @@ public:
         break;
       }
       SelectSection(0);
+      ClearReport();
       ++serial;
       generation->store(serial);
       resultRevision = 0;
@@ -710,7 +802,10 @@ public:
       request.AddInt64("serial", serial);
       request.AddBool("live", live->Value() == B_CONTROL_ON);
       BString description(pane == 0 ? "Left panel | " : "Right panel | ");
-      description << criteria.root.c_str() << " | " << criteria.expression.c_str();
+      description << criteria.root.c_str();
+      if (!criteria.secondRoot.empty())
+        description << " | Second folder: " << DisplayPathBytes(criteria.secondRoot).c_str();
+      description << (criteria.content ? " | Text: " : " | ") << criteria.expression.c_str();
       const auto &filters = criteria.filters;
       if (filters.Active()) {
         description << " | Files";
@@ -740,8 +835,8 @@ public:
       if (!worker || deliveryTimer->InitCheck() != B_OK ||
           worker->PostMessage(&request) != B_OK) {
         Busy(false);
-        Status(hasSnapshot ? "Stale: last complete snapshot. Could not start search."
-                           : "Could not start search.");
+        SetReportStatus(hasSnapshot ? "Stale: last complete snapshot. Could not start search."
+                                    : "Incomplete: could not start search.");
       } else {
         try {
           SearchHistory::Record({"", criteria, live->Value() == B_CONTROL_ON});
@@ -754,16 +849,40 @@ public:
     case kDeliveryCheck:
       if (busy && failedSerial->load() == serial) {
         Cancel();
-        Status(hasSnapshot ? "Stale: last complete snapshot. Delivery failed; start again to retry."
-                           : "Incomplete: search results could not be delivered. Start again to retry.");
+        SetReportStatus(hasSnapshot ? "Stale: last complete snapshot. Delivery failed; start again to retry."
+                                    : "Incomplete: search results could not be delivered. Start again to retry.");
       }
       break;
     case kStop:
       if (busy) {
         Cancel();
         const int32 count = results->CountRows();
-        Status(std::string(hasSnapshot ? "Stale: stopped. " : "Stopped: ") + std::to_string(count) +
-               (count == 1 ? " result kept." : " results kept."));
+        SetReportStatus(std::string(hasSnapshot ? "Stale: stopped; last complete snapshot. " : "Stopped: ") +
+                        std::to_string(count) + (count == 1 ? " result kept." : " results kept."));
+      }
+      break;
+    case kSaveResultCollection:
+      if (!busy && saveCollection->IsEnabled() && m->GetInt64("serial", -1) == serial) {
+        try {
+          const auto label = ShelfCollections::Name(collectionName->Text());
+          const auto snapshot = results->CollectionSnapshot();
+          ShelfCollections::SaveCurrent(ShelfCollections::SettingsFile(), label, snapshot, nullptr);
+          Status("Saved “" + label + "” with " + std::to_string(snapshot.entries.size()) + " references.");
+        } catch (const std::exception &error) {
+          Status(error.what());
+        }
+      }
+      break;
+    case kCopyResultsReport:
+      if (!busy && copyReport->IsEnabled() && m->GetInt64("serial", -1) == serial) {
+        try {
+          PutClipboardText(results->ResultsReport(shownCriteria.GetString("root", ""), reportStatus,
+                                                  shownCriteria.GetString("secondRoot", ""),
+                                                  groupReport->Value() == B_CONTROL_ON));
+          Status(reportStatus + " Report copied.");
+        } catch (const std::exception &e) {
+          Status(e.what());
+        }
       }
       break;
     case kSearchBegin:
@@ -815,20 +934,34 @@ public:
       }
       pending.clear();
       Busy(updating);
+      if (!updating && issue.empty() && results->CountRows() > 0) {
+        auto action = std::make_unique<BMessage>(kSaveResultCollection);
+        if (action->AddInt64("serial", serial) == B_OK) {
+          saveCollection->SetMessage(action.release());
+          saveCollection->SetEnabled(true);
+        }
+      }
       const std::string state = !issue.empty()
           ? (hasSnapshot ? "Stale: showing the last complete snapshot" : "Incomplete search")
           : (updating ? "Live" : "Complete snapshot");
-      Status(state + ": " + std::to_string(results->CountRows()) +
-             " results; " + std::to_string(m->GetInt64("visited", 0)) +
-             " examined; " + std::to_string(m->GetInt64("skipped", 0)) +
-             " skipped." + (issue.empty() ? "" : " " + issue));
+      std::string indexStatus;
+      if (m->HasInt64("indexRuledOut"))
+        indexStatus = " Content index ruled out " + std::to_string(m->GetInt64("indexRuledOut", 0)) +
+                      "; indexed " + std::to_string(m->GetInt64("indexBuilt", 0)) + ".";
+      if (m->HasInt64("odtExtractions"))
+        indexStatus += " ODT extractions: " + std::to_string(m->GetInt64("odtExtractions", 0)) + ".";
+      SetReportStatus(state + ": " + std::to_string(results->CountRows()) +
+                      " results; " + std::to_string(m->GetInt64("visited", 0)) +
+                      " examined; " + std::to_string(m->GetInt64("skipped", 0)) +
+                      " skipped." + indexStatus + (issue.empty() ? "" : " " + issue));
       break;
     }
     case kSearchResultPicked: {
       const auto *hit = results->SelectedHit();
       const bool any = results->CurrentSelection() != nullptr;
-      selected->SetText(hit ? hit->path.c_str() : any ? "Multiple results selected" : "");
-      selected->SetToolTip(hit ? hit->path.c_str() : "");
+      const std::string displayPath = hit ? DisplayPathBytes(hit->path) : "";
+      selected->SetText(hit ? displayPath.c_str() : any ? "Multiple results selected" : "");
+      selected->SetToolTip(displayPath.c_str());
       preview->SetEnabled(any);
       show->SetEnabled(hit != nullptr);
       break;

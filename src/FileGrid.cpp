@@ -130,7 +130,7 @@ public:
                                   B_FULL_UPDATE_ON_RESIZE),
         pane(p), model(state),
         generation(std::make_shared<std::atomic<int64>>(0)) {
-    SetToolTip("Hold F3 over a local folder to peek inside.");
+    SetToolTip("Select a local folder and choose View > Peek inside folder…");
     // The scroll container owns geometry. Current viewport size must not
     // become a growing layout minimum when an unnecessary bar is reclaimed.
     SetExplicitMinSize(BSize(0, 0));
@@ -494,7 +494,7 @@ public:
               ext == "gif" || ext == "bmp" || ext == "webp" ||
               ext == "tiff" || ext == "tif" || ext == "avif" ||
               ext == "heif" || ext == "svg" || ext == "ico" ||
-              ext == "tga" || video) {
+              ext == "tga" || ext == "qoi" || video) {
             if (pending.size() >= 64) {
               // A completion may belong to a cell no longer on screen.
               // Retry the current viewport when the queue has room again.
@@ -538,7 +538,7 @@ public:
       SetHighUIColor(selected ? B_LIST_SELECTED_ITEM_TEXT_COLOR
                               : B_DOCUMENT_TEXT_COLOR);
       BString label(row->transferState == 3 ? "Failed: " : "");
-      label << row->name.c_str();
+      label << row->name.c_str() << row->DisplaySuffix();
       if (mode == MiniIconMode) {
         TruncateString(&label, B_TRUNCATE_MIDDLE, std::max(1.f, cell.Width() - 28));
         font_height font;

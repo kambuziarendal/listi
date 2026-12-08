@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
 #include "ArchiveJobs.h"
 #include "FolderCompare.h"
+#include "ComparisonBaseline.h"
+#include "ComparedCopyJob.h"
+#include <filesystem>
 #include "Sha256.h"
 #include "UnavailableVolume.h"
 #include <Application.h>
 #include <Button.h>
 #include <TextControl.h>
+#include <string_view>
 #include <thread>
 #include <system_error>
 #include <CheckBox.h>
@@ -102,7 +106,12 @@ bool NumericSizeOrder(const std::string &left,
       auto list = dynamic_cast<BColumnListView *>(window->FindView("folder comparison results"));
       if (list && list->CountRows() == 2) {
         if (!requested) {
-          list->SetSortColumn(list->ColumnAt(2), false, true);
+          for (int32 col = 0; col < list->CountColumns(); ++col) {
+            auto *column = list->ColumnAt(col);
+            BString title;
+            column->GetColumnName(&title);
+            if (title == "Left bytes") list->SetSortColumn(column, false, true);
+          }
           requested = true;
         }
         const auto first = static_cast<BStringField *>(list->RowAt(0)->GetField(2));
@@ -116,6 +125,194 @@ bool NumericSizeOrder(const std::string &left,
   }
   target.SendMessage(B_QUIT_REQUESTED);
   return sorted;
+}
+bool SyncDisjointFolders(const std::string &root, bool populated) {
+  const auto prefix = root + (populated ? "/populated-sync" : "/sync");
+  const auto left = prefix + "-left", right = prefix + "-right";
+  if (mkdir(left.c_str(), 0700) || mkdir(right.c_str(), 0700)) return false;
+  if (populated) {
+    put(left + "/seed", "prior");
+    put(right + "/seed", "prior");
+  }
+  put(left + "/a", "left");
+  put(right + "/b", "right");
+  put(left + "/c", "late-race source");
+  CompareRequest request{left, right, true};
+  SaveComparisonBaseline(CompareFolders(request));
+  ComparisonHistory before;
+  const auto plan = CompareWithBaseline(request, before);
+  const auto rows = PreviewFolderSync(plan, before);
+  if (rows.size() != 3 || !rows[0].leftToRight || rows[0].rightToLeft ||
+      rows[1].leftToRight || !rows[1].rightToLeft || !rows[2].leftToRight) return false;
+  put(right + "/c", "late-race owner");
+  const auto receipt = ApplyFolderSync(plan, before, rows, {SyncDirection::LeftToRight,
+      SyncDirection::RightToLeft, SyncDirection::LeftToRight});
+  if (receipt.find("2 confirmed file pair(s)") == receipt.npos) return false;
+  const auto read = [](const std::string &path) {
+    std::ifstream file(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(file), {});
+  };
+  if (read(left + "/a") != "left" || read(right + "/a") != "left" ||
+      read(left + "/b") != "right" || read(right + "/b") != "right" ||
+      read(left + "/c") != "late-race source" || read(right + "/c") != "late-race owner")
+    return false;
+  ComparisonHistory after;
+  const auto updated = CompareWithBaseline(request, after);
+  return updated.complete && after.labels.size() == (populated ? 4u : 3u) &&
+         (!populated || std::string(after.labels[3]) == "No content change") && after.version != before.version &&
+         std::string(after.labels[0]) == "No content change" &&
+         std::string(after.labels[1]) == "No content change" &&
+         std::string(after.labels[2]) == "No baseline for this file pair";
+}
+
+bool PartialUpdateKeepsBaseline(const std::string &root) {
+  const auto left = root + "/update-left", right = root + "/update-right";
+  if (mkdir(left.c_str(), 0700) || mkdir(right.c_str(), 0700)) return false;
+  put(left + "/pair", "prior");
+  put(right + "/pair", "prior");
+  CompareRequest request{left, right, true};
+  SaveComparisonBaseline(CompareFolders(request));
+  put(left + "/pair", "new bytes");
+  ComparisonHistory history;
+  const auto plan = CompareWithBaseline(request, history);
+  if (history.updateRows != std::vector<size_t>{0}) return false;
+  bool called = false;
+  try {
+    ApplyComparisonUpdate(plan, 0, history.version, [&]() -> std::string {
+      called = true;
+      throw std::runtime_error("unconfirmed publication");
+    });
+    return false;
+  } catch (const std::runtime_error &error) {
+    if (!called || std::string(error.what()) != "unconfirmed publication") return false;
+  }
+  ComparisonHistory after;
+  CompareWithBaseline(request, after);
+  if (history.version != after.version || history.updateRows != after.updateRows) return false;
+  // Cancel a real transfer while its visible backup is being prepared.
+  // The file operation is allowed to leave recovery evidence, not to advance
+  // the pair. Only exercise this additional branch on a supported mount.
+  if (CanUpdateComparedFile(plan, 0)) {
+    bool sawBackup = false;
+    TransferControl stop;
+    stop.proceed = [&] {
+      for (const auto &item : std::filesystem::directory_iterator(right)) {
+        if (item.path().filename().string().find("Listi backup-") == 0)
+          sawBackup = true;
+      }
+      return !sawBackup;
+    };
+    try {
+      ApplyComparisonUpdate(plan, 0, history.version, [&]() -> std::string {
+        const auto outcome = UpdateComparedFile(plan, 0, stop);
+        if (!outcome.completed && (outcome.cancelled || !outcome.errors.empty()))
+          throw std::runtime_error("transfer stopped");
+        return "unexpected delivery";
+      });
+      return false;
+    } catch (const std::runtime_error &error) {
+      if (!sawBackup || std::string(error.what()) != "transfer stopped") return false;
+    }
+    std::ifstream original(right + "/pair");
+    std::string bytes;
+    std::getline(original, bytes);
+    CompareWithBaseline(request, after);
+    if (bytes != "prior" || after.version != history.version || after.updateRows.empty()) return false;
+    std::cout << "PASS real cancelled transfer after backup creation retained target and prior baseline" << std::endl;
+  }
+  // A different window deliberately saves this newer snapshot.
+  SaveComparisonBaseline(plan, history.version);
+  called = false;
+  try {
+    ApplyComparisonUpdate(plan, 0, history.version, [&] { called = true; return "unexpected"; });
+    return false;
+  } catch (const std::runtime_error &) {
+    return !called;
+  }
+}
+bool HistoryRowsAndConflictFilter(const std::string &left, const std::string &right) {
+  const std::map<std::string, std::string> labels = {
+      {"conflict", "Conflict: both changed and contents differ"}, {"one", "Only left content changed"},
+      {"two", "Only right content changed"}, {"match", "Both changed; contents now match"},
+      {"missing-left", "Missing on left; right content unchanged"},
+      {"missing-right", "Missing on right; left content changed"},
+      {"same", "No content change"}, {"new", "No baseline for this file pair"},
+      {"copyable", "No baseline for this file pair"}};
+  for (const auto &row : labels) {
+    if (row.first == "new" || row.first == "copyable") continue;
+    put(left + "/" + row.first, "base");
+    put(right + "/" + row.first, "base");
+  }
+  SaveComparisonBaseline(CompareFolders({left, right, true}));
+  for (const char *name : {"conflict", "match", "one", "new"}) put(left + "/" + name, "left");
+  for (const char *name : {"conflict", "two", "new"}) put(right + "/" + name, "right");
+  put(right + "/match", "left");
+  put(left + "/missing-right", "changed survivor");
+  put(left + "/copyable", "source only");
+  if (unlink((left + "/missing-left").c_str()) || unlink((right + "/missing-right").c_str()))
+    return false;
+  auto window = OpenFolderCompare(left, right);
+  if (!window) return false;
+  BMessenger target(window);
+  if (window->Lock()) {
+    static_cast<BCheckBox *>(window->FindView("compare show matches"))->SetValue(B_CONTROL_ON);
+    window->Unlock();
+  }
+  target.SendMessage('cmha');
+  bool shown = false;
+  enum { CheckHistory, SelectCopy, CheckConflicts, CheckRestored } phase = CheckHistory;
+  for (int i = 0; i < 250 && !shown; ++i) {
+    if (window->LockWithTimeout(20000) == B_OK) {
+      auto *list = static_cast<BColumnListView *>(window->FindView("folder comparison results"));
+      auto *filter = static_cast<BCheckBox *>(window->FindView("compare conflicts only"));
+      auto *copy = static_cast<BButton *>(window->FindView("copy selected candidates"));
+      auto *summary = static_cast<BTextView *>(window->FindView("compare summary"));
+      if (phase == CheckHistory && filter->IsEnabled() &&
+          list->CountRows() == int32(labels.size()) && !list->CurrentSelection()) {
+        std::map<std::string, std::string> actual;
+        bool missingPlansReviewed = true;
+        BRow *copyable = nullptr;
+        for (int32 j = 0; j < list->CountRows(); ++j) {
+          auto *row = list->RowAt(j);
+          const auto *name = dynamic_cast<const BStringField *>(row->GetField(0));
+          const auto *history = dynamic_cast<const BStringField *>(row->GetField(5));
+          if (name && history) actual.emplace(name->String(), history->String());
+          if (name && std::string_view(name->String()) == "copyable")
+            copyable = row;
+          if (name && std::string_view(name->String()).find("missing-") == 0) {
+            const auto *plan = dynamic_cast<const BStringField *>(row->GetField(4));
+            missingPlansReviewed &= plan &&
+                std::string_view(plan->String()) == ComparePlanLabel(ComparePlan::Review);
+          }
+        }
+        if (missingPlansReviewed && actual == labels && copyable) {
+          list->SetFocusRow(copyable, true);
+          window->PostMessage('cmse');
+          phase = SelectCopy;
+        }
+      } else if (phase == SelectCopy && copy->IsEnabled()) {
+        filter->SetValue(B_CONTROL_ON);
+        filter->Invoke();
+        phase = CheckConflicts;
+      } else if (phase == CheckConflicts && list->CountRows() == 1) {
+        const auto *name = dynamic_cast<const BStringField *>(list->RowAt(0)->GetField(0));
+        if (name && std::string_view(name->String()) == "conflict" &&
+            std::string_view(summary->Text()).find("Showing 1 of 1 two-sided conflicts.") != std::string_view::npos &&
+            !list->CurrentSelection() && !list->FocusRow() && !copy->IsEnabled()) {
+          filter->SetValue(B_CONTROL_OFF);
+          filter->Invoke();
+          phase = CheckRestored;
+        }
+      } else if (phase == CheckRestored && list->CountRows() == int32(labels.size())) {
+        shown = !list->CurrentSelection() && !list->FocusRow() && !copy->IsEnabled() &&
+                access((right + "/copyable").c_str(), F_OK) != 0;
+      }
+      window->Unlock();
+    }
+    snooze(10000);
+  }
+  target.SendMessage(B_QUIT_REQUESTED);
+  return shown;
 }
 bool ShowsIncompletePath(const std::string &left,
                          const std::string &right, const std::string &blocked) {
@@ -185,6 +382,43 @@ bool FilterResetsFocusedRow(const std::string &left,
   target.SendMessage(B_QUIT_REQUESTED);
   return passed;
 }
+bool InspectFromComparison(const std::string &left, const std::string &right, bool binary) {
+  put(left + "/sample", binary ? std::string("A\0", 2) : "shared\nleft\n");
+  put(right + "/sample", binary ? "A\xff!" : "shared\nright\n");
+  auto *window = OpenFolderCompare(left, right);
+  if (!window) return false;
+  BMessenger target(window);
+  target.SendMessage('cmqu');
+  bool invoked = false, passed = false;
+  for (int i = 0; i < 250 && !passed; ++i) {
+    if (window->LockWithTimeout(20000) == B_OK) {
+      auto *rows = static_cast<BColumnListView *>(window->FindView("folder comparison results"));
+      auto *inspect = static_cast<BButton *>(window->FindView(binary ? "inspect byte difference"
+                                                                     : "inspect text difference"));
+      auto *detail = static_cast<BTextView *>(window->FindView("compare detail"));
+      if (!invoked && rows->CountRows() == 1) {
+        if (!inspect->IsEnabled()) {
+          rows->SetFocusRow(rows->RowAt(0), true);
+          window->PostMessage('cmse');
+        } else {
+          inspect->Invoke();
+          invoked = true;
+        }
+      } else if (invoked && inspect->IsEnabled()) {
+        const std::string_view text(detail->Text());
+        passed = rows->CountRows() == 1 && (binary
+            ? text.find("First byte difference at offset 1 (zero-based).") != text.npos &&
+              text.find("Left: 0x00") != text.npos && text.find("Right: 0xFF") != text.npos
+            : text.find("First text difference at line 2.") != text.npos &&
+              text.find("Left: \"left\"") != text.npos && text.find("Right: \"right\"") != text.npos);
+      }
+      window->Unlock();
+    }
+    snooze(10000);
+  }
+  target.SendMessage(B_QUIT_REQUESTED);
+  return passed;
+}
 void clean(const std::string &p) {
   BDirectory d(p.c_str());
   BEntry e;
@@ -231,6 +465,14 @@ int main() {
           "comparison byte column sorts 2 before 10 and preserves exact displayed bytes");
     unlink((l + "/a").c_str());
     unlink((l + "/b").c_str());
+    std::string historyLeft = root + "/history-left", historyRight = root + "/history-right";
+    mkdir(historyLeft.c_str(), 0700);
+    mkdir(historyRight.c_str(), 0700);
+    check(SyncDisjointFolders(root, true), "Two new pairs extend a populated sync baseline and retain prior history");
+    check(SyncDisjointFolders(root, false), "Two-sided sync creates only approved names and preserves a late claimant");
+    check(PartialUpdateKeepsBaseline(root), "Unconfirmed update keeps the baseline; a stale approval cannot run");
+    check(HistoryRowsAndConflictFilter(historyLeft, historyRight),
+          "history identifies changed sides without selection; the conflict filter clears an old copy selection");
     put(l + "/single", "checked");
     put(r + "/single", "checked");
     auto boundary = CompareFolders({l + "/", r, true, 1});
@@ -321,7 +563,7 @@ int main() {
     unlink((r + "/link").c_str());
     symlink("other-target", (r + "/link").c_str());
     check(state(CompareFolders({l, r, true}), "link",
-                CompareState::ContentDifferent),
+                CompareState::LinkTargetDifferent),
           "different symlink target detected");
     mkfifo((l + "/pipe").c_str(), 0600);
     mkfifo((r + "/pipe").c_str(), 0600);
@@ -398,6 +640,26 @@ int main() {
               (result.errors.empty() ? "not completed" : result.errors.front()));
         continue;
       }
+      if (format.id == "tar") {
+        // Fixture names and nonempty member data contain nonzero bytes. Find
+        // the first whole block of the original TAR's trailing zero padding.
+        std::ifstream stream(job.destination, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(stream)), {});
+        const auto last = bytes.find_last_not_of(char(0));
+        const auto end = (last / 512 + 1) * 512;
+        check(last != std::string::npos && bytes.size() >= end + 1024,
+              "plain TAR fixture includes both end marker blocks");
+        const auto path = root + "/malformed.tar";
+        for (const auto &tail : {std::string(), std::string(512, 0),
+                                 std::string(1024, 0) + bytes}) {
+          put(path, bytes.substr(0, end) + tail);
+          CompareRequest request{"archive://" + EncodePath(path) + "!/", r};
+          request.collectGhosts = true;
+          const auto bad = CompareFolders(request);
+          check(!bad.complete && !bad.ghosts && !bad.CanCopy(),
+                "incomplete or concatenated TAR never publishes a partial inventory");
+        }
+      }
       auto diff = CompareFolders({native, OpenArchive(job.destination), true});
       check(diff.complete && diff.different == 0 && diff.verified == 1 &&
                 state(diff, member, CompareState::Verified),
@@ -416,6 +678,13 @@ int main() {
     check(FilterResetsFocusedRow(filterLeft, filterRight),
           "showing matching entries safely clears the previous row focus and "
           "selection");
+    const auto textLeft = root + "/text-left", textRight = root + "/text-right";
+    mkdir(textLeft.c_str(), 0700);
+    mkdir(textRight.c_str(), 0700);
+    check(InspectFromComparison(textLeft, textRight, false),
+          "selected local row shows the first text difference without replacing the comparison");
+    check(InspectFromComparison(textLeft, textRight, true),
+          "selected local row shows the first binary byte difference without replacing the comparison");
     CompareResult limited;
     limited.entries.resize(5);
     limited.entries[0].state = CompareState::SizeMatch;

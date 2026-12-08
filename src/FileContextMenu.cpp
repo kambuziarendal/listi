@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
+#include "FileListKeyMenuItem.h"
+#include "BoardStatus.h"
+#include "TextConvert.h"
+#include "PathListPanel.h"
 #include "FileContextMenu.h"
 #include "Common.h"
+#include "RecordingMatchWindow.h"
+#include "CommandPalette.h"
 #include "FolderHistory.h"
 #include "MainWindow.h"
 #include "CopyTextMenu.h"
@@ -27,6 +33,7 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
     add(*history, "Preview in other panel", Listi::kPreviewHistory, options.dual);
     menu.AddItem(history);
   }
+  add(menu, "Find a command…", Listi::kCommandPalette, true);
   add(menu, "Detach to Einn", Listi::kTabDetach, true);
   const auto sort = options.sort;
   auto sorting = new BMenu("Sort by");
@@ -43,6 +50,8 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
   const char *columns[] = {"Name", "Size", "Modified"};
   for (int i = 0; i < 3; ++i)
     sortItem(columns[i], i, sort.ascending, sort.column == i);
+  if (options.folderLocal && options.view == 0)
+    add(*sorting, "Calculate folder totals (bytes)", kCalculateFolderTotals, true);
   sorting->AddSeparatorItem();
   sortItem("Ascending", sort.column, true, sort.ascending);
   sortItem("Descending", sort.column, false, !sort.ascending);
@@ -52,6 +61,9 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
     add(*views, ViewModeLabel(mode), kGridMode, true, mode, options.view == mode);
   add(*views, ViewModeLabel(FlatMode), kGridMode, options.folderLocal, FlatMode);
   views->AddSeparatorItem();
+  add(*views, "Music columns (Artist, Title, Album, Track)", kMusicColumns,
+      options.musicColumnsAvailable, 0, options.musicColumnsShown);
+  add(*views, "Group by file type", kGroupByType, options.view == 0 && options.folderLocal, 0, options.groupByType && options.view == 0);
   add(*views, "Remember view for this folder", kRememberView, true, 0,
       options.rememberView);
   add(*views, "Use pane view for this folder", kForgetView, options.rememberView);
@@ -75,10 +87,12 @@ ContextAction Choose(BPopUpMenu &menu, BPoint screen) {
   auto chosen = menu.Go(screen, false, true, false);
   if (!chosen || !chosen->Message())
     return {};
+  auto *root = dynamic_cast<Listi::ShortcutMenu<BPopUpMenu> *>(chosen->Menu());
+  auto *submenu = dynamic_cast<Listi::ShortcutMenu<BMenu> *>(chosen->Menu());
   return {chosen->Message()->what,
           chosen->Message()->GetBool("folderContext", false),
           chosen->Message()->GetInt32("value", 0),
-          chosen->Message()->GetBool("ascending", true)};
+          chosen->Message()->GetBool("ascending", true), (root && root->MouseChoice()) || (submenu && submenu->MouseChoice())};
 }
 void FileActions(BMenu &menu, const ContextMenuOptions &options) {
   const bool single = options.selected == 1, directory = options.directory;
@@ -93,11 +107,19 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
   };
   if (options.diskAction == Listi::kMountDisk) {
     add("Mount", Listi::kMountDisk);
+    add("Mount read-only", Listi::kMountDiskReadOnly);
     return;
   }
   add("Open", kInvoke, single);
+  if (options.musicSelection) {
+    add("Recognize music…", kRecognizeMusic);
+    add("Find possible recording matches…", Listi::kMatchRecordings, directory || options.selected > 1);
+  }
   if (single && directory) {
-    add("Open in new window", kSelectedBrowser);
+    auto *openIn = new Listi::ShortcutMenu<BMenu>("Open in");
+    openIn->AddItem(new BMenuItem("New window", new BMessage(kSelectedBrowser)));
+    openIn->AddItem(new BMenuItem("New tab", new BMessage(Listi::kTabNew)));
+    menu.AddItem(openIn);
     if (options.diskAction == Listi::kUnmountDisk)
       add("Unmount", Listi::kUnmountDisk);
     add("Detach to Einn", Listi::kTabDetach);
@@ -109,6 +131,35 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
         kPreviewOtherPanel, single);
     add("Preview in window", kView, single);
     add("View as hex", kHexView, single && local);
+    if (options.canSetBoardStatus) {
+      auto lanes = new BMenu("Set board status");
+      for (size_t i = 0; i < Listi::kBoardLanes.size(); ++i) {
+        auto message = new BMessage(Listi::kSetBoardStatus);
+        message->AddInt32("value", i);
+        auto item = new BMenuItem(Listi::kBoardLanes[i], message);
+        item->SetMarked(int(i) == options.boardLane);
+        lanes->AddItem(item);
+      }
+      menu.AddItem(lanes);
+    }
+    // The existing conversion eligibility check already verifies regular local
+    // entries in this folder against the identities frozen when the menu opened.
+    if (single && options.convertText) {
+      auto *formats = new BMenu("Import path list");
+      formats->AddItem(new BMenuItem("Line-separated paths…", new BMessage(Listi::kImportLineList)));
+      formats->AddItem(new BMenuItem("NUL-separated paths…", new BMessage(Listi::kImportPathList)));
+      menu.AddItem(formats);
+    }
+    if (options.convertText) {
+      auto *formats = new BMenu("Convert text to new file");
+      for (int option = 0; const char *label = Listi::TextConversionLabel(option); ++option) {
+        if (option == 4) formats->AddSeparatorItem();
+        auto *message = new BMessage(Listi::kConvertText);
+        message->AddInt32("value", option);
+        formats->AddItem(new BMenuItem(label, message));
+      }
+      menu.AddItem(formats);
+    }
     add("Edit", kEdit, single && (local || options.archiveRemove));
     const std::string typeLabel =
         options.fileType.empty()
@@ -133,9 +184,12 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     add("Bulk rename...", kBulkRename, local && options.folderLocal);
   add("Duplicate...", kDuplicate, single && local);
   add("Create symbolic link...", kCreateLink, single && local);
-  add(options.archiveRemove ? "Delete from archive..." : "Move to Trash...",
-      kDelete, local || options.archiveRemove);
-  auto archives = new BMenu("Archives");
+  if (local && options.folderLocal && !options.archiveRemove)
+    menu.AddItem(new Listi::FileListKeyMenuItem("Move to Trash...", new BMessage(kDelete)));
+  else
+    add(options.archiveRemove ? "Delete from archive..." : "Move to Trash...",
+        kDelete, local || options.archiveRemove);
+  auto archives = new Listi::ShortcutMenu<BMenu>("Archives");
   auto pack = new BMenuItem("Create archive...", new BMessage(kCreateArchive));
   pack->SetEnabled(local);
   archives->AddItem(pack);
@@ -169,7 +223,7 @@ void ContextSelector(BMenu &menu, bool folder, bool hasFiles) {
 }
 } // namespace
 ContextAction ShowContextMenu(BPoint point, const ContextMenuOptions &options) {
-  BPopUpMenu files("File actions", false, false),
+  Listi::ShortcutMenu<BPopUpMenu> files("File actions", false, false),
       folder("Folder actions", false, false);
   ContextSelector(files, false, options.selected != 0);
   ContextSelector(folder, true, options.selected != 0);

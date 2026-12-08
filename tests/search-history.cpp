@@ -85,8 +85,10 @@ int main(int argc, char **argv) {
   assert(fs::create_directory(first) && fs::create_directory(second));
   assert(std::ofstream(first / "alpha.txt") << "fixture");
   assert(std::ofstream(second / "beta.pdf") << "fixture");
-  auto run = [&](const fs::path &path, const std::string &query, const char *extension) {
+  auto run = [&](const fs::path &path, const std::string &query, const char *extension,
+                 const fs::path &also = {}) {
     field("search scope")->SetText(path.c_str());
+    field("second search scope")->SetText(also.c_str());
     field("search expression")->SetText(query.c_str());
     field("file extension")->SetText(extension);
     assert(start->Invoke() == B_OK);
@@ -157,6 +159,7 @@ int main(int argc, char **argv) {
     assert(field("search scope")->Text() == path.string());
     assert(!strcmp(field("search expression")->Text(), query));
     assert(!strcmp(field("file extension")->Text(), ext));
+    assert(!*field("second search scope")->Text());
     assert(rows->CountRows() == 0 && start->IsEnabled());
   };
   for (int i : {0, 1}) {
@@ -172,6 +175,25 @@ int main(int argc, char **argv) {
   wait([&] { return strstr(status->Text(), "Incomplete search") && start->IsEnabled(); });
   assert(!strstr(status->Text(), "Complete snapshot") && !rows->CountRows());
   historySection();
+  const auto primary = folder / "moved", third = folder / "third";
+  assert(fs::create_directory(third));
+  assert(std::ofstream(second / "paired.txt") << "second");
+  assert(std::ofstream(third / "paired.txt") << "third");
+  toggle(true);
+  run(primary, "", "txt", second);
+  run(primary, "", "txt", third);
+  assert(strstr(recent->ItemAt(0)->Label(), third.c_str()) &&
+         strstr(recent->ItemAt(1)->Label(), second.c_str()));
+  assert(static_cast<BInvoker *>(recent->ItemAt(1))->Invoke() == B_OK);
+  wait([&] { return remember->IsHidden(); });
+  assert(field("search scope")->Text() == primary.string() &&
+         field("second search scope")->Text() == second.string() &&
+         !*field("search expression")->Text() && !strcmp(field("file extension")->Text(), "txt") &&
+         rows->CountRows() == 0);
+  assert(start->Invoke() == B_OK);
+  wait([&] { return rows->CountRows() == 2 && strstr(status->Text(), "Complete snapshot"); });
+  historySection();
+  toggle(false);
   assert(erase->Invoke() == B_OK);
   wait([&] { return !recent->CountItems(); });
   window->Quit();

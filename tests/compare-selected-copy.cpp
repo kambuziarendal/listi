@@ -13,15 +13,20 @@
 #include <TextControl.h>
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
+#include <ListView.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
+#include <StringItem.h>
 #include <TextView.h>
 #include <Window.h>
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
+#include <tuple>
 
 namespace fs = std::filesystem;
 using Inventory = std::map<std::string, std::string>;
@@ -392,6 +397,126 @@ int main() {
   assert(dialog->Lock());
   dialog->Quit();
   puts("PASS open ZIP > View > Compare folders: hash classification, cancel, partial selected copy, archive replacement and byte readback.");
+
+  const auto tarInputs = root / "tar-inputs";
+  fs::create_directory(tarInputs);
+  std::vector<std::string> tarMembers;
+  for (const char *name : {"appears", "existing", "stale"}) {
+    std::ofstream(tarInputs / name) << "TAR source";
+    tarMembers.push_back((tarInputs / name).string());
+  }
+  auto tar = Listi::PrepareArchiveJob(false, tarMembers);
+  tar.archiveFormat = "tar";
+  Listi::SetArchiveDestination(tar, root.string(), "source.tar");
+  const auto createdTar = Listi::Run(tar, {});
+  assert(createdTar.completed == 1 && createdTar.errors.empty());
+  const auto tarBytes = ReadFile(tar.destination);
+  const auto missing = [](Pane &pane) {
+    auto *rows = dynamic_cast<BListView *>(pane.FindView("comparison missing rows"));
+    assert(rows);
+    return rows;
+  };
+  const auto label = [](BListView &rows, int32 index) {
+    auto *item = dynamic_cast<BStringItem *>(rows.ItemAt(index));
+    assert(item && !item->IsEnabled());
+    return std::string(item->Text());
+  };
+
+  // View > Compare folders feeds only the real local destination panel,
+  // regardless of which physical side supplies the plain TAR.
+  for (bool fromRight : {false, true}) {
+    const auto local = root / (fromRight ? "tar-target-left" : "tar-target-right");
+    fs::create_directory(local);
+    std::ofstream(local / "existing") << "destination's own bytes";
+    const auto tarUrl = Listi::OpenArchive(tar.destination);
+    assert(!tarUrl.empty());
+    const auto leftPath = fromRight ? local.string() : tarUrl;
+    const auto rightPath = fromRight ? tarUrl : local.string();
+    auto &localPane = fromRight ? source : destination;
+    auto &archivePane = fromRight ? destination : source;
+    assert(window->Lock());
+    source.Navigate(leftPath.c_str());
+    destination.Navigate(rightPath.c_str());
+    window->Unlock();
+    dialog = openComparison(leftPath, rightPath);
+    if (fromRight) {
+      Wait(dialog, "choose TAR on the right as comparison source", [&] {
+        auto *reverse = static_cast<BCheckBox *>(dialog->FindView("compare direction"));
+        assert(reverse && reverse->IsEnabled());
+        reverse->SetValue(B_CONTROL_ON);
+        return reverse->Invoke() == B_OK;
+      });
+    }
+    Wait(dialog, "start read-only TAR comparison", [&] {
+      return button(fromRight ? "compare by hash" : "compare by size")->Invoke() == B_OK;
+    });
+    // DisplayedRows also includes the navigation row. Compare the entire
+    // inventory, including duplicates, independently of the current sort.
+    auto hasLocalRows = [&](bool arrived) {
+      using Row = std::tuple<std::string, std::string, bool>;
+      std::multiset<Row> expectedRows{{"..", local.parent_path().string(), true},
+                                     {"existing", (local / "existing").string(), false}};
+      if (arrived)
+        expectedRows.emplace("appears", (local / "appears").string(), false);
+      std::multiset<Row> actual;
+      for (const auto *row : localPane.DisplayedRows())
+        actual.emplace(row->name, row->path, row->parent);
+      if (actual != expectedRows) return false;
+      for (const auto &[name, path, parent] : actual)
+        printf("TAR target %s, %s arrival: name=%s path=%s parent=%d\n",
+               fromRight ? "left" : "right", arrived ? "after" : "before",
+               name.c_str(), path.c_str(), int(parent));
+      return true;
+    };
+    Wait(window, "plain TAR labels appear only on the local panel", [&] {
+      auto *rows = missing(localPane);
+      if (rows->CountItems() != 2 || rows->IsHidden()) return false;
+      assert(label(*rows, 0) == "Missing here: appears");
+      assert(label(*rows, 1) == "Missing here: stale");
+      assert(missing(archivePane)->CountItems() == 0);
+      const auto selection = localPane.Selected();
+      rows->MouseDown(rows->ItemFrame(0).LeftTop());
+      rows->KeyDown(" ", 1);
+      assert(rows->CurrentSelection() == -1 && rows->Invoke() == B_NOT_ALLOWED);
+      assert(localPane.Selected() == selection);
+      return hasLocalRows(false);
+    });
+    Wait(dialog, "TAR comparison cannot copy a selected missing member", [&] {
+      if (FolderCompareBusy() || !table()->CountRows()) return false;
+      select("stale");
+      return true;
+    });
+    Wait(dialog, "TAR selection remains read-only", [&] {
+      assert(!copyButton()->IsEnabled() && !confirm()->IsEnabled());
+      return true;
+    });
+    assert(!fs::exists(local / "appears") && !fs::exists(local / "stale"));
+
+    std::ofstream(local / "appears") << "late local file";
+    Wait(window, "local arrival replaces only its corresponding TAR label", [&] {
+      auto *rows = missing(localPane);
+      if (rows->CountItems() != 1 || label(*rows, 0) != "Missing here: stale") return false;
+      return hasLocalRows(true);
+    });
+    const auto held = root / (fromRight ? "held-right.tar" : "held-left.tar");
+    fs::rename(tar.destination, held);
+    fs::copy_file(held, tar.destination);
+    Wait(window, "byte-identical TAR replacement withdraws labels without comparing again", [&] {
+      const auto *rows = missing(localPane);
+      return !rows->CountItems() && rows->IsHidden();
+    });
+    assert(ReadFile(held) == tarBytes && ReadFile(tar.destination) == tarBytes);
+    const Inventory expectedTarTarget{{"appears", "late local file"},
+                                      {"existing", "destination's own bytes"}};
+    assert(Read(local) == expectedTarTarget);
+    assert(window->Lock());
+    assert(leftPath == source.Path() && rightPath == destination.Path());
+    window->Unlock();
+    assert(dialog->Lock());
+    dialog->Quit();
+  }
+  puts("PASS plain TAR > View > Compare folders: read-only labels on either local panel, target arrival and stale archive withdrawal.");
+
   if (const char *server = getenv("LISTI_TEST_FTP_COMPARE")) {
     const std::string ftp = std::string(server) + "/source";
     Listi::Connection guest;

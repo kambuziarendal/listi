@@ -38,12 +38,20 @@ static void CheckSfv(const fs::path &dir) {
     CreateChecksumManifest(sfv, sources, {}, {}, {}, ChecksumFormat::Sfv);
   };
   const auto verify = [&] { return VerifyChecksumManifest(sfv, {}, {}, ChecksumFormat::Sfv); };
-  for (const char *name : {"line\nbreak", "a\\b", ";comment", " space", "space ", "a:b"}) {
+  for (const char *name : {"line\nbreak", "a\\b", " space", "space ", "a:b"}) {
     const auto bad = dir / name;
     Put(bad.string(), "test");
     Rejected([&] { create({digits, bad.string()}); });
     assert(!fs::exists(sfv));
   }
+  const auto semicolon = (dir / ";comment").string();
+  Put(semicolon, "123456789");
+  create({semicolon});
+  assert(Get(sfv) == "; Listi SFV v1: 1\n./;comment CBF43926\n");
+  const auto escaped = verify();
+  assert(escaped.size() == 1 && escaped[0].name == ";comment" &&
+         escaped[0].status == ChecksumStatus::Match);
+  assert(fs::remove(sfv));
   create({digits, empty});
   const auto emitted = Get(sfv);
   assert(emitted == "; Listi SFV v1: 2\nnine digits CBF43926\nsub/empty 00000000\n");
@@ -110,7 +118,9 @@ int main() {
       assert(unlink(empty.c_str()) == 0);
     }
   };
-  rows = VerifyChecksumManifest(manifest, race);
+  ContentCoverage coverage;
+  rows = VerifyChecksumManifest(manifest, race, {}, ChecksumFormat::Sha256, &coverage);
+  assert(coverage.found == 1 && coverage.requested == 3);
   assert(rows[0].status == ChecksumStatus::Unreadable && rows[1].status == ChecksumStatus::Missing &&
          rows[2].status == ChecksumStatus::Match);
   assert(Get(manifest) == originalManifest);

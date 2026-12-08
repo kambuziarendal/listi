@@ -7,6 +7,7 @@
 #include "JobSnapshot.h"
 #include "MessageStore.h"
 #include "PackageOpen.h"
+#include "OpenWith.h"
 #include "StoredFields.h"
 #include "SavedPlaces.h"
 #include "SavedSearches.h"
@@ -30,6 +31,26 @@ BString SettingsPath(const char *name) {
   return p.Path();
 }
 namespace {
+BString LaunchFailure(const BString &mode, const BString &path,
+                      status_t status) {
+  BString text;
+  if (mode == "edit")
+    text << "Could not open \"" << path << "\" in the external editor";
+  else if (mode == "terminal" || mode == "command")
+    text << (mode == "terminal" ? "Could not open a terminal in \""
+                                : "Could not start the command in \"")
+         << path << "\"";
+  else
+    text << "Could not open \"" << path << "\" with the system application";
+  text << ": " << strerror(status);
+  if ((mode == "open" || mode == "system") &&
+      status == B_LAUNCH_FAILED_EXECUTABLE)
+    text
+        << ". If this is a document, select it and choose Open with... in the Files menu "
+           "to open it once with an application. For text, choose Edit in external editor in the Files menu.";
+  return text;
+}
+
 template<class Store>
 void SaveNavigationEdit(const char *name, const BMessage &edit, BMessage &reply) {
   const auto path = SettingsPath(name);
@@ -164,7 +185,27 @@ public:
             });
         return;
       }
-      if (mode == "open" && !package) {
+      // A local shortcut is a native open, not an archive part. Resolve it
+      // once for the roster instead of asking the archive reader to follow it.
+      entry_ref linkTarget;
+      bool openLink = false;
+      if (mode == "open" && !Listi::IsVirtual(path.String())) {
+        struct stat entry {};
+        if (lstat(path.String(), &entry) == 0 && S_ISLNK(entry.st_mode)) {
+          BEntry target(path.String(), true);
+          status_t status = target.InitCheck();
+          if (status == B_OK)
+            status = target.GetRef(&linkTarget);
+          if (status != B_OK)
+            throw std::runtime_error(std::string("Cannot resolve symbolic link: ") +
+                                     path.String() + ": " + strerror(status));
+          if (!target.IsFile())
+            throw std::runtime_error(std::string("Symbolic link no longer points to a regular file: ") +
+                                     path.String());
+          openLink = true;
+        }
+      }
+      if (mode == "open" && !package && !openLink) {
         auto archive = Listi::OpenArchive(path.String());
         if (!archive.empty() && pane.IsValid()) {
           BMessage navigate(kNavigate);
@@ -190,10 +231,15 @@ public:
         BMessage guidance(kOpenGuidance);
         guidance.AddInt64("openRequest", m->GetInt64("openRequest", 0));
         guidance.AddString("text", text);
+        guidance.AddString("caption",
+                           (Listi::LocationLeaf(path.String()) + " is inside " +
+                            Listi::LocationLeaf(location.archive))
+                               .c_str());
         origin.SendMessage(&guidance);
         return;
       }
       status_t s = B_OK;
+      BString handlerError;
       if (mode == "terminal" || mode == "command") {
         BString application =
             m->GetString("application", "/boot/system/apps/Terminal");
@@ -216,7 +262,10 @@ public:
         }
       } else {
         entry_ref ref;
-        s = get_ref_for_path(path, &ref);
+        if (openLink)
+          ref = linkTarget;
+        else
+          s = get_ref_for_path(path, &ref);
         if (s == B_OK) {
           BMessage refs(B_REFS_RECEIVED);
           refs.AddRef("refs", &ref);
@@ -227,8 +276,22 @@ public:
                 &editor);
             if (s == B_OK)
               s = be_roster->Launch(&editor, &refs);
-          } else
+          } else {
+            struct stat before {};
+            const bool ordinaryFile = mode == "open" && !package && !openLink &&
+                                      lstat(path.String(), &before) == 0 &&
+                                      S_ISREG(before.st_mode);
             s = be_roster->Launch(&ref);
+            if (ordinaryFile && s == B_LAUNCH_FAILED_EXECUTABLE) {
+              try {
+                if (Listi::OpenWithSession(path.String())
+                        .LaunchPreferredText(ref, before))
+                  return;
+              } catch (const std::exception &error) {
+                handlerError = error.what();
+              }
+            }
+          }
         }
       }
       if (s != B_OK && s != B_ALREADY_RUNNING) {
@@ -236,9 +299,14 @@ public:
         BMessenger origin;
         if (m->FindMessenger("origin", &origin) == B_OK)
           error.AddMessenger("origin", origin);
-        BString text("Could not open application: ");
-        text << strerror(s);
-        error.AddString("error", text);
+        BString message = LaunchFailure(mode, path, s);
+        if (!handlerError.IsEmpty())
+          message << " " << handlerError;
+        error.AddString("error", message);
+        if (mode == "open" || mode == "system")
+          error.AddString(
+              "caption",
+              ("Could not open " + Listi::LocationLeaf(path.String())).c_str());
         app.SendMessage(&error);
       }
     } catch (const Listi::Cancelled &) {

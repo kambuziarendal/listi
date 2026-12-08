@@ -3,6 +3,7 @@
 #include "ColumnRows.h"
 #include "AdaptiveColumnList.h"
 #include "FlatView.h"
+#include "PanelTools.h"
 #include "PaneModel.h"
 #include "CopyTextMenu.h"
 #include "FileClipboard.h"
@@ -13,6 +14,10 @@
 #include "MainWindowMenu.h"
 #include "NameFilter.h"
 #include "SearchWorker.h"
+#include "DisplayPathBytes.h"
+#include <FindDirectory.h>
+#include <Path.h>
+#include <ctime>
 #include "ReadWorker.h"
 #include "Shelf.h"
 #include "ShelfWindow.h"
@@ -43,7 +48,8 @@
 
 namespace Listi {
 namespace {
-constexpr uint32 kFilterChanged = 'flfc', kCollect = 'flcl', kDeliveryCheck = 'fldc';
+constexpr uint32 kFilterChanged = 'flfc', kCollect = 'flcl', kDeliveryCheck = 'fldc',
+                 kShowOriginal = 'rcso';
 
 // Let Haiku render and compare its native field types. Equal primary keys use
 // the original path rather than the order in which the worker found the files.
@@ -70,9 +76,19 @@ using FlatTextColumn = FlatColumn<BStringColumn, BStringField>;
 class FlatRow : public BRow {
 public:
   const SearchHit &hit;
-  FlatRow(const SearchHit &file, const std::string &name)
+  FlatRow(const SearchHit &file, const std::string &name, bool recent)
       : BRow(24), hit(file) {
     SetField(new FlatField<BStringField>(hit, name.c_str()), 0);
+    if (recent) {
+      SetField(new BStringField(DisplayPathBytes(hit.relativeFolder).c_str()), 1);
+      time_t modified = hit.modified;
+      struct tm local;
+      char stamp[32] = {};
+      if (localtime_r(&modified, &local))
+        strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
+      SetField(new BStringField(stamp), 2);
+      return;
+    }
     SetField(new FlatField<BStringField>(hit, hit.relativeFolder.c_str()), 1);
     const auto type = FileTypeKey(name);
     SetField(new FlatField<BStringField>(hit, type.empty() ? "—" : type.c_str()), 2);
@@ -113,14 +129,24 @@ public:
 };
 
 class FlatResults : public AdaptiveColumnList {
-  BButton *collect;
+  BButton *action;
   const int32 pane;
+  const bool recent;
 
 public:
-  FlatResults(BButton *action, int32 panel)
+  FlatResults(BButton *button, int32 panel, bool recentlyModified)
       : AdaptiveColumnList("flat results", B_WILL_DRAW | B_NAVIGABLE,
                         B_FANCY_BORDER),
-        collect(action), pane(panel) {
+        action(button), pane(panel), recent(recentlyModified) {
+    if (recent) {
+      SetSortingEnabled(false);
+      AddColumn(new BStringColumn("Name", 195, 90, 1000, B_TRUNCATE_MIDDLE), 0);
+      AddColumn(new BStringColumn("Original folder", 420, 120, 2000, B_TRUNCATE_MIDDLE), 1);
+      AddColumn(new BStringColumn("Date modified", 170, 155, 340, B_TRUNCATE_END), 2);
+      SetSelectionMode(B_SINGLE_SELECTION_LIST);
+      SetInvocationMessage(new BMessage(kInvoke));
+      return;
+    }
     AddColumn(new FlatTextColumn("Name", 230, 100, 1000, B_TRUNCATE_MIDDLE), 0);
     AddColumn(
         new FlatTextColumn("Subfolder", 180, 120, 1600, B_TRUNCATE_MIDDLE),
@@ -135,7 +161,7 @@ public:
   }
 
   void NotifyPreview() {
-    if (Window()) {
+    if (!recent && Window()) {
       BMessage changed(kPreviewSelection);
       changed.AddInt32("pane", pane);
       Window()->PostMessage(&changed);
@@ -172,6 +198,8 @@ public:
   }
 
   bool InitiateDrag(BPoint point, bool) override {
+    if (recent)
+      return false;
     try {
       const auto selected = SelectedEntries();
       BMessage drag = MakeFileDrag(selected.sources, selected.expectedSources);
@@ -188,10 +216,12 @@ public:
   }
   void SelectionChanged() override {
     BColumnListView::SelectionChanged();
-    collect->SetEnabled(CurrentSelection() != nullptr);
+    action->SetEnabled(CurrentSelection() != nullptr);
     NotifyPreview();
   }
 };
+
+enum class FlatKind { Directory, RecentPanel, RecentWindow };
 
 class FlatView : public BGroupView {
   struct File {
@@ -203,6 +233,8 @@ class FlatView : public BGroupView {
   const std::string rootPath;
   BMessenger owner;
   std::shared_ptr<Shelf> shelf;
+  const bool recent;
+  int32 pane;
   std::shared_ptr<std::atomic<int64>> generation =
       std::make_shared<std::atomic<int64>>(1);
   Listi::ReadWorker *worker = nullptr;
@@ -210,9 +242,9 @@ class FlatView : public BGroupView {
   std::unique_ptr<BMessageRunner> deliveryTimer;
   // Rows refer to these immutable scan hits. Growth must not invalidate them.
   std::deque<File> files;
-  BTextControl *filter;
+  BTextControl *filter = nullptr;
   BStringView *status, *shelfStatus;
-  BButton *stop, *collect;
+  BButton *stop, *collect, *back = nullptr;
   FlatResults *results;
   std::string needle, scanState = "Scanning…";
   ScanRows receivedRows;
@@ -228,11 +260,11 @@ class FlatView : public BGroupView {
   }
 
   void UpdateRow(File &file) {
-    const bool visible =
+    const bool visible = recent ||
         MatchesNameFilter(file.name.c_str(), needle.c_str()) ||
         MatchesNameFilter(file.hit.relativeFolder.c_str(), needle.c_str());
     if (visible && !file.row) {
-      file.row = new FlatRow(file.hit, file.name);
+      file.row = new FlatRow(file.hit, file.name, recent);
       results->AddRow(file.row);
     } else if (!visible && file.row) {
       results->RemoveRow(file.row);
@@ -250,7 +282,11 @@ class FlatView : public BGroupView {
     status->SetToolTip(text.c_str());
     collect->SetEnabled(results->CurrentSelection() != nullptr);
     stop->SetEnabled(scanning);
-    if (!scanning) deliveryTimer.reset();
+    if (!scanning) {
+      deliveryTimer.reset();
+      if (recent)
+        RetireReadWorker(worker);
+    }
   }
 
   void StartScan() {
@@ -273,6 +309,8 @@ class FlatView : public BGroupView {
     request.AddInt64("serial", generation->load());
     request.AddString("root", rootPath.c_str());
     request.AddBool("flat", true);
+    if (recent)
+      request.AddBool("recentlyModified", true);
     scanning = worker && deliveryTimer->InitCheck() == B_OK &&
                worker->PostMessage(&request) == B_OK;
     if (!scanning)
@@ -292,6 +330,8 @@ class FlatView : public BGroupView {
   }
 
   void Collect() {
+    if (!shelf)
+      return;
     auto selected = results->SelectedEntries();
     if (selected.sources.empty())
       return;
@@ -324,47 +364,58 @@ class FlatView : public BGroupView {
 
 public:
   FlatView(BMessenger target, std::shared_ptr<Shelf> collection,
-           const char *path, int32 pane)
-      : BGroupView("flat view", B_VERTICAL, 5), rootPath(path), owner(target),
-        shelf(std::move(collection)) {
+           const char *path, int32 panel, FlatKind kind = FlatKind::Directory)
+      : BGroupView(kind == FlatKind::RecentPanel ? "recently modified view" : "flat view", B_VERTICAL, 5),
+        rootPath(path), owner(target), shelf(std::move(collection)), recent(kind != FlatKind::Directory), pane(panel) {
     auto root = Line("flat root", (std::string("Folder: ") + path).c_str());
-    auto *modes = new BPopUpMenu("View");
-    for (int32 i = 0; i <= FlatMode; ++i) {
-      auto *choice = new BMessage(kGridMode);
-      choice->AddInt32("mode", i);
-      auto *item = new BMenuItem(ViewModeLabel(i), choice);
-      modes->AddItem(item);
-      item->SetTarget(owner);
-      item->SetMarked(i == FlatMode);
+    BView *display;
+    if (recent) {
+      root->SetText(("Recently modified: last seven days in " + rootPath).c_str());
+      root->SetToolTip(root->Text());
+      auto *refresh = new BButton("refresh recently modified", "Refresh", new BMessage(kRefresh));
+      display = refresh;
+    } else {
+      auto *modes = new BPopUpMenu("View");
+      for (int32 i = 0; i <= FlatMode; ++i) {
+        auto *choice = new BMessage(kGridMode);
+        choice->AddInt32("mode", i);
+        auto *item = new BMenuItem(ViewModeLabel(i), choice);
+        modes->AddItem(item);
+        item->SetTarget(owner);
+        item->SetMarked(i == FlatMode);
+      }
+      display = new BMenuField("flat display mode", "View:", modes);
     }
-    auto *display = new BMenuField("flat display mode", "View:", modes);
-    filter = new BTextControl("flat filter", "Filter:", "", nullptr);
-    filter->SetToolTip("Filter by file name or subfolder");
-    filter->SetModificationMessage(new BMessage(kFilterChanged));
-    filter->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH);
+    if (!recent) {
+      filter = new BTextControl("flat filter", "Filter:", "", nullptr);
+      filter->SetToolTip("Filter by file name or subfolder");
+      filter->SetModificationMessage(new BMessage(kFilterChanged));
+      filter->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH);
+    }
     status = Line("flat status", "");
     shelfStatus = Line("flat Shelf status", "");
     stop =
         new BButton("cancel flat scan", "Stop scan", new BMessage(kSearchStop));
-    collect = new BButton("add flat selection", "Add to Shelf",
-                          new BMessage(kCollect));
-    results = new FlatResults(collect, pane);
-    BLayoutBuilder::Group<>(this)
-        .SetInsets(5)
-        .AddGroup(B_HORIZONTAL, 8)
-        .Add(root)
-        .Add(display)
-        .End()
-        .AddGroup(B_HORIZONTAL, 8)
-        .Add(filter)
-        .Add(stop)
-        .End()
-        .Add(results)
-        .Add(status)
-        .AddGroup(B_HORIZONTAL, 8)
-        .Add(shelfStatus)
-        .Add(collect)
-        .End();
+    collect = recent ? new BButton("show original", "Show Original", new BMessage(kShowOriginal))
+                     : new BButton("add flat selection", "Add to Shelf", new BMessage(kCollect));
+    results = new FlatResults(collect, pane, recent);
+    BLayoutBuilder::Group<> layout(this);
+    layout.SetInsets(5);
+    layout.AddGroup(B_HORIZONTAL, 8).Add(root).Add(display).End();
+    if (filter)
+      layout.AddGroup(B_HORIZONTAL, 8).Add(filter).Add(stop).End();
+    layout.Add(results).Add(status);
+    auto actions = layout.AddGroup(B_HORIZONTAL, 8);
+    actions.Add(shelfStatus);
+    if (recent)
+      actions.Add(stop);
+    actions.Add(collect);
+    if (kind == FlatKind::RecentPanel) {
+      auto *close = new BMessage(kClosePanelPage);
+      close->AddInt32("pane", pane);
+      back = new BButton("back to folder", "Back to folder", close);
+      actions.Add(back);
+    }
     Colors();
   }
 
@@ -379,11 +430,15 @@ public:
 
   void AllAttached() override {
     BGroupView::AllAttached();
-    filter->SetTarget(this);
+    if (filter)
+      filter->SetTarget(this);
     stop->SetTarget(this);
     results->SetTarget(this);
     collect->SetTarget(this);
-    if (!worker)
+    if (recent)
+      static_cast<BButton *>(FindView("refresh recently modified"))->SetTarget(this);
+    if (back) back->SetTarget(Window());
+    if (!worker && (!recent || back))
       StartScan();
   }
 
@@ -396,12 +451,20 @@ public:
   void MessageReceived(BMessage *message) override {
     switch (message->what) {
     case kFlatView:
-      filter->MakeFocus();
+      if (filter)
+        filter->MakeFocus();
+      else
+        results->MakeFocus();
       break;
+    case kRecentlyModified:
+      pane = message->GetInt32("pane", pane);
+      [[fallthrough]];
     case kRefresh:
       StartScan();
       break;
     case kFilterChanged:
+      if (!filter)
+        break;
       needle = filter->Text();
       for (auto &file : files)
         UpdateRow(file);
@@ -415,7 +478,7 @@ public:
       break;
     case kFlatContext: {
       auto *first = results->CurrentSelection();
-      if (!first)
+      if (recent || !first)
         break;
       const auto selection = results->SelectedEntries();
       BPopUpMenu menu("Flat View file actions", false, false);
@@ -443,13 +506,30 @@ public:
     }
     case kInvoke: {
       auto *row = static_cast<FlatRow *>(results->FocusRow());
-      if (!row)
+      if (!row || (recent && !row->IsSelected()))
         break;
       if (!SameSearchEntry(row->hit)) {
         shelfStatus->SetText("The selected file changed. Refresh the view.");
         break;
       }
       Open(row->hit.path);
+      break;
+    }
+    case kShowOriginal: {
+      auto *row = static_cast<FlatRow *>(results->CurrentSelection());
+      if (!row)
+        break;
+      const auto &hit = row->hit;
+      BMessage reveal(kRevealSearch);
+      if (!SameSearchEntry(hit)) {
+        shelfStatus->SetText("The selected file changed. Refresh the view.");
+      } else if (reveal.AddInt32("pane", pane) != B_OK ||
+                 reveal.AddString("path", hit.path.c_str()) != B_OK ||
+                 reveal.AddInt64("device", hit.device) != B_OK ||
+                 reveal.AddInt64("node", hit.node) != B_OK ||
+                 owner.SendMessage(&reveal, (BHandler *)nullptr, 0) != B_OK) {
+        shelfStatus->SetText("Could not show the original file.");
+      }
       break;
     }
     case kOpenSystem:
@@ -512,6 +592,8 @@ public:
                       item.GetInt64("node", -1), item.GetString("folder", ""),
                       item.GetInt64("size", 0), item.GetInt64("date", 0)};
         std::string name = hit.path.substr(hit.path.find_last_of('/') + 1);
+        if (recent)
+          name = DisplayPathBytes(name);
         auto &file = files.emplace_back(File{std::move(hit), std::move(name)});
         UpdateRow(file);
       });
@@ -535,6 +617,9 @@ public:
       else if (skipped)
         scanState = "Incomplete: " + std::to_string(skipped) +
                     " entries or folders skipped.";
+      else if (message->GetBool("capped", false))
+        scanState = "Showing the newest " + std::to_string(files.size()) +
+                    " files; older matches were omitted.";
       else
         scanState = "Scan complete.";
       UpdateStatus();
@@ -550,6 +635,54 @@ public:
     }
   }
 };
+
+class RecentlyModifiedWindow : public BWindow {
+public:
+  RecentlyModifiedWindow(BMessenger owner, const char *home, int32 pane)
+      : BWindow(BRect(100, 90, 935, 620), "Recently modified",
+                B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
+        view(new FlatView(owner, nullptr, home, pane, FlatKind::RecentWindow)) {
+    BLayoutBuilder::Group<>(this, B_VERTICAL).Add(view);
+    AddShortcut('L', B_COMMAND_KEY, new BMessage(kRefresh), view);
+    AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
+    PostMessage(kRefresh, view);
+  }
+  void MessageReceived(BMessage *message) override {
+    if (message->what == kRecentlyModified) {
+      view->MessageReceived(message);
+      Activate();
+      return;
+    }
+    BWindow::MessageReceived(message);
+  }
+
+private:
+  FlatView *view;
+};
+
+bool RecentRoot(BPath &home) {
+  if (find_directory(B_USER_DIRECTORY, &home) == B_OK) return true;
+  PostMainWindowNotice("Could not find the home folder.");
+  return false;
+}
+}
+
+BView *CreateRecentlyModifiedView(BMessenger owner, int32 pane) {
+  BPath home;
+  if (!RecentRoot(home)) return nullptr;
+  return new FlatView(owner, nullptr, home.Path(), pane, FlatKind::RecentPanel);
+}
+
+void OpenRecentlyModified(BMessenger owner, BMessenger &window, int32 pane) {
+  BMessage reopen(kRecentlyModified);
+  reopen.AddInt32("pane", pane);
+  if (window.IsValid() && window.SendMessage(&reopen) == B_OK)
+    return;
+  BPath home;
+  if (!RecentRoot(home)) return;
+  auto *opened = new RecentlyModifiedWindow(owner, home.Path(), pane);
+  window = BMessenger(opened);
+  opened->Show();
 }
 
 Job FlatSelection(const BView &view) {

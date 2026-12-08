@@ -25,14 +25,11 @@ struct DirectoryFd {
   const int fd;
 };
 }
-BMessage LoadMessageStore(const std::string &file, bool noFollow) {
+std::vector<char> ReadMessageStoreBytes(const std::string &file, bool noFollow) {
   int fd = open(file.c_str(), O_RDONLY | (noFollow ? O_NOFOLLOW : 0) | O_NONBLOCK);
   if (fd < 0) {
-    if (errno == ENOENT) {
-      BMessage absent;
-      absent.what = 'none';
-      return absent;
-    }
+    if (errno == ENOENT)
+      return {};
     Fail();
   }
   struct stat st;
@@ -54,6 +51,11 @@ BMessage LoadMessageStore(const std::string &file, bool noFollow) {
     at += n;
   }
   close(fd);
+  return bytes;
+}
+BMessage DecodeMessageStore(const std::vector<char> &bytes) {
+  if (bytes.empty())
+    return BMessage('none');
   BMemoryIO input(bytes.data(), bytes.size());
   BMessage message;
   if (message.Unflatten(&input) != B_OK)
@@ -61,6 +63,9 @@ BMessage LoadMessageStore(const std::string &file, bool noFollow) {
   if (message.what == 'none')
     throw std::runtime_error("Invalid settings message.");
   return message;
+}
+BMessage LoadMessageStore(const std::string &file, bool noFollow) {
+  return DecodeMessageStore(ReadMessageStoreBytes(file, noFollow));
 }
 void SaveMessageStore(const std::string &file, const BMessage &message,
                       const struct stat *expected, struct stat *stored,

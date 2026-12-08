@@ -7,6 +7,7 @@
 #include <CardView.h>
 #include <memory>
 
+class BCheckBox;
 class BListView;
 class BMenu;
 class BMenuItem;
@@ -34,6 +35,7 @@ public:
   void ShowTreePath();
   void SetPlaces(const Listi::SavedPlaces &, bool writable);
   void UpdateLocation();
+  std::vector<std::string> OrderedRecentFolders() const;
   void RefreshShelf();
   bool ContextMenu(BView *target, BPoint point);
   bool HandleCommand(const BMessage &);
@@ -47,6 +49,7 @@ private:
   Listi::ShelfSnapshot renderedShelf;
   FolderTree *tree;
   BListView *favorites, *recentFolders, *shelfList;
+  BCheckBox *frequentFirst;
   BScrollView *favoriteScroll;
   BMenu *placesMenu;
   Listi::SavedPlaces places;

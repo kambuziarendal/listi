@@ -64,8 +64,22 @@ int main() {
   add("rollback", 0, 0, true, false, 1099193400);
   add("after", 0, 0, true, false, 1099195200);
   add("unrepresentable", 0, 0, true, false, INT64_MAX);
-  model.Filter(""); model.Select(1);
-  check(model.Summary().ModifiedDateRange() == "modified 2004-10-30 – 2004-10-31 + unknown dates",
+  add("unrepresentable-negative", 0, 0, true, false, INT64_MIN);
+  model.Filter("");
+  auto expectRange = [&](const char *expected, const char *label) {
+    const auto actual = model.Summary().ModifiedDateRange();
+    if (actual != expected)
+      fprintf(stderr, "%s: got [%s], expected [%s]\n", label, actual.c_str(), expected);
+    check(actual == expected, label);
+  };
+  model.SetSelection({"before", "after"}, "before");
+  expectRange("modified 2004-10-31", "both ends of the repeated midnight");
+  model.SetSelection({"rollback"}, "rollback");
+  expectRange("modified 2004-10-30", "interior instant falls on previous calendar day");
+  model.SetSelection({"unrepresentable", "unrepresentable-negative"}, "unrepresentable");
+  expectRange("modified date unknown", "extreme timestamps are not clamped calendar dates");
+  model.Select(1);
+  expectRange("modified 2004-10-30 – 2004-10-31 + unknown dates",
         "midnight rollback includes interior minimum and ignores unrepresentable times");
   puts("selection summary checks passed");
 }

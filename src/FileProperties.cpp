@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "FileProperties.h"
+#include "VirtualFile.h"
 #include "Utf8Prefix.h"
+#include "PlainUtf8.h"
 #include <Entry.h>
 #include <File.h>
 #include <FindDirectory.h>
@@ -70,44 +72,6 @@ bool Decode(const std::vector<uint8> &bytes, std::string &out) {
     out = std::to_string(value);
   return true;
 }
-bool ValidText(const std::string &text) {
-  // Reject malformed UTF-8 and invisible control characters, except text layout.
-  for (size_t i = 0; i < text.size();) {
-    uint8 c = text[i++];
-    if (c < 0x80) {
-      if ((c < 32 && c != '\n' && c != '\r' && c != '\t') || c == 127)
-        return false;
-      continue;
-    }
-    unsigned count;
-    uint32 code, min;
-    if (c >= 0xc2 && c <= 0xdf) {
-      count = 1;
-      code = c & 31;
-      min = 0x80;
-    } else if (c >= 0xe0 && c <= 0xef) {
-      count = 2;
-      code = c & 15;
-      min = 0x800;
-    } else if (c >= 0xf0 && c <= 0xf4) {
-      count = 3;
-      code = c & 7;
-      min = 0x10000;
-    } else
-      return false;
-    if (i + count > text.size())
-      return false;
-    while (count--) {
-      uint8 next = text[i++];
-      if ((next & 0xc0) != 0x80)
-        return false;
-      code = (code << 6) | (next & 63);
-    }
-    if (code < min || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
-      return false;
-  }
-  return true;
-}
 bool Text(FileAttribute &a) {
   switch (a.type) {
   case B_STRING_TYPE: {
@@ -120,7 +84,7 @@ bool Text(FileAttribute &a) {
       return false;
     std::string decoded(reinterpret_cast<const char *>(a.bytes.data()),
                         a.bytes.size() - 1);
-    if (!ValidText(decoded))
+    if (!ValidPlainUtf8(decoded))
       return false;
     a.text = std::move(decoded);
     return true;
@@ -145,6 +109,15 @@ bool Text(FileAttribute &a) {
   default:
     return false;
   }
+}
+constexpr size_t HexPreviewBytes = 32;
+std::string HexPreview(const uint8 *bytes, size_t count, bool truncated) {
+  std::ostringstream out;
+  out << "Hex:";
+  for (size_t i = 0; i < count; ++i)
+    out << ' ' << std::hex << std::setw(2) << std::setfill('0') << unsigned(bytes[i]);
+  if (truncated) out << " ...";
+  return out.str();
 }
 bool Equal(const FileAttribute &a, const FileAttribute &b) {
   return a.name == b.name && a.type == b.type && a.size == b.size &&
@@ -177,7 +150,7 @@ std::string AttributeTypeName(type_code type) {
   }
 }
 std::vector<uint8> EncodeAttribute(type_code type, const std::string &text) {
-  if (text.size() > MaxText || !ValidText(text))
+  if (text.size() > MaxText || !ValidPlainUtf8(text))
     throw std::runtime_error(
         "Value exceeds 4096 bytes or is not valid plain UTF-8 text.");
   if (type == B_STRING_TYPE) {
@@ -265,9 +238,19 @@ FileAttribute PropertySession::Attribute(const std::string &name) {
   Require(node.GetAttrInfo(name.c_str(), &info), "Read attribute information");
   a.type = info.type;
   a.size = info.size;
-  if (info.size < 0 || info.size > off_t(MaxValue)) {
-    a.text = "Large value: inspection only";
+  if (info.size < 0) {
+    a.text = "Size unknown; no preview";
     return a;
+  }
+  if (info.size > off_t(MaxValue)) {
+    uint8 prefix[HexPreviewBytes];
+    attr_info after;
+    if (node.ReadAttr(name.c_str(), info.type, 0, prefix, sizeof(prefix)) == sizeof(prefix) &&
+        node.GetAttrInfo(name.c_str(), &after) == B_OK && after.type == info.type && after.size == info.size)
+      a.text = HexPreview(prefix, sizeof(prefix), true);
+    else
+      a.text = "Preview unavailable; refresh to check again";
+    return a; // A partial preview is never an editable value.
   }
   a.bytes.resize(info.size);
   if (info.size && node.ReadAttr(name.c_str(), info.type, 0, a.bytes.data(),
@@ -279,16 +262,9 @@ FileAttribute PropertySession::Attribute(const std::string &name) {
   if (after.type != info.type || after.size != info.size)
     throw std::runtime_error("Attribute changed while reading. Refresh again.");
   a.editable = Text(a) && !Reserved(name);
-  if (a.text.empty() && !a.editable) {
-    std::ostringstream out;
-    out << "Hex:";
-    for (size_t i = 0; i < std::min<size_t>(32, a.bytes.size()); ++i)
-      out << ' ' << std::hex << std::setw(2) << std::setfill('0')
-          << unsigned(a.bytes[i]);
-    if (a.bytes.size() > 32)
-      out << " ...";
-    a.text = out.str();
-  }
+  if (a.text.empty() && !a.editable)
+    a.text = HexPreview(a.bytes.data(), std::min(HexPreviewBytes, a.bytes.size()),
+                        a.bytes.size() > HexPreviewBytes);
   return a;
 }
 std::string LocalFileDate(int64 seconds) {
@@ -492,7 +468,7 @@ PropertySnapshot PropertySession::Read() {
   return result;
 }
 void ValidateAttributeName(const std::string &name) {
-  if (name.empty() || name.size() >= B_ATTR_NAME_LENGTH || !ValidText(name) ||
+  if (name.empty() || name.size() >= B_ATTR_NAME_LENGTH || !ValidPlainUtf8(name) ||
       name.find_first_of("\n\r\t") != std::string::npos || Reserved(name))
     throw std::runtime_error(
         "Choose an ordinary attribute name. Native system attributes are read-only here.");
@@ -523,14 +499,19 @@ std::optional<FileAttribute> PropertySession::Inspect(const std::string &name,
   return value;
 }
 
-void PropertySession::Change(const FileAttribute *expected,
-                             const std::string &name, type_code type,
-                             const std::vector<uint8> *bytes, bool remove) {
+struct stat PropertySession::Change(const FileAttribute *expected,
+                                    const std::string &name, type_code type,
+                                    const std::vector<uint8> *bytes, bool remove,
+                                    const struct stat *revision) {
+  if (expected && type != expected->type)
+    throw std::runtime_error("Existing attribute types cannot be changed here.");
   ValidateAttributeName(name);
   NodeLock lock(node);
   Guard();
   struct stat st;
   Require(node.GetStat(&st), "Read file mode");
+  if (revision && !SameLocalRevision(*revision, st))
+    throw std::runtime_error("File changed since the preview. Reopen it.");
   if (!(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)))
     throw std::runtime_error("Link and special-file attributes are read-only.");
   attr_info info;
@@ -609,6 +590,16 @@ void PropertySession::Change(const FileAttribute *expected,
         "Cannot flush metadata recovery record. Nothing changed. Record: " +
         recovery);
   Guard();
+  if (revision) {
+    struct stat now;
+    Require(node.GetStat(&now), "Recheck file revision");
+    if (!SameLocalRevision(*revision, now)) {
+      // No mutation was attempted, so the old snapshot must not be offered
+      // as recovery for someone else's newer edit.
+      unlink(recovery.c_str());
+      throw std::runtime_error("The file changed since the preview. No attribute was written by this step.");
+    }
+  }
   if (expected && !Equal(*expected, Attribute(name)))
     throw std::runtime_error(
         "Attribute changed before saving. Recovery record: " + recovery);
@@ -630,8 +621,17 @@ void PropertySession::Change(const FileAttribute *expected,
       }
       if (verified) {
         Guard();
+        if (revision) {
+          struct stat after;
+          Require(node.GetStat(&after), "Verify file revision");
+          // An attribute write is allowed to advance only the change time.
+          st.st_ctim = after.st_ctim;
+          if (!SameLocalRevision(st, after))
+            throw std::runtime_error("The file changed during the attribute write.");
+          st = after;
+        }
         unlink(recovery.c_str());
-        return;
+        return st;
       }
     }
   } catch (
@@ -646,11 +646,14 @@ void PropertySession::Change(const FileAttribute *expected,
 void PropertySession::Save(const FileAttribute *expected,
                            const std::string &name, type_code type,
                            const std::string &text) {
-  if (expected && type != expected->type)
-    throw std::runtime_error(
-        "Existing attribute types cannot be changed here.");
   auto bytes = EncodeAttribute(type, text);
   Change(expected, name, type, &bytes, false);
+}
+struct stat PropertySession::SaveAtRevision(const FileAttribute *expected,
+    const std::string &name, type_code type, const std::string &text,
+    const struct stat &revision) {
+  const auto bytes = EncodeAttribute(type, text);
+  return Change(expected, name, type, &bytes, false, &revision);
 }
 void PropertySession::Remove(const FileAttribute &expected) {
   Change(&expected, expected.name, expected.type, nullptr, true);

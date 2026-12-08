@@ -34,6 +34,7 @@
 #include <MenuField.h>
 #include <MenuItem.h>
 #include <NodeMonitor.h>
+#include <SeparatorItem.h>
 #include <StringView.h>
 #include <TextControl.h>
 #include <TextView.h>
@@ -104,6 +105,160 @@ static void SetHistorySettings(const BMessage &settings) {
   historySettings = settings;
 }
 
+// Inspect actual native menu rows, not FindItem alone: its recursive search
+// could hide a duplicate or find a command in the wrong menu.
+static void CollectActions(BMenu &menu, std::map<uint32, BMenuItem *> &found) {
+  assert(menu.CountItems() > 0);
+  bool previousSeparator = true;
+  for (int32 i = 0; i < menu.CountItems(); ++i) {
+    auto *item = menu.ItemAt(i);
+    if (dynamic_cast<BSeparatorItem *>(item)) {
+      assert(!previousSeparator && i + 1 < menu.CountItems());
+      previousSeparator = true;
+      continue;
+    }
+    previousSeparator = false;
+    if (auto *sub = item->Submenu())
+      CollectActions(*sub, found);
+    else {
+      assert(item->Message());
+      assert(found.emplace(item->Message()->what, item).second);
+    }
+  }
+}
+
+static void CheckMenuPlacement() {
+  auto *window = new BWindow(BRect(0, 0, 560, 400), "Menu placement",
+                             B_TITLED_WINDOW, 0);
+  auto *bar = new MainWindowMenu();
+  window->AddChild(bar);
+  auto verify = [&](const std::map<uint32, bool> &overrides) {
+    for (const char *name : {"Files", "Listi"}) {
+      auto *root = bar->FindItem(name)->Submenu();
+      std::map<uint32, BMenuItem *> found;
+      CollectActions(*root, found);
+      for (const auto &spec : Listi::MenuCommands()) {
+        if (strcmp(name, spec.menu))
+          continue;
+        auto it = found.find(spec.command);
+        assert(it != found.end());
+        auto *item = it->second;
+        assert(item->Target() == window);
+        const auto choice = overrides.find(spec.command);
+        const bool direct = choice == overrides.end() ? spec.defaultDirect : choice->second;
+        assert((item->Menu() == root) == direct);
+        if (!direct)
+          assert(!strcmp(item->Menu()->Name(), spec.group));
+        uint32 modifiers;
+        assert(std::toupper(item->Shortcut(&modifiers)) == std::toupper(spec.shortcut));
+        assert((modifiers & ~B_COMMAND_KEY) == spec.modifiers);
+        if (spec.shortcut)
+          assert(window->HasShortcut(spec.shortcut, spec.modifiers | B_COMMAND_KEY));
+        found.erase(it);
+      }
+      assert(found.empty());
+    }
+  };
+
+  verify({});
+  // Before grouping: 47 Files and 25 Listi first-level choices excluding
+  // separators. Even counting all rows, the new defaults must be shorter.
+  assert(bar->FindItem("Files")->Submenu()->CountItems() < 47);
+  assert(bar->FindItem("Listi")->Submenu()->CountItems() < 25);
+  auto *link = bar->FindItem(kCreateLink);
+  assert(link && !strcmp(link->Menu()->Name(), "File tools"));
+  uint32 modifiers;
+  assert(std::toupper(link->Shortcut(&modifiers)) == 'L' && (modifiers & B_SHIFT_KEY));
+
+  bar->SetFileActions(0, false, false, false, "Undo test move", 813, "", 0);
+  bar->SetTransferDirection(nullptr);
+  std::map<uint32, bool> choices{{kCreateLink, true}, {kUndoFileAction, false},
+                                 {kPreferences, false}, {kCopy, true}};
+  bar->SetMenuPlacement(choices);
+  verify(choices);
+  auto *files = bar->FindItem("Files")->Submenu();
+  assert(files->FindItem(kCreateLink)->Menu() == files);
+  auto *undo = files->FindItem(kUndoFileAction);
+  assert(undo->IsEnabled() && !strcmp(undo->Label(), "Undo test move") &&
+         undo->Message()->GetInt64("displayedHistoryStep", 0) == 813);
+  assert(!files->FindItem(kCopy)->IsEnabled());
+  assert(!files->FindItem(kClipboardSaveText)->IsEnabled());
+
+  // Fully promoted and fully grouped layouts must not leave empty groups
+  // or separators. Returning to defaults moves the link back to its group.
+  for (bool direct : {true, false}) {
+    for (const auto &spec : Listi::MenuCommands())
+      choices[spec.command] = direct;
+    bar->SetMenuPlacement(choices);
+    verify(choices);
+  }
+  bar->SetMenuPlacement({});
+  verify({});
+  assert(files->FindItem("Create symbolic link...") == link);
+  assert(!strcmp(link->Menu()->Name(), "File tools"));
+
+  auto *rename = files->FindItem(kRename);
+  rename->SetShortcut('J', B_COMMAND_KEY | B_SHIFT_KEY);
+  bar->SetMenuPlacement({{kRename, false}, {kCreateLink, true}});
+  assert(files->FindItem("Create symbolic link...") == link && link->Menu() == files);
+  assert(files->FindItem(kRename) == rename && rename->Menu() != files);
+  assert(window->HasShortcut('J', B_COMMAND_KEY | B_SHIFT_KEY));
+  assert(!window->HasShortcut('R', B_COMMAND_KEY));
+  window->Quit();
+}
+
+// Run this step on the real browser looper. MouseDown starts Haiku's native
+// menu tracking thread; the looper remains locked during the two updates so
+// a fast or slow guest cannot close the menu between them.
+class TrackedMenuEdit : public BHandler {
+public:
+  void MessageReceived(BMessage *request) override {
+    auto *window = static_cast<BWindow *>(Looper());
+    auto *bar = window->KeyMenuBar();
+    auto *files = bar->FindItem("Files")->Submenu();
+    bar->MouseDown(BPoint(5, 5));
+    Preferences original, first, latest;
+    first.menuPlacement[kCreateLink] = true;
+    latest.menuPlacement[kProperties] = true;
+    auto firstEdit = first.SharedChanges(&original);
+    auto nextEdit = latest.SharedChanges(&first);
+    window->MessageReceived(&firstEdit);
+    assert(files->FindItem(kCreateLink)->Menu() != files);
+    window->MessageReceived(&nextEdit);
+    assert(files->FindItem(kProperties)->Menu() != files);
+    request->SendReply(B_REPLY);
+  }
+};
+
+static void CheckPlacementDuringTracking() {
+  auto *window = CreateMainWindow(Preferences{}, {}, {}, false, {}, false);
+  TrackedMenuEdit edit;
+  window->AddHandler(&edit);
+  BMessenger target(&edit);
+  window->Show();
+  BMessage start('tmEd'), reply;
+  assert(target.SendMessage(&start, &reply, 3000000, 3000000) == B_OK && reply.what == B_REPLY);
+  const bigtime_t deadline = system_time() + 5000000;
+  while (true) {
+    assert(window->Lock());
+    auto *bar = window->KeyMenuBar();
+    auto *files = bar->FindItem("Files")->Submenu();
+    if (files->FindItem(kProperties)->Menu() == files) {
+      assert(files->FindItem(kCreateLink)->Menu() != files);
+      window->RemoveHandler(&edit);
+      window->Quit();
+      return;
+    }
+    // Dismiss, never invoke an item. The owner must process Haiku's own
+    // menus-ended notification before the new placement is observable.
+    const char escape = B_ESCAPE;
+    bar->KeyDown(&escape, 1);
+    window->Unlock();
+    assert(system_time() < deadline);
+    snooze(20000);
+  }
+}
+
 static void CheckFunctionButtons() {
   MainWindowMenu menu;
   auto *recovery = menu.FindItem(kReviewRecovery);
@@ -153,11 +308,22 @@ static void CheckToolPlacement(BWindow *window) {
   auto *top = window->FindView("top workspace tools");
   auto *bottom = window->FindView("bottom workspace tools");
   auto *bank = window->FindView("workspace action buttons");
-  auto *transfer = window->FindView("panel transfer target");
-  assert(top && bottom && bank && transfer && transfer->Parent() == top &&
-         bottom->CountChildren() == 2);
-  auto *command = dynamic_cast<BTextControl *>(bottom->ChildAt(1));
+  assert(!window->FindView("panel transfer target"));
+  assert(top && bottom && bank && bank->Parent() == bottom);
+  BTextControl *command = nullptr;
+  for (int32 i = 0; auto *child = bottom->ChildAt(i); ++i) {
+    auto *field = dynamic_cast<BTextControl *>(child);
+    if (field && field->Label() && std::string(field->Label()) == "Command:") command = field;
+  }
   assert(command);
+  // A dock also owns optional selection actions and custom toolbar containers;
+  // they must occupy no visible space in this default layout.
+  auto checkDock = [&](BView *dock) {
+    for (int32 i = 0; auto *child = dock->ChildAt(i); ++i) {
+      if (child != bank && child != command)
+        assert(child->IsHidden(child));
+    }
+  };
   command->SetText("echo retained draft");
   for (bool above : {true, false}) {
     WorkspaceLayout layout;
@@ -172,13 +338,14 @@ static void CheckToolPlacement(BWindow *window) {
     window->MessageReceived(&apply);
     auto *target = above ? top : bottom;
     auto *empty = above ? bottom : top;
-    assert(target->CountChildren() == (above ? 3 : 2) &&
-           empty->CountChildren() == (above ? 0 : 1));
+    checkDock(target);
+    checkDock(empty);
+    assert(bank->Parent() != empty && command->Parent() != empty);
     assert(target->GetLayout()->ItemAt(0)->View() == bank && bank->Parent() == target &&
            command->Parent() == target);
     assert(std::string(command->Text()) == "echo retained draft");
     assert(!command->IsHidden(target) && !target->IsHidden(target));
-    assert(empty->IsHidden(empty) == above);
+    assert(empty->IsHidden(empty));
   }
 
   auto *menu = static_cast<BMenuBar *>(window->FindView("menu"));
@@ -421,8 +588,27 @@ static void CheckFloatingInspector(BApplication &app) {
 }
 
 static void CheckWindowCLIQuit(BApplication &app) {
-  auto *window = CreateMainWindow(Preferences{}, BMessenger{}, {}, false, {}, false);
-  auto *other = CreateMainWindow(Preferences{}, BMessenger{}, {}, false, {}, false);
+  char temp[] = "/tmp/Listi-cli-quit-XXXXXX";
+  assert(mkdtemp(temp));
+  const auto root = std::filesystem::canonical(temp);
+  const std::string left = (root / "owner-left").string();
+  const std::string right = (root / "owner-right").string();
+  const std::string independent = (root / "survivor-left").string();
+  for (const auto &folder : {left, right, independent})
+    assert(std::filesystem::create_directory(folder));
+  Preferences prefs;
+  prefs.workspace = Workspace::tviskipt;
+  auto *window = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  auto *other = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  auto pane = [](BWindow &browser, int side) -> Pane & {
+    auto *panel = dynamic_cast<Listi::PanelTools *>(browser.FindView(
+        side == 0 ? "first panel tools" : "second panel tools"));
+    assert(panel && panel->Current() == Listi::PanelPage::Files);
+    return panel->Files();
+  };
+  pane(*window, 0).Navigate(left.c_str());
+  pane(*window, 1).Navigate(right.c_str());
+  pane(*other, 0).Navigate(independent.c_str());
   auto startCLI = [](BWindow &owner, uint32 action, int lister) {
     BMessage open(action);
     open.AddInt32("terminal lister", lister);
@@ -431,40 +617,86 @@ static void CheckWindowCLIQuit(BApplication &app) {
   BMessenger owner(window), survivor(other), detached;
   window->Show();
   other->Show();
+  auto wait = [&](const char *step, auto condition) {
+    for (int i = 0; i < 250; ++i) {
+      if (condition()) {
+        fprintf(stderr, "PASS CLI quit: %s\n", step);
+        return;
+      }
+      snooze(20000);
+    }
+    fprintf(stderr, "FAIL CLI quit: %s\n", step);
+    for (auto target : {owner, detached, survivor}) {
+      if (target.LockTargetWithTimeout(500000) != B_OK) {
+        fprintf(stderr, "  window missing or busy\n");
+        continue;
+      }
+      BLooper *looper = nullptr;
+      target.Target(&looper);
+      auto &browser = *static_cast<BWindow *>(looper);
+      auto *notice = dynamic_cast<BTextView *>(browser.FindView("operation attention text"));
+      fprintf(stderr, "  %s; notice=%s\n", browser.Title(), notice ? notice->Text() : "");
+      for (int side : {0, 1}) {
+        auto *cli = dynamic_cast<Listi::TerminalPanel *>(browser.FindView(Listi::TerminalName(side)));
+        if (cli)
+          fprintf(stderr, "    %s active=%d visible=%d start='%s'\n", cli->Name(),
+                  cli->Active(), !cli->IsHidden(), cli->StartFolder().c_str());
+      }
+      looper->Unlock();
+    }
+    assert(false && "Timed out waiting for CLI quit state");
+  };
+  auto ready = [&](BWindow &browser, int side, const std::string &path) {
+    if (browser.LockWithTimeout(500000) != B_OK)
+      return false;
+    auto &files = pane(browser, side);
+    const bool ok = files.Path() == path && files.LocationValid() && !files.IsScanning();
+    browser.Unlock();
+    return ok;
+  };
+  wait("fixture folders are listed in all three Files panes", [&] {
+    return ready(*window, 0, left) && ready(*window, 1, right) && ready(*other, 0, independent);
+  });
+  // Keep the original concurrent starts on independent window loopers.
   startCLI(*window, Listi::kLeftCLI, 0);
   startCLI(*window, Listi::kShowFloatingTerminal, 1);
   startCLI(*other, Listi::kLeftCLI, 0);
 
-  auto wait = [](auto condition) {
-    for (int i = 0; i < 250; ++i) {
-      if (condition())
-        return;
-      snooze(20000);
-    }
-    assert(false && "Timed out waiting for CLI quit state");
-  };
-  auto findWindow = [&](const std::string &title, bool prefix = false) {
+  auto findWindow = [&](const std::string &title) {
     for (int32 i = 0; i < app.CountWindows(); ++i) {
       auto *candidate = app.WindowAt(i);
-      if (candidate && candidate->Title() && (prefix ? std::string(candidate->Title()).find(title) == 0 : candidate->Title() == title))
-        return BMessenger(candidate);
+      if (!candidate)
+        continue;
+      BMessenger target(candidate);
+      if (target.LockTargetWithTimeout(0) != B_OK)
+        continue;
+      const bool matches = candidate->Title() && title == candidate->Title();
+      candidate->Unlock();
+      if (matches)
+        return target;
     }
     return BMessenger{};
   };
-  auto hasCLI = [](BMessenger target, int lister) {
+  auto hasCLI = [](BMessenger target, int lister, const std::string &folder) {
     if (target.LockTargetWithTimeout(500000) != B_OK)
       return false;
     BLooper *looper = nullptr;
     target.Target(&looper);
+    auto &browser = *static_cast<BWindow *>(looper);
     auto *terminal = dynamic_cast<Listi::TerminalPanel *>(
-        static_cast<BWindow *>(looper)->FindView(Listi::TerminalName(lister)));
-    const bool active = terminal && terminal->Active() && !terminal->IsHidden();
+        browser.FindView(Listi::TerminalName(lister)));
+    const bool active = terminal && terminal->Active() && !terminal->IsHidden() &&
+                        terminal->StartFolder() == folder;
     looper->Unlock();
     return active;
   };
-  wait([&] {
-    detached = findWindow(std::string(Listi::TerminalName(1)) + " | Tab 1: ", true);
-    return hasCLI(owner, 0) && hasCLI(detached, 1) && hasCLI(survivor, 0);
+  wait("owner left shell active and visible in owner-left", [&] { return hasCLI(owner, 0, left); });
+  wait("owner right shell detached from Tab 1 in owner-right", [&] {
+    detached = findWindow(std::string(Listi::TerminalName(1)) + " | Tab 1: owner-right");
+    return hasCLI(detached, 1, right);
+  });
+  wait("independent left shell active and visible in survivor-left", [&] {
+    return hasCLI(survivor, 0, independent);
   });
 
   auto withTabs = [](BMessenger target, auto action) {
@@ -496,13 +728,13 @@ static void CheckWindowCLIQuit(BApplication &app) {
   const auto tabsIntact = [&](BWindow &, Listi::FolderTabs &tabs) {
     return tabs.Count() == 12 && tabs.CanReopen() && tabs.ActiveId() == activeTab;
   };
-  assert(hasCLI(owner, 0) && hasCLI(detached, 1) && hasCLI(survivor, 0));
+  assert(hasCLI(owner, 0, left) && hasCLI(detached, 1, right) && hasCLI(survivor, 0, independent));
   puts("Tab overflow and background close leave docked and detached CLIs active");
 
   for (int answer : {0, 1}) {
     assert(owner.SendMessage(B_QUIT_REQUESTED) == B_OK);
     BMessenger alert;
-    wait([&] {
+    wait(answer == 0 ? "Cancel dialog presented" : "Confirm dialog presented", [&] {
       alert = findWindow("Close CLI sessions?");
       return alert.IsValid();
     });
@@ -515,21 +747,25 @@ static void CheckWindowCLIQuit(BApplication &app) {
            (answer == 0 ? "Cancel" : "Close CLI and window"));
     assert(dialog->ButtonAt(answer)->Invoke() == B_OK);
     looper->Unlock();
-    wait([&] { return !alert.IsValid(); });
+    wait(answer == 0 ? "Cancel dialog dismissed" : "Confirm dialog dismissed", [&] { return !alert.IsValid(); });
     if (answer == 0) {
-      assert(hasCLI(owner, 0) && hasCLI(detached, 1) && hasCLI(survivor, 0));
+      assert(hasCLI(owner, 0, left) && hasCLI(detached, 1, right) && hasCLI(survivor, 0, independent));
       assert(withTabs(owner, tabsIntact));
     }
   }
-  wait([&] { return !owner.IsValid() && !detached.IsValid(); });
-  assert(hasCLI(survivor, 0));
+  wait("confirmed owner and detached window closed", [&] { return !owner.IsValid() && !detached.IsValid(); });
+  assert(hasCLI(survivor, 0, independent));
   assert(other->Lock());
   other->Quit();
+  for (const auto &folder : {left, right, independent, root.string()})
+    assert(rmdir(folder.c_str()) == 0);
   puts("Window quit: Cancel preserves CLIs; confirm closes this window's CLIs only");
 }
 
 int main(int argc, char **argv) {
   BApplication app("application/x-vnd.Listi-MainWindowRoutingTest");
+  CheckMenuPlacement();
+  CheckPlacementDuringTracking();
   CheckFunctionButtons();
   auto *window = CreateMainWindow(Preferences{}, BMessenger{}, {}, false, {}, false);
   CheckToolPlacement(window);
@@ -1010,6 +1246,54 @@ int main(int argc, char **argv) {
   assert(std::filesystem::copy_file(marker, compareMarker));
   rightPane->Navigate(compareTarget);
   waitFor([&] { return !rightPane->IsScanning(); });
+  // Invoke the actual routing controls on the opposite side from the
+  // previous source. Neither opening nor leaving the tool is a folder visit.
+  const int32 beforeRecent = app.CountWindows();
+  for (auto *host : {right, left}) {
+    auto *other = host == right ? left : right;
+    const auto priorPage = other->Current();
+    const std::string originalPath = host->Files().Path();
+    const std::string otherPath = other->Files().Path();
+    const auto otherSelection = other->Files().Selected();
+    if (host == right) {
+      auto *go = dynamic_cast<BMenuField *>(host->Files().FindView("go"));
+      auto *entry = go ? go->Menu()->FindItem("Recently modified") : nullptr;
+      assert(entry && static_cast<BInvoker *>(entry)->Invoke() == B_OK);
+    } else {
+      auto *entry = dynamic_cast<BButton *>(host->Files().FindView("recently modified"));
+      assert(entry && entry->Invoke() == B_OK);
+    }
+    waitFor([&] {
+      auto *view = host->FindView("recently modified view");
+      return view && !view->IsHidden() && view->FindView("flat results");
+    });
+    assert(app.CountWindows() == beforeRecent);
+    assert(other->Current() == priorPage && otherPath == other->Files().Path());
+    auto *back = dynamic_cast<BButton *>(host->FindView("back to folder"));
+    assert(back && back->Invoke() == B_OK);
+    waitFor([&] { return host->Current() == Page::Files; });
+    assert(originalPath == host->Files().Path() && otherPath == other->Files().Path());
+    assert(other->Files().Selected() == otherSelection);
+  }
+  auto *goRight = dynamic_cast<BMenuField *>(rightPane->FindView("go"));
+  auto *separate = goRight ? goRight->Menu()->FindItem("Recently modified in separate window") : nullptr;
+  assert(separate && static_cast<BInvoker *>(separate)->Invoke() == B_OK);
+  BWindow *recentWindow = nullptr;
+  waitFor([&] {
+    for (int32 i = 0; i < app.CountWindows(); ++i) {
+      auto *candidate = app.WindowAt(i);
+      if (candidate && !strcmp(candidate->Title(), "Recently modified")) {
+        recentWindow = candidate;
+        return true;
+      }
+    }
+    return false;
+  });
+  assert(app.CountWindows() == beforeRecent + 1);
+  assert(left->Current() == Page::Files && right->Current() == Page::Files);
+  assert(recentWindow->Lock());
+  recentWindow->Quit();
+  puts("Recently modified opens and returns in either lister; the separate command opens only a window");
   for (int focus = 0; focus < 2; ++focus) {
     send(kCompareFolders);
     BWindow *dialog = nullptr;
@@ -1453,8 +1737,9 @@ int main(int argc, char **argv) {
   assert(stat(elsewhere.c_str(), &alternateFolder) == 0);
   assert(displayedFolder.st_dev == alternateFolder.st_dev &&
          displayedFolder.st_ino != alternateFolder.st_ino);
-  auto *jobHistory = dynamic_cast<BTextView *>(window->FindView("history"));
-  assert(jobHistory);
+  auto *recentEvents = dynamic_cast<BListView *>(window->FindView("recent events"));
+  auto *attention = dynamic_cast<BTextView *>(window->FindView("operation attention text"));
+  assert(recentEvents && attention);
   // Exercise the same selection, inline prompt and queue as the Rename action.
   for (const bool directory : {false, true}) {
     const std::string oldLeaf = directory ? "ui-folder" : "ui-file";
@@ -1512,19 +1797,14 @@ int main(int argc, char **argv) {
     send(test.command);
     auto *accept = promptButton(test.button);
     assert(accept);
-    const std::string previousJobs = jobHistory->Text();
+    const int32 previousEvents = recentEvents->CountItems();
     FixtureFolderIdentity accepted(test.acceptance, "destinationNode",
                                    displayedFolder.st_ino, alternateFolder.st_ino);
     window->AddFilter(&accepted);
     assert(accept->Invoke() == B_OK);
     waitFor([&] {
-      std::string current = jobHistory->Text();
-      if (!accepted.seen || current.size() <= previousJobs.size())
-        return false;
-      // Recent activity puts new notices above the existing history.
-      const size_t newBytes = current.size() - previousJobs.size();
-      return current.compare(newBytes, previousJobs.size(), previousJobs) == 0 &&
-             current.find("destination changed") < newBytes;
+      return accepted.seen && recentEvents->CountItems() > previousEvents &&
+             std::string(attention->Text()).find("destination changed") != std::string::npos;
     });
     assert(window->RemoveFilter(&accepted));
     waitFor([&] { return !pane->IsScanning(); });

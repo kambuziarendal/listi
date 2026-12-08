@@ -13,6 +13,7 @@ class SavedPlaces;
 struct PaneContextMenuResult {
   BMessage command{uint32(0)};
   std::map<std::string, NodeIdentity> shelfSources;
+  std::optional<Job> conversion;
 };
 
 // Show the popup and validate its choice against the live pane state before

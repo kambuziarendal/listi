@@ -1,9 +1,13 @@
+#include <Screen.h>
 // SPDX-License-Identifier: MIT
 #include "AdaptiveScrollView.h"
 #include "ColumnRows.h"
 #include "PropertiesWindow.h"
 #include "FileProperties.h"
 #include "FolderSize.h"
+#include "ViewVisibility.h"
+#include <StringForSize.h>
+#include <Font.h>
 #include "PathList.h"
 #include "ThemeTextView.h"
 #include "Utf8Prefix.h"
@@ -34,21 +38,31 @@ constexpr uint32 kRefresh = 'prrf', kEdit = 'pred', kNew = 'prnw',
                  kSave = 'prsv', kRemove = 'prrm', kDiscard = 'prdc',
                  kPermissions = 'prpm', kFinished = 'prdn', kCanQuit = 'prcq';
 constexpr uint32 kMeasureSize = 'prsz', kSizeFinished = 'prsf',
-                 kSizeOmissions = 'prso', kSizeBreakdown = 'prsb';
+                 kEmptyChildren = 'prec', kSizeOmissions = 'prso', kSizeBreakdown = 'prsb', kAdvanced = 'prad';
 std::mutex windowsMutex;
 std::vector<BMessenger> propertyWindows;
+class ByteCountColumn : public BSizeColumn {
+public:
+  ByteCountColumn() : BSizeColumn("Bytes", 72, 50, 220) {}
+  void DrawField(BField *field, BRect rect, BView *view) override {
+    const auto size = static_cast<BSizeField *>(field)->Size();
+    if (size >= 0)
+      DrawString(std::to_string(size).c_str(), view, rect);
+  }
+};
 struct AttributeRow : BRow {
   FileAttribute value;
   explicit AttributeRow(const FileAttribute &a) : BRow(23), value(a) {
     SetField(new BStringField(a.name.c_str()), 0);
     SetField(new BStringField(AttributeTypeName(a.type).c_str()), 1);
+    SetField(new BSizeField(a.size), 2);
     std::string preview = a.text;
     for (char &c : preview)
       if (c == '\n' || c == '\r' || c == '\t')
         c = ' ';
     if (preview.size() > 200)
       preview = preview.substr(0, Utf8PrefixBytes(preview, 200)) + "...";
-    SetField(new BStringField(preview.c_str()), 2);
+    SetField(new BStringField(preview.c_str()), 3);
   }
 };
 constexpr uint32 kMakeSearchable = 'mkix', kComment = 'prcm';
@@ -81,13 +95,19 @@ class PropertiesWindow : public BWindow {
   BMenuField *typeField;
   BButton *save, *remove, *discard, *edit, *create, *refresh, *apply;
   BButton *showColumn, *index, *comment;
-  BGroupView *sizeGroup;
+  BGroupView *sizeGroup, *editor;
+  BStringView *folderName, *created, *modified;
+  BButton *advanced;
+  bool expanded = false;
   BButton *measureSize, *showOmissions, *showBreakdown;
+  BButton *showEmpty;
+  ThemeTextView *emptyFolders;
+  BView *emptyScroll;
   ThemeTextView *breakdown;
   BView *breakdownScroll;
   ThemeTextView *omittedPaths;
   BView *omissionScroll;
-  BStringView *sizeTotal, *sizeExclusions;
+  BStringView *sizeTotal, *sizeCounts, *sizeExclusions;
   std::shared_ptr<SizeDelivery> sizeScan;
   bool discardSizeScan = false;
   bool busy = false, creating = false, confirmRemove = false;
@@ -128,13 +148,19 @@ class PropertiesWindow : public BWindow {
   }
   void SizeStatus(const std::string &total, const std::string &exclusions = {},
                   const std::string &omissions = {},
-                  const std::string &children = {}) {
+                  const std::string &children = {}, const std::string &empty = {}) {
+    sizeCounts->SetText("");
+    SetViewVisible(sizeCounts, false);
+    SetViewVisible(sizeExclusions, !exclusions.empty());
     sizeTotal->SetText(total.c_str());
     sizeTotal->SetToolTip(total.c_str());
     sizeExclusions->SetText(exclusions.c_str());
     sizeExclusions->SetToolTip(exclusions.empty() ? nullptr : exclusions.c_str());
     ResetSizeDetails(*omittedPaths, *omissionScroll, *showOmissions,
                      omissions, "Show omissions");
+    SetViewVisible(showOmissions, !omissions.empty());
+    ResetSizeDetails(*emptyFolders, *emptyScroll, *showEmpty, empty, "Empty subfolders");
+    SetViewVisible(showEmpty, !empty.empty());
     ResetSizeDetails(*breakdown, *breakdownScroll, *showBreakdown,
                      children, "Show breakdown");
   }
@@ -164,7 +190,7 @@ class PropertiesWindow : public BWindow {
       discardSizeScan = true;
       sizeScan->cancelled.store(true);
     }
-    SizeStatus("Counts file content, not disk space.");
+    SizeStatus("Contents: not counted");
   }
   void SizeControls() {
     const bool folder = S_ISDIR(snapshot.stat.st_mode);
@@ -172,6 +198,12 @@ class PropertiesWindow : public BWindow {
       sizeGroup->Show();
     else if (!folder && !sizeGroup->IsHidden(sizeGroup))
       sizeGroup->Hide();
+    SetViewVisible(folderName, folder);
+    SetViewVisible(created, folder);
+    SetViewVisible(modified, folder);
+    SetViewVisible(advanced, folder);
+    SetViewVisible(editor, session && (!folder || expanded));
+    advanced->SetLabel(expanded ? "Hide advanced details" : "Advanced details…");
     measureSize->SetLabel(sizeScan ? "Cancel scan" : "Calculate folder size");
     measureSize->SetEnabled(sizeScan ? !sizeScan->cancelled.load()
                                      : folder && !busy && !stale);
@@ -221,15 +253,26 @@ class PropertiesWindow : public BWindow {
     std::lock_guard<std::mutex> lock(holder->mutex);
     const auto &result = holder->result;
     std::ostringstream total, exclusions, omissions, children;
-    total << (result.Partial() ? "Partial: " : "") << result.bytes
-          << " logical bytes in " << result.files
-          << (result.files == 1 ? " regular file" : " regular files");
+    char readable[64];
+    if (!result.Partial() && result.entries.empty())
+      total << "Empty folder";
+    else
+      total << (result.Partial() ? "Partial: " : "Contents: ")
+            << string_for_size(result.bytes, readable, sizeof(readable));
     if (result.cancelled)
       total << " (cancelled)";
-    exclusions << "Skipped: " << result.duplicateLinks << " duplicate hard links, "
+    std::ostringstream counts;
+    counts << result.files << (result.files == 1 ? " file" : " files")
+           << " · " << result.folders << (result.folders == 1 ? " subfolder" : " subfolders");
+    if (result.duplicateLinks || result.symlinks || result.special ||
+        result.otherVolumes || result.errors)
+      exclusions << "Some entries were not counted.";
+    children << "Exact file content: " << result.bytes << " bytes\n";
+    if (!exclusions.str().empty())
+      children << "Skipped: " << result.duplicateLinks << " duplicate hard links, "
                << result.symlinks << " symbolic links, " << result.special
                << " special entries, " << result.otherVolumes << " other-volume entries, "
-               << result.errors << " errors detected";
+               << result.errors << " errors detected\n";
     if (result.omissionsLimited)
       omissions << "Only the first " << result.omissions.size()
                 << " distinct omissions are listed.\n";
@@ -247,8 +290,30 @@ class PropertiesWindow : public BWindow {
                  << std::string(steps, '#') << std::string(10 - steps, '.') << "]\n";
       }
     }
+    if (!result.Partial() && !result.rootChanged) {
+      children << "\nImmediate regular files last modified at least 365 days ago:\n";
+      bool foundOld = false;
+      for (const auto &entry : result.entries) {
+        if (entry.oldRegularFile) {
+          children << DisplayPathBytes(entry.name) << '\n';
+          foundOld = true;
+        }
+      }
+      if (!foundOld)
+        children << "None at scan time.\n";
+    }
     if (!result.entries.empty()) {
       children << "\n";
+      const auto ranked = result.RankedFolders();
+      if (!ranked.empty()) {
+        children << "Observed folders by logical total (shared files count once per folder):\n";
+        for (size_t index : ranked) {
+          const auto &entry = result.entries[index];
+          children << (entry.Partial() ? "Unknown" : std::to_string(entry.subtreeBytes) + " B")
+                   << "  " << DisplayPathBytes(entry.name) << "/\n";
+        }
+        children << "\n";
+      }
       children << "Largest first. Shared file bytes go to the first entry by name.\n";
       if (result.rootChanged)
         children << "The folder or its path changed. Entries reflect the scan, not the current folder.\n";
@@ -272,7 +337,20 @@ class PropertiesWindow : public BWindow {
         children << '\n';
       }
     }
-    SizeStatus(total.str(), exclusions.str(), omissions.str(), children.str());
+    std::string empty;
+    if (!result.Partial() && !result.rootChanged) {
+      for (const auto &entry : result.entries) {
+        if (entry.ObservedEmptyDirectory())
+          empty += DisplayPathBytes(entry.name) + "\n";
+      }
+      if (empty.empty())
+        empty = "No immediate subfolders were empty at scan time.";
+    }
+    SizeStatus(total.str(), exclusions.str(), omissions.str(),
+               result.entries.empty() && result.Partial() ? "" : children.str(), empty);
+    sizeCounts->SetText(counts.str().c_str());
+    SetViewVisible(sizeCounts, true);
+    sizeTotal->SetToolTip((std::to_string(result.bytes) + " logical bytes counted").c_str());
     SizeControls();
   }
   void Controls() {
@@ -384,6 +462,13 @@ public:
       : BWindow(BRect(100, 90, 850, 710), "Listi: Properties", B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS),
         pane(owner), path(p) {
+    const auto leaf = path.substr(path.find_last_of('/') + 1);
+    folderName = Line("folder name", leaf.empty() ? path.c_str() : leaf.c_str());
+    folderName->SetFont(be_bold_font);
+    created = Line("folder created", "");
+    modified = Line("folder modified", "");
+    advanced = new BButton("Advanced details…", new BMessage(kAdvanced));
+    editor = new BGroupView(B_VERTICAL, 6);
     location = Line("property path", p.c_str());
     location->SetToolTip(p.c_str());
     details = new ThemeTextView("property details", B_PANEL_BACKGROUND_COLOR,
@@ -393,8 +478,10 @@ public:
     details->SetExplicitMinSize(BSize(0, 62));
     details->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 72));
     sizeGroup = new BGroupView(B_VERTICAL, 2);
+    sizeGroup->SetExplicitMinSize(BSize(std::min(460.0f, BScreen(this).Frame().Width() - 40), B_SIZE_UNSET));
     measureSize = new BButton("Calculate folder size", new BMessage(kMeasureSize));
-    sizeTotal = Line("folder size total", "Counts file content, not disk space.");
+    sizeTotal = Line("folder size total", "Contents: not counted");
+    sizeCounts = Line("folder size counts", "");
     sizeExclusions = Line("folder size exclusions", "");
     showBreakdown = new BButton("Show breakdown", new BMessage(kSizeBreakdown));
     showBreakdown->SetEnabled(false);
@@ -407,6 +494,14 @@ public:
         new Listi::AdaptiveScrollView("folder size breakdown list", breakdown, false);
     breakdownScroll->SetExplicitMinSize(BSize(0, 76));
     breakdownScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 132));
+    showEmpty = new BButton("Empty subfolders", new BMessage(kEmptyChildren));
+    emptyFolders = new ThemeTextView("empty immediate subfolders",
+                                    B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
+    emptyFolders->MakeEditable(false);
+    emptyFolders->MakeSelectable(true);
+    emptyScroll = new Listi::AdaptiveScrollView("empty subfolder list", emptyFolders, false);
+    emptyScroll->SetExplicitMinSize(BSize(0, 70));
+    emptyScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 96));
     showOmissions = new BButton("Show omissions", new BMessage(kSizeOmissions));
     showOmissions->SetEnabled(false);
     omittedPaths = new ThemeTextView("folder size omissions",
@@ -419,17 +514,22 @@ public:
     omissionScroll->SetExplicitMinSize(BSize(0, 70));
     omissionScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 96));
     BLayoutBuilder::Group<>(sizeGroup)
+        .Add(sizeTotal)
+        .Add(sizeCounts)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(measureSize)
-        .Add(sizeTotal)
         .Add(showBreakdown)
         .End()
         .AddGroup(B_HORIZONTAL, 8)
         .Add(sizeExclusions)
         .Add(showOmissions)
         .End()
+        .Add(showEmpty)
+        .Add(emptyScroll)
         .Add(breakdownScroll)
         .Add(omissionScroll);
+    SetViewVisible(showEmpty, false);
+    SetViewVisible(emptyScroll, false);
     permissions = new BTextControl("property permissions",
                                    "Permissions (octal):", "", nullptr);
     apply = new BButton("Apply permissions", new BMessage(kPermissions));
@@ -440,8 +540,9 @@ public:
         new BStringColumn("Attribute", 215, 80, 800, B_TRUNCATE_MIDDLE), 0);
     attributes->AddColumn(
         new BStringColumn("Type", 85, 60, 300, B_TRUNCATE_END), 1);
+    attributes->AddColumn(new ByteCountColumn(), 2);
     attributes->AddColumn(
-        new BStringColumn("Value / preview", 380, 80, 1500, B_TRUNCATE_END), 2);
+        new BStringColumn("Value / preview", 345, 80, 1500, B_TRUNCATE_END), 3);
     attributes->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     attributes->SetInvocationMessage(new BMessage(kEdit));
     attributes->SetTarget(this);
@@ -478,15 +579,11 @@ public:
     discard = new BButton("Discard draft", new BMessage(kDiscard));
     status = Line("property status", "Reading properties...");
     auto close = new BButton("Close", new BMessage(B_QUIT_REQUESTED));
-    BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
-        .SetInsets(10)
-        .Add(location)
+    BLayoutBuilder::Group<>(editor)
         .Add(details)
-        .Add(sizeGroup)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(permissions)
         .Add(apply)
-        .Add(refresh)
         .End()
         .Add(attributes)
         .AddGroup(B_HORIZONTAL, 8)
@@ -508,9 +605,23 @@ public:
         .Add(remove)
         .Add(discard)
         .AddGlue()
+        .End();
+    BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
+        .SetInsets(10)
+        .Add(folderName)
+        .Add(sizeGroup)
+        .Add(location)
+        .Add(created)
+        .Add(modified)
+        .Add(advanced)
+        .Add(editor)
+        .AddGlue()
+        .Add(status)
+        .AddGroup(B_HORIZONTAL, 8)
+        .Add(refresh)
+        .AddGlue()
         .Add(close)
-        .End()
-        .Add(status);
+        .End();
     omissionScroll->Hide();
     breakdownScroll->Hide();
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
@@ -545,6 +656,17 @@ public:
   }
   void MessageReceived(BMessage *message) override {
     switch (message->what) {
+    case kAdvanced:
+      if (expanded && (Dirty() || PermissionDirty())) {
+        Status("Save or Discard the draft before hiding advanced details.");
+        break;
+      }
+      expanded = !expanded;
+      SizeControls();
+      break;
+    case kEmptyChildren:
+      ToggleSizeDetails(*emptyScroll, *showEmpty, "Empty subfolders", "Hide empty subfolders");
+      break;
     case kMeasureSize:
       MeasureSize();
       break;
@@ -590,6 +712,13 @@ public:
       snapshot = std::move(*delivery->snapshot);
       delivery->snapshot.reset();
       session = delivery->session;
+      if (S_ISDIR(snapshot.stat.st_mode)) {
+        location->SetText(("Location: " + path).c_str());
+        created->SetText(("Created: " + LocalFileDate(snapshot.stat.st_crtime)).c_str());
+        modified->SetText(("Modified: " + LocalFileDate(snapshot.stat.st_mtime)).c_str());
+        created->SetToolTip(created->Text());
+        modified->SetToolTip(modified->Text());
+      }
       details->SetText(snapshot.summary.c_str());
       auto *selection = static_cast<AttributeRow *>(attributes->CurrentSelection());
       const std::string selectedName = selection ? selection->value.name : "";
@@ -606,6 +735,7 @@ public:
           : !delivery->completion.empty() ? delivery->completion
           : snapshot.limited
               ? "Attribute limit reached. Some entries are not shown."
+              : S_ISDIR(snapshot.stat.st_mode) && !expanded ? ""
               : "Properties loaded. Changes require explicit Save or Apply.");
       break;
     }

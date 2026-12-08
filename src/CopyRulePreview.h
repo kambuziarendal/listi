@@ -39,6 +39,14 @@ struct CopyRulePreview {
   std::vector<CopyRuleRow> rows;
   std::string error;
   size_t matchCount = 0;
+  struct NotTested {
+    size_t count = 0;
+    std::string firstPath;
+    void Record(const std::string &path) {
+      if (count++ == 0) firstPath = path;
+    }
+  };
+  NotTested noDestination, notPending;
   void Offer(CopyRuleMatches);
   bool Accept(bool keepBoth = false);
   CopyRuleMatches TakeMatches();

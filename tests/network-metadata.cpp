@@ -553,12 +553,13 @@ void CheckUploadRefusal(const std::string &ftp, const std::string &local) {
   std::ofstream(source) << "replacement";
   Hooks hooks;
   hooks.conflict = [](const auto &) { return Decision::Replace; };
+  hooks.chooseFtpUploadName = [](const auto &) { return Decision::Replace; };
   const auto result = Copy(source, remote, hooks);
   FileEntry marker;
   Expect(!result.completed && !result.errors.empty() && Read(source) == "replacement" &&
              RemoteBytes(target) == "hidden\n" &&
              !StatFile(ChildLocation(ftp, "rename-command-seen"), marker),
-         "FTP upload refused without replacing a hidden target");
+         "Generic Replace does not authorize uploading over a hidden FTP target");
 }
 void CheckFtpCompare(const std::string &ftp, const std::string &local) {
   auto folder = local + "/ftp-compare";

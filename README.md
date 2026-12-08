@@ -1,31 +1,56 @@
 # Listi
 
-Listi is a native file manager for Haiku, inspired by Directory Opus. Open a source folder on the left and a destination on the right. You can compare what is already there, copy just the files you need, and keep browsing while the job runs.
+A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see where your files will go, and keep browsing while a copy runs.
 
-![Listi on Haiku with the Lunar atlas folder on the left and Issue 01 on the right. The Copy and Move buttons name Issue 01 as their destination.](docs/screenshots/two-panels.png)
+**[Download and install the 0.38.2-6731 test package for Haiku x86_64](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md)** to try grouped Files and Listi menus, optional pop-up questions, and opening a folder in a new tab from its context menu. Use copies of your files.
 
-*Preparing an issue of the Lunar atlas: the folders stay in view, and the copy button names the destination. [Screenshot from revision 23.](docs/screenshots/CREDITS.md)*
+**[Download the 0.38.2-1 alpha for Haiku x86_64 (.hpkg)](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg)** if you want the tagged release instead. [Release notes and SHA-256](https://github.com/kambuziarendal/listi/releases/tag/v0.38.2-1) · [Feature status by version](docs/feature-status.md)
 
-[Install the public alpha](#install) · [Take the illustrated tour](docs/FEATURES.md) · [Read the workflow guide](docs/GUIDE.md)
+[Documentation](docs/README.md) · [First launch](#first-launch) · [Features in pictures](docs/user/FEATURES.md) · [Keyboard shortcuts](#keyboard-shortcuts) · [Scripting with hey](docs/user/SCRIPTING.md) · [Workflow guide](docs/user/guide/index.md) · [Roadmap](docs/user/ROADMAP.md) · [Test results and known limits](docs/VERIFICATION.md)
+
+The maintainer [repeated five workflows on two physical Haiku machines](docs/VERIFICATION.md#december-8-field-test-two-physical-haiku-machines). Feedback from the first round prompted UI changes, including the folder’s **Open in** menu. The report separates the hardware observations from the later QEMU checks of 0.38.2-6731.
+
+## First launch
+
+1. **Install.** From the folder containing the 6731 test HPKG, run `pkgman install ./Listi-0.38.2-6731-x86_64.hpkg`. This updates Listi in place. Launch **Listi** from Deskbar > Applications.
+2. **Choose a layout.** On a fresh profile, **Listi setup** offers four layouts. Pick **Tvískipt** for two file panels, then **Apply setup**. Prefer one folder? Pick **Einn**. **Skip** leaves the current layout alone. Reopen the introduction from **Help > Layout introduction…**, or switch directly from **View > Workspace**.
+3. **Try a copy.** Open a folder of test files in one panel and a different folder in the other. Click a file in the first panel; it is now the source. Check the destination named on the copy button, then choose **Files > Copy to other panel**. Read the result under **Details**. Switching tabs does not redirect a job you already started.
+
+![Two files selected in Field notes, ready to copy to Issue 01.](docs/screenshots/copy-destination.png)
+
+*The copy button names the destination. Here the selected files will go to Issue 01.*
+
+## Keyboard shortcuts
+
+| In a file window | Shortcut |
+| --- | --- |
+| Find an action, place or working set by name | **Command+Shift+K** |
+| Copy selected files to the opposite panel | **Command+Shift+C** |
+| Rename the selection (default shortcut) | **Command+R** |
+| Undo / redo a supported file action | **Command+Z** / **Command+Shift+Z** |
+| Preview the selected file in Quick view | **Command+Shift+P** |
+| Open another file window | **Command+Shift+N** |
+
+[All keyboard shortcuts](docs/user/SHORTCUTS.md). Want shortcut hints as you go? Turn on **Show keyboard shortcuts after mouse actions** in **Listi > Settings… > Workflow**. The optional Commander function keys are configured there too; they are off by default.
 
 ## Basic workflow
 
-Choose **View > Workspace > Tvískipt** for two panels. Open a folder in each, select files in the source, check the destination named on the copy button, then choose **Copy to other panel**. Switching tabs afterwards does not redirect the job. If a file already exists, you can decide what to do with that file rather than applying one answer to the whole queue.
-
-Other ways to work:
-
-- **Assemble a selection across folders.** Use recursive search or a live BFS query to find originals, then collect entries on the Shelf. The Shelf holds references; adding a file there doesn't move it.
-- **Compare before copying.** Compare two folder trees and use SHA-256 to check file contents. Comparison reports differences without synchronising or deleting either side.
-- **Work where the files are.** Open an archive in one panel and a local folder in the other, or connect to an SMB, SFTP, FTP or FTPS server. [The guide](docs/GUIDE.md) explains which operations each format or server supports.
-- **Recover an earlier version.** On a local BFS volume, save versions of a folder manually or enable scheduled history through Deskbar. Restore an older file or tree to a new name without replacing the working copy. History isn't a substitute for a backup.
-
-If you only need one folder, choose **Einn**. For a longer session, **Smiðja** keeps a shell or Inspector beside your files. [See the workspaces in use.](docs/FEATURES.md)
+- **Compare before copying.** [Compare folders](docs/user/guide/search-and-compare.md#folder-comparison) side by side, including a read-only comparison from a local TAR archive.
+- **Recover from an interruption.** [Read the saved FTP download report](docs/user/guide/copy-move-jobs.md#read-an-interrupted-ftp-download-report) before deciding what to copy again.
+- **Undo a local change.** [Undo or redo a supported file job](docs/user/guide/file-actions.md#undo-and-redo-file-actions), or [restore a separate copy of an earlier folder version](docs/user/guide/folder-history.md#manual-folder-history).
+- **Play and organize media.** [Play full files, export a playlist or find subtitles](docs/user/guide/music-and-media.md); [resume an audiobook or find an unplayed episode](docs/user/AUDIOBOOKS-PODCASTS.md); or [browse photos by capture date](docs/user/guide/music-and-media.md#photo-calendar).
+- **Collect or preview files.** Find originals with recursive search or a live BFS query, then collect references on the Shelf without moving them. Preview images, text, EPUB pages and media; or use **Smiðja** to put more tools beside your files. [Illustrated feature tour](docs/user/FEATURES.md).
+- **Work in archives and on servers.** Open an archive in one panel and a local folder in the other, or connect to SMB, SFTP, FTP or FTPS. [The guide](docs/user/guide/index.md) distinguishes what each backend can read and write.
 
 ## Install
 
-Download **[Listi 0.38.0-37 for Haiku x86_64](https://github.com/kambuziarendal/listi/releases/tag/v0.38.0-37)** and open the HPKG in HaikuDepot. This is the public alpha. The newer revision 49 package has been qualified for **closed testing on BFS**, not released as a public beta. See the [exact build and test results](docs/VERIFICATION.md#closed-bfs-test-candidate) or the [changelog](CHANGELOG.md) for changes since the public alpha.
+The [public alpha HPKG](https://github.com/kambuziarendal/listi/releases/download/v0.38.2-1/Listi-0.38.2-1-x86_64.hpkg) is for **Haiku x86_64**. For the current test package, pkgman resolves libarchive for DOCX excerpts and archive browsing. If using the older public alpha, install the runtime separately with `pkgman install libarchive` if needed. The installed README, illustrated tour, [scripting guide](docs/user/SCRIPTING.md), workflow guide and roadmap are also available offline under `/boot/system/documentation/packages/listi/` on a system-wide installation. The 0.38.2-1 alpha keeps the older flat documentation layout; the current test package uses the chapter folders. Building with `make package` stages the README and guides from your checkout, but not the repository’s `testing/` directory. Download instructions and package receipts therefore open on GitHub.
 
-**Test on copies of your files.** Unplugging a FAT USB drive during a write can crash Haiku and leave data incomplete. Wait for the copy to finish and unmount the volume before disconnecting it. Do not run the physical disconnect test described in the guide bundled with revision 37. [USB findings and recovery limits](docs/VERIFICATION.md#physical-usb-disconnect-during-copy).
+**Use copies of your files for alpha testing.** A physical FAT/USB disconnect during a write has crashed Haiku. Finish the transfer and unmount normally before removal. This alpha does not claim to fix [the physical USB issue](docs/user/KNOWN-LIMITS.md).
+
+### Which version should I try?
+
+The [test package guide](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md) lists each download, its SHA-256 checksum and the tested source revision. A test package is not a tagged release. To build the checkout yourself, follow [Build from source](#build-from-source).
 
 ## Build from source
 
@@ -37,6 +62,6 @@ make
 make test
 ```
 
-Use `make package` to build an HPKG in `dist/`. The [verification guide](docs/VERIFICATION.md) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. Hands-on testing includes intensive use on a physical PC running Haiku nightly and earlier testing on a ThinkPad X1 Carbon (6th Gen) running R1/beta6. The [field reports](docs/VERIFICATION.md#what-the-evidence-covers) are separate from automated VM results.
+Use `make package` to build an HPKG in `dist/`. The [testing guide](docs/development/TESTING.md#native-regression-audit-and-smoke-test) covers the full native test suite and its additional dependencies. Development uses LLM assistance for coding and testing. The [field reports](docs/VERIFICATION.md#what-the-evidence-covers) record earlier use on a physical Haiku nightly PC and a ThinkPad X1 Carbon (6th Gen) running R1/beta6; they are not physical-machine checks of this test build.
 
-[Report a bug](https://github.com/kambuziarendal/listi/issues) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md) · [MIT licence](https://github.com/kambuziarendal/listi/blob/haiku-native/LICENSE) · [Third-party licences and RAR restrictions](docs/LICENSING.md)
+[Report a bug](https://github.com/kambuziarendal/listi/issues) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/user/ROADMAP.md) · [MIT license](LICENSE) · [Third-party licenses and RAR restrictions](docs/development/LICENSING.md)

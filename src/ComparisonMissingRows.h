@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "AdaptiveScrollView.h"
-#include "NameFilter.h"
+#include "QuickNameFilter.h"
 #include "PathList.h"
 #include "ViewVisibility.h"
 #include <StringItem.h>
@@ -32,7 +32,7 @@ public:
     RemoveRows();
     SetViewVisible(scroll, false);
   }
-  void Present(const BMessage &message, const char *filter) {
+  void Present(const BMessage &message, const QuickNameFilter &filter) {
     names.clear();
     const char *name;
     for (int32 i = 0; message.FindString("missing", i, &name) == B_OK; ++i)
@@ -53,12 +53,12 @@ public:
     more = message.GetBool("more", false);
     Filter(filter);
   }
-  void Filter(const char *filter) {
+  void Filter(const QuickNameFilter &filter) {
     RemoveRows();
     const char *prefix = ftpSnapshot ? "Missing here (FTP snapshot): " :
                          gitSnapshot ? "Missing here (GitHub snapshot): " : "Missing here: ";
     for (const auto &name : names)
-      if (MatchesNameFilter(name.c_str(), filter))
+      if (filter.Matches(name))
         AddLabel(prefix + DisplayPathBytes(name));
     if (more) AddLabel("More missing entries in Compare folders…");
     if (CountItems()) {

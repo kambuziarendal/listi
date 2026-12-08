@@ -8,6 +8,9 @@ struct BulkRenameOptions {
   std::map<std::string, std::string> overrides; // Frozen source path to exact new name.
   bool number = false, expandDate = false, expandCapture = false;
   unsigned start = 1, digits = 1;
+  // When present, the template replaces the entire stem, not the extension.
+  std::optional<std::string> musicTemplate;
+  bool regex = false;
 };
 struct BulkRenameRow {
   std::string before, after, error;
@@ -25,4 +28,5 @@ Job FreezeBulkRename(const std::string &folder,
                      const std::map<std::string, NodeIdentity> &expected = {});
 BulkRenamePreview PreviewBulkRename(const Job &, const BulkRenameOptions &);
 Result RunBulkRename(const Job &, const Hooks &);
+std::string BulkRenameRecoverySummary(const Result &);
 }

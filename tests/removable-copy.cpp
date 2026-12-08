@@ -5,12 +5,14 @@
 #include "UnavailableVolume.h"
 #ifdef __HAIKU__
 #include <Errors.h>
+#include "MountedVolumeScope.h"
 #endif
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cerrno>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
@@ -34,6 +36,7 @@ constexpr int kSimulatedDiskError = EIO;
 bool stallWrite = false;
 std::atomic<int> stallRead{-1};
 std::atomic<int> writeCalls{0};
+int flushError = 0, closingError = 0;
 void Hold() {
   std::unique_lock<std::mutex> lock(mutex);
   entered = true;
@@ -52,9 +55,24 @@ void Require(bool condition, const char *message) {
 
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
-  if (fd == park.load() && !stallWrite && stallRead < 0)
+  if (fd == park.load() && !stallWrite && stallRead < 0) {
     Hold();
+    if (flushError) {
+      errno = flushError;
+      return -1;
+    }
+  }
   return __real_fsync(fd);
+}
+
+extern "C" int __real_close(int);
+extern "C" int __wrap_close(int fd) {
+  const int status = __real_close(fd);
+  if (fd == park.load() && closingError) {
+    errno = closingError;
+    return -1;
+  }
+  return status;
 }
 
 extern "C" ssize_t __real_write(int, const void *, size_t);
@@ -170,6 +188,60 @@ int main() {
   Require(cancelled && fcntl(out, F_GETFD) == -1 &&
               std::filesystem::file_size(root / "cancel") < payload.size(),
           "cancellation at a chunk boundary stops writes and closes staging before return");
+  // Let the already active final flush return while a cancellation is
+  // unwinding. The queue must see media loss even if cancellation raced it.
+  enum class Outcome { None, Cancel, Media, Guard };
+  auto lateCancel = [&](bool directory, int syncFailure, int closeFailure,
+                        bool guard, Outcome expected, const char *label) {
+    entered = release = returned = false;
+    flushError = syncFailure;
+    closingError = closeFailure;
+    const auto stage = root / "late";
+    int fd = directory ? open(root.c_str(), O_RDONLY | O_DIRECTORY)
+                       : open(stage.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+    Require(fd >= 0, "open late-flush fixture");
+    park = fd;
+    auto checkpoint = [&] {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (!entered) return;
+      release = true;
+      changed.notify_all();
+      if (guard) throw std::runtime_error("endpoint changed");
+      throw Listi::Cancelled();
+    };
+    Outcome outcome = Outcome::None;
+    try {
+      if (directory) {
+        int closeStatus = 0;
+        Listi::FlushRemovableDirectory(fd, checkpoint, closeStatus);
+      } else {
+        const int input = open(source.c_str(), O_RDONLY);
+        Require(input >= 0, "open late-flush source");
+        Listi::WriteRemovableStagingFile(input, fd, before, [&](size_t) { checkpoint(); });
+      }
+    } catch (const Listi::Cancelled &) {
+      outcome = Outcome::Cancel;
+    } catch (const Listi::RemovableCopyInterrupted &error) {
+      Require(std::string(error.what()).find("failed") != std::string::npos,
+              "report observed disk failure, not still-pending I/O");
+      outcome = Outcome::Media;
+    } catch (const std::runtime_error &error) {
+      if (std::string(error.what()) != "endpoint changed") throw;
+      outcome = Outcome::Guard;
+    }
+    Require(returned && fcntl(fd, F_GETFD) == -1 && outcome == expected, label);
+    park = -1;
+    flushError = closingError = 0;
+    if (!directory)
+      std::filesystem::remove(stage);
+  };
+  for (bool directory : {false, true}) {
+    lateCancel(directory, 0, 0, false, Outcome::Cancel, "successful drained flush keeps cancellation");
+    lateCancel(directory, EACCES, 0, false, Outcome::Cancel, "non-media error never latches volume");
+    lateCancel(directory, kSimulatedDiskError, 0, false, Outcome::Media, "drained flush media error survives late cancel");
+    lateCancel(directory, 0, kSimulatedDiskError, false, Outcome::Media, "drained close media error survives late cancel");
+    lateCancel(directory, kSimulatedDiskError, 0, true, Outcome::Guard, "checkpoint identity failure stays authoritative");
+  }
   in = open(source.c_str(), O_RDONLY);
   out = open((root / "read-error").c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
   Require(in >= 0 && out >= 0 && fstat(in, &before) == 0, "prepare read failure");
@@ -187,6 +259,20 @@ int main() {
   Require(!Listi::IsRemovableIOError(ENOSPC) && !Listi::IsRemovableIOError(EACCES),
           "ordinary space and permission errors do not suspend a volume");
   Listi::UnavailableVolumes volumes;
+  volumes.Block("", 122);
+  Require(volumes.ContainsDevice(122) && !volumes.ContainsDevice(123) &&
+              !volumes.Contains("/") && !volumes.Contains("/boot/home"),
+          "an identified mount without a path blocks its ID only");
+#ifdef __HAIKU__
+  fs_info virtualDisk{};
+  snprintf(virtualDisk.fsh_name, sizeof(virtualDisk.fsh_name), "userlandfs");
+  snprintf(virtualDisk.volume_name, sizeof(virtualDisk.volume_name), "fuse-exfat Volume");
+  Require(Listi::IsWatchableVolume(virtualDisk),
+          "the observed fuse-exfat mount needs no physical devnode");
+  virtualDisk.volume_name[0] = 0;
+  Require(!Listi::IsWatchableVolume(virtualDisk),
+          "an unnamed unrelated userland mount is not assumed to be USB");
+#endif
   volumes.Block("/USB Disk/", 123);
   Require(volumes.Contains("/USB Disk") && volumes.Contains("//USB Disk/./other") &&
               volumes.Contains("/USB Disk/../boot/home") &&

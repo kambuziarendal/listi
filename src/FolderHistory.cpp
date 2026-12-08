@@ -95,6 +95,13 @@ struct FD {
   FD(const FD &) = delete;
   int fd;
 };
+struct WriterLock : FD {
+  explicit WriterLock(int dir)
+      : FD(openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), "Open history writer lock") {
+    Require(flock(fd, LOCK_EX | LOCK_NB) == 0,
+            "Another history writer is active or the store cannot be locked.");
+  }
+};
 struct Directory {
   explicit Directory(DIR *stream, const char *operation) : stream(stream) {
     Check(stream != nullptr, operation);
@@ -660,16 +667,72 @@ BMessage HistoryStore::Points() const {
   BMessage points;
   if (state->Bound()) {
     std::vector<HistoryPoint> history;
+    std::set<std::string> protectedPoints;
     VisitNames(state->store->Descriptor(), SIZE_MAX, [&](const char *name) {
       if (Point(name)) history.emplace_back(name);
+      else if (strncmp(name, "keep-", 5) == 0 && Point(name + 5))
+        protectedPoints.emplace(name + 5);
       return true;
     });
     std::sort(history.rbegin(), history.rend());
-    for (const auto &point : history)
+    for (const auto &point : history) {
       Message(points.AddString("point", point.name.c_str()));
+      Message(points.AddBool("protected", protectedPoints.count(point.name) != 0));
+    }
   }
   state->store->Verify();
   return points;
+}
+
+void HistoryStore::SetProtected(const std::string &point, bool protect) const {
+  Require(bool(state->root), "Saved history is read-only.");
+  auto &store = *state->store;
+  const int dir = store.Descriptor();
+  WriterLock lock(dir);
+  Browse(point); // Require an existing, readable manifest in this bound store.
+  const auto marker = "keep-" + point;
+  struct stat info{};
+  const bool present = fstatat(dir, marker.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0;
+  if (!present) Check(errno == ENOENT, "Check version protection");
+  else Require(S_ISREG(info.st_mode) && info.st_size == 0, "Invalid protection marker.");
+  if (present == protect) return;
+  store.Verify();
+  if (protect) {
+    FD file(openat(dir, marker.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600),
+            "Protect saved version");
+    Check(fsync(file.fd) == 0, "Flush protection marker");
+  } else {
+    Check(unlinkat(dir, marker.c_str(), 0) == 0, "Remove version protection");
+  }
+  store.Flush();
+}
+
+int32 HistoryStore::CleanUp(const BMessage &reviewed) const {
+  Require(bool(state->root), "Saved history is read-only.");
+  auto &store = *state->store;
+  WriterLock lock(store.Descriptor());
+  const auto points = Points();
+  Require(points.HasSameData(reviewed), "History changed. Refresh and review cleanup again.");
+  std::vector<std::string> remove;
+  const char *point;
+  for (int32 i = 1; points.FindString("point", i, &point) == B_OK; ++i) {
+    if (!points.GetBool("protected", i, true)) {
+      Browse(point); // Validate all deletion candidates before the first unlink.
+      remove.emplace_back(point);
+    }
+  }
+  int32 removed = 0;
+  try {
+    for (const auto &name : remove) {
+      store.Verify();
+      Check(unlinkat(store.Descriptor(), name.c_str(), 0) == 0, "Remove saved version");
+      ++removed;
+    }
+    store.Flush();
+  } catch (const std::exception &e) {
+    throw std::runtime_error(std::to_string(removed) + " versions removed; refresh history. " + e.what());
+  }
+  return removed;
 }
 
 BMessage HistoryStore::Browse(const std::string &point) const {
@@ -764,8 +827,7 @@ bool HistoryStore::SaveInternal(const std::atomic_bool &cancel, bool automatic) 
   int dir = store.Descriptor();
   source.Verify();
   // Take a fresh descriptor: simultaneous saves can share a HistoryStore.
-  FD lock(openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), "Open history writer lock");
-  Require(flock(lock.fd, LOCK_EX | LOCK_NB) == 0, "Another history writer is active or the store cannot be locked.");
+  WriterLock lock(dir);
   AutomaticBudget limits;
   HistoryPoint latest;
   uint64 stored = kAutomaticStoreBytes;

@@ -9,6 +9,8 @@ struct SavedSearch {
   SearchRequest request;
   bool live = false;
 
+  bool IsCollectionNameRule() const;
+  bool IsCollectionSizeRule() const;
   bool WriteTo(BMessage &message) const;
   static SavedSearch FromMessage(const BMessage &message);
 };

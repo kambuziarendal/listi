@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "BulkRename.h"
+#include "BoundedNameRegex.h"
 #include "BulkRenameInternal.h"
 #include "JobSnapshot.h"
 #include "NamedEntry.h"
@@ -51,8 +52,53 @@ void InspectFolder(const Job &job) {
     throw std::runtime_error("The selected folder changed or is unavailable.");
 }
 
+std::string ReplaceRegex(const std::string &stem, const regex_t *pattern,
+                         const std::string &replacement) {
+  std::string result;
+  size_t offset = 0;
+  for (;;) {
+    regmatch_t matches[10];
+    const int status = regexec(pattern, stem.c_str() + offset, 10, matches,
+                               offset == 0 ? 0 : REG_NOTBOL);
+    if (status == REG_NOMATCH) {
+      result.append(stem, offset, std::string::npos);
+      break;
+    }
+    if (status != 0)
+      throw std::runtime_error("Could not match the regular expression.");
+
+    result.append(stem, offset, matches[0].rm_so);
+    for (size_t i = 0; i < replacement.size(); ++i) {
+      const char next = i + 1 < replacement.size() ? replacement[i + 1] : '\0';
+      if (replacement[i] != '$' || (next != '$' && (next < '0' || next > '9'))) {
+        result += replacement[i];
+        continue;
+      }
+      ++i;
+      if (next == '$') {
+        result += '$';
+      } else {
+        const auto &group = matches[next - '0'];
+        if (group.rm_so >= 0)
+          result.append(stem, offset + group.rm_so, group.rm_eo - group.rm_so);
+      }
+    }
+    offset += matches[0].rm_eo;
+    if (matches[0].rm_so == matches[0].rm_eo) {
+      if (offset == stem.size())
+        break;
+      // Advance past the empty match without cutting a UTF-8 character.
+      do {
+        result += stem[offset++];
+      } while (offset < stem.size() && (stem[offset] & 0xc0) == 0x80);
+    }
+  }
+  return result;
+}
+
 std::string NewName(const std::string &path, const struct stat &source,
-                    const BulkRenameOptions &options, size_t index) {
+                    const BulkRenameOptions &options, size_t index,
+                    const regex_t *pattern) {
   const auto leaf = Leaf(path);
   std::string stem = leaf, extension;
   const auto dot = leaf.find_last_of('.');
@@ -60,7 +106,9 @@ std::string NewName(const std::string &path, const struct stat &source,
     stem = leaf.substr(0, dot);
     extension = leaf.substr(dot);
   }
-  if (!options.search.empty()) {
+  if (pattern) {
+    stem = ReplaceRegex(stem, pattern, options.replacement);
+  } else if (!options.search.empty()) {
     size_t pos = 0;
     while ((pos = stem.find(options.search, pos)) != std::string::npos) {
       stem.replace(pos, options.search.size(), options.replacement);
@@ -124,13 +172,14 @@ void CheckTargets(BulkRenamePreview &preview) {
   // A blocked rename will not release its original name. Follow the chain
   // backwards so that no dependent row is advertised as ready.
   while (!blocked.empty()) {
-    const auto &occupied = preview.rows[blocked.front()].before;
+    const size_t blockingRow = blocked.front();
+    const auto &occupied = preview.rows[blockingRow].before;
     blocked.pop_front();
     ++preview.blocked;
     const auto dependent = needsVacant.find(occupied);
     if (dependent != needsVacant.end()) {
       preview.rows[dependent->second].error =
-          "Another blocked entry cannot release this name.";
+          "Row " + std::to_string(blockingRow + 1) + " is blocked and cannot release this name.";
       blocked.push_back(dependent->second);
     }
   }
@@ -169,11 +218,18 @@ BulkRenamePreview PreviewBulkRename(const Job &job,
   BulkRenamePreview preview;
   preview.job = job;
   preview.job.bulkNames.clear();
+  preview.job.bulkMusicTemplate = options.musicTemplate;
   preview.job.bulkSourceStamps.clear();
+  std::optional<BoundedNameRegex> pattern;
   try {
     InspectFolder(job);
-    if (options.number && (options.digits < 1 || options.digits > 9))
+    if (!options.musicTemplate && options.number && (options.digits < 1 || options.digits > 9))
       throw std::runtime_error("Number width must be from 1 to 9.");
+    if (!options.musicTemplate && options.regex && !options.search.empty()) {
+      pattern.emplace(options.search);
+      if (!pattern->Error().empty())
+        throw std::runtime_error("Invalid regular expression: " + pattern->Error());
+    }
   } catch (const std::runtime_error &error) {
     preview.error = error.what();
     return preview;
@@ -183,10 +239,16 @@ BulkRenamePreview PreviewBulkRename(const Job &job,
     BulkRenameRow row{Leaf(source), "", ""};
     try {
       const auto metadata = InspectRenameSource(job, source);
+      const auto submitted = job.bulkSourceStamps.find(source);
+      if (submitted != job.bulkSourceStamps.end() && submitted->second != Stamp(metadata))
+        throw std::runtime_error("This source changed after the original preview. Start a new bulk rename.");
       const auto override = options.overrides.find(source);
-      row.after = override == options.overrides.end()
-                      ? NewName(source, metadata, options, i)
-                      : override->second;
+      if (options.musicTemplate)
+        row.after = MusicName(source, metadata, *options.musicTemplate);
+      else if (override != options.overrides.end())
+        row.after = override->second;
+      else
+        row.after = NewName(source, metadata, options, i, pattern ? pattern->Get() : nullptr);
       if (row.before != row.after)
         RequireRegular(metadata, job);
       if (Stamp(InspectRenameSource(job, source)) != Stamp(metadata))

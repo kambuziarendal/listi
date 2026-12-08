@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Link native regression cases against the current Haiku build and run them."""
 from pathlib import Path
+import errno
 import hashlib
 import io
 import os
@@ -12,30 +13,47 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
+# Standalone C++17 tests of production queue/space headers; no UI objects or
+# SettingsPath wrapper. Three need writable fixture directories at runtime.
+QUEUE_CASES = """
+background-copy-close deferred-reconnect-queue destination-resource-queue
+live-volume-jobs new-bfs-copy-space operation-queue-priority
+""".split()
 REQUIRED = """
-file-operation-faults trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
-operation-queue copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
+file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery worker-lifecycle virtual-operation-faults archive-read-scope
+operation-queue file-history subtitle-providers subtitle-download-window copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
 archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare compare-selected-copy duplicate-review checksum-manifest-core file-parts-core
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
 sevenzip-backend archive-passwords archive-jobs ar-writer arj-writer rar-store
 cab-writer lha-writer preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows working-set-selection folder-tabs application-services settings-window
-workspace-layout workspace-editor selection-action miller-columns navigation-history selection-model type-to-select commander-keys
-pane-filter pane-search-list file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller file-search
-live-search query-builder search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert
+workspace-layout workspace-editor selection-action miller-columns navigation-history selection-model type-to-select commander-keys shortcut-hints
+pane-filter pane-search-list pane-rejected-reveal-refresh file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller content-search-index content-search-index-bfs file-search offline-catalog
+live-search query-builder search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert text-convert
 inspector-content inspector-document inspector-editor inspector-photo
-terminal-session terminal-dock bulk-rename bulk-rename-window rename-date-window shelf shelf-collections
+terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window rename-reference-review shelf shelf-collections
 shelf-collections-window named-entry file-properties file-comment attribute-columns
-attribute-columns-ui music-columns folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
-audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-window
-""".split()
+attribute-columns-ui media-organizer board-status-details board-status-names album-model album-edition spoken-library folder-playback spoken-playback-seek recording-match music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
+audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-retention folder-history-window
+""".split() + QUEUE_CASES
 
 WRAPS = {
+    "content-search-index-bfs": ["_ZN5Listi18ContentSearchIndex11DefaultPathEv"],
+    "subtitle-providers": ["_ZN5Listi11SubtitleGetERKSsmm"],
+    "subtitle-download-window": ["_ZN5Listi17FindCommonsTitlesERKSsS1_", "_ZN5Listi15FetchCommonsVttERKSsS1_",
+                                 "_ZN5Listi18SearchArchiveItemsERKSsS1_", "_ZN5Listi20FindArchiveSubtitlesERKSsS1_",
+                                 "_ZN5Listi15FetchArchiveVttERKSsS1_S1_"],
+    "fat-move-choice": ["fs_stat_attr", "fs_read_attr", "pread"],
+    "folder-playback": ["_ZN5Listi22ClassifyLocalMediaFileERKSsRK4stat"],
+    "media-folder-kind": ["_Z12SettingsPathPKc"],
+    "media-folder-hints": ["_Z12SettingsPathPKc"],
+    "board-status-details": ["_ZN10BPopUpMenu2GoE6BPointbbb"],
     "archive-replacement": ["write"],
     "sevenzip-backend": ["dlopen"],
     "archive-editor": ["_ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi"],
@@ -54,40 +72,72 @@ WRAPS = {
     "folder-history": ["write", "fstat", "real_time_clock_usecs", "_ZNK8BMessage11FindMessageEPKciPS_"],
     "main-window-routing": ["_ZN5Listi19ReadHistorySettingsEv", "read"],
     "working-windows": ["stat", "_ZN10BPopUpMenu2GoE6BPointbbb"],
-    "removable-copy": ["fsync", "write", "read"],
+    "removable-copy": ["fsync", "write", "read", "close"],
     "directory-finalization": ["fsync", "fs_stat_dev"],
     "tar-edit-ownership": ["fchown"],
     "archive-move-faults": ["openat", "fsync"],
     "archive-editor-faults": ['openat', 'fsync', 'fs_stat_dev'],
     "archive-local-move-faults": ["openat"],
-    "file-operation-faults": ['lstat', 'fs_stat_dev', 'openat', 'write', 'renameat', 'stat', 'close', 'fsync', '_ZN5BNode10RemoveAttrEPKc'],
+    "publication-receipt": ["openat", "fstat", "write"],
+    "file-operation-faults": ['unlinkat', 'lstat', 'fs_stat_dev', 'openat', 'write', 'renameat', 'stat', 'close', 'fsync', '_ZN5BNode10RemoveAttrEPKc'],
     "trash-metadata": ["_ZNK5BNode8ReadAttrEPKcjlPvm", "_ZN5BNode9WriteAttrEPKcjlPKvm",
                        "_ZN6BEntry6MoveToEP10BDirectoryPKcb"],
-    "recovery-inventory": ["lstat", "access"],
+    "recovery-inventory": ["lstat", "access", "write", "fsync", "fs_stat_dev"],
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
+    "bulk-rename-music": ["_Z12SettingsPathPKc"],
+    "file-history": ["read", "pread", "fs_read_attr"],
     "bulk-rename": ["openat", "write", "renameat", "fstatvfs", "pread"],
     "message-store-faults": ["mkstemp", "write", "close", "fsync", "renameat"],
     "inspector-content": ["_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_",
+                          "_ZN5BView10DrawStringEPKc6BPointP16escapement_delta"],
+    "selection-quick-view": ["posix_spawn", "_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_",
                           "_ZN5BView10DrawStringEPKc6BPointP16escapement_delta"],
     "inspector-document": ['fsync'],
     "clipboard-text-file": ['write', 'close', 'fsync'],
     "archive-move-scaling": ['lstat', 'realpath'],
     "terminal-delivery": ["_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl",
                           "_ZN5BView10DrawBitmapEPK7BBitmap5BRectS3_"],
-    "application-services": ['fsync', '_Z14find_directory15directory_whichP5BPathbP7BVolume'],
+    "application-services": ['fsync', '_Z14find_directory15directory_whichP5BPathbP7BVolume', '_ZNK7BRoster6LaunchEPK9entry_refPK8BMessagePi'],
+    "mounted-transfer-io": ['fs_stat_dev', 'openat', 'lstat', 'fstat', 'fsync', 'read'],
+    "scanner-media-loss": ['fs_stat_dev', 'opendir', 'fstatat', 'readdir', 'stat', 'realpath'],
     "directory-delivery": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', 'fstatat', 'opendir', 'readdir', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl'],
-    "operation-queue": ['_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
+    "operation-queue": ['_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir', '_Z4beepv'],
+    "copy-destination-rate": ['write'],
     "job-error-activity": ["time"],
     "flat-view": ['_ZN8BMessage10AddMessageEPKcPKS_', '_ZNK8BMessage11FindMessageEPKciPS_', '_ZNK10BMessenger11SendMessageEP8BMessageP8BHandlerl', 'opendir'],
     "shelf-collections-window": ["_ZN5Listi22ResolveShelfReferencesERSt6vectorINS_10ShelfEntryESaIS1_EE"],
     "duplicate-review": ["read"],
     "folder-compare": ['opendir'],
+    "recording-match": ["_ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE"],
+    "music-recognition-window": ["_Z12SettingsPathPKc", "_ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE"],
+    "music-attribute-write-ui": ["_Z12SettingsPathPKc", "_ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE"],
+    "music-attribute-write": ["_Z12SettingsPathPKc"],
+    "music-recognition-store": ["_Z12SettingsPathPKc"],
+    "album-model": ["_Z12SettingsPathPKc"],
+    "album-edition": ["_ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE"],
     "music-columns": ["_Z12SettingsPathPKc"],
     "attribute-columns-ui": ["_ZN5Listi15PropertySession4ReadEv", "_ZN5BNode9WriteAttrEPKcjlPKvm"],
+    "attribute-copy": ["openat", "fstat", "fstatat", "futimens", "pread"],
     "folder-peek": ["opendir"],
     "folder-size": ["fstatat"],
     "properties-faults": ['_ZN5BNode9WriteAttrEPKcjlPKvm', '_ZN5BNode4SyncEv', '_ZN8BMessage9AddStringEPKcS1_', 'fsync'],
 }
+
+
+def unmount_fixture(mountpoint):
+    # Haiku can still report B_BUSY just after the fixture process exits.
+    # Retry only the normal unmount, never the test or a forced detach.
+    busy = ": " + os.strerror(errno.EBUSY)
+    for attempt in range(11):
+        result = subprocess.run(["unmount", mountpoint], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        if result.stdout:
+            print(result.stdout, end="", flush=True)
+        if result.returncode == 0:
+            return
+        if attempt == 10 or not result.stdout.rstrip().endswith(busy):
+            result.check_returncode()
+        time.sleep(0.5)
 
 
 def run_hardlink_case(binary, name, seed):
@@ -114,7 +164,7 @@ def run_hardlink_case(binary, name, seed):
                 env["LISTI_HARDLINK_TEST_PAIR"] = str(mountpoint / "move-pair")
             subprocess.run([binary], cwd=ROOT, check=True, timeout=90, env=env)
         finally:
-            subprocess.run(["unmount", mountpoint], check=True)
+            unmount_fixture(mountpoint)
     finally:
         if os.path.ismount(mountpoint):
             raise RuntimeError(f"Hard-link image still mounted at {mountpoint}")
@@ -122,6 +172,48 @@ def run_hardlink_case(binary, name, seed):
         mountpoint.rmdir()
         image.unlink()
         scratch.rmdir()
+
+
+def run_mounted_io_case(binary, name):
+    # Mocks inject returned errors into app calls only. Both filesystems stay
+    # healthy; never operate on a caller-supplied disk.
+    scratch = Path(tempfile.mkdtemp(prefix="listi-mounted-io-"))
+    image, mountpoint = scratch / "media.img", scratch / "volume"
+    mountpoint.mkdir()
+    filesystem = "fat" if name == "fat-move-choice" else "bfs"
+    variable = "LISTI_TEST_FAT_MOVE_DIR" if filesystem == "fat" else "LISTI_TEST_MOUNT_ROOT"
+    if filesystem == "fat":
+        shutil.copyfile(os.environ["LISTI_QUALIFICATION_FAT_IMAGE"], image)
+    else:
+        with image.open("xb") as stream:
+            stream.truncate(16 * 1024 * 1024)
+        subprocess.run(["mkfs", "-q", "-t", "bfs", image, "ListiIOQA"], check=True)
+    registration = subprocess.check_output(["diskimage", "register", image], text=True)
+    try:
+        device = re.search(r'"(/dev/disk/virtual/files/[0-9]+/raw)"', registration)
+        if not device:
+            raise RuntimeError(f"Cannot identify file device for {image}: {registration}")
+        subprocess.run(["mount", "-t", filesystem, device[1], mountpoint], check=True)
+        try:
+            if name == "destination-resource-queue":
+                # Its assertion checks distinct st_dev, not just distinct paths.
+                with tempfile.TemporaryDirectory(dir=scratch) as first, \
+                     tempfile.TemporaryDirectory(dir=mountpoint) as second:
+                    subprocess.run([binary, first, second], cwd=ROOT, check=True, timeout=90)
+            else:
+                cases = [["row"], ["readdir"]] if name == "scanner-media-loss" else [[]]
+                for args in cases:
+                    subprocess.run([binary, *args], cwd=ROOT, check=True, timeout=90,
+                                   env={**os.environ, variable: str(mountpoint)})
+        finally:
+            unmount_fixture(mountpoint)
+    finally:
+        if os.path.ismount(mountpoint):
+            raise RuntimeError(f"Scratch media still mounted: {mountpoint}")
+        subprocess.run(["diskimage", "unregister", image], check=True)
+    mountpoint.rmdir()
+    image.unlink()
+    scratch.rmdir()
 
 
 def run_disk_actions(binary):
@@ -361,7 +453,7 @@ def run():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for name in names:
         print("TEST", name, flush=True)
-        inputs = objects
+        inputs = [] if name in QUEUE_CASES else objects
         if name == "virtual-operation-faults":
             inputs = [SRC / "JobReportStore.cpp", SRC / "DirectoryFinalization.cpp",
                       SRC / "RemovableCopy.cpp",
@@ -385,6 +477,23 @@ def run():
         if (name in ("archive-copy-inputs", "file-operation-faults", "inspector-document", "inspector-editor")
                 and os.getenv("LISTI_QUALIFICATION_LINK_IMAGE")):
             run_hardlink_case(binary, name, os.environ["LISTI_QUALIFICATION_LINK_IMAGE"])
+        elif (name in ("scanner-media-loss", "mounted-transfer-io", "destination-resource-queue")
+              or (name == "fat-move-choice" and os.getenv("LISTI_QUALIFICATION_FAT_IMAGE"))):
+            run_mounted_io_case(binary, name)
+        elif name in ("deferred-reconnect-queue", "new-bfs-copy-space"):
+            with tempfile.TemporaryDirectory(prefix="listi-queue-") as folder:
+                subprocess.run([binary, folder], cwd=ROOT, check=True, timeout=90)
+        elif name in ("media-folder-kind", "media-folder-hints"):
+            import runpy
+            script = "run.py" if name == "media-folder-kind" else "run-hints.py"
+            runpy.run_path(str(ROOT / "tests/media-folder-kind" / script))["run"](binary, ROOT)
+            if name == "media-folder-kind":
+                runpy.run_path(str(ROOT / "tests/ebook-kind/native-cases.py"))["run"](binary, ROOT)
+        elif name == "folder-peek":
+            with tempfile.TemporaryDirectory(prefix="listi-commander-") as tmp:
+                settings = Path(tmp) / "settings"
+                for phase in ("initial", "restart"):
+                    subprocess.run([binary, settings, phase], cwd=ROOT, check=True, timeout=90)
         elif name == "selection-action":
             with tempfile.TemporaryDirectory(prefix="listi-selection-") as tmp:
                 folder = Path(tmp).resolve()
@@ -400,8 +509,15 @@ def run():
                     (folder / side).mkdir()
                     for leaf in ("01 'blå'.txt", "02 two words.txt", "ignored.bin"):
                         (folder / side / leaf).write_text(side + leaf)
-                for phase in ("create", "restart"):
+                (folder / "left/transfer-only.bin").write_text("toolbar transfer fixture")
+                for phase in ("create", "named", "restart"):
+                    if phase == "named":
+                        private_settings = (folder / "settings").read_bytes()
                     subprocess.run([binary, folder, phase], check=True, timeout=90)
+                    if phase == "named":
+                        assert (folder / "right/transfer-only.bin").read_bytes() == b"toolbar transfer fixture"
+                        assert (folder / "left/transfer-only.bin").read_bytes() == b"toolbar transfer fixture"
+                        (folder / "settings").write_bytes(private_settings)
         elif name == "disk-actions" and not os.environ.get("LISTI_TEST_DISK_DEVICE"):
             run_disk_actions(binary)
         elif name == "tar-edit-ownership":

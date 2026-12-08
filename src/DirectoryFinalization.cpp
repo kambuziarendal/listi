@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "DirectoryFinalization.h"
+#include "FilesystemError.h"
 #include "RemovableCopy.h"
 #include <cerrno>
 #include <chrono>
@@ -24,7 +25,14 @@ PinnedDirectory::PinnedDirectory(const std::string &path, dev_t device,
   fd = open(path.c_str(),
             O_RDONLY | O_DIRECTORY | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
   struct stat opened;
-  if (fd < 0 || fstat(fd, &opened) || !S_ISDIR(opened.st_mode) ||
+  if (fd < 0)
+    throw FilesystemError(path, errno, device, path + ": cannot pin destination directory");
+  if (fstat(fd, &opened)) {
+    const int error = errno;
+    close(fd);
+    throw FilesystemError(path, error, device, path + ": cannot identify pinned directory");
+  }
+  if (!S_ISDIR(opened.st_mode) ||
       opened.st_dev != device || opened.st_ino != inode) {
     if (fd >= 0)
       close(fd);
@@ -36,12 +44,13 @@ PinnedDirectory::~PinnedDirectory() { close(fd); }
 
 void PinnedDirectory::Verify(const char *role) const {
   struct stat now;
-  if ((follow ? stat(path.c_str(), &now) : lstat(path.c_str(), &now)) ||
-      !S_ISDIR(now.st_mode) || now.st_dev != device || now.st_ino != inode)
+  if (follow ? stat(path.c_str(), &now) : lstat(path.c_str(), &now))
+    throw FilesystemError(path, errno, device);
+  if (!S_ISDIR(now.st_mode) || now.st_dev != device || now.st_ino != inode)
     throw std::runtime_error(path + ": " + role + " changed.");
 }
 
-bool PinnedDirectory::HasExactLeaf(const std::string &leaf) const {
+bool PinnedDirectory::ContainsEntry(const std::function<bool(const char *)> &matches) const {
   // Open a fresh description so the shared pin's enumeration offset never moves.
   const int scan = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   DIR *raw = scan < 0 ? nullptr : fdopendir(scan);
@@ -49,19 +58,25 @@ bool PinnedDirectory::HasExactLeaf(const std::string &leaf) const {
     const int error = errno;
     if (scan >= 0)
       close(scan);
-    throw std::runtime_error(path + ": cannot inspect stored entry names: " + strerror(error));
+    throw FilesystemError(path, error, device, path + ": cannot inspect stored entry names");
   }
   const auto closeDirectory = [](DIR *dir) { closedir(dir); };
   std::unique_ptr<DIR, decltype(closeDirectory)> entries(raw, closeDirectory);
   errno = 0;
   while (auto *entry = readdir(entries.get())) {
-    if (leaf == entry->d_name)
+    if (matches(entry->d_name))
       return true;
     errno = 0;
   }
   if (errno)
-    throw std::runtime_error(path + ": cannot inspect stored entry names: " + strerror(errno));
+    throw FilesystemError(path, errno, device, path + ": cannot inspect stored entry names");
   return false;
+}
+bool PinnedDirectory::HasExactLeaf(const std::string &leaf) const {
+  return ContainsEntry([&](const char *name) { return leaf == name; });
+}
+bool PinnedDirectory::IsEmpty() const {
+  return !ContainsEntry([](const char *name) { return strcmp(name, ".") && strcmp(name, ".."); });
 }
 void PinnedDirectory::RequireExactLeaf(const std::string &leaf) const {
   if (!HasExactLeaf(leaf))
@@ -81,8 +96,7 @@ bool PinnedDirectory::SetCopyMode(mode_t mode,
       return false;
   }
 #endif
-  throw std::runtime_error(path + ": cannot set directory permissions: " +
-                           strerror(error));
+  throw FilesystemError(path, error, device, path + ": cannot set directory permissions");
 }
 
 bool PinnedDirectory::Flush(const std::function<void()> &checkpoint,
@@ -96,8 +110,7 @@ bool PinnedDirectory::Flush(const std::function<void()> &checkpoint,
 #ifdef __HAIKU__
   fs_info info{};
   if (fs_stat_dev(device, &info))
-    throw std::runtime_error(path +
-                             ": cannot identify volume for directory flush.");
+    throw FilesystemError(path, errno, device, path + ": cannot identify volume for directory flush");
   ntfs = strcasecmp(info.fsh_name, "ntfs") == 0;
   const bool removable = strncmp(info.device_name, "/dev/disk/", 10) == 0 &&
                          ((info.flags & B_FS_IS_REMOVABLE) ||
@@ -149,9 +162,8 @@ bool PinnedDirectory::Flush(const std::function<void()> &checkpoint,
   const bool unsupported = allowUnsupportedNtfs && ntfs && !closeError &&
                            (error == EINVAL || error == ENOTSUP);
   if ((error || closeError) && !unsupported)
-    throw std::runtime_error(
-        path + ": directory flush failed: " + strerror(error ? error : closeError) +
-        ". Durability after restart is unknown.");
+    throw FilesystemError(path, error ? error : closeError, device,
+                          path + ": directory flush failed. Durability after restart is unknown");
   Verify();
   return !unsupported;
 }

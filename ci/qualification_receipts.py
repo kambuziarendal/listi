@@ -61,10 +61,17 @@ def validate_full_audit(lines, required):
     validate_checks(lines[positions[-1] + 1:-1])
 
 
-def validate_installed_multiwindow(lines):
+def validate_installed_multiwindow(lines, *, selection_only=False):
     start = "TEST installed multiwindow"
     done = "PASS installed multiwindow"
+    if selection_only:
+        required = ["PASS installed SCRIPTING.md: window discovery, navigation and three exact ls arguments"]
+    else:
+        required = [
+            "PASS installed hey selection, grouped file Undo/Redo, identities, bytes and unrelated file",
+            "PASS closing the last browser exits Listi",
+        ]
+    reject_incomplete(lines)
     if (not lines or lines[0] != start or lines[-1] != done or
-            lines.count(start) != 1 or lines.count(done) != 1 or
-            "PASS closing the last browser exits Listi" not in lines):
+            any(lines.count(marker) != 1 for marker in [start, *required, done])):
         raise RuntimeError("Missing or incomplete installed multiwindow receipts")

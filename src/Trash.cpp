@@ -45,7 +45,8 @@ std::string TrashDirectory(const std::string &path, bool create) {
   if (!volume.IsPersistent() || volume.IsReadOnly() || !volume.KnowsAttr())
     throw std::runtime_error(
         path +
-        ": this volume has no supported writable Trash. Nothing was deleted.");
+        ": this volume has no supported writable Trash. Nothing was deleted. "
+        "To transfer the item and keep the original, use Copy instead.");
   // Ask for the native location without creating it. A creation failure
   // (even ENOENT) does not establish that Trash is unsupported.
   char trash[B_PATH_NAME_LENGTH];

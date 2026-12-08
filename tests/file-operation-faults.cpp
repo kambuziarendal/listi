@@ -30,10 +30,12 @@ bool newLeafClaimed = false;
 int watchedFd = -1, writes = 0;
 int writeFailure = 0;
 bool denyTrashCleanup = false;
-bool failStageClose = false, failDirectorySync = false;
+bool failStageClose = false, failDirectorySync = false, denyStageUnlink = false;
 int stageForClose = -1;
 ino_t directoryForSync = -1;
 std::string captureRace, syncOnlyAfterClaim;
+std::string protectDuringSync;
+bool protectedDuringSync = false;
 bool captureRaced = false;
 bool SameParent(int fd, const std::string &path) {
   struct stat opened, named;
@@ -142,9 +144,24 @@ extern "C" int __wrap_fs_stat_dev(dev_t device, fs_info *info) {
     strcpy(info->fsh_name, "fat");
   return status;
 }
+extern "C" int __real_unlinkat(int, const char *, int);
+extern "C" int __wrap_unlinkat(int parent, const char *leaf, int flags) {
+  if (denyStageUnlink && strncmp(leaf, ".listi-copy-", sizeof(".listi-copy-") - 1) == 0) {
+    errno = EACCES;
+    return -1;
+  }
+  return __real_unlinkat(parent, leaf, flags);
+}
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
   struct stat st;
+  // A competing FAT read-only change immediately before publication verification.
+  if (!protectDuringSync.empty() && !protectedDuringSync) {
+    struct stat named;
+    if (!lstat(protectDuringSync.c_str(), &named) && !fstat(fd, &st) &&
+        S_ISREG(st.st_mode) && st.st_dev == named.st_dev && st.st_ino == named.st_ino)
+      protectedDuringSync = !fchmod(fd, st.st_mode & ~S_IWUSR);
+  }
   if (failDirectorySync && fstat(fd, &st) == 0 && S_ISDIR(st.st_mode) &&
       st.st_ino == directoryForSync &&
       (syncOnlyAfterClaim.empty() || fs::exists(syncOnlyAfterClaim))) {
@@ -184,6 +201,31 @@ extern "C" status_t __wrap__ZN5BNode10RemoveAttrEPKc(BNode *node, const char *na
 }
 
 namespace {
+void TestFatPublicationChange(const fs::path &sourceDir, const fs::path &volume) {
+  struct stat src{}, dst{};
+  fs_info info{};
+  if (stat(sourceDir.c_str(), &src) || stat(volume.c_str(), &dst) ||
+      src.st_dev == dst.st_dev || fs_stat_dev(dst.st_dev, &info) || strcmp(info.fsh_name, "fat"))
+    throw std::runtime_error("LISTI_TEST_FAT_MOVE_VOLUME must be a separate native FAT volume");
+  std::string scratch = (volume / "Listi-publish-XXXXXX").string();
+  if (!mkdtemp(scratch.data()))
+    throw std::runtime_error("Cannot create FAT publication fixture");
+  const auto source = sourceDir / "guard.txt", target = fs::path(scratch) / source.filename();
+  std::ofstream(source) << "guarded";
+  protectDuringSync = target.string();
+  const auto moved = Run({Action::Move, {source.string()}, scratch}, {});
+  protectDuringSync.clear();
+  struct stat changed{};
+  Check(protectedDuringSync && !moved.completed && !moved.recoverableMoves &&
+            moved.errors.size() == 1 && moved.errors.front().find("published file changed") != std::string::npos &&
+            Read(source) == "guarded" && Read(target) == "guarded" &&
+            !stat(target.c_str(), &changed) && !(changed.st_mode & S_IWUSR),
+        "FAT move refuses a real read-only change at publication and keeps source in place");
+  if (protectedDuringSync)
+    chmod(target.c_str(), 0644);
+  fs::remove_all(scratch);
+}
+
 // Real prelinked image on Haiku: the names exist even on drivers which
 // cannot create links or provide a native Tracker Trash directory.
 void TestSharedTrashPath(const fs::path &root) {
@@ -393,7 +435,7 @@ void TestFileClaims(const fs::path &parent, bool insensitive, bool fat32 = false
       Check(recovered.completed == 1 && recovered.errors.empty() &&
                 metadataChoices == (fatCopy ? 2 : 0) && recovered.copyLimitations == fatCopy &&
                 Read(dest / "report (2).tmp") == "second report" &&
-                Read(dest / first.filename()) == "first report",
+                Read(dest / first.filename()) == "first report" && fs::exists(second) != move,
             "retry under a separate name delivers the remaining file without losing the first");
     }
     fs::remove_all(base);
@@ -922,6 +964,8 @@ int main() {
   const auto root = fs::canonical(temp);
   const auto out = root / "out", source = root / "file", target = out / "file";
   fs::create_directory(out);
+  if (const char *fat = getenv("LISTI_TEST_FAT_MOVE_VOLUME"))
+    TestFatPublicationChange(root, fat);
   TestCaptureRace(root, true);
   TestCaptureRace(root, false);
   TestOccupiedReplacement(root);
@@ -1278,6 +1322,18 @@ int main() {
   struct stat folderStat;
   if (stat(out.c_str(), &folderStat))
     return 2;
+  denyStageUnlink = true;
+  result = Run(move, keepSeparate);
+  denyStageUnlink = false;
+  Check(result.completed == 0 && result.errors.size() == 1 &&
+            Has(result, source, fresh, "published-recovery-pending", strerror(EACCES)) &&
+            !result.firstUnconfirmedStage.empty() && fs::exists(result.firstUnconfirmedStage) &&
+            result.errors.front().find(result.firstUnconfirmedStage) != std::string::npos &&
+            Read(source) == payload && Read(fresh) == payload,
+        "failed stage unlink preserves published copy and reports one exact recovery path and error");
+  if (!result.firstUnconfirmedStage.empty())
+    fs::remove(result.firstUnconfirmedStage);
+  fs::remove(fresh);
   directoryForSync = folderStat.st_ino;
   syncOnlyAfterClaim = fresh;
   failDirectorySync = true;
@@ -1286,6 +1342,8 @@ int main() {
   syncOnlyAfterClaim.clear();
   Check(!result.completed && !result.errors.empty() &&
             Has(result, source, fresh, "published-flush-failed", "directory flush") &&
+            !result.firstUnconfirmedStage.empty() && fs::exists(result.firstUnconfirmedStage) &&
+            result.errors.front().find(result.firstUnconfirmedStage) != std::string::npos &&
             Read(source) == payload && Read(fresh) == payload,
         "directory flush failure accurately reports a changed target and retained source");
   // A completed stage can remain for recovery after this fault.

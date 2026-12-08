@@ -32,6 +32,8 @@ public:
   OpenTypeInfo Inspect();
   void Validate();
   void Launch(const OpenApplication &application);
+  bool LaunchPreferredText(const entry_ref &requested,
+                           const struct stat &before);
   void SetTypeDefault(const OpenApplication &application,
                       const std::string &displayedType);
 

@@ -1,15 +1,28 @@
 // SPDX-License-Identifier: MIT
+#include "BoardStatus.h"
+#include "TextConvert.h"
+#include "PathListPanel.h"
+#include "FileRevisionKey.h"
+#include "ShortcutHintInput.h"
 #include "PaneContextMenu.h"
 #include "FileClipboard.h"
 #include "FileContextMenu.h"
 #include "JobSnapshot.h"
 #include "MainWindow.h"
+#include "MusicTags.h"
+#include "MusicRecognitionWindow.h"
+#include "RecordingMatchWindow.h"
 #include "Pane.h"
 #include "PropertiesWindow.h"
+#include "FileProperties.h"
+#include <fs_info.h>
+#include <unistd.h>
+#include <cstring>
 #include "SavedPlaces.h"
 #include "Shelf.h"
 #include "ShelfWindow.h"
 #include "VirtualFile.h"
+#include <algorithm>
 #include <exception>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -36,12 +49,14 @@ PaneContextMenuResult RunPaneContextMenu(
   for (const auto &path : selected)
     local &= !Listi::IsVirtual(path);
   BMessage snapshot;
+  std::map<std::string, NodeIdentity> rowNodes;
   std::exception_ptr fileSnapshotError;
   Listi::Job shelfSnapshot{Listi::Action::Copy, selected, ""};
   bool canAddToShelf = false;
   if (!selected.empty() && local) {
     try {
-      snapshot = Listi::MakeFileSelection(selected, false, pane.SelectedLocalIdentities(kFileSelectionLimit));
+      rowNodes = pane.SelectedLocalIdentities(kFileSelectionLimit);
+      snapshot = Listi::MakeFileSelection(selected, false, rowNodes);
     } catch (...) {
       fileSnapshotError = std::current_exception();
     }
@@ -94,7 +109,14 @@ PaneContextMenuResult RunPaneContextMenu(
     }
     selectedArchive = selectedLocation.archive;
   }
+  const auto musicScan = pane.ColumnPresetRevision(kMusicColumns);
+  options.musicColumnsAvailable = musicScan >= 0;
+  options.musicColumnsShown = pane.ActiveColumnPreset() == kMusicColumns;
+  options.musicSelection = folderLocal && local && !disk && !selected.empty() &&
+      ((selected.size() == 1 && options.directory) ||
+       std::all_of(selected.begin(), selected.end(), IsMusicFilename));
   options.fileType = pane.SelectedFileType();
+  options.groupByType = pane.GroupedByType();
   options.sort = pane.Sorting();
   options.view = pane.CurrentView();
   options.singlePane = singlePane;
@@ -105,6 +127,46 @@ PaneContextMenuResult RunPaneContextMenu(
       options.directory && selected.size() == 1 && placesWritable &&
       !places.Find(selected.front()) &&
       places.Items().size() < Listi::SavedPlaces::Limit;
+  std::optional<PropertySession> boardFile;
+  std::optional<FileAttribute> oldStatus;
+  if (!background && options.view == 0 && folderLocal && local && selected.size() == 1 &&
+      revision >= 0 && !options.directory) {
+    const auto ids = pane.SelectedLocalIdentities();
+    const auto found = ids.find(selected.front());
+    struct stat file;
+    fs_info volume;
+    if (found != ids.end() && !lstat(selected.front().c_str(), &file) &&
+        S_ISREG(file.st_mode) && (file.st_mode & 0222) && file.st_dev == folderBefore.st_dev &&
+        !fs_stat_dev(file.st_dev, &volume) && !strcmp(volume.fsh_name, "bfs") &&
+        !(volume.flags & (B_FS_IS_READONLY | B_FS_IS_SHARED)) &&
+        !access(selected.front().c_str(), W_OK)) {
+      try {
+        boardFile.emplace(selected.front());
+        oldStatus = boardFile->Inspect(kBoardStatus, found->second.device, found->second.inode);
+        if (oldStatus && oldStatus->editable && oldStatus->type == B_STRING_TYPE)
+          options.boardLane = NamedBoardLane(oldStatus->text);
+        options.canSetBoardStatus = !oldStatus || options.boardLane >= 0;
+      } catch (const std::runtime_error &) {
+        boardFile.reset();
+      }
+    }
+  }
+  Job textJob{Action::ConvertText, {}, folder};
+  if (!background && folderLocal && local && !disk && !options.directory && revision >= 0) {
+    textJob.expectedSources = std::move(rowNodes);
+    for (const auto &path : selected) {
+      const auto expected = textJob.expectedSources.find(path);
+      struct stat current;
+      // Flat and search views can contain rows from unrelated folders.
+      if (Join(folder, Leaf(path)) != path || expected == textJob.expectedSources.end() ||
+          lstat(path.c_str(), &current) || !S_ISREG(current.st_mode) ||
+          current.st_dev != expected->second.device || current.st_ino != expected->second.inode)
+        break;
+      textJob.textRevisions.emplace(path, FileRevisionKey(current));
+    }
+    options.convertText = !selected.empty() && textJob.textRevisions.size() == selected.size();
+    textJob.expectedDestination = {int32_t(folderBefore.st_dev), int64_t(folderBefore.st_ino)};
+  }
   const auto choice = ShowContextMenu(screen, options);
   const uint32 action = choice.what;
   if (!action)
@@ -113,13 +175,42 @@ PaneContextMenuResult RunPaneContextMenu(
       folder != pane.Path() || destination != other.Path())
     throw std::runtime_error(
         "The panel changed. Open the file menu again.");
-  if (action == kMountDisk || action == kUnmountDisk) {
+  if (action == kImportLineList || action == kImportPathList) {
+    if (!options.convertText || selected.size() != 1 || revision != pane.SelectionRevision())
+      throw std::runtime_error("The selection changed. Open the file menu again.");
+    const auto &file = selected.front();
+    struct stat current;
+    if (lstat(file.c_str(), &current) || FileRevisionKey(current) != textJob.textRevisions.at(file))
+      throw std::runtime_error("The selected path list changed. Open the file menu again.");
+    return {BMessage(action), {}};
+  }
+  if (action == kConvertText) {
+    if (!options.convertText || revision != pane.SelectionRevision() || !TextConversionLabel(choice.value))
+      throw std::runtime_error("The text selection changed. Open the file menu again.");
+    textJob.sources = selected;
+    textJob.textOption = choice.value;
+    return {BMessage(action), {}, std::move(textJob)};
+  }
+  if (action == kSetBoardStatus) {
+    if (!boardFile || !options.canSetBoardStatus || choice.value < 0 ||
+        size_t(choice.value) >= kBoardLanes.size() || revision != pane.SelectionRevision() ||
+        pane.CurrentView() != 0)
+      throw std::runtime_error("The status selection changed. Open the menu again.");
+    if (choice.value != options.boardLane) {
+      boardFile->Save(oldStatus ? &*oldStatus : nullptr, kBoardStatus,
+                      B_STRING_TYPE, kBoardLanes[choice.value]);
+      pane.Reload();
+    }
+    return {};
+  }
+  const bool mount = action == kMountDisk || action == kMountDiskReadOnly;
+  if (mount || action == kUnmountDisk) {
     const auto *current = pane.SelectedDisk();
     if (revision < 0 || revision != pane.SelectionRevision() || !current ||
         !current->partition || !(*current->partition == partition) ||
-        action != diskAction)
+        diskAction != (mount ? kMountDisk : kUnmountDisk))
       throw std::runtime_error("The disk selection changed. Open the menu again.");
-    pane.ChangeDiskMount(*current, action == kMountDisk);
+    pane.ChangeDiskMount(*current, action);
     return {};
   }
   if (action == kTabDetach) {
@@ -128,8 +219,15 @@ PaneContextMenuResult RunPaneContextMenu(
     return {detach, {}};
   }
   // Browsing a directory (including a volume root) needs no transfer identity.
-  if (action == kSelectedBrowser && options.directory && selected.size() == 1)
-    return {BMessage(action), {}};
+  if (action == kSelectedBrowser || action == kTabNew) {
+    if (!options.directory || selected.size() != 1 || pane.SelectedFolder() != selected.front())
+      throw std::runtime_error("The selected folder changed. Open the menu again.");
+    BMessage command(action);
+    if (command.AddInt32("pane", owner) != B_OK ||
+        command.AddString("contextFolder", selected.front().c_str()) != B_OK)
+      throw std::runtime_error("Could not open the selected folder.");
+    return {command, {}};
+  }
   if (action == kCopyPaths || action == kCopyNames || action == kCopyRelative) {
     CopySelectionText(action, selected, folder);
     pane.ShowStatus("Selection copied as text.");
@@ -155,9 +253,11 @@ PaneContextMenuResult RunPaneContextMenu(
     command.AddInt32("pane", owner);
     return {command, {}};
   }
+  BMessage command(action);
+  if (choice.mouseChoice) command.AddBool(kMouseCommand, true);
   if (action == Listi::kAddToShelf) {
     if (options.addToShelf)
-      return {BMessage(action), std::move(shelfSnapshot.expectedSources)};
+      return {command, std::move(shelfSnapshot.expectedSources)};
     return {};
   }
   if (choice.folder) {
@@ -167,11 +267,23 @@ PaneContextMenuResult RunPaneContextMenu(
                         folderBefore.st_ino != folderAfter.st_ino))
       throw std::runtime_error(
           "The folder changed. Open the menu again.");
-    if (action == kSort) {
-      pane.Sort({choice.value, choice.ascending});
+    if (action == kMusicColumns && options.musicColumnsAvailable) {
+      BMessage command(kMusicColumns);
+      command.AddInt32("pane", owner);
+      command.AddInt64("scan", musicScan);
+      pane.MessageReceived(&command);
       return {};
     }
-    if (action == kGridMode || action == kRememberView ||
+    if (action == kCalculateFolderTotals && folderLocal && options.view == 0) {
+      pane.CalculateFolderTotals(folderAfter);
+      return {};
+    }
+    if (action == kSort) {
+      pane.Sort({choice.value, choice.ascending});
+      pane.RememberChangedSort();
+      return {};
+    }
+    if (action == kGroupByType || action == kGridMode || action == kRememberView ||
         action == kForgetView) {
       BMessage command(action);
       if (action == kGridMode)
@@ -184,7 +296,27 @@ PaneContextMenuResult RunPaneContextMenu(
       return {};
     }
     if (action == kRefresh)
-      return {BMessage(action), {}};
+      return {command, {}};
+  } else if ((action == kRecognizeMusic || action == kMatchRecordings) && options.musicSelection) {
+    // A read-only lookup is not a transfer; distinct hard-link names are valid.
+    if (selected.size() > 256)
+      throw std::runtime_error("Select one album folder or up to 256 tracks.");
+    if (revision < 0 || pane.SelectionRevision() != revision)
+      throw std::runtime_error("The music selection changed. Open the menu again.");
+    const auto musicNodes = pane.SelectedLocalIdentities(256);
+    for (const auto& path : selected) {
+      const auto found = musicNodes.find(path);
+      struct stat current;
+      if (found == musicNodes.end() || lstat(path.c_str(), &current) ||
+          current.st_dev != found->second.device || current.st_ino != found->second.inode ||
+          !(S_ISREG(current.st_mode) || (selected.size() == 1 && S_ISDIR(current.st_mode))))
+        throw std::runtime_error("The music selection changed. Select local tracks or an album folder again.");
+    }
+    if (action == kMatchRecordings)
+      OpenRecordingMatchWindow(selected);
+    else
+      OpenMusicRecognitionWindow(BMessenger(&pane), selected);
+    return {};
   } else if (local) {
     if (fileSnapshotError)
       std::rethrow_exception(fileSnapshotError);
@@ -198,7 +330,6 @@ PaneContextMenuResult RunPaneContextMenu(
       throw std::runtime_error(
           "The destination changed. Open the file menu again.");
   }
-  BMessage command(action);
   if (action != kInvoke)
     return {command, {}};
   pane.MessageReceived(&command);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "TransferCommand.h"
+#include "FilesystemError.h"
 #include "ArchiveJobs.h"
 #include "JobSnapshot.h"
 #include "VirtualFile.h"
@@ -20,7 +21,7 @@ bool Matches(const struct stat &st, const NodeIdentity &id) {
 std::string ResolveFolder(const std::string &path) {
   char resolved[PATH_MAX];
   if (!realpath(path.c_str(), resolved))
-    throw std::runtime_error("Folder unavailable: " + path);
+    throw FilesystemError(path, errno, -1, "Folder unavailable: " + path);
   return resolved;
 }
 using Node = std::pair<dev_t, ino_t>;
@@ -43,7 +44,7 @@ struct SelectionTrees {
     if (lstat(target.c_str(), &output)) {
       if (errno == ENOENT)
         return;
-      throw std::runtime_error("Cannot check destination entry: " + target);
+      throw FilesystemError(target, errno, -1, "Cannot check destination entry: " + target);
     }
     const Node node{output.st_dev, output.st_ino};
     if (roots.count(node) && (depth || !SameEntry(source, node)))
@@ -52,19 +53,21 @@ struct SelectionTrees {
     if (!ancestors.count(node))
       return;
     struct stat input;
-    if (lstat(source.c_str(), &input) || depth > 64)
+    if (lstat(source.c_str(), &input))
+      throw FilesystemError(source, errno);
+    if (depth > 64)
       throw std::runtime_error("Cannot check overlap with selected sources: " + source);
     if (!S_ISDIR(input.st_mode))
       return; // File operations never replace a directory with a non-directory.
     std::unique_ptr<DIR, decltype(&closedir)> children(opendir(source.c_str()), closedir);
     if (!children)
-      throw std::runtime_error("Cannot check source folder: " + source);
+      throw FilesystemError(source, errno, -1, "Cannot check source folder: " + source);
     for (;;) {
       errno = 0;
       auto child = readdir(children.get());
       if (!child) {
         if (errno)
-          throw std::runtime_error("Cannot finish checking source folder: " + source);
+          throw FilesystemError(source, errno, -1, "Cannot finish checking source folder: " + source);
         break;
       }
       if (strcmp(child->d_name, ".") && strcmp(child->d_name, ".."))
@@ -86,13 +89,13 @@ void CheckTransferOutputTrees(const std::vector<std::string> &sources,
       continue;
     struct stat st;
     if (lstat(source.c_str(), &st))
-      throw std::runtime_error("Cannot check selected source: " + source);
+      throw FilesystemError(source, errno, -1, "Cannot check selected source: " + source);
     selection.roots.emplace(st.st_dev, st.st_ino);
     auto parent = ResolveFolder(ParentLocation(source));
     while (checked.insert(parent).second) {
       control.Check();
       if (stat(parent.c_str(), &st))
-        throw std::runtime_error("Cannot check source folder: " + parent);
+        throw FilesystemError(parent, errno, -1, "Cannot check source folder: " + parent);
       selection.ancestors.emplace(st.st_dev, st.st_ino);
       if (parent == "/")
         break;
@@ -104,7 +107,7 @@ void CheckTransferOutputTrees(const std::vector<std::string> &sources,
     control.Check();
     struct stat st;
     if (stat(parent.c_str(), &st))
-      throw std::runtime_error("Cannot check destination folder: " + parent);
+      throw FilesystemError(parent, errno, -1, "Cannot check destination folder: " + parent);
     if (selection.roots.count({st.st_dev, st.st_ino}))
       throw std::runtime_error("A selected folder contains the destination: " + parent);
     if (parent == "/")
@@ -139,7 +142,7 @@ Job PrepareTransfer(Job job, bool allowSameFolder) {
   if (target.Local() && (job.destination.empty() || job.destination[0] != '/'))
     throw std::runtime_error("Open a destination folder first.");
 
-  CheckNetworkTransferDestination(job.sources, target);
+  CheckNetworkTransferDestination(job.sources, target, job.action == Action::Copy);
   FreezeLocalJob(job, job.destination);
   FreezeArchiveTargets(job);
   if (job.action == Action::Move &&

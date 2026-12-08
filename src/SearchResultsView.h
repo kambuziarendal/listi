@@ -2,10 +2,12 @@
 #pragma once
 #include "AdaptiveColumnList.h"
 #include <Messenger.h>
+#include <string>
 #include <vector>
 
 namespace Listi {
 struct SearchHit;
+struct ShelfSnapshot;
 
 constexpr uint32 kSearchResultPicked = 'spik', kShowSearchResult = 'sshw';
 
@@ -18,6 +20,9 @@ public:
   void Reconcile(const std::vector<SearchHit> &hits);
   const SearchHit *SelectedHit();
   std::vector<SearchHit> SelectedHits();
+  ShelfSnapshot CollectionSnapshot() const;
+  std::string ResultsReport(const std::string &root, const std::string &status,
+                            const std::string &secondRoot = {}, bool byFolder = false) const;
   void ShowOriginal(const SearchHit &hit);
   void UpdateColors();
 
