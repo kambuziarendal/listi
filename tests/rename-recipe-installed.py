@@ -40,7 +40,7 @@ def open_batch(files):
     assert {hey("get", "SourceSelection", i, *pane) for i in range(count)} == {
         str(path) for path in files
     }
-    menu(0, "Bulk rename...")
+    menu(0, "Bulk rename...", "Files and folders", "Files")
     wait(lambda: text("rename status") == "0 name changes", "ordinary Bulk rename window")
 
 

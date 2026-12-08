@@ -386,7 +386,12 @@ void ArchiveEditSession::SaveAs(const std::string &outputLeaf, const Hooks &hook
   const auto output = Join(target.destinationFolder, outputLeaf);
   Require(FindArchiveVolumes(output).Fingerprint() == result.publishedArchiveVersion,
           "The new archive changed after publication. The working copy was kept.");
-  ValidateArchive();
-
+  try {
+    ValidateArchive();
+  } catch (const std::runtime_error &e) {
+    throw std::runtime_error("Saved new archive: " + output +
+                             ". Draft kept; the original archive no longer passes verification. " +
+                             e.what());
+  }
 }
 } // namespace Listi

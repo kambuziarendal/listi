@@ -170,6 +170,8 @@ void PaneModel::Sort(PaneSort value) {
   if (sorting.column < 0 || sorting.column > 2)
     sorting.column = 0;
   std::stable_sort(visible.begin(), visible.end(), [this](auto a, auto b) {
+    if (a->partitionVolume != b->partitionVolume)
+      return a->partitionVolume;
     int order = 0;
     if (sorting.column == 1) {
       const auto x = a->directory || !a->sizeKnown ? -1 : a->size;

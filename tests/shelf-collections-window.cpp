@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "InlineAction.h"
+#include "Common.h"
 #include "ShelfCollections.h"
 #include "ShelfWindow.h"
 #include <Alert.h>
@@ -419,6 +420,33 @@ int main() {
               messenger.SendMessage(&getFrame, &reply, 2000000, 2000000) == B_OK &&
               reply.FindRect("result", &frame) == B_OK && userSize(frame),
           "showing an existing Shelf preserves its user-selected size");
+
+    BMessage feedback(kSharedPreferences);
+    feedback.AddBool("popupFeedback", true);
+    Check(messenger.SendMessage(&feedback) == B_OK && Menu(window, "Save current Shelf..."),
+          "enable popup questions in an existing Shelf");
+    Check(Until([&] {
+      for (int32 i = 0; i < app.CountWindows(); ++i) {
+        auto *candidate = app.WindowAt(i);
+        if (candidate != window && InWindow(candidate, [](BWindow &dialog) {
+              return dialog.Feel() == B_MODAL_SUBSET_WINDOW_FEEL &&
+                     dialog.FindView("question") != nullptr;
+            }) && Click(candidate, "Cancel"))
+          return true;
+      }
+      return false;
+    }) && Until([&] { return PromptClosed(window); }) && !fs::exists(store),
+          "cancel a real Shelf popup without creating the collection");
+    BMessage missingCollection('sflc');
+    missingCollection.AddString("collection", "not saved");
+    Check(messenger.SendMessage(&missingCollection) == B_OK &&
+              Until([&] { return Alert(app, 0); }) && Until([&] { return NoAlerts(app); }),
+          "a new failed Shelf action opens a dismissible error");
+    feedback.ReplaceBool("popupFeedback", false);
+    Check(messenger.SendMessage(&feedback) == B_OK &&
+              messenger.SendMessage(&missingCollection) == B_OK &&
+              Until([&] { return Status(window, "That saved collection no longer exists."); }) &&
+              NoAlerts(app), "switching back restores inline Shelf errors");
 
     Check(Until([&] { return Menu(window, "Save current Shelf..."); }),
           "invoke Save current Shelf after native window resize");

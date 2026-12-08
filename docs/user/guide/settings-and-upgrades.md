@@ -2,6 +2,20 @@
 
 [Workflow guide](index.md)
 
+## Choose what appears directly in Files and Listi
+
+Open **Listi > Settings…**. Under **Category**, select **Files menu**
+or **Listi menu**. Check the commands you want directly in that menu. Leave a
+command unchecked to keep it in its task group instead. Choose **Save** to
+apply your choices across file windows and keep them for the next launch.
+
+For example, check **Create symbolic link...** on the Files menu page and save.
+It is now **Files > Create symbolic link...** instead of **Files > File tools >
+Create symbolic link...**. Uncheck it and save to move it back. Its
+**Command+Shift+L** shortcut works in either place. **Restore menu defaults**
+resets that menu's choices; **Cancel** discards unsaved changes. If you move
+Settings itself, reopen it with **Listi > Preferences > Settings…** or press **Command+comma**.
+
 ## Settings and older versions
 
 The 0.31.1 naming update retains existing workspace values and settings aliases.

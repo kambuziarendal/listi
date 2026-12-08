@@ -8,7 +8,7 @@ Enter the repository URL, for example `https://github.com/github/gitignore`,
 in a panel’s path field and press Enter. Open folders as usual; Listi reads
 the default branch through GitHub’s public API. No clone, token or sign-in is
 needed. To download a file, open its local destination folder in the other
-panel, select one ordinary file in the GitHub panel, and choose **Files >
+panel, select one ordinary file in the GitHub panel, and choose **Files > Transfer and clipboard >
 Copy to other panel**. An occupied destination name is not replaced.
 
 This is a read-only view of the Git tree, not a checkout. It does not follow
@@ -20,7 +20,7 @@ requests, wait before reloading the folder.
 ## Optional access to private GitHub repositories
 
 Public browsing does not need an account. For a private repository, open
-**Listi > Sign in to GitHub…**. Choose one of these read-only workflows:
+**Listi > Connections > Sign in to GitHub…**. Choose one of these read-only workflows:
 
 - **GitHub App:** enter the public client ID for the Listi GitHub App (or
   use the ID prefilled from `LISTI_GITHUB_CLIENT_ID`) and click **Sign in

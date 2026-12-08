@@ -219,7 +219,7 @@ prevent the test user from writing.
 
 ### Bulk rename and undo
 
-Exercise edits, manual overrides, swaps and chains from Files > Bulk rename.
+Exercise edits, manual overrides, swaps and chains from Files > Files and folders > Bulk rename.
 Preview and Close must not write. Apply a valid plan, read back the actual
 names, bytes and typed BFS attributes, then choose the **Undo bulk rename**
 entry in **Files** and repeat the readback. Keep an unrelated file in the folder throughout.
@@ -251,7 +251,7 @@ its contents. An earlier pyftpdlib control accepted RNTO over an existing
 file; the client must not rely on the server to reject that operation.
 
 **Recovery from earlier builds.** An interrupted rename from an older build may have left a hidden
-`.listi-recovery-rename-*` review record in the affected folder. Open **Listi > Review interrupted
+`.listi-recovery-rename-*` review record in the affected folder. Open **Listi > Jobs > Review interrupted
 operations…** to see the journal path and check its identity before reading
 it. It records
 the frozen folder, planned names, entry identities and each flushed rename
@@ -285,7 +285,7 @@ ordinary working volume to exercise a failure path.
 ### Recovering a staging directory
 
 A failed archive operation reports if Listi cannot remove its staging folder.
-On restart, **Listi > Review interrupted operations…** reads Listi's
+On restart, **Listi > Jobs > Review interrupted operations…** reads Listi's
 private stage and bulk rename inventory without probing affected volumes.
 **Check local paths** optionally checks whether an entry and its parent still
 match. The review can be closed while a check is pending. It never resumes, relocates or

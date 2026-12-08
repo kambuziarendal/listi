@@ -10,7 +10,9 @@
 #include <StringView.h>
 #include "ConnectionView.h"
 #include "ExplicitSubmit.h"
+#include <Autolock.h>
 #include <Button.h>
+#include <Window.h>
 #include <LayoutBuilder.h>
 #include <MenuField.h>
 #include <MenuItem.h>
@@ -23,6 +25,42 @@
 namespace {
 constexpr uint32 kAccept = 'iacc', kAlternate = 'ialt', kCancel = 'iccl',
                  kClosed = 'ican', kChoice = 'ichc', kThird = 'i3rd', kDatePreview = 'irdp';
+
+void RemoveForm(BWindow &window) {
+  if (auto *form = window.ChildAt(0)) {
+    window.RemoveChild(form);
+    delete form;
+  }
+}
+
+// The owning browser handles every answer. Even a window-manager close is
+// a ticketed Cancel; only InlineAction destroys this window.
+class QuestionWindow : public BWindow {
+  BMessenger owner;
+  BMessage cancel;
+  bool connectionForm;
+public:
+  QuestionWindow(BWindow &browser, const char *title, BMessenger receiver,
+                 const BMessage &cancellation, bool connection)
+      : BWindow(BRect(0, 0, 489, 159), title, B_TITLED_WINDOW_LOOK,
+                connection ? B_NORMAL_WINDOW_FEEL : B_MODAL_SUBSET_WINDOW_FEEL,
+                B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE | B_NOT_ZOOMABLE |
+                    B_NOT_MINIMIZABLE, browser.Workspaces()),
+        owner(receiver), cancel(cancellation), connectionForm(connection) {
+    // A connection form can own its own SSH passphrase subset window;
+    // Haiku only accepts normal windows as subset parents.
+    if (!connection)
+      AddToSubset(&browser);
+  }
+  bool QuitRequested() override {
+    // Connection controls submit directly to their pane. Remove them before
+    // returning to the looper so a queued Connect cannot race a close-box click.
+    if (connectionForm)
+      RemoveForm(*this);
+    owner.SendMessage(&cancel);
+    return false;
+  }
+};
 }
 InlineAction::InlineAction(BMessenger receiver, std::function<void()> beforeOpen)
     : BGroupView(B_VERTICAL, 5), target(receiver),
@@ -32,12 +70,43 @@ BMessage InlineAction::Event(uint32 what) const {
   message.AddInt64("question", serial);
   return message;
 }
+BGroupView *InlineAction::BeginForm(const char *title, bool connection) {
+  if (!preferPopup || !title || !Window())
+    return this;
+  popup = new QuestionWindow(*Window(), title, BMessenger(this), Event(kCancel), connection);
+  auto *form = new BGroupView(B_VERTICAL, 6);
+  BLayoutBuilder::Group<>(popup, B_VERTICAL).SetInsets(12).Add(form);
+  return form;
+}
+void InlineAction::PresentForm() {
+  if (!popup) {
+    Show();
+    return;
+  }
+  popup->ResizeToPreferred();
+  popup->CenterIn(Window()->Frame());
+  popup->MoveOnScreen();
+  popup->Show();
+}
+void InlineAction::DetachedFromWindow() {
+  if (popup)
+    Close();
+  BGroupView::DetachedFromWindow();
+}
 void InlineAction::Close() {
   if (!pending)
     return;
   pending = false;
   ++serial;
-  Hide();
+  if (popup) {
+    auto *closing = std::exchange(popup, nullptr);
+    if (closing->Lock()) {
+      // Quit from another thread drains queued input. Retire controls first.
+      RemoveForm(*closing);
+      closing->Quit();
+    }
+  } else
+    Hide();
   name = nullptr;
   nameHint = nullptr;
   expandDate = nullptr;
@@ -59,11 +128,18 @@ void InlineAction::Close() {
 void InlineAction::FocusQuestion() {
   if (!pending)
     return;
-  if (auto *address = FindView("network address"))
+  std::optional<BAutolock> lock;
+  if (popup) {
+    lock.emplace(popup);
+    if (!lock->IsLocked()) return;
+    popup->Activate();
+  }
+  BView *address = popup ? popup->FindView("network address") : FindView("network address");
+  if (address)
     address->MakeFocus(true);
   else if (name)
     name->MakeFocus(true);
-  else if (auto *cancel = FindView("Cancel"))
+  else if (auto *cancel = popup ? popup->FindView("Cancel") : FindView("Cancel"))
     cancel->MakeFocus(true);
 }
 bool InlineAction::Ask(const char *text, const char *button,
@@ -77,6 +153,8 @@ bool InlineAction::Ask(const char *text, const char *button,
   if (beforeOpen)
     beforeOpen();
   ++serial;
+  // Probe progress has a Cancel button but does not ask for a decision.
+  auto *form = BeginForm(button || alternative || third ? "Listi: Question" : nullptr);
   result = accepted;
   auto explanation = new ThemeTextView("question", B_PANEL_BACKGROUND_COLOR,
                                        B_PANEL_TEXT_COLOR);
@@ -95,17 +173,17 @@ bool InlineAction::Ask(const char *text, const char *button,
     auto *scroll = new Listi::AdaptiveScrollView("output names", explanation, false);
     scroll->SetExplicitMinSize(BSize(300, 70));
     scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 125));
-    AddChild(scroll);
+    form->AddChild(scroll);
   } else if (accepted.HasString("preview") && accepted.HasMessage("restoreTarget")) {
     auto *scroll = new Listi::AdaptiveScrollView("restore destinations", explanation, false);
     scroll->SetExplicitMinSize(BSize(300, 58));
     scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 100));
-    AddChild(scroll);
+    form->AddChild(scroll);
   } else
-    AddChild(explanation);
+    form->AddChild(explanation);
   if (initial) {
     name = new BTextControl("Name:", initial, nullptr);
-    AddChild(name);
+    form->AddChild(name);
     name->SetTarget(this);
     name->TextView()->AddFilter(
         new Listi::ExplicitSubmit(BMessenger(this), Event(kAccept)));
@@ -116,24 +194,24 @@ bool InlineAction::Ask(const char *text, const char *button,
         "Choose an unused name. Existing entries are never replaced.");
     nameHint->SetExplicitMinSize(BSize(200, B_SIZE_UNSET));
     nameHint->SetTruncation(B_TRUNCATE_END);
-    AddChild(nameHint);
+    form->AddChild(nameHint);
   }
   if (name && result.HasString("renameDate")) {
     expandDate = new BCheckBox("expand rename date",
         "Expand {mtime} in name (file modification date, YYYY-MM-DD)",
         new BMessage(Event(kDatePreview)));
-    AddChild(expandDate);
+    form->AddChild(expandDate);
     expandDate->SetTarget(this);
     expandCapture = new BCheckBox("expand capture date",
         "Expand {exifdate} in name (JPEG capture date, DateTimeOriginal)",
         new BMessage(Event(kDatePreview)));
-    AddChild(expandCapture);
+    form->AddChild(expandCapture);
     expandCapture->SetTarget(this);
     name->SetModificationMessage(new BMessage(Event(kDatePreview)));
     datePreview = new BStringView("date name preview", "");
     datePreview->SetExplicitMinSize(BSize(200, B_SIZE_UNSET));
     datePreview->SetTruncation(B_TRUNCATE_MIDDLE);
-    AddChild(datePreview);
+    form->AddChild(datePreview);
     UpdateDatePreview();
   }
   if (!choices.empty()) {
@@ -144,7 +222,7 @@ bool InlineAction::Ask(const char *text, const char *button,
       item->SetTarget(this);
     }
     options->ItemAt(0)->SetMarked(true);
-    AddChild(new BMenuField("output format", "Format:", options));
+    form->AddChild(new BMenuField("output format", "Format:", options));
   }
   auto cancel = new BButton("Cancel", "Cancel", new BMessage(Event(kCancel)));
   auto buttons = new BGroupView(B_HORIZONTAL, 8);
@@ -167,17 +245,18 @@ bool InlineAction::Ask(const char *text, const char *button,
     buttons->AddChild(extra);
     extra->SetTarget(this);
   }
-  AddChild(buttons);
+  form->AddChild(buttons);
   cancel->SetTarget(this);
   pending = true;
   if (choicePreview) UpdateChoicePreview();
-  Show();
+  if (!popup) Show();
   if (name) {
     name->MakeFocus(true);
     name->TextView()->SelectAll();
   } else {
     cancel->MakeFocus(true);
   }
+  if (popup) PresentForm();
   return true;
 }
 bool InlineAction::Connect(BMessenger pane) {
@@ -188,9 +267,10 @@ bool InlineAction::Connect(BMessenger pane) {
   if (beforeOpen)
     beforeOpen();
   ++serial;
-  AddChild(CreateConnectionView(pane, BMessenger(this), Event(kCancel)));
+  auto *form = BeginForm("Listi: Connect to server", true);
+  form->AddChild(CreateConnectionView(pane, BMessenger(this), Event(kCancel)));
   pending = true;
-  Show();
+  PresentForm();
   return true;
 }
 std::string InlineAction::ProposedName() {
@@ -229,6 +309,13 @@ void InlineAction::UpdateChoicePreview() {
   choiceAccept->SetEnabled(allowed);
 }
 void InlineAction::MessageReceived(BMessage *message) {
+  // Controls may live on another window, but the frozen request and preview
+  // callback belong to this looper. Lock the form before reading its fields.
+  std::optional<BAutolock> lock;
+  if (popup) {
+    lock.emplace(popup);
+    if (!lock->IsLocked()) return;
+  }
   if (message->what == kChoice) {
     if (choicePreview && message->GetInt64("question", -1) == serial)
       UpdateChoicePreview();
@@ -301,6 +388,7 @@ void InlineAction::MessageReceived(BMessage *message) {
       return;
     }
   }
+  lock.reset();
   BMessage closed = Event(kInlineClosed);
   Close();
   // No queued close event may cancel an unrelated later question.

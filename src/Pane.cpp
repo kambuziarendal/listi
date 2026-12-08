@@ -141,8 +141,8 @@ Pane::Pane(int32 number, const Preferences &p,
   menu->AddSeparatorItem();
   menu->AddItem(new BMenuItem(Listi::QuickNameLabel(), new BMessage(Listi::kQuickName),
                               'F', B_OPTION_KEY));
-  menu->AddItem(new BMenuItem("Recently modified", new BMessage(Listi::kRecentlyModified),
-                              'U', B_SHIFT_KEY));
+  menu->AddItem(new BMenuItem("Recently modified", new BMessage(Listi::kRecentlyModified)));
+  menu->AddItem(new BMenuItem("Recently modified in separate window", new BMessage(Listi::kRecentlyModifiedWindow)));
   menu->AddSeparatorItem();
   edit = new BTextControl("path", "", path, new BMessage(kNavigate));
   back = new BButton("back", "<", new BMessage(kBack));
@@ -358,6 +358,8 @@ void Pane::AfterInterruptedCopy() {
   mediaReadSuspended = true;
   locationValid = false;
   folderIdentity = {-1, -1};
+  folderHasStoredBoardStatus = false;
+  ConfigureDetails();
   ClearRows();
   UpdateNavigation();
   SetNavigationError(Listi::kUnavailableVolumeText);
@@ -904,8 +906,9 @@ void Pane::ConfigureDetails(BMessage *scan) {
       if (std::find(custom.begin(), custom.end(), field.key) == custom.end())
         fields.push_back(field);
 
-  if (LocationMode() == 0 && path[0] == '/' && !Listi::IsVirtual(path.String()) &&
-      std::find(custom.begin(), custom.end(), Listi::kBoardStatus) == custom.end())
+  const bool autoBoard = LocationMode() == 0 && path[0] == '/' && !Listi::IsVirtual(path.String()) &&
+      std::find(custom.begin(), custom.end(), Listi::kBoardStatus) == custom.end();
+  if (autoBoard)
     fields.push_back({Listi::kBoardStatus, "Board status", B_STRING_TYPE});
 
   std::vector<std::string> titles;
@@ -927,7 +930,7 @@ void Pane::ConfigureDetails(BMessage *scan) {
       titles.emplace_back(ambiguous ? field.key : field.title);
     }
   }
-  if (!scan) list->SetAttributes(titles);
+  if (!scan) list->SetAttributes(titles, autoBoard && !folderHasStoredBoardStatus);
 }
 
 void Pane::StartNavigation(const std::string &request, int target, bool trash,
@@ -949,6 +952,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   }
   ClearFolderTotals();
   if (!refresh) {
+    selectionHistory = {};
     static std::atomic<int64> nextIntent{0};
     navigationIntent = ++nextIntent;
   }
@@ -968,6 +972,12 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   queryRows.clear();
   const bool sameDirectory = !trash && path == request.c_str();
   const bool enterFolder = !sameDirectory || serial == 0;
+  // CaptureVisit above needs the outgoing width and scroll offset. For a
+  // refresh of the same folder, retain confirmed status until the new result.
+  if (enterFolder && folderHasStoredBoardStatus) {
+    folderHasStoredBoardStatus = false;
+    ConfigureDetails();
+  }
   if (enterFolder) {
     directoryRefreshTimer.reset();
     lastAutomaticRefresh = 0;
@@ -1197,14 +1207,17 @@ const PaneEntry *Pane::SelectedDisk() const {
   return path == "@disks" && !scanning ? entries.OnlySelected() : nullptr;
 }
 
-void Pane::ChangeDiskMount(const PaneEntry &disk, bool mount) {
-  if (!disk.partition || mount != disk.unmountedDisk)
+void Pane::ChangeDiskMount(const PaneEntry &disk, uint32 action) {
+  const bool readOnly = action == Listi::kMountDiskReadOnly;
+  const bool mount = readOnly || action == Listi::kMountDisk;
+  if (!disk.partition || (!mount && action != Listi::kUnmountDisk) || mount != disk.unmountedDisk)
     return;
   const BMessenger target(this);
   try {
-    std::thread([target, partition = *disk.partition, mount, path = disk.path,
+    std::thread([target, partition = *disk.partition, mount, readOnly, path = disk.path,
                  device = disk.device, node = disk.node] {
-      const auto result = mount ? Listi::MountDisk(partition)
+      const auto mode = readOnly ? Listi::MountMode::ReadOnly : Listi::MountMode::Normal;
+      const auto result = mount ? Listi::MountDisk(partition, mode)
                                 : Listi::UnmountDisk(partition, path, device, node);
       BMessage done(Listi::kDiskActionDone);
       done.AddBool("mount", mount);
@@ -1253,6 +1266,7 @@ bool Pane::CancelSelectionGesture() {
 void Pane::SendSelection(bool gesture) {
   BString s;
   lastSummary = entries.Summary();
+  if (!gesture && !scanning) RememberSelection();
   const auto &summary = lastSummary;
   s << uint64(summary.selected) << " selected";
   if (summary.selected) {
@@ -1687,7 +1701,12 @@ void Pane::MessageReceived(BMessage *m) {
     Listi::SearchHit hit{m->GetString("path", ""), m->GetInt64("device", -1),
                          m->GetInt64("node", -1)};
     if (!Listi::SameSearchEntry(hit)) {
+      if (pendingVisit) {
+        pendingVisit->selected.clear();
+        pendingVisit->focus.clear();
+      }
       savedSelection.clear();
+      selectionHistory = {};
       reveal = {};
       entries.SetSelection({}, "");
       SendSelection();
@@ -1789,6 +1808,7 @@ void Pane::MessageReceived(BMessage *m) {
     break;
   }
   case Listi::kQuickName:
+  case Listi::kRecentlyModifiedWindow:
   case Listi::kRecentlyModified: {
     BMessage recent(m->what);
     recent.AddInt32("pane", id);
@@ -1836,7 +1856,7 @@ void Pane::MessageReceived(BMessage *m) {
         BMessage parent(kParent);
         MessageReceived(&parent);
       } else if (r->unmountedDisk)
-        SetStatus("This disk is not mounted. Right-click and choose Mount.");
+        SetStatus("This disk is not mounted. Right-click and choose Mount or Mount read-only.");
       else if (r->directory)
         Navigate(r->path.c_str());
       else {
@@ -1916,6 +1936,8 @@ void Pane::MessageReceived(BMessage *m) {
       row->node = e.GetInt64("node", -1);
       if (path == "@disks") {
         row->unmountedDisk = e.GetBool("unmountedDisk", false);
+        row->partitionVolume = row->unmountedDisk || e.GetBool("partitionVolume", false);
+        row->readOnlyVolume = e.GetBool("readOnlyVolume", false);
         if (row->unmountedDisk || e.HasInt32("partition")) {
           auto partition = Listi::DiskPartition::ReadFrom(e);
           if (partition.id < 0) {
@@ -1987,6 +2009,11 @@ void Pane::MessageReceived(BMessage *m) {
       restoring->focused.clear();
     }
     locationValid = error == nullptr;
+    const bool hasStatus = locationValid && m->GetBool("storedBoardStatus", false);
+    if (hasStatus != folderHasStoredBoardStatus) {
+      folderHasStoredBoardStatus = hasStatus;
+      ConfigureDetails();
+    }
     suggestedPreset = locationValid ? m->GetUInt32("columnPreset", 0) : 0;
     suggestedMediaKind = locationValid && !m->GetBool("watchFailed", false)
         ? Listi::MediaFolderKind(m->GetInt32("mediaHint", int32(Listi::MediaFolderKind::None)))
@@ -2044,7 +2071,8 @@ void Pane::MessageReceived(BMessage *m) {
           entries.SetSelection({reveal.path}, reveal.path);
         reveal = {};
       }
-      if (changedColumn || !picked.empty()) pendingVisit.reset();
+      if (stale || changedColumn) selectionHistory = {};
+      if (stale || changedColumn || !picked.empty()) pendingVisit.reset();
       if (pendingVisit && !restoring) RestoreVisit();
       else SendSelection();
       if (stale)

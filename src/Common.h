@@ -105,6 +105,7 @@ enum : uint32 {
   kAll = 'sall',
   kSelectType = 'styp',
   kSelectDngFamily = 'sdng',
+  kRestorePreviousSelection = 'rpsl',
   kSelectPattern = 'spat',
   kSelectFilter = 'sflt',
   kCompareFolders = 'fcmp',
@@ -171,6 +172,8 @@ struct Preferences : WorkspaceLayout {
   bool separateWindows = true;
   bool embeddedPlayback = true;
   bool operationsInWindow = false, copyCompletionSound = false;
+  bool popupFeedback = false;
+  std::map<uint32, bool> menuPlacement; // Only overrides, keyed by stable command message.
   bool showMediaFolderHints = true;
   static std::string MediaHintKey(const std::string &path, int64 node);
   bool MediaHintDismissed(const std::string &path, int64 node) const;

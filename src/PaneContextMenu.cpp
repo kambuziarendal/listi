@@ -143,10 +143,9 @@ PaneContextMenuResult RunPaneContextMenu(
       try {
         boardFile.emplace(selected.front());
         oldStatus = boardFile->Inspect(kBoardStatus, found->second.device, found->second.inode);
-        if (!oldStatus)
-          options.boardLane = 0;
-        else if (oldStatus->editable && oldStatus->type == B_STRING_TYPE)
+        if (oldStatus && oldStatus->editable && oldStatus->type == B_STRING_TYPE)
           options.boardLane = NamedBoardLane(oldStatus->text);
+        options.canSetBoardStatus = !oldStatus || options.boardLane >= 0;
       } catch (const std::runtime_error &) {
         boardFile.reset();
       }
@@ -193,7 +192,7 @@ PaneContextMenuResult RunPaneContextMenu(
     return {BMessage(action), {}, std::move(textJob)};
   }
   if (action == kSetBoardStatus) {
-    if (!boardFile || options.boardLane < 0 || choice.value < 0 ||
+    if (!boardFile || !options.canSetBoardStatus || choice.value < 0 ||
         size_t(choice.value) >= kBoardLanes.size() || revision != pane.SelectionRevision() ||
         pane.CurrentView() != 0)
       throw std::runtime_error("The status selection changed. Open the menu again.");
@@ -204,13 +203,14 @@ PaneContextMenuResult RunPaneContextMenu(
     }
     return {};
   }
-  if (action == kMountDisk || action == kUnmountDisk) {
+  const bool mount = action == kMountDisk || action == kMountDiskReadOnly;
+  if (mount || action == kUnmountDisk) {
     const auto *current = pane.SelectedDisk();
     if (revision < 0 || revision != pane.SelectionRevision() || !current ||
         !current->partition || !(*current->partition == partition) ||
-        action != diskAction)
+        diskAction != (mount ? kMountDisk : kUnmountDisk))
       throw std::runtime_error("The disk selection changed. Open the menu again.");
-    pane.ChangeDiskMount(*current, action == kMountDisk);
+    pane.ChangeDiskMount(*current, action);
     return {};
   }
   if (action == kTabDetach) {
@@ -219,8 +219,15 @@ PaneContextMenuResult RunPaneContextMenu(
     return {detach, {}};
   }
   // Browsing a directory (including a volume root) needs no transfer identity.
-  if (action == kSelectedBrowser && options.directory && selected.size() == 1)
-    return {BMessage(action), {}};
+  if (action == kSelectedBrowser || action == kTabNew) {
+    if (!options.directory || selected.size() != 1 || pane.SelectedFolder() != selected.front())
+      throw std::runtime_error("The selected folder changed. Open the menu again.");
+    BMessage command(action);
+    if (command.AddInt32("pane", owner) != B_OK ||
+        command.AddString("contextFolder", selected.front().c_str()) != B_OK)
+      throw std::runtime_error("Could not open the selected folder.");
+    return {command, {}};
+  }
   if (action == kCopyPaths || action == kCopyNames || action == kCopyRelative) {
     CopySelectionText(action, selected, folder);
     pane.ShowStatus("Selection copied as text.");

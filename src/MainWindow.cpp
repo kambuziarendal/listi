@@ -9,6 +9,8 @@
 #include <FilePanel.h>
 #include <Invoker.h>
 #include <sys/utsname.h>
+#include <sys/stat.h>
+#include <cstdlib>
 #include "MainWindow.h"
 #include "LinkedPanels.h"
 #include "PhotoCalendar.h"
@@ -202,7 +204,9 @@ class MainWindow : public Listi::WorkingWindow {
   Listi::SavedNavigationController savedNavigation;
   std::array<Pane *, 2> panes{};
   Listi::ShelfController shelf{BMessenger(this), panes};
-  MainWindowMenu *menu = new MainWindowMenu();
+  MainWindowMenu *menu = new MainWindowMenu(prefs.menuPlacement);
+  int menuTrackingDepth = 0;
+  bool menuPlacementPending = false;
   Listi::WorkspaceToolbar toolbar{*this, *menu, prefs};
   Listi::WorkspaceSplit *split;
   Listi::LinkedPanels *linked = new Listi::LinkedPanels();
@@ -374,6 +378,10 @@ class MainWindow : public Listi::WorkingWindow {
     }
     if (char tab = Listi::WindowKeyFilter::TabShortcut(action, focus))
       keys = std::string("Command+Option+") + tab;
+    if (const char *shortcut = Listi::WindowKeyFilter::DeleteShortcut(action)) {
+      if (Listi::WindowKeyFilter::CanUseDeleteShortcut(action, focus))
+        keys += (keys.empty() ? "" : " or ") + std::string(shortcut);
+    }
     if (prefs.commanderKeys) {
       int number = Listi::WindowKeyFilter::CommanderFunctionKey(action, focus);
       if (number) keys += (keys.empty() ? "F" : " or F") + std::to_string(number);
@@ -383,11 +391,14 @@ class MainWindow : public Listi::WorkingWindow {
     Listi::SetViewVisible(shortcutHint, true);
     shortcutHintUntil = system_time() + 2500000;
   }
-  bool RunCommanderAction(uint32 action, BView *focus) {
-    if (!prefs.commanderKeys || actionArea->Pending())
+  bool RunFileKeyAction(uint32 action, BView *focus) {
+    if (menuTrackingDepth || actionArea->Pending())
       return false;
     // Run synchronously: another focus or selection must not retarget the key.
     split->FollowFocus(focus);
+    if ((action == kDelete || action == kPermanentDelete) &&
+        !panes[split->Source()]->FileListContains(focus))
+      return false;
     UpdateTransferTarget();
     if (split->AllowsCommand(action) && menu->FindItem(action)->IsEnabled()) {
       BMessage command(action);
@@ -482,6 +493,12 @@ class MainWindow : public Listi::WorkingWindow {
     auto &bar = split->Panel(side).FolderBar();
     const int64 id = message.GetInt64("tab", bar.ActiveId());
     switch (message.what) {
+    case kTabNew:
+      if (const char *folder = message.GetString("contextFolder", nullptr))
+        bar.OpenDirectory(folder);
+      else
+        bar.Change(kTabNew);
+      break;
     case kTabContext: {
       BPoint where;
       if (bar.DescribeTab(id).empty() || message.FindPoint("where", &where) != B_OK)
@@ -839,10 +856,17 @@ class MainWindow : public Listi::WorkingWindow {
         Listi::OpenQuickName(BMessenger(this), quickNameWindow, pane, panes[pane]->Path());
       break;
     }
-    case Listi::kRecentlyModified: {
+    case Listi::kRecentlyModified:
+    case Listi::kRecentlyModifiedWindow: {
       const int32 pane = m->GetInt32("pane", source);
-      if (pane >= 0 && pane < 2)
+      if (pane < 0 || pane > 1 || split->Panel(pane).IsHidden()) break;
+      if (m->what == Listi::kRecentlyModifiedWindow) {
         Listi::OpenRecentlyModified(BMessenger(this), recentlyModifiedWindow, pane);
+      } else if (split->Panel(pane).OpenRecentlyModified()) {
+        split->SetSource(pane);
+        split->RefreshPanels();
+        split->Focus();
+      }
       break;
     }
     case Listi::kFlatView:
@@ -1024,6 +1048,7 @@ class MainWindow : public Listi::WorkingWindow {
     case kSharedPreferences: {
       const Preferences before = prefs;
       prefs.ApplyShared(*m);
+      if (before.menuPlacement != prefs.menuPlacement) UpdateMenuPlacement();
       if (before.renameBinding != prefs.renameBinding) SyncRenameShortcut();
       if (!prefs.embeddedPlayback) Listi::StopFolderPlayback(folderPlayer);
       if (!before.selectionAction.HasSameData(prefs.selectionAction)) toolbar.SyncSelectionAction();
@@ -1031,8 +1056,10 @@ class MainWindow : public Listi::WorkingWindow {
       changes.RemoveName("separateWindows");
       changes.RemoveName("alwaysFolderTabs");
       changes.RemoveName("operationsInWindow");
+      changes.RemoveName("popupFeedback");
       changes.RemoveName("commanderKeys");
       changes.RemoveName("renameBinding");
+      changes.RemoveName("menuPlacement");
       changes.RemoveName("shortcutHints");
       if (!prefs.shortcutHints) HideShortcutHint();
       changes.RemoveName("dismissMediaHint"); // Visibility only; no directory rescan needed.
@@ -1051,7 +1078,9 @@ class MainWindow : public Listi::WorkingWindow {
         delta.AddMessenger("origin", BMessenger(this));
         be_app->PostMessage(&delta);
       }
+      const auto previousPlacement = prefs.menuPlacement;
       prefs.ApplyDialog(*m);
+      if (previousPlacement != prefs.menuPlacement) UpdateMenuPlacement();
       SyncRenameShortcut();
       if (!prefs.shortcutHints) HideShortcutHint();
       if (!prefs.embeddedPlayback) Listi::StopFolderPlayback(folderPlayer);
@@ -1105,9 +1134,9 @@ public:
     watch_node(nullptr, B_WATCH_MOUNT, BMessenger(this));
     queue.Start();
     AddCommonFilter(Listi::CreateFolderPeekFilter(prefs.commanderKeys));
-    AddCommonFilter(new Listi::WindowKeyFilter(
+    AddCommonFilter(new Listi::WindowKeyFilter(prefs.commanderKeys,
         [this](uint32 action, BView *focus) {
-          return RunCommanderAction(action, focus);
+          return RunFileKeyAction(action, focus);
         }));
 
     SyncRenameShortcut();
@@ -1240,8 +1269,24 @@ public:
     BWindow::WindowActivated(active);
     if (active) ReadHistoryConfig();
   }
+  void UpdateMenuPlacement() {
+    // Haiku's tracking thread may still hold a submenu. Use the latest
+    // preference state once tracking ends, not the first deferred edit.
+    menuPlacementPending = menuTrackingDepth > 0;
+    if (!menuPlacementPending) menu->SetMenuPlacement(prefs.menuPlacement);
+  }
+  void MenusEnded() override {
+    BWindow::MenusEnded();
+    if (find_thread(nullptr) == Thread() && menuTrackingDepth > 0) {
+      --menuTrackingDepth;
+      if (menuTrackingDepth == 0 && menuPlacementPending) UpdateMenuPlacement();
+    }
+  }
   void MenusBeginning() override {
     BWindow::MenusBeginning();
+    // Native tracking and shortcut dispatch both begin on the window looper.
+    // A caller locking the window to inspect its commands starts no tracker.
+    if (find_thread(nullptr) == Thread()) ++menuTrackingDepth;
     split->FollowFocus(CurrentFocus());
     UpdateTransferTarget();
     RefreshMenuCommands();
@@ -1277,6 +1322,7 @@ public:
         !actionArea->Pending() && Listi::SelectionQuickView::CanOpen(pane));
     menu->FindItem(kInspectFilePair)->SetEnabled(filePage && !actionArea->Pending() &&
         Listi::SelectedPairForInspection(pane).has_value());
+    menu->FindItem(kRestorePreviousSelection)->SetEnabled(filePage && pane.CanRestorePreviousSelection());
     menu->FindItem(kSelectDngFamily)->SetEnabled(filePage && pane.CanSelectDngFamily());
     for (uint32 preset : {kMusicColumns, kMailColumns}) {
       auto *item = menu->FindItem(preset);
@@ -1401,6 +1447,9 @@ public:
   }
 
   void ApplyOperationsPresentation() {
+    actionArea->SetPopup(prefs.popupFeedback);
+    shelf.SetPopupFeedback(prefs.popupFeedback);
+    queue.SetPopupFeedback(prefs.popupFeedback);
     queue.SetSeparateWindow(backgroundCopyClose.SeparateOperations(prefs.operationsInWindow,
                                                                   operationsWindowSuspended));
     if (backgroundCopyClose.Backgrounded() && !operationsWindowSuspended)
@@ -1526,6 +1575,30 @@ public:
       ConfirmBackgroundCopy(*m);
       return;
     }
+    if (m->what == kOpenCopyDestination) {
+      if (m->IsSourceRemote() || PromptBlocksCommand()) return;
+      const char *path = m->GetString("path", "");
+      const Listi::VisitPosition::Identity expected{m->GetInt32("device", -1),
+                                                   m->GetInt64("node", -1)};
+      auto &volumes = Listi::InterruptedVolumes();
+      char resolved[PATH_MAX];
+      struct stat folder;
+      if (*path != '/' || expected.first < 0 || expected.second < 0 ||
+          volumes.ContainsDevice(expected.first) || volumes.ContainsResolved(path) ||
+          !realpath(path, resolved) || stat(resolved, &folder) || !S_ISDIR(folder.st_mode) ||
+          folder.st_dev != expected.first || int64(folder.st_ino) != expected.second) {
+        queue.ErrorInfo("The copy destination has changed or is unavailable. No tab was opened.");
+        return;
+      }
+      const int side = split->Source();
+      auto &panel = split->Panel(side);
+      if (!panel.Select(PanelPage::Files)) return;
+      panel.FolderBar().OpenDirectory(resolved, &expected);
+      RefreshTerminalTabLabel(side);
+      RaiseWindow();
+      split->Focus();
+      return;
+    }
     if (m->what == kRestoreCopyOwner) {
       if (!m->IsSourceRemote() && backgroundCopyClose.Backgrounded()) {
         RaiseWindow();
@@ -1562,10 +1635,14 @@ public:
       return;
     }
     if (m->what == kNewBrowser || m->what == kSelectedBrowser) {
-      auto &pane = *panes[split->Source()];
-      if (m->what == kSelectedBrowser && split->Panel(split->Source()).Current() == PanelPage::Collection)
+      const int side = split->Source();
+      auto &pane = *panes[side];
+      if (m->what == kSelectedBrowser && split->Panel(side).Current() != PanelPage::Files)
         return;
       std::string path = m->what == kNewBrowser ? pane.SearchRoot() : pane.SelectedFolder();
+      if (const char *folder = m->GetString("contextFolder", nullptr);
+          folder && (side != m->GetInt32("pane", -1) || path != folder))
+        return;
       if (!path.empty() && openBrowser)
         openBrowser({path, {}, Frame().LeftTop() + BPoint(24, 24)});
       return;
@@ -1692,6 +1769,7 @@ public:
         switch (split->Panel(i).Current()) {
         case PanelPage::Collection: text += "Saved collection"; break;
         case PanelPage::Imported: text += "Imported path list"; break;
+        case PanelPage::RecentlyModified: text += "Recently modified"; break;
         case PanelPage::Flat: text += "Flat View"; break;
         case PanelPage::Search: text += "Search"; break;
         case PanelPage::History: text += "Folder history"; break;
@@ -1843,7 +1921,7 @@ public:
       auto request = m->GetInt64("request", 0);
       if (request && request == queue.PendingDecision()) {
         if (!backgroundCopyClose.Backgrounded()) RaiseWindow();
-        queue.Show();
+        queue.ShowDecision(request);
       }
       return;
     }
@@ -2056,7 +2134,7 @@ public:
         fileDrop.Handle(*m) || terminalDock->ApplyPlacement(*m) ||
         shelf.Handle(*m, pane, queue) || split->HandlePanelCommand(m) ||
         HandleNavigation(m) || HandleWorkspace(m) ||
-        pane.HandleSelectionCommand(*m, *actionArea, queue) ||
+        (panel.Current() == PanelPage::Files && pane.HandleSelectionCommand(*m, *actionArea, queue)) ||
         pane.HandleOpenCommand(m->what, prefs.editor,
                                [this](const std::string &path) { OpenSelectionPreview(path); }))
       return;

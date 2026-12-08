@@ -40,10 +40,14 @@ Use advanced Find for other search modes.
 ### Recently modified files
 
 Click **Recently modified** in the navigation sidebar, choose **Go > Recently
-modified**, or press Command+Shift+U. From any folder, this opens a fresh
-snapshot of regular files modified in the last seven days under your home
-folder, with the newest first and each file's original parent folder and local
-modification time. Trash, your home config folder, symbolic links and other
+modified** in a panel to show the results there. Command+Shift+U uses the
+active panel. The other panel stays where it was. Choose **Back to folder**
+to return without opening a result. For a separate view instead, choose
+**Go > Recently modified in separate window**.
+
+From any folder, the view lists regular files modified in the last seven
+days under your home folder, newest first. Each result shows its original
+parent folder and local modification time. Trash, your home config folder, symbolic links and other
 mounted volumes are not searched. Listi uses the volume's existing BFS
 modification-time index when available and otherwise scans the home folder.
 It does not keep a change log or build an index for this view.
@@ -70,7 +74,7 @@ local volume. It does not follow symbolic links or enter Trash. **Stop scan**
 keeps the rows received so far. A stopped scan, unreadable branch or scan limit
 (5,000 results or 250,000 entries examined) is reported as incomplete.
 
-To look up filenames when their source is disconnected, choose **Listi > Offline
+To look up filenames when their source is disconnected, choose **Listi > Search > Offline
 file catalog...**. Check **Source folder** and click **Catalog folder**. Listi
 saves one snapshot of regular filenames, including subfolders on the same local
 volume. **Replace catalog** takes a new snapshot; an incomplete scan does not
@@ -85,13 +89,13 @@ overwrite the snapshot. Across a changed mount ID, recognition requires a BFS
 snapshot with matching volume and folder identity; older snapshots do not
 contain the volume proof. Use **Replace catalog** to explicitly choose a source.
 
-Select a local regular file and choose its format explicitly: **Listi > Import selected line-separated path list…** for one LF-terminated path per line, or **Import selected NUL path list…** for NUL-terminated paths. Use NUL when a name contains a newline. Line mode preserves spaces, quotes, shell characters and carriage returns literally; it does not strip CR or interpret escapes. Pick the working folder explicitly: relative paths use that folder; absolute paths keep their location. The panel lists available entries in input order and names missing or unavailable entries separately. Newlines in names display as `\n`; names are never interpreted as commands. **Copy references** follows visible row order; **Show original** rechecks file identity. A missing final delimiter, an empty record, a NUL inside a line or a read limit makes the import incomplete. Only complete preceding records are shown. Even a complete list says nothing about the producing command's exit status. **Close list** returns to the files.
+Select a local regular file and choose its format explicitly: **Listi > Panels and folders > Import selected line-separated path list…** for one LF-terminated path per line, or **Import selected NUL path list…** for NUL-terminated paths. Use NUL when a name contains a newline. Line mode preserves spaces, quotes, shell characters and carriage returns literally; it does not strip CR or interpret escapes. Pick the working folder explicitly: relative paths use that folder; absolute paths keep their location. The panel lists available entries in input order and names missing or unavailable entries separately. Newlines in names display as `\n`; names are never interpreted as commands. **Copy references** follows visible row order; **Show original** rechecks file identity. A missing final delimiter, an empty record, a NUL inside a line or a read limit makes the import incomplete. Only complete preceding records are shown. Even a complete list says nothing about the producing command's exit status. **Close list** returns to the files.
 
-To use text already on the system clipboard, open the intended local working folder and choose **Listi > Paste paths as panel…**. Relative paths use that folder. For a terminal pipeline, use `listi-paths` for line-separated names or `find . -type f -print0 | listi-paths -0` for NUL-terminated names. Relative paths then use the sender’s working directory, not the displayed folder. These commands list references; they do not copy the files.
+To use text already on the system clipboard, open the intended local working folder and choose **Listi > Panels and folders > Paste paths as panel…**. Relative paths use that folder. For a terminal pipeline, use `listi-paths` for line-separated names or `find . -type f -print0 | listi-paths -0` for NUL-terminated names. Relative paths then use the sender’s working directory, not the displayed folder. These commands list references; they do not copy the files.
 
 In **Smiðja**, **Listi > Find files** (Command+Shift+F) opens **Search** in the active panel. Enter a name fragment and press Enter. Click **Files** to return to the same file list, then **Search** to resume without restarting. **Quick view** opens **Preview** in the opposite panel. Close a tool with **×**; closing the last tool removes the tab row. Outside Smiðja, Find files still opens its own window.
 
-Select one local regular file and choose **Listi > Find similar files…** to
+Select one local regular file and choose **Listi > Search > Find similar files…** to
 open **Find files > Query builder**. The draft uses its stored MIME type,
 exact size in bytes and local modification day. Edit these fields before
 choosing **Preview matches**. Clear either date to open that end of the range;

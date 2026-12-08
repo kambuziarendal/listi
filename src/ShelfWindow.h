@@ -14,5 +14,5 @@ constexpr uint32 kShowShelf = 'sfsh', kAddToShelf = 'sfad',
 size_t AddShelfDrop(Shelf &, const BMessage &);
 void OpenShelfWindow(BMessenger owner, const std::shared_ptr<Shelf> &,
                      BMessenger &window, BRect listerFrame,
-                     const std::string &settingsFile = {});
+                     const std::string &settingsFile = {}, bool popupFeedback = false);
 } // namespace Listi

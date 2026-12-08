@@ -36,7 +36,8 @@ struct PaneEntry {
   std::shared_ptr<BBitmap> icon;
   bool iconRequested = false;
   std::unique_ptr<Listi::DiskPartition> partition;
-  bool unmountedDisk = false;
+  bool unmountedDisk = false, partitionVolume = false, readOnlyVolume = false;
+  const char *DisplaySuffix() const { return readOnlyVolume ? " (read-only)" : ""; }
 };
 std::string FileTypeKey(const std::string &name);
 

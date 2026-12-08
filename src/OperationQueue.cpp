@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
+#include "OperationFeedbackWindow.h"
 #include "ApplicationServices.h"
 #include "BulkRename.h"
 #include <Beep.h>
@@ -369,18 +370,21 @@ class ProgressView : public BView {
       }
     }
     results->SetQueueOrder(order);
-    Listi::SetViewVisible(title, (folded && rowOperation) || (!rowOperation && hasCompletion));
+    const bool showLink = !rowOperation && hasCompletion && completedLink->Message();
+    Listi::SetViewVisible(completedLink, showLink);
+    Listi::SetViewVisible(title, !showLink && ((folded && rowOperation) || (!rowOperation && hasCompletion)));
     queueScroll->InvalidateLayout();
     UpdateRunningBar();
   }
   BStatusBar *bar;
-  BButton *pause, *cancelButton, *cancelAllButton, *allWindows;
+  BButton *pause, *cancelButton, *cancelAllButton, *allWindows, *completedLink;
   enum class Severity { Info, Warning, Error, Decision };
   struct Notice {
     std::string entry;
     Severity severity;
     int64 operation, serial, request, row;
     std::string path;
+    bool popupEligible, reviewed = false;
   };
   std::deque<Notice> unreadNotices;
   std::set<std::pair<int64, std::string>> dismissedErrors;
@@ -390,7 +394,8 @@ class ProgressView : public BView {
 
   void Record(Severity severity, const std::string &text, int64 operation = 0,
               const std::string &path = "", int64 request = 0, bool show = true,
-              const std::string &details = "", const char *caption = nullptr) {
+              const std::string &details = "", const char *caption = nullptr,
+              bool popupEligible = true) {
     const char *label = severity == Severity::Decision  ? "Decision: "
                         : severity == Severity::Error   ? "Error: "
                         : severity == Severity::Warning ? "Warning: "
@@ -415,9 +420,9 @@ class ProgressView : public BView {
         unreadNotices.erase(prior);
     }
     unreadNotices.push_front({std::move(entry), severity, operation,
-                              ++attentionSerial, request, row, path});
+                              ++attentionSerial, request, row, path, popupEligible});
   }
-  BGroupView *choices;
+  BGroupView *choices, *decisionDetails;
   BCheckBox *repeat;
   BMenuBar *sizeRules;
   BButton *previewChoice, *previewNewer, *replaceChoice, *skipChoice, *keepChoice, *backupChoice, *abortChoice, *ftpServerChoice;
@@ -460,15 +465,21 @@ class ProgressView : public BView {
       Listi::SetViewVisible(sizeRules, false);
     }
     Listi::SetViewVisible(choices, show);
+    Listi::SetViewVisible(decisionDetails, show);
   }
   JobResultsView *results;
 
 public:
-  ProgressView(OperationQueue *o)
+  ProgressView(OperationQueue *o, const BMessenger &browser)
       : BView("operations", B_WILL_DRAW | B_SUPPORTS_LAYOUT), owner(o) {
     SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
     title = new BStringView("operation", "No queued operations");
     title->SetFont(be_bold_font);
+    completedLink = new BButton("open completed copy destination", "", nullptr);
+    completedLink->SetFlat(true);
+    completedLink->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
+    completedLink->SetExplicitPreferredSize(BSize(180, B_SIZE_UNSET));
+    completedLink->Hide();
     file = new BStringView("current-file", "");
     file->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     file->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
@@ -521,7 +532,7 @@ public:
     previewChoice->Hide();
     previewNewer->Hide();
     sizeRules->Hide();
-    results = new JobResultsView(owner);
+    results = new JobResultsView(owner, browser);
     allWindows = new BButton("all windows jobs", "Jobs in all windows…",
                              new BMessage(Listi::kOpenLiveJobs));
     details = new BGroupView(B_VERTICAL, 5);
@@ -531,11 +542,14 @@ public:
       line = new WrappedLabel("conflict-detail", "");
       line->Hide();
     }
-    BLayoutBuilder::Group<>(details, B_VERTICAL, 5)
-        .Add(file).Add(processed).Add(bar)
+    decisionDetails = new BGroupView("decision details", B_VERTICAL, 5);
+    BLayoutBuilder::Group<>(decisionDetails)
         .Add(comparison[0]).Add(comparison[1]).Add(comparison[2])
         .AddGroup(B_HORIZONTAL, 4).Add(previewChoice).Add(previewNewer).Add(sizeRules).AddGlue().End()
-        .Add(repeat)
+        .Add(repeat);
+    decisionDetails->Hide();
+    BLayoutBuilder::Group<>(details, B_VERTICAL, 5)
+        .Add(file).Add(processed).Add(bar).Add(decisionDetails)
         .Add(results)
         .AddGroup(B_HORIZONTAL)
         .Add(allWindows)
@@ -560,7 +574,7 @@ public:
         .Add(queueHeading, 0).Add(pause, 0).Add(cancelButton, 0)
         .AddGlue().Add(fold, 0).Add(detailsButton, 0).End()
         .Add(queueScroll)
-        .Add(title)
+        .Add(title).Add(completedLink)
         .Add(summary)
         .Add(choices)
         .Add(details);
@@ -569,6 +583,7 @@ public:
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
   }
   void AttachedToWindow() override {
+    completedLink->SetTarget(owner->main);
     fold->SetTarget(this);
     previewChoice->SetTarget(this);
     previewNewer->SetTarget(this);
@@ -660,7 +675,7 @@ public:
                          })))
           break;
         Record(Severity::Error, error, operation, path, 0, true, "",
-               m->GetString("caption", nullptr));
+               m->GetString("caption", nullptr), m->what != kFileProgress);
       }
       break;
     }
@@ -678,15 +693,17 @@ public:
       }
       break;
     }
-    case kDismissError:
-      if (!unreadNotices.empty() &&
-          unreadNotices.front().severity != Severity::Decision &&
-          m->GetInt64("notice", -1) == unreadNotices.front().serial) {
-        const auto operation = unreadNotices.front().operation;
-        const auto path = unreadNotices.front().path;
-        const bool jobError = unreadNotices.front().severity == Severity::Error;
-        const auto request = unreadNotices.front().request;
-        unreadNotices.pop_front();
+    case kDismissError: {
+      const auto serial = m->GetInt64("notice", -1);
+      auto found = std::find_if(unreadNotices.begin(), unreadNotices.end(),
+          [&](const Notice &notice) { return notice.serial == serial; });
+      if (found != unreadNotices.end() && found->severity != Severity::Decision &&
+          (found == unreadNotices.begin() || m->GetBool("popupDismiss", false))) {
+        const auto operation = found->operation;
+        const auto path = found->path;
+        const bool jobError = found->severity == Severity::Error;
+        const auto request = found->request;
+        unreadNotices.erase(found);
         if (request) {
           BMessage dismissed(kOpenGuidanceDismissed);
           dismissed.AddInt64("openRequest", request);
@@ -700,6 +717,7 @@ public:
               std::remove_if(unreadNotices.begin(), unreadNotices.end(),
                              [&](const auto &error) {
                                return error.operation == operation &&
+                                      (!m->GetBool("popupDismiss", false) || error.serial <= serial) &&
                                       (path.empty() || error.path == path);
                              }),
               unreadNotices.end());
@@ -715,6 +733,7 @@ public:
         title->SetToolTip("Failure acknowledged");
       }
       break;
+    }
     case kPause: {
       const auto operation = m->GetInt64("operation", 0);
       if (operation == activeOperation && owner->Pause(operation))
@@ -755,7 +774,7 @@ public:
       break;
     case kAnswer: {
       auto decision = static_cast<Listi::Decision>(m->GetInt32("decision", 4));
-      if (!repeat->IsHidden() && repeat->Value() == B_CONTROL_ON) {
+      if (!m->GetBool("popupChoice", false) && !repeat->IsHidden() && repeat->Value() == B_CONTROL_ON) {
         if (decision == Listi::Decision::Replace)
           decision = Listi::Decision::ReplaceAll;
         else if (decision == Listi::Decision::Skip)
@@ -861,6 +880,7 @@ public:
         singleRename = m->GetBool("singleRename", false);
         results->Started(operation);
         hasCompletion = false;
+        completedLink->SetMessage(nullptr);
         cancelling = false;
         ShowChoices(false);
         for (auto *button : {pause, cancelButton, cancelAllButton}) {
@@ -961,11 +981,23 @@ public:
         Listi::SetViewVisible(bar, false);
       }
       if (activeDone && compactResult) {
+        BMessage destination;
+        if (m->FindMessage("openDestination", &destination) == B_OK) {
+          const auto hint = std::string(m->GetString("transferResult", compactResult)) +
+              "\nOpen destination in a new tab: " +
+              Listi::DisplayPathBytes(destination.GetString("path", ""));
+          completedLink->SetMessage(new BMessage(destination));
+          completedLink->SetLabel(compactResult);
+          completedLink->SetToolTip(hint.c_str());
+        } else {
+          completedLink->SetMessage(nullptr);
+        }
         title->SetText(compactResult);
         title->SetToolTip(m->GetString("transferResult", compactResult));
         Listi::SetViewVisible(summary, false);
       } else if (!activeOperation && !owner->Busy() && !compactResult) {
         hasCompletion = true;
+        completedLink->SetMessage(nullptr);
         const char *label = !m->HasString("issue") ? m->GetString("briefResult",
             m->GetBool("cancelled", false) ? "Job cancelled" : "Queue finished") :
                             dismissed ? "Failure acknowledged" : "Needs attention";
@@ -1031,7 +1063,7 @@ public:
   void MessageReceived(BMessage *message) override {
     if (message->what == kJobUpdate || message->what == kFileErrorSelected ||
         message->what == kRefreshAttention || message->what == kOpenAttention ||
-        message->what == kDismissError)
+        message->what == kDismissError || message->what == kDialogAction)
       queue.PresentEvent(*message);
     else
       BGroupView::MessageReceived(message);
@@ -1120,7 +1152,7 @@ private:
 };
 
 OperationQueue::OperationQueue(BMessenger m)
-    : dock(new OperationsDock(*this)), view(new ProgressView(this)), main(m) {
+    : dock(new OperationsDock(*this)), view(new ProgressView(this, m)), main(m) {
   dock->GroupLayout()->AddView(view);
   attentionRow = new BGroupView("operation attention", B_HORIZONTAL, 8);
   attentionText = new WrappedLabel("operation attention text", "");
@@ -1155,6 +1187,7 @@ void OperationQueue::Start() {
 }
 OperationQueue::~OperationQueue() {
   eventTimer.reset();
+  CloseFeedback();
   if (watchingMounts) BDiskDeviceRoster().StopWatching(main);
   std::deque<QueuedJob> discarded;
   {
@@ -1272,6 +1305,26 @@ void OperationQueue::Show(bool reviewSaved) {
     popup->Activate();
   }
 }
+void OperationQueue::ShowDecision(int64 request) {
+  if (!request || PendingDecision() != request) return;
+  std::optional<BAutolock> lock;
+  if (popup && !lock.emplace(popup).IsLocked()) return;
+  if (view->WaitingForDecision() && view->conflictRequest == request &&
+      feedbackSerial && feedback.LockTarget()) {
+    auto *dialog = static_cast<BWindow *>(feedback.Target(nullptr));
+    const uint32 workspaces = dialog->Workspaces();
+    if (workspaces && !(workspaces & (uint32(1) << current_workspace()))) {
+      for (uint32 i = 0; i < 32; ++i)
+        if (workspaces & (uint32(1) << i)) { activate_workspace(i); break; }
+    }
+    if (dialog->IsMinimized()) dialog->Minimize(false);
+    dialog->Activate();
+    dialog->Unlock();
+    return;
+  }
+  Show();
+}
+
 void OperationQueue::Collapse() {
   if (!popup) {
     view->Dismiss();
@@ -1615,8 +1668,10 @@ void OperationQueue::Finish(BMessage &done, std::shared_ptr<Listi::JobReportStor
                        done.GetBool("beforeStart", false)).c_str());
   }
   details->Seal();
-  if (details->Incomplete() || details->HasUnconfirmedLocalCopy())
+  if (details->Incomplete() || details->HasUnconfirmedLocalCopy()) {
     done.RemoveName("confirmedCopy");
+    done.RemoveName("openDestination");
+  }
   std::string reportSummary = done.GetString("result", "");
   const char *source, *destination;
   if (done.FindString("retainedSource", &source) == B_OK &&
@@ -1692,6 +1747,45 @@ void OperationQueue::PresentEvent(BMessage &event) {
   std::optional<BAutolock> lock;
   if (popup && !lock.emplace(popup).IsLocked())
     return;
+  if (event.what == kDialogAction) {
+    BMessage action;
+    if (event.IsSourceRemote() || !feedbackSerial ||
+        event.GetInt64("notice", 0) != feedbackSerial ||
+        event.FindMessage("action", &action) != B_OK)
+      return;
+    if (action.what == kCorrectBulkRename || action.what == kOpenAttention) {
+      // Move focus to the explicitly requested UI, without acknowledging the
+      // failure on the user's behalf. Its receipt remains available.
+      auto found = std::find_if(view->unreadNotices.begin(), view->unreadNotices.end(),
+          [&](const auto &notice) { return notice.serial == feedbackSerial; });
+      if (found == view->unreadNotices.end() || found->severity == ProgressView::Severity::Decision)
+        return;
+      if (action.what == kOpenAttention && action.GetInt64("row", 0) != found->row) return;
+      if (action.what == kCorrectBulkRename &&
+          (!correctableRename || found->operation != correctableRename ||
+           action.GetInt64("operation", 0) != found->operation)) return;
+      found->reviewed = true;
+      if (action.what == kCorrectBulkRename)
+        main.SendMessage(&action, static_cast<BHandler *>(nullptr), 0);
+      else
+        PresentEvent(action);
+    } else {
+      switch (action.what) {
+      case kDismissError:
+        if (action.GetInt64("notice", 0) != feedbackSerial) return;
+        action.SetBool("popupDismiss", true);
+        break;
+      case kPreviewSize: case kPreviewIdentical: case kPreviewNewer: case kAnswer:
+        if (action.GetInt64("request", -1) != PendingDecision()) return;
+        break;
+      default:
+        return;
+      }
+      view->MessageReceived(&action);
+    }
+    RefreshAttention();
+    return;
+  }
   if (event.what == kOpenAttention) {
     const int64 row = event.GetInt64("row", 0);
     view->results->ShowReceipt(row);
@@ -1719,7 +1813,7 @@ void OperationQueue::PresentEvent(BMessage &event) {
       event.what == kJobDone ||
       (event.what == kJobUpdate && event.GetBool("start", false)))
     RefreshAttention();
-  if (popup && view->attentionSerial != previous &&
+  if (popup && !popupFeedback && view->attentionSerial != previous &&
       !view->unreadNotices.empty()) {
     const auto severity = view->unreadNotices.front().severity;
     if ((severity == ProgressView::Severity::Error ||
@@ -1743,7 +1837,107 @@ void OperationQueue::SetCorrectableRename(int64 operation) {
 }
 
 bool OperationQueue::OffersRenameCorrection(int64 operation) const {
-  return operation && operation == correctableRename && !attentionCorrect->IsHidden();
+  return operation && operation == correctableRename && !attentionCorrect->IsHidden(attentionCorrect);
+}
+
+void OperationQueue::SetPopupFeedback(bool value) {
+  if (popupFeedback == value) return;
+  std::optional<BAutolock> lock;
+  if (popup && !lock.emplace(popup).IsLocked()) return;
+  popupFeedback = value;
+  feedbackFloor = view->attentionSerial;
+  RefreshAttention();
+}
+
+void OperationQueue::CloseFeedback() {
+  if (feedback.LockTarget()) {
+    auto *window = static_cast<BWindow *>(feedback.Target(nullptr));
+    window->Quit();
+  }
+  feedback = {};
+  feedbackSerial = 0;
+}
+
+void OperationQueue::RefreshFeedback() {
+  const auto &notices = view->unreadNotices;
+  const auto pending = view->WaitingForDecision() ? PendingDecision() : 0;
+  auto chosen = notices.end();
+  if (popupFeedback && dock->Window() && display.IsValid()) {
+    chosen = std::find_if(notices.begin(), notices.end(), [&](const auto &notice) {
+      return pending && notice.severity == ProgressView::Severity::Decision && notice.request == pending;
+    });
+    if (chosen == notices.end()) {
+      auto eligible = [&](const auto &notice) {
+        return notice.serial > feedbackFloor && notice.popupEligible && !notice.reviewed &&
+               (notice.severity == ProgressView::Severity::Error ||
+                (notice.severity == ProgressView::Severity::Info && notice.request));
+      };
+      chosen = std::find_if(notices.begin(), notices.end(), [&](const auto &notice) {
+        return notice.serial == feedbackSerial && eligible(notice);
+      });
+      if (chosen == notices.end())
+        chosen = std::find_if(notices.begin(), notices.end(), eligible);
+    }
+  }
+  const bool decision = chosen != notices.end() && chosen->severity == ProgressView::Severity::Decision;
+  if (view->WaitingForDecision()) {
+    Listi::SetViewVisible(view->choices, !decision);
+    Listi::SetViewVisible(view->summary, !decision);
+    Listi::SetViewVisible(view->decisionDetails, !decision);
+  }
+  if (chosen == notices.end()) {
+    if (feedbackSerial) CloseFeedback();
+    return;
+  }
+  const bool correct = !decision && chosen->operation && chosen->operation == correctableRename &&
+                       chosen == notices.begin();
+  if (feedbackSerial == chosen->serial && feedback.LockTarget()) {
+    auto *dialog = static_cast<BWindow *>(feedback.Target(nullptr));
+    if (auto *button = dialog->FindView("Correct names…"))
+      Listi::SetViewVisible(button, correct);
+    dialog->Unlock();
+    return;
+  }
+  CloseFeedback();
+  BMessage cancel(kDismissError);
+  cancel.AddInt64("notice", chosen->serial);
+  auto text = chosen->entry;
+  if (decision) {
+    cancel = *view->abortChoice->Message();
+    for (auto *detail : view->comparison)
+      if (!detail->IsHidden(detail)) text += std::string("\n") + detail->Text();
+  }
+  auto *anchor = dock->Window();
+  if (anchor->IsHidden() && popup) anchor = popup;
+  auto *dialog = new OperationFeedbackWindow(anchor, decision ? "Listi: Decision" : "Listi: Notice",
+                                             text, display, chosen->serial, cancel);
+  if (!decision && anchor != dock->Window()) dialog->AddToSubset(dock->Window());
+  if (decision) {
+    if (!view->repeat->IsHidden(view->repeat)) dialog->OfferRepeat(view->repeat->Label());
+    for (auto *button : {view->previewChoice, view->previewNewer, view->ftpServerChoice,
+                         view->backupChoice, view->keepChoice, view->skipChoice,
+                         view->replaceChoice, view->abortChoice})
+      if (!button->IsHidden(button))
+        dialog->AddAction(button->Label(), *button->Message());
+    if (!view->sizeRules->IsHidden(view->sizeRules)) {
+      auto *menu = view->sizeRules->SubmenuAt(0);
+      for (int32 i = 0; auto *item = menu->ItemAt(i); ++i)
+        dialog->AddAction(item->Label(), *item->Message());
+    }
+  } else {
+    BMessage open(kOpenAttention);
+    open.AddInt64("row", chosen->row);
+    dialog->AddAction("Open operations", open);
+    if (chosen->operation) {
+      BMessage retry(kCorrectBulkRename);
+      retry.AddInt64("operation", chosen->operation);
+      Listi::SetViewVisible(dialog->AddAction("Correct names…", retry), correct);
+    }
+    dialog->AddAction("Dismiss notice", cancel);
+  }
+  feedback = BMessenger(dialog);
+  feedbackSerial = chosen->serial;
+  dialog->Show();
 }
 
 void OperationQueue::RefreshAttention() {
@@ -1758,7 +1952,13 @@ void OperationQueue::RefreshAttention() {
     correct->AddInt64("operation", correctableRename);
     attentionCorrect->SetMessage(correct);
   }
-  Listi::SetViewVisible(attentionRow, hasNotice || decision);
+  RefreshFeedback();
+  // Per-file failures stay in the history. In popup mode the final job
+  // receipt, not every failed path plus that same receipt, notifies the user.
+  const bool liveFileError = popupFeedback && hasNotice &&
+      view->unreadNotices.front().severity == ProgressView::Severity::Error &&
+      !view->unreadNotices.front().popupEligible && !view->unreadNotices.front().path.empty();
+  Listi::SetViewVisible(attentionRow, (hasNotice || decision) && !feedbackSerial && !liveFileError);
   if (!hasNotice && !decision) {
     attentionText->SetMessage("");
     return;
@@ -2423,8 +2623,16 @@ void OperationQueue::Loop() {
         !job.sources.empty() && transferSources.empty() &&
         size_t(result.completed) == job.sources.size() && !result.cancelled && !result.skipped &&
         !result.NeedsRecoveryAttention() && !result.copyLimitations && !failedFiles &&
-        !details.ErrorCount() && !details.Incomplete())
+        !details.ErrorCount() && !details.Incomplete()) {
       done.AddBool("confirmedCopy", true);
+      if (localCopy && job.expectedDestination.inode >= 0) {
+        BMessage destination(kOpenCopyDestination);
+        if (destination.AddString("path", job.destination.c_str()) == B_OK &&
+            destination.AddInt32("device", job.expectedDestination.device) == B_OK &&
+            destination.AddInt64("node", job.expectedDestination.inode) == B_OK)
+          done.AddMessage("openDestination", &destination);
+      }
+    }
     done.AddBool("complete", !result.cancelled && !details.ErrorCount() &&
                                  !details.Incomplete() &&
                                  result.skipped == 0 && !result.copiedInsteadOfMoved);

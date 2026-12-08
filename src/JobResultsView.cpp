@@ -123,8 +123,8 @@ std::string Listi::TimestampedActivity(const std::string &line) {
   return std::string(timestamp) + "  " + line;
 }
 
-JobResultsView::JobResultsView(OperationQueue *owner)
-    : BGroupView(B_VERTICAL, 3), queue(owner) {
+JobResultsView::JobResultsView(OperationQueue *owner, BMessenger target)
+    : BGroupView(B_VERTICAL, 3), browser(target), queue(owner) {
   auto section = [](const char *name, const char *label, BListView *&list,
                     float height) {
     auto *group = new BGroupView(B_VERTICAL, 2);
@@ -192,10 +192,15 @@ JobResultsView::JobResultsView(OperationQueue *owner)
   destinationLabel->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
   destinationLabel->SetExplicitPreferredSize(BSize(180, B_SIZE_UNSET));
   destinationLabel->SetTruncation(B_TRUNCATE_MIDDLE);
+  destinationLink = new BButton("open receipt copy destination", "", nullptr);
+  destinationLink->SetFlat(true);
+  destinationLink->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
+  destinationLink->SetExplicitPreferredSize(BSize(180, B_SIZE_UNSET));
+  destinationLink->Hide();
   rateLabel = new BStringView("copy rate reading", "");
   rateGraph = new CopyRateGraph();
   BLayoutBuilder::Group<>(ratePanel)
-      .Add(destinationLabel)
+      .Add(destinationLabel).Add(destinationLink)
       .AddGroup(B_HORIZONTAL, 6).Add(rateLabel).Add(rateGraph).End();
   detailGroup = new BGroupView(B_VERTICAL, 2);
   BLayoutBuilder::Group<>(detailGroup)
@@ -243,6 +248,7 @@ void JobResultsView::SetDetached(bool detached) {
 void JobResultsView::AttachedToWindow() {
   BGroupView::AttachedToWindow();
   jobs->SetTargetForItems(this);
+  destinationLink->SetTarget(browser);
   active->SetTarget(this);
   recent->SetTarget(this);
   activityQuery->SetTarget(this);
@@ -330,6 +336,9 @@ void JobResultsView::Finished(const BMessage &event) {
                         event.GetBool("complete",false) ? "Done" : "Review";
     row.pickerItem->SetLabel((row.title + " (" + state + ")").c_str());
   }
+  BMessage destination;
+  if (event.FindMessage("openDestination", &destination) == B_OK)
+    row.openDestination = destination;
   active->RemoveItem(row.item);
   row.recent = true;
   row.waiting = false;
@@ -461,8 +470,17 @@ void JobResultsView::DisplayRate() {
   Listi::SetViewVisible(ratePanel, visible);
   if (!visible) return;
   const auto destination = "Copy speed to: " + Listi::DisplayPathBytes(row->second.rateDestination);
-  destinationLabel->SetText(destination.c_str());
-  destinationLabel->SetToolTip(destination.c_str());
+  const auto &link = row->second.openDestination;
+  Listi::SetViewVisible(destinationLink, link.has_value());
+  Listi::SetViewVisible(destinationLabel, !link.has_value());
+  if (link) {
+    destinationLink->SetLabel(destination.c_str());
+    destinationLink->SetMessage(new BMessage(*link));
+    destinationLink->SetToolTip((destination + "\nOpen this destination folder in a new tab").c_str());
+  } else {
+    destinationLabel->SetText(destination.c_str());
+    destinationLabel->SetToolTip(destination.c_str());
+  }
   const auto &rates = row->second.rates;
   Listi::SetViewVisible(rateGraph, rates.count != 0);
   if (!rates.count) {

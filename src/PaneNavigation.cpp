@@ -131,7 +131,8 @@ Listi::PaneNavigationState Pane::CaptureNavigation() {
   return state;
 }
 
-void Pane::RestoreNavigation(const Listi::PaneNavigationState &state) {
+void Pane::RestoreNavigation(const Listi::PaneNavigationState &state,
+                             const Listi::VisitPosition::Identity *expected) {
   if (!Window() || state.location.empty())
     return;
   history = state.history;
@@ -141,7 +142,7 @@ void Pane::RestoreNavigation(const Listi::PaneNavigationState &state) {
   restoring = state;
   const int index = history.PendingTarget() >= 0 ? history.PendingTarget() : history.Position();
   StartNavigation(state.location, index >= 0 && history.At(index) == state.location ? index : -1,
-                  false, true);
+                  false, true, false, 0, false, expected);
 }
 
 void Pane::OpenSearchList(const Listi::SavedSearch &search) {

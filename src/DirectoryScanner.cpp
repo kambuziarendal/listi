@@ -58,19 +58,21 @@ struct ScanMount {
   }
 };
 // Only the board's exact, terminated BFS strings identify a lane.
-int ReadBoardLane(BNode &node) {
+const char *BoardStatusCell(BNode &node, bool &folderHasStoredStatus) {
   attr_info info;
   const auto result = node.GetAttrInfo(Listi::kBoardStatus, &info);
   if (result == B_ENTRY_NOT_FOUND)
-    return 0;
+    return "";
+  if (result == B_OK) folderHasStoredStatus = true;
   char bytes[sizeof("In review")];
   if (result != B_OK || info.type != B_STRING_TYPE || info.size <= 0 ||
       info.size > off_t(sizeof(bytes)) ||
       node.ReadAttr(Listi::kBoardStatus, info.type, 0, bytes, info.size) != info.size)
-    return -1;
+    return "Unrecognized";
   if (bytes[info.size - 1] != 0)
-    return -1;
-  return Listi::NamedBoardLane(std::string_view(bytes, size_t(info.size - 1)));
+    return "Unrecognized";
+  const int lane = Listi::NamedBoardLane(std::string_view(bytes, size_t(info.size - 1)));
+  return lane < 0 ? "Unrecognized" : Listi::kBoardLanes[lane];
 }
 
 void ReadLocalIcon(const entry_ref &ref, int32 pixels, BMessage &row) {
@@ -358,14 +360,15 @@ public:
     };
     bool hintPossible = false;
     std::vector<std::string> hintLeaves;
-    bool boardVolume = false;
+    bool boardVolume = false, folderHasStoredStatus = false;
     bool checkColumnPresets = false;
     const bool musicFields = m->GetBool("musicFields", false);
     int64 regularFiles = 0, audioFiles = 0, mailFiles = 0;
     std::string inspectionWarning, scanError;
     auto row = [&](const char *full, const char *label, bool parent = false,
                    int directory = -1, const struct stat *opened = nullptr,
-                   const Listi::DiskListing *disk = nullptr, const ScanMount *mount = nullptr) {
+                   const Listi::DiskListing *disk = nullptr, const ScanMount *mount = nullptr,
+                   const BVolume *volume = nullptr) {
       if (deliveryFailed || generation->load() != serial ||
           Listi::InterruptedVolumes().Contains(full)) {
         if (directory >= 0) hintPossible = false;
@@ -433,8 +436,15 @@ public:
         deliveryFailed = true;
         return;
       }
-      if (disk && st.st_dev == disk->mountedDevice && !disk->protectedVolume &&
-          !disk->partition.WriteTo(item)) {
+      if (volume && st.st_dev == volume->Device() && volume->IsReadOnly() &&
+          item.AddBool("readOnlyVolume", true) != B_OK) {
+        deliveryFailed = true;
+        return;
+      }
+      // A boot partition still sorts with disks, but carries no unmount action.
+      if (disk && st.st_dev == disk->mountedDevice &&
+          (item.AddBool("partitionVolume", true) != B_OK ||
+           (!disk->protectedVolume && !disk->partition.WriteTo(item)))) {
         deliveryFailed = true;
         return;
       }
@@ -483,8 +493,7 @@ public:
             std::string cell;
             if (!strcmp(key, Listi::kBoardStatus)) {
               if (boardVolume && S_ISREG(st.st_mode)) {
-                const int lane = same ? ReadBoardLane(node) : -1;
-                cell = lane < 0 ? "Unrecognized" : Listi::kBoardLanes[lane];
+                cell = same ? BoardStatusCell(node, folderHasStoredStatus) : "Unrecognized";
                 type = B_STRING_TYPE;
               }
             } else {
@@ -660,7 +669,7 @@ public:
           const auto disk = mounted.find(volume.Device());
           const ScanMount scope(volume.Device(), p.Path());
           row(p.Path(), name, false, -1, nullptr,
-              disk != mounted.end() ? &disk->second : nullptr, &scope);
+              disk != mounted.end() ? &disk->second : nullptr, &scope, &volume);
         }
       }
     } else {
@@ -821,6 +830,8 @@ public:
         if (audioFiles > regularFiles / 2) done.AddUInt32("columnPreset", kMusicColumns);
         else if (mailFiles > regularFiles / 2) done.AddUInt32("columnPreset", kMailColumns);
       }
+      if (folderHasStoredStatus && done.AddBool("storedBoardStatus", true) != B_OK)
+        scanError = "Incomplete directory listing. Reload to try again.";
       if (scanError.empty())
         done.AddInt64("rowTotal", total);
       else

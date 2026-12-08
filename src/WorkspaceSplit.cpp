@@ -212,7 +212,7 @@ bool WorkspaceSplit::AllowsCommand(uint32 action) const {
   case kBulkRename: case kCorrectBulkRename: case kNewFile: case kMkdir: case kAddArchive: case kRemoveArchive:
   case kMusicColumns: case kMailColumns:
   case kSelectType: case kSelectPattern: case kSelectFilter:
-  case kSelectDngFamily:
+  case kSelectDngFamily: case kRestorePreviousSelection:
   case Listi::kApplyPattern: case kNetwork:
     return Panel(source).Current() == PanelPage::Files;
   case kAll: case kNone: case kInvert:
@@ -321,8 +321,7 @@ bool WorkspaceSplit::SetQuickView(bool enabled) {
 void WorkspaceSplit::HandlePageCommand(const BMessage &message) {
   const int pane = message.GetInt32("pane", -1);
   if (pane < 0 || pane > 1 || !paneVisible[pane] ||
-      (!prefs.IsSmidja() && Panel(pane).Current() != PanelPage::Flat &&
-       Panel(pane).Current() != PanelPage::History && Panel(pane).Current() != PanelPage::Imported &&
+      (!prefs.IsSmidja() && !IsTransientPanelPage(Panel(pane).Current()) &&
        !Panel(pane).Page(PanelPage::Collection)))
     return;
   if (message.what == kClosePanelPage) {
@@ -384,6 +383,7 @@ bool WorkspaceSplit::DismissPanelTool() {
   switch (Panel(source).Current()) {
   case PanelPage::Collection:
   case PanelPage::Imported:
+  case PanelPage::RecentlyModified:
   case PanelPage::History:
   case PanelPage::Flat:
   case PanelPage::Preview:
@@ -474,8 +474,9 @@ bool WorkspaceSplit::HandlePanelCommand(BMessage *m) {
       Panel(1 - source).Files().Navigate(Panel(source).Files().Path());
     break;
   case kRefresh:
-    if (auto &active = Panel(source); active.Current() == PanelPage::Flat) {
-      active.Page(PanelPage::Flat)->MessageReceived(m);
+    if (auto &active = Panel(source); active.Current() == PanelPage::Flat ||
+                                      active.Current() == PanelPage::RecentlyModified) {
+      active.Page(active.Current())->MessageReceived(m);
       break;
     }
     for (auto *panel : panes)

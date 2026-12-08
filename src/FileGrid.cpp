@@ -538,7 +538,7 @@ public:
       SetHighUIColor(selected ? B_LIST_SELECTED_ITEM_TEXT_COLOR
                               : B_DOCUMENT_TEXT_COLOR);
       BString label(row->transferState == 3 ? "Failed: " : "");
-      label << row->name.c_str();
+      label << row->name.c_str() << row->DisplaySuffix();
       if (mode == MiniIconMode) {
         TruncateString(&label, B_TRUNCATE_MIDDLE, std::max(1.f, cell.Width() - 28));
         font_height font;

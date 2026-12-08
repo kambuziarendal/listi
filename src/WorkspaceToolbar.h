@@ -7,7 +7,6 @@
 
 class BButton;
 class BGroupView;
-class BStringView;
 class BTextControl;
 class BWindow;
 class MainWindowMenu;
@@ -56,7 +55,6 @@ private:
   FunctionButtonBank *fBank;
   BTextControl *fCommand;
   BButton *fSelection;
-  BStringView *fTransferTarget;
 };
 
 } // namespace Listi

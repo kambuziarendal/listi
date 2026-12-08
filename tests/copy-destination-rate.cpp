@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Common.h"
+#include "FolderTabs.h"
 #include "MainWindow.h"
 #include "Pane.h"
 #include "PanelTools.h"
@@ -112,10 +113,14 @@ bool HasVisibleBar(BView &graph, std::ostringstream &observation) {
               << int(bar.green) << "," << int(bar.blue) << ")";
   return false;
 }
-std::string Reading(BWindow &w, const fs::path &dir, bool measured) {
+std::string Reading(BWindow &w, const fs::path &dir, bool measured, bool completed = false) {
   std::string value, detail;
   Wait(w, "Visible rate for " + dir.string(), [&] {
     auto *label = dynamic_cast<BStringView *>(w.FindView("copy rate destination"));
+    auto *link = dynamic_cast<BButton *>(w.FindView("open receipt copy destination"));
+    const bool linked = link && !link->IsHidden();
+    const bool staticLabel = label && !label->IsHidden();
+    const char *shown = linked ? link->Label() : staticLabel ? label->Text() : "";
     auto *text = dynamic_cast<BStringView *>(w.FindView("copy rate reading"));
     auto *graph = w.FindView("copy rate graph");
     auto *picker = dynamic_cast<BMenuField *>(w.FindView("job-picker"));
@@ -123,11 +128,11 @@ std::string Reading(BWindow &w, const fs::path &dir, bool measured) {
     std::ostringstream observation;
     value = text ? text->Text() : "<missing>";
     observation << "selected=" << (job ? job->Label() : "<none>")
-                << " destination=" << (label ? label->Text() : "<missing>")
+                << " destination=" << shown
                 << " reading=" << value << " windowFront=" << w.IsFront()
-                << " visible(label/text/graph)=" << (label && !label->IsHidden()) << "/"
+                << " visible(label/text/graph)=" << (linked || staticLabel) << "/"
                 << (text && !text->IsHidden()) << "/" << (graph && !graph->IsHidden());
-    bool ok = label && !label->IsHidden() && strstr(label->Text(), dir.c_str()) &&
+    bool ok = linked == completed && staticLabel == !completed && strstr(shown, dir.c_str()) &&
               text && !text->IsHidden() && graph && w.IsFront();
     if (ok && measured) {
       double rate = 0;
@@ -198,7 +203,7 @@ void Run(const fs::path &root) {
   Reading(*w, a, true);
   holdA = false;
   PickJob(*w, "one.bin", "Done");
-  const auto savedA = Reading(*w, a, true);
+  const auto savedA = Reading(*w, a, true, true);
 
   copy("two.bin", b);
   PickJob(*w, "two.bin", "Running");
@@ -206,9 +211,29 @@ void Run(const fs::path &root) {
   Reading(*w, b, false); // No B writes yet: must not display A's measurement.
   holdB = false;
   PickJob(*w, "two.bin", "Done");
-  Reading(*w, b, true);
+  Reading(*w, b, true, true);
   PickJob(*w, "one.bin", "Done");
-  Check(Reading(*w, a, true) == savedA, "B changed the measured history for A");
+  Check(Reading(*w, a, true, true) == savedA, "B changed the measured history for A");
+
+  auto &bar = dynamic_cast<Listi::PanelTools *>(w->FindView("first panel tools"))->FolderBar();
+  int64 previous;
+  size_t count;
+  {
+    BAutolock lock(w);
+    previous = bar.ActiveId();
+    count = bar.Count();
+    auto *link = dynamic_cast<BButton *>(w->FindView("open receipt copy destination"));
+    Check(link && !link->IsHidden() && (link->Flags() & B_NAVIGABLE) &&
+          link->Invoke() == B_OK, "Activate the completed A destination, not the latest B job");
+  }
+  Wait(*w, "Click selected receipt opens its destination and leaves other panel alone", [&] {
+    return !left.IsScanning() && left.Path() == a && right.Path() == b &&
+           bar.Count() == count + 1 && bar.ActiveId() != previous;
+  });
+  { BAutolock lock(w); Menu(*w, Listi::kTabClose); }
+  Wait(*w, "Original browser tab and source folder preserved", [&] {
+    return !left.IsScanning() && left.Path() == src && bar.ActiveId() == previous && bar.Count() == count;
+  });
 
   active = false;
   Check(Read(src/"one.bin") == aData && Read(a/"one.bin") == aData &&

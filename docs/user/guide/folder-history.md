@@ -4,13 +4,13 @@
 
 ## Manual folder history
 
-Open a local BFS folder, then choose **Files > Folder history…**. The window
+Open a local BFS folder, then choose **Files > Folder history > Folder history…**. The window
 keeps that source even if you navigate elsewhere. A configured folder opens
 its saved versions directly. For a manual history, click **Choose history
 folder…** and select an existing dedicated BFS folder outside the source.
 Connecting does not write. **Save version** records the current tree.
 
-If the source has moved or no longer exists, choose **Files > Open saved folder history…**
+If the source has moved or no longer exists, choose **Files > Folder history > Open saved folder history…**
 and select the history store itself. This read-only view shows the recorded source
 path and can restore to a new location; it cannot save versions or enable automatic history.
 
@@ -70,7 +70,7 @@ Use a destination parent that other processes do not edit. When a
 connected history folder is gone or replaced, close the history window and
 reopen it to explicitly connect again.
 
-In **Files > Folder history…**, select a version and a regular file, then
+In **Files > Folder history > Folder history…**, select a version and a regular file, then
 choose **Compare with current**. The read-only columns show saved and current content at
 the same relative path. No restore is needed. Each side can show complete
 UTF-8 text up to 256 KiB or a PNG or JPEG identified by its contents,
@@ -79,7 +79,7 @@ or oversized side shows its own error without hiding the other side.
 
 ## Automatic folder history (optional)
 
-1. In Listi, choose **Files > Automatic history settings…**. It starts off
+1. In Listi, choose **Files > Folder history > Automatic history settings…**. It starts off
    and nothing is monitored until you enable it. **How it works** opens the built-in walkthrough.
 2. Set up to three source/history pairs. Use **Choose…** or enter absolute
    paths. Each source and each existing, dedicated history folder must be

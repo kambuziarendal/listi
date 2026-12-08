@@ -10,6 +10,7 @@
 #include <Volume.h>
 #include <VolumeRoster.h>
 #include <cstring>
+#include <fs_volume.h>
 #include <mutex>
 #include <sys/stat.h>
 #include <tuple>
@@ -123,7 +124,7 @@ void StopWatchingDiskPartitions(const BMessenger &target) {
   BDiskDeviceRoster().StopWatching(target);
 }
 
-status_t MountDisk(const DiskPartition &expected) {
+status_t MountDisk(const DiskPartition &expected, MountMode mode) {
   std::unique_lock<std::mutex> lock(diskAction, std::try_to_lock);
   if (!lock.owns_lock())
     return B_BUSY;
@@ -135,7 +136,7 @@ status_t MountDisk(const DiskPartition &expected) {
     return B_ENTRY_NOT_FOUND;
   if (partition->IsBusy())
     return B_BUSY;
-  return partition->Mount();
+  return partition->Mount(nullptr, mode == MountMode::ReadOnly ? B_MOUNT_READ_ONLY : 0);
 }
 
 status_t UnmountDisk(const DiskPartition &expected, const std::string &path,

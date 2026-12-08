@@ -140,7 +140,8 @@ int main() {
   assert(browser->Lock());
   auto menu = static_cast<BMenuBar *>(browser->FindView("menu"));
   auto item = menu->FindItem(Listi::kFolderHistory);
-  assert(item && std::string(item->Menu()->Name()) == "Files");
+  assert(item && std::string(item->Menu()->Name()) == "Folder history" &&
+         item->Menu()->Supermenu() && std::string(item->Menu()->Supermenu()->Name()) == "Files");
   assert(static_cast<BInvoker *>(item)->Invoke() == B_OK);
   browser->Unlock();
   BWindow *window = nullptr;
@@ -219,7 +220,7 @@ int main() {
   std::ofstream(object) << "damaged";
   compareText("Saved file content is damaged.", newText, false);
   std::ofstream(object) << oldText;
-  std::cout << "PASS Files > Folder history > Compare with current: changed line, missing, binary, oversized and damaged saved content. Both read-only columns and unchanged fixture tree verified.\n";
+  std::cout << "PASS Files > Folder history > Folder history… > Compare with current: changed line, missing, binary, oversized and damaged saved content. Both read-only columns and unchanged fixture tree verified.\n";
 
   assert(window->Lock());
   for (int32 i = 0; i < list->CountItems(); ++i) {
@@ -282,7 +283,7 @@ int main() {
   std::ofstream(object) << "damaged";
   compareImages("damaged", nullptr);
   std::ofstream(object, std::ios::binary) << red;
-  std::cout << "PASS Files > Folder history > Compare with current: screen pixels verified red saved PNG and blue current JPEG, with no extension. Missing or oversized current and damaged saved content left other image visible; fixture tree unchanged.\n";
+  std::cout << "PASS Files > Folder history > Folder history… > Compare with current: screen pixels verified red saved PNG and blue current JPEG, with no extension. Missing or oversized current and damaged saved content left other image visible; fixture tree unchanged.\n";
 
   // The slider can move before its queued load message is handled. Process
   // another control's update first while the looper cannot dispatch that load.

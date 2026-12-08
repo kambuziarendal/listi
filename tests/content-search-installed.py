@@ -89,11 +89,11 @@ def check(root):
         wait(lambda: hey("get", "PathReady", *pane) == "true" and
              hey("count", "SourceSelection", *pane) == "1", "refresh removes the edited hit")
         assert select_all() == {str(selected_hit)}
-        files = ("of", "Menu", "Files", *bar)
+        files = ("of", "Menu", "Transfer and clipboard", "of", "Menu", "Files", *bar)
         labels = [hey("get", "Label", "of", "MenuItem", i, *files)
                   for i in range(int(hey("count", "MenuItem", *files)))]
         copy_action, = (label for label in labels if label.startswith("Copy ") and " → " in label)
-        menu(window, copy_action)
+        menu(window, copy_action, "Transfer and clipboard", "Files")
         output = destination / selected_hit.name
         wait(lambda: output.is_file() and hey("get", "Busy", *pane) == "false",
              "normal Copy to other panel delivers the selected original")

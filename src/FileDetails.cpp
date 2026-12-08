@@ -31,7 +31,10 @@
 namespace {
 struct NameField : BStringField {
   PaneEntry *entry;
-  explicit NameField(PaneEntry *e) : BStringField(e->name.c_str()), entry(e) {}
+  explicit NameField(PaneEntry *e) : BStringField(e->name.c_str()), entry(e) {
+    if (e->readOnlyVolume)
+      SetString((e->name + e->DisplaySuffix()).c_str());
+  }
 };
 // Group real file rows, not selectable stand-in rows. Every sortable field
 // points at the same row-owned label, so changing the primary header (including
@@ -46,22 +49,31 @@ std::string GroupLabel(const PaneEntry &entry) {
 struct FileRow : BRow {
   PaneEntry *entry;
   const std::string group;
-  FileRow(PaneEntry *e, float height, bool grouped)
-      : BRow(height), entry(e), group(grouped ? GroupLabel(*e) : std::string()) {}
+  BColumnListView &list;
+  FileRow(PaneEntry *e, float height, bool grouped, BColumnListView &list)
+      : BRow(height), entry(e), group(grouped ? GroupLabel(*e) : std::string()), list(list) {}
 };
 template<class Field> struct GroupField : Field {
-  const std::string &group;
-  template<class... Args> GroupField(const std::string &label, Args&&... args)
-      : Field(std::forward<Args>(args)...), group(label) {}
+  const FileRow &row;
+  template<class... Args> GroupField(const FileRow &row, Args&&... args)
+      : Field(std::forward<Args>(args)...), row(row) {}
 };
 template<class Column, class Field> class GroupColumn : public Column {
 public:
   using Column::Column;
   int CompareFields(BField *a, BField *b) override {
-    const auto &left = static_cast<GroupField<Field> *>(a)->group;
-    const auto &right = static_cast<GroupField<Field> *>(b)->group;
-    if (!left.empty() || !right.empty()) {
-      const int compared = left.compare(right);
+    const auto &left = static_cast<GroupField<Field> *>(a)->row;
+    const auto &right = static_cast<GroupField<Field> *>(b)->row;
+    if (left.entry->partitionVolume != right.entry->partitionVolume) {
+      // Haiku reverses CompareFields for a descending header. Only between
+      // disk groups, compensate so real partitions stay first in either order.
+      BMessage sort;
+      left.list.SaveState(&sort);
+      const bool ascending = sort.GetBool("sortascending", true);
+      return left.entry->partitionVolume == ascending ? -1 : 1;
+    }
+    if (!left.group.empty() || !right.group.empty()) {
+      const int compared = left.group.compare(right.group);
       if (compared) return compared < 0 ? -1 : 1;
     }
     return Column::CompareFields(a, b);
@@ -128,8 +140,9 @@ struct AttributeField : BStringField {
 
 class AttributeColumn : public BStringColumn {
 public:
-  explicit AttributeColumn(const char *name)
-      : BStringColumn(name, 150, 55, 800, B_TRUNCATE_END) {}
+  static constexpr float DefaultWidth = 150;
+  explicit AttributeColumn(const char *name, bool initiallyHidden = false)
+      : BStringColumn(name, initiallyHidden ? 0 : DefaultWidth, initiallyHidden ? 0 : 55, 800, B_TRUNCATE_END) {}
 
   int CompareFields(BField *a, BField *b) override {
     const auto &left = *static_cast<AttributeField *>(a);
@@ -194,7 +207,7 @@ public:
       v->DrawString(failed, BPoint(r.right - width, r.top + r.Height() / 2 + prefs.font.Size() / 3));
       r.right -= width;
     }
-    const auto &group = static_cast<GroupField<NameField> *>(f)->group;
+    const auto &group = static_cast<GroupField<NameField> *>(f)->row.group;
     if (!group.empty() && r.Width() > 72) {
       BString label(group.c_str());
       v->TruncateString(&label, B_TRUNCATE_END, r.Width() * 0.35f);
@@ -225,7 +238,7 @@ public:
       return x->entry->parent ? -1 : 1;
     if ((x->entry->kind == 1) != (y->entry->kind == 1))
       return x->entry->kind == 1 ? -1 : 1;
-    return strcasecmp(x->String(), y->String());
+    return strcasecmp(x->entry->name.c_str(), y->entry->name.c_str());
   }
 };
 struct DateField : BDateField {
@@ -398,6 +411,13 @@ class DetailsList : public Listi::AdaptiveColumnList {
 public:
   Pane *pane;
   PaneModel *model;
+  BColumn *hiddenAutoColumn = nullptr;
+  BSize PreferredSize() override {
+    auto size = AdaptiveColumnList::PreferredSize();
+    // Native PreferredSize counts hidden columns, unlike the title view.
+    if (hiddenAutoColumn) size.width -= hiddenAutoColumn->Width();
+    return size;
+  }
   NameColumn *name;
   SizeColumn *size;
   DateColumn *date;
@@ -470,8 +490,12 @@ public:
       }
     };
     ScrollView()->AddFilter(band);
+    auto *horizontal = static_cast<BScrollBar *>(FindView("horizontal_scroll_bar"));
+    horizontal->SetRange(0, 0);
+    Listi::SetBarVisible(horizontal, false);
   }
   void DoLayout() override {
+    if (!Window() || Bounds().Width() <= 0) return;
     const float room = Bounds().Width() - B_V_SCROLL_BAR_WIDTH - 12;
     const float needed = name->Width() + date->Width() +
                          (size->IsVisible() ? size->Width() : 0);
@@ -614,7 +638,7 @@ class DetailsView : public FileDetails {
       else
         cell.text = "Unknown";
     }
-    row.SetField(new GroupField<AttributeField>(row.group, cell), totalsColumn->LogicalFieldNum());
+    row.SetField(new GroupField<AttributeField>(row, cell), totalsColumn->LogicalFieldNum());
   }
 
 public:
@@ -656,7 +680,7 @@ public:
       // custom attribute; never leave a previous total in such a cell.
       for (auto &item : rows) {
         auto &row = *item.second;
-        row.SetField(new GroupField<AttributeField>(row.group, AttributeCellPreview{}),
+        row.SetField(new GroupField<AttributeField>(row, AttributeCellPreview{}),
                      totalsColumn->LogicalFieldNum());
       }
       list->RemoveColumn(totalsColumn);
@@ -737,7 +761,7 @@ public:
     list->UpdateScrollBars();
     Redraw();
   }
-  void SetAttributes(const std::vector<std::string> &names) override {
+  void SetAttributes(const std::vector<std::string> &names, bool hideLast) override {
     size_t keep = 0;
     while (keep < attributes.size() && keep < names.size()) {
       BString title;
@@ -745,7 +769,8 @@ public:
       if (names[keep] != title.String()) break;
       ++keep;
     }
-    if (totalsColumn && (keep != attributes.size() || keep != names.size()))
+    const bool changed = keep != attributes.size() || keep != names.size();
+    if (totalsColumn && changed)
       SetFolderTotals(nullptr);
     if (keep < attributes.size()) {
       // Native RemoveColumn leaves its pointer in the sort list. Preserve
@@ -769,15 +794,32 @@ public:
     }
     while (attributes.size() > keep) {
       auto column = attributes.back();
+      if (list->hiddenAutoColumn == column) list->hiddenAutoColumn = nullptr;
       list->RemoveColumn(column);
       delete column;
       attributes.pop_back();
     }
     for (size_t i = keep; i < names.size(); ++i) {
-      auto column = new GroupColumn<AttributeColumn, AttributeField>(names[i].c_str());
+      // Haiku adds columns as visible and immediately recomputes its range.
+      // Attach a pending auto column at zero width, then size it while hidden.
+      const bool pending = hideLast && i + 1 == names.size();
+      auto column = new GroupColumn<AttributeColumn, AttributeField>(names[i].c_str(), pending);
       list->AddColumn(column, 3 + attributes.size());
+      if (pending) {
+        column->SetVisible(false);
+        column->SetWidth(AttributeColumn::DefaultWidth);
+      }
       attributes.push_back(column);
     }
+    // Retain the logical fields and the native sort keys. No attached row
+    // needs to be rewritten when the scanner confirms the optional column.
+    auto *pending = hideLast ? attributes.back() : nullptr;
+    if (!changed && pending == list->hiddenAutoColumn) return;
+    if (list->hiddenAutoColumn && list->hiddenAutoColumn != pending)
+      list->hiddenAutoColumn->SetVisible(true);
+    list->hiddenAutoColumn = pending;
+    if (pending) pending->SetVisible(false);
+    list->UpdateScrollBars();
   }
   void Refresh() override {
     list->syncing = true;
@@ -820,15 +862,15 @@ public:
       auto entry = visible[i];
       if (rows.count(entry->path))
         continue;
-      auto row = new FileRow(entry, std::max(22.f, prefs.font.Size() + 9), list->pane->GroupedByType());
-      row->SetField(new GroupField<NameField>(row->group, entry), 0);
-      row->SetField(new GroupField<SizeField>(row->group, entry->directory || !entry->sizeKnown
+      auto row = new FileRow(entry, std::max(22.f, prefs.font.Size() + 9), list->pane->GroupedByType(), *list);
+      row->SetField(new GroupField<NameField>(*row, entry), 0);
+      row->SetField(new GroupField<SizeField>(*row, entry->directory || !entry->sizeKnown
                                       ? -1
                                       : entry->size),
                     1);
-      row->SetField(new GroupField<DateField>(row->group, entry->modified, entry->HasModified()), 2);
+      row->SetField(new GroupField<DateField>(*row, entry->modified, entry->HasModified()), 2);
       for (size_t i = 0; i < attributes.size(); ++i)
-        row->SetField(new GroupField<AttributeField>(row->group, i < entry->attributeCells.size()
+        row->SetField(new GroupField<AttributeField>(*row, i < entry->attributeCells.size()
                                             ? entry->attributeCells[i]
                                             : AttributeCellPreview{}),
                       3 + i);

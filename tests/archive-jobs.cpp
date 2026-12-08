@@ -279,7 +279,12 @@ public:
   FileOperationFlow *flow = nullptr;
   Pane *pane = nullptr;
   std::atomic<int> cancels{0}, nameSubmissions{0};
+  BMessage popupAnswer;
   void MessageReceived(BMessage *message) override {
+    if (message->what == 'pAns') {
+      popupAnswer = *message;
+      return;
+    }
     if (flow && flow->Handle(*message, *pane, *pane, true)) {
       if (message->what == kInlineCancel) ++cancels;
       if (message->what == kNameAccepted) ++nameSubmissions;
@@ -344,6 +349,58 @@ void checkArchiveInspection(const std::string &root) {
     }
     return condition();
   };
+  // Inspect the real dialog while holding its owner so it cannot retire.
+  auto popupWindow = [&]() -> BWindow * {
+    for (int32 i = 0; i < be_app->CountWindows(); ++i) {
+      auto *w = be_app->WindowAt(i);
+      if (w && w->Lock()) {
+        const bool match = !w->IsHidden() && !strcmp(w->Title(), "Listi: Question");
+        w->Unlock();
+        if (match) return w;
+      }
+    }
+    return nullptr;
+  };
+  BMessage frozen('pAns');
+  frozen.AddInt64("request", 418);
+  question->SetPopup(true);
+  check(question->Ask("Checking…", nullptr, BMessage()) && !popupWindow() &&
+            !question->IsHidden(), "cancel-only probe progress stays inline");
+  question->Close();
+  check(question->Ask("Choose a name", "Save", frozen, "original", "Use copy"),
+        "popup prompt started");
+  BWindow *dialog = popupWindow();
+  check(dialog && question->IsHidden() && dialog->Lock(), "exactly one question presentation");
+  auto controlWithLabel = [](auto &self, BView *view, const char *label) -> BControl * {
+    if (auto *control = dynamic_cast<BControl *>(view))
+      if (control->Label() && !strcmp(control->Label(), label)) return control;
+    for (auto *child = view->ChildAt(0); child; child = child->NextSibling())
+      if (auto *found = self(self, child, label)) return found;
+    return nullptr;
+  };
+  auto *field = dynamic_cast<BTextControl *>(
+      controlWithLabel(controlWithLabel, dialog->ChildAt(0), "Name:"));
+  auto *alternative = dynamic_cast<BButton *>(
+      controlWithLabel(controlWithLabel, dialog->ChildAt(0), "Use copy"));
+  check(field && alternative, "popup retains the editable name and alternative");
+  field->SetText("chosen");
+  BMessage stale(*alternative->Message());
+  check(alternative->Invoke() == B_OK, "alternate action sent to owner");
+  dialog->Unlock();
+  check(wait([&] { return window->popupAnswer.what == frozen.what; }) &&
+            !question->Pending() && window->popupAnswer.GetInt64("request", 0) == 418 &&
+            window->popupAnswer.GetInt32("which", 0) == 2 &&
+            !strcmp(window->popupAnswer.GetString("name", ""), "chosen"),
+        "owner receives the frozen payload with the chosen name and alternative");
+  window->popupAnswer.what = 0;
+  check(question->Ask("Second question", "Proceed", frozen), "next popup started");
+  question->MessageReceived(&stale);
+  dialog = popupWindow();
+  check(question->Pending() && dialog && dialog->PostMessage(B_QUIT_REQUESTED) == B_OK &&
+            wait([&] { return !question->Pending(); }) && !popupWindow() &&
+            window->popupAnswer.what == 0,
+        "stale answer cannot complete the next popup; closing it cancels");
+  question->SetPopup(false);
   auto navigate = [&](const std::string &path) {
     pane->Navigate(path.c_str());
     check(wait([&] { return !pane->IsScanning(); }) && pane->LocationValid(),
