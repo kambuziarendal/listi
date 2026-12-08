@@ -1,0 +1,43 @@
+name: Copy benchmark
+on:
+  push:
+    branches: [haiku-native, main]
+  pull_request:
+
+env:
+  LISTI_BENCH_THRESHOLD: "1.3"
+
+jobs:
+  bench:
+    name: Lister vs cp -a
+    # Haiku runners are not available on GitHub Actions.
+    # This workflow is designed for a self-hosted Haiku x86_64 runner.
+    # On non-Haiku hosts it builds what it can and skips the benchmark.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check environment
+        id: env
+        run: |
+          if uname -s | grep -qi haiku; then
+            echo "haiku=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "haiku=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Not a Haiku runner; benchmark will be skipped."
+          fi
+
+      - name: Build
+        if: steps.env.outputs.haiku == 'true'
+        run: make
+
+      - name: Run self-test
+        if: steps.env.outputs.haiku == 'true'
+        run: make test
+
+      - name: Run benchmark
+        if: steps.env.outputs.haiku == 'true'
+        run: |
+          bash tests/performance/bench-vs-cp.sh
+        env:
+          LISTI_BENCH_THRESHOLD: ${{ env.LISTI_BENCH_THRESHOLD }}
