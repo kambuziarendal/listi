@@ -107,7 +107,7 @@ status_t ReplyToProperty(const BMessage &message, Property property,
 
 void AddWindowScriptingSuite(BMessage &message) {
   BPropertyInfo info(kProperties);
-  message.AddString("suites", "suite/vnd.Kambuzi-Lister");
+  message.AddString("suites", "suite/vnd.Listi");
   message.AddFlat("messages", &info);
 }
 

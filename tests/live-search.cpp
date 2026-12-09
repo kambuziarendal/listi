@@ -40,7 +40,7 @@ public:
   }
 };
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-Listi-LiveSearchTest");
+  BApplication app("application/x-vnd.Listi-LiveSearchTest");
   int checks = 0, failures = 0;
   auto check = [&](bool ok, const char *label) { ++checks; failures += !ok; std::cout << (ok ? "PASS " : "FAIL ") << label << std::endl; };
   char pattern[] = "/boot/home/listi-live-test-XXXXXX"; char *created = mkdtemp(pattern); if (!created) return 2;

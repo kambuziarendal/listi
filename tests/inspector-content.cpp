@@ -393,7 +393,7 @@ void TestMedia(const std::string &path, bool expectNoAudio) {
 } // namespace
 
 int main(int argc, char **) {
-  BApplication app("application/x-vnd.kambuzi-inspector-test");
+  BApplication app("application/x-vnd.listi-inspector-test");
   char directory[] = "/tmp/Listi-inspector-test-XXXXXX";
   assert(mkdtemp(directory));
   std::string path = std::string(directory) + "/fixture";

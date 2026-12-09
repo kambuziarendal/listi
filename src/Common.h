@@ -14,8 +14,8 @@
 #include <set>
 #include <string>
 #include <vector>
-// Stable installed-app identity; not a display name. Retained for upgrades.
-constexpr const char *kSignature = "application/x-vnd.Kambuzi-Lister";
+// Stable installed-app identity; not a display name.
+constexpr const char *kSignature = "application/x-vnd.Listi";
 enum : uint32 {
   kGridMode = 'gmod',
   kMusicColumns = 'mcol', kMailColumns = 'emcl',

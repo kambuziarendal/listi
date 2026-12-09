@@ -20,7 +20,7 @@ cp "$1" "$stage/apps/Listi"
     mkdir -p data/mime_db
     mimeset -f --all --mimedb data/mime_db \
         --mimedb "$(finddir B_SYSTEM_DATA_DIRECTORY)/mime_db" apps/Listi
-    entry=data/mime_db/application/x-vnd.kambuzi-lister
+    entry=data/mime_db/application/x-vnd.listi
     catattr -r META:FILE_TYPES "$entry" > /dev/null
     # The generated app hint points into this temporary staging directory.
     rmattr META:PPATH "$entry"

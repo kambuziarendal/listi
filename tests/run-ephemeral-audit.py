@@ -259,7 +259,7 @@ metadata=$(awk '$1 == "version" {print $2}' PackageInfo)
 active=/boot/system/packages/listi-${metadata}-x86_64.hpkg
 cmp "$1" "$active"
 cmp src/objects.*-release/Listi /boot/system/apps/Listi
-catattr -r META:FILE_TYPES /boot/system/data/mime_db/application/x-vnd.kambuzi-lister > /dev/null
+catattr -r META:FILE_TYPES /boot/system/data/mime_db/application/x-vnd.listi > /dev/null
 build/check-folder-handler "$folder_preference"
 docdir=/boot/system/documentation/packages/listi
 for doc in LICENSE README.md CHANGELOG.md CONTRIBUTING.md; do

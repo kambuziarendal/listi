@@ -9,7 +9,7 @@
 int main(int argc, char **argv) {
   if (argc != 2)
     return 2;
-  BApplication app("application/x-vnd.Kambuzi-Listi-PreviewTest");
+  BApplication app("application/x-vnd.Listi-PreviewTest");
   int checks = 0, failures = 0;
   auto check = [&](bool ok, const char *label) {
     ++checks;

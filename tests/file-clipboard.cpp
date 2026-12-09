@@ -24,7 +24,7 @@ void Set(BClipboard &c, const BMessage &m) { c.Lock(); *c.Data() = m; c.Commit()
 template<class F> bool Rejected(F f) { try { f(); return false; } catch (const std::exception &) { return true; } }
 std::vector<std::string> Moved(const Result &r) { std::vector<std::string> out; for (auto &p : r.completedRoots) out.push_back(p.first); return out; }
 int main(int argc, char **argv) {
-  BApplication app("application/x-vnd.Kambuzi-ListiClipboardTest");
+  BApplication app("application/x-vnd.ListiClipboardTest");
   if (argc > 1) {
     // Probe the actual system clipboard for UI interoperability checks.
     try {

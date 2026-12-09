@@ -64,7 +64,7 @@ void CheckTypeDefault(const std::string &base, const OpenApplication &receiver) 
  Refuse([&]{generic.SetTypeDefault(receiver, "application/octet-stream");}, "worker enforces generic type restriction");
 }
 int main(){
- BApplication app("application/x-vnd.Kambuzi-OpenWithTests");
+ BApplication app("application/x-vnd.Listi-OpenWithTests");
  try {
   char pattern[]="/boot/home/listi-open-with-tests-XXXXXX";char *root=mkdtemp(pattern);if(!root)throw std::runtime_error("fixture");
   std::string base=root,path=base+"/Grønn '$(not-a-command)' file.txt";
@@ -77,7 +77,7 @@ int main(){
   Check(info.GetPreferredApp(type)!=B_OK,"discovery does not write preferred application");
   Check(Contents(path)=="original payload","discovery preserves file contents");
   auto receiver=InspectApplication("/boot/home/Listi-open-with-fixture/Receiver");
-  Check(receiver.signature=="application/x-vnd.Kambuzi-OpenWithFixture","native executable validated by app signature");
+  Check(receiver.signature=="application/x-vnd.Listi-OpenWithFixture","native executable validated by app signature");
   std::string receipts="/boot/home/Listi-open-with-fixture/received",before=Contents(receipts);
   session.Launch(receiver);
   for(int i=0;i<100 && Contents(receipts)==before;++i)usleep(20000);
@@ -92,7 +92,7 @@ int main(){
   info.SetPreferredApp(receiver.signature.c_str());OpenWithSession preferred(path);auto choices=preferred.Inspect();
   Check(choices.preferred==receiver.signature,"per-file preferred application is displayed");
   Check(!choices.applications.empty() && choices.applications[0].signature==receiver.signature,"preferred application ordered first");
-  const char *foldedSignature = "application/x-vnd.kambuzi-openwithfixture";
+  const char *foldedSignature = "application/x-vnd.listi-openwithfixture";
   Check(info.SetPreferredApp(foldedSignature) == B_OK, "store a case-variant native signature");
   const auto folded = OpenWithSession(path).Inspect();
   Check(!folded.applications.empty() && folded.applications.front().signature == receiver.signature,

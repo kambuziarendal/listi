@@ -10,7 +10,7 @@ using namespace Listi;
 namespace fs = std::filesystem;
 
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-RenameReferenceTest");
+  BApplication app("application/x-vnd.Listi-RenameReferenceTest");
   char pattern[] = "/boot/home/listi-reference-check-XXXXXX";
   assert(mkdtemp(pattern));
   const fs::path root(pattern);

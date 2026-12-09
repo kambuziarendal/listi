@@ -38,7 +38,7 @@ static bool CheckWrappedLabel() {
 }
 
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-ThemeTextTests");
+  BApplication app("application/x-vnd.Listi-ThemeTextTests");
   auto window = new BWindow(BRect(10,10,410,310), "Theme text test", B_TITLED_WINDOW, 0);
   auto text = new ThemeTextView("text", B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
   window->AddChild(text);

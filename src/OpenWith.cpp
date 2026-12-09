@@ -56,7 +56,7 @@ OpenApplication InspectApplication(const std::string &path) {
   BAppFileInfo info(&executable);
   Require(info.GetSignature(signature), "Read native application signature");
   if (!BMimeType::IsValid(signature) ||
-      SameMimeName(signature, "application/x-vnd.Kambuzi-Lister"))
+      SameMimeName(signature, "application/x-vnd.Listi"))
     throw std::runtime_error(
         "Choose another native application, not Listi itself.");
   uint32 flags = 0;

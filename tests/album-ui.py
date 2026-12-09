@@ -16,7 +16,7 @@ import time
 import zipfile
 
 
-LISTI = "application/x-vnd.Kambuzi-Lister"
+LISTI = "application/x-vnd.Listi"
 PLAYER = "application/x-vnd.Haiku-MediaPlayer"
 TRACKS = ("Zulu Åsen.flac", "Maskert mellomsang.mp3", "Alpha Blå kveld.mp3")
 SELECTED = (TRACKS[0], TRACKS[2])

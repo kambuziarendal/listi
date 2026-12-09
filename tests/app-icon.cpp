@@ -14,7 +14,7 @@
 #include <string>
 int main(int argc,char **argv) {
   if (argc != 3) return 2;
-  BApplication app("application/x-vnd.Kambuzi-ListiIconTest");
+  BApplication app("application/x-vnd.ListiIconTest");
   BFile executable(argv[1],B_READ_ONLY); BResources resources(&executable);
   size_t size = 0;
   auto data = static_cast<const uint8 *>(resources.LoadResource('VICN',"BEOS:ICON",&size));

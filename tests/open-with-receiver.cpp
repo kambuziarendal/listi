@@ -8,7 +8,7 @@
 #include <fcntl.h>
 class Receiver : public BApplication {
 public:
-  Receiver() : BApplication("application/x-vnd.Kambuzi-OpenWithFixture") {}
+  Receiver() : BApplication("application/x-vnd.Listi-OpenWithFixture") {}
   void RefsReceived(BMessage *message) override {
     entry_ref ref;
     for(int32 i=0;message->FindRef("refs",i,&ref)==B_OK;++i) {

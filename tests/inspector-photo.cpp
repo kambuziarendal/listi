@@ -127,7 +127,7 @@ public:
 };
 
 void CheckNative(const std::string &file) {
-  BApplication app("application/x-vnd.Kambuzi-Listi-inspector-photo-test");
+  BApplication app("application/x-vnd.Listi-inspector-photo-test");
   char path[] = "/tmp/Listi-inspector-photo-XXXXXX";
   int fd = mkstemp(path);
   assert(fd >= 0);

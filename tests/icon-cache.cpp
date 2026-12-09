@@ -4,7 +4,7 @@
 #include <iostream>
 #include <vector>
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-Listi-IconCacheTest");
+  BApplication app("application/x-vnd.Listi-IconCacheTest");
   IconCache cache;std::vector<uint8> pixels(96*96*4,64);
   int checks=0,failures=0;
   auto check=[&](bool ok,const char *s){++checks;failures+=!ok;std::cout<<(ok?"PASS ":"FAIL ")<<s<<std::endl;};

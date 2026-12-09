@@ -4,7 +4,7 @@
 #include <cstring>
 #include <initializer_list>
 int main(int argc, char **argv) {
-  BApplication app("application/x-vnd.Kambuzi-Lister-ThemeTest");
+  BApplication app("application/x-vnd.Listi-ThemeTest");
   bool dark = argc > 1 && !strcmp(argv[1], "dark");
   rgb_color bg =
       dark ? rgb_color{40, 43, 47, 255} : rgb_color{216, 216, 216, 255};

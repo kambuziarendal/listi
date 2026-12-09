@@ -16,7 +16,7 @@ void Check(bool result,const char *label){if(!result)throw std::runtime_error(la
 void Refuse(std::function<void()> action,const char *label){bool refused=false;try{action();}catch(const std::exception &){refused=true;}Check(refused,label);}
 FileAttribute Get(PropertySession &s,const std::string &name){for(auto a:s.Read().attributes)if(a.name==name)return a;throw std::runtime_error("Missing attribute: "+name);}
 int main(){
- BApplication app("application/x-vnd.Kambuzi-PropertiesTest");
+ BApplication app("application/x-vnd.Listi-PropertiesTest");
  try{
  char pattern[]="/boot/home/listi-properties-tests-XXXXXX";char *dir=mkdtemp(pattern);if(!dir)throw std::runtime_error("fixture");
  std::string root=dir,path=root+"/original";{std::ofstream f(path);f<<"original file bytes";}chmod(path.c_str(),0644);

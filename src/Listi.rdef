@@ -1,4 +1,4 @@
-resource app_signature "application/x-vnd.Kambuzi-Lister";
+resource app_signature "application/x-vnd.Listi";
 resource app_flags B_SINGLE_LAUNCH;
 
 resource(1, "BEOS:FILE_TYPES") message {

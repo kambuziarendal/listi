@@ -1,15 +1,15 @@
 # Scripting Listi with hey
 
-Use Haiku's `hey` to ask a running Listi file window what is selected, or to navigate one of its panels. No Listi-specific scripting language is needed. To **open** a browser from Terminal, use the normal command line, for example `/boot/system/apps/Listi --new-window "/boot/home/Music"`. To **address** an existing browser, send a property request to the application signature `application/x-vnd.Kambuzi-Lister` and specify its window. Programs in the examples below are run by your shell, not by Listi.
+Use Haiku's `hey` to ask a running Listi file window what is selected, or to navigate one of its panels. No Listi-specific scripting language is needed. To **open** a browser from Terminal, use the normal command line, for example `/boot/system/apps/Listi --new-window "/boot/home/Music"`. To **address** an existing browser, send a property request to the application signature `application/x-vnd.Listi` and specify its window. Programs in the examples below are run by your shell, not by Listi.
 
-For a first read-only request, open one Listi file window and type `hey -o application/x-vnd.Kambuzi-Lister get Workspace of Window 0`. The reply is the layout name. If several windows are open, do not assume window 0 is the right one; use the lookup below. [First launch](../../README.md#first-launch) · [Window names and layouts](guide/windows-layouts-tabs.md#window-names-and-layouts)
+For a first read-only request, open one Listi file window and type `hey -o application/x-vnd.Listi get Workspace of Window 0`. The reply is the layout name. If several windows are open, do not assume window 0 is the right one; use the lookup below. [First launch](../../README.md#first-launch) · [Window names and layouts](guide/windows-layouts-tabs.md#window-names-and-layouts)
 
 ## 1. Find the file window you mean
 
 Suppose the active panel in your intended window is showing `/boot/home`. This POSIX shell fragment counts all windows, skips auxiliary windows without a matching source path, refuses an ambiguous match, and displays the chosen window's actual scripting suite. Use it as the beginning of either script below. Change `wanted` to the exact path Listi reports.
 
 ```sh
-app=application/x-vnd.Kambuzi-Lister
+app=application/x-vnd.Listi
 wanted=/boot/home
 source_is() {
     # hey -o prints a string followed by one newline. Preserve filename newlines.
@@ -31,7 +31,7 @@ done
 hey "$app" getsuites of Window "$w" || exit 1
 ```
 
-Look for **`suite/vnd.Kambuzi-Lister`**. Use the normal reply for discovery; use `-o` for a single typed result in a script. If your build does not list the selection properties, it does not provide this selection interface. A window index is **not a persistent ID**: opening or closing windows can change which window it identifies. Rediscover it after a change; do not resolve identical paths by guessing.
+Look for **`suite/vnd.Listi`**. Use the normal reply for discovery; use `-o` for a single typed result in a script. If your build does not list the selection properties, it does not provide this selection interface. A window index is **not a persistent ID**: opening or closing windows can change which window it identifies. Rediscover it after a change; do not resolve identical paths by guessing.
 
 | Window property | Request and result |
 | --- | --- |
