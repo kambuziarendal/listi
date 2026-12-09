@@ -437,7 +437,7 @@ public:
     auto customize = new BButton("workspace layout",
                                  B_TRANSLATE("Customize current workspace layout…"), openLayout);
     customize->SetTarget(target);
-    separateWindows = new BCheckBox(B_TRANSLATE("Open a new window when launching Listi again"), nullptr;
+    separateWindows = new BCheckBox(B_TRANSLATE("Open a new window when launching Listi again"), nullptr);
     separateWindows->SetValue(p.separateWindows);
     folderOpening = new BPopUpMenu("folder opening");
     for (const char *label : Preferences::FolderOpeningLabels)
@@ -453,15 +453,15 @@ public:
         .AddGlue();
     AddPage(workspaces);
 
-    icons = new BCheckBox(B_TRANSLATE("Show file icons"), nullptr;
+    icons = new BCheckBox(B_TRANSLATE("Show file icons"), nullptr);
     icons->SetValue(p.icons);
-    size = new BCheckBox(B_TRANSLATE("Size column"), nullptr;
+    size = new BCheckBox(B_TRANSLATE("Size column"), nullptr);
     size->SetValue(p.size);
-    date = new BCheckBox(B_TRANSLATE("Modified column"), nullptr;
+    date = new BCheckBox(B_TRANSLATE("Modified column"), nullptr);
     date->SetValue(p.date);
-    buttons = new BCheckBox(B_TRANSLATE("Command button bank"), nullptr;
+    buttons = new BCheckBox(B_TRANSLATE("Command button bank"), nullptr);
     buttons->SetValue(p.buttons);
-    command = new BCheckBox(B_TRANSLATE("Command field (runs in external terminal)"), nullptr;
+    command = new BCheckBox(B_TRANSLATE("Command field (runs in external terminal)"), nullptr);
     command->SetValue(p.command);
     font_family f;
     font_style s;

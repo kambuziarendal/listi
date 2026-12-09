@@ -169,8 +169,8 @@ Pane::Pane(int32 number, const Preferences &p,
     filterModes->AddItem(new BMenuItem(label, new BMessage(kFilterChanged)));
   filterModes->ItemAt(0)->SetMarked(true);
   filterMode = new BMenuField("filter-mode", nullptr, filterModes);
-  filterMode->SetToolTip(B_TRANSLATE("Literal ignores case. Glob matches whole names, and Regex searches names ")
-                         "using a POSIX extended expression. Glob and Regex are case-sensitive.");
+  filterMode->SetToolTip(B_TRANSLATE("Literal ignores case. Glob matches whole names, and Regex searches names "
+                         "using a POSIX extended expression. Glob and Regex are case-sensitive."));
   clearFilter =
       new BButton("clear filter", B_TRANSLATE("Clear"), new BMessage(kClearFilter));
   clearFilter->SetEnabled(false);

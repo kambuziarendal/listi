@@ -27,7 +27,7 @@ live-volume-jobs new-bfs-copy-space operation-queue-priority
 """.split()
 REQUIRED = """
 file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery bfs-rename-staging bfs-replace-staging worker-lifecycle virtual-operation-faults archive-read-scope
-operation-queue file-history subtitle-providers subtitle-download-window copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
+operation-queue file-history restart-file-undo subtitle-providers subtitle-download-window copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
 archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare compare-selected-copy duplicate-review checksum-manifest-core file-parts-core
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes

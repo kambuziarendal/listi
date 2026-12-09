@@ -97,8 +97,8 @@ public:
                        "\nRight: " + DisplayPathBytes(result.rightFolder.canonical);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6).SetInsets(10)
         .Add(new WrappedLabel("sync folders", roots.c_str()), 0)
-        .Add(new WrappedLabel("sync scope", B_TRANSLATE("Choose a copy direction for each file to approve. ")
-            "Existing targets are backed up before replacement. Nothing is deleted."), 0)
+        .Add(new WrappedLabel("sync scope", B_TRANSLATE("Choose a copy direction for each file to approve. "
+            "Existing targets are backed up before replacement. Nothing is deleted.")), 0)
         .Add(scroll).Add(selected, 0)
         .AddGroup(B_HORIZONTAL, 6).Add(toRight).Add(toLeft).Add(skip).AddGlue().End()
         .AddGroup(B_HORIZONTAL, 6).Add(count).AddGlue()

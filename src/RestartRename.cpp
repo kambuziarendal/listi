@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 #include "RestartRename.h"
+#include "BulkRenameInternal.h"
+#include "LocalFileHistory.h"
 #include "MessageStore.h"
 #include "NamedEntry.h"
 #include "Sha256.h"
 #include "StoredFields.h"
+#include "VirtualFile.h"
 #include <OS.h>
 #include <fcntl.h>
 #include <fs_info.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <cstring>
 #include <set>
@@ -31,6 +35,106 @@ std::string Digest(const void *p, size_t size) {
   Sha256 digest;
   digest.Update(p, size);
   return digest.Finish();
+}
+BMessage EncodeFileHistory(const Job &job, int64 boot) {
+  BMessage data('rfu1');
+  CheckStoredField(data.AddInt64("boot", boot));
+  CheckStoredField(data.AddInt32("action", static_cast<int32>(job.action)));
+  for (const auto &row : job.localHistory->rows) {
+    BMessage entry;
+    CheckStoredField(entry.AddString("source", row.source.c_str()));
+    CheckStoredField(entry.AddString("target", row.target.c_str()));
+    CheckStoredField(entry.AddString("stamp", row.priorStamp.c_str()));
+    CheckStoredField(entry.AddInt32("srcdev", row.sourceIdentity.device));
+    CheckStoredField(entry.AddInt64("srcino", row.sourceIdentity.inode));
+    CheckStoredField(entry.AddInt32("spdev", row.sourceParent.device));
+    CheckStoredField(entry.AddInt64("spino", row.sourceParent.inode));
+    CheckStoredField(entry.AddInt32("tpdev", row.targetParent.device));
+    CheckStoredField(entry.AddInt64("tpino", row.targetParent.inode));
+    CheckStoredField(entry.AddString("rootstamp", row.guard.rootStamp.c_str()));
+    CheckStoredField(entry.AddString("digest", row.guard.contents.c_str()));
+    CheckStoredField(data.AddMessage("row", &entry));
+  }
+  return data;
+}
+std::optional<Job> DecodeFileHistory(const BMessage &data) {
+  const int64 boot = Boot();
+  if (data.what != 'rfu1' || boot <= 0 || data.GetInt64("boot", 0) != boot)
+    return {};
+  const int32 actionCode = data.GetInt32("action", -1);
+  Action action;
+  if (actionCode == static_cast<int32>(Action::Rename))
+    action = Action::Rename;
+  else if (actionCode == static_cast<int32>(Action::Move))
+    action = Action::Move;
+  else
+    return {};
+  const auto count = StoredCount(data, "row");
+  if (count < 1) return {};
+  std::shared_ptr<PreviewPinBudget> budget;
+  try {
+    budget = std::make_shared<PreviewPinBudget>();
+  } catch (const std::runtime_error &) {
+    return {};
+  }
+  auto step = std::make_shared<LocalHistoryStep>();
+  for (int32 i = 0; i < count; ++i) {
+    const auto entry = StoredItem(data, "row", i);
+    const std::string source = entry.GetString("source", "");
+    const std::string target = entry.GetString("target", "");
+    const std::string priorStamp = entry.GetString("stamp", "");
+    const NodeIdentity srcId{entry.GetInt32("srcdev", -1), entry.GetInt64("srcino", -1)};
+    const NodeIdentity srcParent{entry.GetInt32("spdev", -1), entry.GetInt64("spino", -1)};
+    const NodeIdentity tgtParent{entry.GetInt32("tpdev", -1), entry.GetInt64("tpino", -1)};
+    const std::string rootStamp = entry.GetString("rootstamp", "");
+    const std::string digest = entry.GetString("digest", "");
+    if (source.empty() || source.front() != '/' ||
+        target.empty() || target.front() != '/' ||
+        rootStamp.empty() ||
+        srcId.device < 0 || srcId.inode < 0 ||
+        srcParent.device < 0 || srcParent.inode < 0 ||
+        tgtParent.device < 0 || tgtParent.inode < 0 ||
+        !BootBfs(srcId.device) || !BootBfs(srcParent.device) || !BootBfs(tgtParent.device))
+      return {};
+    try {
+      auto pins = std::make_shared<LocalHistoryPins>();
+      pins->budget = budget;
+      const auto fromPath = ParentLocation(source);
+      pins->from = std::make_shared<PinnedDirectory>(
+          fromPath, srcParent.device, srcParent.inode, true);
+      const auto toPath = ParentLocation(target);
+      if (toPath == fromPath)
+        pins->to = pins->from;
+      else
+        pins->to = std::make_shared<PinnedDirectory>(
+            toPath, tgtParent.device, tgtParent.inode, true);
+      pins->file = std::make_shared<ArchiveJobChecks::FD>(
+          openat(pins->from->Descriptor(), Leaf(source).c_str(),
+                 O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+      if (pins->file->n < 0) return {};
+      struct stat st{};
+      if (fstat(pins->file->n, &st)) return {};
+      if (!S_ISREG(st.st_mode) || st.st_nlink != 1) return {};
+      if (int32_t(st.st_dev) != srcId.device || int64_t(st.st_ino) != srcId.inode) return {};
+      if (BulkRenameInternal::Stamp(st) != rootStamp) return {};
+      // Target must be vacant; a collision would prevent the undo.
+      struct stat targetSt{};
+      if (!fstatat(pins->to->Descriptor(), Leaf(target).c_str(), &targetSt,
+                   AT_SYMLINK_NOFOLLOW))
+        return {};
+      if (errno != ENOENT) return {};
+      step->rows.push_back({source, target, priorStamp, srcId, srcParent, tgtParent,
+                            {digest, rootStamp}, std::move(pins)});
+    } catch (const std::runtime_error &) {
+      return {};
+    }
+  }
+  Job job;
+  job.action = action;
+  job.localHistory = std::move(step);
+  for (const auto &row : job.localHistory->rows)
+    job.sources.push_back(row.source);
+  return job;
 }
 BMessage Encode(const Job &job, int64 boot) {
   BMessage data('rbu1');
@@ -58,6 +162,8 @@ std::optional<Job> Decode(const BMessage &record) {
     return {};
   const char *p = static_cast<const char *>(raw);
   const auto data = DecodeMessageStore(std::vector<char>(p, p + size));
+  if (data.what == 'rfu1')
+    return DecodeFileHistory(data);
   const int64 boot = Boot();
   Job job;
   job.action = Action::UndoBulkRename;
@@ -118,10 +224,19 @@ std::optional<Job> RestartRename::Take(const std::string &file) {
 }
 void RestartRename::Save(const Job &job) {
   const int64 boot = Boot();
-  if (path.empty() || boot <= 0 || job.action != Action::UndoBulkRename ||
-      !BootBfs(job.expectedDestination.device) || job.sources.empty())
+  if (path.empty() || boot <= 0) return;
+  BMessage data;
+  if (job.localHistory && !job.localHistory->rows.empty() &&
+      (job.action == Action::Rename || job.action == Action::Move)) {
+    for (const auto &row : job.localHistory->rows)
+      if (!BootBfs(row.sourceIdentity.device)) return;
+    data = EncodeFileHistory(job, boot);
+  } else if (job.action == Action::UndoBulkRename &&
+             BootBfs(job.expectedDestination.device) && !job.sources.empty()) {
+    data = Encode(job, boot);
+  } else {
     return;
-  const auto data = Encode(job, boot);
+  }
   const ssize_t size = data.FlattenedSize();
   if (size <= 0 || size > 1024 * 1024) return;
   std::vector<char> bytes(size);
