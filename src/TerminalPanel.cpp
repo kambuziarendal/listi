@@ -595,8 +595,8 @@ private:
     }
     if (size_t(size) + kPasteFramingReserve > inputLimit - pending.size()) {
       be_clipboard->Unlock();
-      (new BAlert("Terminal paste", B_TRANSLATE("Not enough room in the terminal input queue. ")
-                  B_TRANSLATE("Nothing was pasted. Try again or paste less text."), B_TRANSLATE("OK")))
+      (new BAlert("Terminal paste", B_TRANSLATE("Not enough room in the terminal input queue. "
+                  "Nothing was pasted. Try again or paste less text."), B_TRANSLATE("OK")))
           ->Go(nullptr);
       return;
     }

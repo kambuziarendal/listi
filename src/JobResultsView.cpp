@@ -161,8 +161,8 @@ JobResultsView::JobResultsView(OperationQueue *owner, BMessenger target)
   moveBack = new BMenuItem(B_TRANSLATE("Move to back"), nullptr);
   orderMenu->AddItem(moveFront);
   orderMenu->AddItem(moveBack);
-  queueOrder->SetToolTip(B_TRANSLATE("Reorder this copy among waiting jobs in this window. The running job ")
-                         "continues, and jobs with a busy destination may still have to wait.");
+  queueOrder->SetToolTip(B_TRANSLATE("Reorder this copy among waiting jobs in this window. The running job "
+                         "continues, and jobs with a busy destination may still have to wait."));
   cancelWaiting = new BButton("cancel-waiting", B_TRANSLATE("Cancel queued job"),
                               new BMessage(kCancelWaiting));
   clear = new BButton("clear-finished", B_TRANSLATE("Clear finished"),

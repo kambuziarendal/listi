@@ -46,8 +46,8 @@ struct NameField : BStringField {
 // a BFS attribute) changes only the ordering within each type.
 std::string GroupLabel(const PaneEntry &entry) {
   if (entry.parent) return {};
-  if (entry.kind == 2) return B_TRANSLATE("Links")
-  if (entry.directory) return B_TRANSLATE("Folders")
+  if (entry.kind == 2) return B_TRANSLATE("Links");
+  if (entry.directory) return B_TRANSLATE("Folders");
   const auto suffix = FileTypeKey(entry.name);
   return suffix.empty() ? "No extension" : suffix;
 }
