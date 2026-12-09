@@ -882,9 +882,9 @@ public:
     rows->SetExplicitMinSize(BSize(760, 180));
     summary = Text("compare summary", 90);
     summary->SetText(
-        B_TRANSLATE("Compare recursively without changing either folder. Quick mode checks ")
+        B_TRANSLATE("Compare recursively without changing either folder. Quick mode checks "
         "sizes only; SHA-256 also reads file contents. Local-to-local and ZIP-to-local "
-        "comparisons also show a one-way copy preview. Use SHA-256 for selected FTP downloads.");
+        "comparisons also show a one-way copy preview. Use SHA-256 for selected FTP downloads."));
     detail = Text("compare detail", 85);
     auto scroll =
         new Listi::AdaptiveScrollView("compare detail scroll", detail, false);
@@ -925,9 +925,9 @@ public:
         .End()
         .Add(scroll)
         .Add(new BStringView("compare scope",
-                             B_TRANSLATE("Read-only comparison. Includes subfolders ")
+                             B_TRANSLATE("Read-only comparison. Includes subfolders "
                              "and listed hidden files; links are not followed. "
-                             "BFS attributes and ownership are not compared."))
+                             "BFS attributes and ownership are not compared.")))
         .AddGroup(B_HORIZONTAL, 8)
         .Add(inspectText)
         .Add(inspectBytes)
