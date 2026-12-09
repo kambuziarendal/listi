@@ -175,6 +175,10 @@ struct Hooks {
   // Called immediately before copying a regular file payload, after pinning
   // its staging mount. -1 excludes a shared endpoint from local telemetry.
   std::function<void(int32_t)> beginCopyPayload;
+  // Always use PublishNewFile (copy-and-verify) even when a same-volume BFS
+  // rename would otherwise suffice. Enables byte verification of the staging
+  // file against the published destination for quality-assurance workflows.
+  bool strictCopy = false;
 };
 enum class Publication { NotAttempted, Unknown, Published };
 struct UploadVerification {
