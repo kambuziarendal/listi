@@ -137,7 +137,7 @@ class CloseAlert : public BAlert {
 public:
   CloseAlert(BMessenger recipient, BMessage *message, const char *title,
              const char *description, const char *action)
-      : BAlert(title, description, "Cancel", action, nullptr,
+      : BAlert(title, description, B_TRANSLATE("Cancel"), action, nullptr,
                B_WIDTH_AS_USUAL, B_WARNING_ALERT), result(message, recipient) {
     SetShortcut(0, B_ESCAPE);
     SetDefaultButton(ButtonAt(0));
@@ -151,11 +151,11 @@ private:
 } // namespace
 
 BMessenger ConfirmClosingCLIs(BMessenger recipient, uint32 command, bool wholeApp) {
-  auto *alert = new CloseAlert(recipient, new BMessage(command), "Close CLI sessions?",
+  auto *alert = new CloseAlert(recipient, new BMessage(command), B_TRANSLATE("Close CLI sessions?"),
       wholeApp
-          ? "Listi has open CLI sessions. Closing them stops their shells and may interrupt running commands."
-          : "This window has open CLI sessions. Closing them stops their shells and may interrupt running commands.",
-      wholeApp ? "Close CLI and quit" : "Close CLI and window");
+          ? B_TRANSLATE("Listi has open CLI sessions. Closing them stops their shells and may interrupt running commands.")
+          : B_TRANSLATE("This window has open CLI sessions. Closing them stops their shells and may interrupt running commands."),
+      wholeApp ? B_TRANSLATE("Close CLI and quit") : B_TRANSLATE("Close CLI and window"));
   BMessenger target(alert);
   alert->ShowPrompt();
   return target;
@@ -163,23 +163,23 @@ BMessenger ConfirmClosingCLIs(BMessenger recipient, uint32 command, bool wholeAp
 
 bool CheckSharedQuitBlockers() {
   if (Listi::FolderHistoryBusy())
-    ShowQuitBlocker("A folder history operation is running. Let it finish or cancel it, then try again.");
+    ShowQuitBlocker(B_TRANSLATE("A folder history operation is running. Let it finish or cancel it, then try again."));
   else if (Listi::SearchAttributeWriteBusy())
-    ShowQuitBlocker("Search attributes are being applied. Let the batch finish before quitting.");
+    ShowQuitBlocker(B_TRANSLATE("Search attributes are being applied. Let the batch finish before quitting."));
   else if (Listi::ChecksumManifestBusy())
-    ShowQuitBlocker("A checksum operation is running. Finish or cancel it before quitting.");
+    ShowQuitBlocker(B_TRANSLATE("A checksum operation is running. Finish or cancel it before quitting."));
   else if (Listi::DuplicateReviewBusy())
-    ShowQuitBlocker("A duplicate scan is running. Cancel it or wait for it to finish.");
+    ShowQuitBlocker(B_TRANSLATE("A duplicate scan is running. Cancel it or wait for it to finish."));
   else if (FolderCompareBusy())
-    ShowQuitBlocker("A folder comparison is running. Let it finish or cancel it, then try again.");
+    ShowQuitBlocker(B_TRANSLATE("A folder comparison is running. Let it finish or cancel it, then try again."));
   else if (!InspectorEditorsAllowQuit())
-    ShowQuitBlocker("An editor is still open with unsaved changes or is busy. Check the editor before closing Listi.");
+    ShowQuitBlocker(B_TRANSLATE("An editor is still open with unsaved changes or is busy. Check the editor before closing Listi."));
   else if (!FilePropertiesAllowQuit())
-    ShowQuitBlocker("File Properties has unsaved changes or is busy. Check that window before closing Listi.");
+    ShowQuitBlocker(B_TRANSLATE("File Properties has unsaved changes or is busy. Check that window before closing Listi."));
   else if (!OpenWithAllowQuit())
-    ShowQuitBlocker("Open With is still working. Let it finish before closing Listi.");
+    ShowQuitBlocker(B_TRANSLATE("Open With is still working. Let it finish before closing Listi."));
   else if (!ArchiveEditorsAllowQuit())
-    ShowQuitBlocker("An archive editor is still working. Let it finish before closing Listi.");
+    ShowQuitBlocker(B_TRANSLATE("An archive editor is still working. Let it finish before closing Listi."));
   else
     return true;
   return false;
@@ -260,7 +260,7 @@ class MainWindow : public Listi::WorkingWindow {
   void AskInline(const char *text, const char *button, const BMessage &result,
                  const char *initial = nullptr) {
     if (!actionArea->Ask(text, button, result, initial))
-      queue.ErrorInfo("Finish or cancel the open question first.");
+      queue.ErrorInfo(B_TRANSLATE("Finish or cancel the open question first."));
   }
   void SetQuickView(bool enabled) {
     if (split->QuickView() != enabled) {
@@ -336,7 +336,7 @@ class MainWindow : public Listi::WorkingWindow {
       const auto last = titleLocation.find_last_not_of('/');
       std::string leaf = "/";
       if (titleLocation == "@disks")
-        leaf = "Disks";
+        leaf = B_TRANSLATE("Disks");
       else if (last != std::string::npos) {
         auto slash = titleLocation.rfind('/', last);
         size_t start = slash == std::string::npos ? 0 : slash + 1;
@@ -509,7 +509,7 @@ class MainWindow : public Listi::WorkingWindow {
       if (bar.DescribeTab(id).empty() || message.FindPoint("where", &where) != B_OK)
         return true;
       BPopUpMenu context("Folder tab", false, false);
-      auto *move = new BMenuItem(side == 0 ? "Move tab to right pane" : "Move tab to left pane",
+      auto *move = new BMenuItem(side == 0 ? B_TRANSLATE("Move tab to right pane") : B_TRANSLATE("Move tab to left pane"),
                                  new BMessage(kTabOpposite));
       context.AddItem(move);
       move->SetEnabled(!panes[1 - side]->IsHidden() &&
@@ -544,7 +544,7 @@ class MainWindow : public Listi::WorkingWindow {
       accepted.AddInt64("tab", bar.ActiveId());
       accepted.AddBool("placeLabel", true);
       const auto tab = bar.Snapshot();
-      AskInline("Name this tab:", "Save name", accepted, tab.alias.c_str());
+      AskInline(B_TRANSLATE("Name this tab:"), B_TRANSLATE("Save name"), accepted, tab.alias.c_str());
       return true;
     }
     case kTabNamed:
@@ -559,7 +559,7 @@ class MainWindow : public Listi::WorkingWindow {
       const auto placement = terminalDock->OpenPlacement(side, id);
       if (placement && !terminalDock->TransferTo(placement, *terminalDock, other)) {
         split->SetSource(side);
-        queue.ErrorInfo("Cannot move the CLI to the opposite pane. The tab and CLI have not moved.");
+        queue.ErrorInfo(B_TRANSLATE("Cannot move the CLI to the opposite pane. The tab and CLI have not moved."));
         break;
       }
       split->Panel(other).FolderBar().InsertTransferred(std::move(*tab));
@@ -575,7 +575,7 @@ class MainWindow : public Listi::WorkingWindow {
       if (request.cliPlacement)
         request.cliSource = BMessenger(this);
       if (queue.Busy() || clipboard.Busy())
-        request.detachedWorkNotice = "File operations continue in the original window.";
+        request.detachedWorkNotice = B_TRANSLATE("File operations continue in the original window.");
       if (openBrowser(std::move(request)))
         bar.ReleaseTab(id);
       break;
@@ -604,7 +604,7 @@ class MainWindow : public Listi::WorkingWindow {
     if (message.FindMessenger("destination", &address) != B_OK ||
         !address.IsTargetLocal() || address == BMessenger(this) ||
         address.LockTargetWithTimeout(250000) != B_OK) {
-      queue.ErrorInfo("The destination window is busy or closed. The tab has not moved.");
+      queue.ErrorInfo(B_TRANSLATE("The destination window is busy or closed. The tab has not moved."));
       return;
     }
     BLooper *looper = nullptr;
@@ -615,17 +615,17 @@ class MainWindow : public Listi::WorkingWindow {
     } unlock{looper};
     auto *target = dynamic_cast<MainWindow *>(looper);
     if (!target || target->actionArea->Pending()) {
-      queue.ErrorInfo("The destination window cannot accept a tab right now.");
+      queue.ErrorInfo(B_TRANSLATE("The destination window cannot accept a tab right now."));
       return;
     }
     const int dest = target->split->Source();
     if (target->split->Panel(dest).Current() != PanelPage::Files) {
-      queue.ErrorInfo("Select a file panel in the destination window first.");
+      queue.ErrorInfo(B_TRANSLATE("Select a file panel in the destination window first."));
       return;
     }
     const auto placement = terminalDock->OpenPlacement(side, tab->id);
     if (placement && !terminalDock->TransferTo(placement, *target->terminalDock, dest)) {
-      queue.ErrorInfo("Cannot move the CLI to that panel. The tab and CLI have not moved.");
+      queue.ErrorInfo(B_TRANSLATE("Cannot move the CLI to that panel. The tab and CLI have not moved."));
       return;
     }
     const auto id = tab->id;
@@ -658,7 +658,7 @@ class MainWindow : public Listi::WorkingWindow {
         accepted.what = kFolderLayoutNamed;
         accepted.AddInt32("mode", view.mode);
         view.StoreDetails(accepted);
-        AskInline("Save this folder layout under a new name:", "Save layout", accepted, "");
+        AskInline(B_TRANSLATE("Save this folder layout under a new name:"), B_TRANSLATE("Save layout"), accepted, "");
         return;
       }
       if (message.what == kFolderLayoutNamed) {
@@ -671,7 +671,7 @@ class MainWindow : public Listi::WorkingWindow {
         } catch (const std::runtime_error &error) {
           BMessage retry(message);
           retry.RemoveName("name");
-          AskInline(error.what(), "Save layout", retry, raw.c_str());
+          AskInline(error.what(), B_TRANSLATE("Save layout"), retry, raw.c_str());
           return;
         }
         if (prefs.namedFolderLayouts.size() >= 4096)
@@ -722,8 +722,8 @@ class MainWindow : public Listi::WorkingWindow {
           accepted.AddInt64("device", info.st_dev);
           accepted.AddInt64("inode", info.st_ino);
           const auto leaf = folder.filename().string();
-          AskInline(("Favorite name for " + folder.string()).c_str(), "Add favorite",
-                    accepted, leaf.empty() ? "Root" : leaf.c_str());
+          AskInline((B_TRANSLATE("Favorite name for ") + folder.string()).c_str(), B_TRANSLATE("Add favorite"),
+                    accepted, leaf.empty() ? B_TRANSLATE("Root") : leaf.c_str());
         } else {
           BPath settings;
           if (find_directory(B_USER_SETTINGS_DIRECTORY, &settings) != B_OK)
@@ -734,11 +734,11 @@ class MainWindow : public Listi::WorkingWindow {
           if (result == Listi::FavoriteResult::NameInUse) {
             BMessage retry(*m);
             retry.RemoveName("name");
-            AskInline("That favorite name is in use. Choose another:", "Add favorite",
+            AskInline(B_TRANSLATE("That favorite name is in use. Choose another:"), B_TRANSLATE("Add favorite"),
                       retry, name.c_str());
           } else {
             panes[source]->ShowStatus(result == Listi::FavoriteResult::Added
-                ? "Added to Haiku file panel favorites." : "This folder is already a favorite.");
+                ? B_TRANSLATE("Added to Haiku file panel favorites.") : B_TRANSLATE("This folder is already a favorite."));
           }
         }
       } catch (const std::exception &error) {
@@ -794,12 +794,12 @@ class MainWindow : public Listi::WorkingWindow {
       auto path = panes[source]->SelectedPath();
       if (panel.Current() != PanelPage::Files || path.empty() ||
           !panes[source]->SelectedFolder().empty()) {
-        PostMainWindowNotice("Select one local path-list file first.");
+        PostMainWindowNotice(B_TRANSLATE("Select one local path-list file first."));
         break;
       }
       auto ids = panes[source]->SelectedLocalIdentities(1);
       if (!ids.count(path)) {
-        PostMainWindowNotice("Refresh and select a local path-list file.");
+        PostMainWindowNotice(B_TRANSLATE("Refresh and select a local path-list file."));
         break;
       }
       const bool lines = m->what == Listi::kImportLineList;
@@ -818,7 +818,7 @@ class MainWindow : public Listi::WorkingWindow {
           nullptr, true);
       pathListFolder->Window()->SetTitle(lines ? B_TRANSLATE("Choose working folder for LF path list")
                                                : B_TRANSLATE("Choose working folder for NUL path list"));
-      pathListFolder->SetButtonLabel(B_DEFAULT_BUTTON, "Import from this folder");
+      pathListFolder->SetButtonLabel(B_DEFAULT_BUTTON, B_TRANSLATE("Import from this folder"));
       pathListFolder->Show();
       break;
     } catch (const std::exception &e) {
@@ -831,7 +831,7 @@ class MainWindow : public Listi::WorkingWindow {
         if (m->FindRef("refs", &ref) != B_OK) break;
         BPath folder(&ref);
         if (folder.InitCheck() != B_OK) {
-          PostMainWindowNotice("Selected working folder is unavailable.");
+          PostMainWindowNotice(B_TRANSLATE("Selected working folder is unavailable."));
           break;
         }
         split->Panel(source).OpenPathList(
@@ -851,7 +851,7 @@ class MainWindow : public Listi::WorkingWindow {
     case kPlacesSaved:
       if (savedNavigation.FinishPlaceSave(*m)) {
         if (m->HasString("error"))
-          PostMainWindowNotice(m->GetString("error", "Save failed."));
+          PostMainWindowNotice(m->GetString("error", B_TRANSLATE("Save failed.")));
         PublishPlaces();
       }
       break;
@@ -1162,9 +1162,9 @@ public:
           terminalDock->RestoreStartFolder(side, panel.GetString("cliStartFolder", ""));
         }
       } catch (const std::exception &error) {
-        const std::string notice = "Window " + std::to_string(savedWindow.GetInt32("setIndex", 1)) +
-            " of working set '" + savedWindow.GetString("workingSetName", "") +
-            "' opened with incomplete tabs: " + error.what();
+        const std::string notice = B_TRANSLATE("Window ") + std::to_string(savedWindow.GetInt32("setIndex", 1)) +
+            B_TRANSLATE(" of working set '") + savedWindow.GetString("workingSetName", "") +
+            B_TRANSLATE("' opened with incomplete tabs: ") + error.what();
         (new BAlert("Working set", notice.c_str(), B_TRANSLATE("Close")))->Go(nullptr);
       }
       split->SetSource(savedWindow.GetInt32("source", 0) == 1 ? 1 : 0);
@@ -1199,7 +1199,7 @@ public:
         else {
           if (!detachedWorkNotice.empty())
             detachedWorkNotice += " ";
-          detachedWorkNotice += "CLI not transferred. Check the original window.";
+          detachedWorkNotice += B_TRANSLATE("CLI not transferred. Check the original window.");
         }
       }
     } else if (!request.path.empty()) {
@@ -1425,9 +1425,9 @@ public:
     if (!ticket) return false;
     auto *answer = new BMessage(kConfirmBackgroundCopy);
     answer->AddInt64("ticket", ticket);
-    auto *alert = new CloseAlert(BMessenger(this), answer, "Continue local copies?",
-        "The file browser will be hidden. Your copies and their results will stay in "
-        "Operations. Use Show browser to reopen this window.", "Continue in Operations");
+    auto *alert = new CloseAlert(BMessenger(this), answer, B_TRANSLATE("Continue local copies?"),
+        B_TRANSLATE("The file browser will be hidden. Your copies and their results will stay in "
+                    "Operations. Use Show browser to reopen this window."), B_TRANSLATE("Continue in Operations"));
     alert->ShowPrompt();
     return true;
   }
@@ -1443,7 +1443,7 @@ public:
         })) {
       if (accepted) {
         ApplyOperationsPresentation();
-        ShowQuitBlocker("This window cannot continue in Operations. Check its open work and try again.");
+        ShowQuitBlocker(B_TRANSLATE("This window cannot continue in Operations. Check its open work and try again."));
       }
       return;
     }
@@ -1474,21 +1474,21 @@ public:
 
   bool CheckQuitBlockers(bool windowClose = false) {
     if (PreferencesOpenFor(BMessenger(this))) {
-      ShowQuitBlocker("Apply or close this window's preferences first.");
+      ShowQuitBlocker(B_TRANSLATE("Apply or close this window's preferences first."));
       return false;
     }
     if (savedNavigation.Saving()) {
-      ShowQuitBlocker("Saved places or searches are still being written. Wait for the write to finish, then try again.");
+      ShowQuitBlocker(B_TRANSLATE("Saved places or searches are still being written. Wait for the write to finish, then try again."));
       return false;
     }
     if (queue.Busy() || clipboard.Busy()) {
       queue.Show();
       if (windowClose && OfferBackgroundCopy()) return false;
-      ShowQuitBlocker("File operations are pending. Let them finish or cancel them in Operations. For a waiting job, use Cancel selected.");
+      ShowQuitBlocker(B_TRANSLATE("File operations are pending. Let them finish or cancel them in Operations. For a waiting job, use Cancel selected."));
       return false;
     }
     if (!EditorsAllowClose()) {
-      ShowQuitBlocker("This window's editor has unsaved changes or is busy. Check the editor before closing this window.");
+      ShowQuitBlocker(B_TRANSLATE("This window's editor has unsaved changes or is busy. Check the editor before closing this window."));
       return false;
     }
     return true;
@@ -1503,7 +1503,7 @@ public:
   bool CloseCLIs() {
     if (terminalDock->CloseSessions())
       return true;
-    ShowQuitBlocker("A CLI session could not be closed. Close it from its CLI toolbar, then try again.");
+    ShowQuitBlocker(B_TRANSLATE("A CLI session could not be closed. Close it from its CLI toolbar, then try again."));
     return false;
   }
 
@@ -1592,7 +1592,7 @@ public:
           volumes.ContainsDevice(expected.first) || volumes.ContainsResolved(path) ||
           !realpath(path, resolved) || stat(resolved, &folder) || !S_ISDIR(folder.st_mode) ||
           folder.st_dev != expected.first || int64(folder.st_ino) != expected.second) {
-        queue.ErrorInfo("The copy destination has changed or is unavailable. No tab was opened.");
+        queue.ErrorInfo(B_TRANSLATE("The copy destination has changed or is unavailable. No tab was opened."));
         return;
       }
       const int side = split->Source();
@@ -1686,7 +1686,7 @@ public:
           m->FindMessenger("collection", &expected) != B_OK ||
           expected != BMessenger(panel.Page(PanelPage::Collection)) ||
           !rule || !rule->WriteTo(current) || !current.HasSameData(requested, true, true)) {
-        PostMainWindowNotice("The collection or saved rule changed. Choose the rule again.");
+        PostMainWindowNotice(B_TRANSLATE("The collection or saved rule changed. Choose the rule again."));
         return;
       }
       auto &page = *panel.Page(PanelPage::Collection);
@@ -1761,29 +1761,29 @@ public:
     if (m->what == kAboutListi) {
       std::string text = "Listi " LISTI_PACKAGE_VERSION "\nBuild: " LISTI_BUILD_ID;
       struct utsname os {};
-      text += "\nSystem: ";
+      text += B_TRANSLATE("\nSystem: ");
       if (uname(&os) == 0)
         text += std::string(os.sysname) + " " + os.release + " " + os.version +
-                "\nArchitecture: " + os.machine;
+                B_TRANSLATE("\nArchitecture: ") + os.machine;
       else
-        text += "unknown\nArchitecture: unknown";
+        text += B_TRANSLATE("unknown\nArchitecture: unknown");
       text += "\nABI: " __HAIKU_ARCH_ABI;
-      text += std::string("\nWorkspace: ") + WorkspaceName(prefs.workspace);
+      text += std::string(B_TRANSLATE("\nWorkspace: ")) + WorkspaceName(prefs.workspace);
       for (int i = 0; i < (prefs.SinglePane() ? 1 : 2); ++i) {
-        text += i == 0 ? "\nPanel 1: " : "\nPanel 2: ";
+        text += i == 0 ? B_TRANSLATE("\nPanel 1: ") : B_TRANSLATE("\nPanel 2: ");
         switch (split->Panel(i).Current()) {
-        case PanelPage::Collection: text += "Saved collection"; break;
-        case PanelPage::Imported: text += "Imported path list"; break;
-        case PanelPage::RecentlyModified: text += "Recently modified"; break;
-        case PanelPage::Flat: text += "Flat View"; break;
-        case PanelPage::Search: text += "Search"; break;
-        case PanelPage::History: text += "Folder history"; break;
-        case PanelPage::Preview: text += "Preview"; break;
+        case PanelPage::Collection: text += B_TRANSLATE("Saved collection"); break;
+        case PanelPage::Imported: text += B_TRANSLATE("Imported path list"); break;
+        case PanelPage::RecentlyModified: text += B_TRANSLATE("Recently modified"); break;
+        case PanelPage::Flat: text += B_TRANSLATE("Flat View"); break;
+        case PanelPage::Search: text += B_TRANSLATE("Search"); break;
+        case PanelPage::History: text += B_TRANSLATE("Folder history"); break;
+        case PanelPage::Preview: text += B_TRANSLATE("Preview"); break;
         case PanelPage::Files: text += ViewModeLabel(panes[i]->CurrentView()); break;
         }
       }
-      auto *about = new BAlert("About Listi", text.c_str(), "Close",
-                               "Copy diagnostic information");
+      auto *about = new BAlert("About Listi", text.c_str(), B_TRANSLATE("Close"),
+                               B_TRANSLATE("Copy diagnostic information"));
       if (about->Go() == 1) {
         try {
           Listi::PutPathsAsText({text});
@@ -1795,7 +1795,7 @@ public:
     }
     if (m->what == Listi::kAutomaticHistorySettings) {
       if (Listi::LaunchHistoryHelper(true) != B_OK)
-        PostMainWindowNotice("Could not open automatic history. Install the complete Listi package.");
+        PostMainWindowNotice(B_TRANSLATE("Could not open automatic history. Install the complete Listi package."));
       return;
     }
     if (m->what == Listi::kFolderPlay || m->what == Listi::kAlbumView || m->what == Listi::kAudiobooksView ||
@@ -1827,7 +1827,7 @@ public:
         if (m->HasString("type")) {
           if (pane.Path() != m->GetString("path", "") ||
               dev != m->GetInt64("device", -1) || ino != m->GetInt64("node", -1)) {
-            PostMainWindowNotice("The selected folder changed. Open its organizer again.");
+            PostMainWindowNotice(B_TRANSLATE("The selected folder changed. Open its organizer again."));
             return;
           }
           std::string type = m->GetString("type", "");
@@ -1847,14 +1847,14 @@ public:
       if (split->Panel(side).Current() != PanelPage::Files || !pane.LocationValid() ||
           pane.IsScanning() || pane.IsSearchList() || pane.Path()[0] != '/' || video.empty() ||
           !pane.SelectedFolder().empty()) {
-        PostMainWindowNotice("Select one local video.");
+        PostMainWindowNotice(B_TRANSLATE("Select one local video."));
         return;
       }
       const auto [dev, ino] = pane.FolderIdentity();
       try {
         const auto ids = pane.SelectedLocalIdentities(1);
         const auto selected = ids.find(video);
-        if (selected == ids.end()) { PostMainWindowNotice("Refresh and select the video again."); return; }
+        if (selected == ids.end()) { PostMainWindowNotice(B_TRANSLATE("Refresh and select the video again.")); return; }
         Listi::OpenSubtitleDownloadWindow(pane.Path(), dev, ino, video, selected->second.device,
                                          selected->second.inode);
       } catch (const std::exception& e) { PostMainWindowNotice(e.what()); }
@@ -1879,7 +1879,7 @@ public:
           delta.AddString("dismissMediaHint", Preferences::MediaHintKey(pane.Path(), node).c_str());
           delta.AddMessenger("origin", BMessenger(this));
           if (be_app->PostMessage(&delta) == B_OK) prefs.ApplyShared(delta);
-          else PostMainWindowNotice("Could not save the dismissed folder hint.");
+          else PostMainWindowNotice(B_TRANSLATE("Could not save the dismissed folder hint."));
         } else
           Listi::OpenMediaFolderKindWindow(this, pane.Path(), device, node);
       }
@@ -1891,7 +1891,7 @@ public:
       const auto &pane = *panes[side];
       if (split->Panel(side).Current() != PanelPage::Files || !pane.LocationValid() ||
           pane.IsSearchList() || pane.Path()[0] != '/') {
-        PostMainWindowNotice("Open a local BFS folder to use the file board.");
+        PostMainWindowNotice(B_TRANSLATE("Open a local BFS folder to use the file board."));
         return;
       }
       try {
@@ -1910,12 +1910,12 @@ public:
       if (PromptBlocksCommand() || !split->ActivateFiles(side)) return;
       const auto &pane = *panes[side];
       if (!pane.LocationValid() || pane.IsSearchList() || pane.Path()[0] != '/')
-        PostMainWindowNotice("Open a local folder before using folder history.");
+        PostMainWindowNotice(B_TRANSLATE("Open a local folder before using folder history."));
       else if (m->what == Listi::kFolderHistory)
         Listi::OpenFolderHistory(pane.Path());
       else if (!prefs.SinglePane() && !split->QuickView() && split->Panel(1 - side).OpenHistory(pane.Path()))
         split->RefreshPanels();
-      else PostMainWindowNotice("Open a second file panel to preview history here.");
+      else PostMainWindowNotice(B_TRANSLATE("Open a second file panel to preview history here."));
       return;
     }
     if (m->what == Listi::kOpenDecisions) {
@@ -1973,7 +1973,7 @@ public:
       if (!*path) return;
       if (!split->ActivateFiles(side)) {
         if (!openBrowser || !openBrowser({path, {}, {}}))
-          queue.ErrorInfo("Could not open folder.");
+          queue.ErrorInfo(B_TRANSLATE("Could not open folder."));
         return;
       }
       split->Panel(side).FolderBar().OpenDirectory(path);
@@ -2077,7 +2077,7 @@ public:
                                   !prefs.SinglePane() && split->Panel(1 - source).Current() == PanelPage::Files))
       return;
     if (!split->AllowsCommand(m->what)) {
-      queue.ErrorInfo("Switch to Files in the affected panel before using this command.");
+      queue.ErrorInfo(B_TRANSLATE("Switch to Files in the affected panel before using this command."));
       return;
     }
     // The last completed scan can explicitly invalidate the location, e.g.
@@ -2093,7 +2093,7 @@ public:
         m->what == kCommand || m->what == Listi::kTerminalWindow;
     if ((needsOtherFolder && panes[prefs.SinglePane() ? source : 1 - source]->IsSearchList()) ||
         (needsCurrentFolder && panes[source]->IsSearchList())) {
-      queue.ErrorInfo("Choose a real folder for this action, not a search list.");
+      queue.ErrorInfo(B_TRANSLATE("Choose a real folder for this action, not a search list."));
       return;
     }
     if ((needsOtherFolder && Listi::InterruptedVolumes().Contains(
@@ -2104,7 +2104,7 @@ public:
     }
     if ((panelTransfer || writesHere) && !destination.LocationValid() &&
         !destination.IsScanning()) {
-      queue.ErrorInfo("Choose an available destination folder, or reconnect the disk and reload.");
+      queue.ErrorInfo(B_TRANSLATE("Choose an available destination folder, or reconnect the disk and reload."));
       return;
     }
     auto &panel = split->Panel(source);
@@ -2145,7 +2145,7 @@ public:
       return;
     switch (m->what) {
     case kInlineNotice:
-      queue.ErrorInfo(m->GetString("error", "Operation failed"),
+      queue.ErrorInfo(m->GetString("error", B_TRANSLATE("Operation failed")),
                       m->GetString("caption", nullptr));
       break;
     case kInlineClosed:
@@ -2218,7 +2218,7 @@ public:
       break;
     case kExportFileList:
       if (pane.IsSearchList() && !pane.LocationValid())
-        queue.ErrorInfo("Wait for a complete search result before exporting.");
+        queue.ErrorInfo(B_TRANSLATE("Wait for a complete search result before exporting."));
       else
         Listi::ShowFileListExport(pane);
       break;
@@ -2236,7 +2236,7 @@ public:
     case Listi::kClipboardFileAccepted: {
       const char *name = m->GetString("name", "");
       if (auto folder = clipboard.SaveFile(name)) {
-        const auto status = std::string("Saved ") + name;
+        const auto status = std::string(B_TRANSLATE("Saved ")) + name;
         for (auto *pane : panes) {
           if (pane->Path() == *folder) {
             pane->Reload();
@@ -2293,7 +2293,7 @@ public:
       break;
     case kReviewRecovery:
       if (queue.Busy())
-        queue.ErrorInfo("Wait for the active operation before reviewing recovery records.");
+        queue.ErrorInfo(B_TRANSLATE("Wait for the active operation before reviewing recovery records."));
       else
         Listi::OpenRecoveryReview(Frame());
       break;
@@ -2310,7 +2310,7 @@ public:
           if (auto pair = Listi::SelectedPairForInspection(*panes[source]))
             Listi::OpenSelectedFileInspection(std::move(*pair));
           else
-            queue.ErrorInfo("Select exactly two local regular files in the active panel.");
+            queue.ErrorInfo(B_TRANSLATE("Select exactly two local regular files in the active panel."));
         } catch (const std::exception &error) {
           queue.ErrorInfo(error.what());
         }
@@ -2337,13 +2337,13 @@ public:
         break;
       if (split->Panel(lister).Current() == PanelPage::History ||
           split->Panel(lister).Current() == PanelPage::Collection || panes[lister]->IsSearchList()) {
-        PostMainWindowNotice("Open a local folder before starting a terminal.");
+        PostMainWindowNotice(B_TRANSLATE("Open a local folder before starting a terminal."));
         break;
       }
       const auto &tabs = split->Panel(lister).FolderBar();
       if (auto prompt = terminalDock->Open(*m, lister, panes[lister]->Path(),
                                            tabs.ActiveId(), tabs.DescribeTab(tabs.ActiveId())))
-        AskInline(prompt->text.String(), "Start new CLI", prompt->accepted);
+        AskInline(prompt->text.String(), B_TRANSLATE("Start new CLI"), prompt->accepted);
       break;
     }
     case Listi::kCloseTerminal:
@@ -2358,7 +2358,7 @@ public:
       if (panel.Current() == PanelPage::History || panel.Current() == PanelPage::Collection ||
           !strcmp(pane.Path(), "@disks") ||
           Listi::IsVirtual(pane.Path())) {
-        PostMainWindowNotice("Open a local folder first.");
+        PostMainWindowNotice(B_TRANSLATE("Open a local folder first."));
         break;
       }
       BMessage launch(kOpenPaths);
@@ -2373,7 +2373,7 @@ public:
     }
     case kNetwork:
       if (!actionArea->Connect(BMessenger(&pane)))
-        queue.ErrorInfo("Finish or cancel the open question first.");
+        queue.ErrorInfo(B_TRANSLATE("Finish or cancel the open question first."));
       break;
     default:
       BWindow::MessageReceived(m);

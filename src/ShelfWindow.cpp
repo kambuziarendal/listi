@@ -264,7 +264,7 @@ class ShelfWindow : public BWindow {
 
   bool Confirm(const char *title, const std::string &text,
                 const char *accept) {
-    auto alert = new BAlert(title, text.c_str(), "Cancel", accept, nullptr,
+    auto alert = new BAlert(title, text.c_str(), B_TRANSLATE("Cancel"), accept, nullptr,
                             B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetDefaultButton(alert->ButtonAt(0));
     alert->SetShortcut(0, B_ESCAPE);
@@ -278,7 +278,7 @@ class ShelfWindow : public BWindow {
     BMessage named(kCollectionNamed);
     named.AddBool("placeLabel", true);
     named.AddInt64("revision", snapshot.revision);
-    question->Ask("Name this saved set of Shelf references.", "Save", named,
+    question->Ask(B_TRANSLATE("Name this saved set of Shelf references."), B_TRANSLATE("Save"), named,
                   "");
   }
 
@@ -290,15 +290,15 @@ class ShelfWindow : public BWindow {
     const auto collections = ShelfCollections::Load(collectionsFile);
     const auto *existing = collections.Find(name);
     if (existing &&
-        !Confirm("Replace collection",
-                 "Replace the saved references in “" + name + "”?",
-                 "Replace"))
+        !Confirm(B_TRANSLATE("Replace collection"),
+                 B_TRANSLATE("Replace the saved references in “") + name + "”?",
+                 B_TRANSLATE("Replace")))
       return;
     if (shelf->Snapshot().revision != snapshot.revision)
       throw std::runtime_error("The Shelf changed. Start the save again.");
     RenderCollections(
         ShelfCollections::SaveCurrent(collectionsFile, name, snapshot, existing));
-    Status("Saved collection “" + name + "”. Original files were not changed.");
+    Status(B_TRANSLATE("Saved collection “") + name + B_TRANSLATE("”. Original files were not changed."));
   }
 
   void LoadCollection(const std::string &name) {
@@ -310,10 +310,10 @@ class ShelfWindow : public BWindow {
       throw std::runtime_error("That saved collection no longer exists.");
     const auto snapshot = shelf->Snapshot();
     if (!snapshot.entries.empty() &&
-        !Confirm("Load collection",
-                 "Replace the current Shelf with “" + name +
-                     "”? This does not change files or saved collections.",
-                 "Load"))
+        !Confirm(B_TRANSLATE("Load collection"),
+                 B_TRANSLATE("Replace the current Shelf with “") + name +
+                     B_TRANSLATE("”? This does not change files or saved collections."),
+                 B_TRANSLATE("Load")))
       return;
     BeginResolve(item->entries, snapshot.revision, name);
   }
@@ -346,7 +346,7 @@ class ShelfWindow : public BWindow {
     });
     worker.detach();
     resolving = true;
-    Status("Checking saved references...");
+    Status(B_TRANSLATE("Checking saved references..."));
   }
 
   void DeleteCollection(const std::string &name) {
@@ -354,21 +354,21 @@ class ShelfWindow : public BWindow {
     const auto *existing = collections.Find(name);
     if (!existing)
       throw std::runtime_error("That saved collection no longer exists.");
-    if (!Confirm("Delete collection",
-                 "Delete saved collection “" + name +
-                     "”? This does not change original files or the current Shelf.",
-                 "Delete"))
+    if (!Confirm(B_TRANSLATE("Delete collection"),
+                 B_TRANSLATE("Delete saved collection “") + name +
+                     B_TRANSLATE("”? This does not change original files or the current Shelf."),
+                 B_TRANSLATE("Delete")))
       return;
     RenderCollections(ShelfCollections::DeleteSaved(collectionsFile, *existing));
-    Status("Deleted saved collection “" + name + "”.");
+    Status(B_TRANSLATE("Deleted saved collection “") + name + B_TRANSLATE("”."));
   }
 
   void Add(const BMessage &message) {
     const auto added = AddShelfDrop(*shelf, message);
     Render();
     ShelfChanged();
-    Status(added ? "Added " + std::to_string(added) + " to the Shelf."
-                 : "Already on the Shelf.");
+    Status(added ? B_TRANSLATE("Added ") + std::to_string(added) + B_TRANSLATE(" to the Shelf.")
+                 : B_TRANSLATE("Already on the Shelf."));
   }
 
   void MoveReference(const BMessage &message) {
@@ -390,7 +390,7 @@ class ShelfWindow : public BWindow {
     if (auto selected = rows->CurrentSelection())
       rows->ScrollTo(selected);
     ShelfChanged();
-    Status("Shelf order changed. Save the collection to keep this order.");
+    Status(B_TRANSLATE("Shelf order changed. Save the collection to keep this order."));
   }
 
   void PickPortable(bool exporting) {
@@ -425,20 +425,20 @@ class ShelfWindow : public BWindow {
       const std::string leaf = message.GetString("name", "");
       ValidateEntryLeaf(leaf);
       ExportPortableShelf(Join(RefPath(ref, true), leaf), snapshot);
-      Status("Exported portable Shelf. Keep the file with its project.");
+      Status(B_TRANSLATE("Exported portable Shelf. Keep the file with its project."));
       return;
     }
     if (message.FindRef("refs", &ref) != B_OK)
       throw std::runtime_error("Choose a portable Shelf file.");
     const auto file = RefPath(ref, false);
     if (!snapshot.entries.empty() &&
-        !Confirm("Import portable Shelf", "Replace the current Shelf with the verified references from "
-                 + file + "? Saved collections and original files will not change.", "Import"))
+        !Confirm(B_TRANSLATE("Import portable Shelf"), B_TRANSLATE("Replace the current Shelf with the verified references from ")
+                 + file + B_TRANSLATE("? Saved collections and original files will not change."), B_TRANSLATE("Import")))
       return;
     ImportPortableShelf(file, *shelf, snapshot.revision);
     Render(true);
     ShelfChanged();
-    Status("Imported portable Shelf. Original files and saved collections were not changed.");
+    Status(B_TRANSLATE("Imported portable Shelf. Original files and saved collections were not changed."));
   }
 
   void PickFolder(Action action) {
@@ -458,7 +458,7 @@ class ShelfWindow : public BWindow {
                                           B_DIRECTORY_NODE, false, &chosen);
     const bool copying = action == Action::Copy;
     picker->SetButtonLabel(B_DEFAULT_BUTTON,
-                           copying ? "Copy" : "Choose folder");
+                           copying ? B_TRANSLATE("Copy") : B_TRANSLATE("Choose folder"));
     picker->Window()->SetTitle(copying ? B_TRANSLATE("Listi: Copy Shelf to folder")
                                        : B_TRANSLATE("Listi: Move Shelf to folder"));
     picker->Show();
@@ -477,10 +477,10 @@ class ShelfWindow : public BWindow {
       throw std::runtime_error("Choose a destination folder.");
     auto job = PrepareShelfTransfer(snapshot, pickerAction, RefPath(ref, true));
     if (job.action == Action::Move) {
-      const auto question = "Move all " + std::to_string(job.sources.size()) +
-                            " Shelf entries to this folder?\n\n" +
+      const auto question = B_TRANSLATE("Move all ") + std::to_string(job.sources.size()) +
+                            B_TRANSLATE(" Shelf entries to this folder?\n\n") +
                             job.destination;
-      if (!Confirm("Move Shelf entries", question, "Move"))
+      if (!Confirm(B_TRANSLATE("Move Shelf entries"), question, B_TRANSLATE("Move")))
         return;
       if (shelf->Snapshot().revision != snapshot.revision)
         throw std::runtime_error(
@@ -489,11 +489,11 @@ class ShelfWindow : public BWindow {
     }
     // Queue validation checks the same source and destination identities again.
     auto request = EncodeJob(job, kSubmitShelfTransfer);
-    const std::string action = job.action == Action::Move ? "Move" : "Copy";
+    const std::string action = job.action == Action::Move ? B_TRANSLATE("Move") : B_TRANSLATE("Copy");
     if (owner.SendMessage(&request, (BHandler *)nullptr, 0) != B_OK)
       throw std::runtime_error(
           "Could not submit the transfer. The Shelf is unchanged.");
-    Status(action + " submitted. See Operations for progress.");
+    Status(action + B_TRANSLATE(" submitted. See Operations for progress."));
   }
 
   void PickRelink() {
@@ -515,8 +515,8 @@ class ShelfWindow : public BWindow {
     picker = std::make_unique<BFilePanel>(
         B_OPEN_PANEL, &here, nullptr,
         B_FILE_NODE | B_DIRECTORY_NODE | B_SYMLINK_NODE, false, &chosen);
-    picker->SetButtonLabel(B_DEFAULT_BUTTON, "Relink");
-    const auto title = "Listi: Relink " + LocationLeaf(relinking);
+    picker->SetButtonLabel(B_DEFAULT_BUTTON, B_TRANSLATE("Relink"));
+    const auto title = B_TRANSLATE("Listi: Relink ") + LocationLeaf(relinking);
     picker->Window()->SetTitle(title.c_str());
     picker->Show();
   }
@@ -535,11 +535,11 @@ class ShelfWindow : public BWindow {
     struct stat st;
     if (candidate.GetStat(&st) != B_OK)
       throw std::runtime_error("The chosen entry is no longer available.");
-    if (!Confirm("Relink Shelf reference",
-                 "Relink this reference?\n\nFrom: " + relinking +
-                     "\nTo: " + chosen +
-                     "\n\nThis does not move, rename or change any file.",
-                 "Relink"))
+    if (!Confirm(B_TRANSLATE("Relink Shelf reference"),
+                 B_TRANSLATE("Relink this reference?\n\nFrom: ") + relinking +
+                     B_TRANSLATE("\nTo: ") + chosen +
+                     B_TRANSLATE("\n\nThis does not move, rename or change any file."),
+                 B_TRANSLATE("Relink")))
       return;
     shelf->Relink(relinking, chosen, pickerRevision,
                   NodeIdentity{int32(st.st_dev), int64(st.st_ino)},
@@ -547,7 +547,7 @@ class ShelfWindow : public BWindow {
                                  int32(st.st_crtim.tv_nsec)});
     Render();
     ShelfChanged();
-    Status("Reference relinked. Save the collection to keep this change.");
+    Status(B_TRANSLATE("Reference relinked. Save the collection to keep this change."));
   }
 
   void CreateArchive() {
@@ -687,12 +687,12 @@ public:
         if (const char *error = message->GetString("error", nullptr))
           Error(error);
         else if (const char *loaded = message->GetString("loaded", nullptr))
-          Status(std::string("Loaded “") + loaded +
-                 "”. Relink any unavailable references.");
+          Status(std::string(B_TRANSLATE("Loaded “")) + loaded +
+                 B_TRANSLATE("”. Relink any unavailable references."));
         else if (message->GetBool("refreshed", false))
-          Status("Shelf refreshed.");
+          Status(B_TRANSLATE("Shelf refreshed."));
         else
-          Status("The Shelf changed during lookup. Refresh again to check the current references.");
+          Status(B_TRANSLATE("The Shelf changed during lookup. Refresh again to check the current references."));
         return;
       case kSelect:
         UpdateSelection(rendered);
@@ -729,13 +729,13 @@ public:
         shelf->Remove(Selected(), size_t(message->GetInt64("revision", -1)));
         Render();
         ShelfChanged();
-        Status("Removed references only. Original files were not changed.");
+        Status(B_TRANSLATE("Removed references only. Original files were not changed."));
         return;
       case kClear:
         shelf->Clear();
         Render();
         ShelfChanged();
-        Status("Shelf cleared. Original files were not changed.");
+        Status(B_TRANSLATE("Shelf cleared. Original files were not changed."));
         return;
       case kPickExport:
       case kPickImport:

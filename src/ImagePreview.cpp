@@ -267,12 +267,12 @@ public:
             standalone ? 1024 * 1024 : Inspector::TextLimit, &endings);
         const char *reason = Inspector::ReadOnlyReason(endings);
         result.AddBool("writable", writable && !truncated && !reason);
-        BString caption = kind == Inspector::Kind::Markdown ? "Markdown source"
-                          : kind == Inspector::Kind::Html ? "HTML source"
-                          : kind == Inspector::Kind::Code ? "Code"
-                          : "Text";
+        BString caption = kind == Inspector::Kind::Markdown ? B_TRANSLATE("Markdown source")
+                          : kind == Inspector::Kind::Html ? B_TRANSLATE("HTML source")
+                          : kind == Inspector::Kind::Code ? B_TRANSLATE("Code")
+                          : B_TRANSLATE("Text");
         if (truncated)
-          caption << (standalone ? " (first 1 MiB)" : " (first 256 KiB)");
+          caption << (standalone ? B_TRANSLATE(" (first 1 MiB)") : B_TRANSLATE(" (first 256 KiB)"));
         else if (reason)
           caption << ": " << reason;
         result.AddString("caption", caption);
@@ -285,19 +285,19 @@ public:
         const auto excerpt = input.ReadOfficeExcerpt(kind, c.proceed, truncated);
         const bool spreadsheet = kind == Inspector::Kind::Xlsx;
         BString caption(spreadsheet ? B_TRANSLATE("XLSX cell excerpt") : B_TRANSLATE("DOCX text excerpt"));
-        if (truncated) caption << (spreadsheet ? " (limited)" : " (first 64 KiB)");
-        if (excerpt.empty()) caption << ": no paragraph text";
+        if (truncated) caption << (spreadsheet ? B_TRANSLATE(" (limited)") : B_TRANSLATE(" (first 64 KiB)"));
+        if (excerpt.empty()) caption << B_TRANSLATE(": no paragraph text");
         result.AddString("caption", caption);
         if (!excerpt.empty()) result.AddString("text", excerpt.c_str());
         break;
       }
       case Inspector::Kind::Pptx: {
         const auto slide = input.ReadSlide(page, c.proceed);
-        BString caption("PPTX · slide ");
+        BString caption(B_TRANSLATE("PPTX · slide "));
         caption << page << B_TRANSLATE(" of ") << slide.count;
-        if (slide.truncated) caption << " (first 64 KiB)";
+        if (slide.truncated) caption << B_TRANSLATE(" (first 64 KiB)");
         result.AddString("caption", caption);
-        result.AddString("text", slide.text.empty() ? "(No slide text)" : slide.text.c_str());
+        result.AddString("text", slide.text.empty() ? B_TRANSLATE("(No slide text)") : slide.text.c_str());
         result.AddInt32("pageCount", slide.count);
         result.AddBool("pageValid", true);
         break;
@@ -306,7 +306,7 @@ public:
         int last = 0;
         image = Inspector::RenderEpub(input,page,c,last);
         page = std::min(page,last);
-        BString caption("EPUB · page ");
+        BString caption(B_TRANSLATE("EPUB · page "));
         caption << page << B_TRANSLATE(" of ") << last;
         result.AddString("caption",caption);
         result.AddInt32("pageCount",last);
@@ -318,9 +318,9 @@ public:
         BString caption;
         if (fallbackPage) {
           page = fallbackPage;
-          caption << "Showing page " << page << " (last page).";
+          caption << B_TRANSLATE("Showing page ") << page << B_TRANSLATE(" (last page).");
         } else {
-          caption << "PDF · page " << page;
+          caption << B_TRANSLATE("PDF · page ") << page;
         }
         result.AddString("caption", caption);
         result.AddBool("pageValid", true);
@@ -487,7 +487,7 @@ std::unique_ptr<BBitmap> LoadLocalVideoThumbnail(const std::string &path,
 
 void ImagePreview::OpenWindow(const std::string &path) {
   auto window = new Listi::WorkingWindow(BRect(120, 100, 900, 650), path.c_str(),
-                                         "Preview", B_AUTO_UPDATE_SIZE_LIMITS);
+                                         B_TRANSLATE("Preview"), B_AUTO_UPDATE_SIZE_LIMITS);
   window->Describe(path, path);
   auto inspector = new ImagePreview(true);
   inspector->ShowFile(path);
@@ -530,15 +530,15 @@ ImagePreview::ImagePreview(bool standalone)
   reload = addButton("↻", kReload);
   reload->SetName("reload preview");
   reload->SetToolTip(B_TRANSLATE("Reload preview from file"));
-  fileAction = addButton("Edit", kFileAction);
-  previous = addButton("Previous", kPrevious);
-  photoActions = addButton("Image…", kPhotoMenu);
+  fileAction = addButton(B_TRANSLATE("Edit"), kFileAction);
+  previous = addButton(B_TRANSLATE("Previous"), kPrevious);
+  photoActions = addButton(B_TRANSLATE("Image…"), kPhotoMenu);
   photoActions->SetToolTip(B_TRANSLATE("Image size, zoom and camera details. Scroll to zoom; drag to pan."));
-  next = addButton("Next", kNext);
-  play = addButton("Play preview", kPlay);
-  detachEditor = addButton("Detach", kDetachEditor);
+  next = addButton(B_TRANSLATE("Next"), kNext);
+  play = addButton(B_TRANSLATE("Play preview"), kPlay);
+  detachEditor = addButton(B_TRANSLATE("Detach"), kDetachEditor);
   detachEditor->SetToolTip(B_TRANSLATE("Move the editor to its own window"));
-  doneEditing = addButton("Done", kDoneEditing);
+  doneEditing = addButton(B_TRANSLATE("Done"), kDoneEditing);
   doneEditing->SetToolTip(B_TRANSLATE("Close the editor and return to preview"));
   closeQuickView = addButton("×", kCloseQuickView);
   closeQuickView->ResizeTo(closeQuickView->Bounds().Height(), closeQuickView->Bounds().Height());
@@ -696,9 +696,9 @@ void ImagePreview::Request(int requestedPage, bool playback) {
     delete bitmap;
     bitmap = nullptr;
   }
-  caption = path.empty() ? "Select a file to inspect"
-                        : playback ? "Playing preview (up to 15 seconds)"
-                                   : loader ? "Loading preview…" : "Preview reader unavailable.";
+  caption = path.empty() ? B_TRANSLATE("Select a file to inspect")
+                        : playback ? B_TRANSLATE("Playing preview (up to 15 seconds)")
+                                   : loader ? B_TRANSLATE("Loading preview…") : B_TRANSLATE("Preview reader unavailable.");
   SetTextVisible(false);
   if (!path.empty() && loader) {
     BMessage m(kLoad);
@@ -713,7 +713,7 @@ void ImagePreview::Request(int requestedPage, bool playback) {
     }
     if (loader->PostMessage(&m) != B_OK) {
       submissionFailed = true;
-      caption = "Preview reader busy. Select the file again.";
+      caption = B_TRANSLATE("Preview reader busy. Select the file again.");
     }
   }
   UpdateControls();
@@ -731,8 +731,8 @@ void ImagePreview::UpdateControls() {
                           kind == Inspector::Kind::Markdown || kind == Inspector::Kind::Html;
   const bool unknown = kind == Inspector::Kind::Unknown && !bitmap;
   const bool local = !path.empty() && !Listi::IsVirtual(path);
-  const char *label = media ? "MediaPlayer" : !canEdit ? "Read only" :
-                      unknown ? "Try as text…" : "Edit";
+  const char *label = media ? B_TRANSLATE("MediaPlayer") : !canEdit ? B_TRANSLATE("Read only") :
+                      unknown ? B_TRANSLATE("Try as text…") : B_TRANSLATE("Edit");
   fileAction->SetLabel(label);
   fileAction->ResizeToPreferred();
   fileAction->SetEnabled(media || canEdit);
@@ -870,11 +870,11 @@ void ImagePreview::MessageReceived(BMessage *m) {
     }
     caption = m->GetString("caption", "");
     if (keepPage) {
-      const auto shown = "Showing page " + std::to_string(page);
-      caption = shown + "; page " + std::to_string(resultPage) +
-                " could not be loaded. Try again. " + caption;
+      const auto shown = B_TRANSLATE("Showing page ") + std::to_string(page);
+      caption = shown + B_TRANSLATE("; page ") + std::to_string(resultPage) +
+                B_TRANSLATE(" could not be loaded. Try again. ") + caption;
     } else if (confirmedLast && !validPage) {
-      caption = "Last page could not be loaded. Reload preview to retry. " + caption;
+      caption = B_TRANSLATE("Last page could not be loaded. Reload preview to retry. ") + caption;
     }
     if (const char *content = m->GetString("text", nullptr)) {
       text->SetText(content);
@@ -883,7 +883,7 @@ void ImagePreview::MessageReceived(BMessage *m) {
       SetTextVisible(true);
     }
     if (kind == Inspector::Kind::Unknown && !bitmap && canEdit)
-      caption = "Unknown format. Try opening it as UTF-8 text?";
+      caption = B_TRANSLATE("Unknown format. Try opening it as UTF-8 text?");
     playing = false;
     UpdateControls();
     return;
@@ -928,10 +928,10 @@ void ImagePreview::PhotoMenu() {
     menu.AddItem(item);
     return item;
   };
-  auto *fit = add("Fit to window"), *actual = add("Actual pixels (100%)");
-  auto *larger = add("Zoom in"), *smaller = add("Zoom out");
+  auto *fit = add(B_TRANSLATE("Fit to window")), *actual = add(B_TRANSLATE("Actual pixels (100%)"));
+  auto *larger = add(B_TRANSLATE("Zoom in")), *smaller = add(B_TRANSLATE("Zoom out"));
   menu.AddSeparatorItem();
-  auto *details = add("Camera details…"), *gps = add("Show GPS coordinates…");
+  auto *details = add(B_TRANSLATE("Camera details…")), *gps = add(B_TRANSLATE("Show GPS coordinates…"));
   details->SetEnabled(!cameraDetails.empty());
   gps->SetEnabled(hasLocation);
   BPoint location = photoActions->Frame().LeftBottom() + BPoint(0, 2);
@@ -990,8 +990,8 @@ void ImagePreview::SetQuickViewCloseVisible(bool visible) {
 void ImagePreview::SetDockControl(bool floating) {
   dockControl->SetName(floating ? "dock inspector" : "detach inspector");
   dockControl->SetLabel(floating ? "↙" : "↗");
-  dockControl->SetToolTip(floating ? "Dock Inspector in its browser"
-                                  : "Detach Inspector to its own window");
+  dockControl->SetToolTip(floating ? B_TRANSLATE("Dock Inspector in its browser")
+                                  : B_TRANSLATE("Detach Inspector to its own window"));
   dockControl->SetMessage(new BMessage(floating ? Listi::kDockInspector
                                                 : Listi::kDetachInspector));
   Listi::SetViewVisible(dockControl, true);

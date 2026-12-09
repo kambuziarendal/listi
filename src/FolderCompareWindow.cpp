@@ -201,7 +201,7 @@ class CompareWindow : public BWindow {
         try {
           receipt = Listi::ApplyFolderSync(state->result, state->history, plan, choices, control);
         } catch (const std::exception &error) {
-          receipt = std::string("Sync not confirmed: ") + error.what();
+          receipt = std::string(B_TRANSLATE("Sync not confirmed: ")) + error.what();
         }
         {
           std::lock_guard<std::mutex> lock(state->mutex);
@@ -214,7 +214,7 @@ class CompareWindow : public BWindow {
         result = std::move(work->result);
         history = std::move(work->history);
       }
-      detail->SetText((std::string("Could not start sync: ") + error.what()).c_str());
+      detail->SetText((std::string(B_TRANSLATE("Could not start sync: ")) + error.what()).c_str());
       Controls();
       return;
     }
@@ -260,7 +260,7 @@ class CompareWindow : public BWindow {
         result = std::move(work->result);
         batch = std::move(work->batch);
       }
-      detail->SetText((std::string("Could not start file inspection: ") + error.what()).c_str());
+      detail->SetText((std::string(B_TRANSLATE("Could not start file inspection: ")) + error.what()).c_str());
       return;
     }
     inspecting = busy = true;
@@ -426,7 +426,7 @@ class CompareWindow : public BWindow {
            comparedPermissions == (permissions->Value() == B_CONTROL_ON) &&
            comparedModificationTimes == SelectedModificationTimes();
   }
-  void PathsChanged(const char *message = "Folders changed. Run a new comparison for these paths.") {
+  void PathsChanged(const char *message = B_TRANSLATE("Folders changed. Run a new comparison for these paths.")) {
     PublishGhosts();
     UpdateGitHubPaths();
     pendingCopy.clear();
@@ -455,77 +455,77 @@ class CompareWindow : public BWindow {
     const auto wanted = visible.total;
     std::string text = heading;
     if (!result.complete)
-      text += "Incomplete: " + result.error;
+      text += B_TRANSLATE("Incomplete: ") + result.error;
     else if (result.different)
-      text += "Differences found.";
+      text += B_TRANSLATE("Differences found.");
     else if (result.HasExclusions())
-      text += "No differences found among included entries.";
+      text += B_TRANSLATE("No differences found among included entries.");
     else if (result.checksum && result.verified)
-      text += "No differences found. File contents match by SHA-256.";
+      text += B_TRANSLATE("No differences found. File contents match by SHA-256.");
     else if (result.checksum)
-      text += "No differences found. No regular file pairs to hash.";
+      text += B_TRANSLATE("No differences found. No regular file pairs to hash.");
     else
-      text += "Names and sizes match. Contents have NOT been checked.";
-    text += "\n" + std::to_string(result.different) + " different, " +
-            std::to_string(result.verified) + " SHA-256 matches, " +
-            std::to_string(result.sizeOnly) + " size-only matches, " +
-            std::to_string(result.unverified) + " unverified. ";
+      text += B_TRANSLATE("Names and sizes match. Contents have NOT been checked.");
+    text += "\n" + std::to_string(result.different) + B_TRANSLATE(" different, ") +
+            std::to_string(result.verified) + B_TRANSLATE(" SHA-256 matches, ") +
+            std::to_string(result.sizeOnly) + B_TRANSLATE(" size-only matches, ") +
+            std::to_string(result.unverified) + B_TRANSLATE(" unverified. ");
     if (filteringConflicts) {
       if (!wanted)
-        text += "\nNo two-sided conflicts since the saved baseline.";
+        text += B_TRANSLATE("\nNo two-sided conflicts since the saved baseline.");
       else
-        text += "\nShowing " + std::to_string(displayed) + " of " +
-                std::to_string(wanted) + " two-sided conflicts.";
+        text += B_TRANSLATE("\nShowing ") + std::to_string(displayed) + B_TRANSLATE(" of ") +
+                std::to_string(wanted) + B_TRANSLATE(" two-sided conflicts.");
     } else if (displayed < wanted)
-      text += "Showing " + std::to_string(displayed) + " of " +
+      text += B_TRANSLATE("Showing ") + std::to_string(displayed) + B_TRANSLATE(" of ") +
               std::to_string(wanted) +
-              " rows, prioritizing differences and unverified entries.";
+              B_TRANSLATE(" rows, prioritizing differences and unverified entries.");
     else
-      text += std::to_string(displayed) + " rows shown.";
+      text += std::to_string(displayed) + B_TRANSLATE(" rows shown.");
     if (!result.ignoreGlob.empty())
-      text += "\nExcluded " + std::to_string(result.ignored) + " file paths matching " +
-              Listi::DisplayPathBytes(result.ignoreGlob) + " on either side.";
+      text += B_TRANSLATE("\nExcluded ") + std::to_string(result.ignored) + B_TRANSLATE(" file paths matching ") +
+              Listi::DisplayPathBytes(result.ignoreGlob) + B_TRANSLATE(" on either side.");
     if (!result.ignoreDirectoryGlob.empty())
-      text += "\nSkipped contents of directories matching " +
-              Listi::DisplayPathBytes(result.ignoreDirectoryGlob) + " on either side. " +
-              std::to_string(result.ignoredDirectories) + " directory paths excluded.";
+      text += B_TRANSLATE("\nSkipped contents of directories matching ") +
+              Listi::DisplayPathBytes(result.ignoreDirectoryGlob) + B_TRANSLATE(" on either side. ") +
+              std::to_string(result.ignoredDirectories) + B_TRANSLATE(" directory paths excluded.");
     if (result.HasExclusions())
-      text += "\nBaseline unavailable with exclusions.";
+      text += B_TRANSLATE("\nBaseline unavailable with exclusions.");
     if (result.comparePermissions)
-      text += "\nPermissions checked for regular files with matching SHA-256.";
+      text += B_TRANSLATE("\nPermissions checked for regular files with matching SHA-256.");
     if (result.modificationTimes == Listi::ModificationTimeCheck::Exact)
-      text += "\nModification times compared exactly as reported.";
+      text += B_TRANSLATE("\nModification times compared exactly as reported.");
     else if (result.modificationTimes != Listi::ModificationTimeCheck::Off)
-      text += "\nIgnoring modification time differences of up to " +
+      text += B_TRANSLATE("\nIgnoring modification time differences of up to ") +
               std::to_string(static_cast<int>(result.modificationTimes)) +
               (result.modificationTimes == Listi::ModificationTimeCheck::OneSecond
-                   ? " second." : " seconds.");
+                   ? B_TRANSLATE(" second.") : B_TRANSLATE(" seconds."));
     if (result.planScope == Listi::ComparePlanScope::FtpToLocal) {
       if (result.ftpRowsValidated)
-        text += "\nSelect verified missing files to download to the local folder. This copy action never replaces existing targets.";
+        text += B_TRANSLATE("\nSelect verified missing files to download to the local folder. This copy action never replaces existing targets.");
       else if (!result.checksum)
-        text += "\nUse Compare with SHA-256 to prepare downloads.";
+        text += B_TRANSLATE("\nUse Compare with SHA-256 to prepare downloads.");
       else
-        text += "\nNo downloads confirmed.";
+        text += B_TRANSLATE("\nNo downloads confirmed.");
     } else if (result.planScope == Listi::ComparePlanScope::GitHubToLocal) {
       if (!result.checksum)
-        text += "\nRead-only GitHub plan. Use Compare with SHA-256 to prepare downloads.";
+        text += B_TRANSLATE("\nRead-only GitHub plan. Use Compare with SHA-256 to prepare downloads.");
       else if (result.complete)
-        text += "\nSelect missing GitHub files to download. Review and confirm the local destination before copying.";
+        text += B_TRANSLATE("\nSelect missing GitHub files to download. Review and confirm the local destination before copying.");
       else
-        text += "\nIncomplete GitHub plan. No downloads confirmed.";
+        text += B_TRANSLATE("\nIncomplete GitHub plan. No downloads confirmed.");
     } else if (result.projectCopies && result.complete) {
-      text += "\nRun Review project copies again to prepare a new plan.";
+      text += B_TRANSLATE("\nRun Review project copies again to prepare a new plan.");
     } else if (result.HasCopyPlan()) {
       text += result.complete
-                  ? std::string("\nSelect missing files to copy ") + (result.rightToLeft ? "right to left." : "left to right.") + " This copy action never replaces existing targets."
-                  : "\nCopy preview incomplete. No copy candidates confirmed.";
+                  ? std::string(B_TRANSLATE("\nSelect missing files to copy ")) + (result.rightToLeft ? B_TRANSLATE("right to left.") : B_TRANSLATE("left to right.")) + B_TRANSLATE(" This copy action never replaces existing targets.")
+                  : B_TRANSLATE("\nCopy preview incomplete. No copy candidates confirmed.");
     } else if (result.planScope == Listi::ComparePlanScope::Overlapping)
-      text += "\nNo copy preview: one folder is inside the other.";
+      text += B_TRANSLATE("\nNo copy preview: one folder is inside the other.");
     if (result.complete && std::any_of(result.entries.begin(), result.entries.end(),
                                        [](const auto &entry) { return bool(entry.emptyFolder); }))
-      text += "\nSelect verified empty top-level folders to create them without copying metadata.";
-    if (result.ghosts && result.ghosts->Current()) text += "\nMissing entries are marked in the destination panel.";
+      text += B_TRANSLATE("\nSelect verified empty top-level folders to create them without copying metadata.");
+    if (result.ghosts && result.ghosts->Current()) text += B_TRANSLATE("\nMissing entries are marked in the destination panel.");
     if (!history.summary.empty()) text += "\n" + history.summary;
     summary->SetText(text.c_str());
   }
@@ -556,7 +556,7 @@ class CompareWindow : public BWindow {
       request.rightToLeft = fromRight->Value() == B_CONTROL_ON;
       comparedLeft = request.left;
       comparedRight = request.right;
-      heading = checksum ? "SHA-256 comparison. " : "Quick size comparison. ";
+      heading = checksum ? B_TRANSLATE("SHA-256 comparison. ") : B_TRANSLATE("Quick size comparison. ");
       work = std::make_shared<WorkState>();
       const BMessenger target(this);
       BMessage tick(kTick);
@@ -578,7 +578,7 @@ class CompareWindow : public BWindow {
       timer.reset();
       work.reset();
       Controls();
-      summary->SetText((std::string("Could not start comparison: ") + error.what()).c_str());
+      summary->SetText((std::string(B_TRANSLATE("Could not start comparison: ")) + error.what()).c_str());
       return;
     }
     // The window looper cannot receive kDone until this handler returns.
@@ -586,13 +586,13 @@ class CompareWindow : public BWindow {
     busy = true;
     ++activeComparisons;
     Controls();
-    summary->SetText((heading + "Reading folders recursively...").c_str());
+    summary->SetText((heading + B_TRANSLATE("Reading folders recursively...")).c_str());
   }
 
   void ReviewProjectCopies() {
-    std::string preview = "Source: " + Listi::DisplayPathBytes(result.Source().canonical) +
-        "\nDestination: " + Listi::DisplayPathBytes(result.Destination().canonical) +
-        "\nExisting files are never replaced or deleted. Only the following outputs will be created:";
+    std::string preview = B_TRANSLATE("Source: ") + Listi::DisplayPathBytes(result.Source().canonical) +
+        B_TRANSLATE("\nDestination: ") + Listi::DisplayPathBytes(result.Destination().canonical) +
+        B_TRANSLATE("\nExisting files are never replaced or deleted. Only the following outputs will be created:");
     std::set<std::string> folders;
     uint64_t logicalBytes = 0;
     bool knownBytes = true;
@@ -616,15 +616,15 @@ class CompareWindow : public BWindow {
           omitted += entry.detail.empty() ? Listi::ComparePlanLabel(entry.plan) : Listi::DisplayPathBytes(entry.detail);
       }
     }
-    preview += "\nPlanned output files: " + std::to_string(pendingCopy.size()) +
-        ". Logical source bytes: " + (knownBytes ? std::to_string(logicalBytes) : "unknown") + ".";
-    if (!folders.empty()) preview += "\nNew parent folders:";
+    preview += B_TRANSLATE("\nPlanned output files: ") + std::to_string(pendingCopy.size()) +
+        B_TRANSLATE(". Logical source bytes: ") + (knownBytes ? std::to_string(logicalBytes) : "unknown") + ".";
+    if (!folders.empty()) preview += B_TRANSLATE("\nNew parent folders:");
     for (const auto &folder : folders) preview += "\n" + Listi::DisplayPathBytes(folder);
-    if (!omitted.empty()) preview += "\nNot planned:" + omitted;
+    if (!omitted.empty()) preview += B_TRANSLATE("\nNot planned:") + omitted;
     confirm->SetLabel(B_TRANSLATE("Confirm copy"));
     summaryBeforePreview = summary->Text();
-    summary->SetText(pendingCopy.empty() ? "No project files are ready to copy." :
-        "Review the project copies below, then choose Confirm copy or Cancel. Nothing has been written.");
+    summary->SetText(pendingCopy.empty() ? B_TRANSLATE("No project files are ready to copy.") :
+        B_TRANSLATE("Review the project copies below, then choose Confirm copy or Cancel. Nothing has been written."));
     detail->SetText(preview.c_str());
     detail->ScrollTo(0, 0);
   }
@@ -636,10 +636,10 @@ class CompareWindow : public BWindow {
     const auto &row = result.entries[index];
     const auto &source = result.rightToLeft ? row.right : row.left;
     const auto &destination = result.rightToLeft ? row.left : row.right;
-    const std::string preview = "Source: " + Listi::DisplayPathBytes(source) +
-        "\nDestination: " + Listi::DisplayPathBytes(destination) +
-        "\nKeep a verified backup of the existing destination, then replace only this file. "
-        "No conflicting or missing file will be changed.";
+    const std::string preview = B_TRANSLATE("Source: ") + Listi::DisplayPathBytes(source) +
+        B_TRANSLATE("\nDestination: ") + Listi::DisplayPathBytes(destination) +
+        B_TRANSLATE("\nKeep a verified backup of the existing destination, then replace only this file. "
+                    "No conflicting or missing file will be changed.");
     summaryBeforePreview = summary->Text();
     pendingCopy = {index};
     updating = true;
@@ -653,7 +653,7 @@ class CompareWindow : public BWindow {
   void ConfirmUpdate() {
     if (!updating || busy || pendingCopy.size() != 1 || !confirm->IsEnabled()) return;
     if (!ComparedCriteriaCurrent() || result.rightToLeft != (fromRight->Value() == B_CONTROL_ON)) {
-      PathsChanged("The comparison changed. Compare again.");
+      PathsChanged(B_TRANSLATE("The comparison changed. Compare again."));
       return;
     }
     const auto index = pendingCopy.front();
@@ -704,7 +704,7 @@ class CompareWindow : public BWindow {
       return;
     if (!ComparedCriteriaCurrent() ||
         result.rightToLeft != (fromRight->Value() == B_CONTROL_ON)) {
-      PathsChanged("Comparison criteria changed. Run a new comparison.");
+      PathsChanged(B_TRANSLATE("Comparison criteria changed. Run a new comparison."));
       return;
     }
     std::vector<size_t> selected;
@@ -728,10 +728,10 @@ class CompareWindow : public BWindow {
       if (createsEmptyFolders || !folders.empty() || result.rightToLeft ||
           !result.zipVersion.empty() || result.ftpRowsValidated ||
           result.planScope == Listi::ComparePlanScope::GitHubToLocal) {
-        std::string preview = "Source: " + Listi::DisplayPathBytes(result.Source().canonical) +
-            "\nDestination: " + Listi::DisplayPathBytes(result.Destination().canonical);
+        std::string preview = B_TRANSLATE("Source: ") + Listi::DisplayPathBytes(result.Source().canonical) +
+            B_TRANSLATE("\nDestination: ") + Listi::DisplayPathBytes(result.Destination().canonical);
         if (!folders.empty())
-          preview += result.rightToLeft ? "\nNew folders on the left:" : "\nNew folders on the right:";
+          preview += result.rightToLeft ? B_TRANSLATE("\nNew folders on the left:") : B_TRANSLATE("\nNew folders on the right:");
         for (const auto &folder : folders)
           preview += "\n" + Listi::DisplayPathBytes(Listi::Join(result.Destination().canonical, folder));
         std::string files, emptyFolders;
@@ -741,11 +741,11 @@ class CompareWindow : public BWindow {
           section += "\n" + Listi::DisplayPathBytes(entry.relative);
         }
         if (!files.empty())
-          preview += "\n\nSelected files to copy:" + files;
+          preview += B_TRANSLATE("\n\nSelected files to copy:") + files;
         if (!emptyFolders.empty())
-          preview += "\n\nEmpty folders to create (default permissions):" + emptyFolders;
+          preview += B_TRANSLATE("\n\nEmpty folders to create (default permissions):") + emptyFolders;
         confirm->SetLabel(!createsEmptyFolders ? B_TRANSLATE("Confirm copy")
-                         : files.empty() ? "Confirm creation" : "Confirm copies and creation");
+                         : files.empty() ? B_TRANSLATE("Confirm creation") : B_TRANSLATE("Confirm copies and creation"));
         pendingCopy = std::move(selected);
         summaryBeforePreview = summary->Text();
         summary->SetText(createsEmptyFolders
@@ -824,8 +824,8 @@ public:
     lm->AddBool("right", false);
     auto rm = new BMessage(kBrowse);
     rm->AddBool("right", true);
-    browseLeft = new BButton("Choose...", lm);
-    browseRight = new BButton("Choose...", rm);
+    browseLeft = new BButton(B_TRANSLATE("Choose..."), lm);
+    browseRight = new BButton(B_TRANSLATE("Choose..."), rm);
     reviewSync = new BButton("review two-way sync", B_TRANSLATE("Review two-way sync…"), new BMessage(kReviewSync));
     reviewSync->SetToolTip(B_TRANSLATE("Save a baseline for a local folder pair, then compare with SHA-256 again to review both directions."));
     update = new BButton("update one-sided", B_TRANSLATE("Update selected file…"), new BMessage(kUpdateSelected));
@@ -837,8 +837,8 @@ public:
     permissions = new BCheckBox("compare permissions", B_TRANSLATE("Compare file permissions (local SHA-256)"),
                                 new BMessage(kPermissionsChanged));
     auto timeMenu = new BPopUpMenu("Modification time", true, true);
-    const char *timeLabels[] = {"Do not compare", "Exact observed time",
-                                 "Allow up to 1 second", "Allow up to 2 seconds"};
+    const char *timeLabels[] = {B_TRANSLATE("Do not compare"), B_TRANSLATE("Exact observed time"),
+                                 B_TRANSLATE("Allow up to 1 second"), B_TRANSLATE("Allow up to 2 seconds")};
     for (int index = 0; index < 4; ++index) {
       auto action = new BMessage(kTimeChanged);
       action->AddInt32("seconds", index - 1);
@@ -863,16 +863,16 @@ public:
     rows = new Listi::AdaptiveColumnList("folder comparison results",
                                B_WILL_DRAW | B_NAVIGABLE, B_FANCY_BORDER);
     rows->AddColumn(
-        new BStringColumn("Relative path", 280, 120, 2000, B_TRUNCATE_MIDDLE),
+        new BStringColumn(B_TRANSLATE("Relative path"), 280, 120, 2000, B_TRUNCATE_MIDDLE),
         0);
-    historyColumn = new BStringColumn("Since baseline", 260, 110, 550, B_TRUNCATE_END);
+    historyColumn = new BStringColumn(B_TRANSLATE("Since baseline"), 260, 110, 550, B_TRUNCATE_END);
     rows->AddColumn(historyColumn, 5);
     historyColumn->SetVisible(false);
-    rows->AddColumn(new BStringColumn("Result", 240, 120, 1000, B_TRUNCATE_END),
+    rows->AddColumn(new BStringColumn(B_TRANSLATE("Result"), 240, 120, 1000, B_TRUNCATE_END),
                     1);
-    rows->AddColumn(new ByteColumn("Left bytes"), 2);
-    rows->AddColumn(new ByteColumn("Right bytes"), 3);
-    planColumn = new BStringColumn("Copy plan", 180, 120, 400,
+    rows->AddColumn(new ByteColumn(B_TRANSLATE("Left bytes")), 2);
+    rows->AddColumn(new ByteColumn(B_TRANSLATE("Right bytes")), 3);
+    planColumn = new BStringColumn(B_TRANSLATE("Copy plan"), 180, 120, 400,
                                    B_TRUNCATE_END);
     rows->AddColumn(planColumn, 4);
     planColumn->SetVisible(false);
@@ -883,8 +883,8 @@ public:
     summary = Text("compare summary", 90);
     summary->SetText(
         B_TRANSLATE("Compare recursively without changing either folder. Quick mode checks "
-        "sizes only; SHA-256 also reads file contents. Local-to-local and ZIP-to-local "
-        "comparisons also show a one-way copy preview. Use SHA-256 for selected FTP downloads."));
+                    "sizes only; SHA-256 also reads file contents. Local-to-local and ZIP-to-local "
+                    "comparisons also show a one-way copy preview. Use SHA-256 for selected FTP downloads."));
     detail = Text("compare detail", 85);
     auto scroll =
         new Listi::AdaptiveScrollView("compare detail scroll", detail, false);
@@ -926,8 +926,8 @@ public:
         .Add(scroll)
         .Add(new BStringView("compare scope",
                              B_TRANSLATE("Read-only comparison. Includes subfolders "
-                             "and listed hidden files; links are not followed. "
-                             "BFS attributes and ownership are not compared.")))
+                                         "and listed hidden files; links are not followed. "
+                                         "BFS attributes and ownership are not compared.")))
         .AddGroup(B_HORIZONTAL, 8)
         .Add(inspectText)
         .Add(inspectBytes)
@@ -995,15 +995,15 @@ public:
       return;
     case kIgnoreChanged:
       if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
-        PathsChanged("Exclusions changed. Run a new comparison.");
+        PathsChanged(B_TRANSLATE("Exclusions changed. Run a new comparison."));
       return;
     case kPermissionsChanged:
       if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
-        PathsChanged("Permission comparison changed. Run a new comparison.");
+        PathsChanged(B_TRANSLATE("Permission comparison changed. Run a new comparison."));
       return;
     case kTimeChanged:
       if (!busy && (!haveResults || !ComparedCriteriaCurrent()))
-        PathsChanged("Modification time comparison changed. Run a new comparison.");
+        PathsChanged(B_TRANSLATE("Modification time comparison changed. Run a new comparison."));
       return;
     case kReviewSync:
       ReviewSync();
@@ -1039,7 +1039,7 @@ public:
           auto savedVersion = Listi::SaveComparisonBaseline(result, history.version);
           history = {};
           history.version = std::move(savedVersion);
-          history.summary = "Saved the baseline for this folder pair. Compare with SHA-256 again to see changes.";
+          history.summary = B_TRANSLATE("Saved the baseline for this folder pair. Compare with SHA-256 again to see changes.");
           Render();
           Controls();
         } catch (const std::exception &error) {
@@ -1074,9 +1074,9 @@ public:
       return;
     case kTick:
       if (busy && !copying && !syncing && !inspecting && !work->cancel) {
-        std::string s = heading + "Scanning/checking, " +
+        std::string s = heading + B_TRANSLATE("Scanning/checking, ") +
                         std::to_string(work->bytes.load()) +
-                        " bytes read. No files are changed.";
+                        B_TRANSLATE(" bytes read. No files are changed.");
         summary->SetText(s.c_str());
       }
       return;
@@ -1100,33 +1100,33 @@ public:
             else if (entry.copyOutcome.rfind("Created empty folder:", 0) == 0) ++created;
             else ++other;
           }
-          report = std::to_string(copied) + " copied, ";
+          report = std::to_string(copied) + B_TRANSLATE(" copied, ");
           if (folderActions)
             report += std::to_string(created) +
-                      (created == 1 ? " empty folder created, " : " empty folders created, ");
-          report += std::to_string(other) + (folderActions ? " not confirmed in this plan."
-                                                         : " not confirmed copied in this plan.");
+                      (created == 1 ? B_TRANSLATE(" empty folder created, ") : B_TRANSLATE(" empty folders created, "));
+          report += std::to_string(other) + (folderActions ? B_TRANSLATE(" not confirmed in this plan.")
+                                                         : B_TRANSLATE(" not confirmed copied in this plan."));
         }
         if (closing) {
           if (syncing) PostMainWindowNotice(work->syncReceipt.c_str());
           if (updating && !work->updateReceipt.empty())
             PostMainWindowNotice(work->updateReceipt.c_str());
           if (copying && lostGitHubAccess)
-            PostMainWindowNotice(("GitHub access changed. " + report).c_str());
+            PostMainWindowNotice((B_TRANSLATE("GitHub access changed. ") + report).c_str());
           PostMessage(B_QUIT_REQUESTED);
           return;
         }
         if (syncing) {
           syncing = false;
-          PathsChanged("Sync finished. See each row below. Compare again for current results.");
+          PathsChanged(B_TRANSLATE("Sync finished. See each row below. Compare again for current results."));
           detail->SetText(work->syncReceipt.c_str());
           detail->ScrollTo(0, 0);
           return;
         }
         if (updating) {
           const auto receipt = work->updateReceipt;
-          PathsChanged(receipt.rfind("Updated:", 0) == 0 ? "File updated. Compare again for current results."
-                                                         : "Update not confirmed. Compare again before retrying.");
+          PathsChanged(receipt.rfind("Updated:", 0) == 0 ? B_TRANSLATE("File updated. Compare again for current results.")
+                                                         : B_TRANSLATE("Update not confirmed. Compare again before retrying."));
           detail->SetText(receipt.c_str());
           detail->ScrollTo(0, 0);
           return;
@@ -1134,13 +1134,13 @@ public:
         if (inspecting) {
           inspecting = false;
           if (!ComparedCriteriaCurrent()) {
-            PathsChanged("Comparison criteria changed. Run a new comparison.");
+            PathsChanged(B_TRANSLATE("Comparison criteria changed. Run a new comparison."));
             return;
           }
           auto *row = static_cast<Row *>(rows->CurrentSelection());
           if (row && row->index == work->inspectedRow && !rows->CurrentSelection(row)) {
             const auto text = Listi::DisplayPathBytes(result.entries[row->index].relative) + "\n" +
-                              (work->cancel.load() ? "File inspection cancelled." : work->inspection);
+                              (work->cancel.load() ? B_TRANSLATE("File inspection cancelled.") : work->inspection);
             detail->SetText(text.c_str());
             detail->ScrollTo(0, 0);
           } else {
@@ -1150,7 +1150,7 @@ public:
           return;
         }
         if (!copying && !ComparedCriteriaCurrent()) {
-          PathsChanged("Comparison criteria changed. Run a new comparison.");
+          PathsChanged(B_TRANSLATE("Comparison criteria changed. Run a new comparison."));
           return;
         }
         if (!copying) {
@@ -1160,7 +1160,7 @@ public:
         Render();
         if (!copying && result.projectCopies && result.CanCopy()) ReviewProjectCopies();
         if (copying) {
-          summary->SetText((report + " Select a row for its outcome.").c_str());
+          summary->SetText((report + B_TRANSLATE(" Select a row for its outcome.")).c_str());
           copying = false;
         }
         Controls();
@@ -1187,11 +1187,11 @@ public:
       if (e.plan == Listi::ComparePlan::CopyFile || e.plan == Listi::ComparePlan::CreateEmptyFolder)
         (result.rightToLeft ? leftPath : rightPath) = Listi::Join(result.Destination().path, e.relative);
       std::string s = Listi::DisplayPathBytes(e.relative) +
-                      "\nLeft: " + Listi::DisplayPathBytes(leftPath) +
-                      "\nRight: " + Listi::DisplayPathBytes(rightPath);
+                      B_TRANSLATE("\nLeft: ") + Listi::DisplayPathBytes(leftPath) +
+                      B_TRANSLATE("\nRight: ") + Listi::DisplayPathBytes(rightPath);
       if (e.plan != Listi::ComparePlan::None)
-        s += std::string(result.rightToLeft ? "\nRight to left plan: " : "\nLeft to right plan: ") + Listi::ComparePlanLabel(e.plan);
-      if (!history.labels.empty()) s += std::string("\nSince saved baseline: ") + history.labels[row->index];
+        s += std::string(result.rightToLeft ? B_TRANSLATE("\nRight to left plan: ") : B_TRANSLATE("\nLeft to right plan: ")) + Listi::ComparePlanLabel(e.plan);
+      if (!history.labels.empty()) s += std::string(B_TRANSLATE("\nSince saved baseline: ")) + history.labels[row->index];
       if (!e.copyOutcome.empty()) s += "\n" + e.copyOutcome;
       if (e.copyFile) {
         std::string folders;
@@ -1199,14 +1199,14 @@ public:
           if (!batch.createdFolders.count(folder))
             folders += "\n" + Listi::DisplayPathBytes(folder);
         if (!folders.empty())
-          s += (result.rightToLeft ? "\nRequires new folders on the left:" : "\nRequires new folders on the right:") + folders;
+          s += (result.rightToLeft ? B_TRANSLATE("\nRequires new folders on the left:") : B_TRANSLATE("\nRequires new folders on the right:")) + folders;
       }
       if (!e.detail.empty())
         s += "\n" + e.detail;
       if (!e.leftHash.empty())
-        s += "\nLeft SHA-256: " + e.leftHash;
+        s += B_TRANSLATE("\nLeft SHA-256: ") + e.leftHash;
       if (!e.rightHash.empty())
-        s += "\nRight SHA-256: " + e.rightHash;
+        s += B_TRANSLATE("\nRight SHA-256: ") + e.rightHash;
       detail->SetText(s.c_str());
       return;
     }
