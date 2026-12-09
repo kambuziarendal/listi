@@ -167,41 +167,41 @@ std::string DescribeFile(const std::string &path, int64_t size, time_t modified)
 const char *Verb(Listi::Action a) {
   switch (a) {
   case Listi::Action::CreateArchive:
-    return B_TRANSLATE("Create archive")
+    return B_TRANSLATE("Create archive");
   case Listi::Action::ExtractArchive:
-    return B_TRANSLATE("Extract archive")
+    return B_TRANSLATE("Extract archive");
   case Listi::Action::EditArchive:
-    return B_TRANSLATE("Update archive")
+    return B_TRANSLATE("Update archive");
   case Listi::Action::MoveArchive:
-    return B_TRANSLATE("Move archive entries")
+    return B_TRANSLATE("Move archive entries");
   case Listi::Action::Copy:
-    return B_TRANSLATE("Copy")
+    return B_TRANSLATE("Copy");
   case Listi::Action::ConvertText:
-    return B_TRANSLATE("Convert text")
+    return B_TRANSLATE("Convert text");
   case Listi::Action::ConvertImage:
-    return B_TRANSLATE("Convert image")
+    return B_TRANSLATE("Convert image");
   case Listi::Action::Move:
-    return B_TRANSLATE("Move")
+    return B_TRANSLATE("Move");
   case Listi::Action::Duplicate:
-    return B_TRANSLATE("Duplicate")
+    return B_TRANSLATE("Duplicate");
   case Listi::Action::Link:
-    return B_TRANSLATE("Create link")
+    return B_TRANSLATE("Create link");
   case Listi::Action::Trash:
-    return B_TRANSLATE("Move to Trash")
+    return B_TRANSLATE("Move to Trash");
   case Listi::Action::Restore:
-    return B_TRANSLATE("Restore")
+    return B_TRANSLATE("Restore");
   case Listi::Action::Delete:
-    return B_TRANSLATE("Delete")
+    return B_TRANSLATE("Delete");
   case Listi::Action::MakeFile:
-    return B_TRANSLATE("Create file")
+    return B_TRANSLATE("Create file");
   case Listi::Action::Rename:
-    return B_TRANSLATE("Rename")
+    return B_TRANSLATE("Rename");
   case Listi::Action::BulkRename:
-    return B_TRANSLATE("Bulk rename")
+    return B_TRANSLATE("Bulk rename");
   case Listi::Action::UndoBulkRename:
-    return B_TRANSLATE("Undo bulk rename")
+    return B_TRANSLATE("Undo bulk rename");
   default:
-    return B_TRANSLATE("Create directory")
+    return B_TRANSLATE("Create directory");
   }
 }
 const char *HistoryVerb(Listi::Action action, Listi::HistoryDirection direction) {

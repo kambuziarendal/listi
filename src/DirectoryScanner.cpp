@@ -73,9 +73,9 @@ const char *BoardStatusCell(BNode &node, bool &folderHasStoredStatus) {
   if (result != B_OK || info.type != B_STRING_TYPE || info.size <= 0 ||
       info.size > off_t(sizeof(bytes)) ||
       node.ReadAttr(Listi::kBoardStatus, info.type, 0, bytes, info.size) != info.size)
-    return B_TRANSLATE("Unrecognized")
+    return B_TRANSLATE("Unrecognized");
   if (bytes[info.size - 1] != 0)
-    return B_TRANSLATE("Unrecognized")
+    return B_TRANSLATE("Unrecognized");
   const int lane = Listi::NamedBoardLane(std::string_view(bytes, size_t(info.size - 1)));
   return lane < 0 ? "Unrecognized" : Listi::kBoardLanes[lane];
 }

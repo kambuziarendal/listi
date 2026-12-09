@@ -412,7 +412,7 @@ class WorkspaceEditor : public BWindow {
     showInspector=new BCheckBox("show inspector",B_TRANSLATE("Show inspector"),nullptr);
     showBank = new BCheckBox("show action buttons", B_TRANSLATE("Show action buttons"),
                              new BMessage(kShowBankChanged));
-    showCommand = new BCheckBox(B_TRANSLATE("Show command field"), nullptr;
+    showCommand = new BCheckBox(B_TRANSLATE("Show command field"), nullptr);
     panelArrangement =
         Choice("File panel arrangement:", {"Side by side", "Stacked"});
     bankZone =

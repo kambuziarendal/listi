@@ -57,12 +57,12 @@ uint64_t ParsePartSize(std::string_view input) {
 
 const char *ResultName(ChecksumStatus status) {
   switch (status) {
-  case ChecksumStatus::Match: return B_TRANSLATE("Match")
-  case ChecksumStatus::Changed: return B_TRANSLATE("Changed")
-  case ChecksumStatus::Missing: return B_TRANSLATE("Missing")
-  case ChecksumStatus::Unreadable: return B_TRANSLATE("Unreadable")
+  case ChecksumStatus::Match: return B_TRANSLATE("Match");
+  case ChecksumStatus::Changed: return B_TRANSLATE("Changed");
+  case ChecksumStatus::Missing: return B_TRANSLATE("Missing");
+  case ChecksumStatus::Unreadable: return B_TRANSLATE("Unreadable");
   }
-  return B_TRANSLATE("Unknown")
+  return B_TRANSLATE("Unknown");
 }
 
 std::string DisplayName(const std::string &name) {
@@ -98,13 +98,13 @@ ChecksumFormat FormatFor(uint32 action) {
 
 const char *TitleFor(uint32 action) {
   switch (action) {
-  case kReceipt: return B_TRANSLATE("Save copy receipt")
-  case kCreateChecksumManifest: return B_TRANSLATE("Create SHA-256 manifest")
-  case kVerifyChecksumManifest: return B_TRANSLATE("Verify SHA-256 manifest")
-  case kCreateSfvManifest: return B_TRANSLATE("Create SFV manifest")
-  case kVerifySfvManifest: return B_TRANSLATE("Verify SFV manifest")
-  case kSplitFile: return B_TRANSLATE("Split file")
-  case kCombineParts: return B_TRANSLATE("Combine file parts")
+  case kReceipt: return B_TRANSLATE("Save copy receipt");
+  case kCreateChecksumManifest: return B_TRANSLATE("Create SHA-256 manifest");
+  case kVerifyChecksumManifest: return B_TRANSLATE("Verify SHA-256 manifest");
+  case kCreateSfvManifest: return B_TRANSLATE("Create SFV manifest");
+  case kVerifySfvManifest: return B_TRANSLATE("Verify SFV manifest");
+  case kSplitFile: return B_TRANSLATE("Split file");
+  case kCombineParts: return B_TRANSLATE("Combine file parts");
   default: throw std::runtime_error("Unknown file action.");
   }
 }
