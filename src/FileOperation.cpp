@@ -1914,8 +1914,21 @@ struct Runner {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
           continue;
         auto childDestination = Join(dst, e->d_name);
-        if (!Copy(Join(src, e->d_name), childDestination, depth + 1))
+        try {
+          if (!Copy(Join(src, e->d_name), childDestination, depth + 1))
+            complete = false;
+        } catch (const RemovableCopyInterrupted &) {
+          throw; // Volume gone: no further children can succeed.
+        } catch (const std::runtime_error &childError) {
+          // Copy() already called Problem() and recorded the per-entry
+          // outcome before rethrowing. Continue with the next sibling
+          // so that a single unreadable file does not abandon the rest
+          // of the directory tree.
           complete = false;
+          AddError(childError.what());
+          if (h.fileFailed)
+            h.fileFailed(Join(src, e->d_name), childError.what());
+        }
       }
       Tick(src);
       Guard();
