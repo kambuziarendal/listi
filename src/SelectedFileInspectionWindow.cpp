@@ -8,6 +8,11 @@
 #include "WindowOverview.h"
 #include <Button.h>
 #include <LayoutBuilder.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "SelectedFileInspectionWindow"
+
 
 namespace Listi {
 std::optional<SelectedInspectionPair> SelectedPairForInspection(const Pane &pane) {
@@ -60,12 +65,12 @@ public:
     output->MakeEditable(false);
     output->MakeSelectable(true);
     output->SetExplicitMinSize(BSize(400, 160));
-    text = new BButton("inspect first selected text difference", "Inspect first text difference…", new BMessage(kText));
-    bytes = new BButton("inspect first selected byte difference", "Inspect first byte difference…", new BMessage(kBytes));
+    text = new BButton("inspect first selected text difference", B_TRANSLATE("Inspect first text difference…"), new BMessage(kText));
+    bytes = new BButton("inspect first selected byte difference", B_TRANSLATE("Inspect first byte difference…"), new BMessage(kBytes));
     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(B_USE_WINDOW_INSETS)
         .Add(new AdaptiveScrollView("selected file difference scroll", output, false))
         .AddGroup(B_HORIZONTAL).Add(text).Add(bytes).AddGlue()
-          .Add(new BButton("Close", new BMessage(B_QUIT_REQUESTED))).End();
+          .Add(new BButton(B_TRANSLATE("Close"), new BMessage(B_QUIT_REQUESTED))).End();
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     reader = new PairReadWorker(std::move(pair), BMessenger(this), cancelled);

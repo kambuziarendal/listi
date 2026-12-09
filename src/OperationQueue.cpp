@@ -50,6 +50,11 @@
 #include <optional>
 #include <set>
 #include <sys/stat.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "OperationQueue"
+
 namespace {
 constexpr uint32 kRefreshAttention = 'jatt';
 constexpr uint32 kOperationInfo = 'join';
@@ -162,41 +167,41 @@ std::string DescribeFile(const std::string &path, int64_t size, time_t modified)
 const char *Verb(Listi::Action a) {
   switch (a) {
   case Listi::Action::CreateArchive:
-    return "Create archive";
+    return B_TRANSLATE("Create archive")
   case Listi::Action::ExtractArchive:
-    return "Extract archive";
+    return B_TRANSLATE("Extract archive")
   case Listi::Action::EditArchive:
-    return "Update archive";
+    return B_TRANSLATE("Update archive")
   case Listi::Action::MoveArchive:
-    return "Move archive entries";
+    return B_TRANSLATE("Move archive entries")
   case Listi::Action::Copy:
-    return "Copy";
+    return B_TRANSLATE("Copy")
   case Listi::Action::ConvertText:
-    return "Convert text";
+    return B_TRANSLATE("Convert text")
   case Listi::Action::ConvertImage:
-    return "Convert image";
+    return B_TRANSLATE("Convert image")
   case Listi::Action::Move:
-    return "Move";
+    return B_TRANSLATE("Move")
   case Listi::Action::Duplicate:
-    return "Duplicate";
+    return B_TRANSLATE("Duplicate")
   case Listi::Action::Link:
-    return "Create link";
+    return B_TRANSLATE("Create link")
   case Listi::Action::Trash:
-    return "Move to Trash";
+    return B_TRANSLATE("Move to Trash")
   case Listi::Action::Restore:
-    return "Restore";
+    return B_TRANSLATE("Restore")
   case Listi::Action::Delete:
-    return "Delete";
+    return B_TRANSLATE("Delete")
   case Listi::Action::MakeFile:
-    return "Create file";
+    return B_TRANSLATE("Create file")
   case Listi::Action::Rename:
-    return "Rename";
+    return B_TRANSLATE("Rename")
   case Listi::Action::BulkRename:
-    return "Bulk rename";
+    return B_TRANSLATE("Bulk rename")
   case Listi::Action::UndoBulkRename:
-    return "Undo bulk rename";
+    return B_TRANSLATE("Undo bulk rename")
   default:
-    return "Create directory";
+    return B_TRANSLATE("Create directory")
   }
 }
 const char *HistoryVerb(Listi::Action action, Listi::HistoryDirection direction) {
@@ -473,7 +478,7 @@ public:
   ProgressView(OperationQueue *o, const BMessenger &browser)
       : BView("operations", B_WILL_DRAW | B_SUPPORTS_LAYOUT), owner(o) {
     SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
-    title = new BStringView("operation", "No queued operations");
+    title = new BStringView("operation", B_TRANSLATE("No queued operations"));
     title->SetFont(be_bold_font);
     completedLink = new BButton("open completed copy destination", "", nullptr);
     completedLink->SetFlat(true);
@@ -484,7 +489,7 @@ public:
     file->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     file->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     file->SetTruncation(B_TRUNCATE_MIDDLE);
-    summary = new BStringView("summary", "Ready");
+    summary = new BStringView("summary", B_TRANSLATE("Ready"));
     summary->SetExplicitMinSize(BSize(180, B_SIZE_UNSET));
     summary->SetTruncation(B_TRUNCATE_MIDDLE);
     title->SetExplicitMinSize(BSize(140, B_SIZE_UNSET));
@@ -492,11 +497,11 @@ public:
     bar = new BStatusBar("progress");
     bar->SetBarColor(tint_color(ui_color(B_STATUS_BAR_COLOR), 1.2));
     bar->SetBarHeight(4);
-    pause = new BButton("pause", "Pause", new BMessage(kPause));
+    pause = new BButton("pause", B_TRANSLATE("Pause"), new BMessage(kPause));
     cancelButton =
-        new BButton("cancel-job", "Cancel job", new BMessage(kAbort));
+        new BButton("cancel-job", B_TRANSLATE("Cancel job"), new BMessage(kAbort));
     cancelAllButton =
-        new BButton("cancel-all", "Cancel all", new BMessage(kCancelAll));
+        new BButton("cancel-all", B_TRANSLATE("Cancel all"), new BMessage(kCancelAll));
     pause->SetEnabled(false);
     cancelButton->SetEnabled(false);
     pause->Hide();
@@ -505,10 +510,10 @@ public:
     file->Hide();
     bar->Hide();
     choices = new BGroupView(B_HORIZONTAL, 6);
-    previewChoice = new BButton("preview identical conflicts", "Preview identical files…", new BMessage(kPreviewIdentical));
-    previewNewer = new BButton("preview newer destinations", "Preview newer destinations…", new BMessage(kPreviewNewer));
+    previewChoice = new BButton("preview identical conflicts", B_TRANSLATE("Preview identical files…"), new BMessage(kPreviewIdentical));
+    previewNewer = new BButton("preview newer destinations", B_TRANSLATE("Preview newer destinations…"), new BMessage(kPreviewNewer));
     sizeRules = new ConflictSizeMenuBar();
-    auto *sizeMenu = new BMenu("Preview by size");
+    auto *sizeMenu = new BMenu(B_TRANSLATE("Preview by size"));
     for (bool smaller : {false, true}) {
       auto *message = new BMessage(kPreviewSize);
       message->AddBool("smaller", smaller);
@@ -523,17 +528,17 @@ public:
     AddChoice(replaceChoice, "Replace", Listi::Decision::Replace);
     AddChoice(abortChoice, "Abort", Listi::Decision::Abort);
     BLayoutBuilder::Group<>(choices).AddGlue();
-    repeat = new BCheckBox("repeat-conflict", "Repeat Replace or Skip for remaining conflicts", nullptr);
+    repeat = new BCheckBox("repeat-conflict", B_TRANSLATE("Repeat Replace or Skip for remaining conflicts"), nullptr);
     repeat->Hide();
     choices->Hide();
-    cancelButton->SetToolTip("Stops this job. Completed work is kept.");
+    cancelButton->SetToolTip(B_TRANSLATE("Stops this job. Completed work is kept."));
     cancelAllButton->SetToolTip(
-        "Stops the current and waiting jobs. Completed work is kept.");
+        B_TRANSLATE("Stops the current and waiting jobs. Completed work is kept."));
     previewChoice->Hide();
     previewNewer->Hide();
     sizeRules->Hide();
     results = new JobResultsView(owner, browser);
-    allWindows = new BButton("all windows jobs", "Jobs in all windows…",
+    allWindows = new BButton("all windows jobs", B_TRANSLATE("Jobs in all windows…"),
                              new BMessage(Listi::kOpenLiveJobs));
     details = new BGroupView(B_VERTICAL, 5);
     processed = new BStringView("processed bytes", "");
@@ -557,15 +562,15 @@ public:
         .Add(cancelAllButton)
         .End();
     details->Hide();
-    detailsButton = new BButton("operation details", "Show details", new BMessage(kShowJobs));
-    queueHeading = new BStringView("queue count", "0 running · 0 waiting");
+    detailsButton = new BButton("operation details", B_TRANSLATE("Show details"), new BMessage(kShowJobs));
+    queueHeading = new BStringView("queue count", B_TRANSLATE("0 running · 0 waiting"));
     queueHeading->SetFont(be_bold_font);
     queueRows = new BGroupView("live queue rows", B_VERTICAL, 4);
     queueScroll = new QueueScroll(queueRows);
     queueScroll->SetName("queue order");
 
     queueScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 140));
-    fold = new BButton("queue fold", "Hide queue", new BMessage('jqfd'));
+    fold = new BButton("queue fold", B_TRANSLATE("Hide queue"), new BMessage('jqfd'));
     fold->Hide();
     queueScroll->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
@@ -623,7 +628,7 @@ public:
       details->Show();
     else
       details->Hide();
-    detailsButton->SetLabel(show ? "Hide details" : "Show details");
+    detailsButton->SetLabel(show ? B_TRANSLATE("Hide details") : B_TRANSLATE("Show details"));
     if (!show) repeat->SetValue(B_CONTROL_OFF);
     RefreshQueue(true);
     UpdateVisibility();
@@ -650,7 +655,7 @@ public:
     switch (m->what) {
     case 'jqfd':
       folded = !folded;
-      fold->SetLabel(folded ? "Show queue" : "Hide queue");
+      fold->SetLabel(folded ? B_TRANSLATE("Show queue") : B_TRANSLATE("Hide queue"));
       RefreshQueue();
       break;
     case kShowJobs:
@@ -729,8 +734,8 @@ public:
                          return notice.severity == Severity::Error;
                        }) &&
           !activeOperation && strcmp(title->Text(), "Needs attention") == 0) {
-        title->SetText("Failure acknowledged");
-        title->SetToolTip("Failure acknowledged");
+        title->SetText(B_TRANSLATE("Failure acknowledged"));
+        title->SetToolTip(B_TRANSLATE("Failure acknowledged"));
       }
       break;
     }
@@ -749,14 +754,14 @@ public:
                               : owner->Cancel(operation)))
         break;
       cancelling = true;
-      pause->SetLabel("Pause");
+      pause->SetLabel(B_TRANSLATE("Pause"));
       pause->SetEnabled(false);
       cancelButton->SetEnabled(false);
       if (m->what == kCancelAll)
         cancelAllButton->SetEnabled(false);
       ShowChoices(false);
       UpdateRunningBar();
-      summary->SetText("Cancelling. Finishing the current safe step...");
+      summary->SetText(B_TRANSLATE("Cancelling. Finishing the current safe step..."));
       break;
     }
     case kPreviewSize:
@@ -809,17 +814,17 @@ public:
       Listi::SetViewVisible(ftpServerChoice, ftp);
       const bool backup = m->GetBool("offerBackup", false);
       const bool confirmed = m->HasString("verifiedBackup");
-      backupChoice->SetLabel(confirmed ? "Publish replacement" : "Back up and replace");
+      backupChoice->SetLabel(confirmed ? B_TRANSLATE("Publish replacement") : B_TRANSLATE("Back up and replace"));
       Listi::SetViewVisible(backupChoice, backup);
       const bool separate = m->GetBool("separateOnly", false);
       repeat->SetValue(B_CONTROL_OFF);
-      repeat->SetLabel(separate ? "Repeat Skip for remaining conflicts"
-                                : "Repeat Replace or Skip for remaining conflicts");
+      repeat->SetLabel(separate ? B_TRANSLATE("Repeat Skip for remaining conflicts")
+                                : B_TRANSLATE("Repeat Replace or Skip for remaining conflicts"));
       Listi::SetViewVisible(repeat, !singleRename && !fat && !ftp && !backup);
       Listi::SetViewVisible(replaceChoice, !separate && !ftp);
       Listi::SetViewVisible(keepChoice, !confirmed && !ftp && !fat && !m->GetBool("skipOnly", false) && m->HasString("detail"));
       Listi::SetViewVisible(skipChoice, !confirmed && !fat);
-      replaceChoice->SetLabel(fat ? "Copy without attributes" : "Replace");
+      replaceChoice->SetLabel(fat ? B_TRANSLATE("Copy without attributes") : B_TRANSLATE("Replace"));
       abortChoice->SetLabel(m->GetBool("fatMove", false) ? "Cancel move" : fat ? "Cancel copy" : "Abort");
       Listi::SetViewVisible(previewChoice, m->GetBool("copyRulePreview", false));
       Listi::SetViewVisible(previewNewer, m->GetBool("copyRulePreview", false));
@@ -898,9 +903,9 @@ public:
         hasByteEstimate = false;
         bar->Reset();
         bar->SetMaxValue(1);
-        pause->SetLabel("Pause");
+        pause->SetLabel(B_TRANSLATE("Pause"));
         Listi::SetViewVisible(summary, false);
-        summary->SetText("Working. You can keep browsing.");
+        summary->SetText(B_TRANSLATE("Working. You can keep browsing."));
       }
       if (!activeOperation || operation != activeOperation)
         break;
@@ -930,7 +935,7 @@ public:
         if (hasByteEstimate)
           bar->Update(progress - bar->CurrentValue());
         BString s;
-        s << bytes << " bytes processed";
+        s << bytes << B_TRANSLATE(" bytes processed");
         processed->SetText(s.String());
         Listi::SetViewVisible(processed, bytes >= 0);
         if (hasByteEstimate)
@@ -1077,10 +1082,10 @@ private:
 class OperationWindow : public BWindow {
 public:
   OperationWindow(BWindow *owner, ProgressView *view, BMessenger browser)
-      : BWindow(BRect(0, 0, 775, 285), "Listi operations", B_TITLED_WINDOW,
+      : BWindow(BRect(0, 0, 775, 285), B_TRANSLATE("Listi operations"), B_TITLED_WINDOW,
                 B_CLOSE_ON_ESCAPE | B_AUTO_UPDATE_SIZE_LIMITS, owner->Workspaces()),
         view(view), browser(browser) {
-    restore = new BButton("restore browser", "Show browser", new BMessage(kRestoreCopyOwner));
+    restore = new BButton("restore browser", B_TRANSLATE("Show browser"), new BMessage(kRestoreCopyOwner));
     restore->SetTarget(browser);
     restore->Hide();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
@@ -1157,12 +1162,12 @@ OperationQueue::OperationQueue(BMessenger m)
   attentionRow = new BGroupView("operation attention", B_HORIZONTAL, 8);
   attentionText = new WrappedLabel("operation attention text", "");
   attentionRow->GroupLayout()->SetInsets(8, 4, 8, 4);
-  attentionOpen = new BButton("open operation details", "Open operations",
+  attentionOpen = new BButton("open operation details", B_TRANSLATE("Open operations"),
                               new BMessage(kOpenAttention));
   attentionDismiss =
-      new BButton("dismiss action notice", "Dismiss notice", nullptr);
+      new BButton("dismiss action notice", B_TRANSLATE("Dismiss notice"), nullptr);
   attentionRow->AddChild(attentionText);
-  attentionCorrect = new BButton("correct rename names", "Correct names…", nullptr);
+  attentionCorrect = new BButton("correct rename names", B_TRANSLATE("Correct names…"), nullptr);
   attentionRow->AddChild(attentionCorrect);
   attentionRow->AddChild(attentionOpen);
   attentionRow->AddChild(attentionDismiss);
@@ -1970,7 +1975,7 @@ void OperationQueue::RefreshAttention() {
   attentionText->SetMessage(hasNotice
                                 ? view->unreadNotices.front().entry.c_str()
                                 : view->summary->Text());
-  attentionOpen->SetLabel(decision ? "Review decision" : "Open operations");
+  attentionOpen->SetLabel(decision ? B_TRANSLATE("Review decision") : B_TRANSLATE("Open operations"));
   const bool canDismiss = hasNotice && view->unreadNotices.front().severity !=
                                            ProgressView::Severity::Decision;
   Listi::SetViewVisible(attentionDismiss, canDismiss);
@@ -2253,7 +2258,7 @@ void OperationQueue::Loop() {
     } else {
       title << verb << ": ";
       if (job.sources.size() > 1)
-        title << int32(job.sources.size()) << " selected items";
+        title << int32(job.sources.size()) << B_TRANSLATE(" selected items");
       else
         title << Listi::DisplayPathBytes(Listi::LocationLeaf(job.sources.empty() ? job.destination : job.sources.front())).c_str();
     }
@@ -2486,33 +2491,33 @@ void OperationQueue::Loop() {
     BString summary;
     summary << verb << ": ";
     if (result.copiedInsteadOfMoved) {
-      summary << result.completed << " moved, " << result.copiedInsteadOfMoved << " copied instead of moved ("
+      summary << result.completed << B_TRANSLATE(" moved, ") << result.copiedInsteadOfMoved << B_TRANSLATE(" copied instead of moved (")
               << (result.copiedInsteadOfMoved == 1 ? "original retained in place" : "originals retained in place")
               << "), ";
     } else {
       summary << progress.c_str() << ", ";
     }
-    summary << result.skipped << " skipped, " << int32(details.ErrorCount()) << " errors";
+    summary << result.skipped << B_TRANSLATE(" skipped, ") << int32(details.ErrorCount()) << B_TRANSLATE(" errors");
     if (!result.firstUnconfirmedStage.empty())
       summary << ". Temporary file cleanup unconfirmed; see Details.";
     BString brief(verb);
-    if (result.cancelled) brief << " cancelled";
+    if (result.cancelled) brief << B_TRANSLATE(" cancelled");
     brief << ": " << progress.c_str();
     if (result.copiedInsteadOfMoved)
-      brief << ", " << result.copiedInsteadOfMoved << " copied instead (original retained)";
-    brief << ", " << result.skipped << " skipped";
+      brief << ", " << result.copiedInsteadOfMoved << B_TRANSLATE(" copied instead (original retained)");
+    brief << ", " << result.skipped << B_TRANSLATE(" skipped");
     if (!undoCoverage.empty())
       brief << ". " << undoCoverage.c_str();
     done.AddString("briefResult", brief);
     if (result.partialCopies == 1)
       summary << ". 1 folder partially copied.";
     else if (result.partialCopies > 1)
-      summary << ". " << result.partialCopies << " folders partially copied.";
+      summary << ". " << result.partialCopies << B_TRANSLATE(" folders partially copied.");
     if (result.partialDeletions)
       summary << ". " << result.partialDeletions
               << (result.partialDeletions == 1 ? " folder partially deleted." : " folders partially deleted.");
     if (result.unconfirmedDeletions)
-      summary << ". Removal unconfirmed for " << result.unconfirmedDeletions << " entries. See Details.";
+      summary << ". Removal unconfirmed for " << result.unconfirmedDeletions << B_TRANSLATE(" entries. See Details.");
     if (result.bulkRenameRecoveryNeeded)
       summary << ". File history cleared. Check entry locations in the operation report.";
     else if (result.cancelled) {

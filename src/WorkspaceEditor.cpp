@@ -33,6 +33,11 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "WorkspaceEditor"
+
 
 namespace {
 constexpr uint32 kActionSelection = 'wasl';
@@ -152,7 +157,7 @@ class WorkspaceEditor : public BWindow {
   void UpdateActionButtons() {
     int32 index = actions->CurrentSelection();
     const bool legacy = !layout.toolbars.customized;
-    bankHint->SetText(legacy ? "Default file actions" : "Named toolbars are active. Edit their buttons on the Toolbars tab.");
+    bankHint->SetText(legacy ? B_TRANSLATE("Default file actions") : B_TRANSLATE("Named toolbars are active. Edit their buttons on the Toolbars tab."));
     add->SetEnabled(legacy && available->CurrentSelection() >= 0);
     remove->SetEnabled(legacy && index >= 0);
     earlier->SetEnabled(legacy && index > 0);
@@ -287,24 +292,24 @@ class WorkspaceEditor : public BWindow {
         profiles.Add(profileName->Text(), layout);
         RefreshProfiles(int32(items.size()) - 1);
         profileName->SetText("");
-        status->SetText("Profile created. Click Save to keep it.");
+        status->SetText(B_TRANSLATE("Profile created. Click Save to keep it."));
         break;
       case kLoadProfile:
         layout = items[selected].layout;
         ShowLayout();
         status->SetText(
-            "Profile loaded into the draft. Click Save to apply it.");
+            B_TRANSLATE("Profile loaded into the draft. Click Save to apply it."));
         break;
       case kUpdateProfile:
         profiles.Update(items[selected].name, layout);
-        status->SetText("Profile updated. Click Save to keep the change.");
+        status->SetText(B_TRANSLATE("Profile updated. Click Save to keep the change."));
         break;
       case kRenameProfile: {
         const std::string oldName = items[selected].name;
         profiles.Rename(oldName, profileName->Text());
         RefreshProfiles(selected);
         profileName->SetText("");
-        status->SetText("Profile renamed. Click Save to keep the change.");
+        status->SetText(B_TRANSLATE("Profile renamed. Click Save to keep the change."));
         break;
       }
       case kRemoveProfile: {
@@ -312,7 +317,7 @@ class WorkspaceEditor : public BWindow {
         profiles.Remove(name);
         RefreshProfiles(std::min(selected, int32(items.size()) - 1));
         status->SetText(
-            "Profile removed from the draft. Click Save to delete it.");
+            B_TRANSLATE("Profile removed from the draft. Click Save to delete it."));
         break;
       }
       }
@@ -347,7 +352,7 @@ class WorkspaceEditor : public BWindow {
       // Let the main window ask about unsaved documents without discarding our draft.
       Hide();
     } else {
-      status->SetText("Could not send workspace changes. Try again or cancel.");
+      status->SetText(B_TRANSLATE("Could not send workspace changes. Try again or cancel."));
     }
   }
 
@@ -360,24 +365,24 @@ class WorkspaceEditor : public BWindow {
     }
     available->SetInvocationMessage(new BMessage(kAddAction));
     actions->SetInvocationMessage(new BMessage(kRemoveAction));
-    add = new BButton("add action", "Add →", new BMessage(kAddAction));
+    add = new BButton("add action", B_TRANSLATE("Add →"), new BMessage(kAddAction));
     remove =
-        new BButton("remove action", "← Remove", new BMessage(kRemoveAction));
+        new BButton("remove action", B_TRANSLATE("← Remove"), new BMessage(kRemoveAction));
     earlier =
-        new BButton("move action up", "Move up", new BMessage(kActionEarlier));
-    later = new BButton("move action down", "Move down",
+        new BButton("move action up", B_TRANSLATE("Move up"), new BMessage(kActionEarlier));
+    later = new BButton("move action down", B_TRANSLATE("Move down"),
                         new BMessage(kActionLater));
 
-    fullBank = new BCheckBox("full action buttons", "Use full action buttons", nullptr);
+    fullBank = new BCheckBox("full action buttons", B_TRANSLATE("Use full action buttons"), nullptr);
     bankHint = new BStringView("action bank origin", "");
-    auto page = new BGroupView("Action buttons", B_VERTICAL);
+    auto page = new BGroupView(B_TRANSLATE("Action buttons"), B_VERTICAL);
     BLayoutBuilder::Group<>(page, B_VERTICAL, 8)
         .SetInsets(B_USE_WINDOW_SPACING)
         .Add(bankHint)
         .Add(fullBank)
         .AddGroup(B_HORIZONTAL, 8)
         .AddGroup(B_VERTICAL, 5)
-        .Add(new BStringView("available label", "Available actions"))
+        .Add(new BStringView("available label", B_TRANSLATE("Available actions")))
         .Add(ScrollList("available actions scroll", available))
         .End()
         .AddGroup(B_VERTICAL, 5)
@@ -387,7 +392,7 @@ class WorkspaceEditor : public BWindow {
         .AddGlue()
         .End()
         .AddGroup(B_VERTICAL, 5)
-        .Add(new BStringView("visible label", "Button order"))
+        .Add(new BStringView("visible label", B_TRANSLATE("Button order")))
         .Add(ScrollList("visible actions scroll", actions))
         .End()
         .AddGroup(B_VERTICAL, 5)
@@ -404,22 +409,22 @@ class WorkspaceEditor : public BWindow {
   BGroupView *ModulePage() {
     modeChoice=Choice("Workspace:",{"Tvískipt","Einn","Askr","Smiðja"});
     sizeChoice=Choice("Panel proportions:",{"Keep current sizes","Equal panels","Wider first panel","Wider second panel"});
-    showInspector=new BCheckBox("show inspector","Show inspector",nullptr);
-    showBank = new BCheckBox("show action buttons", "Show action buttons",
+    showInspector=new BCheckBox("show inspector",B_TRANSLATE("Show inspector"),nullptr);
+    showBank = new BCheckBox("show action buttons", B_TRANSLATE("Show action buttons"),
                              new BMessage(kShowBankChanged));
-    showCommand = new BCheckBox("Show command field", nullptr);
+    showCommand = new BCheckBox(B_TRANSLATE("Show command field"), nullptr;
     panelArrangement =
         Choice("File panel arrangement:", {"Side by side", "Stacked"});
     bankZone =
         Choice("Action buttons:", {"Below file panels", "Above file panels"});
     commandZone =
         Choice("Command field:", {"Below file panels", "Above file panels"});
-    commandZone->SetToolTip("This field runs a command in an external terminal. "
+    commandZone->SetToolTip(B_TRANSLATE("This field runs a command in an external terminal. ")
                            "Move the Listi CLI with its own position button.");
     previewZone =
         Choice("Preview position:", {"After file panels", "Before file panels"});
     previewZone->SetToolTip(
-        "After means right (side by side) or bottom (stacked).");
+        B_TRANSLATE("After means right (side by side) or bottom (stacked)."));
     treeZone = Choice("Navigation sidebar side:",
                       {"Left within panel", "Right within panel"});
     filterZone = Choice("Name filter:", {"Above file list", "Below file list"});
@@ -433,11 +438,11 @@ class WorkspaceEditor : public BWindow {
     rightSidebar = Choice("Smiðja second sidebar:", sidebarChoices);
     adaptive =
         new BCheckBox("adaptive workspace",
-                      "Wrap full action buttons in narrow windows", nullptr);
+                      B_TRANSLATE("Wrap full action buttons in narrow windows"), nullptr);
     adaptive->SetToolTip(
-        "Uses three columns and shorter button labels without moving panels.");
+        B_TRANSLATE("Uses three columns and shorter button labels without moving panels."));
 
-    auto page = new BGroupView("Modules", B_VERTICAL);
+    auto page = new BGroupView(B_TRANSLATE("Modules"), B_VERTICAL);
     auto choices = BLayoutBuilder::Group<>(page, B_VERTICAL, 8)
                        .SetInsets(B_USE_WINDOW_SPACING)
                        .AddGroup(B_HORIZONTAL, 15)
@@ -465,27 +470,27 @@ class WorkspaceEditor : public BWindow {
     profileList->SetInvocationMessage(new BMessage(kLoadProfile));
     profileList->SetTarget(this);
     profileName =
-        new BTextControl("profile name", "Profile name:", "", nullptr);
+        new BTextControl("profile name", B_TRANSLATE("Profile name:"), "", nullptr);
     profileName->TextView()->SetMaxBytes(128);
     auto addProfile =
-        new BButton("create profile", "Create", new BMessage(kAddProfile));
+        new BButton("create profile", B_TRANSLATE("Create"), new BMessage(kAddProfile));
     loadProfile =
-        new BButton("load profile", "Load", new BMessage(kLoadProfile));
+        new BButton("load profile", B_TRANSLATE("Load"), new BMessage(kLoadProfile));
     updateProfile =
-        new BButton("update profile", "Update", new BMessage(kUpdateProfile));
+        new BButton("update profile", B_TRANSLATE("Update"), new BMessage(kUpdateProfile));
     renameProfile =
-        new BButton("rename profile", "Rename", new BMessage(kRenameProfile));
+        new BButton("rename profile", B_TRANSLATE("Rename"), new BMessage(kRenameProfile));
     removeProfile =
-        new BButton("delete profile", "Delete", new BMessage(kRemoveProfile));
-    addProfile->SetToolTip("Save the current draft as a new named profile.");
+        new BButton("delete profile", B_TRANSLATE("Delete"), new BMessage(kRemoveProfile));
+    addProfile->SetToolTip(B_TRANSLATE("Save the current draft as a new named profile."));
     loadProfile->SetToolTip(
-        "Replace the current draft with the selected profile.");
+        B_TRANSLATE("Replace the current draft with the selected profile."));
     updateProfile->SetToolTip(
-        "Replace the selected profile's layout with this draft.");
+        B_TRANSLATE("Replace the selected profile's layout with this draft."));
     renameProfile->SetToolTip(
-        "Give the selected profile the name entered above.");
+        B_TRANSLATE("Give the selected profile the name entered above."));
 
-    auto page = new BGroupView("Profiles", B_VERTICAL);
+    auto page = new BGroupView(B_TRANSLATE("Profiles"), B_VERTICAL);
     BLayoutBuilder::Group<>(page, B_VERTICAL, 8)
         .SetInsets(B_USE_WINDOW_SPACING)
         .Add(ScrollList("profiles scroll", profileList))
@@ -506,7 +511,7 @@ class WorkspaceEditor : public BWindow {
 
 public:
   WorkspaceEditor(BMessenger owner, const Preferences &prefs, bool showModules)
-      : BWindow(BRect(0, 0, 625, 430), "Customize workspace", B_MODAL_WINDOW,
+      : BWindow(BRect(0, 0, 625, 430), B_TRANSLATE("Customize workspace"), B_MODAL_WINDOW,
                 B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS |
                     B_NOT_ZOOMABLE),
         target(owner), layout(prefs.CaptureLayout()), profiles(prefs.profiles) {
@@ -517,16 +522,16 @@ public:
     originalAction = prefs.selectionAction;
     library=SelectionLibrary(originalAction);
     activeAction=library.empty()?-1:0;
-    actionChoice=new BMenuField("saved actions","Saved action:",new BPopUpMenu("actions"));
-    auto userPage = new BGroupView("Selection action", B_VERTICAL);
-    actionName = new BTextControl("action name", "Button name:", originalAction.GetString("label", ""), nullptr);
-    actionPath = new BTextControl("action path", "Application:", originalAction.GetString("path", ""), nullptr);
+    actionChoice=new BMenuField("saved actions",B_TRANSLATE("Saved action:"),new BPopUpMenu("actions"));
+    auto userPage = new BGroupView(B_TRANSLATE("Selection action"), B_VERTICAL);
+    actionName = new BTextControl("action name", B_TRANSLATE("Button name:"), originalAction.GetString("label", ""), nullptr);
+    actionPath = new BTextControl("action path", B_TRANSLATE("Application:"), originalAction.GetString("path", ""), nullptr);
     BLayoutBuilder::Group<>(userPage, B_VERTICAL, 8).SetInsets(B_USE_WINDOW_SPACING)
         .Add(actionChoice).Add(actionName).Add(actionPath)
-        .Add(new BButton("choose application", "Choose application…", new BMessage('uapk')))
-        .Add(new BButton("new selection action","New action",new BMessage('uane')))
-        .Add(new BButton("keep selection action","Keep in draft",new BMessage('uake')))
-        .Add(new BButton("remove selection action", "Remove action", new BMessage('uarm'))).AddGlue();
+        .Add(new BButton("choose application", B_TRANSLATE("Choose application…"), new BMessage('uapk')))
+        .Add(new BButton("new selection action",B_TRANSLATE("New action"),new BMessage('uane')))
+        .Add(new BButton("keep selection action",B_TRANSLATE("Keep in draft"),new BMessage('uake')))
+        .Add(new BButton("remove selection action", B_TRANSLATE("Remove action"), new BMessage('uarm'))).AddGlue();
     tabs->AddTab(userPage);
     barEditor=new ToolbarEditor(layout,library);tabs->AddTab(barEditor);
     ShowAction();
@@ -535,8 +540,8 @@ public:
     status = new BStringView("workspace status", "");
     status->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     status->SetTruncation(B_TRUNCATE_END);
-    auto reset = new BButton("Reset layout", new BMessage(kReset));
-    reset->SetToolTip("Restore the default layout without deleting profiles.");
+    auto reset = new BButton(B_TRANSLATE("Reset layout"), new BMessage(kReset));
+    reset->SetToolTip(B_TRANSLATE("Restore the default layout without deleting profiles."));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
         .SetInsets(B_USE_WINDOW_SPACING)
         .Add(workspaceLabel)
@@ -544,11 +549,11 @@ public:
         .Add(status)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(reset)
-        .Add(new BButton("undo layout", "Undo layout change",new BMessage('tbun')))
+        .Add(new BButton("undo layout", B_TRANSLATE("Undo layout change"),new BMessage('tbun')))
         .AddGlue()
-        .Add(new BButton("cancel workspace", "Cancel",
+        .Add(new BButton("cancel workspace", B_TRANSLATE("Cancel"),
                          new BMessage(B_QUIT_REQUESTED)))
-        .Add(new BButton("save workspace", "Save", new BMessage(kSave)))
+        .Add(new BButton("save workspace", B_TRANSLATE("Save"), new BMessage(kSave)))
         .End();
     GetLayout()->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
@@ -564,7 +569,7 @@ public:
         Quit();
       } else if (message->what == kWorkspaceEditRejected || message->what == B_NO_REPLY) {
         awaitingApply = false;
-        status->SetText("Workspace changes were not applied. Your draft is still open.");
+        status->SetText(B_TRANSLATE("Workspace changes were not applied. Your draft is still open."));
         Show();
         Activate();
       } else if (message->what != kSave) {
@@ -578,7 +583,7 @@ public:
          message->what == kAddProfile || message->what == kUpdateProfile ||
          message->what == kReset || message->what == 'tbun')) {
       tabs->Select(4);
-      status->SetText("Create or cancel the new toolbar first.");
+      status->SetText(B_TRANSLATE("Create or cancel the new toolbar first."));
       return;
     }
     switch (message->what) {
@@ -591,7 +596,7 @@ public:
           for(size_t i=0;i<library.size();++i)if(library[i].GetInt64("id",0)==id)activeAction=i;
         }
         ShowAction();
-        status->SetText("Draft only. Save to apply changes.");
+        status->SetText(B_TRANSLATE("Draft only. Save to apply changes."));
       } catch(const std::exception &e){status->SetText(e.what());}
       break;
     case 'tbun':
@@ -664,7 +669,7 @@ public:
       ReadModules();previousLayout=layout;
       layout = WorkspaceLayout();
       ShowLayout();
-      status->SetText("Default layout restored in draft. Profiles unchanged.");
+      status->SetText(B_TRANSLATE("Default layout restored in draft. Profiles unchanged."));
       break;
     case kSave:
       Save();

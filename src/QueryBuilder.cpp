@@ -16,6 +16,11 @@
 #include <charconv>
 #include <sstream>
 #include <stdexcept>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "QueryBuilder"
+
 
 namespace Listi {
 namespace {
@@ -33,23 +38,23 @@ int64_t Megabytes(const std::string &text) {
 }
 }
 QueryBuilder::QueryBuilder() : BGroupView("query builder", B_VERTICAL, 4) {
-  phrase = new BTextControl("query phrase", "Describe:", example, new BMessage(kReview));
+  phrase = new BTextControl("query phrase", B_TRANSLATE("Describe:"), example, new BMessage(kReview));
   phrase->TextView()->SetMaxBytes(255);
   phrase->SetModificationMessage(new BMessage(kPhraseChanged));
-  review = new BButton("review phrase", "Interpret phrase", new BMessage(kReview));
-  type = new BTextControl("query MIME", "MIME family:", "", nullptr);
-  threshold = new BTextControl("query threshold", "Larger than (MB):", "", nullptr);
-  from = new BTextControl("query from", "Modified from:", "", nullptr);
-  through = new BTextControl("query through", "Modified through:", "", nullptr);
-  preview = new BButton("preview built query", "Preview matches", new BMessage(kPreviewBuiltQuery));
-  discard = new BButton("discard similar", "Discard suggestion", new BMessage(kDiscardSimilar));
+  review = new BButton("review phrase", B_TRANSLATE("Interpret phrase"), new BMessage(kReview));
+  type = new BTextControl("query MIME", B_TRANSLATE("MIME family:"), "", nullptr);
+  threshold = new BTextControl("query threshold", B_TRANSLATE("Larger than (MB):"), "", nullptr);
+  from = new BTextControl("query from", B_TRANSLATE("Modified from:"), "", nullptr);
+  through = new BTextControl("query through", B_TRANSLATE("Modified through:"), "", nullptr);
+  preview = new BButton("preview built query", B_TRANSLATE("Preview matches"), new BMessage(kPreviewBuiltQuery));
+  discard = new BButton("discard similar", B_TRANSLATE("Discard suggestion"), new BMessage(kDiscardSimilar));
   feedback = new BStringView("query builder status", "");
   feedback->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
   feedback->SetTruncation(B_TRUNCATE_END);
-  units = new BStringView("query units", "1 MB = 1,000,000 bytes. Local modification dates are inclusive.");
+  units = new BStringView("query units", B_TRANSLATE("1 MB = 1,000,000 bytes. Local modification dates are inclusive."));
   phraseControls = new BGroupView(B_VERTICAL, 4);
   BLayoutBuilder::Group<>(phraseControls, B_VERTICAL, 4)
-      .Add(new BStringView("phrase syntax", "images / audio / videos from last year over N MB"))
+      .Add(new BStringView("phrase syntax", B_TRANSLATE("images / audio / videos from last year over N MB")))
       .Add(phrase).Add(review);
   BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
       .Add(phraseControls).Add(type).Add(threshold).Add(units)
@@ -82,10 +87,10 @@ void QueryBuilder::SimilarMode(bool enabled) {
     discard->Hide();
     phraseControls->Show();
   }
-  type->SetLabel(enabled ? "Exact MIME type:" : "MIME family:");
+  type->SetLabel(enabled ? B_TRANSLATE("Exact MIME type:") : B_TRANSLATE("MIME family:"));
   threshold->SetLabel(enabled ? "Exact size (bytes):" : "Larger than (MB):");
-  units->SetText(enabled ? "Blank criteria are omitted. Dates are local modification dates."
-                         : "1 MB = 1,000,000 bytes. Local modification dates are inclusive.");
+  units->SetText(enabled ? B_TRANSLATE("Blank criteria are omitted. Dates are local modification dates.")
+                         : B_TRANSLATE("1 MB = 1,000,000 bytes. Local modification dates are inclusive."));
 }
 namespace {
 bool ExactMime(const std::string &mime) {
@@ -126,7 +131,7 @@ void QueryBuilder::DiscardSuggestion() {
   SimilarMode(false);
   reviewed.clear();
   EnableDraft(false);
-  feedback->SetText("Interpret a phrase to review its criteria.");
+  feedback->SetText(B_TRANSLATE("Interpret a phrase to review its criteria."));
   feedback->SetToolTip(feedback->Text());
 }
 
@@ -135,7 +140,7 @@ void QueryBuilder::MessageReceived(BMessage *message) {
     if (!similar && reviewed != phrase->Text()) {
       reviewed.clear();
       EnableDraft(false);
-      feedback->SetText("Interpret the phrase to review its criteria.");
+      feedback->SetText(B_TRANSLATE("Interpret the phrase to review its criteria."));
     }
     return;
   }
@@ -162,11 +167,11 @@ void QueryBuilder::MessageReceived(BMessage *message) {
     const auto year = std::to_string(local.tm_year + 1900 - 1);
     reviewed = phrase->Text();
     EnableDraft(true);
-    type->SetText(kind == "images" ? "image/*" : kind == "videos" ? "video/*" : "audio/*");
+    type->SetText(kind == "images" ? B_TRANSLATE("image/*") : kind == "videos" ? B_TRANSLATE("video/*") : B_TRANSLATE("audio/*"));
     threshold->SetText(amount.c_str());
     from->SetText((year + "-01-01").c_str());
     through->SetText((year + "-12-31").c_str());
-    feedback->SetText("Review or edit the criteria, then preview.");
+    feedback->SetText(B_TRANSLATE("Review or edit the criteria, then preview."));
   } catch (const std::exception &error) {
     reviewed.clear();
     EnableDraft(false);

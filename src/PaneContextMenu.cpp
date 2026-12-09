@@ -27,6 +27,11 @@
 #include <stdexcept>
 #include <sys/stat.h>
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PaneContextMenu"
+
 
 namespace Listi {
 
@@ -230,7 +235,7 @@ PaneContextMenuResult RunPaneContextMenu(
   }
   if (action == kCopyPaths || action == kCopyNames || action == kCopyRelative) {
     CopySelectionText(action, selected, folder);
-    pane.ShowStatus("Selection copied as text.");
+    pane.ShowStatus(B_TRANSLATE("Selection copied as text."));
     return {};
   }
   if (action == kRestoreSidebar) {

@@ -13,6 +13,11 @@
 #include <memory>
 #include <thread>
 #include <vector>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "MusicAttributeWindow"
+
 
 namespace Listi {
 namespace {
@@ -31,7 +36,7 @@ class MusicAttributeWindow final : public BWindow {
 public:
   MusicAttributeWindow(BWindow& parent, BMessenger pane, const std::string& path,
                        std::shared_ptr<MusicAttributeWrite> preview)
-      : BWindow(BRect(0, 0, 690, 260), "Listi: Write music attributes", B_TITLED_WINDOW_LOOK,
+      : BWindow(BRect(0, 0, 690, 260), B_TRANSLATE("Listi: Write music attributes"), B_TITLED_WINDOW_LOOK,
                 B_MODAL_SUBSET_WINDOW_FEEL, B_AUTO_UPDATE_SIZE_LIMITS),
         preview(std::move(preview)), pane(pane),
         folder(std::filesystem::path(path).parent_path().string()) {
@@ -39,9 +44,9 @@ public:
     auto grid = layout.SetInsets(B_USE_WINDOW_SPACING)
         .Add(Value("write target", DisplayPathBytes(path)))
         .AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING);
-    grid.Add(new BStringView(nullptr, "Tracker attribute"), 0, 0)
-        .Add(new BStringView(nullptr, "Current file value"), 1, 0)
-        .Add(new BStringView(nullptr, "Accepted in Listi"), 2, 0)
+    grid.Add(new BStringView(nullptr, B_TRANSLATE("Tracker attribute")), 0, 0)
+        .Add(new BStringView(nullptr, B_TRANSLATE("Current file value")), 1, 0)
+        .Add(new BStringView(nullptr, B_TRANSLATE("Accepted in Listi")), 2, 0)
         .SetColumnWeight(0, 0).SetColumnWeight(1, 1).SetColumnWeight(2, 1);
     int32 row = 1;
     for (const auto& field : this->preview->Fields()) {
@@ -60,8 +65,8 @@ public:
         : hasChanges ? "Select the fields to write. Embedded audio tags will not change."
                      : "No accepted fields are available to change.";
     status = Value("write status", message);
-    close = new BButton("cancel write", "Cancel", new BMessage(B_QUIT_REQUESTED));
-    write = new BButton("write fields", "Write selected fields", new BMessage(kWrite));
+    close = new BButton("cancel write", B_TRANSLATE("Cancel"), new BMessage(B_QUIT_REQUESTED));
+    write = new BButton("write fields", B_TRANSLATE("Write selected fields"), new BMessage(kWrite));
     write->SetEnabled(false);
     grid.End().AddGlue().Add(status)
         .AddGroup(B_HORIZONTAL).AddGlue().Add(close).Add(write).End();
@@ -132,7 +137,7 @@ private:
   void Finish(const std::string& text) {
     writing = false;
     Status(text);
-    close->SetLabel("Close");
+    close->SetLabel(B_TRANSLATE("Close"));
     close->SetEnabled(true);
     // Some fields may have been written before an error. Refresh, but never
     // allow retrying against a preview whose original values may now be stale.

@@ -21,6 +21,11 @@
 #include <TextControl.h>
 #include <TextView.h>
 #include <Window.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "WorkspaceToolbar"
+
 
 namespace Listi {
 
@@ -30,7 +35,7 @@ WorkspaceToolbar::WorkspaceToolbar(BWindow &window, MainWindowMenu &menu,
       fTop(new BGroupView(B_VERTICAL, 5)),
       fBottom(new BGroupView(B_VERTICAL, 5)),
       fBank(new FunctionButtonBank(menu)),
-      fCommand(new BTextControl("Command:", "", nullptr)) {
+      fCommand(new BTextControl(B_TRANSLATE("Command:"), "", nullptr)) {
   fTop->SetName("top workspace tools");
   fTop->GroupLayout()->SetInsets(8, 4, 8, 4);
   fBottom->SetName("bottom workspace tools");
@@ -38,7 +43,7 @@ WorkspaceToolbar::WorkspaceToolbar(BWindow &window, MainWindowMenu &menu,
   fCommand->TextView()->AddFilter(
       new ExplicitSubmit(BMessenger(&window), BMessage(kCommand)));
   fCommand->SetToolTip(
-      "Runs a shell command in the active directory using Terminal.");
+      B_TRANSLATE("Runs a shell command in the active directory using Terminal."));
   fBottom->AddChild(fBank);
   fBottom->AddChild(fCommand);
   fSelection = new BButton("user selection action", "", nullptr);

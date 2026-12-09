@@ -22,6 +22,11 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "SpokenWindow"
+
 
 namespace Listi {
 namespace {
@@ -349,15 +354,15 @@ public:
     auto* partScroll = new AdaptiveScrollView("spoken parts scroll", parts, true);
     groupScroll->SetExplicitMinSize(BSize(210,120));
     partScroll->SetExplicitMinSize(BSize(255,120));
-    timeField = new BTextControl("spoken time", "Time in file:", "0:00:00", nullptr);
-    timeField->SetToolTip("Absolute file time. Enter seconds, m:ss or h:mm:ss.");
-    play = new BButton("spoken play", "Play from time", new BMessage(kPlay));
+    timeField = new BTextControl("spoken time", B_TRANSLATE("Time in file:"), "0:00:00", nullptr);
+    timeField->SetToolTip(B_TRANSLATE("Absolute file time. Enter seconds, m:ss or h:mm:ss."));
+    play = new BButton("spoken play", B_TRANSLATE("Play from time"), new BMessage(kPlay));
     pause = new BButton("spoken pause", mode ? "Pause" : "Pause and save", new BMessage(kPause));
-    save = new BButton("spoken save", "Save bookmark", new BMessage(kSave));
+    save = new BButton("spoken save", B_TRANSLATE("Save bookmark"), new BMessage(kSave));
     toggle = new BButton("spoken toggle", mode ? "Mark played" : "Mark finished", new BMessage(kToggle));
-    reset = new BButton("spoken reset", "Reset to not started", new BMessage(kReset));
+    reset = new BButton("spoken reset", B_TRANSLATE("Reset to not started"), new BMessage(kReset));
     summary = new BStringView("spoken selection", "");
-    status = new BStringView("spoken status", "Reading local audio…");
+    status = new BStringView("spoken status", B_TRANSLATE("Reading local audio…"));
     summary->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED,B_SIZE_UNSET));
     status->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED,B_SIZE_UNSET));
     summary->SetExplicitMinSize(BSize(1,B_SIZE_UNSET));

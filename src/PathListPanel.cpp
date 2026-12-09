@@ -12,6 +12,11 @@
 #include <Window.h>
 #include <atomic>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PathListPanel"
+
 
 namespace Listi {
 namespace {
@@ -33,15 +38,15 @@ public:
   PathListPanel(BMessenger owner, int32 pane, SearchHit file, std::string root, PathListFormat encoding, std::optional<std::string> text, bool commandInput)
       : BGroupView("imported path list", B_VERTICAL), list(std::move(file)), folder(std::move(root)), format(encoding), inputText(std::move(text)), fromStdin(commandInput) {
     rows = new SearchResultsView(owner, pane, true);
-    status = new WrappedLabel("import status", "Reading path list…");
+    status = new WrappedLabel("import status", B_TRANSLATE("Reading path list…"));
     problems = new BTextView("import problems");
     problems->MakeEditable(false);
     scroll = new BScrollView("unresolved entries", problems, 0, false, true);
     scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 100));
     scroll->Hide();
-    show = new BButton("Show original", new BMessage(kShowSearchResult));
+    show = new BButton(B_TRANSLATE("Show original"), new BMessage(kShowSearchResult));
     show->SetEnabled(false);
-    copy = new BButton("Copy references", new BMessage('ipcp'));
+    copy = new BButton(B_TRANSLATE("Copy references"), new BMessage('ipcp'));
     copy->SetEnabled(false);
     BMessage *dismiss = new BMessage(kClosePanelPage);
     dismiss->AddInt32("pane", pane);

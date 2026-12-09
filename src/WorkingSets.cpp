@@ -14,6 +14,11 @@
 #include <TextView.h>
 #include <mutex>
 #include <stdexcept>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "WorkingSets"
+
 
 namespace Listi {
 namespace {
@@ -98,7 +103,7 @@ class SetDialog : public BWindow {
           (count == 1 ? " new window." : " new windows.") +
           " Your current windows stay open." + folders;
     }
-    accept->SetLabel(queued > 0 ? "Open remaining windows" : "Open windows");
+    accept->SetLabel(queued > 0 ? B_TRANSLATE("Open remaining windows") : B_TRANSLATE("Open windows"));
     accept->SetEnabled(count > queued);
     preview->SetText(summary.c_str());
     preview->ScrollTo(0, 0);
@@ -161,7 +166,7 @@ public:
     auto group = BLayoutBuilder::Group<>(this, B_VERTICAL);
     group.SetInsets(B_USE_WINDOW_SPACING);
     if (save) {
-      name = new BTextControl("set name", "Working set name:", "", nullptr);
+      name = new BTextControl("set name", B_TRANSLATE("Working set name:"), "", nullptr);
       name->TextView()->SetMaxBytes(120);
       group.Add(name);
     }
@@ -179,7 +184,7 @@ public:
       Preview();
     }
     group.AddGroup(B_HORIZONTAL).AddGlue()
-      .Add(new BButton("Cancel", new BMessage(B_QUIT_REQUESTED))).Add(accept).End();
+      .Add(new BButton(B_TRANSLATE("Cancel"), new BMessage(B_QUIT_REQUESTED))).Add(accept).End();
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     CenterIn(owner.Frame());
     MoveOnScreen();
@@ -202,7 +207,7 @@ public:
     } catch (const std::exception &error) {
       if (!saving)
         Preview();
-      (new BAlert("Working set", error.what(), "Close"))->Go(nullptr);
+      (new BAlert("Working set", error.what(), B_TRANSLATE("Close")))->Go(nullptr);
     }
   }
 };
@@ -255,7 +260,7 @@ void ShowWorkingSets(WorkingWindow &owner, bool saving, BrowserOpener open, cons
     }
     (new SetDialog(owner, saving, std::move(open), std::move(store), initial))->Show();
   } catch (const std::exception &error) {
-    (new BAlert("Working set", error.what(), "Close"))->Go(nullptr);
+    (new BAlert("Working set", error.what(), B_TRANSLATE("Close")))->Go(nullptr);
   }
 }
 }

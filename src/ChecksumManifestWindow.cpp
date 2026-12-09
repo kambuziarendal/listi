@@ -28,6 +28,11 @@
 #include <limits>
 #include <string_view>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "ChecksumManifestWindow"
+
 
 namespace Listi {
 namespace {
@@ -52,12 +57,12 @@ uint64_t ParsePartSize(std::string_view input) {
 
 const char *ResultName(ChecksumStatus status) {
   switch (status) {
-  case ChecksumStatus::Match: return "Match";
-  case ChecksumStatus::Changed: return "Changed";
-  case ChecksumStatus::Missing: return "Missing";
-  case ChecksumStatus::Unreadable: return "Unreadable";
+  case ChecksumStatus::Match: return B_TRANSLATE("Match")
+  case ChecksumStatus::Changed: return B_TRANSLATE("Changed")
+  case ChecksumStatus::Missing: return B_TRANSLATE("Missing")
+  case ChecksumStatus::Unreadable: return B_TRANSLATE("Unreadable")
   }
-  return "Unknown";
+  return B_TRANSLATE("Unknown")
 }
 
 std::string DisplayName(const std::string &name) {
@@ -93,13 +98,13 @@ ChecksumFormat FormatFor(uint32 action) {
 
 const char *TitleFor(uint32 action) {
   switch (action) {
-  case kReceipt: return "Save copy receipt";
-  case kCreateChecksumManifest: return "Create SHA-256 manifest";
-  case kVerifyChecksumManifest: return "Verify SHA-256 manifest";
-  case kCreateSfvManifest: return "Create SFV manifest";
-  case kVerifySfvManifest: return "Verify SFV manifest";
-  case kSplitFile: return "Split file";
-  case kCombineParts: return "Combine file parts";
+  case kReceipt: return B_TRANSLATE("Save copy receipt")
+  case kCreateChecksumManifest: return B_TRANSLATE("Create SHA-256 manifest")
+  case kVerifyChecksumManifest: return B_TRANSLATE("Verify SHA-256 manifest")
+  case kCreateSfvManifest: return B_TRANSLATE("Create SFV manifest")
+  case kVerifySfvManifest: return B_TRANSLATE("Verify SFV manifest")
+  case kSplitFile: return B_TRANSLATE("Split file")
+  case kCombineParts: return B_TRANSLATE("Combine file parts")
   default: throw std::runtime_error("Unknown file action.");
   }
 }
@@ -113,9 +118,9 @@ class ManifestWindow : public BWindow {
   void UpdatePartPlan() {
     const auto size = ParsePartSize(partSize->Text());
     if (!size)
-      partPlan->SetText("Enter a positive whole part size in B, KiB or MiB.");
+      partPlan->SetText(B_TRANSLATE("Enter a positive whole part size in B, KiB or MiB."));
     else if (listedSize < 0)
-      partPlan->SetText("Part count unknown: no listed source size.");
+      partPlan->SetText(B_TRANSLATE("Part count unknown: no listed source size."));
     else {
       const auto count = CountFileParts(listedSize, size);
       const auto text = count > MaxParts
@@ -155,14 +160,14 @@ class ManifestWindow : public BWindow {
   void Start(const std::string &manifest, NodeIdentity expectedFolder = {}) {
     if (worker.joinable()) return;
     if (manifest.empty() || manifest.front() != '/') {
-      summary->SetText("Enter the full local path.");
+      summary->SetText(B_TRANSLATE("Enter the full local path."));
       return;
     }
     uint64_t bytesPerPart = 0;
     if (partSize) {
       bytesPerPart = ParsePartSize(partSize->Text());
       if (!bytesPerPart) {
-        summary->SetText("Enter a positive whole part size in B, KiB or MiB.");
+        summary->SetText(B_TRANSLATE("Enter a positive whole part size in B, KiB or MiB."));
         return;
       }
     }
@@ -207,9 +212,9 @@ class ManifestWindow : public BWindow {
       });
       ++active;
       Controls(false);
-      if (action == kSplitFile) summary->SetText("Writing and hashing parts…");
-      else if (action == kCombineParts) summary->SetText("Combining and verifying parts…");
-      else summary->SetText(hasDestination ? "Hashing selected files…" : "Checking manifest entries…");
+      if (action == kSplitFile) summary->SetText(B_TRANSLATE("Writing and hashing parts…"));
+      else if (action == kCombineParts) summary->SetText(B_TRANSLATE("Combining and verifying parts…"));
+      else summary->SetText(hasDestination ? B_TRANSLATE("Hashing selected files…") : B_TRANSLATE("Checking manifest entries…"));
     } catch (const std::exception &failure) {
       summary->SetText(failure.what());
     }
@@ -247,7 +252,7 @@ class ManifestWindow : public BWindow {
     } else if (action == kSplitFile) {
       summary->SetText(("Saved " + std::to_string(partCount) + " parts and manifest.listi-parts.").c_str());
     } else if (action == kCombineParts) {
-      summary->SetText("Saved new file. Combined SHA-256 matches the original.");
+      summary->SetText(B_TRANSLATE("Saved new file. Combined SHA-256 matches the original."));
     } else if (action == kReceipt) {
       std::string note = receipt.saved ? "Saved receipt for " + std::to_string(receipt.saved) + " files."
                                        : "No verifiable deliveries; no receipt saved.";
@@ -299,24 +304,24 @@ public:
     path = new BTextControl("manifest path", label, initial.c_str(), nullptr);
     summary = new BStringView("manifest status", "");
     run = new BButton("manifest run", button, new BMessage(kRun));
-    cancel = new BButton("manifest cancel", "Cancel", new BMessage(kStop));
+    cancel = new BButton("manifest cancel", B_TRANSLATE("Cancel"), new BMessage(kStop));
     auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, 8);
     layout.SetInsets(B_USE_WINDOW_INSETS);
     if (hasDestination) {
       path->SetModificationMessage(new BMessage(kEdited));
-      browse = new BButton("manifest browse", "Browse…", new BMessage(kBrowse));
+      browse = new BButton("manifest browse", B_TRANSLATE("Browse…"), new BMessage(kBrowse));
       layout.AddGroup(B_HORIZONTAL, 6).Add(path).Add(browse).End();
       if (action == kReceipt) {
-        summary->SetText("Recheck delivered files and save a new manifest in the copy destination.");
+        summary->SetText(B_TRANSLATE("Recheck delivered files and save a new manifest in the copy destination."));
       } else if (action == kSplitFile) {
-        partSize = new BTextControl("part size", "Part size (B, KiB, MiB):", "1048576", nullptr);
+        partSize = new BTextControl("part size", B_TRANSLATE("Part size (B, KiB, MiB):"), "1048576", nullptr);
         partSize->SetModificationMessage(new BMessage(kPartPlan));
         partPlan = new BStringView("file parts preview", "");
         layout.Add(partSize).Add(partPlan);
         UpdatePartPlan();
-        summary->SetText("Choose a new folder for the numbered parts and their manifest.");
+        summary->SetText(B_TRANSLATE("Choose a new folder for the numbered parts and their manifest."));
       } else if (action == kCombineParts) {
-        summary->SetText("Choose a new filename for the verified contents.");
+        summary->SetText(B_TRANSLATE("Choose a new filename for the verified contents."));
       } else {
         summary->SetText((std::to_string(sources.size()) +
             " selected. Choose a new file in their folder or a common parent.").c_str());
@@ -333,9 +338,9 @@ public:
       table->AddColumn(new BStringColumn("Result", resultWidth, 70, 300, B_TRUNCATE_END), 1);
       table->AddColumn(new BStringColumn("Details", 290, 100, 2000, B_TRUNCATE_END), 2);
       if (VerifyingManifest(action)) {
-        hideMatches = new BCheckBox("Hide matching entries", new BMessage(kFilterResults));
+        hideMatches = new BCheckBox(B_TRANSLATE("Hide matching entries"), new BMessage(kFilterResults));
         hideMatches->SetEnabled(false);
-        copyExceptions = new BButton("copy manifest exceptions", "Copy exception report", new BMessage(kCopyExceptions));
+        copyExceptions = new BButton("copy manifest exceptions", B_TRANSLATE("Copy exception report"), new BMessage(kCopyExceptions));
         copyExceptions->SetEnabled(false);
         layout.AddGroup(B_HORIZONTAL).Add(hideMatches).Add(copyExceptions).AddGlue().End();
         // Keep File and Result visible together, with room for the list margin
@@ -361,7 +366,7 @@ public:
     if (!worker.joinable()) return true;
     closing = true;
     stopped = true;
-    summary->SetText("Cancelling before closing…");
+    summary->SetText(B_TRANSLATE("Cancelling before closing…"));
     return false;
   }
   void MessageReceived(BMessage *msg) override {
@@ -382,7 +387,7 @@ public:
           }
           PutClipboardText(report);
         } catch (const std::exception &failure) {
-          (new BAlert("Copy exception report", failure.what(), "Close"))->Go(nullptr);
+          (new BAlert("Copy exception report", failure.what(), B_TRANSLATE("Close")))->Go(nullptr);
         }
       }
       return;
@@ -391,12 +396,12 @@ public:
       return;
     case kEdited:
       if (hasDestination && !worker.joinable())
-        summary->SetText("Choose a new name; existing files and folders are not replaced.");
+        summary->SetText(B_TRANSLATE("Choose a new name; existing files and folders are not replaced."));
       return;
     case kStop:
       if (worker.joinable()) {
         stopped = true;
-        summary->SetText("Cancelling…");
+        summary->SetText(B_TRANSLATE("Cancelling…"));
       }
       return;
     case kDone: Finish(); return;
@@ -424,7 +429,7 @@ public:
       node_ref expected;
       if (BDirectory(&directory).GetNodeRef(&expected) != B_OK ||
           chosen.Append(leaf) != B_OK) {
-        summary->SetText("The chosen folder is no longer available.");
+        summary->SetText(B_TRANSLATE("The chosen folder is no longer available."));
         return;
       }
       path->SetText(chosen.Path());

@@ -18,6 +18,11 @@
 #include <array>
 #include <memory>
 #include <stdexcept>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "MediaFolderKindWindow"
+
 
 namespace Listi {
 namespace {
@@ -136,7 +141,7 @@ class MediaFolderWindow : public BWindow {
     writing = false;
     ShowBooks(std::atomic_load(&review->snapshot));
     if (!displayed) {
-      saved->SetText("Saved type: Not verified");
+      saved->SetText(B_TRANSLATE("Saved type: Not verified"));
       status->SetText(result.GetString("error", "Cannot show every book. Reopen the folder to try again."));
       Disable();
       return;
@@ -159,13 +164,13 @@ class MediaFolderWindow : public BWindow {
       buttons[i]->SetEnabled(displayed->Allows(choices[i]));
     remove->SetEnabled(displayed->Allows(Kind::None));
     const char *openLabel = OpenLabel(*displayed, organizer);
-    open->SetLabel(openLabel ? openLabel : "Open saved view");
+    open->SetLabel(openLabel ? openLabel : B_TRANSLATE("Open saved view"));
     open->SetEnabled(openLabel && (stored != Kind::Ebook || books->SelectedLeaf()));
     SetViewVisible(open, openLabel != nullptr);
     if (openLabel && result.GetBool("open", false)) {
       if (stored == Kind::Ebook) {
         if (!OpenBookInspector(*displayed, result.GetString("book", "")))
-          status->SetText("The selected book changed. Reopen the folder before inspecting it.");
+          status->SetText(B_TRANSLATE("The selected book changed. Reopen the folder before inspecting it."));
       } else if (stored == Kind::Music) OpenAlbumWindow(path);
       else if (stored == Kind::Audiobook || stored == Kind::Podcast)
         OpenSpokenWindow(path, stored == Kind::Podcast);
@@ -176,28 +181,28 @@ class MediaFolderWindow : public BWindow {
         request.AddInt64("device", device);
         request.AddInt64("node", node);
         if (owner.SendMessage(&request) != B_OK)
-          status->SetText("The browser is no longer available to open the organizer.");
+          status->SetText(B_TRANSLATE("The browser is no longer available to open the organizer."));
       }
     }
   }
 
 public:
   MediaFolderWindow(BWindow *owner, const std::string &folder, int64 device, int64 node)
-      : BWindow(BRect(0, 0, 510, 165), "Folder media type", B_TITLED_WINDOW,
+      : BWindow(BRect(0, 0, 510, 165), B_TRANSLATE("Folder media type"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE), path(folder),
         device(device), node(node), owner(owner), organizer(owner->KeyMenuBar() &&
           owner->KeyMenuBar()->FindItem(kOpenMediaOrganizer) != nullptr) {
-    saved = new BStringView("media saved type", "Saved type: Checking…");
-    status = new BStringView("media status", "Checking folder contents…");
+    saved = new BStringView("media saved type", B_TRANSLATE("Saved type: Checking…"));
+    status = new BStringView("media status", B_TRANSLATE("Checking folder contents…"));
     auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, 7);
     layout.SetInsets(10).Add(new WrappedLabel("media folder path", DisplayPathBytes(path).c_str()));
     layout.Add(saved).Add(status);
     auto audioRow = layout.AddGroup(B_HORIZONTAL, 6);
-    audioRow.Add(new BStringView(nullptr, "Audio labels:"));
+    audioRow.Add(new BStringView(nullptr, B_TRANSLATE("Audio labels:")));
     auto videoRow = layout.AddGroup(B_HORIZONTAL, 6);
-    videoRow.Add(new BStringView(nullptr, "Video labels:"));
+    videoRow.Add(new BStringView(nullptr, B_TRANSLATE("Video labels:")));
     auto bookRow = layout.AddGroup(B_HORIZONTAL, 6);
-    bookRow.Add(new BStringView(nullptr, "Book label:"));
+    bookRow.Add(new BStringView(nullptr, B_TRANSLATE("Book label:")));
     for (size_t i = 0; i < choices.size(); ++i) {
       const char *name = MediaFolderKindName(choices[i]);
       auto *message = new BMessage(kApply);
@@ -215,8 +220,8 @@ public:
     books->SetTarget(this);
     auto *clear = new BMessage(kApply);
     clear->AddInt32("kind", int32(Kind::None));
-    remove = new BButton("media remove", "Remove label", clear);
-    open = new BButton("media open", "Open saved view", new BMessage(kOpen));
+    remove = new BButton("media remove", B_TRANSLATE("Remove label"), clear);
+    open = new BButton("media open", B_TRANSLATE("Open saved view"), new BMessage(kOpen));
     layout.AddGroup(B_HORIZONTAL, 6).Add(remove).AddGlue().Add(open).End();
     Disable();
     open->Hide();
@@ -224,7 +229,7 @@ public:
     MoveOnScreen();
     reader = new FolderReader(path, device, node, BMessenger(this), review);
     if (!StartReadWorker(reader) || reader->PostMessage(kInspect) != B_OK)
-      status->SetText("Cannot start folder inspection.");
+      status->SetText(B_TRANSLATE("Cannot start folder inspection."));
   }
 
   ~MediaFolderWindow() override { RetireReadWorker(reader); }
@@ -255,11 +260,11 @@ public:
       if (!leaf || request.AddString("book", leaf) != B_OK) return;
     }
     Disable();
-    status->SetText("Checking folder contents…");
+    status->SetText(B_TRANSLATE("Checking folder contents…"));
     writing = msg->what == kApply;
     if (!reader || reader->PostMessage(&request) != B_OK) {
       writing = false;
-      status->SetText("Cannot contact folder inspector.");
+      status->SetText(B_TRANSLATE("Cannot contact folder inspector."));
     }
   }
 };

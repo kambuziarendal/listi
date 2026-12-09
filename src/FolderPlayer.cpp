@@ -14,6 +14,11 @@
 #include <Slider.h>
 #include <Autolock.h>
 #include <algorithm>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FolderPlayer"
+
 
 namespace Listi {
 namespace {
@@ -93,7 +98,7 @@ public:
 
 class Floating : public BWindow {
 public:
-  Floating(BMessenger owner) : BWindow(BRect(120,120,800,180), "Folder player", B_TITLED_WINDOW,
+  Floating(BMessenger owner) : BWindow(BRect(120,120,800,180), B_TRANSLATE("Folder player"), B_TITLED_WINDOW,
       B_AUTO_UPDATE_SIZE_LIMITS | B_NOT_ZOOMABLE), owner(owner) {}
   bool QuitRequested() override { owner.SendMessage(closePlayer); return false; }
 private:
@@ -249,7 +254,7 @@ private:
     controls->image->Present(visible ? audio->Picture() : nullptr);
     auto name = tracks.empty() ? "" : DisplayPathBytes(tracks[index].title);
     controls->title->Update(status.empty() ? name : status + (name.empty() ? "" : ": " + name));
-    controls->pause->SetLabel(audio && !paused ? "Pause" : "Play");
+    controls->pause->SetLabel(audio && !paused ? B_TRANSLATE("Pause") : B_TRANSLATE("Play"));
     controls->pause->SetEnabled(!tracks.empty());
     controls->back->SetEnabled(index > 0);
     controls->forward->SetEnabled(index + 1 < tracks.size());

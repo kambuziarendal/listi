@@ -12,6 +12,11 @@
 #include <memory>
 #include <stdexcept>
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "CopyCheckWindow"
+
 
 namespace Listi {
 namespace {
@@ -48,9 +53,9 @@ class CheckWindow : public BWindow {
   BScrollView *scroll;
 public:
   CheckWindow(BWindow *owner, Job job)
-      : BWindow(BRect(0, 0, 480, 180), "Check before copying", B_TITLED_WINDOW_LOOK,
+      : BWindow(BRect(0, 0, 480, 180), B_TRANSLATE("Check before copying"), B_TITLED_WINDOW_LOOK,
           B_MODAL_SUBSET_WINDOW_FEEL, B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE) {
-    summary = new WrappedLabel("copy check summary", "Checking selected entries…");
+    summary = new WrappedLabel("copy check summary", B_TRANSLATE("Checking selected entries…"));
     scope = new WrappedLabel("copy check scope", "");
     detail = new ThemeTextView("copy check details", B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
     detail->MakeEditable(false);
@@ -58,14 +63,14 @@ public:
     scroll = new AdaptiveScrollView("copy check findings", detail, false);
     scroll->SetExplicitMinSize(BSize(240, 100));
     scroll->Hide();
-    toggle = new BButton("copy check toggle", "Show details", new BMessage(kToggle));
+    toggle = new BButton("copy check toggle", B_TRANSLATE("Show details"), new BMessage(kToggle));
     toggle->Hide();
     const auto target = "To: " + DisplayPathBytes(job.destination);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6).SetInsets(10)
         .Add(new WrappedLabel("copy check destination", target.c_str()))
         .Add(summary).Add(scope).Add(scroll)
         .AddGroup(B_HORIZONTAL, 6).Add(toggle).AddGlue()
-        .Add(new BButton("Close", new BMessage(B_QUIT_REQUESTED))).End();
+        .Add(new BButton(B_TRANSLATE("Close"), new BMessage(B_QUIT_REQUESTED))).End();
     AddToSubset(owner);
     CenterIn(owner->Frame());
     MoveOnScreen();
@@ -87,7 +92,7 @@ public:
     } else if (m->what == kToggle) {
       const bool show = scroll->IsHidden(scroll);
       if (show) scroll->Show(); else scroll->Hide();
-      toggle->SetLabel(show ? "Hide details" : "Show details");
+      toggle->SetLabel(show ? B_TRANSLATE("Hide details") : B_TRANSLATE("Show details"));
     } else BWindow::MessageReceived(m);
   }
 };

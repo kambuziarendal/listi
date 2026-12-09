@@ -20,6 +20,11 @@
 #include <Window.h>
 #include <algorithm>
 #include <cmath>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "MillerColumns"
+
 
 namespace {
 constexpr uint32 kCheckColumnRead = 'mcrd';
@@ -52,7 +57,7 @@ public:
         location(std::move(location)), pane(owner), model(model) {
     SetExplicitMinSize(BSize(0, 0));
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
-    SetToolTip("Select a local folder and choose View > Peek inside folder…");
+    SetToolTip(B_TRANSLATE("Select a local folder and choose View > Peek inside folder…"));
     SetActive(false);
   }
 
@@ -177,7 +182,7 @@ public:
         left = 25;
       }
       const bool arrow = row->directory && !row->parent;
-      BString label(row->transferState == 3 ? "Failed: " : "");
+      BString label(row->transferState == 3 ? B_TRANSLATE("Failed: ") : "");
       label << row->name.c_str() << row->DisplaySuffix();
       textFont.TruncateString(
           &label, B_TRUNCATE_MIDDLE,

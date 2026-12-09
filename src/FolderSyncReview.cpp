@@ -12,6 +12,11 @@
 #include <Window.h>
 #include <memory>
 #include <stdexcept>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FolderSyncReview"
+
 
 namespace Listi {
 namespace {
@@ -73,7 +78,7 @@ class SyncReview : public BWindow {
 public:
   SyncReview(BWindow &parent, const CompareResult &result,
              const std::vector<SyncRow> &rows, int64 reviewID)
-      : BWindow(BRect(0, 0, 660, 430), "Listi: Review two-way sync",
+      : BWindow(BRect(0, 0, 660, 430), B_TRANSLATE("Listi: Review two-way sync"),
                 B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
                 B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
         owner(&parent), id(reviewID) {
@@ -83,21 +88,21 @@ public:
     auto scroll = new AdaptiveScrollView("sync rows scroll", list, true);
     scroll->SetExplicitMinSize(BSize(360, 120));
     selected = new WrappedLabel("selected sync row", "");
-    toRight = new BButton("approve left to right", "Left → right", new BMessage(kToRight));
-    toLeft = new BButton("approve right to left", "Right → left", new BMessage(kToLeft));
-    skip = new BButton("skip sync row", "Skip", new BMessage(kSkip));
-    apply = new BButton("apply sync", "Apply approved", new BMessage(kApply));
+    toRight = new BButton("approve left to right", B_TRANSLATE("Left → right"), new BMessage(kToRight));
+    toLeft = new BButton("approve right to left", B_TRANSLATE("Right → left"), new BMessage(kToLeft));
+    skip = new BButton("skip sync row", B_TRANSLATE("Skip"), new BMessage(kSkip));
+    apply = new BButton("apply sync", B_TRANSLATE("Apply approved"), new BMessage(kApply));
     count = new BStringView("sync approval count", "");
     const auto roots = "Left: " + DisplayPathBytes(result.leftFolder.canonical) +
                        "\nRight: " + DisplayPathBytes(result.rightFolder.canonical);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6).SetInsets(10)
         .Add(new WrappedLabel("sync folders", roots.c_str()), 0)
-        .Add(new WrappedLabel("sync scope", "Choose a copy direction for each file to approve. "
+        .Add(new WrappedLabel("sync scope", B_TRANSLATE("Choose a copy direction for each file to approve. ")
             "Existing targets are backed up before replacement. Nothing is deleted."), 0)
         .Add(scroll).Add(selected, 0)
         .AddGroup(B_HORIZONTAL, 6).Add(toRight).Add(toLeft).Add(skip).AddGlue().End()
         .AddGroup(B_HORIZONTAL, 6).Add(count).AddGlue()
-        .Add(new BButton("cancel sync", "Cancel", new BMessage(B_QUIT_REQUESTED))).Add(apply).End();
+        .Add(new BButton("cancel sync", B_TRANSLATE("Cancel"), new BMessage(B_QUIT_REQUESTED))).Add(apply).End();
     for (const auto &row : rows) {
       auto item = std::make_unique<Item>(result.entries.at(row.index), row);
       if (!list->AddItem(item.get())) throw std::runtime_error("Could not display all sync rows.");

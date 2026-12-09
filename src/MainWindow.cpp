@@ -104,6 +104,11 @@
 #include <cstring>
 #include <memory>
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "MainWindow"
+
 using Listi::PanelPage;
 
 void PostMainWindowNotice(const char *text) {
@@ -121,7 +126,7 @@ void PostMainWindowNotice(const char *text) {
 }
 
 void ShowQuitBlocker(const char *text) {
-  auto *alert = new BAlert("Cannot close Listi", text, "OK", nullptr, nullptr,
+  auto *alert = new BAlert("Cannot close Listi", text, B_TRANSLATE("OK"), nullptr, nullptr,
                            B_WIDTH_AS_USUAL, B_WARNING_ALERT);
   alert->SetShortcut(0, B_ESCAPE);
   alert->Go(nullptr);
@@ -509,9 +514,9 @@ class MainWindow : public Listi::WorkingWindow {
       context.AddItem(move);
       move->SetEnabled(!panes[1 - side]->IsHidden() &&
                        split->Panel(1 - side).Current() == PanelPage::Files);
-      context.AddItem(new BMenuItem("Detach tab to Einn window", new BMessage(kTabDetach)));
+      context.AddItem(new BMenuItem(B_TRANSLATE("Detach tab to Einn window"), new BMessage(kTabDetach)));
       context.AddSeparatorItem();
-      auto *close = new BMenuItem("Close tab", new BMessage(kTabClose));
+      auto *close = new BMenuItem(B_TRANSLATE("Close tab"), new BMessage(kTabClose));
       context.AddItem(close);
       close->SetEnabled(bar.Count() > 1);
       if (auto *selected = context.Go(where, false, true)) {
@@ -676,7 +681,7 @@ class MainWindow : public Listi::WorkingWindow {
         view.LoadDetails(message);
         prefs.namedFolderLayouts.emplace(name, std::move(view));
         for (auto panel : panes) panel->SetNamedFolderLayouts(prefs.namedFolderLayouts);
-        pane.ShowStatus("Named folder layout saved.");
+        pane.ShowStatus(B_TRANSLATE("Named folder layout saved."));
       } else {
         auto found = prefs.namedFolderLayouts.find(message.GetString("layout", ""));
         if (found == prefs.namedFolderLayouts.end())
@@ -811,8 +816,8 @@ class MainWindow : public Listi::WorkingWindow {
       pathListFolder = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target,
           initial == B_OK ? &start : nullptr, B_DIRECTORY_NODE, false, &accepted,
           nullptr, true);
-      pathListFolder->Window()->SetTitle(lines ? "Choose working folder for LF path list"
-                                               : "Choose working folder for NUL path list");
+      pathListFolder->Window()->SetTitle(lines ? B_TRANSLATE("Choose working folder for LF path list")
+                                               : B_TRANSLATE("Choose working folder for NUL path list"));
       pathListFolder->SetButtonLabel(B_DEFAULT_BUTTON, "Import from this folder");
       pathListFolder->Show();
       break;
@@ -953,7 +958,7 @@ class MainWindow : public Listi::WorkingWindow {
     switch (m->what) {
     case Listi::kBrowseSelection:
       if (!PromptBlocksCommand() && !split->OpenSelectionView())
-        panes[split->Source()]->ShowStatus("Select local files to browse in Quick view.");
+        panes[split->Source()]->ShowStatus(B_TRANSLATE("Select local files to browse in Quick view."));
       break;
     case kQuickView:
       if (split->CloseSelectionView()) break;
@@ -1160,7 +1165,7 @@ public:
         const std::string notice = "Window " + std::to_string(savedWindow.GetInt32("setIndex", 1)) +
             " of working set '" + savedWindow.GetString("workingSetName", "") +
             "' opened with incomplete tabs: " + error.what();
-        (new BAlert("Working set", notice.c_str(), "Close"))->Go(nullptr);
+        (new BAlert("Working set", notice.c_str(), B_TRANSLATE("Close")))->Go(nullptr);
       }
       split->SetSource(savedWindow.GetInt32("source", 0) == 1 ? 1 : 0);
       split->Focus();
@@ -1731,7 +1736,7 @@ public:
         if (m->what == Listi::kCommandPalette)
           Listi::OpenCommandPalette(*this, *menu, savedNavigation.Places(), panes[side]->RecentFolders(), side);
         else if (!Listi::InvokePaletteAction(*menu, *m))
-          panes[side]->ShowStatus("That action is no longer available.");
+          panes[side]->ShowStatus(B_TRANSLATE("That action is no longer available."));
       } catch (const std::exception &error) {
         queue.ErrorInfo(error.what());
       }
@@ -2269,7 +2274,7 @@ public:
     case kPreviewProjectTemplate:
       if (panel.Current() == PanelPage::Files && pane.LocationValid() && !pane.IsScanning() && !pane.IsSearchList() && pane.Path()[0] == '/' && pane.FolderIdentity().second >= 0) {
         const auto text = pane.ExportModel().PreviewProjectTemplate(pane.Path());
-        (new BAlert("Project template preview", text.c_str(), "Close"))->Go(nullptr);
+        (new BAlert("Project template preview", text.c_str(), B_TRANSLATE("Close")))->Go(nullptr);
       }
       break;
     case kPeekFolder:

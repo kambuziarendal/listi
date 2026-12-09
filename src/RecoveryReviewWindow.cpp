@@ -18,6 +18,11 @@
 #include <StringView.h>
 #include <Window.h>
 #include <exception>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "RecoveryReviewWindow"
+
 
 namespace Listi {
 namespace {
@@ -107,7 +112,7 @@ class ReviewWindow : public WorkingWindow {
     if (!pending) return;
     if (!pending->done.load()) {
       if (pending->started.exchange(false) && !pending->closed.load()) {
-        status->SetText("Verifying and resuming…");
+        status->SetText(B_TRANSLATE("Verifying and resuming…"));
         PublishResume(LiveJobState::Running);
       }
       return;
@@ -121,7 +126,7 @@ class ReviewWindow : public WorkingWindow {
     if (pending->resuming) SetLiveVolumeJobs({});
     RetireReadWorker(worker);
     pending.reset();
-    check->SetLabel(hasJournal ? "Check local paths" : "Retry journal");
+    check->SetLabel(hasJournal ? B_TRANSLATE("Check local paths") : B_TRANSLATE("Retry journal"));
     check->SetEnabled(true);
     resume->SetEnabled(reviewed.has_value());
     SetPulseRate(0);
@@ -135,7 +140,7 @@ class ReviewWindow : public WorkingWindow {
     auto &readers = resuming ? resumeReaders : hasJournal ? identityReaders : journalReaders;
     if (readers.fetch_add(1) >= (resuming ? 1u : 2u)) {
       --readers;
-      status->SetText("Other recovery reads are still pending. Try again later.");
+      status->SetText(B_TRANSLATE("Other recovery reads are still pending. Try again later."));
       return;
     }
     try {
@@ -155,7 +160,7 @@ class ReviewWindow : public WorkingWindow {
         BMessenger(worker).SendMessage(&begin, static_cast<BHandler *>(nullptr), 0) != B_OK) {
       RetireReadWorker(worker);
       pending.reset();
-      status->SetText("Cannot start a recovery reader. Try again later.");
+      status->SetText(B_TRANSLATE("Cannot start a recovery reader. Try again later."));
       return;
     }
     reviewed.reset();
@@ -163,11 +168,11 @@ class ReviewWindow : public WorkingWindow {
     check->SetEnabled(resuming);
     if (resuming) {
       ++resumeOperation;
-      check->SetLabel("Cancel resume");
+      check->SetLabel(B_TRANSLATE("Cancel resume"));
       PublishResume(LiveJobState::Queued);
     }
-    status->SetText(resuming ? "Waiting for destination volume…" :
-        hasJournal ? "Checking local paths…" : "Reading recovery journal…");
+    status->SetText(resuming ? B_TRANSLATE("Waiting for destination volume…") :
+        hasJournal ? B_TRANSLATE("Checking local paths…") : B_TRANSLATE("Reading recovery journal…"));
     SetPulseRate(100000);
   }
 
@@ -190,7 +195,7 @@ class ReviewWindow : public WorkingWindow {
       description += copy.space.ShortfallNotice();
     description += " This estimate does not reserve space. Listi checks again before writing.";
     auto *alert = new BAlert("Resume one partial copy", description.c_str(),
-                            "Cancel", "Verify and resume", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+                            B_TRANSLATE("Cancel"), B_TRANSLATE("Verify and resume"), nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetShortcut(0, B_ESCAPE);
     alert->Go(new BInvoker(new BMessage(kConfirmPartial), BMessenger(this)));
   }
@@ -206,8 +211,8 @@ public:
     auto *scroll = new AdaptiveScrollView("recovery scroll", report, false);
     scroll->SetExplicitMinSize(BSize(320, 140));
     status = new ReadStatus("recovery status", "", [this] { Collect(); });
-    check = new BButton("check paths", "Retry journal", new BMessage(kCheckPaths));
-    resume = new BButton("review partial", "Review partial copy…", new BMessage(kReviewPartial));
+    check = new BButton("check paths", B_TRANSLATE("Retry journal"), new BMessage(kCheckPaths));
+    resume = new BButton("review partial", B_TRANSLATE("Review partial copy…"), new BMessage(kReviewPartial));
     resume->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(8)
         .Add(scroll)
@@ -225,7 +230,7 @@ public:
         pending->Cancel();
         PublishResume(LiveJobState::Cancelling);
         check->SetEnabled(false);
-        status->SetText("Cancelling resume…");
+        status->SetText(B_TRANSLATE("Cancelling resume…"));
       } else Load();
     } else if (message->what == kReviewPartial) {
       Confirm();

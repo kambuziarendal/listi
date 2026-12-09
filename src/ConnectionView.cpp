@@ -17,6 +17,11 @@
 #include <mutex>
 #include <optional>
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "ConnectionView"
+
 namespace {
 constexpr uint32 kConnect = 'conn', kAdvanced = 'nadv', kCancelConnect = 'nccl',
                  kUnlockKey = 'nukp', kPassphraseFinished = 'npfd',
@@ -35,23 +40,23 @@ class PassphraseWindow : public BWindow {
 public:
   PassphraseWindow(BWindow *owner, BMessenger receiver,
                    std::shared_ptr<PassphraseAnswer> result)
-      : BWindow(BRect(0, 0, 415, 125), "SSH key passphrase", B_TITLED_WINDOW_LOOK,
+      : BWindow(BRect(0, 0, 415, 125), B_TRANSLATE("SSH key passphrase"), B_TITLED_WINDOW_LOOK,
                 B_MODAL_SUBSET_WINDOW_FEEL,
                 B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE |
                     B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
         target(receiver), answer(std::move(result)) {
-    passphrase = new BTextControl("unlock ssh key", "Passphrase:", "", nullptr);
+    passphrase = new BTextControl("unlock ssh key", B_TRANSLATE("Passphrase:"), "", nullptr);
     passphrase->TextView()->HideTyping(true);
-    auto unlock = new BButton("Unlock", new BMessage(kUnlockKey));
+    auto unlock = new BButton(B_TRANSLATE("Unlock"), new BMessage(kUnlockKey));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 10)
         .SetInsets(12)
         .Add(new WrappedLabel("unlock ssh key hint",
-                              "Enter the passphrase for the SSH private key."))
+                              B_TRANSLATE("Enter the passphrase for the SSH private key.")))
         .Add(passphrase)
         .AddGlue()
         .AddGroup(B_HORIZONTAL, 8)
         .AddGlue()
-        .Add(new BButton("Cancel", new BMessage(B_QUIT_REQUESTED)))
+        .Add(new BButton(B_TRANSLATE("Cancel"), new BMessage(B_QUIT_REQUESTED)))
         .Add(unlock)
         .End();
     SetDefaultButton(unlock);
@@ -158,17 +163,17 @@ public:
         closeMessage(message) {
     // BTextControl invokes its message on focus loss as well as Enter. Never
     // submit partially entered credentials when the user tabs between fields.
-    url = new BTextControl("network address", "Address:", "smb://", nullptr);
-    user = new BTextControl("network username", "Username:", "", nullptr);
+    url = new BTextControl("network address", B_TRANSLATE("Address:"), "smb://", nullptr);
+    user = new BTextControl("network username", B_TRANSLATE("Username:"), "", nullptr);
     password =
-        new BTextControl("network password", "Password:", "", nullptr);
+        new BTextControl("network password", B_TRANSLATE("Password:"), "", nullptr);
     password->TextView()->HideTyping(true);
-    domain = new BTextControl("SMB domain:", "", nullptr);
-    key = new BTextControl("ssh key", "SSH private key:",
+    domain = new BTextControl(B_TRANSLATE("SMB domain:"), "", nullptr);
+    key = new BTextControl("ssh key", B_TRANSLATE("SSH private key:"),
                            Listi::DefaultSshPath(Listi::SshFile::Identity).c_str(), nullptr);
-    hosts = new BTextControl("known hosts", "SSH known hosts:",
+    hosts = new BTextControl("known hosts", B_TRANSLATE("SSH known hosts:"),
                              Listi::DefaultSshPath(Listi::SshFile::KnownHosts).c_str(), nullptr);
-    keyPassphrase = new BTextControl("key passphrase", "SSH key passphrase:", "", nullptr);
+    keyPassphrase = new BTextControl("key passphrase", B_TRANSLATE("SSH key passphrase:"), "", nullptr);
     keyPassphrase->TextView()->HideTyping(true);
     advanced = new BGroupView(B_VERTICAL, 4);
     BLayoutBuilder::Group<>(advanced, B_VERTICAL, 4)
@@ -180,7 +185,7 @@ public:
         .Add(keyPassphrase);
     advanced->Hide();
     error = new WrappedLabel("network hint",
-                             "SMB and SFTP support writing. On FTP or FTPS, use Copy to upload local files. Credentials are kept only "
+                             B_TRANSLATE("SMB and SFTP support writing. On FTP or FTPS, use Copy to upload local files. Credentials are kept only ")
                              "for this session. FTP is unencrypted.");
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
         .Add(url)
@@ -191,10 +196,10 @@ public:
         .Add(advanced)
         .Add(error, 0)
         .AddGroup(B_HORIZONTAL, 8)
-        .Add(new BButton("Advanced", new BMessage(kAdvanced)))
+        .Add(new BButton(B_TRANSLATE("Advanced"), new BMessage(kAdvanced)))
         .AddGlue()
-        .Add(new BButton("Cancel", new BMessage(kCancelConnect)))
-        .Add(new BButton("Connect", new BMessage(kConnect)))
+        .Add(new BButton(B_TRANSLATE("Cancel"), new BMessage(kCancelConnect)))
+        .Add(new BButton(B_TRANSLATE("Connect"), new BMessage(kConnect)))
         .End();
   }
   void AttachedToWindow() override {

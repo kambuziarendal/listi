@@ -20,6 +20,11 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "AttributePreviewWindow"
+
 
 namespace Listi {
 namespace {
@@ -122,11 +127,11 @@ private:
 class PreviewWindow : public BWindow {
 public:
   explicit PreviewWindow(std::vector<SearchHit> selection)
-      : BWindow(BRect(100, 90, 1050, 540), "Preview search attributes",
+      : BWindow(BRect(100, 90, 1050, 540), B_TRANSLATE("Preview search attributes"),
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
         hits(std::make_shared<const std::vector<SearchHit>>(std::move(selection))) {
-    name = new BTextControl("preview attribute name", "Name:", "", nullptr);
-    value = new BTextControl("preview attribute value", "Proposed value:", "", nullptr);
+    name = new BTextControl("preview attribute name", B_TRANSLATE("Name:"), "", nullptr);
+    value = new BTextControl("preview attribute value", B_TRANSLATE("Proposed value:"), "", nullptr);
     name->TextView()->SetMaxBytes(B_ATTR_NAME_LENGTH - 1);
     value->TextView()->SetMaxBytes(4096);
     name->SetModificationMessage(new BMessage(kChanged));
@@ -139,15 +144,15 @@ public:
       types->AddItem(new BMenuItem(AttributeTypeName(type).c_str(), pick));
     }
     types->ItemAt(0)->SetMarked(true);
-    typeField = new BMenuField("preview attribute type", "Type:", types);
+    typeField = new BMenuField("preview attribute type", B_TRANSLATE("Type:"), types);
     table = new AdaptiveColumnList("attribute preview rows", B_WILL_DRAW | B_NAVIGABLE, B_FANCY_BORDER);
     table->SetSortingEnabled(false);
     for (const char *label : {"Selected result", "Type and value at preview", "Proposed type and value", "Status"})
       table->AddColumn(new BStringColumn(label, 230, 90, 32767, B_TRUNCATE_MIDDLE), table->CountColumns());
     status = new BStringView("preview attribute status", "");
-    preview = new BButton("read attribute preview", "Preview", new BMessage(kPreview));
-    apply = new BButton("apply attribute preview", "Apply to eligible results", new BMessage(kApply));
-    close = new BButton("cancel attribute preview", "Cancel", new BMessage(B_QUIT_REQUESTED));
+    preview = new BButton("read attribute preview", B_TRANSLATE("Preview"), new BMessage(kPreview));
+    apply = new BButton("apply attribute preview", B_TRANSLATE("Apply to eligible results"), new BMessage(kApply));
+    close = new BButton("cancel attribute preview", B_TRANSLATE("Cancel"), new BMessage(B_QUIT_REQUESTED));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
         .SetInsets(B_USE_WINDOW_INSETS)
         .AddGroup(B_HORIZONTAL, 6).Add(name).Add(typeField).End()
@@ -213,7 +218,7 @@ private:
   void Reset() {
     result.reset();
     apply->SetEnabled(false);
-    close->SetLabel("Cancel");
+    close->SetLabel(B_TRANSLATE("Cancel"));
     ClearColumnRows(*table);
     status->SetText((std::to_string(hits->size()) + " selected. Preview before applying changes.").c_str());
   }
@@ -232,7 +237,7 @@ private:
       if (!StartReadWorker(reader) || reader->PostMessage(kPreview) != B_OK)
         throw std::runtime_error("Could not start reading attributes.");
       Controls(false);
-      status->SetText("Reading selected results…");
+      status->SetText(B_TRANSLATE("Reading selected results…"));
     } catch (const std::exception &error) {
       RetireReadWorker(reader);
       status->SetText(error.what());
@@ -278,7 +283,7 @@ private:
       Controls(false);
       apply->SetEnabled(false);
       close->SetEnabled(false);
-      status->SetText("Applying previewed changes…");
+      status->SetText(B_TRANSLATE("Applying previewed changes…"));
     } catch (const std::exception &error) {
       status->SetText(error.what());
     }
@@ -302,7 +307,7 @@ private:
     close->SetEnabled(true);
     apply->SetEnabled(!afterApply && eligible != 0);
     if (afterApply) {
-      close->SetLabel("Close");
+      close->SetLabel(B_TRANSLATE("Close"));
       status->SetText(("Applied and verified: " + std::to_string(applied) + " of " +
                        std::to_string(hits->size()) + " selected. See each row for the outcome.").c_str());
     } else {

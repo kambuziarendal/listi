@@ -54,6 +54,11 @@
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "Pane"
+
 
 namespace {
 constexpr uint32 kRefreshDirectory = 'rdir';
@@ -141,8 +146,8 @@ Pane::Pane(int32 number, const Preferences &p,
   menu->AddSeparatorItem();
   menu->AddItem(new BMenuItem(Listi::QuickNameLabel(), new BMessage(Listi::kQuickName),
                               'F', B_OPTION_KEY));
-  menu->AddItem(new BMenuItem("Recently modified", new BMessage(Listi::kRecentlyModified)));
-  menu->AddItem(new BMenuItem("Recently modified in separate window", new BMessage(Listi::kRecentlyModifiedWindow)));
+  menu->AddItem(new BMenuItem(B_TRANSLATE("Recently modified"), new BMessage(Listi::kRecentlyModified)));
+  menu->AddItem(new BMenuItem(B_TRANSLATE("Recently modified in separate window"), new BMessage(Listi::kRecentlyModifiedWindow)));
   menu->AddSeparatorItem();
   edit = new BTextControl("path", "", path, new BMessage(kNavigate));
   back = new BButton("back", "<", new BMessage(kBack));
@@ -151,23 +156,23 @@ Pane::Pane(int32 number, const Preferences &p,
     button->SetExplicitMinSize(BSize(32, B_SIZE_UNSET));
     button->SetExplicitMaxSize(BSize(32, B_SIZE_UNSET));
   }
-  back->SetToolTip("Back in this panel (Command+[ while browsing)");
-  forward->SetToolTip("Forward in this panel (Command+] while browsing)");
+  back->SetToolTip(B_TRANSLATE("Back in this panel (Command+[ while browsing)"));
+  forward->SetToolTip(B_TRANSLATE("Forward in this panel (Command+] while browsing)"));
   UpdateNavigation();
   edit->SetExplicitMinSize(BSize(120, B_SIZE_UNSET));
-  filter = new BTextControl("filter", "Filter this folder:", "", new BMessage(kFilterDone));
+  filter = new BTextControl("filter", B_TRANSLATE("Filter this folder:"), "", new BMessage(kFilterDone));
   filter->SetModificationMessage(new BMessage(kFilterChanged));
   filter->SetExplicitMinSize(BSize(120, B_SIZE_UNSET));
-  filter->SetToolTip("Type to filter names. Enter returns to the list; Escape clears.");
+  filter->SetToolTip(B_TRANSLATE("Type to filter names. Enter returns to the list; Escape clears."));
   auto *filterModes = new BPopUpMenu("Literal");
   for (const auto *label : {"Literal", "Glob", "Regex"})
     filterModes->AddItem(new BMenuItem(label, new BMessage(kFilterChanged)));
   filterModes->ItemAt(0)->SetMarked(true);
   filterMode = new BMenuField("filter-mode", nullptr, filterModes);
-  filterMode->SetToolTip("Literal ignores case. Glob matches whole names, and Regex searches names "
+  filterMode->SetToolTip(B_TRANSLATE("Literal ignores case. Glob matches whole names, and Regex searches names ")
                          "using a POSIX extended expression. Glob and Regex are case-sensitive.");
   clearFilter =
-      new BButton("clear filter", "Clear", new BMessage(kClearFilter));
+      new BButton("clear filter", B_TRANSLATE("Clear"), new BMessage(kClearFilter));
   clearFilter->SetEnabled(false);
   list = CreateFileDetails(this, &entries, p);
   list->SetExplicitMinSize(BSize(220, 96));
@@ -188,26 +193,26 @@ Pane::Pane(int32 number, const Preferences &p,
     modes->AddItem(new BMenuItem(ViewModeLabel(i), message));
   }
   modes->AddSeparatorItem();
-  modes->AddItem(new BMenuItem("Remember view for this folder",
+  modes->AddItem(new BMenuItem(B_TRANSLATE("Remember view for this folder"),
                                new BMessage(kRememberView)));
-  modes->AddItem(new BMenuItem("Use pane view for this folder",
+  modes->AddItem(new BMenuItem(B_TRANSLATE("Use pane view for this folder"),
                                new BMessage(kForgetView)));
   auto workspaceView = new BMessage(kGridMode);
   workspaceView->AddInt32("mode", -1);
-  modes->AddItem(new BMenuItem("Use workspace default", workspaceView));
-  modes->AddItem(new BMenuItem("Clear attribute columns",
+  modes->AddItem(new BMenuItem(B_TRANSLATE("Use workspace default"), workspaceView));
+  modes->AddItem(new BMenuItem(B_TRANSLATE("Clear attribute columns"),
                                new BMessage(kClearAttributeColumns)));
   auto music = new BMessage(kMusicColumns);
   music->AddInt32("pane", id);
   music->AddInt64("scan", -1);
-  modes->AddItem(new BMenuItem("Music columns (Artist, Title, Album, Track)", music));
-  modes->AddItem(new BMenuItem("Group by file type", new BMessage(kGroupByType)));
-  modes->AddItem(new BMenuItem("Save named folder layout...", new BMessage(kSaveFolderLayout)));
-  namedLayouts = new BMenu("Apply named folder layout");
+  modes->AddItem(new BMenuItem(B_TRANSLATE("Music columns (Artist, Title, Album, Track)"), music));
+  modes->AddItem(new BMenuItem(B_TRANSLATE("Group by file type"), new BMessage(kGroupByType)));
+  modes->AddItem(new BMenuItem(B_TRANSLATE("Save named folder layout..."), new BMessage(kSaveFolderLayout)));
+  namedLayouts = new BMenu(B_TRANSLATE("Apply named folder layout"));
   modes->AddItem(namedLayouts);
   modes->SetRadioMode(false);
   modes->SetLabelFromMarked(false);
-  display = new BMenuField("display mode", "View:", modes);
+  display = new BMenuField("display mode", B_TRANSLATE("View:"), modes);
   modes->AddSeparatorItem();
   sidebar = new PaneSidebar(*this, id, *menu, *modes, history,
                             std::move(sharedShelf));
@@ -229,13 +234,13 @@ Pane::Pane(int32 number, const Preferences &p,
   content->SetItemWeight(1, 0.76f, true);
   content->SetCollapsible(0, false);
   content->SetCollapsible(1, false);
-  status = new WrappedLabel("status", "Ready");
-  clearEmptyFilter = new BButton("clear unmatched filter", "Clear filter",
+  status = new WrappedLabel("status", B_TRANSLATE("Ready"));
+  clearEmptyFilter = new BButton("clear unmatched filter", B_TRANSLATE("Clear filter"),
                                  new BMessage(kClearFilter));
   clearEmptyFilter->Hide();
   auto *historyAction = new BMessage(Listi::kFolderHistory);
   historyAction->AddInt32("pane", id);
-  historyButton = new BButton("history indicator", "History…", historyAction);
+  historyButton = new BButton("history indicator", B_TRANSLATE("History…"), historyAction);
   historyButton->SetFlat(true);
   historyButton->Hide();
   header = new BGroupView(B_HORIZONTAL, 5);
@@ -1268,7 +1273,7 @@ void Pane::SendSelection(bool gesture) {
   lastSummary = entries.Summary();
   if (!gesture && !scanning) RememberSelection();
   const auto &summary = lastSummary;
-  s << uint64(summary.selected) << " selected";
+  s << uint64(summary.selected) << B_TRANSLATE(" selected");
   if (summary.selected) {
     s << ": ";
     bool part = false;
@@ -1300,10 +1305,10 @@ void Pane::SendSelection(bool gesture) {
   }
   s << " / " << uint64(summary.visible);
   if (CurrentNameFilter().Active())
-    s << " of " << uint64(summary.visible + entries.HiddenCount())
-      << " entries (filtered)";
+    s << B_TRANSLATE(" of ") << uint64(summary.visible + entries.HiddenCount())
+      << B_TRANSLATE(" entries (filtered)");
   else
-    s << " entries";
+    s << B_TRANSLATE(" entries");
   if (summary.selected)
     s << " · " << summary.ModifiedDateRange().c_str();
   if (!scanning && locationValid) {
@@ -1323,12 +1328,12 @@ void Pane::SendSelection(bool gesture) {
   if (!navigationFailed && summary.selected) {
     BString tip(s);
     if (summary.files && !summary.overflow)
-      tip << "\nKnown file sizes: " << uint64(summary.bytes) << " bytes.";
+      tip << "\nKnown file sizes: " << uint64(summary.bytes) << B_TRANSLATE(" bytes.");
     if (summary.folders || summary.links)
       tip << "\nFolder contents and link targets are not counted.";
     if (summary.unknown)
       tip << "\nSize unavailable for " << uint64(summary.unknown)
-          << " selected file(s).";
+          << B_TRANSLATE(" selected file(s).");
     status->SetToolTip(tip);
   }
   if (mode == 0)

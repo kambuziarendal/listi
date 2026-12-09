@@ -22,6 +22,11 @@
 #include <algorithm>
 #include <string_view>
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PaneSidebar"
+
 
 namespace {
 constexpr uint32 kFavoriteNavigate = 'fnav', kRecentNavigate = 'rnav',
@@ -200,7 +205,7 @@ PaneSidebar::PaneSidebar(Pane &pane, int32 paneId, BMenu &goMenu,
   favoriteScroll->SetExplicitMinSize(BSize(0, 32));
   auto navigationCard = [&] {
     auto *card = new BGroupView(B_VERTICAL, 3);
-    auto *recent = new BButton("recently modified", "Recently modified",
+    auto *recent = new BButton("recently modified", B_TRANSLATE("Recently modified"),
                                new BMessage(Listi::kRecentlyModified));
     card->GroupLayout()->AddView(recent);
     AddChild(card);
@@ -218,7 +223,7 @@ PaneSidebar::PaneSidebar(Pane &pane, int32 paneId, BMenu &goMenu,
   auto recentScroll =
       new Listi::AdaptiveScrollView("recent folders scroll", recentFolders, true);
   auto *recentCard = navigationCard();
-  frequentFirst = new BCheckBox("recent frequency", "Most visited first", new BMessage(kRecentOrder));
+  frequentFirst = new BCheckBox("recent frequency", B_TRANSLATE("Most visited first"), new BMessage(kRecentOrder));
   recentCard->GroupLayout()->AddView(frequentFirst);
   recentCard->GroupLayout()->AddView(recentScroll);
   InstallSidebarInput(this, this);
@@ -296,11 +301,11 @@ void PaneSidebar::UpdateSidebarMenu(const WorkspaceLayout &layout) {
     }
     sidebarMenuConfigurable = layout.HasConfigurableSidebar();
     if (sidebarMenuConfigurable) {
-      auto choices = new BMenu("Sidebar");
+      auto choices = new BMenu(B_TRANSLATE("Sidebar"));
       AddSidebarModes(*choices, true);
       sidebarMenuItem = new BMenuItem(choices);
     } else {
-      sidebarMenuItem = new BMenuItem("Folder tree", new BMessage(kToggleTree));
+      sidebarMenuItem = new BMenuItem(B_TRANSLATE("Folder tree"), new BMessage(kToggleTree));
       sidebarMenuItem->SetTarget(&pane);
     }
     viewMenu.AddItem(sidebarMenuItem);
@@ -348,15 +353,15 @@ bool PaneSidebar::ContextMenu(BView *target, BPoint point) {
     if (!folder.empty()) {
       auto shortcut = new BMessage(kAddShortcut);
       shortcut->AddString("path", folder.c_str());
-      add("Add to shortcuts…", shortcut,
+      add(B_TRANSLATE("Add to shortcuts…"), shortcut,
           placesWritable && !places.Find(folder) &&
               places.Items().size() < Listi::SavedPlaces::Limit);
     }
   }
   if (visibleSidebar == SidebarMode::Shelf) {
-    add("Add selected files to Shelf", new BMessage(Listi::kAddToShelf),
+    add(B_TRANSLATE("Add selected files to Shelf"), new BMessage(Listi::kAddToShelf),
         !pane.Selected().empty() && !pane.IsScanning());
-    add("Open Shelf…", new BMessage(Listi::kShowShelf));
+    add(B_TRANSLATE("Open Shelf…"), new BMessage(Listi::kShowShelf));
   }
   if (choices.CountItems() != 0)
     choices.AddSeparatorItem();

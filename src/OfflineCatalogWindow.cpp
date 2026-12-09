@@ -18,6 +18,11 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "OfflineCatalogWindow"
+
 
 namespace Listi {
 namespace {
@@ -118,19 +123,19 @@ class CatalogWindow : public BWindow {
   }
 public:
   explicit CatalogWindow(const char *initial)
-      : BWindow(BRect(0, 0, 690, 375), "Offline file catalog", B_TITLED_WINDOW,
+      : BWindow(BRect(0, 0, 690, 375), B_TRANSLATE("Offline file catalog"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS) {
-    folder = new BTextControl("catalog source", "Source folder:", initial[0] == '/' ? initial : "", nullptr);
-    capture = new BButton("catalog folder", "Catalog folder", new BMessage(kCapture));
-    refresh = new BButton("refresh catalog", "Refresh catalog", new BMessage(kRefresh));
-    name = new BTextControl("catalog query", "Name:", "", new BMessage(kFind));
-    name->SetToolTip("Substring search, or an exact name when a companion is entered.");
-    companion = new BTextControl("catalog companion", "Second name (optional):", "", new BMessage(kFind));
-    companion->SetToolTip("With two names, find exact, case-sensitive pairs in the same recorded folder.");
-    find = new BButton("search catalog", "Search catalog", new BMessage(kFind));
-    origin = new BStringView("origin", "Last known paths");
+    folder = new BTextControl("catalog source", B_TRANSLATE("Source folder:"), initial[0] == '/' ? initial : "", nullptr);
+    capture = new BButton("catalog folder", B_TRANSLATE("Catalog folder"), new BMessage(kCapture));
+    refresh = new BButton("refresh catalog", B_TRANSLATE("Refresh catalog"), new BMessage(kRefresh));
+    name = new BTextControl("catalog query", B_TRANSLATE("Name:"), "", new BMessage(kFind));
+    name->SetToolTip(B_TRANSLATE("Substring search, or an exact name when a companion is entered."));
+    companion = new BTextControl("catalog companion", B_TRANSLATE("Second name (optional):"), "", new BMessage(kFind));
+    companion->SetToolTip(B_TRANSLATE("With two names, find exact, case-sensitive pairs in the same recorded folder."));
+    find = new BButton("search catalog", B_TRANSLATE("Search catalog"), new BMessage(kFind));
+    origin = new BStringView("origin", B_TRANSLATE("Last known paths"));
     origin->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
-    status = new BStringView("catalog status", "No saved catalog.");
+    status = new BStringView("catalog status", B_TRANSLATE("No saved catalog."));
     results = new BTextView("catalog results");
     results->MakeEditable(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL)
@@ -140,7 +145,7 @@ public:
         .Add(companion)
         .Add(origin).Add(new BScrollView("scroll", results, 0, false, true)).Add(status);
     reader = new CatalogReader(BMessenger(this), result);
-    if (!StartReadWorker(reader)) status->SetText("Could not start the catalog reader.");
+    if (!StartReadWorker(reader)) status->SetText(B_TRANSLATE("Could not start the catalog reader."));
     try {
       BPath path;
       if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK ||
@@ -171,14 +176,14 @@ public:
       const bool prepared = refreshing ? AddSource(scan, catalog)
                                        : scan.AddString("folder", folder->Text()) == B_OK;
       if (!prepared || reader->PostMessage(&scan) != B_OK) {
-        status->SetText("Could not start the catalog scan.");
+        status->SetText(B_TRANSLATE("Could not start the catalog scan."));
         return;
       }
       ++serial;
       reviewingRefresh = refreshing;
       capturing = true;
       UpdateButtons();
-      status->SetText("Cataloging filenames…");
+      status->SetText(B_TRANSLATE("Cataloging filenames…"));
       return;
     }
     case kDone:
@@ -191,7 +196,7 @@ public:
         catalog = std::move(result->catalog);
         Lookup();
         if (reviewingRefresh)
-          (new BAlert("Catalog refresh", changes.c_str(), "Close"))->Go(nullptr);
+          (new BAlert("Catalog refresh", changes.c_str(), B_TRANSLATE("Close")))->Go(nullptr);
       } catch (const SettingsReplacedError &e) {
         catalog = std::move(result->catalog);
         Lookup();

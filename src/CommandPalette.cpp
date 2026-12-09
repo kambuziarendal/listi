@@ -14,6 +14,11 @@
 #include <Window.h>
 #include <algorithm>
 #include <set>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "CommandPalette"
+
 
 namespace Listi {
 namespace {
@@ -92,11 +97,11 @@ class Palette : public BWindow {
   }
 public:
   Palette(BWindow &parent, std::vector<Choice> items, const std::string &notice)
-      : BWindow(BRect(0,0,580,360), "Command palette", B_TITLED_WINDOW_LOOK,
+      : BWindow(BRect(0,0,580,360), B_TRANSLATE("Command palette"), B_TITLED_WINDOW_LOOK,
                 B_MODAL_SUBSET_WINDOW_FEEL, B_AUTO_UPDATE_SIZE_LIMITS),
         owner(&parent), choices(std::move(items)) {
-    query = new BTextControl("palette query", "Search:", "", nullptr);
-    query->SetToolTip("Search words in any order. Exact phrases appear first.");
+    query = new BTextControl("palette query", B_TRANSLATE("Search:"), "", nullptr);
+    query->SetToolTip(B_TRANSLATE("Search words in any order. Exact phrases appear first."));
     query->SetModificationMessage(new BMessage(kFilterPalette));
     list = new BListView("palette results");
     list->SetInvocationMessage(new BMessage(kChooseResult));

@@ -12,6 +12,11 @@
 #include <map>
 #include <mutex>
 #include <strings.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "AlbumArtwork"
+
 
 namespace Listi {
 namespace fs = std::filesystem;
@@ -22,7 +27,7 @@ CoverView::CoverView(const char *name, float side)
   SetExplicitMinSize(BSize(side, side));
   SetExplicitMaxSize(BSize(side, side));
   SetExplicitAlignment(BAlignment(B_ALIGN_LEFT, B_ALIGN_TOP));
-  SetToolTip("Local album artwork");
+  SetToolTip(B_TRANSLATE("Local album artwork"));
 }
 
 void CoverView::SetCover(const BBitmap *value) {

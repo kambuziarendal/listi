@@ -24,6 +24,11 @@
 #include <stdexcept>
 #include <thread>
 #include <unistd.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "MusicRecognitionWindow"
+
 
 namespace Listi {
 namespace {
@@ -92,7 +97,7 @@ BScrollView* ListBox(BListView*& list, const char* name, uint32 action) {
 class RecognitionWindow final : public BWindow {
 public:
   RecognitionWindow(BMessenger owner, std::vector<std::string> paths)
-      : BWindow(BRect(70, 65, 805, 605), "Listi: Recognize music", B_TITLED_WINDOW,
+      : BWindow(BRect(70, 65, 805, 605), B_TRANSLATE("Listi: Recognize music"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS),
         owner(owner), paths(std::move(paths)) {
     client = KeyField("client key", "AcoustID application key:");
@@ -104,9 +109,9 @@ public:
     }
     status = new BStringView("recognition status", "");
     status->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
-    lookup = new BButton("recognize", "Look up", new BMessage(kLookup));
-    apply = new BButton("apply", "Use selection", new BMessage(kApply));
-    cancel = new BButton("cancel", "Cancel", new BMessage(B_QUIT_REQUESTED));
+    lookup = new BButton("recognize", B_TRANSLATE("Look up"), new BMessage(kLookup));
+    apply = new BButton("apply", B_TRANSLATE("Use selection"), new BMessage(kApply));
+    cancel = new BButton("cancel", B_TRANSLATE("Cancel"), new BMessage(B_QUIT_REQUESTED));
     auto* editions = ListBox(releaseList, "release list", kRelease);
     auto* files = ListBox(trackList, "track list", kTrack);
     auto* recordings = ListBox(recordingList, "recording list", kRecording);
@@ -119,14 +124,14 @@ public:
     layout
         .SetInsets(B_USE_WINDOW_INSETS)
         .Add(targetView)
-        .Add(new BStringView(nullptr, "Look up fingerprints with AcoustID and release details with MusicBrainz."))
+        .Add(new BStringView(nullptr, B_TRANSLATE("Look up fingerprints with AcoustID and release details with MusicBrainz.")))
         .Add(client).Add(user)
-        .AddGroup(B_HORIZONTAL).Add(new BStringView(nullptr, "Keys are kept only until Listi quits."))
+        .AddGroup(B_HORIZONTAL).Add(new BStringView(nullptr, B_TRANSLATE("Keys are kept only until Listi quits.")))
           .AddGlue().Add(lookup).End()
-        .Add(new BStringView(nullptr, "Release")).Add(editions)
+        .Add(new BStringView(nullptr, B_TRANSLATE("Release"))).Add(editions)
         .AddGroup(B_HORIZONTAL)
-          .AddGroup(B_VERTICAL).Add(new BStringView(nullptr, "Selected files")).Add(files).End()
-          .AddGroup(B_VERTICAL).Add(new BStringView(nullptr, "Recording choices")).Add(recordings).End()
+          .AddGroup(B_VERTICAL).Add(new BStringView(nullptr, B_TRANSLATE("Selected files"))).Add(files).End()
+          .AddGroup(B_VERTICAL).Add(new BStringView(nullptr, B_TRANSLATE("Recording choices"))).Add(recordings).End()
         .End()
         .Add(status);
     // Keep writing to Tracker independent of new search results and their
@@ -138,7 +143,7 @@ public:
         const auto accepted = RecognizedMusicTags(target, file);
         if (!accepted.artist.empty() || !accepted.album.empty() || !accepted.title.empty() ||
             accepted.track > 0) {
-          writeAccepted = new BButton("accepted attributes", "Write accepted fields…",
+          writeAccepted = new BButton("accepted attributes", B_TRANSLATE("Write accepted fields…"),
                                       new BMessage(kWriteAccepted));
           buttons.Add(writeAccepted);
         }

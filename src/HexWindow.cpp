@@ -9,6 +9,11 @@
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <StringView.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "HexWindow"
+
 
 namespace Inspector {
 namespace {
@@ -26,8 +31,8 @@ public:
     text->SetWordWrap(false);
     auto *scroll = new Listi::AdaptiveScrollView("hex scroll", text, true);
     status = new BStringView("hex position", "");
-    previous = new BButton("hex previous", "Previous page", new BMessage(kPrevious));
-    next = new BButton("hex next", "Next page", new BMessage(kNext));
+    previous = new BButton("hex previous", B_TRANSLATE("Previous page"), new BMessage(kPrevious));
+    next = new BButton("hex next", B_TRANSLATE("Next page"), new BMessage(kNext));
     BLayoutBuilder::Group<>(this, B_VERTICAL)
         .SetInsets(B_USE_WINDOW_INSETS)
         .Add(scroll)

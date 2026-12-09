@@ -18,6 +18,11 @@
 #include <Window.h>
 #include <memory>
 #include <stdexcept>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FileListExportWindow"
+
 
 namespace Listi {
 namespace {
@@ -43,11 +48,11 @@ class ExportWindow : public BWindow {
   }
 public:
   explicit ExportWindow(const Pane &pane)
-      : BWindow(BRect(0, 0, 620, 300), "Export file list", B_TITLED_WINDOW,
+      : BWindow(BRect(0, 0, 620, 300), B_TRANSLATE("Export file list"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS), rows(FreezeFileList(pane.ExportModel(), pane.DisplayedRows())) {
-    selected = new BRadioButton("selected", "Selected items", new BMessage('scop'));
-    all = new BRadioButton("all", "All visible items", new BMessage('scop'));
-    save = new BButton("save", "Save CSV…", new BMessage('pick'));
+    selected = new BRadioButton("selected", B_TRANSLATE("Selected items"), new BMessage('scop'));
+    all = new BRadioButton("all", B_TRANSLATE("All visible items"), new BMessage('scop'));
+    save = new BButton("save", B_TRANSLATE("Save CSV…"), new BMessage('pick'));
     count = new BStringView("count", "");
     preview = new BTextView("preview");
     preview->MakeEditable(false);

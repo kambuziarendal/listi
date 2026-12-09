@@ -28,6 +28,11 @@
 #include <sstream>
 #include <strings.h>
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FileDetails"
+
 namespace {
 struct NameField : BStringField {
   PaneEntry *entry;
@@ -41,8 +46,8 @@ struct NameField : BStringField {
 // a BFS attribute) changes only the ordering within each type.
 std::string GroupLabel(const PaneEntry &entry) {
   if (entry.parent) return {};
-  if (entry.kind == 2) return "Links";
-  if (entry.directory) return "Folders";
+  if (entry.kind == 2) return B_TRANSLATE("Links")
+  if (entry.directory) return B_TRANSLATE("Folders")
   const auto suffix = FileTypeKey(entry.name);
   return suffix.empty() ? "No extension" : suffix;
 }
@@ -442,7 +447,7 @@ public:
     SetSelectionMode(B_MULTIPLE_SELECTION_LIST);
     SetSortColumn(name, false, true);
     SetInvocationMessage(new BMessage(kInvoke));
-    ScrollView()->SetToolTip("Select a local folder and choose View > Peek inside folder…");
+    ScrollView()->SetToolTip(B_TRANSLATE("Select a local folder and choose View > Peek inside folder…"));
     press = new DetailsPress(this, pane, *model, typeSelect);
     ScrollView()->AddFilter(press);
     ScrollView()->AddFilter(new FolderHoverFilter(this, pane, name));
@@ -610,7 +615,7 @@ public:
   void MessageDropped(BMessage *message, BPoint point) override {
     Listi::SetFolderHover(ScrollView(), name->hoverPath, "");
     if (pane->IsSearchList()) {
-      pane->ShowStatus("A search list is not a destination folder.");
+      pane->ShowStatus(B_TRANSLATE("A search list is not a destination folder."));
       return;
     }
     const auto target = DetailsDropTarget(this, pane, point);

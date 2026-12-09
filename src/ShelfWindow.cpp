@@ -26,6 +26,11 @@
 #include <algorithm>
 #include <stdexcept>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "ShelfWindow"
+
 
 namespace Listi {
 namespace {
@@ -124,7 +129,7 @@ class ShelfWindow : public BWindow {
       Status(text);
       return;
     }
-    auto *alert = new BAlert("Shelf error", text.c_str(), "OK", nullptr, nullptr,
+    auto *alert = new BAlert("Shelf error", text.c_str(), B_TRANSLATE("OK"), nullptr, nullptr,
                              B_WIDTH_AS_USUAL, B_STOP_ALERT);
     alert->SetFeel(B_MODAL_SUBSET_WINDOW_FEEL);
     alert->AddToSubset(this);
@@ -399,8 +404,8 @@ class ShelfWindow : public BWindow {
     chosen.AddInt64("shelf picker", ++pickerSerial);
     picker = std::make_unique<BFilePanel>(exporting ? B_SAVE_PANEL : B_OPEN_PANEL,
                                           &here, nullptr, B_FILE_NODE, false, &chosen);
-    picker->Window()->SetTitle(exporting ? "Listi: Export portable Shelf"
-                                         : "Listi: Import portable Shelf");
+    picker->Window()->SetTitle(exporting ? B_TRANSLATE("Listi: Export portable Shelf")
+                                         : B_TRANSLATE("Listi: Import portable Shelf"));
     if (exporting)
       picker->SetSaveText("Collection.listishelf");
     picker->Show();
@@ -454,8 +459,8 @@ class ShelfWindow : public BWindow {
     const bool copying = action == Action::Copy;
     picker->SetButtonLabel(B_DEFAULT_BUTTON,
                            copying ? "Copy" : "Choose folder");
-    picker->Window()->SetTitle(copying ? "Listi: Copy Shelf to folder"
-                                       : "Listi: Move Shelf to folder");
+    picker->Window()->SetTitle(copying ? B_TRANSLATE("Listi: Copy Shelf to folder")
+                                       : B_TRANSLATE("Listi: Move Shelf to folder"));
     picker->Show();
   }
 
@@ -565,24 +570,24 @@ class ShelfWindow : public BWindow {
 public:
   ShelfWindow(BRect frame, BMessenger receiver, std::shared_ptr<Shelf> collection,
               const std::string &settingsFile, bool showPopups)
-      : BWindow(frame, "Listi: Shelf", B_TITLED_WINDOW,
+      : BWindow(frame, B_TRANSLATE("Listi: Shelf"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS),
         owner(receiver), shelf(std::move(collection)),
         collectionsFile(settingsFile.empty() ? ShelfCollections::SettingsFile() : settingsFile),
         popupFeedback(showPopups) {
     auto menu = new BMenuBar("shelf menu");
-    auto actions = new BMenu("Actions");
-    copy = new BMenuItem("Copy all...", new BMessage(kPickCopy));
-    move = new BMenuItem("Move all...", new BMessage(kPickMove));
-    archive = new BMenuItem("Create archive...", new BMessage(kCreateArchive));
-    clear = new BMenuItem("Clear Shelf", new BMessage(kClear));
+    auto actions = new BMenu(B_TRANSLATE("Actions"));
+    copy = new BMenuItem(B_TRANSLATE("Copy all..."), new BMessage(kPickCopy));
+    move = new BMenuItem(B_TRANSLATE("Move all..."), new BMessage(kPickMove));
+    archive = new BMenuItem(B_TRANSLATE("Create archive..."), new BMessage(kCreateArchive));
+    clear = new BMenuItem(B_TRANSLATE("Clear Shelf"), new BMessage(kClear));
     for (auto item : {copy, move, archive}) {
       actions->AddItem(item);
       item->SetTarget(this);
     }
     actions->AddSeparatorItem();
-    referenceUp = new BMenuItem("Move reference up", new BMessage(kReferenceUp));
-    referenceDown = new BMenuItem("Move reference down", new BMessage(kReferenceDown));
+    referenceUp = new BMenuItem(B_TRANSLATE("Move reference up"), new BMessage(kReferenceUp));
+    referenceDown = new BMenuItem(B_TRANSLATE("Move reference down"), new BMessage(kReferenceDown));
     for (auto item : {referenceUp, referenceDown}) {
       actions->AddItem(item);
       item->SetTarget(this);
@@ -591,21 +596,21 @@ public:
     actions->AddItem(clear);
     clear->SetTarget(this);
     menu->AddItem(actions);
-    auto collections = new BMenu("Collections");
-    saveCollection = new BMenuItem("Save current Shelf...",
+    auto collections = new BMenu(B_TRANSLATE("Collections"));
+    saveCollection = new BMenuItem(B_TRANSLATE("Save current Shelf..."),
                                    new BMessage(kSaveCollection));
     collections->AddItem(saveCollection);
     saveCollection->SetTarget(this);
     collections->AddSeparatorItem();
-    loadCollections = new BMenu("Load");
-    openCollectionTab = new BMenu("Open in main-window tab");
-    deleteCollections = new BMenu("Delete");
+    loadCollections = new BMenu(B_TRANSLATE("Load"));
+    openCollectionTab = new BMenu(B_TRANSLATE("Open in main-window tab"));
+    deleteCollections = new BMenu(B_TRANSLATE("Delete"));
     collections->AddItem(loadCollections);
     collections->AddItem(openCollectionTab);
     collections->AddItem(deleteCollections);
     collections->AddSeparatorItem();
-    exportPortable = new BMenuItem("Export portable Shelf...", new BMessage(kPickExport));
-    auto importPortable = new BMenuItem("Import portable Shelf...", new BMessage(kPickImport));
+    exportPortable = new BMenuItem(B_TRANSLATE("Export portable Shelf..."), new BMessage(kPickExport));
+    auto importPortable = new BMenuItem(B_TRANSLATE("Import portable Shelf..."), new BMessage(kPickImport));
     for (auto item : {exportPortable, importPortable}) {
       collections->AddItem(item);
       item->SetTarget(this);
@@ -619,12 +624,12 @@ public:
     rows->SetSelectionMessage(new BMessage(kSelect));
     rows->SetTarget(this);
     status = new BStringView(
-        "shelf status", "Drop local entries, or choose Add to Shelf in the Files menu.");
+        "shelf status", B_TRANSLATE("Drop local entries, or choose Add to Shelf in the Files menu."));
     status->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     status->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     status->SetTruncation(B_TRUNCATE_END);
-    remove = new BButton("Remove from Shelf", new BMessage(kRemove));
-    relink = new BButton("Relink...", new BMessage(kPickRelink));
+    remove = new BButton(B_TRANSLATE("Remove from Shelf"), new BMessage(kRemove));
+    relink = new BButton(B_TRANSLATE("Relink..."), new BMessage(kPickRelink));
     question = new InlineAction(BMessenger(this));
     question->SetPopup(popupFeedback);
     question->SetName("shelf collection prompt");
@@ -637,7 +642,7 @@ public:
         .Add(status)
         .Add(question)
         .AddGroup(B_HORIZONTAL, 8)
-        .Add(new BButton("Refresh", new BMessage(kRefreshShelf)))
+        .Add(new BButton(B_TRANSLATE("Refresh"), new BMessage(kRefreshShelf)))
         .Add(relink)
         .Add(remove)
         .AddGlue()

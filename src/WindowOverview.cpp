@@ -25,6 +25,11 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "WindowOverview"
+
 
 namespace Listi {
 namespace {
@@ -74,15 +79,15 @@ class NameDialog : public BWindow {
   BTextControl *name;
 public:
   NameDialog(BWindow &window, const std::string &current)
-      : BWindow(BRect(0, 0, 410, 130), "Name window", B_TITLED_WINDOW,
+      : BWindow(BRect(0, 0, 410, 130), B_TRANSLATE("Name window"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS | B_NOT_ZOOMABLE), owner(&window) {
-    name = new BTextControl("window name", "Window name:", current.c_str(), nullptr);
+    name = new BTextControl("window name", B_TRANSLATE("Window name:"), current.c_str(), nullptr);
     name->TextView()->SetMaxBytes(160);
-    auto *save = new BButton("name save", "Save name", new BMessage(kSaveName));
+    auto *save = new BButton("name save", B_TRANSLATE("Save name"), new BMessage(kSaveName));
     BLayoutBuilder::Group<>(this, B_VERTICAL)
         .SetInsets(B_USE_WINDOW_SPACING).Add(name)
         .AddGroup(B_HORIZONTAL).AddGlue()
-        .Add(new BButton("Cancel", new BMessage(B_QUIT_REQUESTED))).Add(save).End();
+        .Add(new BButton(B_TRANSLATE("Cancel"), new BMessage(B_QUIT_REQUESTED))).Add(save).End();
     save->MakeDefault(true);
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     name->MakeFocus();
@@ -103,7 +108,7 @@ public:
     auto first = value.find_first_not_of(" \t");
     if (first == std::string::npos ||
         std::any_of(value.begin(), value.end(), [](unsigned char c) { return c < 32 || c == 127; })) {
-      name->SetLabel("Enter a name:");
+      name->SetLabel(B_TRANSLATE("Enter a name:"));
       name->MakeFocus();
       return;
     }
@@ -231,8 +236,8 @@ public:
     list->SetSelectionMessage(new BMessage(kSelectWindow));
     list->SetInvocationMessage(new BMessage(kShowWindow));
     location = new WrappedLabel("window location", "");
-    rename = new BButton("Name…", new BMessage(kNameWindow));
-    reset = new BButton("Use automatic name", new BMessage(kUseFolderName));
+    rename = new BButton(B_TRANSLATE("Name…"), new BMessage(kNameWindow));
+    reset = new BButton(B_TRANSLATE("Use automatic name"), new BMessage(kUseFolderName));
     const char *action = mode == WindowOverviewMode::Decisions ? "Show decision"
         : mode == WindowOverviewMode::LiveJobs ? "Show job" : "Activate";
     show = new BButton(action, action, new BMessage(kShowWindow));

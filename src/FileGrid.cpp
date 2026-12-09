@@ -19,6 +19,11 @@
 #include <algorithm>
 #include <set>
 #include <string_view>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FileGrid"
+
 namespace {
 constexpr uint32 kThumbnail = 'thum', kThumbnailReady = 'thrd';
 class ThumbnailLoader : public Listi::ReadWorker {
@@ -130,7 +135,7 @@ public:
                                   B_FULL_UPDATE_ON_RESIZE),
         pane(p), model(state),
         generation(std::make_shared<std::atomic<int64>>(0)) {
-    SetToolTip("Select a local folder and choose View > Peek inside folder…");
+    SetToolTip(B_TRANSLATE("Select a local folder and choose View > Peek inside folder…"));
     // The scroll container owns geometry. Current viewport size must not
     // become a growing layout minimum when an unnecessary bar is reclaimed.
     SetExplicitMinSize(BSize(0, 0));
@@ -537,7 +542,7 @@ public:
       }
       SetHighUIColor(selected ? B_LIST_SELECTED_ITEM_TEXT_COLOR
                               : B_DOCUMENT_TEXT_COLOR);
-      BString label(row->transferState == 3 ? "Failed: " : "");
+      BString label(row->transferState == 3 ? B_TRANSLATE("Failed: ") : "");
       label << row->name.c_str() << row->DisplaySuffix();
       if (mode == MiniIconMode) {
         TruncateString(&label, B_TRUNCATE_MIDDLE, std::max(1.f, cell.Width() - 28));

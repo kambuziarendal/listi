@@ -7,6 +7,11 @@
 #include <ScrollView.h>
 #include <Window.h>
 #include <memory>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "RenameReferencesWindow"
+
 
 namespace Listi {
 namespace {
@@ -41,13 +46,13 @@ public:
       : BWindow(BRect(150,140,870,500),title,B_TITLED_WINDOW,B_AUTO_UPDATE_SIZE_LIMITS) {
     report = new ThemeTextView("reference report",B_DOCUMENT_BACKGROUND_COLOR,B_DOCUMENT_TEXT_COLOR);
     report->MakeEditable(false);
-    report->SetText("Reading project references…");
+    report->SetText(B_TRANSLATE("Reading project references…"));
     BLayoutBuilder::Group<>(this,B_VERTICAL).SetInsets(8)
         .Add(new BScrollView("reference scroll",report,0,false,true));
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     reader = new Reader(std::move(read),this,closed);
     if (!StartReadWorker(reader) || reader->PostMessage(kRead) != B_OK)
-      report->SetText("Could not start the reference review.");
+      report->SetText(B_TRANSLATE("Could not start the reference review."));
   }
   ~ReferencesWindow() override { closed->store(true); RetireReadWorker(reader); }
   void MessageReceived(BMessage *m) override {

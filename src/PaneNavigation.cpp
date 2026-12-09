@@ -11,6 +11,11 @@
 #include <MessageRunner.h>
 #include <ScrollBar.h>
 #include <algorithm>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PaneNavigation"
+
 
 namespace {
 using Identity = std::pair<int64_t, int64_t>;
@@ -149,7 +154,7 @@ void Pane::OpenSearchList(const Listi::SavedSearch &search) {
   if (search.request.root.empty() || search.request.root.front() != '/' ||
       Listi::IsVirtual(search.request.root) || !search.request.ValidSecondRoot() ||
       (search.live && !search.request.secondRoot.empty())) {
-    ShowStatus("Choose a local folder for the search.");
+    ShowStatus(B_TRANSLATE("Choose a local folder for the search."));
     return;
   }
   static std::atomic<uint64_t> next{0};
@@ -265,7 +270,7 @@ bool Pane::HandleQueryReply(BMessage &message) {
   queryRows.clear();
   if (recovering) SendSelection();
   if (rebuild && !initial && entries.Selected().size() < state.selection.size())
-    ShowStatus("A selected original disappeared, changed identity or no longer matches.");
+    ShowStatus(B_TRANSLATE("A selected original disappeared, changed identity or no longer matches."));
   if (!message.GetBool("live", false)) {
     scanTimer.reset();
     Listi::RetireReadWorker(queryWorker);

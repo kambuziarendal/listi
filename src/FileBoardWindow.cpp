@@ -23,6 +23,11 @@
 #include <memory>
 #include <stdexcept>
 #include <unistd.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FileBoardWindow"
+
 
 namespace Listi {
 namespace {
@@ -400,7 +405,7 @@ private:
 class BoardWindow : public BWindow {
 public:
   explicit BoardWindow(const std::string &folder)
-      : BWindow(BRect(110, 105, 860, 535), "File Board", B_TITLED_WINDOW,
+      : BWindow(BRect(110, 105, 860, 535), B_TRANSLATE("File Board"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS) {
     board = new BoardView(folder);
     auto scroll = new AdaptiveScrollView("scroll file board", board, false, true,
@@ -413,8 +418,8 @@ public:
     notice->SetTruncation(B_TRUNCATE_END);
     notice->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     auto refresh =
-        new BButton("refresh file board", "Refresh", new BMessage(kRefresh));
-    auto undo = new BButton("undo board status", "Undo status change", new BMessage(kUndoStatus));
+        new BButton("refresh file board", B_TRANSLATE("Refresh"), new BMessage(kRefresh));
+    auto undo = new BButton("undo board status", B_TRANSLATE("Undo status change"), new BMessage(kUndoStatus));
     undo->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
         .SetInsets(B_USE_WINDOW_INSETS)
