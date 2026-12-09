@@ -100,10 +100,8 @@ comparing that value must account for the 0.31.1 rename. The
 address a window and read a panel's selected paths.
 
 Existing numeric workspace values and legacy settings aliases are retained.
-Unknown workspace values fall back to Tvískipt. Compatibility-only identifiers
-still use the historical `Lister` spelling, including the application signature
-`application/x-vnd.Kambuzi-Lister`, scripting suite, settings stores and package
-aliases. No manual settings migration is required by the rename.
+Unknown workspace values fall back to Tvískipt. The application signature is
+`application/x-vnd.Listi` and the scripting suite is `suite/vnd.Listi`.
 
 ## Future architecture
 

@@ -18,7 +18,7 @@
 #include <strings.h>
 
 namespace {
-constexpr char kListi[] = "application/x-vnd.Kambuzi-Lister";
+constexpr char kListi[] = "application/x-vnd.Listi";
 constexpr char kFolder[] = "application/x-vnd.Be-directory";
 
 status_t FolderListsListi(const BMimeType &folder, bool &listed) {

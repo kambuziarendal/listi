@@ -44,7 +44,7 @@ private:
 }
 
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-Listi-SearchTest");
+  BApplication app("application/x-vnd.Listi-SearchTest");
   int checks = 0, failed = 0;
   auto check = [&](bool ok, const char *label) {
     ++checks; failed += !ok;

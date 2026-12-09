@@ -510,6 +510,27 @@ int SelfTest() {
   r = Run({Action::Copy, {Join(root, "src/pipe")}, Join(root, "dst")}, hooks);
   check(!r.errors.empty() && !exists(Join(root, "dst/pipe")),
         "local special file is rejected without waiting for a writer");
+  // A single unreadable child must not stop the remaining directory tree.
+  mkdir(Join(root, "skip-tree").c_str(), 0755);
+  mkdir(Join(root, "skip-tree/child").c_str(), 0755);
+  write(Join(root, "skip-tree/good"), "keep going");
+  write(Join(root, "skip-tree/child/deep"), "also here");
+  mkfifo(Join(root, "skip-tree/broken").c_str(), 0600);
+  mkdir(Join(root, "skip-dst").c_str(), 0755);
+  int failedEvents = 0;
+  std::string failedPath;
+  hooks.fileFailed = [&](const std::string &src, const std::string &) {
+    ++failedEvents;
+    failedPath = src;
+  };
+  r = Run({Action::Copy, {Join(root, "skip-tree")}, Join(root, "skip-dst")}, hooks);
+  check(!r.errors.empty() && r.partialCopies == 1 &&
+            text(Join(root, "skip-dst/skip-tree/good")) == "keep going" &&
+            text(Join(root, "skip-dst/skip-tree/child/deep")) == "also here" &&
+            failedEvents >= 1 &&
+            failedPath.find("broken") != std::string::npos,
+        "directory copy continues past single child failure");
+  hooks.fileFailed = {};
   r = Run({Action::Delete, {"/boot"}, ""}, hooks);
   check(!r.errors.empty() && exists("/boot/home"),
         "mounted volume deletion refused");

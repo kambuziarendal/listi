@@ -5,7 +5,7 @@
 
 namespace Listi {
 inline constexpr uint32 kAutomaticHistorySettings = 'ahst';
-inline constexpr char kHistoryHelperSignature[] = "application/x-vnd.Kambuzi-ListiHistory";
+inline constexpr char kHistoryHelperSignature[] = "application/x-vnd.Listi-History";
 inline constexpr char kHistoryHelperPath[] = "/boot/system/lib/listi/ListiHistory";
 inline constexpr char kHistoryDeskbarItem[] = "Listi Folder History";
 

@@ -9,7 +9,7 @@
 #include <strings.h>
 
 static const char* kFolder = "application/x-vnd.Be-directory";
-static const char* kListi = "application/x-vnd.Kambuzi-Lister";
+static const char* kListi = "application/x-vnd.Listi";
 
 static bool Contains(const BMessage& message, const char* field, const char* expected)
 {
@@ -25,7 +25,7 @@ int main(int argc, char** argv)
 {
     if (argc > 2)
         return 2;
-    BApplication probe("application/x-vnd.Kambuzi-FolderRegistrationTest");
+    BApplication probe("application/x-vnd.Listi-FolderRegistrationTest");
     BMimeType folder(kFolder);
     char preferred[B_MIME_TYPE_LENGTH];
     status_t status = folder.GetPreferredApp(preferred);

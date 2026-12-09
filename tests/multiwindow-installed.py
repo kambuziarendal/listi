@@ -13,7 +13,7 @@ import time
 import zipfile
 
 APP = "/boot/system/apps/Listi"
-SIGNATURE = "application/x-vnd.Kambuzi-Lister"
+SIGNATURE = "application/x-vnd.Listi"
 
 
 def hey(*args):
@@ -154,7 +154,7 @@ def installed_scripting_examples(browser, folder, expected):
     intercept = 'ls() { printf "%s\\0" "$@" >> "$TEST_RECEIPT" && command ls "$@"; }\n'
     result = subprocess.check_output(["sh", "-c", intercept + discover + collect],
                                      env=env, timeout=30)
-    assert b"suite/vnd.Kambuzi-Lister" in result
+    assert b"suite/vnd.Listi" in result
     opts, mode, *paths, terminator = receipt.read_bytes().split(b"\0")
     assert (opts, mode, terminator) == (b"-ld", b"--", b"") and sorted(paths) == expected
     # Keep the order check from the original single-entry recipe: the script
@@ -285,7 +285,7 @@ def selection_properties(browser, other, folder):
     refused("get", "SourceSelection", 0, *pane)
     suites = subprocess.check_output(["hey", SIGNATURE, "getsuites", "of", "Window",
                                      str(browser)], timeout=4)
-    for prop in ("suite/vnd.Kambuzi-Lister", "Workspace", "SourcePath", "DestinationPath",
+    for prop in ("suite/vnd.Listi", "Workspace", "SourcePath", "DestinationPath",
                  "PathReady", "Busy", "SourceSelection", "DestinationSelection"):
         assert prop.encode() in suites
     assert hey("get", "Workspace", "of", "Window", browser)

@@ -6,7 +6,7 @@
 #include <stdexcept>
 
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-Listi-WorkspaceLayoutTest");
+  BApplication app("application/x-vnd.Listi-WorkspaceLayoutTest");
   int failures = 0;
   auto check = [&](bool condition, const char *label) {
     failures += !condition;

@@ -14,7 +14,7 @@
 
 namespace {
 int Submit(const char *folder, const char *bytes, size_t count, bool nul) {
-  BApplication client("application/x-vnd.Kambuzi-ListiPaths");
+  BApplication client("application/x-vnd.Listi-Paths");
   BMessage request(nul ? Listi::kOpenNulPaths : Listi::kOpenStdinPaths);
   status_t status = client.InitCheck();
   if (status == B_OK) status = request.AddString("folder", folder);

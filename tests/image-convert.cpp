@@ -50,7 +50,7 @@ void Check(bool passed, const char *description) {
 }
 
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-Listi-ImageConvertTest");
+  BApplication app("application/x-vnd.Listi-ImageConvertTest");
   char scratch[] = "/boot/home/Listi-convert-XXXXXX";
   if (!mkdtemp(scratch))
     return 2;

@@ -33,7 +33,7 @@ template<class F> bool Reject(F action) {
 }
 }
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-NamedEntryTests");
+  BApplication app("application/x-vnd.Listi-NamedEntryTests");
   char temp[] = "/boot/home/listi-named-tests-XXXXXX";
   if (!mkdtemp(temp)) return 2;
   std::string root(temp), a = root + "/a", b = root + "/b";

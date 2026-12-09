@@ -7,7 +7,7 @@
 #include <unistd.h>
 using namespace Listi;
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-Listi-PlacesTest");
+  BApplication app("application/x-vnd.Listi-PlacesTest");
   int checks = 0, failures = 0;
   auto check = [&](bool ok, const char *label) {
     ++checks; failures += !ok;

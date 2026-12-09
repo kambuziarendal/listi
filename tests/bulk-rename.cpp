@@ -695,7 +695,7 @@ void CheckCaseNames(const std::string &root) {
 } // namespace
 
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-BulkRenameTests");
+  BApplication app("application/x-vnd.Listi-BulkRenameTests");
   char temp[] = "/boot/home/listi-bulk-tests-XXXXXX";
   if (!mkdtemp(temp))
     return 2;

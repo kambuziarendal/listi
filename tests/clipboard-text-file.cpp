@@ -118,7 +118,7 @@ extern "C" int __wrap_fsync(int fd) {
 }
 
 int main(int argc, char **argv) {
-  BApplication app("application/x-vnd.Kambuzi-ListiClipboardTextFileTest");
+  BApplication app("application/x-vnd.ListiClipboardTextFileTest");
   try {
     // Seed real GUI clipboard without exposing it in the default audit.
     if (argc == 3 && std::strcmp(argv[1], "--seed-text") == 0) {

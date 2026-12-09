@@ -6,7 +6,7 @@
 #include <iostream>
 #include <limits>
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-Listi-PreferencesTest");
+  BApplication app("application/x-vnd.Listi-PreferencesTest");
   int checks=0, failures=0;
   auto check=[&](bool ok,const char *label) {
     ++checks;failures+=!ok;

@@ -7,7 +7,7 @@
 #include <unistd.h>
 using namespace Listi;
 int main() {
-  BApplication app("application/x-vnd.Kambuzi-Listi-SavedSearchTest");
+  BApplication app("application/x-vnd.Listi-SavedSearchTest");
   int checks = 0, failures = 0;
   auto check = [&](bool ok, const char *label) { ++checks; failures += !ok; std::cout << (ok ? "PASS " : "FAIL ") << label << std::endl; };
   auto rejects = [&](auto fn, const char *label) { bool caught = false; try { fn(); } catch (const std::exception &) { caught = true; } check(caught, label); };

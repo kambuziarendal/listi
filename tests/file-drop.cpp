@@ -17,7 +17,7 @@ void Write(const std::string &p,const char *v){std::ofstream(p)<<v;}
 std::string Read(const std::string &p){std::ifstream f(p);return {std::istreambuf_iterator<char>(f),{}};}
 bool Exists(const std::string &p){struct stat st;return lstat(p.c_str(),&st)==0;}
 template<class F>bool Reject(F f){try{f();return false;}catch(...){return true;}}
-int main(){BApplication app("application/x-vnd.Kambuzi-DropTests");char tmp[]="/boot/home/listi-drop-XXXXXX";if(!mkdtemp(tmp))return 2;std::string root(tmp),a=root+"/a",b=root+"/b";mkdir(a.c_str(),0755);mkdir(b.c_str(),0755);
+int main(){BApplication app("application/x-vnd.Listi-DropTests");char tmp[]="/boot/home/listi-drop-XXXXXX";if(!mkdtemp(tmp))return 2;std::string root(tmp),a=root+"/a",b=root+"/b";mkdir(a.c_str(),0755);mkdir(b.c_str(),0755);
 try{
  auto f=a+"/æ $' file.txt";Write(f,"original");Write(a+"/two","second");
  auto drag=MakeFileDrag({f,a+"/two"});Check(drag.what==B_SIMPLE_DATA && drag.HasRef("refs"),"native drag uses file refs");

@@ -37,7 +37,7 @@ extern "C" status_t WrappedAddString(BMessage *message, const char *key,
 }
 void Check(bool ok,const char *s){if(!ok)throw std::runtime_error(s);std::cout<<"PASS "<<s<<std::endl;++passed;}
 FileAttribute Get(PropertySession &s, const char *name = "test:original"){for(auto a:s.Read().attributes)if(a.name==name)return a;throw std::runtime_error("missing");}
-int main(){BApplication app("application/x-vnd.Kambuzi-PropertiesFaults");try{
+int main(){BApplication app("application/x-vnd.Listi-PropertiesFaults");try{
  char p[]="/boot/home/listi-properties-faults-XXXXXX";int fd=mkstemp(p);if(fd<0)return 1;write(fd,"payload",7);close(fd);
  PropertySession session(p);
  for(int injected=1;injected<=4;++injected){
