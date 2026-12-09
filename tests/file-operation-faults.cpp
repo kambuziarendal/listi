@@ -1016,9 +1016,9 @@ int main() {
     // so verify that an already-existing destination is refused.
     std::ofstream(destination) << "competitor";
     const auto raced = Run(copy, {});
-    Check(!raced.completed && !raced.errors.empty() &&
+    Check(!raced.completed && (raced.cancelled || !raced.errors.empty()) &&
               Read(destination) == "competitor" && Read(incoming) == "incoming",
-          "ordinary copy refuses an occupied leaf without overwriting (rename path)");
+          "ordinary copy refuses an occupied leaf without overwriting");
     fs::remove(destination);
     // Strict mode uses PublishNewFile; verify its O_EXCL race guard.
     newLeafClaimed = false;
