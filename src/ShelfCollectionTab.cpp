@@ -12,6 +12,11 @@
 #include <memory>
 #include <stdexcept>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "ShelfCollectionTab"
+
 
 namespace Listi {
 namespace {
@@ -23,7 +28,7 @@ public:
       : BGroupView("saved collection", B_VERTICAL, 4), saved(saved), store(store),
         title("Collection: " + saved.name),
         header(new BStringView("collection title", title.c_str())),
-        remember(new BButton("remember selection", "Remember selection", new BMessage(kRememberSelection))),
+        remember(new BButton("remember selection", B_TRANSLATE("Remember selection"), new BMessage(kRememberSelection))),
         rows(new AdaptiveColumnList("collection references", B_WILL_DRAW | B_NAVIGABLE,
                                     B_FANCY_BORDER)) {
     header->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
@@ -72,7 +77,7 @@ public:
         return;
       }
       if (SelectedPaths() != selectionBeforeRule) {
-        header->SetText("Selection changed. Apply the size rule again.");
+        header->SetText(B_TRANSLATE("Selection changed. Apply the size rule again."));
         return;
       }
       rows->DeselectAll();
@@ -106,7 +111,7 @@ public:
 
   void SelectMatchingNames(const std::string &expression) {
     if (!remember->IsEnabled()) {
-      header->SetText("Wait for collection references to finish loading.");
+      header->SetText(B_TRANSLATE("Wait for collection references to finish loading."));
       return;
     }
     const auto needle = FoldName(expression);
@@ -125,7 +130,7 @@ public:
 
   void SelectMatchingSizes(const SearchRequest &request) {
     if (!remember->IsEnabled()) {
-      header->SetText("Wait for collection references to finish checking.");
+      header->SetText(B_TRANSLATE("Wait for collection references to finish checking."));
       return;
     }
     try {
@@ -153,7 +158,7 @@ public:
       }).detach();
       checkingSizes = true;
       remember->SetEnabled(false);
-      header->SetText("Checking current file sizes…");
+      header->SetText(B_TRANSLATE("Checking current file sizes…"));
     } catch (const std::exception &e) {
       header->SetText(e.what());
     }

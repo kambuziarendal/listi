@@ -18,6 +18,11 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "GitHubAccount"
+
 
 namespace Listi {
 namespace {
@@ -148,20 +153,20 @@ struct Attempt {
 
 class AccountWindow : public BWindow {
 public:
-  AccountWindow() : BWindow(BRect(100, 100, 720, 360), "GitHub account", B_TITLED_WINDOW,
+  AccountWindow() : BWindow(BRect(100, 100, 720, 360), B_TRANSLATE("GitHub account"), B_TITLED_WINDOW,
                             B_AUTO_UPDATE_SIZE_LIMITS | B_NOT_ZOOMABLE) {
     const char *id = std::getenv("LISTI_GITHUB_CLIENT_ID");
-    client = new BTextControl("github client id", "Listi GitHub App client ID:", id ? id : "", nullptr);
+    client = new BTextControl("github client id", B_TRANSLATE("Listi GitHub App client ID:"), id ? id : "", nullptr);
     client->TextView()->SetMaxBytes(100);
     status = new BStringView("github status", "");
-    browser = new BButton("github browser", "Sign in with browser", new BMessage(kDevice));
-    token = new BTextControl("github token", "Fine-grained read token:", "", nullptr);
+    browser = new BButton("github browser", B_TRANSLATE("Sign in with browser"), new BMessage(kDevice));
+    token = new BTextControl("github token", B_TRANSLATE("Fine-grained read token:"), "", nullptr);
     token->TextView()->HideTyping(true);
     token->TextView()->SetMaxBytes(4096);
     token->TextView()->SetDoesUndo(false);
-    useToken = new BButton("github use token", "Use token", new BMessage(kToken));
-    cancel = new BButton("github cancel", "Cancel sign-in", new BMessage(kCancel));
-    logout = new BButton("github logout", "Log out", new BMessage(kLogout));
+    useToken = new BButton("github use token", B_TRANSLATE("Use token"), new BMessage(kToken));
+    cancel = new BButton("github cancel", B_TRANSLATE("Cancel sign-in"), new BMessage(kCancel));
+    logout = new BButton("github logout", B_TRANSLATE("Log out"), new BMessage(kLogout));
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
       .SetInsets(B_USE_WINDOW_INSETS).Add(status)
       .AddGroup(B_HORIZONTAL).Add(client).Add(browser).End()
@@ -179,7 +184,7 @@ public:
       token->SetText("");
       if (m->what == kLogout) ChangeSession({}, {});
       Reset();
-      if (m->what == kCancel) status->SetText("Sign-in cancelled.");
+      if (m->what == kCancel) status->SetText(B_TRANSLATE("Sign-in cancelled."));
       return;
     }
     if (m->what == kDevice || m->what == kToken) {
@@ -189,26 +194,26 @@ public:
         id = client->Text();
         if (!(id.rfind("Iv1.", 0) == 0 || id.rfind("Iv23", 0) == 0) ||
             id.size() <= 4 || !SafeValue(id, 100, ".")) {
-          status->SetText("Enter the Listi GitHub App client ID, or use a fine-grained token.");
+          status->SetText(B_TRANSLATE("Enter the Listi GitHub App client ID, or use a fine-grained token."));
           return;
         }
       } else {
         credential = token->Text();
         token->SetText("");
         if (credential.rfind("github_pat_", 0) || credential.size() <= 11 || !SafeValue(credential, 4096, "_")) {
-          status->SetText("Use a fine-grained GitHub token, not a classic token or password.");
+          status->SetText(B_TRANSLATE("Use a fine-grained GitHub token, not a classic token or password."));
           return;
         }
       }
       attempt = std::make_shared<Attempt>(BMessenger(this), ++serial);
       Reset();
-      status->SetText("Contacting GitHub…");
+      status->SetText(B_TRANSLATE("Contacting GitHub…"));
       try {
         std::thread(&Attempt::Run, attempt, std::move(id), std::move(credential)).detach();
       } catch (const std::exception &) {
         attempt.reset();
         Reset();
-        status->SetText("Could not start sign-in.");
+        status->SetText(B_TRANSLATE("Could not start sign-in."));
       }
       return;
     }

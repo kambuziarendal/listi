@@ -26,6 +26,11 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <type_traits>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FileProperties"
+
 namespace Listi {
 namespace {
 constexpr size_t MaxValue = 65536, MaxText = 4096, MaxAttributes = 256;
@@ -425,7 +430,7 @@ PropertySnapshot PropertySession::Read() {
   info << (S_ISDIR(result.stat.st_mode)   ? "Folder"
            : S_ISLNK(result.stat.st_mode) ? "Symbolic link"
                                           : "File")
-       << " | " << result.stat.st_size << " bytes (entry size) | owner "
+       << " | " << result.stat.st_size << B_TRANSLATE(" bytes (entry size) | owner ")
        << result.stat.st_uid << " | group " << result.stat.st_gid
        << "\nModified: " << LocalFileDate(result.stat.st_mtime)
        << " | Created: " << LocalFileDate(result.stat.st_crtime);

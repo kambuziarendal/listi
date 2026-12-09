@@ -26,6 +26,11 @@
 #include <stdexcept>
 #include <string_view>
 #include <vector>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "SubtitleDownloadWindow"
+
 
 namespace Listi {
 namespace {
@@ -136,7 +141,7 @@ std::string CreditPreview(std::string_view text) {
 class Window : public BWindow {
 public:
   explicit Window(Video selected)
-      : BWindow(BRect(0, 0, 550, 330), "Download subtitles", B_TITLED_WINDOW,
+      : BWindow(BRect(0, 0, 550, 330), B_TRANSLATE("Download subtitles"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE), video(std::move(selected)) {
     auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, 6);
     layout.SetInsets(10);
@@ -145,16 +150,16 @@ public:
     for (const char *label : {"Wikimedia Commons", "Internet Archive"})
       sources->AddItem(new BMenuItem(label, new BMessage(kProvider)));
     sources->ItemAt(0)->SetMarked(true);
-    source = new BMenuField("subtitle source", "Source:", sources);
+    source = new BMenuField("subtitle source", B_TRANSLATE("Source:"), sources);
     layout.Add(source);
     sources->SetTargetForItems(this);
-    title = new BTextControl("subtitle title", "Commons file title:", "", nullptr);
-    language = new BTextControl("subtitle language", "Language code:", "en", nullptr);
+    title = new BTextControl("subtitle title", B_TRANSLATE("Commons file title:"), "", nullptr);
+    language = new BTextControl("subtitle language", B_TRANSLATE("Language code:"), "en", nullptr);
     for (auto *field : {title, language}) field->SetModificationMessage(new BMessage(kEdit));
     layout.Add(title).Add(language);
-    search = new BButton("subtitle archive search", "Search Archive titles", new BMessage(kSearch));
-    find = new BButton("subtitle find", "Find Commons titles", new BMessage(kFind));
-    fetch = new BButton("subtitle fetch", "Download", new BMessage(kGet));
+    search = new BButton("subtitle archive search", B_TRANSLATE("Search Archive titles"), new BMessage(kSearch));
+    find = new BButton("subtitle find", B_TRANSLATE("Find Commons titles"), new BMessage(kFind));
+    fetch = new BButton("subtitle fetch", B_TRANSLATE("Download"), new BMessage(kGet));
     layout.AddGroup(B_HORIZONTAL, 6).Add(search).Add(find).Add(fetch).AddGlue().End();
     titles = new BListView("subtitle matches", B_SINGLE_SELECTION_LIST);
     titles->SetSelectionMessage(new BMessage(kSelected));
@@ -163,10 +168,10 @@ public:
     layout.Add(results);
     results->Hide();
     destination = new WrappedLabel("subtitle destination", "");
-    status = new WrappedLabel("subtitle status", "Checking the selected video…");
-    save = new BButton("subtitle save", "Save subtitle", new BMessage(kSave));
+    status = new WrappedLabel("subtitle status", B_TRANSLATE("Checking the selected video…"));
+    save = new BButton("subtitle save", B_TRANSLATE("Save subtitle"), new BMessage(kSave));
     layout.Add(destination).Add(status).AddGroup(B_HORIZONTAL, 6).AddGlue()
-        .Add(new BButton("subtitle close", "Close", new BMessage(B_QUIT_REQUESTED))).Add(save);
+        .Add(new BButton("subtitle close", B_TRANSLATE("Close"), new BMessage(B_QUIT_REQUESTED))).Add(save);
     SourceControls();
     reader = new Reader(video, BMessenger(this), transfer);
     if (!StartReadWorker(reader) || reader->PostMessage(kCheck) != B_OK)
@@ -231,9 +236,9 @@ private:
   }
   void SourceControls() {
     SetViewVisible(search, archive);
-    title->SetLabel(archive ? "Public title or item ID:" : "Commons file title:");
+    title->SetLabel(archive ? B_TRANSLATE("Public title or item ID:") : B_TRANSLATE("Commons file title:"));
     title->SetToolTip(archive ? "Title: Sintel. Direct item ID: sintel_esp." : "Example: Sintel movie 4K.webm");
-    find->SetLabel(archive ? "Find subtitle tracks" : "Find Commons titles");
+    find->SetLabel(archive ? B_TRANSLATE("Find subtitle tracks") : B_TRANSLATE("Find Commons titles"));
     status->SetMessage(checked ? Notice() : "Checking the selected video…");
   }
   std::string SelectedTrack() const {

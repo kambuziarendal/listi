@@ -3,7 +3,7 @@
 set -eu
 destination=${1:?documentation destination required}
 mkdir -p "$destination/reference/libvterm" "$destination/src/vendor"
-cp LICENSE README.md CHANGELOG.md CONTRIBUTING.md "$destination/"
+cp LICENSE README.md CHANGELOG.md CONTRIBUTING.md TRANSLATING.md "$destination/"
 cp -R docs "$destination/"
 cp -R src/vendor/p7zip "$destination/reference/"
 cp src/vendor/libvterm/LICENSE src/vendor/libvterm/README.listi "$destination/reference/libvterm/"

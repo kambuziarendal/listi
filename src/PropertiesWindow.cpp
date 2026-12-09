@@ -32,6 +32,11 @@
 #include <functional>
 #include <sstream>
 #include <iomanip>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PropertiesWindow"
+
 namespace {
 using namespace Listi;
 constexpr uint32 kRefresh = 'prrf', kEdit = 'pred', kNew = 'prnw',
@@ -203,8 +208,8 @@ class PropertiesWindow : public BWindow {
     SetViewVisible(modified, folder);
     SetViewVisible(advanced, folder);
     SetViewVisible(editor, session && (!folder || expanded));
-    advanced->SetLabel(expanded ? "Hide advanced details" : "Advanced details…");
-    measureSize->SetLabel(sizeScan ? "Cancel scan" : "Calculate folder size");
+    advanced->SetLabel(expanded ? B_TRANSLATE("Hide advanced details") : B_TRANSLATE("Advanced details…"));
+    measureSize->SetLabel(sizeScan ? B_TRANSLATE("Cancel scan") : B_TRANSLATE("Calculate folder size"));
     measureSize->SetEnabled(sizeScan ? !sizeScan->cancelled.load()
                                      : folder && !busy && !stale);
   }
@@ -267,15 +272,15 @@ class PropertiesWindow : public BWindow {
     if (result.duplicateLinks || result.symlinks || result.special ||
         result.otherVolumes || result.errors)
       exclusions << "Some entries were not counted.";
-    children << "Exact file content: " << result.bytes << " bytes\n";
+    children << "Exact file content: " << result.bytes << B_TRANSLATE(" bytes\n");
     if (!exclusions.str().empty())
-      children << "Skipped: " << result.duplicateLinks << " duplicate hard links, "
-               << result.symlinks << " symbolic links, " << result.special
-               << " special entries, " << result.otherVolumes << " other-volume entries, "
-               << result.errors << " errors detected\n";
+      children << "Skipped: " << result.duplicateLinks << B_TRANSLATE(" duplicate hard links, ")
+               << result.symlinks << B_TRANSLATE(" symbolic links, ") << result.special
+               << B_TRANSLATE(" special entries, ") << result.otherVolumes << B_TRANSLATE(" other-volume entries, ")
+               << result.errors << B_TRANSLATE(" errors detected\n");
     if (result.omissionsLimited)
       omissions << "Only the first " << result.omissions.size()
-                << " distinct omissions are listed.\n";
+                << B_TRANSLATE(" distinct omissions are listed.\n");
     for (const auto &omission : result.omissions)
       omissions << DisplayPathBytes(omission.path) << ": " << omission.reason << '\n';
     if (!result.entries.empty() || !result.Partial()) {
@@ -325,15 +330,15 @@ class PropertiesWindow : public BWindow {
         if (entry.cancelled)
           children << " [cancelled]";
         if (entry.otherVolumes)
-          children << " [" << entry.otherVolumes << " other-volume omitted]";
+          children << " [" << entry.otherVolumes << B_TRANSLATE(" other-volume omitted]");
         if (entry.errors)
-          children << " [" << entry.errors << " errors]";
+          children << " [" << entry.errors << B_TRANSLATE(" errors]");
         if (entry.duplicateLinks)
-          children << " [" << entry.duplicateLinks << " duplicate hard links skipped]";
+          children << " [" << entry.duplicateLinks << B_TRANSLATE(" duplicate hard links skipped]");
         if (entry.symlinks)
-          children << " [" << entry.symlinks << " symbolic links skipped]";
+          children << " [" << entry.symlinks << B_TRANSLATE(" symbolic links skipped]");
         if (entry.special)
-          children << " [" << entry.special << " special entries skipped]";
+          children << " [" << entry.special << B_TRANSLATE(" special entries skipped]");
         children << '\n';
       }
     }
@@ -365,7 +370,7 @@ class PropertiesWindow : public BWindow {
     discard->SetEnabled(!busy && (!stale || PermissionDirty()));
     edit->SetEnabled(ready);
     comment->SetEnabled(ready && snapshot.supportsFileComment);
-    save->SetLabel(editingComment ? "Save comment" : "Save attribute");
+    save->SetLabel(editingComment ? B_TRANSLATE("Save comment") : B_TRANSLATE("Save attribute"));
     showColumn->SetEnabled(ready && pane.IsValid());
     index->SetEnabled(ready && session);
     create->SetEnabled(ready && snapshot.writableKind);
@@ -373,7 +378,7 @@ class PropertiesWindow : public BWindow {
     permissions->SetEnabled(ready && snapshot.writableKind &&
                             !(snapshot.stat.st_mode & 07000));
     apply->SetEnabled(permissions->IsEnabled());
-    remove->SetLabel(confirmRemove ? "Confirm remove" : "Remove attribute");
+    remove->SetLabel(confirmRemove ? B_TRANSLATE("Confirm remove") : B_TRANSLATE("Remove attribute"));
   }
   void Reset(bool keepPermissionDraft = false) {
     editing.reset();
@@ -386,7 +391,7 @@ class PropertiesWindow : public BWindow {
     name->SetText("");
     value->SetText("");
     types->ItemAt(0)->SetMarked(true);
-    heading->SetText("Choose an attribute and Edit, or create a new one.");
+    heading->SetText(B_TRANSLATE("Choose an attribute and Edit, or create a new one."));
     if (!keepPermissionDraft) {
       permissionBase = snapshot.stat.st_mode & 07777;
       cleanPermissions = stale ? "" : PermissionText();
@@ -459,7 +464,7 @@ class PropertiesWindow : public BWindow {
 
 public:
   PropertiesWindow(const std::string &p, BMessenger owner)
-      : BWindow(BRect(100, 90, 850, 710), "Listi: Properties", B_TITLED_WINDOW,
+      : BWindow(BRect(100, 90, 850, 710), B_TRANSLATE("Listi: Properties"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS),
         pane(owner), path(p) {
     const auto leaf = path.substr(path.find_last_of('/') + 1);
@@ -467,7 +472,7 @@ public:
     folderName->SetFont(be_bold_font);
     created = Line("folder created", "");
     modified = Line("folder modified", "");
-    advanced = new BButton("Advanced details…", new BMessage(kAdvanced));
+    advanced = new BButton(B_TRANSLATE("Advanced details…"), new BMessage(kAdvanced));
     editor = new BGroupView(B_VERTICAL, 6);
     location = Line("property path", p.c_str());
     location->SetToolTip(p.c_str());
@@ -479,11 +484,11 @@ public:
     details->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 72));
     sizeGroup = new BGroupView(B_VERTICAL, 2);
     sizeGroup->SetExplicitMinSize(BSize(std::min(460.0f, BScreen(this).Frame().Width() - 40), B_SIZE_UNSET));
-    measureSize = new BButton("Calculate folder size", new BMessage(kMeasureSize));
+    measureSize = new BButton(B_TRANSLATE("Calculate folder size"), new BMessage(kMeasureSize));
     sizeTotal = Line("folder size total", "Contents: not counted");
     sizeCounts = Line("folder size counts", "");
     sizeExclusions = Line("folder size exclusions", "");
-    showBreakdown = new BButton("Show breakdown", new BMessage(kSizeBreakdown));
+    showBreakdown = new BButton(B_TRANSLATE("Show breakdown"), new BMessage(kSizeBreakdown));
     showBreakdown->SetEnabled(false);
     breakdown = new ThemeTextView("folder size breakdown",
                                    B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
@@ -494,7 +499,7 @@ public:
         new Listi::AdaptiveScrollView("folder size breakdown list", breakdown, false);
     breakdownScroll->SetExplicitMinSize(BSize(0, 76));
     breakdownScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 132));
-    showEmpty = new BButton("Empty subfolders", new BMessage(kEmptyChildren));
+    showEmpty = new BButton(B_TRANSLATE("Empty subfolders"), new BMessage(kEmptyChildren));
     emptyFolders = new ThemeTextView("empty immediate subfolders",
                                     B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
     emptyFolders->MakeEditable(false);
@@ -502,7 +507,7 @@ public:
     emptyScroll = new Listi::AdaptiveScrollView("empty subfolder list", emptyFolders, false);
     emptyScroll->SetExplicitMinSize(BSize(0, 70));
     emptyScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 96));
-    showOmissions = new BButton("Show omissions", new BMessage(kSizeOmissions));
+    showOmissions = new BButton(B_TRANSLATE("Show omissions"), new BMessage(kSizeOmissions));
     showOmissions->SetEnabled(false);
     omittedPaths = new ThemeTextView("folder size omissions",
                                      B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
@@ -531,9 +536,9 @@ public:
     SetViewVisible(showEmpty, false);
     SetViewVisible(emptyScroll, false);
     permissions = new BTextControl("property permissions",
-                                   "Permissions (octal):", "", nullptr);
-    apply = new BButton("Apply permissions", new BMessage(kPermissions));
-    refresh = new BButton("Refresh", new BMessage(kRefresh));
+                                   B_TRANSLATE("Permissions (octal):"), "", nullptr);
+    apply = new BButton(B_TRANSLATE("Apply permissions"), new BMessage(kPermissions));
+    refresh = new BButton(B_TRANSLATE("Refresh"), new BMessage(kRefresh));
     attributes = new Listi::AdaptiveColumnList("property attributes",
                                      B_WILL_DRAW | B_NAVIGABLE, B_FANCY_BORDER);
     attributes->AddColumn(
@@ -547,16 +552,16 @@ public:
     attributes->SetInvocationMessage(new BMessage(kEdit));
     attributes->SetTarget(this);
     attributes->SetExplicitMinSize(BSize(300, 100));
-    comment = new BButton("File comment…", new BMessage(kComment));
-    comment->SetToolTip("Read or edit the Media:Comment text on a regular BFS file.");
-    edit = new BButton("Edit selected", new BMessage(kEdit));
+    comment = new BButton(B_TRANSLATE("File comment…"), new BMessage(kComment));
+    comment->SetToolTip(B_TRANSLATE("Read or edit the Media:Comment text on a regular BFS file."));
+    edit = new BButton(B_TRANSLATE("Edit selected"), new BMessage(kEdit));
     showColumn =
-        new BButton("Show in Details", new BMessage(kShowAttributeColumn));
-    index = new BButton("Make searchable…", new BMessage(kMakeSearchable));
-    create = new BButton("New attribute", new BMessage(kNew));
+        new BButton(B_TRANSLATE("Show in Details"), new BMessage(kShowAttributeColumn));
+    index = new BButton(B_TRANSLATE("Make searchable…"), new BMessage(kMakeSearchable));
+    create = new BButton(B_TRANSLATE("New attribute"), new BMessage(kNew));
     heading = Line("property editing",
                    "Choose an attribute and Edit, or create a new one.");
-    name = new BTextControl("attribute name", "Name:", "", nullptr);
+    name = new BTextControl("attribute name", B_TRANSLATE("Name:"), "", nullptr);
     name->TextView()->SetMaxBytes(254);
     types = new BPopUpMenu("attribute types");
     types->SetRadioMode(true);
@@ -574,11 +579,11 @@ public:
     auto scroll = new Listi::AdaptiveScrollView("attribute editor", value, false);
     scroll->SetExplicitMinSize(BSize(0, 70));
     scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 100));
-    save = new BButton("Save attribute", new BMessage(kSave));
-    remove = new BButton("Remove attribute", new BMessage(kRemove));
-    discard = new BButton("Discard draft", new BMessage(kDiscard));
+    save = new BButton(B_TRANSLATE("Save attribute"), new BMessage(kSave));
+    remove = new BButton(B_TRANSLATE("Remove attribute"), new BMessage(kRemove));
+    discard = new BButton(B_TRANSLATE("Discard draft"), new BMessage(kDiscard));
     status = Line("property status", "Reading properties...");
-    auto close = new BButton("Close", new BMessage(B_QUIT_REQUESTED));
+    auto close = new BButton(B_TRANSLATE("Close"), new BMessage(B_QUIT_REQUESTED));
     BLayoutBuilder::Group<>(editor)
         .Add(details)
         .AddGroup(B_HORIZONTAL, 8)
@@ -698,7 +703,7 @@ public:
           ClearSizeScan();
           stale = true;
           Listi::ClearColumnRows(*attributes);
-          details->SetText("Properties are out of date. Refresh to read the saved metadata.");
+          details->SetText(B_TRANSLATE("Properties are out of date. Refresh to read the saved metadata."));
           // A successful attribute save consumes that draft, not a separate
           // mode edit. Keep its original expected mode for the next Apply.
           Reset(retainPermissions);
@@ -757,7 +762,7 @@ public:
         Reset();
         creating = true;
         heading->SetText(
-            "Creating a new attribute. Existing names will not be replaced.");
+            B_TRANSLATE("Creating a new attribute. Existing names will not be replaced."));
         Controls();
         name->MakeFocus();
       }

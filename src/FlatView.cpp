@@ -45,6 +45,11 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FlatView"
+
 
 namespace Listi {
 namespace {
@@ -372,7 +377,7 @@ public:
     if (recent) {
       root->SetText(("Recently modified: last seven days in " + rootPath).c_str());
       root->SetToolTip(root->Text());
-      auto *refresh = new BButton("refresh recently modified", "Refresh", new BMessage(kRefresh));
+      auto *refresh = new BButton("refresh recently modified", B_TRANSLATE("Refresh"), new BMessage(kRefresh));
       display = refresh;
     } else {
       auto *modes = new BPopUpMenu("View");
@@ -384,20 +389,20 @@ public:
         item->SetTarget(owner);
         item->SetMarked(i == FlatMode);
       }
-      display = new BMenuField("flat display mode", "View:", modes);
+      display = new BMenuField("flat display mode", B_TRANSLATE("View:"), modes);
     }
     if (!recent) {
-      filter = new BTextControl("flat filter", "Filter:", "", nullptr);
-      filter->SetToolTip("Filter by file name or subfolder");
+      filter = new BTextControl("flat filter", B_TRANSLATE("Filter:"), "", nullptr);
+      filter->SetToolTip(B_TRANSLATE("Filter by file name or subfolder"));
       filter->SetModificationMessage(new BMessage(kFilterChanged));
       filter->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH);
     }
     status = Line("flat status", "");
     shelfStatus = Line("flat Shelf status", "");
     stop =
-        new BButton("cancel flat scan", "Stop scan", new BMessage(kSearchStop));
-    collect = recent ? new BButton("show original", "Show Original", new BMessage(kShowOriginal))
-                     : new BButton("add flat selection", "Add to Shelf", new BMessage(kCollect));
+        new BButton("cancel flat scan", B_TRANSLATE("Stop scan"), new BMessage(kSearchStop));
+    collect = recent ? new BButton("show original", B_TRANSLATE("Show Original"), new BMessage(kShowOriginal))
+                     : new BButton("add flat selection", B_TRANSLATE("Add to Shelf"), new BMessage(kCollect));
     results = new FlatResults(collect, pane, recent);
     BLayoutBuilder::Group<> layout(this);
     layout.SetInsets(5);
@@ -413,7 +418,7 @@ public:
     if (kind == FlatKind::RecentPanel) {
       auto *close = new BMessage(kClosePanelPage);
       close->AddInt32("pane", pane);
-      back = new BButton("back to folder", "Back to folder", close);
+      back = new BButton("back to folder", B_TRANSLATE("Back to folder"), close);
       actions.Add(back);
     }
     Colors();
@@ -482,20 +487,20 @@ public:
         break;
       const auto selection = results->SelectedEntries();
       BPopUpMenu menu("Flat View file actions", false, false);
-      auto *open = new BMenuItem("Open", new BMessage(kOpenSystem));
+      auto *open = new BMenuItem(B_TRANSLATE("Open"), new BMessage(kOpenSystem));
       open->SetEnabled(results->CurrentSelection(first) == nullptr);
       menu.AddItem(open);
-      menu.AddItem(new BMenuItem("Copy", new BMessage(kClipboardCopy)));
-      menu.AddItem(new BMenuItem("Cut", new BMessage(kClipboardCut)));
+      menu.AddItem(new BMenuItem(B_TRANSLATE("Copy"), new BMessage(kClipboardCopy)));
+      menu.AddItem(new BMenuItem(B_TRANSLATE("Cut"), new BMessage(kClipboardCut)));
       AddCopyTextMenu(menu, true, true, true);
       menu.AddSeparatorItem();
-      menu.AddItem(new BMenuItem("Add to Shelf", new BMessage(kAddToShelf)));
+      menu.AddItem(new BMenuItem(B_TRANSLATE("Add to Shelf"), new BMessage(kAddToShelf)));
       if (auto *choice = menu.Go(message->GetPoint("point", BPoint()), false, true, false)) {
         const uint32 action = choice->Message()->what;
         if (action == kCopyNames || action == kCopyPaths || action == kCopyRelative) {
           try {
             CopySelectionText(action, selection.sources, rootPath);
-            shelfStatus->SetText("Selection copied as text.");
+            shelfStatus->SetText(B_TRANSLATE("Selection copied as text."));
           } catch (const std::exception &error) {
             shelfStatus->SetText(error.what());
           }
@@ -509,7 +514,7 @@ public:
       if (!row || (recent && !row->IsSelected()))
         break;
       if (!SameSearchEntry(row->hit)) {
-        shelfStatus->SetText("The selected file changed. Refresh the view.");
+        shelfStatus->SetText(B_TRANSLATE("The selected file changed. Refresh the view."));
         break;
       }
       Open(row->hit.path);
@@ -522,13 +527,13 @@ public:
       const auto &hit = row->hit;
       BMessage reveal(kRevealSearch);
       if (!SameSearchEntry(hit)) {
-        shelfStatus->SetText("The selected file changed. Refresh the view.");
+        shelfStatus->SetText(B_TRANSLATE("The selected file changed. Refresh the view."));
       } else if (reveal.AddInt32("pane", pane) != B_OK ||
                  reveal.AddString("path", hit.path.c_str()) != B_OK ||
                  reveal.AddInt64("device", hit.device) != B_OK ||
                  reveal.AddInt64("node", hit.node) != B_OK ||
                  owner.SendMessage(&reveal, (BHandler *)nullptr, 0) != B_OK) {
-        shelfStatus->SetText("Could not show the original file.");
+        shelfStatus->SetText(B_TRANSLATE("Could not show the original file."));
       }
       break;
     }
@@ -639,7 +644,7 @@ public:
 class RecentlyModifiedWindow : public BWindow {
 public:
   RecentlyModifiedWindow(BMessenger owner, const char *home, int32 pane)
-      : BWindow(BRect(100, 90, 935, 620), "Recently modified",
+      : BWindow(BRect(100, 90, 935, 620), B_TRANSLATE("Recently modified"),
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
         view(new FlatView(owner, nullptr, home, pane, FlatKind::RecentWindow)) {
     BLayoutBuilder::Group<>(this, B_VERTICAL).Add(view);

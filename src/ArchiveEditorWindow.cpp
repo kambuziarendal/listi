@@ -23,6 +23,11 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "ArchiveEditorWindow"
+
 namespace {
 constexpr uint32 kBegin = 'aebg';
 constexpr uint32 kLoaded = 'aeld', kDone = 'aedn', kTick = 'aetk',
@@ -139,18 +144,18 @@ class EditorWindow : public BWindow {
 public:
   EditorWindow(const std::string &member, const std::string &application,
                const Listi::Job &view, const std::string &recovery = {})
-      : BWindow(BRect(150, 150, 970, 430), "Listi: Edit archive file",
+      : BWindow(BRect(150, 150, 970, 430), B_TRANSLATE("Listi: Edit archive file"),
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
         editor(application), member(member), recoveryDirectory(recovery), shown(view) {
     status = Line("archive edit status", "Preparing private working copy...");
     copy = Line("archive edit copy", "");
     restart =
-        new BButton("Start from current archive...", new BMessage(kRestart));
-    open = new BButton("Open editor", new BMessage(kOpen));
-    outputName = new BTextControl("archive output name", "New archive name:", "", nullptr);
-    save = new BButton("save archive copy", "Save archive as", new BMessage(kSave));
-    folder = new BButton("Open working folder", new BMessage(kFolder));
-    cancel = new BButton("Cancel save", new BMessage(kCancel));
+        new BButton(B_TRANSLATE("Start from current archive..."), new BMessage(kRestart));
+    open = new BButton(B_TRANSLATE("Open editor"), new BMessage(kOpen));
+    outputName = new BTextControl("archive output name", B_TRANSLATE("New archive name:"), "", nullptr);
+    save = new BButton("save archive copy", B_TRANSLATE("Save archive as"), new BMessage(kSave));
+    folder = new BButton(B_TRANSLATE("Open working folder"), new BMessage(kFolder));
+    cancel = new BButton(B_TRANSLATE("Cancel save"), new BMessage(kCancel));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 10)
         .SetInsets(12)
         .Add(Line("archive edit member", member))
@@ -172,7 +177,7 @@ public:
         .AddGroup(B_HORIZONTAL, 8)
         .Add(restart)
         .AddGlue()
-        .Add(new BButton("Keep copy and close", new BMessage(B_QUIT_REQUESTED)))
+        .Add(new BButton(B_TRANSLATE("Keep copy and close"), new BMessage(B_QUIT_REQUESTED)))
         .End();
     AddShortcut('W', B_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));
     {
@@ -242,7 +247,7 @@ public:
                                "\n\nClose the old document in your editor "
                                "before using the new copy.";
         auto alert = new BAlert("Start a new archive edit", question.c_str(),
-                                "Cancel", "Start new edit", nullptr,
+                                B_TRANSLATE("Cancel"), B_TRANSLATE("Start new edit"), nullptr,
                                 B_WIDTH_AS_USUAL, B_WARNING_ALERT);
         if (alert->Go() == 1)
           Work(kLoaded, [this](auto &d, const auto &hooks) {
@@ -363,7 +368,7 @@ class RecoveryWindow : public BWindow {
 
 public:
   explicit RecoveryWindow(const std::string &application)
-      : BWindow(BRect(130, 110, 960, 510), "Listi: Resume archive edits",
+      : BWindow(BRect(130, 110, 960, 510), B_TRANSLATE("Listi: Resume archive edits"),
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
         editor(application) {
     list = new Listi::AdaptiveColumnList("archive edit sessions",
@@ -376,7 +381,7 @@ public:
     list->SetSelectionMessage(new BMessage(kTick));
     list->SetTarget(this);
     list->SetExplicitMinSize(BSize(450, 180));
-    open = new BButton("Resume selected edit", new BMessage(kOpen));
+    open = new BButton(B_TRANSLATE("Resume selected edit"), new BMessage(kOpen));
     open->SetEnabled(false);
     status = new Listi::ReadStatus("archive recovery status", "Reading retained edit sessions...",
                                    [this] { Collect(); });
@@ -390,14 +395,14 @@ public:
         .AddGroup(B_HORIZONTAL, 8)
         .Add(open)
         .AddGlue()
-        .Add(new BButton("Close", new BMessage(B_QUIT_REQUESTED)))
+        .Add(new BButton(B_TRANSLATE("Close"), new BMessage(B_QUIT_REQUESTED)))
         .End();
     worker = new SessionReader(records);
     BMessage begin(kBegin);
     if (!Listi::StartReadWorker(worker) ||
         BMessenger(worker).SendMessage(&begin, static_cast<BHandler *>(nullptr), 0) != B_OK) {
       Listi::RetireReadWorker(worker);
-      status->SetText("Cannot start a recovery reader. Reopen this window to retry.");
+      status->SetText(B_TRANSLATE("Cannot start a recovery reader. Reopen this window to retry."));
     } else {
       SetPulseRate(100000);
     }

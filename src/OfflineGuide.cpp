@@ -15,6 +15,11 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "OfflineGuide"
+
 
 namespace Listi {
 namespace {
@@ -112,8 +117,8 @@ void OpenOfflineGuide(const char *leaf) {
   }
   auto *alert = new BAlert(kMenuLabel,
                            "The offline guide chapter is missing or unreadable. "
-                           "Install the complete Listi package to restore it.",
-                           "Close", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+                           B_TRANSLATE("Install the complete Listi package to restore it."),
+                           B_TRANSLATE("Close"), nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
   alert->Go(nullptr);
 }
 }

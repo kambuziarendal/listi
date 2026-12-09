@@ -14,6 +14,11 @@
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <Window.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PanelTools"
+
 
 namespace Listi {
 PanelTools::PanelTools(int32 index, Pane &list)
@@ -40,7 +45,7 @@ PanelTools::PanelTools(int32 index, Pane &list)
   auto *close = new BMessage(kClosePanelPage);
   close->AddInt32("pane", pane);
   closeButton = new BButton("×", close);
-  closeButton->SetToolTip("Close this tool and return to files");
+  closeButton->SetToolTip(B_TRANSLATE("Close this tool and return to files"));
   BLayoutBuilder::Group<>(tabs).AddGlue().Add(closeButton);
   GroupLayout()->AddView(tabs, 0.0f);
   folderBar = new FolderTabs(index, files);

@@ -11,6 +11,11 @@
 #include <Window.h>
 #include <algorithm>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "MediaOrganizerWindow"
+
 
 namespace Listi {
 namespace {
@@ -18,7 +23,7 @@ constexpr uint32 preview = 'mogp', apply = 'moga', finished = 'mogf', option = '
 class Organizer : public BWindow {
 public:
   Organizer(std::string path, dev_t dev, ino_t ino, OrganizeScope initial)
-    : BWindow(BRect(100,100,780,520),"Organize media",B_TITLED_WINDOW,B_AUTO_UPDATE_SIZE_LIMITS),
+    : BWindow(BRect(100,100,780,520),B_TRANSLATE("Organize media"),B_TITLED_WINDOW,B_AUTO_UPDATE_SIZE_LIMITS),
       path(std::move(path)), device(dev), inode(ino), scope(initial) {
     auto* modes = new BPopUpMenu("Method");
     for (auto label : {"Group by BFS attribute","Collect into folders"}) {
@@ -34,15 +39,15 @@ public:
       kinds->AddItem(new BMenuItem(label,msg));
     }
     kinds->ItemAt(int(initial))->SetMarked(true);
-    method = new BMenuField("method","Method:",modes);
-    filter = new BMenuField("scope","Show:",kinds);
+    method = new BMenuField("method",B_TRANSLATE("Method:"),modes);
+    filter = new BMenuField("scope",B_TRANSLATE("Show:"),kinds);
     details = new BTextView("organizer preview");
     details->MakeEditable(false);
     details->SetWordWrap(false);
     auto* scroll = new BScrollView("rows",details,0,true,true);
     scroll->SetExplicitMinSize(BSize(400,190));
-    commit = new BButton("apply","Apply",new BMessage(apply));
-    refresh = new BButton("preview","Preview again",new BMessage(preview));
+    commit = new BButton("apply",B_TRANSLATE("Apply"),new BMessage(apply));
+    refresh = new BButton("preview",B_TRANSLATE("Preview again"),new BMessage(preview));
     BLayoutBuilder::Group<>(this,B_VERTICAL).SetInsets(8)
       .AddGroup(B_HORIZONTAL).Add(method).Add(filter).End()
       .Add(scroll).AddGroup(B_HORIZONTAL).Add(refresh).AddGlue().Add(commit).End();
@@ -75,7 +80,7 @@ public:
     if (!write) scope = OrganizeScope(m->GetInt32("scope",int(scope)));
     busy = true;
     method->SetEnabled(false); filter->SetEnabled(false); refresh->SetEnabled(false); commit->SetEnabled(false);
-    details->SetText(write ? "Applying preview…" : "Inspecting local files…");
+    details->SetText(write ? B_TRANSLATE("Applying preview…") : B_TRANSLATE("Inspecting local files…"));
     worker = std::thread([this,write] {
       lines.clear(); valid = false;
       try {

@@ -13,6 +13,11 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "OpenWithWindow"
+
 namespace {
 constexpr uint32 kLoaded = 'owld', kOpen = 'owop', kOther = 'owot',
                  kChosen = 'owch', kReady = 'owrd', kCanQuit = 'owcq',
@@ -99,7 +104,7 @@ class OpenWithWindow : public BWindow {
 
 public:
   explicit OpenWithWindow(const std::string &path)
-      : BWindow(BRect(140, 120, 820, 490), "Listi: Open with", B_TITLED_WINDOW,
+      : BWindow(BRect(140, 120, 820, 490), B_TRANSLATE("Listi: Open with"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS) {
     auto location = Line("open path", path.c_str());
     type = Line("open type", "Reading file type...");
@@ -114,11 +119,11 @@ public:
     apps->SetInvocationMessage(new BMessage(kOpen));
     apps->SetTarget(this);
     apps->SetExplicitMinSize(BSize(300, 130));
-    open = new BButton("Open once", new BMessage(kOpen));
-    setDefault = new BButton("Set type default", new BMessage(kSetDefault));
+    open = new BButton(B_TRANSLATE("Open once"), new BMessage(kOpen));
+    setDefault = new BButton(B_TRANSLATE("Set type default"), new BMessage(kSetDefault));
     scope = Line("open scope", "");
-    other = new BButton("Choose application...", new BMessage(kOther));
-    auto close = new BButton("Close", new BMessage(B_QUIT_REQUESTED));
+    other = new BButton(B_TRANSLATE("Choose application..."), new BMessage(kOther));
+    auto close = new BButton(B_TRANSLATE("Close"), new BMessage(B_QUIT_REQUESTED));
     status =
         Line("open status", "Reading file type and registered applications...");
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
@@ -220,7 +225,7 @@ public:
         BMessage chosen(kChosen);
         picker = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target, &directory,
                                               B_FILE_NODE, false, &chosen);
-        picker->Window()->SetTitle("Listi: Choose application");
+        picker->Window()->SetTitle(B_TRANSLATE("Listi: Choose application"));
       }
       picker->Show();
       break;

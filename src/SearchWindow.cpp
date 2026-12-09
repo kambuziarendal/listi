@@ -35,6 +35,11 @@
 #include <memory>
 #include <stdexcept>
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "SearchWindow"
+
 namespace {
 using namespace Listi;
 constexpr uint32 kStart = 'ssrt', kStop = 'sstp', kHit = 'shit',
@@ -213,7 +218,7 @@ class SearchView : public BGroupView {
       delete item;
     auto fresh = new BMessage(kLoad);
     fresh->AddString("name", "");
-    savedMenu->AddItem(new BMenuItem("New search", fresh));
+    savedMenu->AddItem(new BMenuItem(B_TRANSLATE("New search"), fresh));
     for (const auto &item : saved.Items()) {
       auto pick = new BMessage(kLoad);
       pick->AddString("name", item.name.c_str());
@@ -255,29 +260,29 @@ public:
       : BGroupView("file search", B_VERTICAL, compact ? 4 : 8),
         embedded(compact), owner(target), pane(which),
         generation(std::make_shared<std::atomic<int64>>(0)) {
-    root = new BTextControl("search scope", "Folder (including subfolders):", path, nullptr);
-    secondRoot = new BTextControl("second search scope", "Second folder (optional):", "", nullptr);
-    secondRoot->SetToolTip("Search a second local folder with the same criteria. BFS formulas and live searches use one folder.");
+    root = new BTextControl("search scope", B_TRANSLATE("Folder (including subfolders):"), path, nullptr);
+    secondRoot = new BTextControl("second search scope", B_TRANSLATE("Second folder (optional):"), "", nullptr);
+    secondRoot->SetToolTip(B_TRANSLATE("Search a second local folder with the same criteria. BFS formulas and live searches use one folder."));
     expression =
-        new BTextControl("search expression", "Name contains:", "", nullptr);
+        new BTextControl("search expression", B_TRANSLATE("Name contains:"), "", nullptr);
     root->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH - 1);
     secondRoot->TextView()->SetMaxBytes(B_PATH_NAME_LENGTH - 1);
     expression->TextView()->SetMaxBytes(4096);
     predicate =
-        new BCheckBox("bfs formula", "BFS formula", new BMessage(kMode));
-    content = new BCheckBox("content search", "Search file contents", new BMessage(kMode));
-    content->SetToolTip("Find exact, case-sensitive text in ordinary files in this folder and its subfolders.");
-    contentIndex = new BCheckBox("persistent content index", "Use persistent content index", nullptr);
-    contentIndex->SetToolTip("Remember small local BFS file signatures in your private cache to rule out nonmatches.");
-    live = new BCheckBox("live results", "Live", nullptr);
-    trash = new BCheckBox("include trash", "Include Trash", nullptr);
-    extension = new BTextControl("file extension", "Extension:", "", nullptr);
-    minimum = new BTextControl("minimum size", "Min size:", "", nullptr);
-    maximum = new BTextControl("maximum size", "Max size:", "", nullptr);
-    fromDate = new BTextControl("from date", "From:", "", nullptr);
-    throughDate = new BTextControl("through date", "Through:", "", nullptr);
-    createdDate = new BCheckBox("creation date", "Use creation date", nullptr);
-    clearFilters = new BButton("clear file filters", "Clear filters",
+        new BCheckBox("bfs formula", B_TRANSLATE("BFS formula"), new BMessage(kMode));
+    content = new BCheckBox("content search", B_TRANSLATE("Search file contents"), new BMessage(kMode));
+    content->SetToolTip(B_TRANSLATE("Find exact, case-sensitive text in ordinary files in this folder and its subfolders."));
+    contentIndex = new BCheckBox("persistent content index", B_TRANSLATE("Use persistent content index"), nullptr);
+    contentIndex->SetToolTip(B_TRANSLATE("Remember small local BFS file signatures in your private cache to rule out nonmatches."));
+    live = new BCheckBox("live results", B_TRANSLATE("Live"), nullptr);
+    trash = new BCheckBox("include trash", B_TRANSLATE("Include Trash"), nullptr);
+    extension = new BTextControl("file extension", B_TRANSLATE("Extension:"), "", nullptr);
+    minimum = new BTextControl("minimum size", B_TRANSLATE("Min size:"), "", nullptr);
+    maximum = new BTextControl("maximum size", B_TRANSLATE("Max size:"), "", nullptr);
+    fromDate = new BTextControl("from date", B_TRANSLATE("From:"), "", nullptr);
+    throughDate = new BTextControl("through date", B_TRANSLATE("Through:"), "", nullptr);
+    createdDate = new BCheckBox("creation date", B_TRANSLATE("Use creation date"), nullptr);
+    clearFilters = new BButton("clear file filters", B_TRANSLATE("Clear filters"),
                                new BMessage(kClearFilters));
     for (auto field : {extension, minimum, maximum, fromDate, throughDate}) {
       field->TextView()->SetMaxBytes(255);
@@ -285,15 +290,15 @@ public:
         field->SetExplicitMinSize(BSize(180, B_SIZE_UNSET));
     }
     extension->SetToolTip(
-        "File extension, case-insensitive, e.g. pdf or tar.gz. Not MIME or wildcards.");
+        B_TRANSLATE("File extension, case-insensitive, e.g. pdf or tar.gz. Not MIME or wildcards."));
     for (auto field : {minimum, maximum})
       field->SetToolTip(
-          "Inclusive size: whole bytes or B, kB, MB, GB, TB (decimal) or KiB, MiB, GiB, TiB (binary). Blank means no bound.");
+          B_TRANSLATE("Inclusive size: whole bytes or B, kB, MB, GB, TB (decimal) or KiB, MiB, GiB, TiB (binary). Blank means no bound."));
     for (auto field : {fromDate, throughDate})
       field->SetToolTip(
-          "YYYY-MM-DD in local time. Both calendar days included. Blank means no bound.");
+          B_TRANSLATE("YYYY-MM-DD in local time. Both calendar days included. Blank means no bound."));
     createdDate->SetToolTip(
-        "Unchecked: last modification. Checked: native creation time, not metadata-change time.");
+        B_TRANSLATE("Unchecked: last modification. Checked: native creation time, not metadata-change time."));
     hint = Line(
         "search hint",
         "Names: literal, case-insensitive. Each folder stays on its volume; no link traversal.");
@@ -305,23 +310,23 @@ public:
         "Choose a folder and search. Results are a snapshot, not a live query.");
     selected = Line("search selected",
                     "Select a result to see its full original path.");
-    start = new BButton("start search", "Search", new BMessage(kStart));
-    openList = new BButton("open search list", "Open as file list", new BMessage(kOpenSearchList));
-    openList->SetToolTip("Run the current criteria in a file panel to select and act on the matching originals.");
-    stop = new BButton("stop search", "Stop", new BMessage(kStop));
+    start = new BButton("start search", B_TRANSLATE("Search"), new BMessage(kStart));
+    openList = new BButton("open search list", B_TRANSLATE("Open as file list"), new BMessage(kOpenSearchList));
+    openList->SetToolTip(B_TRANSLATE("Run the current criteria in a file panel to select and act on the matching originals."));
+    stop = new BButton("stop search", B_TRANSLATE("Stop"), new BMessage(kStop));
     show = new BButton("show original",
                        compact ? "Show original" : "Show original in panel",
                        new BMessage(kShowSearchResult));
-    preview = new BButton("preview search attributes", "Preview attributes…",
+    preview = new BButton("preview search attributes", B_TRANSLATE("Preview attributes…"),
                           new BMessage(kPreviewAttributes));
-    groupReport = new BCheckBox("group report", "Group report by folder", nullptr);
-    copyReport = new BButton("copy results report", "Copy results report", nullptr);
+    groupReport = new BCheckBox("group report", B_TRANSLATE("Group report by folder"), nullptr);
+    copyReport = new BButton("copy results report", B_TRANSLATE("Copy results report"), nullptr);
     copyReport->SetEnabled(false);
-    copyReport->SetToolTip("Copy the displayed paths and search status as text. Stop a running or live search first.");
-    collectionName = new BTextControl("result collection name", "Collection name:", "", nullptr);
-    saveCollection = new BButton("save results as collection", "Save results as collection", nullptr);
+    copyReport->SetToolTip(B_TRANSLATE("Copy the displayed paths and search status as text. Stop a running or live search first."));
+    collectionName = new BTextControl("result collection name", B_TRANSLATE("Collection name:"), "", nullptr);
+    saveCollection = new BButton("save results as collection", B_TRANSLATE("Save results as collection"), nullptr);
     saveCollection->SetEnabled(false);
-    saveCollection->SetToolTip("Save all displayed hits as a new named collection, without changing the Shelf.");
+    saveCollection->SetToolTip(B_TRANSLATE("Save all displayed hits as a new named collection, without changing the Shelf."));
     results = new SearchResultsView(target, which);
     orderMenu = new BPopUpMenu("result order");
     const char *orders[] = {"As found", "Name ↑", "Name ↓", "Folder ↑", "Folder ↓"};
@@ -331,16 +336,16 @@ public:
       orderMenu->AddItem(new BMenuItem(orders[i], message));
     }
     orderMenu->ItemAt(0)->SetMarked(true);
-    auto orderField = new BMenuField("result order", "Sort:", orderMenu);
+    auto orderField = new BMenuField("result order", B_TRANSLATE("Sort:"), orderMenu);
     savedMenu = new BPopUpMenu("saved searches");
-    savedField = new BMenuField("saved searches", "Saved:", savedMenu);
+    savedField = new BMenuField("saved searches", B_TRANSLATE("Saved:"), savedMenu);
     savedField->SetExplicitMinSize(BSize(130, B_SIZE_UNSET));
     savedField->SetExplicitMaxSize(BSize(220, B_SIZE_UNSET));
-    name = new BTextControl("search name", "Name:", "", nullptr);
+    name = new BTextControl("search name", B_TRANSLATE("Name:"), "", nullptr);
     name->TextView()->SetMaxBytes(80);
     name->SetModificationMessage(new BMessage(kName));
-    save = new BButton("save search", "Save", new BMessage(kSave));
-    forget = new BButton("forget search", "Forget", new BMessage(kForget));
+    save = new BButton("save search", B_TRANSLATE("Save"), new BMessage(kSave));
+    forget = new BButton("forget search", B_TRANSLATE("Forget"), new BMessage(kForget));
     BuildSections(orderField);
     Store(store);
     Busy(false);
@@ -363,7 +368,7 @@ public:
     sections[3] = builder = new QueryBuilder;
     sectionMenu->ItemAt(0)->SetMarked(true);
     auto sectionField = new BMenuField("search section", nullptr, sectionMenu);
-    sectionField->SetToolTip("Choose results, file filters, saved searches or the query builder");
+    sectionField->SetToolTip(B_TRANSLATE("Choose results, file filters, saved searches or the query builder"));
     BLayoutBuilder::Group<>(sections[0], B_VERTICAL, 4)
         .Add(root)
         .Add(secondRoot)
@@ -413,9 +418,9 @@ public:
         .Add(save)
         .Add(forget)
         .End();
-    remember = new BCheckBox("remember searches", "Remember recent searches", new BMessage(kRemember));
-    eraseHistory = new BButton("clear search history", "Clear search history", new BMessage(kErase));
-    recent = new BMenuField("recent searches", "Recent:", new BPopUpMenu("Choose a search"));
+    remember = new BCheckBox("remember searches", B_TRANSLATE("Remember recent searches"), new BMessage(kRemember));
+    eraseHistory = new BButton("clear search history", B_TRANSLATE("Clear search history"), new BMessage(kErase));
+    recent = new BMenuField("recent searches", B_TRANSLATE("Recent:"), new BPopUpMenu("Choose a search"));
     savedSection.Add(remember).Add(recent).Add(eraseHistory);
     savedSection.AddGlue();
     BLayoutBuilder::Group<>(this, B_VERTICAL, 4)
@@ -615,8 +620,8 @@ public:
       preview->SetEnabled(false);
       selected->SetText("");
       selected->SetToolTip("");
-      scope->SetText(pane == 0 ? "Show original uses the left panel."
-                               : "Show original uses the right panel.");
+      scope->SetText(pane == 0 ? B_TRANSLATE("Show original uses the left panel.")
+                               : B_TRANSLATE("Show original uses the right panel."));
       scope->SetToolTip(scope->Text());
       BMessenger(this).SendMessage(kMode);
       StoreControls();
@@ -712,7 +717,7 @@ public:
       contentIndex->SetEnabled(inFiles && !busy);
       predicate->SetEnabled(!inFiles && !busy);
       content->SetEnabled(!formula && !busy);
-      expression->SetLabel(formula ? "BFS formula:" : inFiles ? "Text contains:" : "Name contains:");
+      expression->SetLabel(formula ? B_TRANSLATE("BFS formula:") : inFiles ? B_TRANSLATE("Text contains:") : B_TRANSLATE("Name contains:"));
       const char *text =
           formula
               ? "Example: name==\"*.txt\". Native indexed BFS syntax; Live keeps this folder updated."
@@ -801,7 +806,7 @@ public:
       shownCriteria = request;
       request.AddInt64("serial", serial);
       request.AddBool("live", live->Value() == B_CONTROL_ON);
-      BString description(pane == 0 ? "Left panel | " : "Right panel | ");
+      BString description(pane == 0 ? B_TRANSLATE("Left panel | ") : B_TRANSLATE("Right panel | "));
       description << criteria.root.c_str();
       if (!criteria.secondRoot.empty())
         description << " | Second folder: " << DisplayPathBytes(criteria.secondRoot).c_str();
@@ -817,7 +822,7 @@ public:
           description << " | max: " << filters.maximumSize.c_str();
         if (!filters.fromDate.empty() || !filters.throughDate.empty()) {
           description << (filters.created ? " | created: " : " | modified: ");
-          description << filters.fromDate.c_str() << " through "
+          description << filters.fromDate.c_str() << B_TRANSLATE(" through ")
                       << filters.throughDate.c_str();
         }
       }
@@ -1009,7 +1014,7 @@ class SearchWindow : public BWindow {
 public:
   SearchWindow(BMessenger target, int32 which, const char *path,
                const BMessage &store)
-      : BWindow(BRect(90, 90, 1000, 720), "Listi: Find files", B_TITLED_WINDOW,
+      : BWindow(BRect(90, 90, 1000, 720), B_TRANSLATE("Listi: Find files"), B_TITLED_WINDOW,
                 B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS) {
     content = new SearchView(target, which, path, store, false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0).Add(content);

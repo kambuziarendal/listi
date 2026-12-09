@@ -21,6 +21,11 @@
 #include <limits>
 #include <set>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "DuplicateReviewWindow"
+
 
 namespace Listi {
 namespace {
@@ -167,13 +172,13 @@ class ReviewWindow : public BWindow {
     ClearExport();
     paths.push_back(path);
     folders->AddItem(new BStringItem(DisplayPath(path).c_str()));
-    results->SetText("Choose Scan to review these folders.");
+    results->SetText(B_TRANSLATE("Choose Scan to review these folders."));
   }
   void SelectMode(DuplicateMode selected) {
     if (!task && mode != selected) {
       ClearExport();
       mode = selected;
-      results->SetText("Match mode changed. Run a new scan.");
+      results->SetText(B_TRANSLATE("Match mode changed. Run a new scan."));
     }
     Controls();
     // A click queued just after Scan may already have changed a radio button.
@@ -223,10 +228,10 @@ class ReviewWindow : public BWindow {
           reply.SendMessage(kDone);
         }).detach();
       } catch (...) { --active; throw; }
-      if (checkArchive) results->SetText("Checking the first folder against the second by SHA-256…");
-      else if (mode == DuplicateMode::Size) results->SetText("Scanning for equal file sizes…");
-      else if (mode == DuplicateMode::ExactName) results->SetText("Scanning for exact file names…");
-      else results->SetText("Scanning folders and verifying contents…");
+      if (checkArchive) results->SetText(B_TRANSLATE("Checking the first folder against the second by SHA-256…"));
+      else if (mode == DuplicateMode::Size) results->SetText(B_TRANSLATE("Scanning for equal file sizes…"));
+      else if (mode == DuplicateMode::ExactName) results->SetText(B_TRANSLATE("Scanning for exact file names…"));
+      else results->SetText(B_TRANSLATE("Scanning folders and verifying contents…"));
     } catch (const std::exception &e) {
       task.reset();
       results->SetText(e.what());
@@ -235,28 +240,28 @@ class ReviewWindow : public BWindow {
   }
 public:
   explicit ReviewWindow(const std::string &current)
-      : BWindow(BRect(100, 90, 860, 570), "Find duplicate files", B_TITLED_WINDOW,
+      : BWindow(BRect(100, 90, 860, 570), B_TRANSLATE("Find duplicate files"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS) {
     folders = new BListView("duplicate folders");
     folders->SetSelectionMessage(new BMessage(kSelection));
-    contents = new BRadioButton("duplicate contents", "Same contents (SHA-256)", new BMessage(kContents));
-    exactName = new BRadioButton("duplicate exact name", "Same file name (exact)", new BMessage(kExactName));
-    size = new BRadioButton("duplicate size", "Same file size (bytes)", new BMessage(kSize));
-    missingXmp = new BCheckBox("missing xmp", "Report only duplicate images missing XMP", nullptr);
-    crossFolder = new BCheckBox("cross-folder groups", "Only verified matches spanning both folders", nullptr);
-    add = new BButton("add duplicate folders", "Add folders…", new BMessage(kAdd));
-    remove = new BButton("Remove from scan", new BMessage(kRemove));
-    exportReport = new BButton("export coverage", "Save complete coverage report…", new BMessage(kPickReport));
+    contents = new BRadioButton("duplicate contents", B_TRANSLATE("Same contents (SHA-256)"), new BMessage(kContents));
+    exactName = new BRadioButton("duplicate exact name", B_TRANSLATE("Same file name (exact)"), new BMessage(kExactName));
+    size = new BRadioButton("duplicate size", B_TRANSLATE("Same file size (bytes)"), new BMessage(kSize));
+    missingXmp = new BCheckBox("missing xmp", B_TRANSLATE("Report only duplicate images missing XMP"), nullptr);
+    crossFolder = new BCheckBox("cross-folder groups", B_TRANSLATE("Only verified matches spanning both folders"), nullptr);
+    add = new BButton("add duplicate folders", B_TRANSLATE("Add folders…"), new BMessage(kAdd));
+    remove = new BButton(B_TRANSLATE("Remove from scan"), new BMessage(kRemove));
+    exportReport = new BButton("export coverage", B_TRANSLATE("Save complete coverage report…"), new BMessage(kPickReport));
     exportReport->SetEnabled(false);
     exportStatus = new BStringView("coverage save status", "");
-    coverage = new BButton("archive coverage", "Check first folder against second archive", new BMessage(kCoverage));
-    scan = new BButton("scan duplicate folders", "Scan", new BMessage(kScan));
-    cancel = new BButton("Cancel scan", new BMessage(kCancel));
+    coverage = new BButton("archive coverage", B_TRANSLATE("Check first folder against second archive"), new BMessage(kCoverage));
+    scan = new BButton("scan duplicate folders", B_TRANSLATE("Scan"), new BMessage(kScan));
+    cancel = new BButton(B_TRANSLATE("Cancel scan"), new BMessage(kCancel));
     auto *roots = new BScrollView("chosen folders", folders, 0, false, true);
     roots->SetExplicitMinSize(BSize(360, 64));
     results = new ThemeTextView("duplicate results", B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
     results->MakeEditable(false);
-    results->SetText("Add local folders to review.");
+    results->SetText(B_TRANSLATE("Add local folders to review."));
     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(B_USE_WINDOW_SPACING)
         .AddGroup(B_HORIZONTAL).Add(contents).Add(exactName).Add(size).AddGlue().End()
         .Add(missingXmp).Add(crossFolder).AddGroup(B_HORIZONTAL).Add(coverage).Add(exportReport).End().Add(exportStatus)
@@ -276,7 +281,7 @@ public:
         BMessenger target(this);
         BMessage chosen(kChosen);
         picker = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target, nullptr, B_DIRECTORY_NODE, true, &chosen);
-        picker->Window()->SetTitle("Choose folders to scan");
+        picker->Window()->SetTitle(B_TRANSLATE("Choose folders to scan"));
       }
       picker->Show();
       break;
@@ -297,7 +302,7 @@ public:
         ClearExport();
         paths.erase(paths.begin() + i);
         delete folders->RemoveItem(i);
-        results->SetText("Folders changed. Run a new scan.");
+        results->SetText(B_TRANSLATE("Folders changed. Run a new scan."));
       }
       Controls();
       break;
@@ -327,7 +332,7 @@ public:
         BPath folder(&ref);
         if (folder.InitCheck() != B_OK) throw std::runtime_error("Destination unavailable.");
         SaveArchiveCoverage(folder.Path(), leaf, fullReport);
-        exportStatus->SetText("Complete coverage report saved.");
+        exportStatus->SetText(B_TRANSLATE("Complete coverage report saved."));
       } catch (const OutputNotConfirmed &e) {
         exportStatus->SetText((std::string("Save not confirmed: ") + e.what()).c_str());
       } catch (const std::exception &e) {
@@ -345,7 +350,7 @@ public:
       if (!task) return;
       auto finished = std::move(task);
       std::lock_guard<std::mutex> lock(finished->mutex);
-      results->SetText(finished->cancel ? "Scan canceled. No results shown." : finished->report.c_str());
+      results->SetText(finished->cancel ? B_TRANSLATE("Scan canceled. No results shown.") : finished->report.c_str());
       if (!finished->cancel) fullReport = std::move(finished->fullReport);
       exportReport->SetEnabled(!fullReport.empty());
       Controls();

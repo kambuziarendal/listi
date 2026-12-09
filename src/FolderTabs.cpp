@@ -11,6 +11,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FolderTabs"
+
 namespace Listi {
 namespace {
 std::atomic<int64> nextTab{0};
@@ -519,7 +524,7 @@ void FolderTabs::ShowOverflow() {
       menu.AddSeparatorItem();
   }
   if (CanReopen())
-    menu.AddItem(new BMenuItem("Reopen closed tab", new BMessage(kTabReopen)));
+    menu.AddItem(new BMenuItem(B_TRANSLATE("Reopen closed tab"), new BMessage(kTabReopen)));
   if (auto *item = menu.Go(ConvertToScreen(overflow.LeftBottom() + BPoint(0, 2)), false, true)) {
     const auto *message = item->Message();
     Post({message->what, message->GetInt64("tab", -1)});

@@ -26,6 +26,11 @@
 #include <stdexcept>
 #include <thread>
 #include <vector>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "AutomaticHistoryHelper"
+
 
 namespace Listi {
 namespace {
@@ -45,20 +50,20 @@ bool Overlaps(const fs::path &first, const fs::path &second) {
 class SettingsWindow : public BWindow {
 public:
   SettingsWindow(const BMessage &state, int64 id)
-      : BWindow(BRect(140, 130, 820, 490), "Automatic folder history",
+      : BWindow(BRect(140, 130, 820, 490), B_TRANSLATE("Automatic folder history"),
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS | B_ASYNCHRONOUS_CONTROLS),
         id(id) {
-    enable = new BButton("enable", "Enable automatic history", new BMessage(kEnable));
-    disable = new BButton("disable", "Disable", new BMessage(kDisable));
-    run = new BButton("run", "Run now", new BMessage(kRun));
-    auto *help = new BButton("help", "How it works", new BMessage(kHelp));
+    enable = new BButton("enable", B_TRANSLATE("Enable automatic history"), new BMessage(kEnable));
+    disable = new BButton("disable", B_TRANSLATE("Disable"), new BMessage(kDisable));
+    run = new BButton("run", B_TRANSLATE("Run now"), new BMessage(kRun));
+    auto *help = new BButton("help", B_TRANSLATE("How it works"), new BMessage(kHelp));
     status = new BStringView("status", "");
     status->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     status->SetTruncation(B_TRUNCATE_END);
     BLayoutBuilder::Group<> layout(this, B_VERTICAL, B_USE_DEFAULT_SPACING);
     layout.SetInsets(B_USE_WINDOW_SPACING);
     layout.Add(new BStringView("instructions",
-        "Choose up to three local BFS sources and a separate history folder for each."));
+        B_TRANSLATE("Choose up to three local BFS sources and a separate history folder for each.")));
     for (size_t i = 0; i < kHistoryPairLimit; ++i) {
       auto number = std::to_string(i + 1);
       sources[i] = new BTextControl(("source" + number).c_str(),
@@ -105,7 +110,7 @@ public:
         if (result == B_OK) result = be_roster->Launch(&installed, &request);
       }
       if (result != B_OK && result != B_ALREADY_RUNNING)
-        status->SetText("Could not open Listi to show saved versions.");
+        status->SetText(B_TRANSLATE("Could not open Listi to show saved versions."));
       break;
     }
     case kPick: {
@@ -148,16 +153,16 @@ public:
       break;
     case kHelp:
       (new BAlert("Automatic folder history",
-          "1. Enter an existing local BFS source and a separate, empty or already connected "
-          "history folder. Leave unused pairs blank.\n\n"
-          "2. Click Enable. The clock icon in Deskbar opens these settings. Listi can be closed. "
-          "The helper starts after one minute and checks about once per hour. Run now is optional.\n\n"
-          "3. Click Versions here or History in the source folder to browse saved dates. Right-click the folder "
-          "background for a preview beside your files. In the history window, restore one file or the folder as a new copy. Disable stops future saves without deleting versions.\n\n"
-          "Only changed trees get points. Automatic saves stop at the configured safety limits "
-          "(including 24 points or about 512 MiB per history folder). Nothing is removed "
-          "automatically. This is not an independent backup or a live filesystem snapshot.",
-          "Close"))->Go(nullptr);
+          B_TRANSLATE("1. Enter an existing local BFS source and a separate, empty or already connected ")
+          B_TRANSLATE("history folder. Leave unused pairs blank.\n\n")
+          B_TRANSLATE("2. Click Enable. The clock icon in Deskbar opens these settings. Listi can be closed. ")
+          B_TRANSLATE("The helper starts after one minute and checks about once per hour. Run now is optional.\n\n")
+          B_TRANSLATE("3. Click Versions here or History in the source folder to browse saved dates. Right-click the folder ")
+          B_TRANSLATE("background for a preview beside your files. In the history window, restore one file or the folder as a new copy. Disable stops future saves without deleting versions.\n\n")
+          B_TRANSLATE("Only changed trees get points. Automatic saves stop at the configured safety limits ")
+          B_TRANSLATE("(including 24 points or about 512 MiB per history folder). Nothing is removed ")
+          B_TRANSLATE("automatically. This is not an independent backup or a live filesystem snapshot."),
+          B_TRANSLATE("Close")))->Go(nullptr);
       break;
     default:
       BWindow::MessageReceived(message);
@@ -168,7 +173,7 @@ private:
   void AddFolderRow(BLayoutBuilder::Group<> &layout, size_t field, BTextControl *control) {
     auto *pick = new BMessage(kPick);
     pick->AddInt32("field", field);
-    browse[field] = new BButton("choose", "Choose…", pick);
+    browse[field] = new BButton("choose", B_TRANSLATE("Choose…"), pick);
     control->SetModificationMessage(new BMessage(kEdited));
     auto row = layout.AddGroup(B_HORIZONTAL);
     row.Add(control).Add(browse[field]);

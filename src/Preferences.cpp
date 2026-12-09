@@ -28,6 +28,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "Preferences"
+
 rgb_color Preferences::Color(const BString &text) const {
   unsigned int r, g, b;
   if (text.Length() == 7 &&
@@ -348,8 +353,8 @@ class PreferencesWindow : public BWindow {
     reset->AddString("menu", menuName);
     form.SetInsets(B_USE_WINDOW_SPACING)
         .Add(new WrappedLabel("menu placement help",
-            "Check a command to show it directly in the menu. Unchecked commands stay in their groups."), 0)
-        .Add(new BButton("menu defaults", "Restore menu defaults", reset));
+            B_TRANSLATE("Check a command to show it directly in the menu. Unchecked commands stay in their groups.")), 0)
+        .Add(new BButton("menu defaults", B_TRANSLATE("Restore menu defaults"), reset));
     const char *lastGroup = "";
     for (const auto &entry : Listi::MenuCommands()) {
       if (strcmp(entry.menu, menuName) != 0) continue;
@@ -395,24 +400,24 @@ class PreferencesWindow : public BWindow {
     Layout(false);
     control->MakeFocus();
     Reveal(control);
-    (new BAlert("invalid setting", error, "OK"))->Go(nullptr);
+    (new BAlert("invalid setting", error, B_TRANSLATE("OK")))->Go(nullptr);
   }
 
 public:
   PreferencesWindow(BMessenger t, const Preferences &p)
-      : BWindow(BRect(0, 0, 560, 300), "Listi settings", B_TITLED_WINDOW,
+      : BWindow(BRect(0, 0, 560, 300), B_TRANSLATE("Listi settings"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS | B_NOT_ZOOMABLE),
         target(t), prefs(p) {
     pages = new BCardView("settings pages");
     categories = new BPopUpMenu("Category");
     auto categoryField =
-        new BMenuField("settings category", "Category:", categories);
+        new BMenuField("settings category", B_TRANSLATE("Category:"), categories);
 
-    auto workspaces = new BGroupView("Workspaces", B_VERTICAL);
+    auto workspaces = new BGroupView(B_TRANSLATE("Workspaces"), B_VERTICAL);
     auto workspaceLayout = BLayoutBuilder::Group<>(workspaces);
     auto views = workspaceLayout.SetInsets(B_USE_WINDOW_SPACING)
                      .Add(new BStringView("default views",
-                                          "Default file view by workspace"))
+                                          B_TRANSLATE("Default file view by workspace")))
                      .AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING);
     int32 index = 0;
     for (Workspace workspace : kSettingsWorkspaces) {
@@ -430,51 +435,51 @@ public:
     auto openLayout = new BMessage(kOpenWorkspaceEditor);
     openLayout->AddBool("modules", true);
     auto customize = new BButton("workspace layout",
-                                 "Customize current workspace layout…", openLayout);
+                                 B_TRANSLATE("Customize current workspace layout…"), openLayout);
     customize->SetTarget(target);
-    separateWindows = new BCheckBox("Open a new window when launching Listi again", nullptr);
+    separateWindows = new BCheckBox(B_TRANSLATE("Open a new window when launching Listi again"), nullptr;
     separateWindows->SetValue(p.separateWindows);
     folderOpening = new BPopUpMenu("folder opening");
     for (const char *label : Preferences::FolderOpeningLabels)
       folderOpening->AddItem(new BMenuItem(label, nullptr));
     folderOpening->ItemAt(p.folderOpening)->SetMarked(true);
     views.End()
-        .Add(new BMenuField("external folders", "Open external folders in:", folderOpening))
+        .Add(new BMenuField("external folders", B_TRANSLATE("Open external folders in:"), folderOpening))
         .Add(separateWindows)
         .Add(new WrappedLabel(
             "view precedence",
-            "An explicit view saved for a folder takes priority."), 0)
+            B_TRANSLATE("An explicit view saved for a folder takes priority.")), 0)
         .Add(customize)
         .AddGlue();
     AddPage(workspaces);
 
-    icons = new BCheckBox("Show file icons", nullptr);
+    icons = new BCheckBox(B_TRANSLATE("Show file icons"), nullptr;
     icons->SetValue(p.icons);
-    size = new BCheckBox("Size column", nullptr);
+    size = new BCheckBox(B_TRANSLATE("Size column"), nullptr;
     size->SetValue(p.size);
-    date = new BCheckBox("Modified column", nullptr);
+    date = new BCheckBox(B_TRANSLATE("Modified column"), nullptr;
     date->SetValue(p.date);
-    buttons = new BCheckBox("Command button bank", nullptr);
+    buttons = new BCheckBox(B_TRANSLATE("Command button bank"), nullptr;
     buttons->SetValue(p.buttons);
-    command = new BCheckBox("Command field (runs in external terminal)", nullptr);
+    command = new BCheckBox(B_TRANSLATE("Command field (runs in external terminal)"), nullptr;
     command->SetValue(p.command);
     font_family f;
     font_style s;
     p.font.GetFamilyAndStyle(&f, &s);
     char number[32];
     snprintf(number, sizeof(number), "%.6g", p.font.Size());
-    family = new BTextControl("settings font family", "File list font:", f, nullptr);
-    fontSize = new BTextControl("settings font size", "Font size:", number, nullptr);
-    folders = new BTextControl("Folder color:", p.folders, nullptr);
-    files = new BTextControl("File color:", p.files, nullptr);
-    links = new BTextControl("settings link color", "Symbolic link color:",
+    family = new BTextControl("settings font family", B_TRANSLATE("File list font:"), f, nullptr);
+    fontSize = new BTextControl("settings font size", B_TRANSLATE("Font size:"), number, nullptr);
+    folders = new BTextControl(B_TRANSLATE("Folder color:"), p.folders, nullptr);
+    files = new BTextControl(B_TRANSLATE("File color:"), p.files, nullptr);
+    links = new BTextControl("settings link color", B_TRANSLATE("Symbolic link color:"),
                              p.links, nullptr);
-    editor = new BTextControl("settings editor", "Editor application:",
+    editor = new BTextControl("settings editor", B_TRANSLATE("Editor application:"),
                               p.editor, nullptr);
-    terminal = new BTextControl("settings terminal", "Terminal application:",
+    terminal = new BTextControl("settings terminal", B_TRANSLATE("Terminal application:"),
                                 p.terminal, nullptr);
 
-    auto appearance = new BGroupView("Appearance", B_VERTICAL);
+    auto appearance = new BGroupView(B_TRANSLATE("Appearance"), B_VERTICAL);
     BLayoutBuilder::Group<>(appearance)
         .SetInsets(B_USE_WINDOW_SPACING)
         .Add(icons)
@@ -493,51 +498,51 @@ public:
         .Add(links->CreateTextViewLayoutItem(), 1, 4)
         .End()
         .Add(new WrappedLabel("color format",
-                              "Use system or a color like #B8C4D0."), 0)
+                              B_TRANSLATE("Use system or a color like #B8C4D0.")), 0)
         .AddGlue();
     AddPage(appearance);
 
     operationsPresentation = new BPopUpMenu("File operations");
-    operationsPresentation->AddItem(new BMenuItem("Integrated", nullptr));
-    operationsPresentation->AddItem(new BMenuItem("Separate window", nullptr));
+    operationsPresentation->AddItem(new BMenuItem(B_TRANSLATE("Integrated"), nullptr));
+    operationsPresentation->AddItem(new BMenuItem(B_TRANSLATE("Separate window"), nullptr));
     operationsPresentation->ItemAt(p.operationsInWindow ? 1 : 0)->SetMarked(true);
     feedbackPresentation = new BPopUpMenu("Errors and questions");
-    feedbackPresentation->AddItem(new BMenuItem("In window", nullptr));
-    feedbackPresentation->AddItem(new BMenuItem("Pop-up dialog", nullptr));
+    feedbackPresentation->AddItem(new BMenuItem(B_TRANSLATE("In window"), nullptr));
+    feedbackPresentation->AddItem(new BMenuItem(B_TRANSLATE("Pop-up dialog"), nullptr));
     feedbackPresentation->ItemAt(p.popupFeedback ? 1 : 0)->SetMarked(true);
-    embeddedPlayback = new BCheckBox("embedded playback", "Allow built-in audio and video playback", nullptr);
+    embeddedPlayback = new BCheckBox("embedded playback", B_TRANSLATE("Allow built-in audio and video playback"), nullptr);
     embeddedPlayback->SetValue(p.embeddedPlayback);
-    copySound = new BCheckBox("copy completion sound", "Play system sound after a successful copy", nullptr);
+    copySound = new BCheckBox("copy completion sound", B_TRANSLATE("Play system sound after a successful copy"), nullptr);
     copySound->SetValue(p.copyCompletionSound);
-    mediaHints = new BCheckBox("show media folder hints", "Show media folder suggestions", nullptr);
+    mediaHints = new BCheckBox("show media folder hints", B_TRANSLATE("Show media folder suggestions"), nullptr);
     mediaHints->SetValue(p.showMediaFolderHints);
-    commanderKeys = new BCheckBox("commander keys", "Commander shortcuts (F3, F5 to F8)",
+    commanderKeys = new BCheckBox("commander keys", B_TRANSLATE("Commander shortcuts (F3, F5 to F8)"),
                                   nullptr);
     commanderKeys->SetValue(p.commanderKeys);
-    shortcutHints = new BCheckBox("shortcut hints", "Show keyboard shortcuts after mouse actions", nullptr);
+    shortcutHints = new BCheckBox("shortcut hints", B_TRANSLATE("Show keyboard shortcuts after mouse actions"), nullptr);
     shortcutHints->SetValue(p.shortcutHints);
     renameShortcut = new BPopUpMenu("Rename shortcut");
     for (const auto &binding : Preferences::RenameBindings)
       renameShortcut->AddItem(new BMenuItem(binding.label, nullptr));
     renameShortcut->ItemAt(p.renameBinding)->SetMarked(true);
-    auto workflow = new BGroupView("Workflow", B_VERTICAL);
+    auto workflow = new BGroupView(B_TRANSLATE("Workflow"), B_VERTICAL);
     BLayoutBuilder::Group<>(workflow)
         .SetInsets(B_USE_WINDOW_SPACING)
-        .Add(new BMenuField("rename shortcut", "Rename shortcut:", renameShortcut))
+        .Add(new BMenuField("rename shortcut", B_TRANSLATE("Rename shortcut:"), renameShortcut))
         .Add(buttons)
         .Add(command)
-        .Add(new BMenuField("operations presentation", "File operations:",
+        .Add(new BMenuField("operations presentation", B_TRANSLATE("File operations:"),
                             operationsPresentation))
-        .Add(new BMenuField("feedback presentation", "Errors and questions:",
+        .Add(new BMenuField("feedback presentation", B_TRANSLATE("Errors and questions:"),
                             feedbackPresentation))
         .Add(copySound).Add(embeddedPlayback).Add(mediaHints)
         .Add(shortcutHints).Add(commanderKeys)
         .Add(new WrappedLabel("commander keys help",
-                              "Hold F3 over a folder to peek. F5 Copy, F6 Move, F7 New folder, F8 Move to Trash."), 0)
+                              B_TRANSLATE("Hold F3 over a folder to peek. F5 Copy, F6 Move, F7 New folder, F8 Move to Trash.")), 0)
         .AddGlue();
     AddPage(workflow);
 
-    auto applications = new BGroupView("Applications", B_VERTICAL);
+    auto applications = new BGroupView(B_TRANSLATE("Applications"), B_VERTICAL);
     BLayoutBuilder::Group<>(applications)
         .SetInsets(B_USE_WINDOW_SPACING)
         .AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
@@ -551,7 +556,7 @@ public:
     AddMenuPage("Files menu", "Files");
     AddMenuPage("Listi menu", "Listi");
 
-    auto save = new BButton("settings save", "Save",
+    auto save = new BButton("settings save", B_TRANSLATE("Save"),
                             new BMessage(kApplyPreferences));
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
         .SetInsets(B_USE_WINDOW_SPACING)
@@ -559,7 +564,7 @@ public:
         .Add(pages)
         .AddGroup(B_HORIZONTAL)
         .AddGlue()
-        .Add(new BButton("settings cancel", "Cancel",
+        .Add(new BButton("settings cancel", B_TRANSLATE("Cancel"),
                          new BMessage(B_QUIT_REQUESTED)))
         .Add(save)
         .End();

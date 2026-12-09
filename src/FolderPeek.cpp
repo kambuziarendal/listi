@@ -21,6 +21,11 @@
 #include <TextView.h>
 #include <Window.h>
 #include <algorithm>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FolderPeek"
+
 
 namespace Listi {
 namespace {
@@ -94,7 +99,7 @@ class PeekWindow : public BWindow {
   std::vector<std::string> names;
 public:
   PeekWindow(BWindow &owner, BPoint screen, const PaneEntry &entry, bool transient = true)
-      : BWindow(BRect(0, 0, 380, 300), "Listi: Folder peek", transient ? B_BORDERED_WINDOW_LOOK : B_TITLED_WINDOW_LOOK,
+      : BWindow(BRect(0, 0, 380, 300), B_TRANSLATE("Listi: Folder peek"), transient ? B_BORDERED_WINDOW_LOOK : B_TITLED_WINDOW_LOOK,
                 transient ? B_FLOATING_SUBSET_WINDOW_FEEL : B_MODAL_SUBSET_WINDOW_FEEL,
                 transient ? B_AVOID_FOCUS | B_NOT_MOVABLE | B_NOT_RESIZABLE : B_CLOSE_ON_ESCAPE),
         path(entry.path), expected{int32(entry.device), entry.node} {
@@ -116,9 +121,9 @@ public:
     title->SetTruncation(B_TRUNCATE_MIDDLE);
     title->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, title->PreferredSize().height));
     contents = new PeekContents;
-    contents->SetText("Reading folder…");
+    contents->SetText(B_TRANSLATE("Reading folder…"));
     cover = new CoverView("peek cover", 88);
-    cover->SetToolTip("Album artwork");
+    cover->SetToolTip(B_TRANSLATE("Album artwork"));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 4).SetInsets(8).Add(title, 0)
         .AddGroup(B_HORIZONTAL, 6).Add(cover, 0).Add(contents).End();
     cover->Hide();

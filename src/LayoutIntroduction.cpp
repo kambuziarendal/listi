@@ -12,6 +12,11 @@
 #include <LayoutBuilder.h>
 #include <RadioButton.h>
 #include <Window.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "LayoutIntroduction"
+
 
 namespace Listi {
 namespace {
@@ -76,7 +81,7 @@ class Introduction : public BWindow {
   }
 public:
   Introduction(BWindow &window, const Preferences &settings, bool fresh)
-      : BWindow(BRect(0, 0, 450, 310), "Listi setup", B_TITLED_WINDOW,
+      : BWindow(BRect(0, 0, 450, 310), B_TRANSLATE("Listi setup"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS | B_NOT_ZOOMABLE),
         owner(&window), chosen(settings.workspace), initial(settings), firstRun(fresh) {
     auto *options = new BGroupView(B_VERTICAL, B_USE_SMALL_SPACING);
@@ -96,20 +101,20 @@ public:
     opening->ItemAt(initial.folderOpening)->SetMarked(true);
     for (const char *label : {"Keep layout sidebars", "Hidden", "Folder tree", "Shelf"})
       sidebar->AddItem(new BMenuItem(label, nullptr));
-    preview = new BCheckBox("preview", "Preview", nullptr);
-    command = new BCheckBox("command", "Command line", nullptr);
-    buttons = new BCheckBox("actions", "Action buttons", nullptr);
+    preview = new BCheckBox("preview", B_TRANSLATE("Preview"), nullptr);
+    command = new BCheckBox("command", B_TRANSLATE("Command line"), nullptr);
+    buttons = new BCheckBox("actions", B_TRANSLATE("Action buttons"), nullptr);
     map = new LayoutMap(chosen);
-    sidebarField = new BMenuField("sidebar", "Sidebar:", sidebar);
+    sidebarField = new BMenuField("sidebar", B_TRANSLATE("Sidebar:"), sidebar);
     RefreshTools();
-    auto *apply = new BButton("apply layout", "Apply setup", new BMessage(kUse));
+    auto *apply = new BButton("apply layout", B_TRANSLATE("Apply setup"), new BMessage(kUse));
     auto *form = new BGroupView("setup choices", B_VERTICAL);
     BLayoutBuilder::Group<>(form, B_VERTICAL)
         .SetInsets(B_USE_WINDOW_SPACING)
-        .Add(new WrappedLabel("layout help", "Choose how to browse files. You can switch later in View > Workspace."))
+        .Add(new WrappedLabel("layout help", B_TRANSLATE("Choose how to browse files. You can switch later in View > Workspace.")))
         .Add(options).Add(map).Add(sample)
-        .Add(new BMenuField("opening", "Open external folders in:", opening))
-        .Add(new WrappedLabel("windows help", "Normal folder navigation stays unchanged. With independent windows, use Haiku Stack & Tile to group them."))
+        .Add(new BMenuField("opening", B_TRANSLATE("Open external folders in:"), opening))
+        .Add(new WrappedLabel("windows help", B_TRANSLATE("Normal folder navigation stays unchanged. With independent windows, use Haiku Stack & Tile to group them.")))
         .Add(sidebarField)
         .AddGroup(B_HORIZONTAL).Add(preview).Add(command).Add(buttons).End()
         .AddGlue();

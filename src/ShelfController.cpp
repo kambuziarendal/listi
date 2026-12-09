@@ -7,6 +7,11 @@
 #include "Pane.h"
 #include "ShelfWindow.h"
 #include <exception>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "ShelfController"
+
 
 namespace Listi {
 
@@ -52,7 +57,7 @@ void ShelfController::Add(Pane &active,
         active.Selected(), expected.empty() ? active.SelectedLocalIdentities() : expected);
     BString status;
     if (added)
-      status << int32(added) << " added to Shelf. Open it from the Listi menu.";
+      status << int32(added) << B_TRANSLATE(" added to Shelf. Open it from the Listi menu.");
     else
       status = "Already on the Shelf.";
     active.ShowStatus(status);

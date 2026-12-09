@@ -22,6 +22,11 @@
 #include "ThemeTextView.h"
 #include <string>
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "InlineAction"
+
 namespace {
 constexpr uint32 kAccept = 'iacc', kAlternate = 'ialt', kCancel = 'iccl',
                  kClosed = 'ican', kChoice = 'ichc', kThird = 'i3rd', kDatePreview = 'irdp';
@@ -182,7 +187,7 @@ bool InlineAction::Ask(const char *text, const char *button,
   } else
     form->AddChild(explanation);
   if (initial) {
-    name = new BTextControl("Name:", initial, nullptr);
+    name = new BTextControl(B_TRANSLATE("Name:"), initial, nullptr);
     form->AddChild(name);
     name->SetTarget(this);
     name->TextView()->AddFilter(
@@ -191,19 +196,19 @@ bool InlineAction::Ask(const char *text, const char *button,
   if (name && result.HasString("newEntryIn")) {
     nameHint = new BStringView(
         "name hint",
-        "Choose an unused name. Existing entries are never replaced.");
+        B_TRANSLATE("Choose an unused name. Existing entries are never replaced."));
     nameHint->SetExplicitMinSize(BSize(200, B_SIZE_UNSET));
     nameHint->SetTruncation(B_TRUNCATE_END);
     form->AddChild(nameHint);
   }
   if (name && result.HasString("renameDate")) {
     expandDate = new BCheckBox("expand rename date",
-        "Expand {mtime} in name (file modification date, YYYY-MM-DD)",
+        B_TRANSLATE("Expand {mtime} in name (file modification date, YYYY-MM-DD)"),
         new BMessage(Event(kDatePreview)));
     form->AddChild(expandDate);
     expandDate->SetTarget(this);
     expandCapture = new BCheckBox("expand capture date",
-        "Expand {exifdate} in name (JPEG capture date, DateTimeOriginal)",
+        B_TRANSLATE("Expand {exifdate} in name (JPEG capture date, DateTimeOriginal)"),
         new BMessage(Event(kDatePreview)));
     form->AddChild(expandCapture);
     expandCapture->SetTarget(this);
@@ -222,9 +227,9 @@ bool InlineAction::Ask(const char *text, const char *button,
       item->SetTarget(this);
     }
     options->ItemAt(0)->SetMarked(true);
-    form->AddChild(new BMenuField("output format", "Format:", options));
+    form->AddChild(new BMenuField("output format", B_TRANSLATE("Format:"), options));
   }
-  auto cancel = new BButton("Cancel", "Cancel", new BMessage(Event(kCancel)));
+  auto cancel = new BButton("Cancel", B_TRANSLATE("Cancel"), new BMessage(Event(kCancel)));
   auto buttons = new BGroupView(B_HORIZONTAL, 8);
   BLayoutBuilder::Group<>(buttons, B_HORIZONTAL, 8)
       .AddGlue()
@@ -373,7 +378,7 @@ void InlineAction::MessageReceived(BMessage *message) {
       if (value.empty() || (result.what != kFolderLayoutNamed && !result.GetBool("placeLabel", false) &&
                             (value == "." || value == ".." ||
                              value.find('/') != std::string::npos))) {
-        name->SetToolTip("Enter one file or folder name, without a slash");
+        name->SetToolTip(B_TRANSLATE("Enter one file or folder name, without a slash"));
         return;
       }
       if (accepted.AddString("name", value.c_str()) != B_OK) {

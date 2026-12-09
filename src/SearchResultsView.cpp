@@ -16,6 +16,11 @@
 #include <algorithm>
 #include <set>
 #include <tuple>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "SearchResultsView"
+
 
 namespace Listi {
 struct SearchResultsView::HitRow : BRow {
@@ -50,7 +55,7 @@ public:
 
     const SearchHit hit = row->hit;
     BPopUpMenu menu("Search result actions", false, false);
-    menu.AddItem(new BMenuItem("Show original in panel", nullptr));
+    menu.AddItem(new BMenuItem(B_TRANSLATE("Show original in panel"), nullptr));
     AddCopyTextMenu(menu, true, true, false);
     if (auto choice = menu.Go(results->ScrollView()->ConvertToScreen(point), false, true, false)) {
       if (!choice->Message())

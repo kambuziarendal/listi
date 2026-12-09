@@ -88,7 +88,7 @@ public:
   Timeline() : BSlider("version timeline", "Saved version", new BMessage(kLoad),
                        0, 1, B_HORIZONTAL) {
     SetModificationMessage(new BMessage(kLoad));
-    SetToolTip("Slide or scroll to browse saved versions");
+    SetToolTip(B_TRANSLATE("Slide or scroll to browse saved versions"));
   }
   void MessageReceived(BMessage *m) override {
     if (m->what == B_MOUSE_WHEEL_CHANGED && IsEnabled()) {
@@ -239,7 +239,7 @@ public:
       auto *message = new BMessage(kClosePanelPage);
       message->AddInt32("pane", panel);
       close = new BButton("close history", "×", message);
-      close->SetToolTip("Close history and return to this panel’s files");
+      close->SetToolTip(B_TRANSLATE("Close history and return to this panel’s files"));
       top.Add(close);
     }
     top.End();
@@ -248,8 +248,8 @@ public:
     timeline = new Timeline();
     older = Button("‹", kOlder);
     newer = Button("›", kNewer);
-    older->SetToolTip("Previous saved version");
-    newer->SetToolTip("Next saved version");
+    older->SetToolTip(B_TRANSLATE("Previous saved version"));
+    newer->SetToolTip(B_TRANSLATE("Next saved version"));
     nextChange = Button("Next changed entry", kNextChange);
     controls.AddGroup(B_HORIZONTAL).Add(older).Add(timeline).Add(newer).Add(nextChange).End();
     list = new BListView("saved files");
@@ -646,7 +646,7 @@ private:
       cleanupNotice.clear();
     } else if (kind == kOpen) {
       configuredUnavailable = !savedOnly && !work->manual && !manual;
-      choose->SetLabel(configuredUnavailable ? "Automatic history settings…" : "Choose history folder…");
+      choose->SetLabel(configuredUnavailable ? B_TRANSLATE("Automatic history settings…") : B_TRANSLATE("Choose history folder…"));
       SetViewVisible(choose, true);
     }
     manual |= work->manual;

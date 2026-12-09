@@ -29,6 +29,11 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "BulkRenameWindow"
+
 
 namespace {
 constexpr uint32 kOptionsChanged = 'broc', kPreview = 'brpv', kApply = 'brap',
@@ -120,11 +125,11 @@ class BulkRenameWindow : public BWindow {
     digits->SetEnabled(start->IsEnabled());
     musicTemplate->SetEnabled(tags);
     if (tags)
-      hint->SetText("Template fields: {track}, {title}, {artist}, {album}. Type {{ or }} for a literal brace. File extensions are kept.");
+      hint->SetText(B_TRANSLATE("Template fields: {track}, {title}, {artist}, {album}. Type {{ or }} for a literal brace. File extensions are kept."));
     else if (regex->Value() == B_CONTROL_ON)
-      hint->SetText("Regex is case-sensitive. Use $1 to $9 for groups and $$ for a dollar sign.");
+      hint->SetText(B_TRANSLATE("Regex is case-sensitive. Use $1 to $9 for groups and $$ for a dollar sign."));
     else
-      hint->SetText("Replacements are case-sensitive. File extensions are kept.");
+      hint->SetText(B_TRANSLATE("Replacements are case-sensitive. File extensions are kept."));
   }
 
   Listi::BulkRenameOptions Options() const {
@@ -196,7 +201,7 @@ class BulkRenameWindow : public BWindow {
       const auto item = recipes.find(selected->Label());
       RestoreRules(item->second);
       SelectRecipe(Listi::NamedRenameRecipe{item->first, item->second});
-      recipeStatus->SetText("Recipe loaded. Review the new preview.");
+      recipeStatus->SetText(B_TRANSLATE("Recipe loaded. Review the new preview."));
     }
   }
 
@@ -245,16 +250,16 @@ class BulkRenameWindow : public BWindow {
 
   void PasteNames() {
     if (FromTags()) {
-      status->SetText("Switch off Rename from tags before pasting names.");
+      status->SetText(B_TRANSLATE("Switch off Rename from tags before pasting names."));
       return;
     }
     if (HasPendingName()) {
-      status->SetText("Set or discard the selected row edit before pasting names.");
+      status->SetText(B_TRANSLATE("Set or discard the selected row edit before pasting names."));
       return;
     }
     if (submitted || !HasCurrentPreview() ||
         frozen.sources.size() != preview.rows.size()) {
-      status->SetText("Update the ordinary preview before pasting names.");
+      status->SetText(B_TRANSLATE("Update the ordinary preview before pasting names."));
       return;
     }
 
@@ -291,14 +296,14 @@ class BulkRenameWindow : public BWindow {
     if (!preview.error.empty()) {
       status->SetText(preview.error.c_str());
     } else if (!current) {
-      status->SetText("Update the preview to check the new names.");
+      status->SetText(B_TRANSLATE("Update the preview to check the new names."));
     } else if (pending) {
-      status->SetText("Click Set name to include the edit in the preview.");
+      status->SetText(B_TRANSLATE("Click Set name to include the edit in the preview."));
     } else {
       BString summary;
-      summary << int32(preview.changed) << " name changes";
+      summary << int32(preview.changed) << B_TRANSLATE(" name changes");
       if (preview.blocked)
-        summary << ", " << int32(preview.blocked) << " blocked rows";
+        summary << ", " << int32(preview.blocked) << B_TRANSLATE(" blocked rows");
       status->SetText(summary.String());
     }
   }
@@ -332,27 +337,27 @@ class BulkRenameWindow : public BWindow {
 
 public:
   BulkRenameWindow(Listi::Job job, BMessenger target)
-      : BWindow(BRect(130, 120, 930, 650), "Listi: Bulk rename",
+      : BWindow(BRect(130, 120, 930, 650), B_TRANSLATE("Listi: Bulk rename"),
                 B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS),
         frozen(std::move(job)), owner(target), overrides(frozen.bulkNames) {
     search = Field("Find:");
     replacement = Field("Replace with:");
-    regex = new BCheckBox("rename-regex", "Regular expression",
+    regex = new BCheckBox("rename-regex", B_TRANSLATE("Regular expression"),
                           new BMessage(kOptionsChanged));
     prefix = Field("Prefix:");
     suffix = Field("Suffix:");
     start = Field("Start at:", "1");
     digits = Field("Minimum digits:", "1");
-    fromTags = new BCheckBox("rename-from-tags", "Rename from tags", new BMessage(kTagMode));
-    musicTemplate = new BTextControl("music-template", "Template:", "{track} - {title}", nullptr);
+    fromTags = new BCheckBox("rename-from-tags", B_TRANSLATE("Rename from tags"), new BMessage(kTagMode));
+    musicTemplate = new BTextControl("music-template", B_TRANSLATE("Template:"), "{track} - {title}", nullptr);
     musicTemplate->SetModificationMessage(new BMessage(kOptionsChanged));
     expandDate = new BCheckBox("expand rename date",
-        "Expand {mtime} in prefix and suffix (file modification date, YYYY-MM-DD)",
+        B_TRANSLATE("Expand {mtime} in prefix and suffix (file modification date, YYYY-MM-DD)"),
         new BMessage(kOptionsChanged));
     expandCapture = new BCheckBox("expand capture date",
-        "Expand {exifdate} in prefix and suffix (JPEG capture date, DateTimeOriginal)",
+        B_TRANSLATE("Expand {exifdate} in prefix and suffix (JPEG capture date, DateTimeOriginal)"),
         new BMessage(kOptionsChanged));
-    number = new BCheckBox("Add number", new BMessage(kOptionsChanged));
+    number = new BCheckBox(B_TRANSLATE("Add number"), new BMessage(kOptionsChanged));
     rows = new Listi::AdaptiveColumnList("rename preview", B_WILL_DRAW | B_NAVIGABLE,
                                B_FANCY_BORDER);
     rows->AddColumn(
@@ -366,24 +371,24 @@ public:
     rows->SetSelectionMessage(new BMessage(kSelectRow));
     rows->SetTarget(this);
     rows->SetExplicitMinSize(BSize(630, 200));
-    rowName = new BTextControl("row-name", "Selected new name:", "", nullptr);
+    rowName = new BTextControl("row-name", B_TRANSLATE("Selected new name:"), "", nullptr);
     rowName->SetModificationMessage(new BMessage(kRowNameChanged));
-    setName = new BButton("set-row-name", "Set name", new BMessage(kSetName));
-    pasteNames = new BButton("paste-names", "Paste names…", new BMessage(kPasteNames));
-    resetName = new BButton("reset-row-name", "Use rules",
+    setName = new BButton("set-row-name", B_TRANSLATE("Set name"), new BMessage(kSetName));
+    pasteNames = new BButton("paste-names", B_TRANSLATE("Paste names…"), new BMessage(kPasteNames));
+    resetName = new BButton("reset-row-name", B_TRANSLATE("Use rules"),
                             new BMessage(kResetName));
     hint = new BStringView("rename hint", "");
     status = new BStringView("rename status", "");
-    keepRowNames = new BCheckBox("keep recipe row names", "Keep row names when loading a recipe", nullptr);
+    keepRowNames = new BCheckBox("keep recipe row names", B_TRANSLATE("Keep row names when loading a recipe"), nullptr);
     keepRowNames->SetValue(B_CONTROL_OFF);
-    recipeName = new BTextControl("recipe-name", "Recipe name:", "", nullptr);
-    loadNamedRecipe = new BButton("load-named-recipe", "Load named…",
+    recipeName = new BTextControl("recipe-name", B_TRANSLATE("Recipe name:"), "", nullptr);
+    loadNamedRecipe = new BButton("load-named-recipe", B_TRANSLATE("Load named…"),
                                   new BMessage(kLoadNamedRecipe));
-    renameRecipe = new BButton("rename-recipe", "Rename recipe", new BMessage(kRenameRecipe));
+    renameRecipe = new BButton("rename-recipe", B_TRANSLATE("Rename recipe"), new BMessage(kRenameRecipe));
     renameRecipe->SetEnabled(false);
-    recipeStatus = new BStringView("recipe status", "Leave the name blank for the quick recipe.");
-    references = new BButton("review references", "Review folder references…", new BMessage(kReferences));
-    apply = new BButton("apply-rename", "Apply rename", new BMessage(kApply));
+    recipeStatus = new BStringView("recipe status", B_TRANSLATE("Leave the name blank for the quick recipe."));
+    references = new BButton("review references", B_TRANSLATE("Review folder references…"), new BMessage(kReferences));
+    apply = new BButton("apply-rename", B_TRANSLATE("Apply rename"), new BMessage(kApply));
     apply->SetEnabled(false);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
         .SetInsets(10)
@@ -410,8 +415,8 @@ public:
         .End()
         .AddGroup(B_HORIZONTAL, 8)
             .Add(recipeName)
-            .Add(new BButton("save-recipe", "Save recipe", new BMessage(kSaveRecipe)))
-            .Add(new BButton("load-recipe", "Load quick recipe", new BMessage(kLoadRecipe)))
+            .Add(new BButton("save-recipe", B_TRANSLATE("Save recipe"), new BMessage(kSaveRecipe)))
+            .Add(new BButton("load-recipe", B_TRANSLATE("Load quick recipe"), new BMessage(kLoadRecipe)))
             .Add(loadNamedRecipe)
             .Add(renameRecipe)
         .End()
@@ -427,13 +432,13 @@ public:
         .End()
         .Add(status)
         .Add(new BStringView("rename storage",
-            "On BFS, files are copied to new nodes. Allow time and free space for the batch."))
+            B_TRANSLATE("On BFS, files are copied to new nodes. Allow time and free space for the batch.")))
         .AddGroup(B_HORIZONTAL, 8)
-            .Add(new BButton("update-preview", "Update preview",
+            .Add(new BButton("update-preview", B_TRANSLATE("Update preview"),
                              new BMessage(kPreview)))
             .Add(references)
             .AddGlue()
-            .Add(new BButton("close-rename", "Close", new BMessage(B_QUIT_REQUESTED)))
+            .Add(new BButton("close-rename", B_TRANSLATE("Close"), new BMessage(B_QUIT_REQUESTED)))
             .Add(apply)
         .End();
     for (auto field : {search, replacement, prefix, suffix, start, digits, musicTemplate, rowName})
@@ -476,7 +481,7 @@ public:
           Listi::SaveRenameRecipe(RecipeFile("Listi_rename_recipe"), rules);
           SelectRecipe(std::nullopt);
         }
-        recipeStatus->SetText("Rules saved. Files are unchanged.");
+        recipeStatus->SetText(B_TRANSLATE("Rules saved. Files are unchanged."));
       } catch (const std::runtime_error &error) {
         recipeStatus->SetText(error.what());
       }
@@ -486,7 +491,7 @@ public:
         const auto rules = Listi::LoadRenameRecipe(RecipeFile("Listi_rename_recipe"));
         RestoreRules(rules);
         SelectRecipe(std::nullopt);
-        recipeStatus->SetText("Recipe loaded. Review the new preview.");
+        recipeStatus->SetText(B_TRANSLATE("Recipe loaded. Review the new preview."));
       } catch (const std::runtime_error &error) {
         recipeStatus->SetText(error.what());
       }
@@ -505,8 +510,8 @@ public:
           SelectRecipe(Listi::RenameNamedRecipe(RecipeFile("Listi_rename_recipes"),
               *loadedRecipe, recipeName->Text()));
           recipeStatus->SetText(oldName == loadedRecipe->name
-                                   ? "Recipe name is unchanged."
-                                   : "Recipe renamed. Rules and files are unchanged.");
+                                   ? B_TRANSLATE("Recipe name is unchanged.")
+                                   : B_TRANSLATE("Recipe renamed. Rules and files are unchanged."));
         } catch (const std::runtime_error &error) {
           recipeStatus->SetText(error.what());
         }
@@ -557,7 +562,7 @@ public:
         auto request = Listi::EncodeJob(preview.job, kBulkRenameAccepted);
         Listi::RequireJobField(request.AddMessenger("renameDialog", BMessenger(this)));
         if (owner.SendMessage(&request) != B_OK) {
-          status->SetText("The main window is no longer available. Nothing was queued.");
+          status->SetText(B_TRANSLATE("The main window is no longer available. Nothing was queued."));
           break;
         }
         submitted = true;

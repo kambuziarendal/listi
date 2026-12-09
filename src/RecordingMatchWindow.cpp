@@ -18,6 +18,11 @@
 #include <stdexcept>
 #include <strings.h>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "RecordingMatchWindow"
+
 
 namespace Listi {
 namespace {
@@ -160,18 +165,18 @@ class RecordingMatchWindow final : public BWindow {
   ThemeTextView* report;
 public:
   explicit RecordingMatchWindow(std::vector<std::string> paths)
-      : BWindow(BRect(0, 0, 565, 300), "Listi: Possible recording matches", B_TITLED_WINDOW,
+      : BWindow(BRect(0, 0, 565, 300), B_TRANSLATE("Listi: Possible recording matches"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE) {
     report = new ThemeTextView("recording results", B_DOCUMENT_BACKGROUND_COLOR, B_DOCUMENT_TEXT_COLOR);
     report->MakeEditable(false);
     report->MakeSelectable(true);
     report->SetWordWrap(true);
-    report->SetText("Comparing local acoustic fingerprints…");
+    report->SetText(B_TRANSLATE("Comparing local acoustic fingerprints…"));
     auto* scroll = new AdaptiveScrollView("recording scroll", report, false);
     scroll->SetExplicitMinSize(BSize(320, 130));
     BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(B_USE_WINDOW_INSETS).Add(scroll)
         .AddGroup(B_HORIZONTAL).AddGlue()
-        .Add(new BButton("close", "Close", new BMessage(B_QUIT_REQUESTED))).End();
+        .Add(new BButton("close", B_TRANSLATE("Close"), new BMessage(B_QUIT_REQUESTED))).End();
     CenterOnScreen();
     std::thread([paths = std::move(paths), stop = cancelled, target = BMessenger(this)] {
       std::string text;

@@ -31,6 +31,11 @@
 #include <mutex>
 #include <string_view>
 #include <vector>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "InspectorEditor"
+
 
 namespace {
 enum : uint32 {
@@ -137,7 +142,7 @@ class InspectorEditor : public BGroupView {
   void UpdateDirty() {
     dirty = Changed();
     if (IsEmbedded())
-      location->SetText((path + (dirty ? " *" : "")).c_str());
+      location->SetText((path + (dirty ? B_TRANSLATE(" *") : "")).c_str());
     else if (auto *host = dynamic_cast<Listi::WorkingWindow *>(Window()))
       host->Describe("Listi: " + leaf, path, dirty);
     saveButton->SetEnabled(dirty);
@@ -155,8 +160,8 @@ class InspectorEditor : public BGroupView {
         const auto confirmSharedWrite = [&](nlink_t links) {
           const std::string warning = "“" + leaf + "” has " + std::to_string(links) +
               " hard links. Saving changes the contents at every name for this file.";
-          auto *alert = new BAlert("Save linked file", warning.c_str(), "Cancel",
-                                   "Save all links", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+          auto *alert = new BAlert("Save linked file", warning.c_str(), B_TRANSLATE("Cancel"),
+                                   B_TRANSLATE("Save all links"), nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
           alert->SetDefaultButton(alert->ButtonAt(0));
           alert->SetShortcut(0, B_ESCAPE);
           return alert->Go() == 1;
@@ -174,7 +179,7 @@ class InspectorEditor : public BGroupView {
       return true;
     } catch (const std::exception &e) {
       const std::string message = "Could not save " + leaf + ".\n\n" + e.what();
-      (new BAlert("Save failed", message.c_str(), "OK", nullptr, nullptr,
+      (new BAlert("Save failed", message.c_str(), B_TRANSLATE("OK"), nullptr, nullptr,
                   B_WIDTH_AS_USUAL, B_WARNING_ALERT))
           ->Go(nullptr);
       Status("Not saved. Your edits are still open.");
@@ -333,26 +338,26 @@ class InspectorEditor : public BGroupView {
   EditorMenuBar *BuildMenu() {
     auto bar = new EditorMenuBar;
     bar->embedded = closeTarget != nullptr;
-    auto file = new BMenu("File");
-    saveItem = new BMenuItem("Save", new BMessage(kSave));
+    auto file = new BMenu(B_TRANSLATE("File"));
+    saveItem = new BMenuItem(B_TRANSLATE("Save"), new BMessage(kSave));
     file->AddItem(saveItem);
-    file->AddItem(new BMenuItem("Close", new BMessage(kClose)));
-    auto edit = new BMenu("Edit");
-    undoItem = new BMenuItem("Undo", new BMessage(kUndo));
-    redoItem = new BMenuItem("Redo", new BMessage(kRedo));
+    file->AddItem(new BMenuItem(B_TRANSLATE("Close"), new BMessage(kClose)));
+    auto edit = new BMenu(B_TRANSLATE("Edit"));
+    undoItem = new BMenuItem(B_TRANSLATE("Undo"), new BMessage(kUndo));
+    redoItem = new BMenuItem(B_TRANSLATE("Redo"), new BMessage(kRedo));
     edit->AddItem(undoItem);
     edit->AddItem(redoItem);
     edit->AddSeparatorItem();
-    edit->AddItem(new BMenuItem("Cut", new BMessage(B_CUT)));
-    edit->AddItem(new BMenuItem("Copy", new BMessage(B_COPY)));
-    edit->AddItem(new BMenuItem("Paste", new BMessage(B_PASTE)));
-    edit->AddItem(new BMenuItem("Select all", new BMessage(B_SELECT_ALL)));
-    auto search = new BMenu("Search");
-    search->AddItem(new BMenuItem("Find and replace…", new BMessage(kFind)));
-    search->AddItem(new BMenuItem("Find next", new BMessage(kNext)));
-    search->AddItem(new BMenuItem("Go to line…", new BMessage(kLine)));
-    auto view = new BMenu("View");
-    wrapItem = new BMenuItem("Wrap lines", new BMessage(kWrap));
+    edit->AddItem(new BMenuItem(B_TRANSLATE("Cut"), new BMessage(B_CUT)));
+    edit->AddItem(new BMenuItem(B_TRANSLATE("Copy"), new BMessage(B_COPY)));
+    edit->AddItem(new BMenuItem(B_TRANSLATE("Paste"), new BMessage(B_PASTE)));
+    edit->AddItem(new BMenuItem(B_TRANSLATE("Select all"), new BMessage(B_SELECT_ALL)));
+    auto search = new BMenu(B_TRANSLATE("Search"));
+    search->AddItem(new BMenuItem(B_TRANSLATE("Find and replace…"), new BMessage(kFind)));
+    search->AddItem(new BMenuItem(B_TRANSLATE("Find next"), new BMessage(kNext)));
+    search->AddItem(new BMenuItem(B_TRANSLATE("Go to line…"), new BMessage(kLine)));
+    auto view = new BMenu(B_TRANSLATE("View"));
+    wrapItem = new BMenuItem(B_TRANSLATE("Wrap lines"), new BMessage(kWrap));
     view->AddItem(wrapItem);
     for (auto menu : {file, edit, search, view})
       bar->AddItem(menu);
@@ -375,10 +380,10 @@ public:
     scroll->SetExplicitMinSize(BSize(360, 140));
     scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
 
-    find = new BTextControl("editor find", "Find:", "", nullptr);
+    find = new BTextControl("editor find", B_TRANSLATE("Find:"), "", nullptr);
     replacement =
-        new BTextControl("editor replacement", "Replace with:", "", nullptr);
-    line = new BTextControl("editor line", "Line:", "", nullptr);
+        new BTextControl("editor replacement", B_TRANSLATE("Replace with:"), "", nullptr);
+    line = new BTextControl("editor line", B_TRANSLATE("Line:"), "", nullptr);
     for (auto field : {find, replacement, line})
       field->SetDivider(be_plain_font->StringWidth(field->Label()) + 8);
     findBar = new BGroupView("editor find bar", B_VERTICAL, 4);
@@ -402,7 +407,7 @@ public:
         .Add(Button("Done", kHideBar));
 
     feedback = FlexibleLabel("editor status", "");
-    position = new BStringView("editor position", "Ln 1, Col 1");
+    position = new BStringView("editor position", B_TRANSLATE("Ln 1, Col 1"));
     saveButton = Button("Save", kSave);
     location = FlexibleLabel("editor path", path.c_str());
     location->SetToolTip(path.c_str());
@@ -545,8 +550,8 @@ public:
       return true;
     const std::string prompt = "Save changes to " + leaf + " before closing?";
     auto alert =
-        new BAlert("Unsaved changes", prompt.c_str(), "Discard", "Cancel",
-                   "Save", B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+        new BAlert("Unsaved changes", prompt.c_str(), B_TRANSLATE("Discard"), B_TRANSLATE("Cancel"),
+                   B_TRANSLATE("Save"), B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetShortcut(1, B_ESCAPE);
     const int32 choice = alert->Go();
     return choice == 0 || (choice == 2 && Save());
@@ -725,7 +730,7 @@ InspectorEditor *CreateEditor(const std::string &path, BWindow *owner,
   } catch (const std::exception &e) {
     const std::string message =
         "Could not open " + path + " for editing.\n\n" + e.what();
-    (new BAlert("Open editor", message.c_str(), "OK", nullptr, nullptr,
+    (new BAlert("Open editor", message.c_str(), B_TRANSLATE("OK"), nullptr, nullptr,
                 B_WIDTH_AS_USUAL, B_WARNING_ALERT))
         ->Go(nullptr);
     return nullptr;

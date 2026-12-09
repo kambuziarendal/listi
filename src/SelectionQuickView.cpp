@@ -13,6 +13,11 @@
 #include <fs_info.h>
 #include <sys/stat.h>
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "SelectionQuickView"
+
 
 namespace Listi {
 namespace {
@@ -46,10 +51,10 @@ SelectionQuickView::SelectionQuickView(Pane &pane, std::vector<File> selection)
       files(std::move(selection)) {
   position = new BStringView("selection position", "");
   position->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
-  previous = new BButton("previous selected", "Previous file", new BMessage(kBackOne));
-  next = new BButton("next selected", "Next file", new BMessage(kForwardOne));
-  done = new BButton("close selection", "Close", new BMessage(kCloseQuickView));
-  done->SetToolTip("Close Quick view (Esc)");
+  previous = new BButton("previous selected", B_TRANSLATE("Previous file"), new BMessage(kBackOne));
+  next = new BButton("next selected", B_TRANSLATE("Next file"), new BMessage(kForwardOne));
+  done = new BButton("close selection", B_TRANSLATE("Close"), new BMessage(kCloseQuickView));
+  done->SetToolTip(B_TRANSLATE("Close Quick view (Esc)"));
   preview = new ImagePreview();
   BLayoutBuilder::Group<>(this).SetInsets(4)
       .Add(position).Add(preview)

@@ -19,6 +19,11 @@
 #include <filesystem>
 #include <future>
 #include <map>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PhotoCalendar"
+
 
 namespace Listi {
 namespace {
@@ -148,10 +153,10 @@ public:
       filesScroll = new BScrollView("image list", files, 0, false, true);
     datesScroll->SetExplicitMinSize(BSize(105,100));
     filesScroll->SetExplicitMinSize(BSize(115,100));
-    status = new BStringView("calendar status", "Reading image dates…");
+    status = new BStringView("calendar status", B_TRANSLATE("Reading image dates…"));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6).SetInsets(8)
       .AddGroup(B_HORIZONTAL, 8)
-        .Add(new BMenuField("calendar period", "Group by:", menu)).AddGlue().Add(status).End()
+        .Add(new BMenuField("calendar period", B_TRANSLATE("Group by:"), menu)).AddGlue().Add(status).End()
       .AddGroup(B_HORIZONTAL, 6).Add(datesScroll, 1).Add(filesScroll, 2).Add(preview, 4).End();
     dates->SetTarget(this);
     files->SetTarget(this);
@@ -161,7 +166,7 @@ public:
     pending = result.get_future();
     reader = new Scanner(path, includeSubfolders, BMessenger(this), std::move(result), closed);
     if (!StartReadWorker(reader) || reader->PostMessage(kScan) != B_OK)
-      status->SetText("Cannot start photo calendar reader.");
+      status->SetText(B_TRANSLATE("Cannot start photo calendar reader."));
   }
   ~Calendar() override { closed->store(true); RetireReadWorker(reader); }
   void MessageReceived(BMessage *msg) override {

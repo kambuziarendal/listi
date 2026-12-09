@@ -27,6 +27,11 @@
 #include <mutex>
 #include <strings.h>
 #include <thread>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "ArchiveWindow"
+
 namespace {
 constexpr uint32 kReady = 'arld', kGo = 'argo', kBrowse = 'arbr',
                  kFolder = 'arfo', kFormat = 'arfm', kOptions = 'arop',
@@ -84,7 +89,7 @@ class ArchiveWindow : public BWindow {
     auto menu = format->Menu();
     while (auto item = menu->RemoveItem(int32(0)))
       delete item;
-    auto more = new BMenu("More formats");
+    auto more = new BMenu(B_TRANSLATE("More formats"));
     for (const auto &f : formats) {
       auto message = new BMessage(kFormat);
       message->AddString("format", f.id.c_str());
@@ -143,8 +148,8 @@ class ArchiveWindow : public BWindow {
       protect->SetValue(B_CONTROL_OFF);
     const bool enabled = supported && protect->Value() == B_CONTROL_ON;
     if (selected)
-      formatSummary->SetText(("Format: " + selected->label +
-                              (enabled ? " · encrypted" : "")).c_str());
+      formatSummary->SetText((B_TRANSLATE("Format: ") + selected->label +
+                              (enabled ? B_TRANSLATE(" · encrypted") : "")).c_str());
     password->SetEnabled(enabled);
     confirm->SetEnabled(enabled);
     const bool names = enabled && selected->encryptedNames;
@@ -166,7 +171,7 @@ class ArchiveWindow : public BWindow {
       else
         options->Hide();
     }
-    change->SetLabel(show ? "Hide format options" : "Change format...");
+    change->SetLabel(show ? B_TRANSLATE("Hide format options") : B_TRANSLATE("Change format..."));
   }
 
 public:
@@ -182,7 +187,7 @@ public:
         job(frozen), target(owner), launchOptions(std::move(launch)) {
     const auto first = Listi::LocationLeaf(job.sources[0]);
     folder = new BTextControl("archive folder",
-                              "Destination folder:", initial.c_str(), nullptr);
+                              B_TRANSLATE("Destination folder:"), initial.c_str(), nullptr);
     auto proposed = launchOptions.suggestedName.empty()
                         ? (job.sources.size() == 1 ? first : "Archive")
                         : launchOptions.suggestedName;
@@ -218,12 +223,12 @@ public:
         .Add(selected)
         .AddGroup(B_HORIZONTAL, 8)
         .Add(folder)
-        .Add(new BButton("Choose...", new BMessage(kBrowse)))
+        .Add(new BButton(B_TRANSLATE("Choose..."), new BMessage(kBrowse)))
         .End()
         .Add(name);
     if (!Extract()) {
       format = new BMenuField(
-          "archive format", "Format:", new BPopUpMenu("Formats", false, false));
+          "archive format", B_TRANSLATE("Format:"), new BPopUpMenu("Formats", false, false));
       auto levels = new BPopUpMenu("Compression");
       for (int i = 0; i <= 9; ++i) {
         auto msg = new BMessage(kOptions);
@@ -235,17 +240,17 @@ public:
                                   msg);
         levels->AddItem(item);
       }
-      level = new BMenuField("archive compression", "Compression:", levels);
-      favorite = new BCheckBox("Favorite format", new BMessage(kFavorite));
-      useDefault = new BCheckBox("Use this format by default", nullptr);
-      ask = new BCheckBox("Ask for a format every time", nullptr);
+      level = new BMenuField("archive compression", B_TRANSLATE("Compression:"), levels);
+      favorite = new BCheckBox(B_TRANSLATE("Favorite format")(kFavorite));
+      useDefault = new BCheckBox(B_TRANSLATE("Use this format by default"), nullptr;
+      ask = new BCheckBox(B_TRANSLATE("Ask for a format every time"), nullptr;
       protect =
-          new BCheckBox("Password protect (AES-256)", new BMessage(kProtect));
-      encryptNames = new BCheckBox("Encrypt file names (7z)", nullptr);
+          new BCheckBox(B_TRANSLATE("Password protect (AES-256)")(kProtect));
+      encryptNames = new BCheckBox(B_TRANSLATE("Encrypt file names (7z)"), nullptr;
       password =
-          new BTextControl("archive create password", "Password:", "", nullptr);
+          new BTextControl("archive create password", B_TRANSLATE("Password:"), "", nullptr);
       confirm = new BTextControl("archive confirm password",
-                                 "Confirm password:", "", nullptr);
+                                 B_TRANSLATE("Confirm password:"), "", nullptr);
       password->TextView()->HideTyping(true);
       confirm->TextView()->HideTyping(true);
       password->TextView()->SetMaxBytes(1024);
@@ -254,8 +259,8 @@ public:
       confirm->SetEnabled(false);
       encryptNames->SetEnabled(false);
       formatSummary =
-          new BStringView("archive chosen format", "Format: checking...");
-      change = new BButton("Hide format options", new BMessage(kShow));
+          new BStringView("archive chosen format", B_TRANSLATE("Format: checking..."));
+      change = new BButton(B_TRANSLATE("Hide format options"), new BMessage(kShow));
       change->SetEnabled(false);
       options = new BGroupView(B_VERTICAL, 8);
       preferences = new BGroupView(B_VERTICAL, 4);
@@ -270,8 +275,8 @@ public:
           .Add(confirm)
           .Add(new BStringView(
               "archive password lifetime",
-              "Passwords are kept only in memory and are cleared after this window."))
-          .Add(new BButton("Format preferences…", new BMessage(kPreferences)))
+              B_TRANSLATE("Passwords are kept only in memory and are cleared after this window.")))
+          .Add(new BButton(B_TRANSLATE("Format preferences…"), new BMessage(kPreferences)))
           .Add(preferences);
       layout.AddGroup(B_HORIZONTAL, 8)
           .Add(formatSummary)
@@ -289,7 +294,7 @@ public:
         .AddGlue()
         .AddGroup(B_HORIZONTAL, 8)
         .AddGlue()
-        .Add(new BButton("Cancel", new BMessage(B_QUIT_REQUESTED)))
+        .Add(new BButton(B_TRANSLATE("Cancel"), new BMessage(B_QUIT_REQUESTED)))
         .Add(start)
         .End();
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(B_QUIT_REQUESTED));

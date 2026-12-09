@@ -21,6 +21,11 @@
 #include <string>
 #include <unistd.h>
 #include <vector>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "TerminalPanel"
+
 
 namespace Listi {
 namespace {
@@ -590,8 +595,8 @@ private:
     }
     if (size_t(size) + kPasteFramingReserve > inputLimit - pending.size()) {
       be_clipboard->Unlock();
-      (new BAlert("Terminal paste", "Not enough room in the terminal input queue. "
-                  "Nothing was pasted. Try again or paste less text.", "OK"))
+      (new BAlert("Terminal paste", B_TRANSLATE("Not enough room in the terminal input queue. ")
+                  B_TRANSLATE("Nothing was pasted. Try again or paste less text."), B_TRANSLATE("OK")))
           ->Go(nullptr);
       return;
     }
@@ -647,7 +652,7 @@ TerminalPanel::TerminalPanel(BMessenger owner, int lister, size_t inputLimit)
       header(new BGroupLayout(B_HORIZONTAL, B_USE_HALF_ITEM_SPACING)),
       location(new BStringView("terminal location", TerminalName(lister))),
       terminal(new TerminalView(inputLimit)),
-      position(new BButton("terminal position", "Move right", nullptr)),
+      position(new BButton("terminal position", B_TRANSLATE("Move right"), nullptr)),
       move(new BButton("Detach CLI", nullptr)),
       close(new BButton("Close CLI", nullptr)) {
   location->SetTruncation(B_TRUNCATE_END);
@@ -703,19 +708,19 @@ void TerminalPanel::SetDockSide(TerminalSide side) {
                                                          : B_HORIZONTAL);
   switch (side) {
   case TerminalSide::Below:
-    position->SetLabel("Move right");
+    position->SetLabel(B_TRANSLATE("Move right"));
     break;
   case TerminalSide::Right:
-    position->SetLabel("Move above");
+    position->SetLabel(B_TRANSLATE("Move above"));
     break;
   case TerminalSide::Above:
-    position->SetLabel("Move left");
+    position->SetLabel(B_TRANSLATE("Move left"));
     break;
   case TerminalSide::Left:
-    position->SetLabel("Move below");
+    position->SetLabel(B_TRANSLATE("Move below"));
     break;
   }
-  position->SetToolTip("Move the shared CLI dock.");
+  position->SetToolTip(B_TRANSLATE("Move the shared CLI dock."));
 }
 
 void TerminalPanel::SetPositionVisible(bool visible) {
@@ -739,7 +744,7 @@ void TerminalPanel::SetPlacement(bool detached, int64 generation) {
   auto reposition = new BMessage(kToggleTerminalSide);
   reposition->AddInt64("terminal placement", placement);
   position->SetMessage(reposition);
-  move->SetLabel(floating ? "Dock CLI" : "Detach CLI");
+  move->SetLabel(floating ? B_TRANSLATE("Dock CLI") : B_TRANSLATE("Detach CLI"));
   auto change = new BMessage(floating ? kDockTerminal : kFloatTerminal);
   change->AddInt64("terminal placement", placement);
   move->SetMessage(change);

@@ -19,6 +19,11 @@
 #include <StringView.h>
 #include <algorithm>
 #include <ctime>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "JobResultsView"
+
 
 namespace {
 constexpr uint32 kSelectReport = 'jslr', kPreviousPage = 'jprp',
@@ -90,7 +95,7 @@ public:
     SetExplicitMinSize(BSize(90, 22));
     SetExplicitPreferredSize(BSize(130, 22));
     SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 22));
-    SetToolTip("Recent measured intervals, oldest to newest. Column height is relative to peak.");
+    SetToolTip(B_TRANSLATE("Recent measured intervals, oldest to newest. Column height is relative to peak."));
   }
   void SetHistory(const Listi::CopyRateHistory &samples) {
     history = samples;
@@ -138,42 +143,42 @@ JobResultsView::JobResultsView(OperationQueue *owner, BMessenger target)
     group->Hide();
     return group;
   };
-  activeGroup = section("active jobs", "Active and queued", active, 42);
-  recentGroup = section("recent events", "Recent activity", recent, 105);
+  activeGroup = section("active jobs", B_TRANSLATE("Active and queued"), active, 42);
+  recentGroup = section("recent events", B_TRANSLATE("Recent activity"), recent, 105);
   jobs = new BPopUpMenu("Recent activity");
-  auto overview = new BMenuItem("Recent activity", new BMessage(kSelectReport));
+  auto overview = new BMenuItem(B_TRANSLATE("Recent activity"), new BMessage(kSelectReport));
   jobs->AddItem(overview);
   overview->SetMarked(true);
-  auto field = new BMenuField("job-picker", "Job:", jobs);
+  auto field = new BMenuField("job-picker", B_TRANSLATE("Job:"), jobs);
   field->SetExplicitMinSize(BSize(140, B_SIZE_UNSET));
   field->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
   previous =
-      new BButton("previous-results", "Previous", new BMessage(kPreviousPage));
-  next = new BButton("next-results", "Next", new BMessage(kNextPage));
+      new BButton("previous-results", B_TRANSLATE("Previous"), new BMessage(kPreviousPage));
+  next = new BButton("next-results", B_TRANSLATE("Next"), new BMessage(kNextPage));
   auto *orderMenu = new BPopUpMenu("Queue order", false, false);
   queueOrder = new BMenuField("queue-order", nullptr, orderMenu);
-  moveFront = new BMenuItem("Move to front", nullptr);
-  moveBack = new BMenuItem("Move to back", nullptr);
+  moveFront = new BMenuItem(B_TRANSLATE("Move to front"), nullptr);
+  moveBack = new BMenuItem(B_TRANSLATE("Move to back"), nullptr);
   orderMenu->AddItem(moveFront);
   orderMenu->AddItem(moveBack);
-  queueOrder->SetToolTip("Reorder this copy among waiting jobs in this window. The running job "
+  queueOrder->SetToolTip(B_TRANSLATE("Reorder this copy among waiting jobs in this window. The running job ")
                          "continues, and jobs with a busy destination may still have to wait.");
-  cancelWaiting = new BButton("cancel-waiting", "Cancel queued job",
+  cancelWaiting = new BButton("cancel-waiting", B_TRANSLATE("Cancel queued job"),
                               new BMessage(kCancelWaiting));
-  clear = new BButton("clear-finished", "Clear finished",
+  clear = new BButton("clear-finished", B_TRANSLATE("Clear finished"),
                       new BMessage(kClearFinished));
   clear->SetToolTip(
-      "Clear finished receipts, except those with an unread notice. Files are unchanged.");
-  receipt = new BButton("save-copy-receipt", "Save copy receipt…", new BMessage(kSaveReceipt));
-  loadSaved = new BButton("load-saved-copies", "Saved copies", new BMessage(kLoadSaved));
-  previewRetry = new BButton("preview-retry", "Preview retry…", new BMessage(kPreviewRetry));
-  reviewRemainder = new BButton("review-remainder", "Review remaining files…", new BMessage(kReviewRemainder));
-  confirmRetry = new BButton("confirm-retry", "Confirm retry", new BMessage(kConfirmRetry));
-  cancelRetry = new BButton("cancel-retry", "Cancel", new BMessage(kCancelRetry));
+      B_TRANSLATE("Clear finished receipts, except those with an unread notice. Files are unchanged."));
+  receipt = new BButton("save-copy-receipt", B_TRANSLATE("Save copy receipt…"), new BMessage(kSaveReceipt));
+  loadSaved = new BButton("load-saved-copies", B_TRANSLATE("Saved copies"), new BMessage(kLoadSaved));
+  previewRetry = new BButton("preview-retry", B_TRANSLATE("Preview retry…"), new BMessage(kPreviewRetry));
+  reviewRemainder = new BButton("review-remainder", B_TRANSLATE("Review remaining files…"), new BMessage(kReviewRemainder));
+  confirmRetry = new BButton("confirm-retry", B_TRANSLATE("Confirm retry"), new BMessage(kConfirmRetry));
+  cancelRetry = new BButton("cancel-retry", B_TRANSLATE("Cancel"), new BMessage(kCancelRetry));
   retryNames = new BPopUpMenu("Failed files");
-  retryField = new BMenuField("retry-picker", "Retry file:", retryNames);
+  retryField = new BMenuField("retry-picker", B_TRANSLATE("Retry file:"), retryNames);
   close =
-      new BButton("close result", "Close details", new BMessage(kCloseDetail));
+      new BButton("close result", B_TRANSLATE("Close details"), new BMessage(kCloseDetail));
   text = new ThemeTextView("history", B_DOCUMENT_BACKGROUND_COLOR,
                            B_DOCUMENT_TEXT_COLOR);
   text->MakeEditable(false);
@@ -216,7 +221,7 @@ JobResultsView::JobResultsView(OperationQueue *owner, BMessenger target)
       .AddGlue()
       .Add(close)
       .End();
-  activityQuery = new BTextControl("activity-query", "Find in recent summaries:", "",
+  activityQuery = new BTextControl("activity-query", B_TRANSLATE("Find in recent summaries:"), "",
                                    new BMessage(kFindRecent));
   searchStatus = new BStringView("activity-search-status", "");
   BLayoutBuilder::Group<>(recentGroup)
@@ -252,7 +257,7 @@ void JobResultsView::AttachedToWindow() {
   active->SetTarget(this);
   recent->SetTarget(this);
   activityQuery->SetTarget(this);
-  activityQuery->SetToolTip("Enter literal text and press Enter to find the next matching summary.");
+  activityQuery->SetToolTip(B_TRANSLATE("Enter literal text and press Enter to find the next matching summary."));
   remainderFiles->SetTarget(this);
   queueOrder->Menu()->SetTargetForItems(this);
   for (auto button : {previous, next, cancelWaiting, clear, close, receipt, loadSaved, previewRetry, reviewRemainder, cancelRetry, confirmRetry})
@@ -413,7 +418,7 @@ void JobResultsView::FindRecent() {
       return;
     }
   }
-  searchStatus->SetText("No match");
+  searchStatus->SetText(B_TRANSLATE("No match"));
 }
 
 void JobResultsView::ShowRecent() {
@@ -484,7 +489,7 @@ void JobResultsView::DisplayRate() {
   const auto &rates = row->second.rates;
   Listi::SetViewVisible(rateGraph, rates.count != 0);
   if (!rates.count) {
-    rateLabel->SetText("No transfer measured");
+    rateLabel->SetText(B_TRANSLATE("No transfer measured"));
     return;
   }
   constexpr double mib = 1024.0 * 1024.0;
@@ -508,7 +513,7 @@ void JobResultsView::Display() {
   Listi::SetViewVisible(remainderScroll, false);
   ClearRemainderFiles();
   confirmRetry->SetEnabled(true);
-  confirmRetry->SetLabel("Confirm retry");
+  confirmRetry->SetLabel(B_TRANSLATE("Confirm retry"));
   Listi::SetViewVisible(reviewRemainder, false);
   Listi::SetViewVisible(retryField, false);
   Listi::SetViewVisible(cancelRetry, false);
@@ -748,7 +753,7 @@ void JobResultsView::MessageReceived(BMessage *m) {
       const auto job = Listi::PrepareCopyRemainder(selection);
       const auto id = queue->Enqueue(job);
       Display();
-      text->SetText(id ? ("Queued " + std::to_string(job.sources.size()) + " files as job #" +
+      text->SetText(id ? (B_TRANSLATE("Queued ") + std::to_string(job.sources.size()) + " files as job #" +
                           std::to_string(id) + ". The original report is unchanged.").c_str()
                        : "Not queued. Review the remaining files again.");
     } catch (const std::exception &error) {
@@ -810,16 +815,16 @@ void JobResultsView::MessageReceived(BMessage *m) {
       switch (queue->ReorderWaitingCopy(selected, position)) {
         case Listi::QueueReorder::Moved:
           text->SetText(front
-              ? "Moved to the front of this window's waiting queue. Jobs on free destinations may still start first."
-              : "Moved to the back of this window's waiting queue. Jobs on busy destinations may still have to wait.");
+              ? B_TRANSLATE("Moved to the front of this window's waiting queue. Jobs on free destinations may still start first.")
+              : B_TRANSLATE("Moved to the back of this window's waiting queue. Jobs on busy destinations may still have to wait."));
           break;
         case Listi::QueueReorder::AlreadyThere:
-          text->SetText(front ? "Already first in this window's waiting queue."
-                              : "Already last in this window's waiting queue.");
+          text->SetText(front ? B_TRANSLATE("Already first in this window's waiting queue.")
+                              : B_TRANSLATE("Already last in this window's waiting queue."));
           break;
         case Listi::QueueReorder::NotWaiting:
           queueOrder->SetEnabled(false);
-          text->SetText("This copy is no longer waiting.");
+          text->SetText(B_TRANSLATE("This copy is no longer waiting."));
           break;
       }
     }

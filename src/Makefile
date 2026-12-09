@@ -26,8 +26,15 @@ OPTIMIZE := FULL
 WARNINGS = ALL
 COMPILER_FLAGS = -std=c++17 -Wno-multichar
 SYSTEM_INCLUDE_PATHS = /boot/system/develop/headers/samba-4.0 /boot/system/develop/headers/private/interface /boot/system/develop/headers/private/shared /boot/system/develop/headers/private/storage
+LOCALES = en
 DEVEL_DIRECTORY := $(shell findpaths -r makefile_engine B_FIND_PATH_DEVELOP_DIRECTORY)
 include $(DEVEL_DIRECTORY)/etc/makefile-engine
+
+CATKEYS_DIR = ../locales
+.PHONY: catkeys
+catkeys:
+	mkdir -p $(CATKEYS_DIR)
+	collectcatkeys -s application/x-vnd.Listi -w -o $(CATKEYS_DIR)/en.catkeys $(SRCS)
 
 HISTORY_HELPER_OBJECTS := $(addprefix $(OBJ_DIR)/, AutomaticHistoryHelper.o \
 	AutomaticHistoryTile.o HistorySettings.o AutomaticHistoryLaunch.o FolderHistory.o \

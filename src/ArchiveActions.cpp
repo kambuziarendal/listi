@@ -14,6 +14,11 @@
 #include <algorithm>
 #include <stdexcept>
 #include <sys/stat.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "ArchiveActions"
+
 
 namespace Listi {
 
@@ -216,7 +221,7 @@ ArchivePrompt ArchiveActions::ConfirmAddition(const Job &job,
   else if (!job.archiveFolders.empty())
     text << "Create a folder in a copy of:\n";
   else
-    text << "Add " << int32(job.sources.size()) << " selected entries to:\n";
+    text << "Add " << int32(job.sources.size()) << B_TRANSLATE(" selected entries to:\n");
   text << job.destination.c_str();
   if (!job.archivePath.empty())
     text << "\nInside: /" << job.archivePath.c_str();
@@ -224,7 +229,7 @@ ArchivePrompt ArchiveActions::ConfirmAddition(const Job &job,
   for (size_t i = 0; i < shown; ++i)
     text << "\n" << LocationLeaf(job.sources[i]).c_str();
   if (job.sources.size() > shown)
-    text << "\n…and " << int32(job.sources.size() - shown) << " more";
+    text << "\n…and " << int32(job.sources.size() - shown) << B_TRANSLATE(" more");
   text << "\nSave the changed archive beside the original under an unused name.";
   RequireJobField(accepted.AddString("newEntryIn", job.destinationFolder.c_str()));
   return {text, "Save archive as", accepted, SuggestedArchiveCopyName(job.destination)};
@@ -249,7 +254,7 @@ ArchivePrompt ArchiveActions::ConfirmRemoval(const Job &job, size_t selectedCoun
   BString text;
   text
       << "Remove " << int32(selectedCount)
-      << " selected entries from this archive?\n\n"
+      << B_TRANSLATE(" selected entries from this archive?\n\n")
       << job.destination.c_str()
       << "\n\nSave a new archive without these entries. The original stays unchanged.";
   RequireJobField(accepted.AddString("newEntryIn", job.destinationFolder.c_str()));

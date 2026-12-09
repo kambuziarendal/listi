@@ -45,6 +45,11 @@
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "ImagePreview"
+
 namespace {
 constexpr uint32 kLoad = 'pimg', kReady = 'pird', kFrame = 'pifr',
                  kFileAction = 'pifa', kPrevious = 'pipv', kNext = 'pinx', kPlay = 'pipl';
@@ -279,7 +284,7 @@ public:
         bool truncated = false;
         const auto excerpt = input.ReadOfficeExcerpt(kind, c.proceed, truncated);
         const bool spreadsheet = kind == Inspector::Kind::Xlsx;
-        BString caption(spreadsheet ? "XLSX cell excerpt" : "DOCX text excerpt");
+        BString caption(spreadsheet ? B_TRANSLATE("XLSX cell excerpt") : B_TRANSLATE("DOCX text excerpt"));
         if (truncated) caption << (spreadsheet ? " (limited)" : " (first 64 KiB)");
         if (excerpt.empty()) caption << ": no paragraph text";
         result.AddString("caption", caption);
@@ -289,7 +294,7 @@ public:
       case Inspector::Kind::Pptx: {
         const auto slide = input.ReadSlide(page, c.proceed);
         BString caption("PPTX · slide ");
-        caption << page << " of " << slide.count;
+        caption << page << B_TRANSLATE(" of ") << slide.count;
         if (slide.truncated) caption << " (first 64 KiB)";
         result.AddString("caption", caption);
         result.AddString("text", slide.text.empty() ? "(No slide text)" : slide.text.c_str());
@@ -302,7 +307,7 @@ public:
         image = Inspector::RenderEpub(input,page,c,last);
         page = std::min(page,last);
         BString caption("EPUB · page ");
-        caption << page << " of " << last;
+        caption << page << B_TRANSLATE(" of ") << last;
         result.AddString("caption",caption);
         result.AddInt32("pageCount",last);
         result.AddBool("pageValid",true);
@@ -524,21 +529,21 @@ ImagePreview::ImagePreview(bool standalone)
   };
   reload = addButton("↻", kReload);
   reload->SetName("reload preview");
-  reload->SetToolTip("Reload preview from file");
+  reload->SetToolTip(B_TRANSLATE("Reload preview from file"));
   fileAction = addButton("Edit", kFileAction);
   previous = addButton("Previous", kPrevious);
   photoActions = addButton("Image…", kPhotoMenu);
-  photoActions->SetToolTip("Image size, zoom and camera details. Scroll to zoom; drag to pan.");
+  photoActions->SetToolTip(B_TRANSLATE("Image size, zoom and camera details. Scroll to zoom; drag to pan."));
   next = addButton("Next", kNext);
   play = addButton("Play preview", kPlay);
   detachEditor = addButton("Detach", kDetachEditor);
-  detachEditor->SetToolTip("Move the editor to its own window");
+  detachEditor->SetToolTip(B_TRANSLATE("Move the editor to its own window"));
   doneEditing = addButton("Done", kDoneEditing);
-  doneEditing->SetToolTip("Close the editor and return to preview");
+  doneEditing->SetToolTip(B_TRANSLATE("Close the editor and return to preview"));
   closeQuickView = addButton("×", kCloseQuickView);
   closeQuickView->ResizeTo(closeQuickView->Bounds().Height(), closeQuickView->Bounds().Height());
   closeQuickView->SetName("close quick view");
-  closeQuickView->SetToolTip("Close Quick view (Esc)");
+  closeQuickView->SetToolTip(B_TRANSLATE("Close Quick view (Esc)"));
   dockControl = addButton("↗", Listi::kDetachInspector);
   const float side = std::ceil(be_plain_font->Size()) + 10;
   dockControl->ResizeTo(side, side);
@@ -742,7 +747,7 @@ void ImagePreview::UpdateControls() {
   Listi::SetViewVisible(photoActions, !editor && kind == Inspector::Kind::Image && bitmap);
   Listi::SetViewVisible(next, paged);
   Listi::SetViewVisible(play, media);
-  play->SetLabel(playing ? "Stop preview" : "Play preview");
+  play->SetLabel(playing ? B_TRANSLATE("Stop preview") : B_TRANSLATE("Play preview"));
   LayoutControls();
   Invalidate();
 }
@@ -803,8 +808,8 @@ void ImagePreview::MessageReceived(BMessage *m) {
         if (status == B_OK || status == B_ALREADY_RUNNING)
           return;
       }
-      (new BAlert("MediaPlayer", "Could not open this file in Haiku MediaPlayer.",
-                  "OK"))->Go(nullptr);
+      (new BAlert("MediaPlayer", B_TRANSLATE("Could not open this file in Haiku MediaPlayer."),
+                  B_TRANSLATE("OK")))->Go(nullptr);
     } else if (canEdit && !bitmap) {
       BeginEditing(path);
     }
@@ -934,11 +939,11 @@ void ImagePreview::PhotoMenu() {
   if (!chosen)
     return;
   if (chosen == details) {
-    (new BAlert("Camera details", cameraDetails.c_str(), "OK"))->Go(nullptr);
+    (new BAlert("Camera details", cameraDetails.c_str(), B_TRANSLATE("OK")))->Go(nullptr);
   } else if (chosen == gps && hasLocation) {
     char text[100];
     std::snprintf(text, sizeof(text), "Latitude: %.6f\nLongitude: %.6f", latitude, longitude);
-    (new BAlert("GPS coordinates", text, "OK"))->Go(nullptr);
+    (new BAlert("GPS coordinates", text, B_TRANSLATE("OK")))->Go(nullptr);
   } else if (chosen == larger || chosen == smaller) {
     BRect area = PhotoArea();
     BPoint center((area.left + area.right) / 2, (area.top + area.bottom) / 2);
@@ -1049,7 +1054,7 @@ void ImagePreview::Draw(BRect update) {
   StrokeRect(Bounds());
   SetHighUIColor(B_PANEL_TEXT_COLOR);
   if (editor || !closeQuickView->IsHidden(closeQuickView)) {
-    BString title(editor ? "Edit" : "Quick view");
+    BString title(editor ? B_TRANSLATE("Edit") : B_TRANSLATE("Quick view"));
     float right = Bounds().right;
     for (auto button : {reload, photoActions, fileAction, closeQuickView, dockControl,
                         detachEditor, doneEditing})

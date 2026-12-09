@@ -10,6 +10,11 @@
 #include <MessageRunner.h>
 #include <StringView.h>
 #include <Window.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "CopyRulePreviewWindow"
+
 
 namespace Listi {
 namespace {
@@ -48,12 +53,12 @@ public:
         rows->AddColumn(new BStringColumn(title, 114, 85, 350, B_TRUNCATE_END), rows->CountColumns());
       rows->AddColumn(new BStringColumn("Dest. minus source (bytes)", 166, 85, 350, B_TRUNCATE_END), rows->CountColumns());
     }
-    status = new BStringView("copy conflict preview status", "Checking remaining local conflicts…");
+    status = new BStringView("copy conflict preview status", B_TRANSLATE("Checking remaining local conflicts…"));
     scope = new BStringView("copy rule scope", "");
     scope->Hide();
-    close = new BButton("cancel conflict preview", "Cancel preview", new BMessage(B_QUIT_REQUESTED));
+    close = new BButton("cancel conflict preview", B_TRANSLATE("Cancel preview"), new BMessage(B_QUIT_REQUESTED));
     apply = new BButton("apply conflict preview", LabelsFor(state->rule).apply, new BMessage(kApply));
-    keep = new BButton("keep both conflict preview", "Keep both for matches", new BMessage(kKeep));
+    keep = new BButton("keep both conflict preview", B_TRANSLATE("Keep both for matches"), new BMessage(kKeep));
     keep->SetEnabled(false);
     if (state->rule == CopyRule::Identical) keep->Hide();
     apply->SetEnabled(false);
@@ -75,9 +80,9 @@ public:
       applyRequest.SetBool("keepBoth", keepBoth);
       if (owner.SendMessage(&applyRequest) == B_OK) {
         submitted = true;
-        status->SetText("Request sent. Each match will be rechecked at its conflict.");
+        status->SetText(B_TRANSLATE("Request sent. Each match will be rechecked at its conflict."));
       } else {
-        status->SetText("Could not reach the queue. Return to the conflict and reopen the preview.");
+        status->SetText(B_TRANSLATE("Could not reach the queue. Return to the conflict and reopen the preview."));
       }
       return;
     }
@@ -88,8 +93,8 @@ public:
       keep->SetEnabled(false);
       if (!scope->IsHidden(scope)) scope->Hide();
       ClearColumnRows(*rows);
-      status->SetText("This conflict is no longer pending.");
-      close->SetLabel("Close");
+      status->SetText(B_TRANSLATE("This conflict is no longer pending."));
+      close->SetLabel(B_TRANSLATE("Close"));
       timer.reset();
     } else if (state->ready && !displayed) {
       displayed = true;
@@ -124,7 +129,7 @@ public:
               + " " + LabelsFor(state->rule).summary
               + ". No decision applied.").c_str()
           : state->error.c_str());
-      close->SetLabel("Close");
+      close->SetLabel(B_TRANSLATE("Close"));
     }
   }
 };

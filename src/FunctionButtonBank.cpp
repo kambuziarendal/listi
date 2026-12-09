@@ -10,6 +10,11 @@
 #include <GroupLayout.h>
 #include "VirtualFile.h"
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "FunctionButtonBank"
+
 
 namespace Listi {
 
@@ -72,7 +77,7 @@ void FunctionButtonBank::LabelTransfers() {
     const auto what = button->Message()->what;
     if (what != kCopy && what != kMove)
       continue;
-    BString label(what == kCopy ? "Copy" : "Move");
+    BString label(what == kCopy ? B_TRANSLATE("Copy") : B_TRANSLATE("Move"));
     BString hint(label);
     if (!fArrow.empty()) {
       BString leaf(LocationLeaf(fFolder).c_str());
@@ -82,7 +87,7 @@ void FunctionButtonBank::LabelTransfers() {
         leaf << "…";
       }
       label << ' ' << fArrow.c_str() << ' ' << leaf;
-      hint << " to " << (fFolder.empty() ? "other panel (no folder)" : fFolder.c_str());
+      hint << B_TRANSLATE(" to ") << (fFolder.empty() ? "other panel (no folder)" : fFolder.c_str());
     }
     const char *shortcut = what == kCopy ? "Shift+C" : "M";
     if (!fCompact && fArrow.empty())

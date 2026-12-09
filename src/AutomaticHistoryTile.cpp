@@ -4,6 +4,11 @@
 #include <Message.h>
 #include <Roster.h>
 #include <View.h>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "AutomaticHistoryTile"
+
 
 class _EXPORT ListiHistoryTile : public BView {
 public:
@@ -26,7 +31,7 @@ public:
   void AttachedToWindow() override {
     SetViewColor(B_TRANSPARENT_COLOR);
     AdoptParentColors();
-    SetToolTip("Listi Folder History: click for status and settings");
+    SetToolTip(B_TRANSLATE("Listi Folder History: click for status and settings"));
     if (!be_roster->IsRunning(Listi::kHistoryHelperSignature))
       Listi::LaunchHistoryHelper(false);
   }

@@ -32,6 +32,11 @@
 #include <stdexcept>
 #include <thread>
 #include <utility>
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "AlbumWindow"
+
 
 namespace Listi {
 namespace {
@@ -202,7 +207,7 @@ class AlbumWindow : public BWindow {
     choose->SetEnabled(false);
     compare->SetEnabled(false);
     lookupCover->SetEnabled(false);
-    editionStatus->SetText("Reading accepted edition…");
+    editionStatus->SetText(B_TRANSLATE("Reading accepted edition…"));
     SetReport("");
     SetCover(nullptr, "");
     localArt.reset();
@@ -426,7 +431,7 @@ class AlbumWindow : public BWindow {
 
 public:
   explicit AlbumWindow(const std::string &path)
-      : BWindow(BRect(0, 0, 840, 490), "Listi: Album", B_TITLED_WINDOW,
+      : BWindow(BRect(0, 0, 840, 490), B_TRANSLATE("Listi: Album"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS), folder(path) {
     auto *location = new BStringView("album folder", DisplayPathBytes(folder).c_str());
     location->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
@@ -438,17 +443,17 @@ public:
     rows->SetSelectionMessage(new BMessage(kSelection));
     auto *scroll = new BScrollView("album track list", rows, 0, true, true);
     scroll->SetExplicitMinSize(BSize(340, 180));
-    status = new BStringView("album status", "Reading local album…");
+    status = new BStringView("album status", B_TRANSLATE("Reading local album…"));
     status->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     status->SetTruncation(B_TRUNCATE_END);
     editionStatus = new BStringView("album edition status", "");
     editionStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     editionStatus->SetTruncation(B_TRUNCATE_MIDDLE);
-    choose = new BButton("album choose edition", "Choose edition…", new BMessage(kChooseEdition));
-    compare = new BButton("album compare edition", "Compare edition", new BMessage(kCompare));
-    lookupCover = new BButton("album edition cover", "Look up cover…", new BMessage(kEditionCover));
-    choose->SetToolTip("Choose a MusicBrainz release using music recognition (up to 256 files).");
-    lookupCover->SetToolTip("Look up this release in Cover Art Archive. Do not save the image.");
+    choose = new BButton("album choose edition", B_TRANSLATE("Choose edition…"), new BMessage(kChooseEdition));
+    compare = new BButton("album compare edition", B_TRANSLATE("Compare edition"), new BMessage(kCompare));
+    lookupCover = new BButton("album edition cover", B_TRANSLATE("Look up cover…"), new BMessage(kEditionCover));
+    choose->SetToolTip(B_TRANSLATE("Choose a MusicBrainz release using music recognition (up to 256 files)."));
+    lookupCover->SetToolTip(B_TRANSLATE("Look up this release in Cover Art Archive. Do not save the image."));
     for (auto *button : {choose, compare, lookupCover}) button->SetEnabled(false);
     editionResult = new ThemeTextView("album edition result", B_DOCUMENT_BACKGROUND_COLOR,
                                       B_DOCUMENT_TEXT_COLOR);
@@ -457,9 +462,9 @@ public:
     editionScroll = new AdaptiveScrollView("edition comparison", editionResult, false);
     editionScroll->SetExplicitMinSize(BSize(0, 80));
     editionScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 160));
-    exportButton = new BButton("album export", "Export Selected Tracks…", new BMessage(kExport));
+    exportButton = new BButton("album export", B_TRANSLATE("Export Selected Tracks…"), new BMessage(kExport));
     exportButton->SetEnabled(false);
-    auto *close = new BButton("album close", "Close", new BMessage(B_QUIT_REQUESTED));
+    auto *close = new BButton("album close", B_TRANSLATE("Close"), new BMessage(B_QUIT_REQUESTED));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 8)
         .SetInsets(B_USE_WINDOW_INSETS)
         .AddGroup(B_HORIZONTAL, 10).Add(location).AddGlue().Add(coverStatus).End()
