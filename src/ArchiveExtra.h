@@ -7,6 +7,8 @@
 #include <vector>
 
 namespace Listi {
+// Why the extra formats are not offered; empty when the add-on is usable.
+std::string ArchiveExtraNotice();
 // ListiArchiveFeature bits, or zero when the package is not installed.
 uint32_t ArchiveExtraFeatures(const std::string &format);
 // Throws with installation advice when the package cannot write this format.

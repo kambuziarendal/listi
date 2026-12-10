@@ -6,6 +6,9 @@ Listi loads optional features as Haiku add-ons, each shipped as its own package.
 
 - `src/PluginApi.h` is the whole contract: plain C types, a version number and
   one exported symbol, `listi_plugin`. No C++ object or exception crosses it.
+- An add-on package also requires the exact core build (`listi_build`), because it
+  compiles in its own copies of core safety rules. Bump both together.
+- Release both packages together.
 - Change `LISTI_PLUGIN_API_VERSION` and `listi_plugin_api` in `PackageInfo`
   together whenever a structure or callback changes meaning.
 - Plugin code lives in `plugins/<name>/` and may include core headers. The core

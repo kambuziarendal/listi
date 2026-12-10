@@ -115,15 +115,25 @@ void Finish(const Call &call, ListiResult result, const char *error) {
 }
 } // namespace
 
+std::string ArchiveExtraNotice() {
+  std::string reason;
+  if (ArchiveExtraPlugin(&reason))
+    return "";
+  return reason.empty() ? "AR, ARJ, CAB, LHA and RAR need listi_archive_extra." : reason;
+}
+
 uint32_t ArchiveExtraFeatures(const std::string &format) {
   const auto *writer = ArchiveExtraPlugin();
   return writer ? writer->features(Family(format).c_str()) : 0;
 }
 
 void RequireArchiveExtra(const std::string &format) {
-  if (!(Writer().features(Family(format).c_str()) & kListiCanCreate))
-    throw std::runtime_error("listi_archive_extra cannot write " + Family(format) +
-                             " archives on this system. The original is unchanged.");
+  if (Writer().features(Family(format).c_str()) & kListiCanCreate)
+    return;
+  if (format == "lha")
+    throw std::runtime_error("Install lha and libarchive from HaikuDepot to edit this archive.");
+  throw std::runtime_error("listi_archive_extra cannot write " + Family(format) +
+                           " archives on this system. The original is unchanged.");
 }
 
 void ArchiveExtraCreate(int output, const std::string &format,

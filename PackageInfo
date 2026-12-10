@@ -10,6 +10,7 @@ licenses { "MIT" "LGPL-2.1" }
 provides {
  listi = 0.38.2
  listi_plugin_api = 1
+ listi_build = 0.38.2-6731
  lister = 0.38.2
  cmd:listi_paths = 0.38.2
  app:listi = 0.38.2

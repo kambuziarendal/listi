@@ -47,7 +47,7 @@ capabilities. A successful listing does not establish member-data integrity.
   Unix ar, ARJ, CAB, LHA and RAR5 archives needs the `listi_archive_extra`
   package, installed beside Listi. Browsing and extraction work without it.
   Listi finds it without a restart, and refuses an add-on built for another
-  plugin API version. The 6466 test package and earlier releases include these
+  plugin API version. The 6731 test package and earlier releases include these
   writers and need no add-on.
 - Unix ar archives support flat regular files; Debian packages and static libraries
   are not rebuilt as generic ar. Portable ARJ creation requires p7zip, with the

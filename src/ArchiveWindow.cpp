@@ -2,6 +2,7 @@
 #include "ArchiveWindow.h"
 #include "LeafName.h"
 #include "ArchiveBackend.h"
+#include "ArchiveExtra.h"
 #include "PaneModel.h"
 #include "ArchivePasswords.h"
 #include "JobSnapshot.h"
@@ -39,6 +40,7 @@ constexpr uint32 kReady = 'arld', kGo = 'argo', kBrowse = 'arbr',
 struct Loaded {
   std::mutex mutex;
   std::vector<Listi::ArchiveFormat> formats;
+  std::string notice;
   BMessage settings;
   std::string error;
 };
@@ -310,6 +312,7 @@ public:
           try {
             data->settings = Listi::LoadArchiveSettings(SettingsPath());
             data->formats = Listi::WritableArchiveFormats();
+            data->notice = Listi::ArchiveExtraNotice();
           } catch (const std::exception &e) {
             data->error = e.what();
           }
@@ -353,7 +356,9 @@ public:
         ShowOptions(ask->Value());
         ready = true;
         start->SetEnabled(true);
-        Status("Ready.");
+        // Say why formats are missing instead of silently offering fewer.
+        Status(loaded->notice.empty() ? "Ready." : "Ready. " + loaded->notice);
+        status->SetToolTip(loaded->notice.empty() ? nullptr : loaded->notice.c_str());
         break;
       }
       case kFormat: {
