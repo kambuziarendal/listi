@@ -59,3 +59,13 @@ for base,dirs,files in os.walk(root,topdown=False):
 os.utime(root,(stamp,stamp))
 PY
 package create -C "$stage" "dist/Listi-$metadata_version-x86_64.hpkg"
+
+# Optional add-ons are separate packages with the same version as the core.
+plugin_version=$(awk '$1 == "version" { print $2 }' plugins/archive_extra/PackageInfo)
+[ "$plugin_version" = "$metadata_version" ] || { echo 'Plugin version mismatch.' >&2; exit 1; }
+extra="$stage/archive_extra"
+mkdir -p "$extra/add-ons/Listi" "$extra/data/licenses"
+make -C plugins/archive_extra -B OUT="$PWD/$extra/add-ons/Listi"
+cp plugins/archive_extra/PackageInfo "$extra/.PackageInfo"
+cp LICENSE "$extra/data/licenses/MIT"
+package create -C "$extra" "dist/listi_archive_extra-$metadata_version-x86_64.hpkg"

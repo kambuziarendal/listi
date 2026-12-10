@@ -43,6 +43,12 @@ capabilities. A successful listing does not establish member-data integrity.
   choose **Save archive as**. The original archive is not updated. Open the new
   archive for further changes. Move operations that require removing files
   from a source after updating an archive are unavailable; use Copy instead.
+- **Optional package for source builds after 0.38.2:** creating and editing
+  Unix ar, ARJ, CAB, LHA and RAR5 archives needs the `listi_archive_extra`
+  package, installed beside Listi. Browsing and extraction work without it.
+  Listi finds it without a restart, and refuses an add-on built for another
+  plugin API version. The 6466 test package and earlier releases include these
+  writers and need no add-on.
 - Unix ar archives support flat regular files; Debian packages and static libraries
   are not rebuilt as generic ar. Portable ARJ creation requires p7zip, with the
   optional HaikuPorts arj package for compression. LHA/LZH writing requires the

@@ -6,7 +6,6 @@
 #include "ArchiveMetadata.h"
 #include "ArchivePasswords.h"
 #include "ArchiveVolumes.h"
-#include "ArjWriter.h"
 #include "StagingSpace.h"
 #include "DynamicLibrary.h"
 #include "vendor/p7zip/CPP/7zip/Archive/IArchive.h"

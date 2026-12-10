@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "LhaWriter.h"
-#include "StagingSpace.h"
-#include "PrivateScratch.h"
+#include "HostServices.h"
 #include "ArchiveBackend.h"
 #include "ArchiveCompressor.h"
 #include "ArchiveTextLocale.h"
 #include "DynamicLibrary.h"
-#include "LocalMoveTree.h"
 #include <set>
 
 #include <archive.h>
@@ -148,7 +146,7 @@ void CopyOutput(const std::string &path, int outputFd,
     if (!count)
       break;
     for (ssize_t offset = 0; offset < count;) {
-      auto amount = WriteStaging(outputFd, bytes.data() + offset, count - offset);
+      auto amount = HostWriteStaging(outputFd, bytes.data() + offset, count - offset);
       if (amount < 0 && errno == EINTR)
         continue;
       Require(amount > 0, "Cannot write the verified LHA output.");
@@ -160,7 +158,8 @@ void CopyOutput(const std::string &path, int outputFd,
 } // namespace
 
 bool LhaCanCreate() {
-  return access(LhaTool, X_OK) == 0 && LibarchiveAvailable();
+  DynamicLibrary lib{"libarchive.so", "libarchive.so.13"};
+  return access(LhaTool, X_OK) == 0 && lib.Available();
 }
 
 void LhaCreate(int outputFd, const std::vector<std::string> &sources, int level,
@@ -172,18 +171,16 @@ void LhaCreate(int outputFd, const std::vector<std::string> &sources, int level,
   TransferControl control{hooks.proceed, {}};
   control.Check();
 
-  PrivateScratch scratch("listi-lha-");
+  HostScratch scratch("listi-lha-");
   const std::string canonical = fs::canonical(scratch.path).string();
   for (const auto &source : sources) {
     const std::string root = fs::canonical(source).string();
     Require(root != "/" && canonical.compare(0, root.size() + 1, root + "/"),
             "Cannot archive a folder that contains the LHA staging folder.");
   }
-  LocalMoveTree frozen(sources, hooks, false);
-  Job stage;
-  stage.sources = sources;
-  stage.destination = Join(scratch.path, "members");
-  Require(mkdir(stage.destination.c_str(), 0700) == 0,
+  HostFrozenSources frozen(sources, hooks);
+  const std::string members = Join(scratch.path, "members");
+  Require(mkdir(members.c_str(), 0700) == 0,
           "Cannot create LHA member staging folder.");
 
   std::set<std::string> roots;
@@ -198,25 +195,15 @@ void LhaCreate(int outputFd, const std::vector<std::string> &sources, int level,
             "LHA source names are invalid or not unique.");
     args.emplace_back("./" + name);
   }
-  Hooks copying;
-  copying.privateStaging = true;
-  copying.proceed = hooks.proceed;
-  copying.progress = hooks.progress;
-  const auto copied = Run(stage, copying);
-  if (copied.cancelled)
-    throw Cancelled();
-  Require(copied.errors.empty(),
-          copied.errors.empty() ? "" : copied.errors.front());
-  Require(copied.completed == int(sources.size()) && !copied.skipped,
-          "Could not stage all LHA sources.");
+  HostStageCopy(sources, members, hooks);
 
   // Check the staged tree before the external tool can follow any path in it.
-  LocalMoveTree staged({stage.destination}, hooks, false);
+  HostFrozenSources staged({members}, hooks);
   frozen.Verify();
-  RunArchiveCompressor("LHA", stage.destination, std::move(args), outputFd,
+  RunArchiveCompressor("LHA", members, std::move(args), outputFd,
                        control);
   staged.Verify();
-  Verify(stage.destination, archivePath, control);
+  Verify(members, archivePath, control);
   CopyOutput(archivePath, outputFd, control);
   frozen.Verify();
 }

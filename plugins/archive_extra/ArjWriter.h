@@ -4,7 +4,6 @@
 #include "FileOperation.h"
 
 namespace Listi {
-bool ArjCanCreate();
 bool ArjCanCompress();
 // Without the optional arj tool, or at level zero, write Store members.
 void ArjWrite(int output, const std::vector<std::string> &sources,

@@ -1,0 +1,27 @@
+# Plugins
+
+Listi loads optional features as Haiku add-ons, each shipped as its own package.
+
+## Boundary
+
+- `src/PluginApi.h` is the whole contract: plain C types, a version number and
+  one exported symbol, `listi_plugin`. No C++ object or exception crosses it.
+- Change `LISTI_PLUGIN_API_VERSION` and `listi_plugin_api` in `PackageInfo`
+  together whenever a structure or callback changes meaning.
+- Plugin code lives in `plugins/<name>/` and may include core headers. The core
+  never includes from `plugins/`; `python3 ci/check-plugin-boundary.py` checks this.
+- Add-ons are looked up as `add-ons/Listi/<name>` in the user non-packaged, user,
+  system non-packaged and system folders. The first copy found decides.
+  `LISTI_PLUGIN_DIR` replaces that search for tests and development.
+
+## Archive writers
+
+`listi_archive_extra` (`plugins/archive_extra/`) writes Unix ar, ARJ, CAB, LHA
+and RAR5 (Store). Listi lends it staging writes, private working folders, source
+snapshots and staging copies, so those safety rules stay in the core.
+
+```sh
+make -C plugins/archive_extra          # build/plugins/listi_archive_extra
+make audit TESTS=plugin-loader         # absent, rejected and working add-ons
+make package                           # core and add-on packages in dist/
+```

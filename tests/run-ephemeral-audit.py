@@ -252,7 +252,10 @@ mkdir -p build
 g++ -std=c++17 tests/installed-folder-handler.cpp -lbe -o build/check-folder-handler
 folder_preference=$(build/check-folder-handler)
 make package
-set -- dist/*.hpkg
+set -- dist/listi_archive_extra-*.hpkg
+test "$#" -eq 1
+extra=$PWD/$1
+set -- dist/Listi-*.hpkg
 test "$#" -eq 1
 pkgman install -R -y "$PWD/$1"
 metadata=$(awk '$1 == "version" {print $2}' PackageInfo)
@@ -268,11 +271,33 @@ done
 diff -r docs "$docdir/docs"
 echo "Installed release and safety documentation matches source."
 sha256sum "$1" "$active" /boot/system/apps/Listi
+# The core alone, with the optional add-on, with an incompatible one and after removal.
+probe=build/native-audit-tests/plugin-loader
+addon=/boot/system/add-ons/Listi/listi_archive_extra
+test ! -e $addon
+$probe --installed absent
+pkgman install -R -y "$extra"
+cmp "$extra" /boot/system/packages/listi_archive_extra-${metadata}-x86_64.hpkg
+test -e $addon
+$probe --installed present
+override=$HOME/config/non-packaged/add-ons/Listi
+mkdir -p $override
+cp build/native-audit-tests/plugins/future/listi_archive_extra $override/
+$probe --installed incompatible
+rm $override/listi_archive_extra
+pkgman uninstall -y listi_archive_extra
+test ! -e $addon
+$probe --installed absent
 echo "TEST installed Listi --self-test"
 /boot/system/apps/Listi --self-test
 """
         run_guest_phase(ssh, package, output / "installed.log")
         installed = (output / "installed.log").read_text().splitlines()
+        for line, count in (("PASS installed absent: core works and names the missing package", 2),
+                            ("PASS installed present: add-on loads and writes AR", 1),
+                            ("PASS installed incompatible: rejected without a crash", 1)):
+            if installed.count(line) != count:
+                raise RuntimeError(f"Installed plugin check missing: {line}")
         marker = "TEST installed Listi --self-test"
         if installed.count(marker) != 1:
             raise RuntimeError("Missing installed self-test start")

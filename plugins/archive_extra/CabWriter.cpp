@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "CabWriter.h"
-#include "StagingSpace.h"
-#include "ArchivePasswords.h"
+#include "HostServices.h"
+#include "FileRevisionKey.h"
+#include "VirtualFile.h"
 #include "DynamicLibrary.h"
 #include <zlib.h>
 #include <algorithm>
@@ -65,7 +66,7 @@ void ReadAt(int fd, void *buffer, size_t length, off_t offset) {
 void Write(int fd, const void *buffer, size_t length) {
   const auto *bytes = static_cast<const unsigned char *>(buffer);
   while (length) {
-    auto wrote = WriteStaging(fd, bytes, length);
+    auto wrote = HostWriteStaging(fd, bytes, length);
     if (wrote < 0 && errno == EINTR)
       continue;
     Require(wrote > 0, "Cannot write Cabinet data.");
@@ -163,7 +164,7 @@ struct Packed {
                 (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)),
             "Cabinet can only pack regular files and folders: " + path);
     auto inserted = nodes.emplace(
-        AsciiFold(name), Node{path, name, ArchivePasswordIdentity(st)});
+        AsciiFold(name), Node{path, name, FileRevisionKey(st)});
     Require(inserted.second,
             "Cabinet paths differ only in ASCII case: " + name);
     auto &node = inserted.first->second;
@@ -215,7 +216,7 @@ struct Packed {
       const auto &node = item.second;
       struct stat st;
       Require(!lstat(node.path.c_str(), &st) &&
-                  ArchivePasswordIdentity(st) == node.identity,
+                  FileRevisionKey(st) == node.identity,
               "Cabinet source changed while packing: " + node.path);
     }
   }
@@ -342,7 +343,7 @@ void CabWrite(int output, const std::vector<std::string> &sources, int level,
     FD fd(open(node->path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW));
     struct stat st;
     Require(fd.n >= 0 && !fstat(fd.n, &st) && S_ISREG(st.st_mode) &&
-                ArchivePasswordIdentity(st) == node->identity,
+                FileRevisionKey(st) == node->identity,
             "Cabinet source changed before reading: " + node->path);
     for (uint32_t offset = 0; offset < node->size;) {
       packed.Check();
