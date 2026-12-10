@@ -471,9 +471,13 @@ def run():
             raise ValueError(f"Missing native build product: {path}; run make audit to build first")
     objects = [p for p in all_objects if p.name not in {"App.o", "SelfTest.o", "VirtualTest.o"}]
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    plugin_fixtures = build_plugins(compiler)
-    # The application and the other cases find the freshly built add-on here.
-    os.environ["LISTI_PLUGIN_DIR"] = str(plugin_fixtures[-1])
+    # The gate's own test uses a minimal tree without plugins.
+    plugin_fixtures = build_plugins(compiler) if PLUGIN.is_dir() else []
+    if plugin_fixtures:
+        # The application and the other cases find the freshly built add-on here.
+        os.environ["LISTI_PLUGIN_DIR"] = str(plugin_fixtures[-1])
+    elif "plugin-loader" in names:
+        raise ValueError(f"Missing plugin sources: {PLUGIN}")
     for name in names:
         print("TEST", name, flush=True)
         inputs = [] if name in QUEUE_CASES else objects
