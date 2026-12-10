@@ -44,7 +44,7 @@ default: $(HISTORY_HELPER)
 $(HISTORY_HELPER_OBJECTS) $(OBJ_DIR)/AutomaticHistoryHelper.rsrc: | $(OBJ_DIR)
 -include $(OBJ_DIR)/AutomaticHistoryHelper.d $(OBJ_DIR)/AutomaticHistoryTile.d
 $(HISTORY_HELPER): $(HISTORY_HELPER_OBJECTS) $(OBJ_DIR)/AutomaticHistoryHelper.rsrc
-	$(C++) -Wl,--export-dynamic -o "$@" $(HISTORY_HELPER_OBJECTS) -ltracker -lbe
+	$(C++) -Wl,--export-dynamic -o "$@" $(HISTORY_HELPER_OBJECTS) -ltracker -lbe -llocalestub
 	$(XRES) -o "$@" $(OBJ_DIR)/AutomaticHistoryHelper.rsrc
 	$(MIMESET) -f "$@"
 

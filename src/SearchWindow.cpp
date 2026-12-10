@@ -192,7 +192,7 @@ class SearchView : public BGroupView {
     } catch (const std::exception &) {
       writable = saving = false;
       StoreControls();
-      Status("Could not refresh the complete saved searches. Reopen the search editor.");
+      Status(B_TRANSLATE("Could not refresh the complete saved searches. Reopen the search editor."));
       return;
     }
     if (!m.HasString("chosen") && !chosen.empty() && !chosenChanged) {
@@ -222,7 +222,7 @@ class SearchView : public BGroupView {
     for (const auto &item : saved.Items()) {
       auto pick = new BMessage(kLoad);
       pick->AddString("name", item.name.c_str());
-      const auto label = item.name + (item.request.secondRoot.empty() ? "" : " (two folders)");
+      const auto label = item.name + (item.request.secondRoot.empty() ? "" : B_TRANSLATE(" (two folders)"));
       auto entry = new BMenuItem(label.c_str(), pick);
       savedMenu->AddItem(entry);
       entry->SetMarked(item.name == chosen);
@@ -232,12 +232,12 @@ class SearchView : public BGroupView {
       savedMenu->ItemAt(0)->SetMarked(true);
     StoreControls();
     if (m.HasString("error"))
-      Status(m.GetString("error", "Save failed."));
+      Status(m.GetString("error", B_TRANSLATE("Save failed.")));
     else if (chosenChanged)
-      Status("Saved search changed elsewhere. Reload it or save under another name.");
+      Status(B_TRANSLATE("Saved search changed elsewhere. Reload it or save under another name."));
     else if (m.GetBool("committed", false))
-      Status(chosen.empty() ? "Saved search forgotten." :
-                              "Search criteria saved. Results are never stored.");
+      Status(chosen.empty() ? B_TRANSLATE("Saved search forgotten.") :
+                              B_TRANSLATE("Search criteria saved. Results are never stored."));
   }
   void Cancel() {
     if (!busy)
@@ -250,8 +250,8 @@ class SearchView : public BGroupView {
       worker->PostMessage(&request);
     pending.clear();
     Busy(false);
-    Status("Stopped: " + std::to_string(results->CountRows()) +
-           " results. No longer updating.");
+    Status(B_TRANSLATE("Stopped: ") + std::to_string(results->CountRows()) +
+           B_TRANSLATE(" results. No longer updating."));
   }
 
 public:
@@ -301,21 +301,21 @@ public:
         B_TRANSLATE("Unchecked: last modification. Checked: native creation time, not metadata-change time."));
     hint = Line(
         "search hint",
-        "Names: literal, case-insensitive. Each folder stays on its volume; no link traversal.");
+        B_TRANSLATE("Names: literal, case-insensitive. Each folder stays on its volume; no link traversal."));
     scope = Line("result scope", which == 0
-                                     ? "Show original uses the left panel."
-                                     : "Show original uses the right panel.");
+                                     ? B_TRANSLATE("Show original uses the left panel.")
+                                     : B_TRANSLATE("Show original uses the right panel."));
     status = Line(
         "search status",
-        "Choose a folder and search. Results are a snapshot, not a live query.");
+        B_TRANSLATE("Choose a folder and search. Results are a snapshot, not a live query."));
     selected = Line("search selected",
-                    "Select a result to see its full original path.");
+                    B_TRANSLATE("Select a result to see its full original path."));
     start = new BButton("start search", B_TRANSLATE("Search"), new BMessage(kStart));
     openList = new BButton("open search list", B_TRANSLATE("Open as file list"), new BMessage(kOpenSearchList));
     openList->SetToolTip(B_TRANSLATE("Run the current criteria in a file panel to select and act on the matching originals."));
     stop = new BButton("stop search", B_TRANSLATE("Stop"), new BMessage(kStop));
     show = new BButton("show original",
-                       compact ? "Show original" : "Show original in panel",
+                       compact ? B_TRANSLATE("Show original") : B_TRANSLATE("Show original in panel"),
                        new BMessage(kShowSearchResult));
     preview = new BButton("preview search attributes", B_TRANSLATE("Preview attributes…"),
                           new BMessage(kPreviewAttributes));
@@ -329,7 +329,7 @@ public:
     saveCollection->SetToolTip(B_TRANSLATE("Save all displayed hits as a new named collection, without changing the Shelf."));
     results = new SearchResultsView(target, which);
     orderMenu = new BPopUpMenu("result order");
-    const char *orders[] = {"As found", "Name ↑", "Name ↓", "Folder ↑", "Folder ↓"};
+    const char *orders[] = {B_TRANSLATE("As found"), B_TRANSLATE("Name ↑"), B_TRANSLATE("Name ↓"), B_TRANSLATE("Folder ↑"), B_TRANSLATE("Folder ↓")};
     for (int32 i = 0; i < 5; ++i) {
       auto message = new BMessage(kOrder);
       message->AddInt32("order", i);
@@ -358,7 +358,7 @@ public:
     // Keep the everyday name search short. Criteria and saved searches use
     // the same controls and worker as the standalone form, on demand.
     sectionMenu = new BPopUpMenu("search section");
-    const char *labels[] = {"Results", "File filters", "Saved searches", "Query builder"};
+    const char *labels[] = {B_TRANSLATE("Results"), B_TRANSLATE("File filters"), B_TRANSLATE("Saved searches"), B_TRANSLATE("Query builder")};
     for (int32 i = 0; i < 4; ++i) {
       auto pick = new BMessage(kSection);
       pick->AddInt32("section", i);
@@ -452,20 +452,20 @@ public:
       auto item = SavedSearch::FromMessage(entry);
       const auto &request = item.request;
       const auto &filters = request.filters;
-      std::string label = request.predicate ? "BFS: " : request.content ? "Text: " : "";
-      if (request.content && request.contentIndex) label = "Text (persistent index requested): ";
+      std::string label = request.predicate ? B_TRANSLATE("BFS: ") : request.content ? B_TRANSLATE("Text: ") : "";
+      if (request.content && request.contentIndex) label = B_TRANSLATE("Text (persistent index requested): ");
       label += DisplayPathBytes(request.expression);
-      if (!filters.extension.empty()) label += " ext:" + filters.extension;
-      if (!filters.minimumSize.empty()) label += " min:" + filters.minimumSize;
-      if (!filters.maximumSize.empty()) label += " max:" + filters.maximumSize;
-      if (!filters.fromDate.empty()) label += " from:" + filters.fromDate;
-      if (!filters.throughDate.empty()) label += " through:" + filters.throughDate;
-      if (filters.created) label += " (creation date)";
-      if (request.includeTrash) label += " (include Trash)";
-      if (item.live) label += " (live)";
+      if (!filters.extension.empty()) label += B_TRANSLATE(" ext:") + filters.extension;
+      if (!filters.minimumSize.empty()) label += B_TRANSLATE(" min:") + filters.minimumSize;
+      if (!filters.maximumSize.empty()) label += B_TRANSLATE(" max:") + filters.maximumSize;
+      if (!filters.fromDate.empty()) label += B_TRANSLATE(" from:") + filters.fromDate;
+      if (!filters.throughDate.empty()) label += B_TRANSLATE(" through:") + filters.throughDate;
+      if (filters.created) label += B_TRANSLATE(" (creation date)");
+      if (request.includeTrash) label += B_TRANSLATE(" (include Trash)");
+      if (item.live) label += B_TRANSLATE(" (live)");
       label += " | " + DisplayPathBytes(request.root);
       if (!request.secondRoot.empty())
-        label += " | Second folder: " + DisplayPathBytes(request.secondRoot);
+        label += B_TRANSLATE(" | Second folder: ") + DisplayPathBytes(request.secondRoot);
       auto pick = new BMessage(kRecall);
       CheckStoredField(pick->AddMessage("criteria", &entry));
       menu->AddItem(new BMenuItem(label.c_str(), pick));
@@ -543,8 +543,8 @@ public:
           else
             SearchHistory::SetEnabled(m->GetInt32("be:value", remember->Value()) == B_CONTROL_ON);
           RefreshHistory();
-          Status(m->what == kErase ? "Search history cleared." :
-                 remember->Value() ? "Search history on." : "Search history off.");
+          Status(m->what == kErase ? B_TRANSLATE("Search history cleared.") :
+                 remember->Value() ? B_TRANSLATE("Search history on.") : B_TRANSLATE("Search history off."));
         } catch (const std::exception &e) {
           try {
             RefreshHistory();
@@ -562,7 +562,7 @@ public:
         break;
       const std::string requested = m->GetString("name", "");
       if (!requested.empty() && !saved.Find(requested)) {
-        Status("That saved search no longer exists.");
+        Status(B_TRANSLATE("That saved search no longer exists."));
         break;
       }
       SavedSearch historical;
@@ -628,11 +628,11 @@ public:
       SelectSection(0);
       expression->MakeFocus();
       if (!missing)
-        Status("Criteria loaded. Press Search to obtain current results.");
+        Status(B_TRANSLATE("Criteria loaded. Press Search to obtain current results."));
       else if (!item->request.secondRoot.empty())
-        Status("A recorded folder is unavailable. Restore access or search the folders that are available.");
+        Status(B_TRANSLATE("A recorded folder is unavailable. Restore access or search the folders that are available."));
       else
-        Status("Recorded folder is unavailable. Choose an existing folder before searching.");
+        Status(B_TRANSLATE("Recorded folder is unavailable. Choose an existing folder before searching."));
       break;
     }
     case kSave:
@@ -643,7 +643,7 @@ public:
         break;
       BMessage edit(kSearchEdit);
       // The owner addresses embedded searches by view, standalone by window.
-      const char *incomplete = "Could not prepare the complete saved-search edit. Nothing was submitted.";
+      const char *incomplete = B_TRANSLATE("Could not prepare the complete saved-search edit. Nothing was submitted.");
       if (edit.AddMessenger("searchEditor", embedded ? BMessenger(this) : BMessenger(Window())) != B_OK ||
           edit.AddInt64("revision", storeRevision) != B_OK ||
           edit.AddBool("remove", m->what == kForget) != B_OK ||
@@ -679,13 +679,13 @@ public:
         StoreControls();
       } else
         Status(
-            "Could not queue saved search. Previous criteria are unchanged.");
+            B_TRANSLATE("Could not queue saved search. Previous criteria are unchanged."));
       break;
     }
     case kClearFilters:
       if (!busy) {
         Filters({});
-        Status("File filters cleared. Search expression is unchanged.");
+        Status(B_TRANSLATE("File filters cleared. Search expression is unchanged."));
       }
       break;
     case kOrder:
@@ -706,7 +706,7 @@ public:
       if (formula && *secondRoot->Text()) {
         predicate->SetValue(B_CONTROL_OFF);
         formula = false;
-        Status("Clear the second folder before using a BFS formula.");
+        Status(B_TRANSLATE("Clear the second folder before using a BFS formula."));
       }
       if (!formula)
         live->SetValue(0);
@@ -720,9 +720,9 @@ public:
       expression->SetLabel(formula ? B_TRANSLATE("BFS formula:") : inFiles ? B_TRANSLATE("Text contains:") : B_TRANSLATE("Name contains:"));
       const char *text =
           formula
-              ? "Example: name==\"*.txt\". Native indexed BFS syntax; Live keeps this folder updated."
-              : inFiles ? "File contents: literal, case-sensitive bytes; no link traversal."
-              : "Names: literal, case-insensitive. Each folder stays on its volume; no link traversal.";
+              ? B_TRANSLATE("Example: name==\"*.txt\". Native indexed BFS syntax; Live keeps this folder updated.")
+              : inFiles ? B_TRANSLATE("File contents: literal, case-sensitive bytes; no link traversal.")
+              : B_TRANSLATE("Names: literal, case-insensitive. Each folder stays on its volume; no link traversal.");
       hint->SetText(text);
       hint->SetToolTip(text);
       break;
@@ -730,11 +730,11 @@ public:
     case kDiscardSimilar:
       builder->DiscardSuggestion();
       SelectSection(0);
-      Status("Suggestion discarded.");
+      Status(B_TRANSLATE("Suggestion discarded."));
       break;
     case kFindSimilar: {
       if (busy || saving) {
-        Status("Finish the current search or save before finding similar files.");
+        Status(B_TRANSLATE("Finish the current search or save before finding similar files."));
         break;
       }
       try {
@@ -747,7 +747,7 @@ public:
         const auto folder = path.substr(0, path.rfind('/'));
         root->SetText(folder.empty() ? "/" : folder.c_str());
         SelectSection(3);
-        Status("Based on " + path + ". Review the criteria before searching its folder.");
+        Status(B_TRANSLATE("Based on ") + path + B_TRANSLATE(". Review the criteria before searching its folder."));
       } catch (const std::exception &error) {
         Status(error.what());
       }
@@ -755,7 +755,7 @@ public:
     }
     case kPreviewBuiltQuery: {
       if (busy || saving) {
-        Status("Finish the current search or save before previewing.");
+        Status(B_TRANSLATE("Finish the current search or save before previewing."));
         break;
       }
       try {
@@ -784,7 +784,7 @@ public:
       if (!ValidateFilters(criteria))
         break;
       if (!criteria.WriteCriteria(request)) {
-        Status("Could not prepare complete search criteria.");
+        Status(B_TRANSLATE("Could not prepare complete search criteria."));
         break;
       }
       SelectSection(0);
@@ -809,19 +809,19 @@ public:
       BString description(pane == 0 ? B_TRANSLATE("Left panel | ") : B_TRANSLATE("Right panel | "));
       description << criteria.root.c_str();
       if (!criteria.secondRoot.empty())
-        description << " | Second folder: " << DisplayPathBytes(criteria.secondRoot).c_str();
-      description << (criteria.content ? " | Text: " : " | ") << criteria.expression.c_str();
+        description << B_TRANSLATE(" | Second folder: ") << DisplayPathBytes(criteria.secondRoot).c_str();
+      description << (criteria.content ? B_TRANSLATE(" | Text: ") : " | ") << criteria.expression.c_str();
       const auto &filters = criteria.filters;
       if (filters.Active()) {
-        description << " | Files";
+        description << B_TRANSLATE(" | Files");
         if (!filters.extension.empty())
-          description << " | extension: " << filters.extension.c_str();
+          description << B_TRANSLATE(" | extension: ") << filters.extension.c_str();
         if (!filters.minimumSize.empty())
-          description << " | min: " << filters.minimumSize.c_str();
+          description << B_TRANSLATE(" | min: ") << filters.minimumSize.c_str();
         if (!filters.maximumSize.empty())
-          description << " | max: " << filters.maximumSize.c_str();
+          description << B_TRANSLATE(" | max: ") << filters.maximumSize.c_str();
         if (!filters.fromDate.empty() || !filters.throughDate.empty()) {
-          description << (filters.created ? " | created: " : " | modified: ");
+          description << (filters.created ? B_TRANSLATE(" | created: ") : B_TRANSLATE(" | modified: "));
           description << filters.fromDate.c_str() << B_TRANSLATE(" through ")
                       << filters.throughDate.c_str();
         }
@@ -829,8 +829,8 @@ public:
       scope->SetText(description);
       scope->SetToolTip(description);
       Busy(true);
-      Status(hasSnapshot ? "Refreshing the last complete snapshot..."
-                         : "Searching... Stop keeps only the results received so far.");
+      Status(hasSnapshot ? B_TRANSLATE("Refreshing the last complete snapshot...")
+                         : B_TRANSLATE("Searching... Stop keeps only the results received so far."));
       BMessage check(kDeliveryCheck);
       deliveryTimer = std::make_unique<BMessageRunner>(BMessenger(this), &check, 250000);
       if (!worker) {
@@ -840,13 +840,13 @@ public:
       if (!worker || deliveryTimer->InitCheck() != B_OK ||
           worker->PostMessage(&request) != B_OK) {
         Busy(false);
-        SetReportStatus(hasSnapshot ? "Stale: last complete snapshot. Could not start search."
-                                    : "Incomplete: could not start search.");
+        SetReportStatus(hasSnapshot ? B_TRANSLATE("Stale: last complete snapshot. Could not start search.")
+                                    : B_TRANSLATE("Incomplete: could not start search."));
       } else {
         try {
           SearchHistory::Record({"", criteria, live->Value() == B_CONTROL_ON});
         } catch (const std::exception &e) {
-          Status(std::string("Search started; history not confirmed: ") + e.what());
+          Status(std::string(B_TRANSLATE("Search started; history not confirmed: ")) + e.what());
         }
       }
       break;
@@ -854,16 +854,16 @@ public:
     case kDeliveryCheck:
       if (busy && failedSerial->load() == serial) {
         Cancel();
-        SetReportStatus(hasSnapshot ? "Stale: last complete snapshot. Delivery failed; start again to retry."
-                                    : "Incomplete: search results could not be delivered. Start again to retry.");
+        SetReportStatus(hasSnapshot ? B_TRANSLATE("Stale: last complete snapshot. Delivery failed; start again to retry.")
+                                    : B_TRANSLATE("Incomplete: search results could not be delivered. Start again to retry."));
       }
       break;
     case kStop:
       if (busy) {
         Cancel();
         const int32 count = results->CountRows();
-        SetReportStatus(std::string(hasSnapshot ? "Stale: stopped; last complete snapshot. " : "Stopped: ") +
-                        std::to_string(count) + (count == 1 ? " result kept." : " results kept."));
+        SetReportStatus(std::string(hasSnapshot ? B_TRANSLATE("Stale: stopped; last complete snapshot. ") : B_TRANSLATE("Stopped: ")) +
+                        std::to_string(count) + (count == 1 ? B_TRANSLATE(" result kept.") : B_TRANSLATE(" results kept.")));
       }
       break;
     case kSaveResultCollection:
@@ -872,7 +872,7 @@ public:
           const auto label = ShelfCollections::Name(collectionName->Text());
           const auto snapshot = results->CollectionSnapshot();
           ShelfCollections::SaveCurrent(ShelfCollections::SettingsFile(), label, snapshot, nullptr);
-          Status("Saved “" + label + "” with " + std::to_string(snapshot.entries.size()) + " references.");
+          Status(B_TRANSLATE("Saved “") + label + B_TRANSLATE("” with ") + std::to_string(snapshot.entries.size()) + B_TRANSLATE(" references."));
         } catch (const std::exception &error) {
           Status(error.what());
         }
@@ -884,7 +884,7 @@ public:
           PutClipboardText(results->ResultsReport(shownCriteria.GetString("root", ""), reportStatus,
                                                   shownCriteria.GetString("secondRoot", ""),
                                                   groupReport->Value() == B_CONTROL_ON));
-          Status(reportStatus + " Report copied.");
+          Status(reportStatus + B_TRANSLATE(" Report copied."));
         } catch (const std::exception &e) {
           Status(e.what());
         }
@@ -919,8 +919,8 @@ public:
           pending.push_back(hit);
       });
       if (initial && !hasSnapshot)
-        Status("Searching: " + std::to_string(results->CountRows()) +
-               " results. Snapshot in progress.");
+        Status(B_TRANSLATE("Searching: ") + std::to_string(results->CountRows()) +
+               B_TRANSLATE(" results. Snapshot in progress."));
       break;
     }
     case kFinished: {
@@ -947,25 +947,25 @@ public:
         }
       }
       const std::string state = !issue.empty()
-          ? (hasSnapshot ? "Stale: showing the last complete snapshot" : "Incomplete search")
-          : (updating ? "Live" : "Complete snapshot");
+          ? (hasSnapshot ? B_TRANSLATE("Stale: showing the last complete snapshot") : B_TRANSLATE("Incomplete search"))
+          : (updating ? B_TRANSLATE("Live") : B_TRANSLATE("Complete snapshot"));
       std::string indexStatus;
       if (m->HasInt64("indexRuledOut"))
-        indexStatus = " Content index ruled out " + std::to_string(m->GetInt64("indexRuledOut", 0)) +
-                      "; indexed " + std::to_string(m->GetInt64("indexBuilt", 0)) + ".";
+        indexStatus = B_TRANSLATE(" Content index ruled out ") + std::to_string(m->GetInt64("indexRuledOut", 0)) +
+                      B_TRANSLATE("; indexed ") + std::to_string(m->GetInt64("indexBuilt", 0)) + ".";
       if (m->HasInt64("odtExtractions"))
-        indexStatus += " ODT extractions: " + std::to_string(m->GetInt64("odtExtractions", 0)) + ".";
-      SetReportStatus(state + ": " + std::to_string(results->CountRows()) +
-                      " results; " + std::to_string(m->GetInt64("visited", 0)) +
-                      " examined; " + std::to_string(m->GetInt64("skipped", 0)) +
-                      " skipped." + indexStatus + (issue.empty() ? "" : " " + issue));
+        indexStatus += B_TRANSLATE(" ODT extractions: ") + std::to_string(m->GetInt64("odtExtractions", 0)) + ".";
+      SetReportStatus(state + B_TRANSLATE(": ") + std::to_string(results->CountRows()) +
+                      B_TRANSLATE(" results; ") + std::to_string(m->GetInt64("visited", 0)) +
+                      B_TRANSLATE(" examined; ") + std::to_string(m->GetInt64("skipped", 0)) +
+                      B_TRANSLATE(" skipped.") + indexStatus + (issue.empty() ? "" : " " + issue));
       break;
     }
     case kSearchResultPicked: {
       const auto *hit = results->SelectedHit();
       const bool any = results->CurrentSelection() != nullptr;
       const std::string displayPath = hit ? DisplayPathBytes(hit->path) : "";
-      selected->SetText(hit ? displayPath.c_str() : any ? "Multiple results selected" : "");
+      selected->SetText(hit ? displayPath.c_str() : any ? B_TRANSLATE("Multiple results selected") : "");
       selected->SetToolTip(displayPath.c_str());
       preview->SetEnabled(any);
       show->SetEnabled(hit != nullptr);
@@ -985,7 +985,7 @@ public:
                         criteria.predicate && live->Value() == B_CONTROL_ON};
       BMessage request(kOpenSearchList);
       if (!query.WriteTo(request)) {
-        Status("Could not prepare complete search criteria.");
+        Status(B_TRANSLATE("Could not prepare complete search criteria."));
         break;
       }
       request.AddInt32("pane", pane);

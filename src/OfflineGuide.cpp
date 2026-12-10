@@ -116,8 +116,8 @@ void OpenOfflineGuide(const char *leaf) {
     return;
   }
   auto *alert = new BAlert(kMenuLabel,
-                           "The offline guide chapter is missing or unreadable. "
-                           B_TRANSLATE("Install the complete Listi package to restore it."),
+                           B_TRANSLATE("The offline guide chapter is missing or unreadable. "
+                           "Install the complete Listi package to restore it."),
                            B_TRANSLATE("Close"), nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
   alert->Go(nullptr);
 }

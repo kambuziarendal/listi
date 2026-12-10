@@ -48,7 +48,7 @@ std::mutex windowsMutex;
 std::vector<BMessenger> propertyWindows;
 class ByteCountColumn : public BSizeColumn {
 public:
-  ByteCountColumn() : BSizeColumn("Bytes", 72, 50, 220) {}
+  ByteCountColumn() : BSizeColumn(B_TRANSLATE("Bytes"), 72, 50, 220) {}
   void DrawField(BField *field, BRect rect, BView *view) override {
     const auto size = static_cast<BSizeField *>(field)->Size();
     if (size >= 0)
@@ -162,12 +162,12 @@ class PropertiesWindow : public BWindow {
     sizeExclusions->SetText(exclusions.c_str());
     sizeExclusions->SetToolTip(exclusions.empty() ? nullptr : exclusions.c_str());
     ResetSizeDetails(*omittedPaths, *omissionScroll, *showOmissions,
-                     omissions, "Show omissions");
+                     omissions, B_TRANSLATE("Show omissions"));
     SetViewVisible(showOmissions, !omissions.empty());
-    ResetSizeDetails(*emptyFolders, *emptyScroll, *showEmpty, empty, "Empty subfolders");
+    ResetSizeDetails(*emptyFolders, *emptyScroll, *showEmpty, empty, B_TRANSLATE("Empty subfolders"));
     SetViewVisible(showEmpty, !empty.empty());
     ResetSizeDetails(*breakdown, *breakdownScroll, *showBreakdown,
-                     children, "Show breakdown");
+                     children, B_TRANSLATE("Show breakdown"));
   }
   static void ResetSizeDetails(ThemeTextView &view, BView &scroll, BButton &button,
                                const std::string &text, const char *label) {
@@ -195,7 +195,7 @@ class PropertiesWindow : public BWindow {
       discardSizeScan = true;
       sizeScan->cancelled.store(true);
     }
-    SizeStatus("Contents: not counted");
+    SizeStatus(B_TRANSLATE("Contents: not counted"));
   }
   void SizeControls() {
     const bool folder = S_ISDIR(snapshot.stat.st_mode);
@@ -216,7 +216,7 @@ class PropertiesWindow : public BWindow {
   void MeasureSize() {
     if (sizeScan) {
       sizeScan->cancelled.store(true);
-      SizeStatus("Cancelling folder-size scan...");
+      SizeStatus(B_TRANSLATE("Cancelling folder-size scan..."));
       SizeControls();
       return;
     }
@@ -240,9 +240,9 @@ class PropertiesWindow : public BWindow {
         target.SendMessage(kSizeFinished);
       }).detach();
       sizeScan = std::move(holder);
-      SizeStatus("Scanning folder...");
+      SizeStatus(B_TRANSLATE("Scanning folder..."));
     } catch (const std::system_error &error) {
-      SizeStatus("Could not start the folder-size scan.", error.what());
+      SizeStatus(B_TRANSLATE("Could not start the folder-size scan."), error.what());
     }
     SizeControls();
   }
@@ -260,43 +260,43 @@ class PropertiesWindow : public BWindow {
     std::ostringstream total, exclusions, omissions, children;
     char readable[64];
     if (!result.Partial() && result.entries.empty())
-      total << "Empty folder";
+      total << B_TRANSLATE("Empty folder");
     else
-      total << (result.Partial() ? "Partial: " : "Contents: ")
+      total << (result.Partial() ? B_TRANSLATE("Partial: ") : B_TRANSLATE("Contents: "))
             << string_for_size(result.bytes, readable, sizeof(readable));
     if (result.cancelled)
-      total << " (cancelled)";
+      total << B_TRANSLATE(" (cancelled)");
     std::ostringstream counts;
-    counts << result.files << (result.files == 1 ? " file" : " files")
-           << " · " << result.folders << (result.folders == 1 ? " subfolder" : " subfolders");
+    counts << result.files << (result.files == 1 ? B_TRANSLATE(" file") : B_TRANSLATE(" files"))
+           << " · " << result.folders << (result.folders == 1 ? B_TRANSLATE(" subfolder") : B_TRANSLATE(" subfolders"));
     if (result.duplicateLinks || result.symlinks || result.special ||
         result.otherVolumes || result.errors)
-      exclusions << "Some entries were not counted.";
-    children << "Exact file content: " << result.bytes << B_TRANSLATE(" bytes\n");
+      exclusions << B_TRANSLATE("Some entries were not counted.");
+    children << B_TRANSLATE("Exact file content: ") << result.bytes << B_TRANSLATE(" bytes\n");
     if (!exclusions.str().empty())
-      children << "Skipped: " << result.duplicateLinks << B_TRANSLATE(" duplicate hard links, ")
+      children << B_TRANSLATE("Skipped: ") << result.duplicateLinks << B_TRANSLATE(" duplicate hard links, ")
                << result.symlinks << B_TRANSLATE(" symbolic links, ") << result.special
                << B_TRANSLATE(" special entries, ") << result.otherVolumes << B_TRANSLATE(" other-volume entries, ")
                << result.errors << B_TRANSLATE(" errors detected\n");
     if (result.omissionsLimited)
-      omissions << "Only the first " << result.omissions.size()
+      omissions << B_TRANSLATE("Only the first ") << result.omissions.size()
                 << B_TRANSLATE(" distinct omissions are listed.\n");
     for (const auto &omission : result.omissions)
       omissions << DisplayPathBytes(omission.path) << ": " << omission.reason << '\n';
     if (!result.entries.empty() || !result.Partial()) {
-      children << (result.Partial() ? "Partial: " : "")
-               << "Logical bytes by modification age at scan start\n";
+      children << (result.Partial() ? B_TRANSLATE("Partial: ") : "")
+               << B_TRANSLATE("Logical bytes by modification age at scan start\n");
       for (const auto &band : result.ages.bands) {
         // Round the share to ten steps; keep a nonzero contribution visible.
         const int steps = band.bytes
             ? std::max(1, int(10.0L * band.bytes / result.bytes + 0.5L)) : 0;
         children << band.label << ": " << band.files
-                 << (band.files == 1 ? " file, " : " files, ") << band.bytes << " B  ["
+                 << (band.files == 1 ? B_TRANSLATE(" file, ") : B_TRANSLATE(" files, ")) << band.bytes << " B  ["
                  << std::string(steps, '#') << std::string(10 - steps, '.') << "]\n";
       }
     }
     if (!result.Partial() && !result.rootChanged) {
-      children << "\nImmediate regular files last modified at least 365 days ago:\n";
+      children << B_TRANSLATE("\nImmediate regular files last modified at least 365 days ago:\n");
       bool foundOld = false;
       for (const auto &entry : result.entries) {
         if (entry.oldRegularFile) {
@@ -305,30 +305,30 @@ class PropertiesWindow : public BWindow {
         }
       }
       if (!foundOld)
-        children << "None at scan time.\n";
+        children << B_TRANSLATE("None at scan time.\n");
     }
     if (!result.entries.empty()) {
       children << "\n";
       const auto ranked = result.RankedFolders();
       if (!ranked.empty()) {
-        children << "Observed folders by logical total (shared files count once per folder):\n";
+        children << B_TRANSLATE("Observed folders by logical total (shared files count once per folder):\n");
         for (size_t index : ranked) {
           const auto &entry = result.entries[index];
-          children << (entry.Partial() ? "Unknown" : std::to_string(entry.subtreeBytes) + " B")
+          children << (entry.Partial() ? B_TRANSLATE("Unknown") : std::to_string(entry.subtreeBytes) + " B")
                    << "  " << DisplayPathBytes(entry.name) << "/\n";
         }
         children << "\n";
       }
-      children << "Largest first. Shared file bytes go to the first entry by name.\n";
+      children << B_TRANSLATE("Largest first. Shared file bytes go to the first entry by name.\n");
       if (result.rootChanged)
-        children << "The folder or its path changed. Entries reflect the scan, not the current folder.\n";
+        children << B_TRANSLATE("The folder or its path changed. Entries reflect the scan, not the current folder.\n");
       for (const auto &entry : result.entries) {
         children << entry.bytes << " B  " << DisplayPathBytes(entry.name)
                  << (entry.directory ? "/" : "");
         if (entry.Partial())
-          children << "  [partial]";
+          children << B_TRANSLATE("  [partial]");
         if (entry.cancelled)
-          children << " [cancelled]";
+          children << B_TRANSLATE(" [cancelled]");
         if (entry.otherVolumes)
           children << " [" << entry.otherVolumes << B_TRANSLATE(" other-volume omitted]");
         if (entry.errors)
@@ -349,13 +349,13 @@ class PropertiesWindow : public BWindow {
           empty += DisplayPathBytes(entry.name) + "\n";
       }
       if (empty.empty())
-        empty = "No immediate subfolders were empty at scan time.";
+        empty = B_TRANSLATE("No immediate subfolders were empty at scan time.");
     }
     SizeStatus(total.str(), exclusions.str(), omissions.str(),
                result.entries.empty() && result.Partial() ? "" : children.str(), empty);
     sizeCounts->SetText(counts.str().c_str());
     SetViewVisible(sizeCounts, true);
-    sizeTotal->SetToolTip((std::to_string(result.bytes) + " logical bytes counted").c_str());
+    sizeTotal->SetToolTip((std::to_string(result.bytes) + B_TRANSLATE(" logical bytes counted")).c_str());
     SizeControls();
   }
   void Controls() {
@@ -401,12 +401,12 @@ class PropertiesWindow : public BWindow {
   }
   bool MayReplaceDraft() {
     if (stale) {
-      Status("Properties are out of date. Refresh before editing.");
+      Status(B_TRANSLATE("Properties are out of date. Refresh before editing."));
       return false;
     }
     if (Dirty() || PermissionDirty()) {
       Status(
-          "Save or Discard your draft before loading another value or refreshing.");
+          B_TRANSLATE("Save or Discard your draft before loading another value or refreshing."));
       return false;
     }
     return true;
@@ -420,7 +420,7 @@ class PropertiesWindow : public BWindow {
     retainPermissions = keepPermissionDraft;
     busy = true;
     Controls();
-    Status(change ? "Saving metadata..." : "Reading properties...");
+    Status(change ? B_TRANSLATE("Saving metadata...") : B_TRANSLATE("Reading properties..."));
     auto holder = delivery;
     auto current = session;
     auto target = BMessenger(this);
@@ -485,7 +485,7 @@ public:
     sizeGroup = new BGroupView(B_VERTICAL, 2);
     sizeGroup->SetExplicitMinSize(BSize(std::min(460.0f, BScreen(this).Frame().Width() - 40), B_SIZE_UNSET));
     measureSize = new BButton(B_TRANSLATE("Calculate folder size"), new BMessage(kMeasureSize));
-    sizeTotal = Line("folder size total", "Contents: not counted");
+    sizeTotal = Line("folder size total", B_TRANSLATE("Contents: not counted"));
     sizeCounts = Line("folder size counts", "");
     sizeExclusions = Line("folder size exclusions", "");
     showBreakdown = new BButton(B_TRANSLATE("Show breakdown"), new BMessage(kSizeBreakdown));
@@ -542,12 +542,12 @@ public:
     attributes = new Listi::AdaptiveColumnList("property attributes",
                                      B_WILL_DRAW | B_NAVIGABLE, B_FANCY_BORDER);
     attributes->AddColumn(
-        new BStringColumn("Attribute", 215, 80, 800, B_TRUNCATE_MIDDLE), 0);
+        new BStringColumn(B_TRANSLATE("Attribute"), 215, 80, 800, B_TRUNCATE_MIDDLE), 0);
     attributes->AddColumn(
-        new BStringColumn("Type", 85, 60, 300, B_TRUNCATE_END), 1);
+        new BStringColumn(B_TRANSLATE("Type"), 85, 60, 300, B_TRUNCATE_END), 1);
     attributes->AddColumn(new ByteCountColumn(), 2);
     attributes->AddColumn(
-        new BStringColumn("Value / preview", 345, 80, 1500, B_TRUNCATE_END), 3);
+        new BStringColumn(B_TRANSLATE("Value / preview"), 345, 80, 1500, B_TRUNCATE_END), 3);
     attributes->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     attributes->SetInvocationMessage(new BMessage(kEdit));
     attributes->SetTarget(this);
@@ -560,7 +560,7 @@ public:
     index = new BButton(B_TRANSLATE("Make searchable…"), new BMessage(kMakeSearchable));
     create = new BButton(B_TRANSLATE("New attribute"), new BMessage(kNew));
     heading = Line("property editing",
-                   "Choose an attribute and Edit, or create a new one.");
+                   B_TRANSLATE("Choose an attribute and Edit, or create a new one."));
     name = new BTextControl("attribute name", B_TRANSLATE("Name:"), "", nullptr);
     name->TextView()->SetMaxBytes(254);
     types = new BPopUpMenu("attribute types");
@@ -571,7 +571,7 @@ public:
       types->AddItem(new BMenuItem(AttributeTypeName(type).c_str(), message));
     }
     types->ItemAt(0)->SetMarked(true);
-    typeField = new BMenuField("Type:", types);
+    typeField = new BMenuField(B_TRANSLATE("Type:"), types);
     value = new ThemeTextView("attribute value", B_DOCUMENT_BACKGROUND_COLOR,
                               B_DOCUMENT_TEXT_COLOR);
     value->SetMaxBytes(4096);
@@ -582,7 +582,7 @@ public:
     save = new BButton(B_TRANSLATE("Save attribute"), new BMessage(kSave));
     remove = new BButton(B_TRANSLATE("Remove attribute"), new BMessage(kRemove));
     discard = new BButton(B_TRANSLATE("Discard draft"), new BMessage(kDiscard));
-    status = Line("property status", "Reading properties...");
+    status = Line("property status", B_TRANSLATE("Reading properties..."));
     auto close = new BButton(B_TRANSLATE("Close"), new BMessage(B_QUIT_REQUESTED));
     BLayoutBuilder::Group<>(editor)
         .Add(details)
@@ -650,11 +650,11 @@ public:
   }
   bool QuitRequested() override {
     if (busy) {
-      Status("Metadata work is still running. Please wait before closing.");
+      Status(B_TRANSLATE("Metadata work is still running. Please wait before closing."));
       return false;
     }
     if (Dirty() || PermissionDirty()) {
-      Status("Unsaved changes: Save or Discard before closing.");
+      Status(B_TRANSLATE("Unsaved changes: Save or Discard before closing."));
       return false;
     }
     return true;
@@ -663,14 +663,14 @@ public:
     switch (message->what) {
     case kAdvanced:
       if (expanded && (Dirty() || PermissionDirty())) {
-        Status("Save or Discard the draft before hiding advanced details.");
+        Status(B_TRANSLATE("Save or Discard the draft before hiding advanced details."));
         break;
       }
       expanded = !expanded;
       SizeControls();
       break;
     case kEmptyChildren:
-      ToggleSizeDetails(*emptyScroll, *showEmpty, "Empty subfolders", "Hide empty subfolders");
+      ToggleSizeDetails(*emptyScroll, *showEmpty, B_TRANSLATE("Empty subfolders"), B_TRANSLATE("Hide empty subfolders"));
       break;
     case kMeasureSize:
       MeasureSize();
@@ -680,11 +680,11 @@ public:
       break;
     case kSizeOmissions:
       ToggleSizeDetails(*omissionScroll, *showOmissions,
-                        "Show omissions", "Hide omissions");
+                        B_TRANSLATE("Show omissions"), B_TRANSLATE("Hide omissions"));
       break;
     case kSizeBreakdown:
       ToggleSizeDetails(*breakdownScroll, *showBreakdown,
-                        "Show breakdown", "Hide breakdown");
+                        B_TRANSLATE("Show breakdown"), B_TRANSLATE("Hide breakdown"));
       break;
     case kCanQuit: {
       bool allowed = QuitRequested();
@@ -708,7 +708,7 @@ public:
           // mode edit. Keep its original expected mode for the next Apply.
           Reset(retainPermissions);
         }
-        Status((stale ? std::string("Metadata saved, but refresh failed: ") : std::string()) +
+        Status((stale ? std::string(B_TRANSLATE("Metadata saved, but refresh failed: ")) : std::string()) +
                delivery->error);
         Controls();
         break;
@@ -718,9 +718,9 @@ public:
       delivery->snapshot.reset();
       session = delivery->session;
       if (S_ISDIR(snapshot.stat.st_mode)) {
-        location->SetText(("Location: " + path).c_str());
-        created->SetText(("Created: " + LocalFileDate(snapshot.stat.st_crtime)).c_str());
-        modified->SetText(("Modified: " + LocalFileDate(snapshot.stat.st_mtime)).c_str());
+        location->SetText((B_TRANSLATE("Location: ") + path).c_str());
+        created->SetText((B_TRANSLATE("Created: ") + LocalFileDate(snapshot.stat.st_crtime)).c_str());
+        modified->SetText((B_TRANSLATE("Modified: ") + LocalFileDate(snapshot.stat.st_mtime)).c_str());
         created->SetToolTip(created->Text());
         modified->SetToolTip(modified->Text());
       }
@@ -736,12 +736,12 @@ public:
       }
       Reset(retainPermissions);
       Status(
-          retainPermissions ? "Attribute saved. Apply or Discard the permission draft."
+          retainPermissions ? B_TRANSLATE("Attribute saved. Apply or Discard the permission draft.")
           : !delivery->completion.empty() ? delivery->completion
           : snapshot.limited
-              ? "Attribute limit reached. Some entries are not shown."
+              ? B_TRANSLATE("Attribute limit reached. Some entries are not shown.")
               : S_ISDIR(snapshot.stat.st_mode) && !expanded ? ""
-              : "Properties loaded. Changes require explicit Save or Apply.");
+              : B_TRANSLATE("Properties loaded. Changes require explicit Save or Apply."));
       break;
     }
     case kRefresh:
@@ -753,8 +753,8 @@ public:
     case kDiscard:
       if (!busy) {
         Reset();
-        Status(stale ? "Draft cleared. Saved changes remain on disk. Refresh to reload."
-                     : "Draft cleared. No changes were written by Discard.");
+        Status(stale ? B_TRANSLATE("Draft cleared. Saved changes remain on disk. Refresh to reload.")
+                     : B_TRANSLATE("Draft cleared. No changes were written by Discard."));
       }
       break;
     case kNew:
@@ -773,7 +773,7 @@ public:
         break;
       auto row = static_cast<AttributeRow *>(attributes->CurrentSelection());
       if (!row) {
-        Status("Select an attribute first.");
+        Status(B_TRANSLATE("Select an attribute first."));
         break;
       }
       auto attr = row->value;
@@ -781,26 +781,26 @@ public:
         BMessage add(kShowAttributeColumn), reply;
         add.AddString("attribute", attr.name.c_str());
         if (pane.SendMessage(&add, &reply, 500000, 1000000) != B_OK)
-          Status("The original pane is unavailable.");
+          Status(B_TRANSLATE("The original pane is unavailable."));
         else
-          Status(reply.GetString("status", "Column added to Details."));
+          Status(reply.GetString("status", B_TRANSLATE("Column added to Details.")));
         break;
       }
       if (!IndexableAttribute(attr.type)) {
-        Status("This attribute type cannot be indexed by BFS.");
+        Status(B_TRANSLATE("This attribute type cannot be indexed by BFS."));
         break;
       }
       char volume[B_FILE_NAME_LENGTH] = {};
       if (BVolume(snapshot.stat.st_dev).GetName(volume) != B_OK) {
-        Status("Cannot identify the affected volume.");
+        Status(B_TRANSLATE("Cannot identify the affected volume."));
         break;
       }
-      std::string warning = "Create or check the " +
-                            AttributeTypeName(attr.type) + " index for “" +
-                            attr.name + "” on the entire volume “" + volume +
-                            "”? Existing files will not be rewritten.";
-      auto alert = new BAlert("Volume index", warning.c_str(), "Cancel",
-                              "Make searchable");
+      std::string warning = B_TRANSLATE("Create or check the ") +
+                            AttributeTypeName(attr.type) + B_TRANSLATE(" index for “") +
+                            attr.name + B_TRANSLATE("” on the entire volume “") + volume +
+                            B_TRANSLATE("”? Existing files will not be rewritten.");
+      auto alert = new BAlert("Volume index", warning.c_str(), B_TRANSLATE("Cancel"),
+                              B_TRANSLATE("Make searchable"));
       alert->SetDefaultButton(alert->ButtonAt(0));
       alert->SetShortcut(0, B_ESCAPE);
       if (alert->Go() != 1)
@@ -826,13 +826,13 @@ public:
           if (a.name == kCommentAttribute)
             attribute = &a;
         if (!attribute && snapshot.limited) {
-          Status("Attribute list incomplete. Cannot confirm whether a comment exists.");
+          Status(B_TRANSLATE("Attribute list incomplete. Cannot confirm whether a comment exists."));
           break;
         }
       } else {
         auto row = static_cast<AttributeRow *>(attributes->CurrentSelection());
         if (!row) {
-          Status("Select an attribute first.");
+          Status(B_TRANSLATE("Select an attribute first."));
           break;
         }
         attribute = &row->value;
@@ -855,18 +855,18 @@ public:
       if (types->Superitem())
         types->Superitem()->SetLabel(AttributeTypeName(originalType).c_str());
       const bool writable = creating || editing->editable;
-      const std::string title = fileComment ? "File comment (Media:Comment)"
-          : std::string(writable ? "Editing: " : "Read-only: ") + originalName;
+      const std::string title = fileComment ? B_TRANSLATE("File comment (Media:Comment)")
+          : std::string(writable ? B_TRANSLATE("Editing: ") : B_TRANSLATE("Read-only: ")) + originalName;
       heading->SetText(title.c_str());
       heading->SetToolTip(heading->Text());
       Controls();
       if (!writable)
-        Status("This system attribute, type or value is inspection-only.");
+        Status(B_TRANSLATE("This system attribute, type or value is inspection-only."));
       else if (fileComment) {
-        Status("Save comment writes only this text attribute. Discard leaves the file unchanged.");
+        Status(B_TRANSLATE("Save comment writes only this text attribute. Discard leaves the file unchanged."));
         value->MakeFocus();
       } else
-        Status("Save updates this attribute only. Switching file selection does not retarget it.");
+        Status(B_TRANSLATE("Save updates this attribute only. Switching file selection does not retarget it."));
       break;
     }
     case kSave: {
@@ -885,14 +885,14 @@ public:
       if (busy || !editing || !editing->editable)
         break;
       if (Dirty() || PermissionDirty()) {
-        Status("Save or Discard the draft before removing an attribute.");
+        Status(B_TRANSLATE("Save or Discard the draft before removing an attribute."));
         break;
       }
       if (!confirmRemove) {
         confirmRemove = true;
         Controls();
         Status(
-            "Remove this attribute, not the file? Click Confirm remove, or Discard to cancel.");
+            B_TRANSLATE("Remove this attribute, not the file? Click Confirm remove, or Discard to cancel."));
         break;
       }
       auto expected = *editing;
@@ -903,7 +903,7 @@ public:
       if (busy || !session)
         break;
       if (Dirty()) {
-        Status("Save or Discard the attribute draft first.");
+        Status(B_TRANSLATE("Save or Discard the attribute draft first."));
         break;
       }
       mode_t expected = permissionBase;

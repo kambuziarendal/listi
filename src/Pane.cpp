@@ -138,8 +138,8 @@ Pane::Pane(int32 number, const Preferences &p,
       generation(std::make_shared<std::atomic<int64>>(0)) {
   SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
   auto menu = new BPopUpMenu("Go");
-  const char *names[] = {"Parent",  "Root",  "Home",
-                         "Desktop", "Disks", "Trash (this volume)"};
+  const char *names[] = {B_TRANSLATE("Parent"),  B_TRANSLATE("Root"),  B_TRANSLATE("Home"),
+                         B_TRANSLATE("Desktop"), B_TRANSLATE("Disks"), B_TRANSLATE("Trash (this volume)")};
   uint32 codes[] = {kParent, kRoot, kHome, kDesktop, kDisks, kTrashFolder};
   for (int i = 0; i < 6; i++)
     menu->AddItem(new BMenuItem(names[i], new BMessage(codes[i])));
@@ -165,12 +165,12 @@ Pane::Pane(int32 number, const Preferences &p,
   filter->SetExplicitMinSize(BSize(120, B_SIZE_UNSET));
   filter->SetToolTip(B_TRANSLATE("Type to filter names. Enter returns to the list; Escape clears."));
   auto *filterModes = new BPopUpMenu("Literal");
-  for (const auto *label : {"Literal", "Glob", "Regex"})
+  for (const auto *label : {B_TRANSLATE("Literal"), B_TRANSLATE("Glob"), B_TRANSLATE("Regex")})
     filterModes->AddItem(new BMenuItem(label, new BMessage(kFilterChanged)));
   filterModes->ItemAt(0)->SetMarked(true);
   filterMode = new BMenuField("filter-mode", nullptr, filterModes);
-  filterMode->SetToolTip(B_TRANSLATE("Literal ignores case. Glob matches whole names, and Regex searches names ")
-                         "using a POSIX extended expression. Glob and Regex are case-sensitive.");
+  filterMode->SetToolTip(B_TRANSLATE("Literal ignores case. Glob matches whole names, and Regex searches names "
+                                     "using a POSIX extended expression. Glob and Regex are case-sensitive."));
   clearFilter =
       new BButton("clear filter", B_TRANSLATE("Clear"), new BMessage(kClearFilter));
   clearFilter->SetEnabled(false);
@@ -296,14 +296,14 @@ void Pane::SetHistoryHint(bool visible, bool enabled, int32 versions) {
   if (visible && (!HasHistoryHint() || historyEnabled != enabled || historyVersions != versions)) {
     historyEnabled = enabled;
     historyVersions = versions;
-    std::string label = "History";
+    std::string label = B_TRANSLATE("History");
     if (versions > 0) label += " (" + std::to_string(versions) + ")";
-    else if (versions == 0) label += " · No versions yet";
-    else if (versions == Listi::kUnavailableVersions) label += " · Unavailable";
+    else if (versions == 0) label += B_TRANSLATE(" · No versions yet");
+    else if (versions == Listi::kUnavailableVersions) label += B_TRANSLATE(" · Unavailable");
     label += "…";
     historyButton->SetLabel(label.c_str());
-    historyButton->SetToolTip(enabled ? "Automatic history enabled · Browse versions"
-                                     : "Automatic saving paused · Browse history");
+    historyButton->SetToolTip(enabled ? B_TRANSLATE("Automatic history enabled · Browse versions")
+                                     : B_TRANSLATE("Automatic saving paused · Browse history"));
   }
   Listi::SetViewVisible(historyButton, visible);
 }
@@ -415,9 +415,9 @@ void Pane::UpdateActivityAppearance() {
     text->SetLowColor(background);
     text->Invalidate();
   }
-  edit->SetToolTip(prefs.SinglePane() ? "Folder path"
-                   : active           ? "Active file panel"
-                                      : "Inactive file panel");
+  edit->SetToolTip(prefs.SinglePane() ? B_TRANSLATE("Folder path")
+                   : active           ? B_TRANSLATE("Active file panel")
+                                      : B_TRANSLATE("Inactive file panel"));
 }
 void Pane::SetSource(bool source) {
   if (active == source)
@@ -772,12 +772,12 @@ void Pane::Navigate(const char *p) {
   if (IsSearchList() && request == LocationLabel())
     request = path.String();
   if (request.empty()) {
-    RejectAddress("Enter a folder path.");
+    RejectAddress(B_TRANSLATE("Enter a folder path."));
     return;
   }
   try {
     if (!queries.count(request) && IsSearchList() && request[0] != '/' && request != "@disks" && !Listi::IsVirtual(request)) {
-      RejectAddress("Enter an absolute folder path.");
+      RejectAddress(B_TRANSLATE("Enter an absolute folder path."));
       return;
     }
     if (!queries.count(request) && request[0] != '/' && request != "@disks" && !Listi::IsVirtual(request))
@@ -799,7 +799,7 @@ void Pane::NavigateFromColumn(const std::string &folder,
   BMessage message(kColumnNavigate);
   if (!archiveVersion.empty() && Listi::ParseLocation(folder).Archive() &&
       message.AddString("archiveVersion", archiveVersion.c_str()) != B_OK) {
-    SetStatus("Cannot verify column entry. Reload and select again.");
+    SetStatus(B_TRANSLATE("Cannot verify column entry. Reload and select again."));
     return;
   }
   if (clicked && !Listi::IsVirtual(clicked->path)) {
@@ -899,7 +899,7 @@ PaneSort Pane::ResolveSort(PaneSort order, const std::string &key) const {
 
 void Pane::ConfigureDetails(BMessage *scan) {
   if (IsSearchList()) {
-    if (!scan) list->SetAttributes({"Original folder"});
+    if (!scan) list->SetAttributes({B_TRANSLATE("Original folder")});
     return;
   }
   const auto custom = CustomColumns();
@@ -914,7 +914,7 @@ void Pane::ConfigureDetails(BMessage *scan) {
   const bool autoBoard = LocationMode() == 0 && path[0] == '/' && !Listi::IsVirtual(path.String()) &&
       std::find(custom.begin(), custom.end(), Listi::kBoardStatus) == custom.end();
   if (autoBoard)
-    fields.push_back({Listi::kBoardStatus, "Board status", B_STRING_TYPE});
+    fields.push_back({Listi::kBoardStatus, B_TRANSLATE("Board status"), B_STRING_TYPE});
 
   std::vector<std::string> titles;
   for (const auto &field : fields) {
@@ -1084,7 +1084,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   }
   SetDisplayMode(LocationMode());
   navigationFailed = false;
-  SetStatus("Reading directory...");
+  SetStatus(B_TRANSLATE("Reading directory..."));
   BMessage m(kScan);
   m.AddString("path", path);
   m.AddInt64("serial", serial);
@@ -1110,7 +1110,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   bool started = false;
   if (attachedAttempt && attachedIdentity && scanTimer->InitCheck() == B_OK) {
     if (IsSearchList()) {
-      SetStatus("Reading search results...");
+      SetStatus(B_TRANSLATE("Reading search results..."));
       BMessage search(Listi::kSearchStart);
       if (queries.at(request).WriteTo(search) && search.AddInt64("serial", serial) == B_OK &&
           search.AddBool("paneRows", true) == B_OK) {
@@ -1128,7 +1128,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
     failed.AddInt64("revision", queryRevision);
     failed.AddInt64("serial", serial);
     failed.AddString("error",
-                     "Cannot start directory reader. Reload to try again.");
+                     B_TRANSLATE("Cannot start directory reader. Reload to try again."));
     MessageReceived(&failed);
   }
 }
@@ -1229,7 +1229,7 @@ void Pane::ChangeDiskMount(const PaneEntry &disk, uint32 action) {
       done.AddInt32("status", result);
       target.SendMessage(&done);
     }).detach();
-    SetStatus(mount ? "Mounting disk..." : "Unmounting disk...");
+    SetStatus(mount ? B_TRANSLATE("Mounting disk...") : B_TRANSLATE("Unmounting disk..."));
   } catch (const std::exception &error) {
     PostMainWindowNotice(error.what());
   }
@@ -1279,14 +1279,14 @@ void Pane::SendSelection(bool gesture) {
     bool part = false;
     if (summary.files) {
       if (summary.files == summary.unknown)
-        s << "size unknown";
+        s << B_TRANSLATE("size unknown");
       else {
         char text[64];
         if (summary.overflow)
-          s << "at least ";
+          s << B_TRANSLATE("at least ");
         s << string_for_size(summary.bytes, text, sizeof(text));
         if (summary.unknown)
-          s << " + unknown size";
+          s << B_TRANSLATE(" + unknown size");
       }
       part = true;
     }
@@ -1294,13 +1294,13 @@ void Pane::SendSelection(bool gesture) {
       if (part)
         s << " + ";
       s << uint64(summary.folders)
-        << (summary.folders == 1 ? " folder" : " folders");
+        << (summary.folders == 1 ? B_TRANSLATE(" folder") : B_TRANSLATE(" folders"));
       part = true;
     }
     if (summary.links) {
       if (part)
         s << " + ";
-      s << uint64(summary.links) << (summary.links == 1 ? " link" : " links");
+      s << uint64(summary.links) << (summary.links == 1 ? B_TRANSLATE(" link") : B_TRANSLATE(" links"));
     }
   }
   s << " / " << uint64(summary.visible);
@@ -1317,9 +1317,9 @@ void Pane::SendSelection(bool gesture) {
                            entries.HiddenCount() != 0;
     SetFilterEmptyState(noMatches);
     if (noMatches)
-      s = "No names match the filter";
+      s = B_TRANSLATE("No names match the filter");
     else if (!summary.visible)
-      s = IsSearchList() ? "No search results" : "This folder is empty";
+      s = IsSearchList() ? B_TRANSLATE("No search results") : B_TRANSLATE("This folder is empty");
     if (IsSearchList()) s << " · " << LocationLabel().c_str();
   }
   if (!einn && !nameFilter.Error().empty())
@@ -1328,11 +1328,11 @@ void Pane::SendSelection(bool gesture) {
   if (!navigationFailed && summary.selected) {
     BString tip(s);
     if (summary.files && !summary.overflow)
-      tip << "\nKnown file sizes: " << uint64(summary.bytes) << B_TRANSLATE(" bytes.");
+      tip << B_TRANSLATE("\nKnown file sizes: ") << uint64(summary.bytes) << B_TRANSLATE(" bytes.");
     if (summary.folders || summary.links)
-      tip << "\nFolder contents and link targets are not counted.";
+      tip << B_TRANSLATE("\nFolder contents and link targets are not counted.");
     if (summary.unknown)
-      tip << "\nSize unavailable for " << uint64(summary.unknown)
+      tip << B_TRANSLATE("\nSize unavailable for ") << uint64(summary.unknown)
           << B_TRANSLATE(" selected file(s).");
     status->SetToolTip(tip);
   }
@@ -1478,7 +1478,7 @@ void Pane::MessageReceived(BMessage *m) {
       for (auto &[file, transfer] : transfers)
         if (transfer.state == 1 && transfer.operation == m->GetInt64("operation", 0)) {
           transfer.state = 3;
-          transfer.error = "Transfer did not complete. See Operations for details.";
+          transfer.error = B_TRANSLATE("Transfer did not complete. See Operations for details.");
         }
     }
     if (m->HasString("interruptedCopyFolder"))
@@ -1566,14 +1566,14 @@ void Pane::MessageReceived(BMessage *m) {
       visitSortAttribute.clear();
       attributeDetails = false;
     } else if (path[0] != '/' || Listi::IsVirtual(path.String())) {
-      reply.AddString("status", "Attribute columns require a local folder.");
+      reply.AddString("status", B_TRANSLATE("Attribute columns require a local folder."));
       m->SendReply(&reply);
       break;
     } else if (name.empty() || name.size() >= B_ATTR_NAME_LENGTH ||
                (columns.size() >= 4 && std::find(columns.begin(), columns.end(), name) == columns.end())) {
       reply.AddString(
           "status",
-          "Use up to four columns; clear them in the pane view menu.");
+          B_TRANSLATE("Use up to four columns; clear them in the pane view menu."));
       m->SendReply(&reply);
       break;
     } else {
@@ -1603,7 +1603,7 @@ void Pane::MessageReceived(BMessage *m) {
       break;
     }
     if (IsSearchList()) {
-      SetStatus("Search results use Details to show original folders.");
+      SetStatus(B_TRANSLATE("Search results use Details to show original folders."));
       break;
     }
     workingSetView = -1;
@@ -1654,7 +1654,7 @@ void Pane::MessageReceived(BMessage *m) {
     if (IsSearchList()) break;
     if (prefs.folderViews.size() >= 4096 &&
         !prefs.folderViews.count(path.String())) {
-      SetStatus("Folder view limit reached");
+      SetStatus(B_TRANSLATE("Folder view limit reached"));
       break;
     }
     {
@@ -1716,7 +1716,7 @@ void Pane::MessageReceived(BMessage *m) {
       entries.SetSelection({}, "");
       SendSelection();
       SetStatus(
-          "Search result moved, disappeared or was replaced. Search again; nothing selected.");
+          B_TRANSLATE("Search result moved, disappeared or was replaced. Search again; nothing selected."));
       break;
     }
     size_t slash = hit.path.find_last_of('/');
@@ -1753,7 +1753,7 @@ void Pane::MessageReceived(BMessage *m) {
       break;
     }
     if (!ColumnEntryUnchanged(*m)) {
-      SetStatus("Column entry changed. Select it again.");
+      SetStatus(B_TRANSLATE("Column entry changed. Select it again."));
       break;
     }
     const char *destination = m->GetString("path", path.String());
@@ -1831,7 +1831,7 @@ void Pane::MessageReceived(BMessage *m) {
     break;
   case kTrashFolder: {
     if (IsSearchList() || path == "@disks" || Listi::IsVirtual(path.String())) {
-      SetStatus("Trash requires a local supported volume.");
+      SetStatus(B_TRANSLATE("Trash requires a local supported volume."));
       break;
     }
     StartNavigation(path.String(), -1, true);
@@ -1861,7 +1861,7 @@ void Pane::MessageReceived(BMessage *m) {
         BMessage parent(kParent);
         MessageReceived(&parent);
       } else if (r->unmountedDisk)
-        SetStatus("This disk is not mounted. Right-click and choose Mount or Mount read-only.");
+        SetStatus(B_TRANSLATE("This disk is not mounted. Right-click and choose Mount or Mount read-only."));
       else if (r->directory)
         Navigate(r->path.c_str());
       else {
@@ -1901,7 +1901,7 @@ void Pane::MessageReceived(BMessage *m) {
       queryFailure->store(-1);
       BMessage failure(Listi::kSearchDone);
       failure.AddInt64("revision", queryRevision);
-      failure.AddString("error", "Search update was not delivered. Reload to try again.");
+      failure.AddString("error", B_TRANSLATE("Search update was not delivered. Reload to try again."));
       failure.AddInt64("serial", serial);
       HandleQueryReply(failure);
     } else if (scanning && m->GetInt64("serial", -1) == serial &&
@@ -1910,7 +1910,7 @@ void Pane::MessageReceived(BMessage *m) {
       failed.AddInt64("serial", serial);
       failed.AddString(
           "error",
-          "Directory completion was not delivered. Reload to try again.");
+          B_TRANSLATE("Directory completion was not delivered. Reload to try again."));
       MessageReceived(&failed);
     }
     break;
@@ -1999,11 +1999,11 @@ void Pane::MessageReceived(BMessage *m) {
     path = m->GetString("path", path);
     const char *error = m->GetString("error", nullptr);
     if (!error && !receivedRows.Complete(*m))
-      error = "Incomplete directory listing. Reload to try again.";
+      error = B_TRANSLATE("Incomplete directory listing. Reload to try again.");
     if (!error && Listi::ParseLocation(path.String()).Archive()) {
       entries.archiveVersion = m->GetString("archiveVersion", "");
       if (entries.archiveVersion.empty())
-        error = "Missing archive version. Reload and select again.";
+        error = B_TRANSLATE("Missing archive version. Reload and select again.");
     }
     if (!error && m->HasString("remoteFolderId")) {
       entries.remoteFolderPath = path.String();
@@ -2041,7 +2041,7 @@ void Pane::MessageReceived(BMessage *m) {
     sidebar->UpdateLocation();
     if (error) {
       ClearRows();
-      BString s("Cannot open: ");
+      BString s(B_TRANSLATE("Cannot open: "));
       s << error;
       SetNavigationError(s);
     } else {
@@ -2082,11 +2082,11 @@ void Pane::MessageReceived(BMessage *m) {
       else SendSelection();
       if (stale)
         SetStatus(
-            "Search result changed during navigation. Search again; nothing selected.");
+            B_TRANSLATE("Search result changed during navigation. Search again; nothing selected."));
       if (m->GetBool("watchFailed", false))
-        SetStatus("Live updates unavailable. Reload to refresh.");
+        SetStatus(B_TRANSLATE("Live updates unavailable. Reload to refresh."));
       if (changedColumn)
-        SetStatus("Column entry changed. Select it again.");
+        SetStatus(B_TRANSLATE("Column entry changed. Select it again."));
       else if (action.GetBool("context", false))
         ContextMenu(picked, action.GetPoint("screen", BPoint()));
       else if (action.GetBool("invoke", false) && !entries.Selected().empty()) {

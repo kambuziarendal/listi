@@ -153,15 +153,15 @@ public:
       break;
     case kHelp:
       (new BAlert("Automatic folder history",
-          B_TRANSLATE("1. Enter an existing local BFS source and a separate, empty or already connected ")
-          B_TRANSLATE("history folder. Leave unused pairs blank.\n\n")
-          B_TRANSLATE("2. Click Enable. The clock icon in Deskbar opens these settings. Listi can be closed. ")
-          B_TRANSLATE("The helper starts after one minute and checks about once per hour. Run now is optional.\n\n")
-          B_TRANSLATE("3. Click Versions here or History in the source folder to browse saved dates. Right-click the folder ")
-          B_TRANSLATE("background for a preview beside your files. In the history window, restore one file or the folder as a new copy. Disable stops future saves without deleting versions.\n\n")
-          B_TRANSLATE("Only changed trees get points. Automatic saves stop at the configured safety limits ")
-          B_TRANSLATE("(including 24 points or about 512 MiB per history folder). Nothing is removed ")
-          B_TRANSLATE("automatically. This is not an independent backup or a live filesystem snapshot."),
+          B_TRANSLATE("1. Enter an existing local BFS source and a separate, empty or already connected "
+          "history folder. Leave unused pairs blank.\n\n"
+          "2. Click Enable. The clock icon in Deskbar opens these settings. Listi can be closed. "
+          "The helper starts after one minute and checks about once per hour. Run now is optional.\n\n"
+          "3. Click Versions here or History in the source folder to browse saved dates. Right-click the folder "
+          "background for a preview beside your files. In the history window, restore one file or the folder as a new copy. Disable stops future saves without deleting versions.\n\n"
+          "Only changed trees get points. Automatic saves stop at the configured safety limits "
+          "(including 24 points or about 512 MiB per history folder). Nothing is removed "
+          "automatically. This is not an independent backup or a live filesystem snapshot."),
           B_TRANSLATE("Close")))->Go(nullptr);
       break;
     default:

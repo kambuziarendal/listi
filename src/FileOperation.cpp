@@ -2062,18 +2062,9 @@ struct Runner {
         !newFileDigest && !comparedFile &&
         !sourceVolume.removable && !targetVolume.removable &&
         !h.captureReceipt && !h.strictCopy;
-    // Rename the staging file over the freed destination name when backup +
-    // capture has already removed the original from the target directory.
-    // This avoids the PublishNewFile double-write for the compare-and-replace
-    // path (B2.3). The destination name is vacant after capturedOriginal->Take().
-    const bool replaceEligible =
-        S_ISREG(st.st_mode) && replacement && backupReplace && fixedBfs &&
-        PlainCopy() && !guardedJob->adapterStage && !partialCopy &&
-        !sourceVolume.removable && !targetVolume.removable &&
-        !h.captureReceipt && !h.strictCopy;
     const bool publishNewFile =
         S_ISREG(st.st_mode) && (existed || keepBoth || !h.privateStaging) &&
-        !renameEligible && !replaceEligible;
+        !renameEligible;
     const bool eligible = PlainCopy() && !guardedJob->adapterStage && !deferred &&
         guardedJob->sources.size() == 1 && !depth && !existed && !keepBoth &&
         !retryConflict && S_ISREG(st.st_mode) && fixedBfs;

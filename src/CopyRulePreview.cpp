@@ -53,15 +53,15 @@ const char *MetadataMismatch(CopyRule rule, const CopyPairRevision &revision) {
   const auto &source = revision.source, &destination = revision.destination;
   if (rule == CopyRule::DestinationNewer) {
     const int order = CompareModified(destination.st_mtim, source.st_mtim);
-    if (order == 0) return B_TRANSLATE("Same modification time")
-    if (order < 0) return B_TRANSLATE("Source newer")
+    if (order == 0) return B_TRANSLATE("Same modification time");
+    if (order < 0) return B_TRANSLATE("Source newer");
   } else if (IsSizeRule(rule)) {
     Require(source.st_size >= 0 && destination.st_size >= 0, "File size unavailable.");
-    if (destination.st_size == source.st_size) return B_TRANSLATE("Same size")
+    if (destination.st_size == source.st_size) return B_TRANSLATE("Same size");
     if (rule == CopyRule::DestinationLarger && destination.st_size < source.st_size)
-      return B_TRANSLATE("Destination smaller")
+      return B_TRANSLATE("Destination smaller");
     if (rule == CopyRule::DestinationSmaller && destination.st_size > source.st_size)
-      return B_TRANSLATE("Destination larger")
+      return B_TRANSLATE("Destination larger");
   }
   return nullptr;
 }

@@ -412,15 +412,15 @@ class WorkspaceEditor : public BWindow {
     showInspector=new BCheckBox("show inspector",B_TRANSLATE("Show inspector"),nullptr);
     showBank = new BCheckBox("show action buttons", B_TRANSLATE("Show action buttons"),
                              new BMessage(kShowBankChanged));
-    showCommand = new BCheckBox(B_TRANSLATE("Show command field"), nullptr;
+    showCommand = new BCheckBox(B_TRANSLATE("Show command field"), nullptr);
     panelArrangement =
         Choice("File panel arrangement:", {"Side by side", "Stacked"});
     bankZone =
         Choice("Action buttons:", {"Below file panels", "Above file panels"});
     commandZone =
         Choice("Command field:", {"Below file panels", "Above file panels"});
-    commandZone->SetToolTip(B_TRANSLATE("This field runs a command in an external terminal. ")
-                           "Move the Listi CLI with its own position button.");
+    commandZone->SetToolTip(B_TRANSLATE("This field runs a command in an external terminal. "
+                           "Move the Listi CLI with its own position button."));
     previewZone =
         Choice("Preview position:", {"After file panels", "Before file panels"});
     previewZone->SetToolTip(

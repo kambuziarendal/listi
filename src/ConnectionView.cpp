@@ -185,8 +185,8 @@ public:
         .Add(keyPassphrase);
     advanced->Hide();
     error = new WrappedLabel("network hint",
-                             B_TRANSLATE("SMB and SFTP support writing. On FTP or FTPS, use Copy to upload local files. Credentials are kept only ")
-                             "for this session. FTP is unencrypted.");
+                             B_TRANSLATE("SMB and SFTP support writing. On FTP or FTPS, use Copy to upload local files. Credentials are kept only "
+                             "for this session. FTP is unencrypted."));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
         .Add(url)
         .AddGroup(B_HORIZONTAL, 12)

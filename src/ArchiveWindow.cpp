@@ -241,12 +241,12 @@ public:
         levels->AddItem(item);
       }
       level = new BMenuField("archive compression", B_TRANSLATE("Compression:"), levels);
-      favorite = new BCheckBox(B_TRANSLATE("Favorite format")(kFavorite));
-      useDefault = new BCheckBox(B_TRANSLATE("Use this format by default"), nullptr;
-      ask = new BCheckBox(B_TRANSLATE("Ask for a format every time"), nullptr;
+      favorite = new BCheckBox(B_TRANSLATE("Favorite format"), new BMessage(kFavorite));
+      useDefault = new BCheckBox(B_TRANSLATE("Use this format by default"), nullptr);
+      ask = new BCheckBox(B_TRANSLATE("Ask for a format every time"), nullptr);
       protect =
-          new BCheckBox(B_TRANSLATE("Password protect (AES-256)")(kProtect));
-      encryptNames = new BCheckBox(B_TRANSLATE("Encrypt file names (7z)"), nullptr;
+          new BCheckBox(B_TRANSLATE("Password protect (AES-256)"), new BMessage(kProtect));
+      encryptNames = new BCheckBox(B_TRANSLATE("Encrypt file names (7z)"), nullptr);
       password =
           new BTextControl("archive create password", B_TRANSLATE("Password:"), "", nullptr);
       confirm = new BTextControl("archive confirm password",
