@@ -123,7 +123,6 @@ int main() try {
       Hooks hooks;
       hooks.conflict = [](const std::string &) { return Decision::Replace; };
       hooks.progress = [](const std::string &, uint64_t bytes) { if (bytes) Stop(Data); };
-      hooks.strictCopy = true; // Force PublishNewFile so phase hooks fire.
       auto result = Run({Action::Copy, {source}, dest}, hooks);
       _exit((at >= JournalFull) &&
             !result.completed && !result.errors.empty() ? 41 : 2);

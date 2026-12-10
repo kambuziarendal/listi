@@ -2046,18 +2046,8 @@ struct Runner {
     const auto &sourceVolume = backingDevices.at(st.st_dev);
     const auto &targetVolume = backingDevices.at(parentIdentity.st_dev);
     const bool fixedBfs = sourceVolume.fixedLocalBfs && targetVolume.fixedLocalBfs;
-    // Rename the staging file directly when both endpoints are fixed BFS volumes
-    // and no step needs to re-read staging bytes for verification or receipt
-    // capture. This halves disk I/O for the common same-volume BFS copy (B2.2).
-    const bool renameEligible =
-        S_ISREG(st.st_mode) && fixedBfs && PlainCopy() && !guardedJob->adapterStage &&
-        !existed && !keepBoth && !replacement && !partialCopy &&
-        !newFileDigest && !comparedFile &&
-        !sourceVolume.removable && !targetVolume.removable &&
-        !h.captureReceipt && !h.strictCopy;
     const bool publishNewFile =
-        S_ISREG(st.st_mode) && (existed || keepBoth || !h.privateStaging) &&
-        !renameEligible;
+        S_ISREG(st.st_mode) && (existed || keepBoth || !h.privateStaging);
     const bool eligible = PlainCopy() && !guardedJob->adapterStage && !deferred &&
         guardedJob->sources.size() == 1 && !depth && !existed && !keepBoth &&
         !retryConflict && S_ISREG(st.st_mode) && fixedBfs;

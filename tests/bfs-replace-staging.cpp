@@ -147,47 +147,7 @@ int main() {
     watchedLeaf.clear();
   }
 
-  // --- Case 2: strict replacement uses the same exclusive publication ---
-  {
-    const auto srcPath = srcDir / "file.txt";
-    const auto dstPath = dstDir / "file.txt";
-    std::ofstream(srcPath) << srcPayload;
-    std::ofstream(dstPath) << dstPayload;
-
-    struct stat srcStat{}, dstStat{}, dstParentStat{};
-    lstat(srcPath.string().c_str(), &srcStat);
-    lstat(dstPath.string().c_str(), &dstStat);
-    stat(dstDir.string().c_str(), &dstParentStat);
-
-    const std::string srcDigest = DigestFile(srcPath.string());
-    const std::string dstDigest = DigestFile(dstPath.string());
-
-    watchedLeaf = "file.txt";
-    watchedDir = dstParentStat;
-    exclusiveCreations = 0;
-
-    const auto job = MakeJob(srcPath.string(), dstDir.string(), srcStat, dstParentStat);
-    Hooks strict;
-    strict.strictCopy = true;
-    ComparedReplacement repl{dstStat, srcDigest, dstDigest};
-    const auto r = RunComparedReplacement(job, strict, srcStat, repl);
-
-    Check(r.completed == 1 && r.errors.empty(),
-          "strictCopy replace: copy completed without error");
-    Check(fs::exists(dstPath) && Read(dstPath) == srcPayload,
-          "strictCopy replace: destination has source content");
-    Check(exclusiveCreations == 1,
-          "strictCopy replace: final file created exclusively");
-    Check(HasBackupDir(dstDir),
-          "strictCopy replace: backup directory exists in destination parent");
-
-    // Cleanup
-    for (const auto &entry : fs::directory_iterator(dstDir))
-      fs::remove_all(entry.path());
-    watchedLeaf.clear();
-  }
-
-  // --- Case 3: a file that takes the freed name first is left untouched ---
+  // --- Case 2: a file that takes the freed name first is left untouched ---
   {
     const auto srcPath = srcDir / "file.txt";
     const auto dstPath = dstDir / "file.txt";

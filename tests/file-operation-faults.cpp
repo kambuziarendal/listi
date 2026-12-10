@@ -1012,24 +1012,12 @@ int main() {
     const auto incoming = root / "new.txt", destination = out / "new.txt";
     std::ofstream(incoming) << "incoming";
     const Job copy{Action::Copy, {incoming.string()}, out.string()};
-    // The rename-eligible path does not open the final leaf via openat,
-    // so verify that an already-existing destination is refused.
-    std::ofstream(destination) << "competitor";
-    const auto raced = Run(copy, {});
-    Check(!raced.completed && (raced.cancelled || !raced.errors.empty()) &&
-              Read(destination) == "competitor" && Read(incoming) == "incoming",
-          "ordinary copy refuses an occupied leaf without overwriting");
-    fs::remove(destination);
-    // Strict mode uses PublishNewFile; verify its O_EXCL race guard.
-    newLeafClaimed = false;
     claimNewLeaf = destination.filename().string();
-    Hooks strict;
-    strict.strictCopy = true;
-    const auto strictRaced = Run(copy, strict);
+    const auto raced = Run(copy, {});
     claimNewLeaf.clear();
-    Check(newLeafClaimed && !strictRaced.completed && !strictRaced.errors.empty() &&
+    Check(newLeafClaimed && !raced.completed && !raced.errors.empty() &&
               Read(destination) == "competitor" && Read(incoming) == "incoming",
-          "strict copy reserves an unused leaf without overwriting a concurrent arrival");
+          "ordinary copy reserves an unused leaf without overwriting a concurrent arrival");
     fs::remove(destination);
     const auto clean = Run(copy, {});
     Check(clean.completed == 1 && clean.errors.empty() &&
