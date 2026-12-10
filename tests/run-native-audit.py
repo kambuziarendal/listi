@@ -31,7 +31,7 @@ background-copy-close deferred-reconnect-queue destination-resource-queue
 live-volume-jobs new-bfs-copy-space operation-queue-priority
 """.split()
 REQUIRED = """
-file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery bfs-rename-staging bfs-replace-staging worker-lifecycle virtual-operation-faults archive-read-scope
+file-operation-faults fat-move-choice publication-receipt mounted-transfer-io scanner-media-loss trash-metadata directory-finalization copy-crash-recovery bfs-new-copy-exclusive bfs-replace-staging worker-lifecycle virtual-operation-faults archive-read-scope
 operation-queue file-history subtitle-providers subtitle-download-window copy-destination-rate media-folder-hints media-folder-kind photo-calendar selection-quick-view copy-check-window copy-receipt copy-report-history job-error-activity removable-copy disk-actions archive-move-scaling directory-delivery terminal-delivery search-filters
 archive-replacement archive-local-move-faults archive-local-move archive-copy-inputs archive-panel-version tar-edit-ownership tar-move-ownership same-file-type folder-compare compare-selected-copy duplicate-review checksum-manifest-core file-parts-core
 archive-editor-faults archive-editor archive-move-faults archive-move
@@ -89,7 +89,7 @@ WRAPS = {
                        "_ZN6BEntry6MoveToEP10BDirectoryPKcb"],
     "recovery-inventory": ["lstat", "access", "write", "fsync", "fs_stat_dev"],
     "copy-crash-recovery": ["openat", "write", "renameat", "unlinkat", "fsync"],
-    "bfs-rename-staging": ["openat"],
+    "bfs-new-copy-exclusive": ["openat"],
     "bfs-replace-staging": ["openat"],
     "bulk-rename-music": ["_Z12SettingsPathPKc"],
     "file-history": ["read", "pread", "fs_read_attr"],
