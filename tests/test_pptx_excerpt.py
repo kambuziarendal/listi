@@ -40,8 +40,8 @@ class PptxExcerpt(unittest.TestCase):
             probe = Path(tmp, 'probe')
             dl_flags = [] if sys.platform.startswith('haiku') else ['-ldl']
             subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++17",
-                            *shlex.split(os.environ.get("CPPFLAGS", "")), "-I", ROOT / "src",
-                            ROOT / "src/PptxExcerpt.cpp", ROOT / "tests/helpers/pptx-excerpt.cpp",
+                            *shlex.split(os.environ.get("CPPFLAGS", "")), "-I", ROOT / "src", "-I", ROOT / "plugins/inspect",
+                            ROOT / "plugins/inspect/PptxExcerpt.cpp", ROOT / "tests/helpers/pptx-excerpt.cpp",
                             *dl_flags, "-o", probe], check=True)
             path = Path(tmp, 'test.pptx')
 

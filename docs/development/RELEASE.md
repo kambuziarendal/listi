@@ -11,8 +11,9 @@ Use this procedure to qualify a specific binary:
    Record `uname -a`, compiler version, optional tools and package revisions.
 2. Source builds since the plugin split need a revision newer than the 6731
    test package before publication, because that package still includes the
-   extra archive writers. Bump `version` and `listi_build` in both `PackageInfo`
-   files together and publish the core and `listi_archive_extra` HPKGs together.
+   extra archive writers and Office excerpts. Bump `version` and `listi_build`
+   in every `PackageInfo` file together and publish the core,
+   `listi_archive_extra` and `listi_inspect` HPKGs together.
    Check the upstream version in the root Makefile and the full revision in
    PackageInfo, the executable version resource, changelog and proposed tag.
    The Makefile’s `PUBLIC_PACKAGE_VERSION` identifies the separately published

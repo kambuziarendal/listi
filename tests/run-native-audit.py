@@ -14,12 +14,14 @@ import sys
 import tarfile
 import tempfile
 import time
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
 PLUGIN = ROOT / "plugins/archive_extra"
+INSPECT = ROOT / "plugins/inspect"
 # Unit tests of the add-on's writers, linked without the plugin boundary.
 WRITER_CASES = ("ar-writer", "arj-writer", "cab-writer", "lha-writer", "rar-store")
 # Standalone C++17 tests of production queue/space headers; no UI objects or
@@ -429,19 +431,77 @@ def file_digest(path):
     return digest.hexdigest()
 
 
+def write_documents(folder):
+    """Small independent DOCX, XLSX and PPTX inputs for the plugin-loader case."""
+    package = "http://schemas.openxmlformats.org/package/2006"
+    office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    sheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    slide = "http://schemas.openxmlformats.org/presentationml/2006/main"
+    draw = "http://schemas.openxmlformats.org/drawingml/2006/main"
+
+    def types(part, kind):
+        return (f'<Types xmlns="{package}/content-types"><Override PartName="/{part}" ContentType='
+                f'"application/vnd.openxmlformats-officedocument.{kind}.main+xml"/></Types>')
+
+    def links(kind, *targets):
+        return (f'<Relationships xmlns="{package}/relationships">' +
+                "".join(f'<Relationship Id="r{i}" Type="{office}/{kind}" Target="{target}"/>'
+                        for i, target in enumerate(targets, 1)) + "</Relationships>")
+
+    def page(text):
+        return (f'<p:sld xmlns:p="{slide}" xmlns:a="{draw}"><p:cSld><p:spTree><p:sp><p:txBody>'
+                f'<a:p><a:r><a:t>{text}</a:t></a:r></a:p>'
+                '</p:txBody></p:sp></p:spTree></p:cSld></p:sld>')
+
+    documents = {
+        "sample.docx": {
+            "[Content_Types].xml": types("word/document.xml", "wordprocessingml.document"),
+            "word/document.xml": f'<w:document xmlns:w="{word}"><w:body><w:p><w:r>'
+                                 '<w:t>Plugin paragraph</w:t></w:r></w:p></w:body></w:document>'},
+        "sample.xlsx": {
+            "[Content_Types].xml": types("xl/workbook.xml", "spreadsheetml.sheet"),
+            "xl/workbook.xml": f'<workbook xmlns="{sheet}" xmlns:r="{office}"><sheets>'
+                               '<sheet name="Plugin" sheetId="1" r:id="r1"/></sheets></workbook>',
+            "xl/_rels/workbook.xml.rels": links("worksheet", "worksheets/a.xml"),
+            "xl/worksheets/a.xml": f'<worksheet xmlns="{sheet}"><sheetData><row r="1">'
+                                   '<c r="A1"><v>4711</v></c></row></sheetData></worksheet>'},
+        "sample.pptx": {
+            "[Content_Types].xml": types("ppt/presentation.xml", "presentationml.presentation"),
+            "ppt/presentation.xml": f'<p:presentation xmlns:p="{slide}" xmlns:r="{office}"><p:sldIdLst>'
+                                    '<p:sldId id="256" r:id="r1"/><p:sldId id="257" r:id="r2"/>'
+                                    '</p:sldIdLst></p:presentation>',
+            "ppt/_rels/presentation.xml.rels": links("slide", "slides/one.xml", "slides/two.xml"),
+            "ppt/slides/one.xml": page("First slide"),
+            "ppt/slides/two.xml": page("Second slide")},
+    }
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, parts in documents.items():
+        with zipfile.ZipFile(folder / name, "w", zipfile.ZIP_DEFLATED) as archive:
+            for part, text in parts.items():
+                archive.writestr(part, text)
+    return folder
+
+
 def build_plugins(compiler):
-    """Return folders with: garbage, a non-plugin, a wrong API version, the real add-on."""
-    folders = [OUTPUT / "plugins" / kind for kind in ("garbage", "foreign", "future", "current")]
+    """Return folders with: garbage, a non-plugin, a wrong API version, the real
+    add-ons, each add-on under the other's name, and Office documents."""
+    folders = [OUTPUT / "plugins" / kind
+               for kind in ("garbage", "foreign", "future", "current", "swapped")]
     for folder in folders:
         folder.mkdir(parents=True, exist_ok=True)
-    garbage, foreign, future, current = folders
-    (garbage / "listi_archive_extra").write_text("not an executable image\n")
-    subprocess.run([*compiler, "-shared", "-fPIC", "-x", "c++", "-", "-o",
-                    foreign / "listi_archive_extra"], input="int unrelated;\n", text=True, check=True)
+    garbage, foreign, future, current, swapped = folders
+    for name in ("listi_archive_extra", "listi_inspect"):
+        (garbage / name).write_text("not an executable image\n")
+        subprocess.run([*compiler, "-shared", "-fPIC", "-x", "c++", "-", "-o", foreign / name],
+                       input="int unrelated;\n", text=True, check=True)
     for folder, extra in ((current, ""), (future, "-O2 -DLISTI_PLUGIN_BUILD_API_VERSION=999u")):
-        subprocess.run(["make", "-s", "-B", f"OUT={folder}",
-                        *([f"CXXFLAGS={extra}"] if extra else [])], cwd=PLUGIN, check=True)
-    return folders
+        for source in (PLUGIN, INSPECT):
+            subprocess.run(["make", "-s", "-B", f"OUT={folder}",
+                            *([f"CXXFLAGS={extra}"] if extra else [])], cwd=source, check=True)
+    shutil.copyfile(current / "listi_inspect", swapped / "listi_archive_extra")
+    shutil.copyfile(current / "listi_archive_extra", swapped / "listi_inspect")
+    return [*folders, write_documents(OUTPUT / "plugins/documents")]
 
 
 def run():
@@ -475,7 +535,7 @@ def run():
     plugin_fixtures = build_plugins(compiler) if PLUGIN.is_dir() else []
     if plugin_fixtures:
         # The application and the other cases find the freshly built add-on here.
-        os.environ["LISTI_PLUGIN_DIR"] = str(plugin_fixtures[-1])
+        os.environ["LISTI_PLUGIN_DIR"] = str(plugin_fixtures[3])
     elif "plugin-loader" in names:
         raise ValueError(f"Missing plugin sources: {PLUGIN}")
     for name in names:

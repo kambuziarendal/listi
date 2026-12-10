@@ -255,6 +255,9 @@ make package
 set -- dist/listi_archive_extra-*.hpkg
 test "$#" -eq 1
 extra=$PWD/$1
+set -- dist/listi_inspect-*.hpkg
+test "$#" -eq 1
+inspect=$PWD/$1
 set -- dist/Listi-*.hpkg
 test "$#" -eq 1
 pkgman install -R -y "$PWD/$1"
@@ -288,6 +291,20 @@ rm $override/listi_archive_extra
 pkgman uninstall -y listi_archive_extra
 test ! -e $addon
 $probe --installed absent
+documents=build/native-audit-tests/plugins/documents
+addon=/boot/system/add-ons/Listi/listi_inspect
+test ! -e $addon
+$probe --installed-inspect absent $documents
+pkgman install -R -y "$inspect"
+cmp "$inspect" /boot/system/packages/listi_inspect-${metadata}-x86_64.hpkg
+test -e $addon
+$probe --installed-inspect present $documents
+cp build/native-audit-tests/plugins/future/listi_inspect $override/
+$probe --installed-inspect incompatible $documents
+rm $override/listi_inspect
+pkgman uninstall -y listi_inspect
+test ! -e $addon
+$probe --installed-inspect absent $documents
 echo "TEST installed Listi --self-test"
 /boot/system/apps/Listi --self-test
 """
@@ -295,7 +312,10 @@ echo "TEST installed Listi --self-test"
         installed = (output / "installed.log").read_text().splitlines()
         for line, count in (("PASS installed absent: core works and names the missing package", 2),
                             ("PASS installed present: add-on loads and writes AR", 1),
-                            ("PASS installed incompatible: rejected without a crash", 1)):
+                            ("PASS installed incompatible: rejected without a crash", 1),
+                            ("PASS installed inspect absent: core names the missing package", 2),
+                            ("PASS installed inspect present: add-on reads DOCX, XLSX and PPTX", 1),
+                            ("PASS installed inspect incompatible: rejected without a crash", 1)):
             if installed.count(line) != count:
                 raise RuntimeError(f"Installed plugin check missing: {line}")
         marker = "TEST installed Listi --self-test"

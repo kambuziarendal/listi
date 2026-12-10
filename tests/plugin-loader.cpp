@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: MIT
-// The core must work without listi_archive_extra, reject unusable add-ons
-// without crashing, and use a compatible one without a restart.
+// The core must work without its add-ons, reject unusable ones without
+// crashing, and use a compatible one without a restart.
 // Arguments: folders holding garbage, a non-plugin, an incompatible API
-// version and the real add-on.
+// version, the real add-ons and each add-on under the other's name, then a
+// folder with sample Office documents.
 #include "ArchiveExtra.h"
 #include "ArchiveJobs.h"
 #include "ArchiveWriting.h"
+#include "OfficeExcerpt.h"
 #include "PluginLoader.h"
 #include "VirtualFile.h"
 #include <algorithm>
+#include <climits>
 #include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace Listi;
@@ -51,6 +56,53 @@ bool Contains(const std::string &text, const std::string &part) {
 struct Marker : std::runtime_error {
   Marker() : std::runtime_error("marker") {}
 };
+
+// Returns the excerpt (PPTX: slide two of two), or "error: " and the message.
+std::string Office(const fs::path &document, const std::function<bool()> &proceed = {}) {
+  const int fd = open(document.c_str(), O_RDONLY);
+  struct stat st{};
+  std::string result;
+  bool truncated = false;
+  const auto allowed = proceed ? proceed : [] { return true; };
+  try {
+    if (fd < 0 || fstat(fd, &st))
+      throw std::runtime_error("missing fixture");
+    if (document.extension() == ".docx")
+      result = OfficeDocxExcerpt(fd, st.st_size, allowed, truncated);
+    else if (document.extension() == ".xlsx")
+      result = OfficeXlsxExcerpt(fd, st.st_size, allowed, truncated);
+    else {
+      const auto slide = OfficePptxSlide(fd, st.st_size, 2, allowed);
+      result = std::to_string(slide.count) + ":" + slide.text;
+    }
+  } catch (const Marker &) {
+    result = "marker";
+  } catch (const std::exception &failure) {
+    result = std::string("error: ") + failure.what();
+  }
+  // The add-on must leave the caller's descriptor open.
+  if (fd >= 0 && close(fd))
+    result = "error: descriptor closed by the add-on";
+  return result;
+}
+bool EveryOffice(const fs::path &documents, const std::string &first, const std::string &second) {
+  for (const char *name : {"sample.docx", "sample.xlsx", "sample.pptx"}) {
+    const auto result = Office(documents / name);
+    if (!Contains(result, "error: ") || !Contains(result, first) || !Contains(result, second))
+      return false;
+  }
+  return true;
+}
+bool ReadsOffice(const fs::path &documents) {
+  return Office(documents / "sample.docx") == "Plugin paragraph" &&
+         Contains(Office(documents / "sample.xlsx"), "Sheet: Plugin") &&
+         Contains(Office(documents / "sample.xlsx"), "4711") &&
+         Office(documents / "sample.pptx") == "2:Second slide";
+}
+std::string Bytes(const fs::path &path) {
+  std::ifstream stream(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(stream), {}};
+}
 } // namespace
 
 // Checks the installed locations, for package qualification: "absent",
@@ -81,10 +133,74 @@ int Installed(const std::string &expected) {
   return failures;
 }
 
+// The same three states for listi_inspect.
+int InstalledInspect(const std::string &expected, const fs::path &documents) {
+  unsetenv("LISTI_PLUGIN_DIR");
+  std::string reason;
+  const bool loaded = InspectPlugin(&reason) != nullptr;
+  if (expected == "present")
+    Check(loaded && ReadsOffice(documents),
+          "installed inspect present: add-on reads DOCX, XLSX and PPTX");
+  else if (expected == "absent")
+    Check(!loaded && reason.empty() && EveryOffice(documents, "Install listi_inspect", ""),
+          "installed inspect absent: core names the missing package");
+  else
+    Check(!loaded && Contains(reason, "uses plugin API 999") &&
+              EveryOffice(documents, "error: listi_inspect uses plugin API 999", "/listi_inspect)"),
+          "installed inspect incompatible: rejected without a crash");
+  return failures;
+}
+
+void CheckInspect(char **folders, const fs::path &documents) {
+  const fs::path root = folders[0];
+  const auto before = Bytes(documents / "sample.docx");
+
+  setenv("LISTI_PLUGIN_DIR", (root / "absent").c_str(), 1);
+  std::string reason;
+  Check(!InspectPlugin(&reason) && reason.empty() &&
+            EveryOffice(documents, "Install listi_inspect", ""),
+        "inspect absent: Office excerpts name the missing package");
+
+  const std::pair<int, const char *> rejected[] = {{1, "cannot be loaded"},
+                                                    {2, "is not a Listi plugin"},
+                                                    {3, "uses plugin API 999"},
+                                                    {5, "is a different Listi add-on"}};
+  for (const auto &[folder, expected] : rejected) {
+    setenv("LISTI_PLUGIN_DIR", folders[folder], 1);
+    reason.clear();
+    Check(!InspectPlugin(&reason) && Contains(reason, expected) &&
+              EveryOffice(documents, std::string("error: listi_inspect ") + expected,
+                          "/listi_inspect)"),
+          std::string("inspect rejected and explained: ") + expected);
+  }
+  setenv("LISTI_PLUGIN_DIR", folders[5], 1);
+  reason.clear();
+  Check(!ArchiveExtraPlugin(&reason) && Contains(reason, "is a different Listi add-on"),
+        "rejected: another add-on under the archive writer's name");
+
+  setenv("LISTI_PLUGIN_DIR", folders[4], 1);
+  Check(ReadsOffice(documents), "inspect installed: found without restarting");
+  Check(Contains(Office(documents / "sample.docx", [] { return false; }), "error: "),
+        "inspect: a stop request ends the read");
+  Check(Office(documents / "sample.docx", []() -> bool { throw Marker(); }) == "marker",
+        "inspect: a host exception keeps its type across the boundary");
+  char folder[] = "/tmp/listi-broken-XXXXXX";
+  const bool made = mkdtemp(folder) != nullptr;
+  const auto broken = fs::path(folder) / "broken.docx";
+  if (made)
+    std::ofstream(broken) << "not a document";
+  Check(made && Contains(Office(broken), "invalid, unsupported or oversized"),
+        "inspect: add-on error text reaches the caller");
+  fs::remove_all(folder);
+  Check(Bytes(documents / "sample.docx") == before, "inspect: the document is unchanged");
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && std::string(argv[1]) == "--installed")
     return Installed(argv[2]);
-  if (argc != 5)
+  if (argc == 4 && std::string(argv[1]) == "--installed-inspect")
+    return InstalledInspect(argv[2], argv[3]);
+  if (argc != 7)
     return 2;
   char scratch[] = "/tmp/listi-plugin-XXXXXX";
   if (!mkdtemp(scratch))
@@ -92,6 +208,12 @@ int main(int argc, char **argv) {
   const fs::path root = fs::canonical(scratch);
   const auto source = root / "member.txt", output = root / "output";
   std::ofstream(source) << "plugin payload\n";
+
+  // argv[1] holds garbage; CheckInspect indexes the folders from argv[1].
+  char absent[PATH_MAX];
+  snprintf(absent, sizeof(absent), "%s", root.c_str());
+  char *folders[] = {absent, argv[1], argv[2], argv[3], argv[4], argv[5]};
+  CheckInspect(folders, argv[6]);
 
   setenv("LISTI_PLUGIN_DIR", (root / "empty").c_str(), 1);
   std::string reason;

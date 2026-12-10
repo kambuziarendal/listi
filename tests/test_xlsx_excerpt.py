@@ -36,8 +36,8 @@ class XlsxExcerpt(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             probe = Path(tmp, "probe")
             subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++17",
-                            *shlex.split(os.environ.get("CPPFLAGS", "")), "-I", ROOT / "src",
-                            ROOT / "src/XlsxExcerpt.cpp", ROOT / "src/XlsxWorksheet.cpp",
+                            *shlex.split(os.environ.get("CPPFLAGS", "")), "-I", ROOT / "src", "-I", ROOT / "plugins/inspect",
+                            ROOT / "plugins/inspect/XlsxExcerpt.cpp", ROOT / "plugins/inspect/XlsxWorksheet.cpp",
                             ROOT / "tests/helpers/xlsx-excerpt.cpp", "-ldl", "-o", probe], check=True)
             path = Path(tmp, "test.xlsx")
             first = ('<row r="2"><c r="B2" t="s"><v>1</v></c><c r="D2"><v>32.5</v></c></row>'

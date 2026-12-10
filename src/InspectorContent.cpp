@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "PlaybackPolicy.h"
 #include "InspectorContent.h"
-#include "DocxExcerpt.h"
-#include "XlsxExcerpt.h"
 #include "ImagePreview.h"
 #include "VirtualFile.h"
 #include <Bitmap.h>
@@ -55,12 +53,12 @@ Input::Input(const std::string &path, off_t limit)
 }
 
 std::string Input::ReadOfficeExcerpt(Kind kind, const std::function<bool()> &proceed, bool &truncated) const {
-  if (kind == Kind::Xlsx) return Listi::ReadXlsxExcerpt(fd, length, proceed, truncated);
-  return Listi::ReadDocxExcerpt(fd, length, proceed, truncated);
+  if (kind == Kind::Xlsx) return Listi::OfficeXlsxExcerpt(fd, length, proceed, truncated);
+  return Listi::OfficeDocxExcerpt(fd, length, proceed, truncated);
 }
 
 Listi::SlideExcerpt Input::ReadSlide(int page, const std::function<bool()> &proceed) const {
-  return Listi::ReadPptxSlide(fd, length, page, proceed);
+  return Listi::OfficePptxSlide(fd, length, page, proceed);
 }
 
 bool Input::MatchesNode(int64 device, int64 inode) const {

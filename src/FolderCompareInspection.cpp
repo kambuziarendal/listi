@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MIT
 #include "FolderCompareInspection.h"
 #include "DisplayPathBytes.h"
-#include "DocxExcerpt.h"
 #include "OdtBodySearch.h"
+#include "OfficeExcerpt.h"
 #include "FolderCompare.h"
 #include "PlainUtf8.h"
 #include "UnavailableVolume.h"
@@ -115,7 +115,7 @@ std::string InspectDocument(const std::string &leftPath, const std::string &righ
     const auto proceed = [&] { return !control.proceed || control.proceed(); };
     try {
       if (type == "ODT") return ReadOdtExcerpt(file.fd, st.st_size, proceed, clipped);
-      return ReadDocxExcerpt(file.fd, st.st_size, proceed, clipped);
+      return OfficeDocxExcerpt(file.fd, st.st_size, proceed, clipped);
     } catch (const std::exception &) {
       control.Check();
       throw;
