@@ -2,6 +2,10 @@
 
 The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain the tagged release downloads. Private candidates between revisions 24 and 48 are retained for traceability; revision 37 also had a public release. Only entries with a corresponding release record identify tagged releases. Release publication dates below are UTC.
 
+## Unreleased
+
+- Writing Unix ar, ARJ, CAB, LHA and RAR5 (Store) archives moved to the optional `listi_archive_extra` package. Browsing and extraction stay in Listi. See the [plugin notes](docs/development/PLUGINS.md).
+
 ## December 7, 2026: product branch and test packages
 
 [PR #32](https://github.com/kambuziarendal/listi/pull/32) brought reviewed two-way local folder sync into `haiku-native`. Users can approve either direction per file in a single preview. On local BFS, replacements retain backups; a target changed after preview is not overwritten. Missing files are not automatically deleted, and conflicts have no automatic winner.

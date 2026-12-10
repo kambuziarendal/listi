@@ -1,0 +1,19 @@
+name listi_archive_extra
+version 0.38.2-6731
+architecture x86_64
+summary "AR, ARJ, CAB, LHA and RAR Store writing for Listi"
+description "Optional Listi add-on that creates and edits Unix ar, ARJ, Cabinet, LHA and RAR5 (Store) archives. Browsing and extraction work without it."
+packager "Kambuzi EDB"
+vendor "Kambuzi EDB"
+copyrights { "2026 Kambuzi EDB" }
+licenses { "MIT" }
+provides {
+ listi_archive_extra = 0.38.2
+}
+requires {
+ haiku >= r1~beta6
+ lib:libstdc++
+ lib:libgcc_s
+ listi_plugin_api == 1
+}
+urls { "https://github.com/kambuziarendal/listi" }

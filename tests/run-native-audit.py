@@ -19,6 +19,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
+PLUGIN = ROOT / "plugins/archive_extra"
+# Unit tests of the add-on's writers, linked without the plugin boundary.
+WRITER_CASES = ("ar-writer", "arj-writer", "cab-writer", "lha-writer", "rar-store")
 # Standalone C++17 tests of production queue/space headers; no UI objects or
 # SettingsPath wrapper. Three need writable fixture directories at runtime.
 QUEUE_CASES = """
@@ -32,7 +35,7 @@ archive-replacement archive-local-move-faults archive-local-move archive-copy-in
 archive-editor-faults archive-editor archive-move-faults archive-move
 archive-folder-operations transfer-races transfer-preflight archive-ambiguity archive-metadata archive-volumes
 sevenzip-backend archive-passwords archive-jobs ar-writer arj-writer rar-store
-cab-writer lha-writer preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows working-set-selection folder-tabs application-services settings-window
+cab-writer lha-writer plugin-loader preferences-state stored-collection-faults message-store-faults recovery-inventory main-window-routing working-windows working-set-selection folder-tabs application-services settings-window
 workspace-layout workspace-editor selection-action miller-columns navigation-history selection-model type-to-select commander-keys shortcut-hints
 pane-filter pane-search-list pane-rejected-reveal-refresh file-list-export selection-summary selection-sort saved-places saved-searches saved-navigation-controller content-search-index content-search-index-bfs file-search offline-catalog
 live-search query-builder search-history path-list path-list-menu search-results-view flat-view file-clipboard clipboard-text-file file-drop image-convert text-convert
@@ -426,6 +429,21 @@ def file_digest(path):
     return digest.hexdigest()
 
 
+def build_plugins(compiler):
+    """Return folders with: garbage, a non-plugin, a wrong API version, the real add-on."""
+    folders = [OUTPUT / "plugins" / kind for kind in ("garbage", "foreign", "future", "current")]
+    for folder in folders:
+        folder.mkdir(parents=True, exist_ok=True)
+    garbage, foreign, future, current = folders
+    (garbage / "listi_archive_extra").write_text("not an executable image\n")
+    subprocess.run([*compiler, "-shared", "-fPIC", "-x", "c++", "-", "-o",
+                    foreign / "listi_archive_extra"], input="int unrelated;\n", text=True, check=True)
+    for folder, extra in ((current, ""), (future, "-O2 -DLISTI_PLUGIN_BUILD_API_VERSION=999u")):
+        subprocess.run(["make", "-s", "-B", f"OUT={folder}",
+                        *([f"CXXFLAGS={extra}"] if extra else [])], cwd=PLUGIN, check=True)
+    return folders
+
+
 def run():
     names = sys.argv[1:] or REQUIRED
     for name in names:
@@ -453,6 +471,13 @@ def run():
             raise ValueError(f"Missing native build product: {path}; run make audit to build first")
     objects = [p for p in all_objects if p.name not in {"App.o", "SelfTest.o", "VirtualTest.o"}]
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    # The gate's own test uses a minimal tree without plugins.
+    plugin_fixtures = build_plugins(compiler) if PLUGIN.is_dir() else []
+    if plugin_fixtures:
+        # The application and the other cases find the freshly built add-on here.
+        os.environ["LISTI_PLUGIN_DIR"] = str(plugin_fixtures[-1])
+    elif "plugin-loader" in names:
+        raise ValueError(f"Missing plugin sources: {PLUGIN}")
     for name in names:
         print("TEST", name, flush=True)
         inputs = [] if name in QUEUE_CASES else objects
@@ -463,6 +488,12 @@ def run():
                       SRC / "VirtualLocation.cpp", SRC / "Sha256.cpp",
                       SRC / "FolderCompare.cpp",
                       SRC / "RecoveryInventory.cpp", SRC / "MessageStore.cpp"]
+        writer_flags = []
+        if name in WRITER_CASES:
+            inputs = [*inputs, *(PLUGIN / f"{writer}.cpp" for writer in
+                                 ("ArWriter", "ArjWriter", "CabWriter", "LhaWriter", "RarStore")),
+                      ROOT / "tests/support/DirectHostServices.cpp"]
+            writer_flags = [f"-I{PLUGIN}", f"-I{SRC}"]
         wraps = list(WRAPS.get(name, []))
         has_settings = any(path.name == "ApplicationServices.o" for path in inputs)
         if has_settings and "_Z12SettingsPathPKc" not in wraps:
@@ -470,7 +501,7 @@ def run():
             wraps.append("_Z12SettingsPathPKc")
         binary = OUTPUT / name
         subprocess.run([
-            *compiler, *shlex.split(config["flags"]), ROOT / "tests" / f"{name}.cpp",
+            *compiler, *shlex.split(config["flags"]), *writer_flags, ROOT / "tests" / f"{name}.cpp",
             *inputs, *shlex.split(config["libraries"]),
             *(["-lgame"] if name == "folder-peek" else []),
             *(f"-Wl,--wrap={symbol}" for symbol in wraps),
@@ -528,6 +559,8 @@ def run():
         elif name == "tar-move-ownership":
             run_tar_move_ownership(binary)
             run_cpio_move_ownership(binary)
+        elif name == "plugin-loader":
+            subprocess.run([binary, *plugin_fixtures], cwd=ROOT, check=True, timeout=90)
         else:
             subprocess.run([binary], cwd=ROOT, check=True, timeout=90)
         print("PASS", name, flush=True)

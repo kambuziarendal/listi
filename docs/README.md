@@ -19,6 +19,7 @@
 - [Testing](development/TESTING.md): run regression tests and check real workflows.
 - [CI](development/CI.md): what each automated check establishes.
 - [Release procedure](development/RELEASE.md): qualify, package and verify a release.
+- [Plugins](development/PLUGINS.md): the add-on boundary and the optional archive writers.
 - [6466 test package and upgrade instructions](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md): download the tested binary or look up the separate 6435 record.
 - [Qualification summary](VERIFICATION.md): distinguish installed-package evidence, VM tests and field results.
 - [GitHub app setup](development/GITHUB-APP-SETUP.md): configure the read-only integration as its maintainer.

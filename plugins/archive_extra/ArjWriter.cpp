@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "ArjWriter.h"
 #include "Crc32.h"
-#include "StagingSpace.h"
-#include "PrivateScratch.h"
+#include "HostServices.h"
 #include "ArchiveBackend.h"
 #include "ArchiveCompressor.h"
-#include "LocalMoveTree.h"
 
 #include <algorithm>
 #include <array>
@@ -50,7 +48,7 @@ uint32_t Get(const unsigned char *bytes, size_t count) {
 
 void Write(int fd, const unsigned char *bytes, size_t count) {
   while (count) {
-    const auto wrote = WriteStaging(fd, bytes, count);
+    const auto wrote = HostWriteStaging(fd, bytes, count);
     if (wrote < 0 && errno == EINTR)
       continue;
     Require(wrote > 0, "Cannot write ARJ output.");
@@ -139,7 +137,7 @@ struct Compression {
     uint32_t stamp, size, crc;
   };
   std::map<std::string, Member> members;
-  std::unique_ptr<PrivateScratch> scratch;
+  std::unique_ptr<HostScratch> scratch;
   std::string path;
   explicit Compression(const std::vector<std::string> &sources) {
     const auto parent = fs::canonical("/tmp");
@@ -148,7 +146,7 @@ struct Compression {
       Require(ancestor.empty() || *ancestor.begin() == "..",
               "Cannot archive a folder that contains the ARJ staging folder.");
     }
-    scratch = std::make_unique<PrivateScratch>("listi-arj-");
+    scratch = std::make_unique<HostScratch>("listi-arj-");
     path = scratch->path;
   }
   void Finish(int output, int level, const Hooks &hooks) {
@@ -313,7 +311,7 @@ void ArjWrite(int output, const std::vector<std::string> &sources,
   std::unique_ptr<Compression> compression;
   if (level && ArjCanCompress())
     compression = std::make_unique<Compression>(sources);
-  LocalMoveTree frozen(sources, hooks, false);
+  HostFrozenSources frozen(sources, hooks);
   Encoder encoder{output, hooks, {}, compression.get()};
   const auto header =
       Block(kArchiveHeader, kArchiveName, DosTime(time(nullptr)));

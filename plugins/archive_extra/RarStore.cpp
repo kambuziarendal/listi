@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "RarStore.h"
 #include "Crc32.h"
-#include "StagingSpace.h"
+#include "HostServices.h"
 #include "ArchiveBackend.h"
-#include "LocalMoveTree.h"
 
 #include <algorithm>
 #include <array>
@@ -50,7 +49,7 @@ bool Same(const struct stat &a, const struct stat &b) {
 }
 void Write(int fd, const unsigned char *data, size_t size) {
   while (size) {
-    const auto count = WriteStaging(fd, data, size);
+    const auto count = HostWriteStaging(fd, data, size);
     if (count < 0 && errno == EINTR)
       continue;
     Require(count > 0, "Cannot write RAR5 output.");
@@ -331,7 +330,7 @@ void CheckTree(const std::map<std::string, bool> &names, const Hooks &hooks) {
 
 void RarStoreWrite(int output, const std::vector<std::string> &sources,
                    const Hooks &hooks) {
-  LocalMoveTree frozen(sources, hooks, false);
+  HostFrozenSources frozen(sources, hooks);
   Encoder encoder{output, hooks, {}};
   Write(output, kSignature.data(), kSignature.size());
   WriteBlock(output, {kMain, 0, 0});

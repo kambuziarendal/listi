@@ -8,13 +8,11 @@
 #include "ArchiveMetadata.h"
 #include "ArchiveTextLocale.h"
 #include "ArchiveVolumes.h"
-#include "ArWriter.h"
-#include "ArjWriter.h"
-#include "CabWriter.h"
+#include "ArReader.h"
+#include "ArchiveExtra.h"
 #include "DataIsoVerification.h"
 #include "DynamicLibrary.h"
-#include "LhaWriter.h"
-#include "RarStore.h"
+#include "PluginApi.h"
 #include "VirtualFile.h"
 #include <archive.h>
 #include <archive_entry.h>
@@ -314,6 +312,14 @@ struct Pack {
 };
 }
 
+namespace {
+// Formats written by the optional listi_archive_extra package.
+bool IsExtraFormat(const std::string &format) {
+  return format == "ar" || format == "ar-bsd" || format == "rar5" ||
+         format == "arj" || format == "cab" || format == "lha";
+}
+} // namespace
+
 bool IsTarFormat(const std::string &format) {
   return format == "tar" || format == "tgz" || format == "txz" ||
          format == "tbz2" || format == "tlz" || format == "tzst" ||
@@ -324,16 +330,8 @@ void CreateArchiveOutput(int output, const std::string &format,
                          const std::vector<std::string> &sources, int level,
                          bool encryptNames, const ArchiveSecretPtr &secret,
                          const Hooks &hooks, const TarMemberMap &metadata) {
-  if (format == "ar" || format == "ar-bsd")
-    ArCreate(output, sources, format == "ar-bsd", hooks);
-  else if (format == "rar5")
-    RarStoreWrite(output, sources, hooks);
-  else if (format == "arj")
-    ArjWrite(output, sources, hooks, level);
-  else if (format == "cab")
-    CabWrite(output, sources, level, hooks);
-  else if (format == "lha")
-    LhaCreate(output, sources, level, hooks);
+  if (IsExtraFormat(format))
+    ArchiveExtraCreate(output, format, sources, level, hooks);
   else if (secret && format == "7z")
     SevenZipCreate(output, sources, level, encryptNames, secret, hooks);
   else {
@@ -372,17 +370,19 @@ std::string DetectArchiveEditFormat(const std::string &path,
   Require(fd.n >= 0, "Cannot open archive for editing.");
   if (sevenZipFormat == "rar5") {
     Require(RarStoreCanCreate(), "Install p7zip from HaikuDepot to edit RAR5 archives.");
-    RarStoreValidateEdit(fd.n, hooks);
+    ArchiveExtraValidateEdit("rar5", fd.n, hooks);
     return "rar5";
   }
   if (sevenZipFormat == "arj") {
     Require(ArjCanCreate(), "Install p7zip from HaikuDepot to edit ARJ archives.");
-    ArjValidateEdit(fd.n, hooks);
+    ArchiveExtraValidateEdit("arj", fd.n, hooks);
     return "arj";
   }
   auto arFormat = ArEditFormat(fd.n, path, hooks);
-  if (!arFormat.empty())
+  if (!arFormat.empty()) {
+    RequireArchiveExtra(arFormat);
     return arFormat;
+  }
   unsigned char magic[4]{};
   auto got = read(fd.n, magic, sizeof(magic));
   if (got >= 4 && magic[0] == 'P' && magic[1] == 'K' &&
@@ -419,9 +419,9 @@ std::string DetectArchiveEditFormat(const std::string &path,
   if (metadata && (detected == ARCHIVE_FORMAT_TAR || detected == ARCHIVE_FORMAT_CPIO))
     ReadMemberMetadata(lib, reader.value, entry, status, hooks, *metadata);
   if (detected == ARCHIVE_FORMAT_CAB)
-    CabValidateEdit(fd.n);
+    ArchiveExtraValidateEdit("cab", fd.n, hooks);
   if (detected == ARCHIVE_FORMAT_LHA)
-    Require(LhaCanCreate(), "Install lha from HaikuDepot to edit this archive.");
+    RequireArchiveExtra("lha");
   if (detected == ARCHIVE_FORMAT_ISO9660)
     RequireVerifiedDataIso(fd.n, hooks);
   std::string format = detected == ARCHIVE_FORMAT_TAR       ? "tar"
@@ -482,31 +482,18 @@ std::vector<ArchiveFormat> WritableArchiveFormats() {
   std::vector<ArchiveFormat> result;
   for (const auto &f : formats)
     try {
-      if (f.id == "rar5") {
-        if (RarStoreCanCreate())
-          result.push_back(f);
-        continue;
-      }
-      if (f.id == "arj") {
-        if (ArjCanCreate()) {
-          auto available = f;
-          if (ArjCanCompress()) {
-            available.label = "ARJ";
-            available.compression = true;
-          }
-          result.push_back(available);
-        }
-        continue;
-      }
-      if (f.id == "cab") {
+      if (IsExtraFormat(f.id)) {
+        const auto features = ArchiveExtraFeatures(f.id);
+        // RAR5 and ARJ also need a decoder to verify what was written.
+        if (!(features & kListiCanCreate) || (f.id == "rar5" && !RarStoreCanCreate()) ||
+            (f.id == "arj" && !ArjCanCreate()))
+          continue;
         auto available = f;
-        available.compression = CabCanCompress();
+        if (f.id == "arj" && (features & kListiCanCompress))
+          available.label = "ARJ";
+        if (f.id == "arj" || f.id == "cab")
+          available.compression = (features & kListiCanCompress) != 0;
         result.push_back(available);
-        continue;
-      }
-      if (f.id == "ar" || f.id == "lha") {
-        if (f.id == "ar" || LhaCanCreate())
-          result.push_back(f);
         continue;
       }
       Writer w;

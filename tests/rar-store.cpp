@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "RarStore.h"
+#include "ArchiveBackend.h"
 #include "VirtualFile.h"
 
 #include <cstdlib>

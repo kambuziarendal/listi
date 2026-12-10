@@ -4,8 +4,6 @@
 #include "FileOperation.h"
 
 namespace Listi {
-// A RAR5 decoder is needed to verify new archives and rebuild old ones.
-bool RarStoreCanCreate();
 // Writes a single-volume RAR5 archive, method 0 (Store), to a fresh file.
 void RarStoreWrite(int output, const std::vector<std::string> &sources,
                    const Hooks &);

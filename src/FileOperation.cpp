@@ -65,13 +65,6 @@
 namespace Listi {
 Result RunVirtual(const Job &, const Hooks &);
 
-std::string Join(const std::string &a, const std::string &b) {
-  return a + (a.empty() || a.back() == '/' ? "" : "/") + b;
-}
-std::string Leaf(const std::string &p) {
-  auto n = p.find_last_of('/');
-  return n == std::string::npos ? p : p.substr(n + 1);
-}
 namespace {
 struct FD {
   int n;

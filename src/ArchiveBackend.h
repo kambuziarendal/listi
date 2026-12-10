@@ -34,6 +34,9 @@ std::vector<FileEntry> SevenZipList(const Location &, const TransferControl &,
                                     ArchiveMetadataBudget &);
 void SevenZipRead(const Location &, const DataSink &, const TransferControl &);
 bool SevenZipCanCreate();
+// The RAR5 and ARJ decoders needed to verify and rebuild those archives.
+bool ArjCanCreate();
+bool RarStoreCanCreate();
 void SevenZipCreate(int outputFd, const std::vector<std::string> &sources,
                     int level, bool encryptNames, ArchiveSecretPtr,
                     const Hooks &);

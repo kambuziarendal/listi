@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ArjWriter.h"
+#include "ArchiveBackend.h"
 #include "VirtualFile.h"
 
 #include <filesystem>

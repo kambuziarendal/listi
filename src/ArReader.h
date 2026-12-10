@@ -16,6 +16,4 @@ void ArRead(const Location &, const DataSink &, const TransferControl &);
 // and "ar-bsd" for BSD-style headers. Refuses non-rebuildable ar containers.
 std::string ArEditFormat(int inputFd, const std::string &path,
                          const Hooks & = {});
-void ArCreate(int outputFd, const std::vector<std::string> &sources, bool bsd,
-              const Hooks &);
 } // namespace Listi

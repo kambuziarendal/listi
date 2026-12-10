@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "ArWriter.h"
-#include "StagingSpace.h"
+#include "ArReader.h"
+#include "ArFormat.h"
 #include "ArchiveBackend.h"
 #include "ArchiveVolumes.h"
 
@@ -19,56 +19,7 @@
 
 namespace Listi {
 namespace {
-constexpr std::string_view kMagic = "!<arch>\n";
-constexpr std::string_view kThinMagic = "!<thin>\n";
-constexpr size_t kHeaderSize = 60;
-constexpr size_t kMaxMembers = 200000;
-constexpr size_t kMaxTableSize = 64 * 1024 * 1024;
-constexpr uint64_t kMaxSize = 9999999999ULL;
-
-void Require(bool condition, const std::string &message) {
-  if (!condition)
-    throw std::runtime_error(message);
-}
-
-struct FD {
-  int value;
-  ~FD() {
-    if (value >= 0)
-      close(value);
-  }
-};
-
-size_t ReadAt(int fd, void *data, size_t length, off_t offset) {
-  auto *bytes = static_cast<char *>(data);
-  size_t have = 0;
-  while (have < length) {
-    const auto count = pread(fd, bytes + have, length - have, offset + have);
-    if (count < 0 && errno == EINTR)
-      continue;
-    Require(count >= 0, "Cannot read Unix ar data.");
-    if (!count)
-      break;
-    have += count;
-  }
-  return have;
-}
-
-void ReadExact(int fd, void *data, size_t length, off_t offset) {
-  Require(ReadAt(fd, data, length, offset) == length,
-          "Unix ar archive is truncated.");
-}
-
-void Write(int fd, std::string_view bytes) {
-  while (!bytes.empty()) {
-    const auto count = WriteStaging(fd, bytes.data(), bytes.size());
-    if (count < 0 && errno == EINTR)
-      continue;
-    Require(count > 0, "Cannot write Unix ar data.");
-    bytes.remove_prefix(count);
-  }
-}
-
+using namespace ArFormat;
 enum class Signature { Other, Normal, Thin };
 
 Signature Detect(int fd) {
@@ -94,23 +45,6 @@ void CheckRegularAr(int fd) {
   Require(signature == Signature::Normal, "Not a Unix ar archive.");
 }
 
-bool SameState(const struct stat &a, const struct stat &b) {
-  return a.st_mode == b.st_mode && a.st_dev == b.st_dev &&
-         a.st_ino == b.st_ino && a.st_size == b.st_size &&
-         a.st_uid == b.st_uid && a.st_gid == b.st_gid &&
-         a.st_mtim.tv_sec == b.st_mtim.tv_sec &&
-         a.st_mtim.tv_nsec == b.st_mtim.tv_nsec &&
-         a.st_ctim.tv_sec == b.st_ctim.tv_sec &&
-         a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
-}
-
-void VerifySame(int fd, const std::string &path, const struct stat &before) {
-  struct stat opened, named;
-  Require(!fstat(fd, &opened) && !lstat(path.c_str(), &named) &&
-              SameState(before, opened) && SameState(before, named),
-          "File changed while processing Unix ar: " + path);
-}
-
 std::string_view TrimRight(std::string_view field) {
   while (!field.empty() && field.back() == ' ')
     field.remove_suffix(1);
@@ -131,18 +65,6 @@ uint64_t Number(std::string_view field, unsigned base, bool optional = false) {
     value = value * base + (c - '0');
   }
   return value;
-}
-
-bool SymbolIndex(std::string_view name) {
-  return name == "/" || name == "/SYM64/" || name == "__.SYMDEF" ||
-         name == "__.SYMDEF SORTED" || name == "__.SYMDEF_64" ||
-         name == "__.SYMDEF_64 SORTED" || name == "__.GHS_SYMDEF" ||
-         name == "__.LLVM_SYM_TAB";
-}
-
-bool EncodedName(const std::string &name) {
-  return name.find_first_of(" \t/") != std::string::npos || name.size() > 15 ||
-         name.rfind("#1/", 0) == 0;
 }
 
 struct Member {
@@ -342,33 +264,6 @@ bool ObjectMember(int fd, const Member &member) {
   }
 }
 
-std::string Field(std::string value, size_t width) {
-  Require(value.size() <= width, "A Unix ar header field does not fit.");
-  value.resize(width, ' ');
-  return value;
-}
-
-std::string Octal(unsigned value) {
-  std::string result;
-  do {
-    result.insert(result.begin(), '0' + value % 8);
-    value /= 8;
-  } while (value);
-  return result;
-}
-
-void Header(int fd, const std::string &name, uint64_t size, time_t modified,
-            unsigned mode, bool table = false) {
-  Write(fd, Field(name, 16) + Field(table ? "" : std::to_string(modified), 12) +
-                Field(table ? "" : "0", 6) + Field(table ? "" : "0", 6) +
-                Field(table ? "" : Octal(mode), 8) +
-                Field(std::to_string(size), 10) + "`\n");
-}
-
-struct Source {
-  std::string path, name, headerName, extraName;
-  struct stat state {};
-};
 } // namespace
 
 void ClearArReadCache() { cached = {}; }
@@ -497,91 +392,5 @@ std::string ArEditFormat(int fd, const std::string &path, const Hooks &hooks) {
   }
   VerifySame(fd, path, index.state);
   return index.bsd || (!index.gnu && !index.members.empty()) ? "ar-bsd" : "ar";
-}
-
-void ArCreate(int outputFd, const std::vector<std::string> &paths, bool bsd,
-              const Hooks &hooks) {
-  const TransferControl control{hooks.proceed, {}};
-  control.Check();
-  Require(paths.size() < kMaxMembers, "Unix ar has too many members.");
-  std::vector<Source> sources;
-  std::set<std::string> names;
-  std::string table;
-  for (const auto &path : paths) {
-    control.Check();
-    Source source;
-    source.path = path;
-    source.name = Leaf(path);
-    const auto &name = source.name;
-    Require(!name.empty() && SafeArchivePath(name.c_str()) == name &&
-                name.size() <= 255 && name.find('/') == std::string::npos &&
-                !SymbolIndex(name) && names.insert(name).second,
-            "Unix ar requires valid, unique member names.");
-    auto &state = source.state;
-    Require(!lstat(path.c_str(), &state) && S_ISREG(state.st_mode) &&
-                state.st_size >= 0,
-            "Unix ar supports only regular files, not folders or links: " +
-                path);
-    Require(state.st_mtime >= 0 && uint64_t(state.st_mtime) <= 999999999999ULL,
-            "Unix ar cannot store this file's modification time: " + path);
-    Require(!(state.st_mode & 07000),
-            "Unix ar cannot safely store special permissions: " + path);
-    if (!EncodedName(name))
-      source.headerName = bsd ? name : name + "/";
-    else if (bsd) {
-      source.extraName = name;
-      // BSD extended names use NUL padding so the member starts aligned.
-      source.extraName.resize((name.size() + 3) & ~size_t(3), '\0');
-      source.headerName = "#1/" + std::to_string(source.extraName.size());
-    } else {
-      source.headerName = "/" + std::to_string(table.size());
-      table += name + "/\n";
-      Require(table.size() <= kMaxTableSize,
-              "Unix ar name table is too large.");
-    }
-    Require(uint64_t(state.st_size) + source.extraName.size() <= kMaxSize,
-            "Unix ar cannot store this file's size: " + path);
-    sources.push_back(std::move(source));
-  }
-
-  Write(outputFd, kMagic);
-  if (!table.empty()) {
-    if (table.size() % 2)
-      table += '\n';
-    Header(outputFd, "//", table.size(), 0, 0, true);
-    Write(outputFd, table);
-  }
-  std::vector<char> buffer(65536);
-  for (const auto &source : sources) {
-    control.Check();
-    FD input{open(source.path.c_str(),
-                  O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)};
-    Require(input.value >= 0, "Cannot read Unix ar source: " + source.path);
-    VerifySame(input.value, source.path, source.state);
-    const auto size = uint64_t(source.state.st_size) + source.extraName.size();
-    Header(outputFd, source.headerName, size, source.state.st_mtime,
-           source.state.st_mode);
-    Write(outputFd, source.extraName);
-    for (off_t at = 0; at < source.state.st_size;) {
-      control.Check();
-      const auto count =
-          std::min<uint64_t>(buffer.size(), source.state.st_size - at);
-      ReadExact(input.value, buffer.data(), count, at);
-      Write(outputFd, std::string_view(buffer.data(), count));
-      if (hooks.progress)
-        hooks.progress(source.path, count);
-      at += count;
-    }
-    if (size % 2)
-      Write(outputFd, "\n");
-    VerifySame(input.value, source.path, source.state);
-  }
-  control.Check();
-  for (const auto &source : sources) {
-    struct stat named;
-    Require(!lstat(source.path.c_str(), &named) &&
-                SameState(source.state, named),
-            "Source changed while creating Unix ar: " + source.path);
-  }
 }
 } // namespace Listi

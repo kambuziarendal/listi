@@ -245,13 +245,13 @@ int SelfTest() {
     write(seed, "keep");
     write(added, "addition");
     auto create = PrepareArchiveJob(false, {seed});
-    create.archiveFormat = "ar";
+    create.archiveFormat = "cpio";
     SetArchiveDestination(create, root, "receipt-test");
     if (Run(create, {}).completed != 1)
       throw std::runtime_error("could not create receipt fixture");
     auto edit = PrepareArchiveEditJob(create.destination, {added}, {});
     const auto oldVersion = edit.expectedArchiveSets.at(create.destination);
-    edit.archiveOutputLeaf = "edited-receipt.ar";
+    edit.archiveOutputLeaf = "edited-receipt.cpio";
     const auto saved = Run(edit, {});
     check(saved.completed == 1 &&
               FindArchiveVolumes(Join(root, edit.archiveOutputLeaf)).Fingerprint() == saved.publishedArchiveVersion &&
