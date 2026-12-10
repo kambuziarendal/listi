@@ -21,8 +21,8 @@ class DocxExcerpt(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             probe = Path(tmp, "probe")
             subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++17",
-                            *shlex.split(os.environ.get("CPPFLAGS", "")), "-I", ROOT / "src",
-                            ROOT / "src/DocxExcerpt.cpp", ROOT / "tests/helpers/docx-excerpt.cpp",
+                            *shlex.split(os.environ.get("CPPFLAGS", "")), "-I", ROOT / "src", "-I", ROOT / "plugins/inspect",
+                            ROOT / "plugins/inspect/DocxExcerpt.cpp", ROOT / "tests/helpers/docx-excerpt.cpp",
                             "-ldl", "-o", probe], check=True)
             path = Path(tmp, "sample.docx")
 

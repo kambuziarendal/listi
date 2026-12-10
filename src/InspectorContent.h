@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "PptxExcerpt.h"
+#include "OfficeExcerpt.h"
 #include <DataIO.h>
 #include <functional>
 #include <memory>

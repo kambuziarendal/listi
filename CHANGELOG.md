@@ -5,6 +5,7 @@ The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain 
 ## Unreleased
 
 - Writing Unix ar, ARJ, CAB, LHA and RAR5 (Store) archives moved to the optional `listi_archive_extra` package. Browsing and extraction stay in Listi. See the [plugin notes](docs/development/PLUGINS.md).
+- Word, Excel and PowerPoint text previews, including DOCX text in folder comparison, moved to the optional `listi_inspect` package.
 
 ## December 7, 2026: product branch and test packages
 

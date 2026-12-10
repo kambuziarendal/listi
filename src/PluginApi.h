@@ -45,11 +45,39 @@ struct ListiArchiveWriterV1 {
                               char *error, size_t errorSize);
 };
 
-// Exported as LISTI_PLUGIN_SYMBOL. Listi reads magic and apiVersion before it
-// uses anything else.
+enum ListiDocumentKind { kListiDocx = 1, kListiXlsx = 2, kListiPptx = 3 };
+
+// Services for one excerpt. A zero return means stop.
+struct ListiTextHostV1 {
+  void *context;
+  int (*proceed)(void *context);
+  // Appends UTF-8 bytes to the excerpt. Listi copies them before returning.
+  int (*text)(void *context, const char *data, size_t size);
+};
+
+struct ListiDocumentReaderV1 {
+  // Reads input, a read-only descriptor of size bytes that stays Listi's: the
+  // add-on neither writes nor closes it. page selects a PPTX slide, from 1, and
+  // pageCount receives the number of slides.
+  ListiResult (*excerpt)(const ListiTextHostV1 *, ListiDocumentKind, int input, off_t size,
+                         int page, int *pageCount, int *truncated, char *error,
+                         size_t errorSize);
+};
+
+// Exported as LISTI_PLUGIN_SYMBOL. Listi reads magic, apiVersion and id, which
+// every add-on starts with, before it uses anything else. id is the add-on's
+// file name and decides which structure follows.
 struct ListiPluginV1 {
   uint32_t magic;
   uint32_t apiVersion;
   const char *id;
   const ListiArchiveWriterV1 *archiveWriter;
+};
+
+// listi_inspect.
+struct ListiDocumentPluginV1 {
+  uint32_t magic;
+  uint32_t apiVersion;
+  const char *id;
+  const ListiDocumentReaderV1 *documentReader;
 };
