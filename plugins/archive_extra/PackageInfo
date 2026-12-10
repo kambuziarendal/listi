@@ -15,5 +15,7 @@ requires {
  lib:libstdc++
  lib:libgcc_s
  listi_plugin_api == 1
+ # The add-on carries copies of core safety rules, so it follows the exact build.
+ listi_build == 0.38.2-6731
 }
 urls { "https://github.com/kambuziarendal/listi" }

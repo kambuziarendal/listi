@@ -101,6 +101,8 @@ int main(int argc, char **argv) {
         "absent: core formats remain, extra formats are not offered");
   Check(Contains(Create(output, "ar", source), "Install listi_archive_extra"),
         "absent: creating AR explains which package is missing");
+  Check(Contains(ArchiveExtraNotice(), "need listi_archive_extra"),
+        "absent: the create window has a reason to show");
 
   const char *expected[] = {"cannot be loaded", "is not a Listi plugin", "uses plugin API 999"};
   for (int i = 0; i < 3; ++i) {
@@ -108,6 +110,8 @@ int main(int argc, char **argv) {
     reason.clear();
     Check(!ArchiveExtraPlugin(&reason) && Contains(reason, expected[i]),
           std::string("rejected: ") + expected[i]);
+    Check(Contains(ArchiveExtraNotice(), expected[i]),
+          std::string("rejected, reason shown in the window: ") + expected[i]);
     Check(!Offers("ar") && Offers("zip") && Contains(Create(output, "ar", source), expected[i]),
           std::string("rejected, core still works: ") + expected[i]);
   }
@@ -136,6 +140,30 @@ int main(int argc, char **argv) {
   Check(preserved, "a host exception keeps its type across the boundary");
   Check(Contains(Create(output, "ar", root / "missing"), "Unix ar supports only regular files"),
         "add-on error text reaches the caller");
+  Check(ArchiveExtraNotice().empty(), "installed: nothing to explain");
+
+  // Through the real boundary: stop and source changes while the add-on writes.
+  const auto large = root / "large.bin";
+  for (const std::string format : {"ar", "arj", "cab"}) {
+    std::ofstream(large) << std::string(1 << 20, 'a');
+    int progressed = 0;
+    Hooks midway;
+    midway.progress = [&](const std::string &, uint64_t) { ++progressed; };
+    midway.proceed = [&] { return !progressed; };
+    Check(Create(output, format, large, midway) == "cancelled" && progressed > 0,
+          format + ": cancel during writing crosses the boundary");
+    bool changed = false;
+    Hooks edit;
+    edit.progress = [&](const std::string &, uint64_t) {
+      if (!changed) {
+        changed = true;
+        std::ofstream(large, std::ios::app) << "changed";
+      }
+    };
+    const auto failure = Create(output, format, large, edit);
+    Check(changed && !failure.empty() && failure != "cancelled",
+          format + ": a source changed during writing is refused");
+  }
 
   fs::remove_all(root);
   return failures;

@@ -9,7 +9,11 @@ Use this procedure to qualify a specific binary:
 1. Choose the exact commit to qualify. Use a clean release checkout on Haiku;
    save `git rev-parse HEAD` and check `git status --porcelain` is empty.
    Record `uname -a`, compiler version, optional tools and package revisions.
-2. Check the upstream version in the root Makefile and the full revision in
+2. Source builds since the plugin split need a revision newer than the 6731
+   test package before publication, because that package still includes the
+   extra archive writers. Bump `version` and `listi_build` in both `PackageInfo`
+   files together and publish the core and `listi_archive_extra` HPKGs together.
+   Check the upstream version in the root Makefile and the full revision in
    PackageInfo, the executable version resource, changelog and proposed tag.
    The Makefile’s `PUBLIC_PACKAGE_VERSION` identifies the separately published
    alpha, not the revision being built. Release notes should
