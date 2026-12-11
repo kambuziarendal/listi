@@ -11,7 +11,6 @@
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
 #include <TextView.h>
-#include <Screen.h>
 #include <WindowScreen.h>
 #include <cassert>
 #include <cstdlib>
@@ -138,15 +137,6 @@ int main(int argc, char **argv) {
       surface->GetMouse(&mouse, &buttons, false);
       return list->RowAt(mouse) == row && surface->Bounds().Contains(mouse);
     });
-    return surface->Bounds().LeftTop();
-  };
-  auto key = [&](uint32 what, int repeat = 0) {
-    BMessage event(what);
-    event.AddInt32("key", B_F3_KEY);
-    const char bytes[] = {B_FUNCTION_KEY, 0};
-    event.AddString("bytes", bytes);
-    event.AddInt32("be:key_repeat", repeat);
-    assert(window->PostMessage(&event, focus) == B_OK);
   };
   auto popups = [&](const char *wanted, bool wantCover = false) {
     int count = 0;
@@ -163,15 +153,6 @@ int main(int argc, char **argv) {
           last.y += height - 1;
           visible = contents->Bounds().Contains(contents->PointAt(int32(0))) &&
                     contents->Bounds().Contains(last);
-          BPoint pointer;
-          uint32 pressed;
-          surface->GetMouse(&pointer, &pressed, false);
-          pointer = surface->ConvertToScreen(pointer);
-          const auto screen = BScreen(window).Frame();
-          const float h = popup->Frame().Height();
-          if (pointer.y - screen.top >= h + 64 || screen.bottom - pointer.y >= h + 64)
-            visible &= popup->Frame().bottom <= pointer.y - 64 ||
-                       popup->Frame().top >= pointer.y + 64;
         }
         if (!wanted || visible) ++count;
         popup->Unlock();
@@ -208,79 +189,72 @@ int main(int argc, char **argv) {
     set_mouse_position(int32(oldPointer.x), int32(oldPointer.y));
     window->Quit();
     fs::remove_all(root);
-    puts("PASS restarted process: saved disabled preference leaves all function keys at the focused handler");
+    puts("PASS restarted process: obsolete saved enabled preference leaves all function keys at the focused handler");
     return 0;
   }
   window->MenusBeginning();
   auto *peekItem = dynamic_cast<BMenuBar *>(window->FindView("menu"))->FindItem(kPeekFolder);
   assert(peekItem && peekItem->IsEnabled() && static_cast<BInvoker *>(peekItem)->Invoke() == B_OK);
   wait("menu opens the selected folder, not the hovered folder", [&] { return popups("Empty folder.") == 1; });
-  BMessenger closing;
-  for (int i = 0; i < app.CountWindows(); ++i) {
-    BMessenger target(nullptr, app.WindowAt(i));
-    if (auto *popup = LockPeekWindow(target)) {
-      closing = target;
-      assert(popup->PostMessage(B_QUIT_REQUESTED) == B_OK);
-      popup->Unlock();
-      break;
+  auto closePopup = [&] {
+    BMessenger closing;
+    for (int i = 0; i < app.CountWindows(); ++i) {
+      BMessenger target(nullptr, app.WindowAt(i));
+      if (auto *popup = LockPeekWindow(target)) {
+        closing = target;
+        assert(popup->PostMessage(B_QUIT_REQUESTED) == B_OK);
+        popup->Unlock();
+        break;
+      }
     }
-  }
-  assert(closing.IsTargetLocal());
-  wait("menu preview closed", [&] { return !closing.IsValid() && popups(nullptr) == 0; });
-  // Force the closing-between-discovery-and-lock case for this specific popup.
-  assert(LockPeekWindow(closing) == nullptr);
+    assert(closing.IsTargetLocal());
+    wait("menu preview closed", [&] { return !closing.IsValid() && popups(nullptr) == 0; });
+    assert(LockPeekWindow(closing) == nullptr);
+  };
+  closePopup();
   BMessage enable(kSharedPreferences);
   enable.AddBool("commanderKeys", true);
   window->MessageReceived(&enable);
   pane.FocusList();
+  downstream(window, focus);
+  auto openFolder = [&](const char *name) {
+    pane.Select(0);
+    assert(pane.MatchPattern(name, true) == 1);
+    pane.FocusList();
+    window->MenusBeginning();
+    assert(peekItem->IsEnabled() && static_cast<BInvoker *>(peekItem)->Invoke() == B_OK);
+  };
   auto exercise = [&](const char *name, const char *expected, bool cover = false) {
-    const auto scroll = pointAt(name);
-    assert(scroll.y > 0);
-    key(B_KEY_DOWN);
+    openFolder(name);
     wait(expected, [&] { return popups(expected, cover) == 1; });
-    key(B_KEY_DOWN, 1);
-    key(B_KEY_DOWN, 2);
-    window->Unlock();
-    BMessage barrier(B_GET_SUPPORTED_SUITES), reply;
-    assert(BMessenger(window).SendMessage(&barrier, &reply) == B_OK);
-    assert(window->Lock());
-    assert(popups(nullptr) == 1 && window->CurrentFocus() == focus);
-    key(B_KEY_UP);
-    wait("release closes peek", [&] { return popups(nullptr) == 0; });
-    assert(window->CurrentFocus() == focus && pane.Selected() == selection &&
-           surface->Bounds().LeftTop() == scroll && pane.Path() == root.string());
+    closePopup();
+    const auto paths = pane.Selected();
+    assert(paths.size() == 1 && paths.front() == (root / name).string() &&
+           pane.Path() == root.string());
   };
   exercise("row-63", twelveRows.c_str());
   exercise("row-64", "cover.png\n", true);
   exercise("row-65", "child/\nvisible\n");
   exercise("row-66", "Empty folder.");
   exercise("row-68", "Folder unavailable or changed.");
-  const auto before = pointAt("row-67");
-  key(B_KEY_DOWN);
+  openFolder("row-67");
   wait("reader held", [&] { return entered.load() && popups("Reading folder…") == 1; });
-  key(B_KEY_UP);
-  wait("release while reader is blocked", [&] { return popups(nullptr) == 0; });
+  closePopup();
   holding = false;
   wait("released worker", [&] { return returned.load(); });
-  assert(window->CurrentFocus() == focus && pane.Selected() == selection &&
-         surface->Bounds().LeftTop() == before && popups(nullptr) == 0);
-  puts("PASS release closes the preview while its directory read is still blocked");
-  BMessage disable(kSharedPreferences);
-  disable.AddBool("commanderKeys", false);
-  window->MessageReceived(&disable);
-  downstream(window, focus);
+  puts("PASS closing the preview while its directory reader is blocked");
   if (argc >= 2) {
-    prefs.ApplyShared(enable);
-    prefs.ApplyShared(disable);
+    auto oldSettings = prefs.Save();
+    oldSettings.AddBool("commanderKeys", true);
     BFile file(argv[1], B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
-    assert(prefs.Save().Flatten(&file) == B_OK);
+    assert(oldSettings.Flatten(&file) == B_OK);
   }
-  puts("PASS F1-F12 and modifier combinations reach focus when default/off; menu peek independent of F3");
+  puts("PASS F1-F12 and modifier combinations pass through on default and legacy settings");
   set_mouse_position(int32(oldPointer.x), int32(oldPointer.y));
   window->Quit();
   std::string payload;
   std::getline(std::ifstream(target / "visible"), payload);
   assert(payload == "unchanged" && fs::is_empty(root / "row-66") && fs::is_empty(unavailable));
   fs::remove_all(root);
-  puts("PASS F3 peeks at hovered (not selected) folder, immediate children only; repeat and release retain selection, scroll, path and focus; empty and unavailable folders are read-only");
+  puts("PASS menu peeks at the selected folder, lists immediate children only and leaves folders unchanged");
 }

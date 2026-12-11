@@ -31,7 +31,7 @@ The maintainer [repeated five workflows on two physical Haiku machines](docs/VER
 | Preview the selected file in Quick view | **Command+Shift+P** |
 | Open another file window | **Command+Shift+N** |
 
-[All keyboard shortcuts](docs/user/SHORTCUTS.md). Want shortcut hints as you go? Turn on **Show keyboard shortcuts after mouse actions** in **Listi > Settings… > Workflow**. The optional Commander function keys are configured there too; they are off by default.
+[All keyboard shortcuts](docs/user/SHORTCUTS.md). Want shortcut hints as you go? Turn on **Show keyboard shortcuts after mouse actions** in **Listi > Settings… > Workflow**.
 
 ## Basic workflow
 

@@ -8,15 +8,10 @@
 #include <mutex>
 #include "FolderDropTarget.h"
 #include "DirectoryScanner.h"
-#include "FileDetails.h"
-#include "FileGrid.h"
-#include "MillerColumns.h"
 #include "Pane.h"
 #include "PathList.h"
 #include <LayoutBuilder.h>
-#include <MessageFilter.h>
 #include <MessageRunner.h>
-#include <Screen.h>
 #include <StringView.h>
 #include <TextView.h>
 #include <Window.h>
@@ -98,25 +93,12 @@ class PeekWindow : public BWindow {
   ScanRows received;
   std::vector<std::string> names;
 public:
-  PeekWindow(BWindow &owner, BPoint screen, const PaneEntry &entry, bool transient = true)
-      : BWindow(BRect(0, 0, 380, 300), B_TRANSLATE("Listi: Folder peek"), transient ? B_BORDERED_WINDOW_LOOK : B_TITLED_WINDOW_LOOK,
-                transient ? B_FLOATING_SUBSET_WINDOW_FEEL : B_MODAL_SUBSET_WINDOW_FEEL,
-                transient ? B_AVOID_FOCUS | B_NOT_MOVABLE | B_NOT_RESIZABLE : B_CLOSE_ON_ESCAPE),
+  PeekWindow(BWindow &owner, const PaneEntry &entry)
+      : BWindow(BRect(0, 0, 380, 300), B_TRANSLATE("Listi: Folder peek"), B_TITLED_WINDOW_LOOK,
+                B_MODAL_SUBSET_WINDOW_FEEL, B_CLOSE_ON_ESCAPE),
         path(entry.path), expected{int32(entry.device), entry.node} {
     AddToSubset(&owner);
-    const auto frame = BScreen(&owner).Frame();
-    // Haiku dismisses its discovery tooltip on a delay. Leave the pointer
-    // and its one-line hint clear even when it flips above the pointer.
-    const float tipGap = std::max(64.f, 24.f + 3 * be_plain_font->Size());
-    const float above = screen.y - frame.top;
-    const float below = frame.bottom - screen.y;
-    const float height = Bounds().Height();
-    const bool putAbove = above >= height + tipGap ||
-                          (below < height + tipGap && above > below);
-    const float desiredY = putAbove ? screen.y - tipGap - height : screen.y + tipGap;
-    MoveTo(std::clamp(screen.x + 16, frame.left, std::max(frame.left, frame.right - Bounds().Width())),
-           std::clamp(desiredY, frame.top, std::max(frame.top, frame.bottom - height)));
-    if (!transient) CenterIn(owner.Frame());
+    CenterIn(owner.Frame());
     auto title = new BStringView("peek title", DisplayPathBytes(entry.path).c_str());
     title->SetTruncation(B_TRUNCATE_MIDDLE);
     title->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, title->PreferredSize().height));
@@ -194,74 +176,6 @@ public:
   }
 };
 
-class PeekFilter : public BMessageFilter {
-  const bool &commanderKeys;
-  BMessenger popup;
-  void Close() {
-    if (popup.IsValid()) popup.SendMessage(B_QUIT_REQUESTED);
-    popup = {};
-  }
-public:
-  explicit PeekFilter(const bool &enabled)
-      : BMessageFilter(B_ANY_DELIVERY, B_ANY_SOURCE), commanderKeys(enabled) {}
-  ~PeekFilter() { Close(); }
-  filter_result Filter(BMessage *m, BHandler **) override {
-    if (m->what == B_WINDOW_ACTIVATED && !m->GetBool("active", true))
-      Close();
-    if (!commanderKeys) {
-      if (popup.IsValid()) Close();
-      return B_DISPATCH_MESSAGE;
-    }
-    if ((m->what != B_KEY_DOWN && m->what != B_KEY_UP) || m->GetInt32("key", 0) != B_F3_KEY)
-      return B_DISPATCH_MESSAGE;
-    if (m->what == B_KEY_UP) {
-      if (!popup.IsValid()) return B_DISPATCH_MESSAGE;
-      Close();
-      return B_SKIP_MESSAGE;
-    }
-    if (m->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_OPTION_KEY | B_CONTROL_KEY | B_SHIFT_KEY | B_MENU_KEY))
-      return B_DISPATCH_MESSAGE;
-    if (popup.IsValid()) return B_SKIP_MESSAGE;
-    auto *window = dynamic_cast<BWindow *>(Looper());
-    auto *focus = window ? window->CurrentFocus() : nullptr;
-    if (!focus || m->GetInt32("be:key_repeat", 0))
-      return B_DISPATCH_MESSAGE;
-    Pane *keyboardPane = nullptr;
-    for (auto *v = focus; v && !keyboardPane; v = v->Parent())
-      keyboardPane = dynamic_cast<Pane *>(v);
-    if (!keyboardPane || !keyboardPane->FileListContains(focus)) return B_DISPATCH_MESSAGE;
-    BPoint point;
-    uint32 buttons;
-    focus->GetMouse(&point, &buttons, false);
-    if (buttons) return B_DISPATCH_MESSAGE;
-    const auto screen = focus->ConvertToScreen(point);
-    const PaneEntry *entry = nullptr;
-    auto *hovered = window->FindView(window->ConvertFromScreen(screen));
-    for (auto *v = hovered; v; v = v->Parent()) {
-      if (auto *details = dynamic_cast<FileDetails *>(v)) entry = details->EntryAtScreen(screen);
-      if (auto *grid = dynamic_cast<FileGrid *>(v)) entry = grid->EntryAtScreen(screen);
-      if (auto *columns = dynamic_cast<MillerColumns *>(v)) entry = columns->EntryAtScreen(screen);
-      if (auto *pane = dynamic_cast<Pane *>(v)) {
-        if (pane->IsScanning() || !pane->LocationValid() ||
-            FolderDropTarget(pane->Path(), entry).empty())
-          return B_DISPATCH_MESSAGE;
-        break;
-      }
-    }
-    if (!entry || entry->device < 0 || entry->node < 0)
-      return B_DISPATCH_MESSAGE;
-    for (auto *v = hovered; v; v = v->Parent()) {
-      if (v->ToolTip()) {
-        v->HideToolTip();
-        break;
-      }
-    }
-    auto *peek = new PeekWindow(*window, screen, *entry);
-    popup = BMessenger(peek);
-    peek->Show();
-    return B_SKIP_MESSAGE;
-  }
-};
 }
 bool CanPeekSelectedFolder(const Pane &pane) {
   const auto *entry = pane.ExportModel().OnlySelected();
@@ -270,7 +184,6 @@ bool CanPeekSelectedFolder(const Pane &pane) {
 }
 void PeekSelectedFolder(BWindow &owner, const Pane &pane) {
   if (CanPeekSelectedFolder(pane))
-    (new PeekWindow(owner, owner.Frame().LeftTop(), *pane.ExportModel().OnlySelected(), false))->Show();
+    (new PeekWindow(owner, *pane.ExportModel().OnlySelected()))->Show();
 }
-BMessageFilter *CreateFolderPeekFilter(const bool &enabled) { return new PeekFilter(enabled); }
 }

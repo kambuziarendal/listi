@@ -80,10 +80,6 @@ public:
     Invalidate();
   }
 
-  PaneEntry *EntryAtScreen(BPoint screen) const {
-    const auto point = ConvertFromScreen(screen);
-    return Bounds().Contains(point) ? At(int(point.y / height)) : nullptr;
-  }
   PaneEntry *ScrollRow(const std::string *path, float &top) {
     const auto &rows = Visible();
     for (size_t i = 0; i < rows.size(); ++i) {
@@ -678,12 +674,6 @@ float MillerColumns::ContentWidth(float viewport) const {
   return ColumnWidth(viewport) * state->columns.size();
 }
 
-PaneEntry *MillerColumns::EntryAtScreen(BPoint screen) const {
-  for (const auto &column : state->columns)
-    if (auto *entry = column.rows->EntryAtScreen(screen))
-      return entry;
-  return nullptr;
-}
 
 PaneEntry *MillerColumns::ScrollRow(const std::string *path, float &top) {
   return state->current < state->columns.size()

@@ -6,7 +6,7 @@ For a FAT drive, finish the write and unmount before removal. See [known limits]
 
 ## Windows, layouts and tabs
 
-[Window names and layouts](windows-layouts-tabs.md#window-names-and-layouts) · [Choose a workspace](windows-layouts-tabs.md#choose-a-workspace) · [Folder tabs](windows-layouts-tabs.md#folder-tabs) · [Independent file windows](windows-layouts-tabs.md#independent-file-windows) · [Custom workspaces](windows-layouts-tabs.md#custom-workspaces) · [Commander shortcuts](windows-layouts-tabs.md#commander-shortcuts)
+[Window names and layouts](windows-layouts-tabs.md#window-names-and-layouts) · [Choose a workspace](windows-layouts-tabs.md#choose-a-workspace) · [Folder tabs](windows-layouts-tabs.md#folder-tabs) · [Independent file windows](windows-layouts-tabs.md#independent-file-windows) · [Custom workspaces](windows-layouts-tabs.md#custom-workspaces) · [Peek inside a folder](windows-layouts-tabs.md#peek-inside-a-folder)
 
 ## Volumes and panels
 
