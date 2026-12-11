@@ -43,7 +43,7 @@ versions, are not deleted.
 Use a quiet source and a trusted store. This is not an atomic live filesystem
 snapshot or an in-place rollback. For optional scheduled points, see below.
 Identical file bytes share an object independently of the name and BFS attributes. The store
-is not encrypted, and the old standalone F12 SQLite prototype is not compatible
+is not encrypted, and the old standalone SQLite history prototype is not compatible
 with this store. This version preserves typed BFS attributes, symlink text,
 file, folder and symlink modification times, and ordinary file/folder permission bits;
 not ownership, hard-link relationships or volume indexes.
