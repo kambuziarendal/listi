@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <MessageFilter.h>
+#include <functional>
 
 class BView;
 
