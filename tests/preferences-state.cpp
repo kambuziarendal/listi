@@ -233,8 +233,8 @@ int main() {
   }
   BMessage unknown; unknown.AddString("workspaceId", "unknown"); restored.Load(unknown);
   check(restored.workspace == Workspace::tviskipt, "unknown ID defaults to Tviskipt");
-  check(!strcmp(WorkspaceName(Workspace::smidja), "Smiðja") &&
-        !strcmp(WorkspaceName(Workspace::tviskipt), "Tvískipt"), "display names preserve Unicode");
+  check(!strcmp(WorkspaceName(Workspace::smidja), "Workbench") &&
+        !strcmp(WorkspaceName(Workspace::tviskipt), "Dual"), "English display names keep stored IDs");
   Preferences views;
   views.workspace=Workspace::einn;
   check(views.PaneMode(0)==0 && views.PaneMode(1)==0,

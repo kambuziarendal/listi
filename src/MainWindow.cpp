@@ -514,7 +514,7 @@ class MainWindow : public Listi::WorkingWindow {
       context.AddItem(move);
       move->SetEnabled(!panes[1 - side]->IsHidden() &&
                        split->Panel(1 - side).Current() == PanelPage::Files);
-      context.AddItem(new BMenuItem(B_TRANSLATE("Detach tab to Einn window"), new BMessage(kTabDetach)));
+      context.AddItem(new BMenuItem(B_TRANSLATE("Detach tab to Single window"), new BMessage(kTabDetach)));
       context.AddSeparatorItem();
       auto *close = new BMenuItem(B_TRANSLATE("Close tab"), new BMessage(kTabClose));
       context.AddItem(close);

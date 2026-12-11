@@ -39,7 +39,7 @@ void FolderActions(BMenu &menu, const ContextMenuOptions &options) {
     menu.AddItem(history);
   }
   add(menu, B_TRANSLATE("Find a command…"), Listi::kCommandPalette, true);
-  add(menu, B_TRANSLATE("Detach to Einn"), Listi::kTabDetach, true);
+  add(menu, B_TRANSLATE("Detach to Single"), Listi::kTabDetach, true);
   const auto sort = options.sort;
   auto sorting = new BMenu(B_TRANSLATE("Sort by"));
   auto sortItem = [&](const char *label, int column, bool ascending,
@@ -127,7 +127,7 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     menu.AddItem(openIn);
     if (options.diskAction == Listi::kUnmountDisk)
       add(B_TRANSLATE("Unmount"), Listi::kUnmountDisk);
-    add(B_TRANSLATE("Detach to Einn"), Listi::kTabDetach);
+    add(B_TRANSLATE("Detach to Single"), Listi::kTabDetach);
     add(B_TRANSLATE("Add to shortcuts…"), kAddShortcut, options.addShortcut);
   }
   if (!directory) {

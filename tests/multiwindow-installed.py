@@ -213,8 +213,8 @@ def selection_properties(browser, other, folder):
     views = [i for i in range(int(hey("count", "MenuItem", "of", *bar)))
              if hey("get", "Label", "of", "MenuItem", i, "of", *bar) == "View"]
     assert len(views) == 1
-    menu(browser, "Tvískipt: side-by-side file panels", "Workspace", views[0])
-    wait_for(lambda: hey("get", "Workspace", *pane) == "Tvískipt", "two file panels")
+    menu(browser, "Dual: side-by-side file panels", "Workspace", views[0])
+    wait_for(lambda: hey("get", "Workspace", *pane) == "Dual", "two file panels")
 
     linked_panel_navigation(browser, folder.parent, views[0])
 
@@ -492,7 +492,7 @@ def run(root, cleanup, entries_only=False, selection_only=False):
     paths(first, first, first)
     hey("set", "SourcePath", "of", "Window", index(first), "to", second)
     paths(first, first, second)
-    menu(index(second), "Detach tab to Einn window", "Window")
+    menu(index(second), "Detach tab to Single window", "Window")
     paths(first, first, second, "/boot/home")
     menu(index("/boot/home"), "Close window", "Windows", "Files")
     paths(first, first, second)

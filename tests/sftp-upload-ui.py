@@ -183,9 +183,9 @@ def guest(args):
         try:
             wait(lambda: browser(source) is not None, "candidate browser opened source")
             w = browser(source)
-            if prop(w, "Workspace") != "Tvískipt":
-                menu(w, "Tvískipt: side-by-side file panels", "Workspace", "View")
-            wait(lambda: prop(w, "Workspace") == "Tvískipt", "two-panel workspace")
+            if prop(w, "Workspace") != "Dual":
+                menu(w, "Dual: side-by-side file panels", "Workspace", "View")
+            wait(lambda: prop(w, "Workspace") == "Dual", "two-panel workspace")
             menu(w, "Connect to server...", "Connections", "Listi")
             wait(lambda: hey("get", "InternalName", "of", "View", "network address", "of",
                              "Window", w) == "network address", "Connect dialog")

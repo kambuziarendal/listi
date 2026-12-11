@@ -53,8 +53,8 @@ def check(root):
         menus = {hey("get", "Label", "of", "MenuItem", i, *bar): i
                  for i in range(int(hey("count", "MenuItem", *bar)))}
 
-        menu(window, "Tvískipt: side-by-side file panels", "Workspace", menus["View"])
-        wait(lambda: hey("get", "Workspace", *pane) == "Tvískipt", "two file panels")
+        menu(window, "Dual: side-by-side file panels", "Workspace", menus["View"])
+        wait(lambda: hey("get", "Workspace", *pane) == "Dual", "two file panels")
         hey("set", "DestinationPath", *pane, "to", destination)
         wait(lambda: hey("get", "DestinationPath", *pane) == str(destination)
              and hey("get", "PathReady", *pane) == "true", "both panels ready")
