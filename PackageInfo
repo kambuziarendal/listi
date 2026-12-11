@@ -1,7 +1,7 @@
 name listi
 version 0.38.2-6731
 architecture x86_64
-summary "Listi integrated test build 6731 for Haiku"
+summary "A native Haiku file manager with background copy, dual panels and folder comparison"
 description "Browse one folder or keep a source and destination side by side. Compare folders and TAR archives, copy files in the background and inspect the results. Script individual file windows with Haiku hey and undo supported local moves and renames. This x86_64 test build is intended for use with copies of your files. Independently implemented with the Haiku BeAPI and inspired by Directory Opus."
 packager "Kambuzi EDB"
 vendor "Kambuzi EDB"
@@ -23,10 +23,7 @@ requires {
  lib:libarchive >= 13
  lib:libcurl
  lib:libssh2
- lib:libsmbclient
  lib:libsqlite3
- cmd:mutool
- cmd:pdftoppm
 }
 post-install-scripts { boot/post-install/register-listi-types.sh }
 urls { "https://github.com/kambuziarendal/listi" }

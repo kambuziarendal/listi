@@ -604,6 +604,10 @@ static std::unique_ptr<BBitmap> RenderPdfPage(ScratchDocument &files, int page,
   const std::string pageNumber = std::to_string(page);
   const std::string source = files.Source();
   const std::string prefix = files.Prefix();
+  if (access("/boot/system/bin/pdftoppm", X_OK) != 0)
+    throw std::runtime_error(
+        "PDF preview requires pdftoppm. Install it with:\n"
+        "  pkgman install cmd:pdftoppm");
   const char *args[] = {"/boot/system/bin/pdftoppm", "-q", "-f", pageNumber.c_str(),
                         "-l", pageNumber.c_str(), "-singlefile", "-png", "-scale-to", "1600",
                         source.c_str(), prefix.c_str(), nullptr};
@@ -642,6 +646,10 @@ std::unique_ptr<BBitmap> RenderEpub(Input& input, int page, const Listi::Transfe
   // N is MuPDF's last reflowed page. Out-of-range requests are clamped:
   // the emitted page numbers, not a guessed chapter count, identify the bounds.
   const auto range = std::to_string(page) + ",N";
+  if (access("/boot/system/bin/mutool", X_OK) != 0)
+    throw std::runtime_error(
+        "EPUB preview requires mutool. Install it with:\n"
+        "  pkgman install mupdf_tools");
   const char* args[] = {"/boot/system/bin/mutool", "draw", "-a", "-q", "-W", "480", "-H", "640",
                         "-S", "12", "-r", "108", "-w", "960", "-h", "1280",
                         "-F", "png", "-o", output.c_str(), source.c_str(), range.c_str(), nullptr};
