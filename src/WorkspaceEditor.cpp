@@ -92,7 +92,7 @@ BMenuField *Choice(const char *label,
   auto menu = new BPopUpMenu(label, true, true);
   for (auto choice : choices)
     menu->AddItem(new BMenuItem(choice, nullptr));
-  return new BMenuField(label, label, menu);
+  return new BMenuField(label, B_TRANSLATE_NOCOLLECT(label), menu);
 }
 
 int32 SelectedChoice(BMenuField *field) {
@@ -134,7 +134,7 @@ class WorkspaceEditor : public BWindow {
       if(activeAction>=0)library.erase(library.begin()+activeAction);
       activeAction=-1;
     } else if(activeAction<0) {
-      if(library.size()>=64)throw std::runtime_error("Maximum 64 user actions.");
+      if(library.size()>=64)throw std::runtime_error(B_TRANSLATE("Maximum 64 user actions."));
       activeAction=library.size();library.push_back(action);
     } else library[activeAction]=action;
   }
@@ -169,12 +169,12 @@ class WorkspaceEditor : public BWindow {
     ClearList(actions);
     availableActions.clear();
     for (auto id : layout.actionButtons)
-      AddLabel(actions, kWorkspaceActions[id].description);
+      AddLabel(actions, ActionText(kWorkspaceActions[id].description));
     for (int32 id = 0; id < WorkspaceLayout::ActionButtonCount; ++id) {
       if (std::find(layout.actionButtons.begin(), layout.actionButtons.end(),
                     id) == layout.actionButtons.end()) {
         availableActions.push_back(id);
-        AddLabel(available, kWorkspaceActions[id].description);
+        AddLabel(available, ActionText(kWorkspaceActions[id].description));
       }
     }
     SelectRow(actions, selected);
@@ -337,7 +337,7 @@ class WorkspaceEditor : public BWindow {
       if (!action.HasSameData(originalAction)) {
         if (apply.AddMessage("originalAction", &originalAction) != B_OK ||
             apply.AddMessage("selectionAction", &action) != B_OK)
-          throw std::runtime_error("Could not save the selection action.");
+          throw std::runtime_error(B_TRANSLATE("Could not save the selection action."));
       }
     } catch (const std::exception &e) {
       status->SetText(e.what());
@@ -407,36 +407,36 @@ class WorkspaceEditor : public BWindow {
   }
 
   BGroupView *ModulePage() {
-    modeChoice=Choice("Workspace:",{WorkspaceName(Workspace::tviskipt),WorkspaceName(Workspace::einn),
-      WorkspaceName(Workspace::askr),WorkspaceName(Workspace::smidja)});
-    sizeChoice=Choice("Panel proportions:",{"Keep current sizes","Equal panels","Wider first panel","Wider second panel"});
+    modeChoice=Choice(B_TRANSLATE_MARK("Workspace:"),{WorkspaceTitle(Workspace::tviskipt),WorkspaceTitle(Workspace::einn),
+      WorkspaceTitle(Workspace::askr),WorkspaceTitle(Workspace::smidja)});
+    sizeChoice=Choice(B_TRANSLATE_MARK("Panel proportions:"),{B_TRANSLATE("Keep current sizes"),B_TRANSLATE("Equal panels"),B_TRANSLATE("Wider first panel"),B_TRANSLATE("Wider second panel")});
     showInspector=new BCheckBox("show inspector",B_TRANSLATE("Show inspector"),nullptr);
     showBank = new BCheckBox("show action buttons", B_TRANSLATE("Show action buttons"),
                              new BMessage(kShowBankChanged));
     showCommand = new BCheckBox(B_TRANSLATE("Show command field"), nullptr);
     panelArrangement =
-        Choice("File panel arrangement:", {"Side by side", "Stacked"});
+        Choice(B_TRANSLATE_MARK("File panel arrangement:"), {B_TRANSLATE("Side by side"), B_TRANSLATE("Stacked")});
     bankZone =
-        Choice("Action buttons:", {"Below file panels", "Above file panels"});
+        Choice(B_TRANSLATE_MARK("Action buttons:"), {B_TRANSLATE("Below file panels"), B_TRANSLATE("Above file panels")});
     commandZone =
-        Choice("Command field:", {"Below file panels", "Above file panels"});
+        Choice(B_TRANSLATE_MARK("Command field:"), {B_TRANSLATE("Below file panels"), B_TRANSLATE("Above file panels")});
     commandZone->SetToolTip(B_TRANSLATE("This field runs a command in an external terminal. "
                            "Move the Listi CLI with its own position button."));
     previewZone =
-        Choice("Preview position:", {"After file panels", "Before file panels"});
+        Choice(B_TRANSLATE_MARK("Preview position:"), {B_TRANSLATE("After file panels"), B_TRANSLATE("Before file panels")});
     previewZone->SetToolTip(
         B_TRANSLATE("After means right (side by side) or bottom (stacked)."));
-    treeZone = Choice("Navigation sidebar side:",
-                      {"Left within panel", "Right within panel"});
-    filterZone = Choice("Name filter:", {"Above file list", "Below file list"});
+    treeZone = Choice(B_TRANSLATE_MARK("Navigation sidebar side:"),
+                      {B_TRANSLATE("Left within panel"), B_TRANSLATE("Right within panel")});
+    filterZone = Choice(B_TRANSLATE_MARK("Name filter:"), {B_TRANSLATE("Above file list"), B_TRANSLATE("Below file list")});
     const auto sidebarChoices = {SidebarModeLabel(SidebarMode::Hidden),
                                  SidebarModeLabel(SidebarMode::FolderTree),
                                  SidebarModeLabel(SidebarMode::Favorites),
                                  SidebarModeLabel(SidebarMode::ShortcutsAndTree),
                                  SidebarModeLabel(SidebarMode::Shelf),
                                  SidebarModeLabel(SidebarMode::RecentFolders)};
-    leftSidebar = Choice("Workbench first sidebar:", sidebarChoices);
-    rightSidebar = Choice("Workbench second sidebar:", sidebarChoices);
+    leftSidebar = Choice(B_TRANSLATE_MARK("Workbench first sidebar:"), sidebarChoices);
+    rightSidebar = Choice(B_TRANSLATE_MARK("Workbench second sidebar:"), sidebarChoices);
     adaptive =
         new BCheckBox("adaptive workspace",
                       B_TRANSLATE("Wrap full action buttons in narrow windows"), nullptr);
@@ -444,15 +444,16 @@ class WorkspaceEditor : public BWindow {
         B_TRANSLATE("Uses three columns and shorter button labels without moving panels."));
 
     auto page = new BGroupView(B_TRANSLATE("Modules"), B_VERTICAL);
-    auto choices = BLayoutBuilder::Group<>(page, B_VERTICAL, 8)
-                       .SetInsets(B_USE_WINDOW_SPACING)
-                       .AddGroup(B_HORIZONTAL, 15)
-                       .Add(showBank)
-                       .Add(showCommand)
-                       .Add(showInspector)
-                       .AddGlue()
-                       .End()
-                       .AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING);
+    // The grid builder points back to this one, so it must not be a temporary.
+    BLayoutBuilder::Group<> root(page, B_VERTICAL, 8);
+    root.SetInsets(B_USE_WINDOW_SPACING)
+        .AddGroup(B_HORIZONTAL, 15)
+        .Add(showBank)
+        .Add(showCommand)
+        .Add(showInspector)
+        .AddGlue()
+        .End();
+    auto choices = root.AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING);
     int32 row = 0;
     for (auto field : {modeChoice, sizeChoice, panelArrangement, bankZone, commandZone, previewZone,
                        treeZone, filterZone, leftSidebar, rightSidebar}) {
@@ -535,6 +536,8 @@ public:
         .Add(new BButton("remove selection action", B_TRANSLATE("Remove action"), new BMessage('uarm'))).AddGlue();
     tabs->AddTab(userPage);
     barEditor=new ToolbarEditor(layout,library);tabs->AddTab(barEditor);
+    // The view keeps its stable name; only the tab text is translated.
+    tabs->TabAt(tabs->CountTabs()-1)->SetLabel(B_TRANSLATE("Toolbars"));
     ShowAction();
     workspaceLabel = new BStringView("draft workspace",
                                      WorkspaceMenuLabel(layout.workspace));
@@ -614,8 +617,8 @@ public:
         fullBank->SetEnabled(!layout.toolbars.customized && layout.buttons);
         bankZone->SetEnabled(!layout.toolbars.customized);
         adaptive->SetEnabled(!layout.toolbars.customized);
-        status->SetText(barEditor->Creating() ? "New toolbar. Choose Create toolbar or Cancel new toolbar."
-                                             : "Toolbar draft. Save to apply, Cancel to discard.");
+        status->SetText(barEditor->Creating() ? B_TRANSLATE("New toolbar. Choose Create toolbar or Cancel new toolbar.")
+                                             : B_TRANSLATE("Toolbar draft. Save to apply, Cancel to discard."));
       } catch(const std::exception &e){status->SetText(e.what());}
       break;
     case 'uapk': {

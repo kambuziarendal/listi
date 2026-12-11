@@ -1,10 +1,19 @@
 VERSION := 0.38.2
 PUBLIC_PACKAGE_VERSION := 0.38.2-1
-.PHONY: all test audit audit-transfer audit-sanitize fuzz-parsers package clean
+.PHONY: all catkeys check-catkeys test audit audit-transfer audit-sanitize fuzz-parsers package clean
 all:
 	$(MAKE) -C src
 test:
 	$(MAKE) -C src listi-self-test
+# Native only: regenerate the translation template, or verify it is current.
+catkeys:
+	$(MAKE) -C src listi-catkeys
+check-catkeys:
+	mkdir -p build
+	$(MAKE) -C src listi-catkeys CATKEYS_OUT=../build/en.catkeys
+	sort build/en.catkeys > build/en.catkeys.new
+	sort locales/en.catkeys | diff - build/en.catkeys.new
+	linkcatkeys -s x-vnd.Listi -l en -o build/en.catalog build/en.catkeys
 audit: all
 	python3 tests/run-native-audit.py $(TESTS)
 # Standalone POSIX fixture; does not replace the native Haiku audit.

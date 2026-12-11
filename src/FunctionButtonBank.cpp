@@ -45,14 +45,14 @@ void FunctionButtonBank::SetActions(const std::vector<int32> &actions,
       continue;
     const auto &action = kWorkspaceActions[id];
     fMenu.AddFunctionAction(action);
-    BString label(action.label);
+    BString label(ActionText(action.label));
     if (!compact && action.message != kNone && *action.shortcut)
       label << " [" << action.shortcut << "]";
     auto button = new ShortcutButton(label, new BMessage(action.message));
-    BString hint("Command+");
-    hint << action.shortcut
-         << " (normally Alt). File shortcuts apply outside text fields.";
-    button->SetToolTip(*action.shortcut ? hint.String() : action.description);
+    BString hint(B_TRANSLATE(
+        "Command+%shortcut% (normally Alt). File shortcuts apply outside text fields."));
+    hint.ReplaceFirst("%shortcut%", action.shortcut);
+    button->SetToolTip(*action.shortcut ? hint.String() : ActionText(action.description));
     button->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     fGrid->GridLayout()->AddView(button, index % columns, index / columns);
     ++index;
@@ -87,12 +87,18 @@ void FunctionButtonBank::LabelTransfers() {
         leaf << "…";
       }
       label << ' ' << fArrow.c_str() << ' ' << leaf;
-      hint << B_TRANSLATE(" to ") << (fFolder.empty() ? "other panel (no folder)" : fFolder.c_str());
+      BString sentence(B_TRANSLATE("%action% to %folder%"));
+      sentence.ReplaceFirst("%action%", hint);
+      sentence.ReplaceFirst("%folder%", fFolder.empty()
+          ? B_TRANSLATE("other panel (no folder)") : fFolder.c_str());
+      hint = sentence;
     }
     const char *shortcut = what == kCopy ? "Shift+C" : "M";
     if (!fCompact && fArrow.empty())
       label << " [" << shortcut << "]";
-    hint << "\nCommand+" << shortcut << " (normally Alt)";
+    BString keys(B_TRANSLATE("Command+%shortcut% (normally Alt)"));
+    keys.ReplaceFirst("%shortcut%", shortcut);
+    hint << "\n" << keys;
     button->SetLabel(label);
     button->SetToolTip(hint.String());
   }

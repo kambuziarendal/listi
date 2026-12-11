@@ -9,16 +9,36 @@ Listi uses Haiku's native localization system (catkeys).
 3. Replace the fourth column (initially identical to the first) with your translation.
 4. Submit a pull request with your catkeys file.
 
-## Building with translations
+## Trying a translation
 
-The build system picks up all `.catkeys` files in `locales/`. Run `make` as usual.
+Packages do not install catalogs yet. To try one on Haiku:
+
+```
+mkdir -p ~/config/non-packaged/data/locale/catalogs/x-vnd.Listi
+linkcatkeys -s x-vnd.Listi -l nb \
+    -o ~/config/non-packaged/data/locale/catalogs/x-vnd.Listi/nb.catalog locales/nb.catkeys
+```
+
+Restart Listi with that language preferred in Locale preferences. Not every
+string is translatable yet.
 
 ## Updating the template
 
-After adding new translatable strings, regenerate the English template:
+After adding or changing translatable strings, run on Haiku:
 
 ```
-make -C src catkeys
+make catkeys
+make check-catkeys
 ```
 
-This updates `locales/en.catkeys`. Merge new entries into existing translations.
+`make catkeys` rewrites `locales/en.catkeys`; commit it with the change and
+merge new entries into existing translations. `make check-catkeys` fails if the
+committed template is stale or cannot be linked into a catalog.
+
+## Rules for strings in code
+
+- Wrap whole sentences and use placeholders such as `%folder%`; do not join
+  translated fragments.
+- Keep view names, message fields, scripting values, stored values and log text
+  in English. For example, `WorkspaceName()` is the `hey` value and
+  `WorkspaceTitle()` is what users read.

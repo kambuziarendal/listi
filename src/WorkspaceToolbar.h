@@ -41,7 +41,8 @@ public:
 private:
   const std::vector<int32> &Actions() const;
   void BuildNamedBars();
-  std::vector<std::pair<BButton*,uint32>> transfers;
+  // Buttons with their shown label, which the destination arrow is added to.
+  std::vector<std::pair<BButton*,std::string>> transfers;
   std::string arrow, destination;
   bool narrowBars=false;
   BGroupView *zones[5];

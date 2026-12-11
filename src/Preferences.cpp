@@ -437,7 +437,7 @@ public:
     separateWindows->SetValue(p.separateWindows);
     folderOpening = new BPopUpMenu("folder opening");
     for (const char *label : Preferences::FolderOpeningLabels)
-      folderOpening->AddItem(new BMenuItem(label, nullptr));
+      folderOpening->AddItem(new BMenuItem(Preferences::FolderOpeningText(label), nullptr));
     folderOpening->ItemAt(p.folderOpening)->SetMarked(true);
     views.End()
         .Add(new BMenuField("external folders", B_TRANSLATE("Open external folders in:"), folderOpening))

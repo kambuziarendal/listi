@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "WorkspaceActions.h"
+#include <Catalog.h>
+// Explicit context: this header has no translation unit of its own.
+#define TOOLBAR_TEXT(text) B_TRANSLATE_CONTEXT(text, "ToolbarEditor")
+#define TOOLBAR_MARK(text) B_TRANSLATE_MARK_CONTEXT(text, "ToolbarEditor")
 #include "ViewVisibility.h"
 #include <Button.h>
 #include <CheckBox.h>
@@ -61,14 +65,16 @@ class ToolbarEditor : public BGroupView {
     }
   }
   static BMenuField *Field(const char *name) {
-    return new BMenuField(name,name,new BPopUpMenu(name));
+    return new BMenuField(name, B_TRANSLATE_NOCOLLECT_CONTEXT(name, "ToolbarEditor"),
+                          new BPopUpMenu(name));
   }
   static int Pick(BMenuField *f) {return f->Menu()->IndexOf(f->Menu()->FindMarked());}
   static void Clear(BMenuField *field, const char *emptyLabel) {
     while (auto *entry = field->Menu()->RemoveItem(int32(0)))
       delete entry;
     // Removing the marked item does not reset Haiku's displayed menu label.
-    field->MenuItem()->SetLabel(emptyLabel);
+    field->MenuItem()->SetLabel(
+        B_TRANSLATE_NOCOLLECT_CONTEXT(emptyLabel, "ToolbarEditor"));
   }
   void Option(BMenuField *f,const char *label,int index,int active,uint32 command=0) {
     auto message=new BMessage(command); message->AddInt32("index",index);
@@ -77,12 +83,13 @@ class ToolbarEditor : public BGroupView {
     if(index==active) entry->SetMarked(true);
   }
   std::string Label(int64 command) const {
-    if(command>=0 && command<WorkspaceLayout::ActionButtonCount) return kWorkspaceActions[command].label;
+    if(command>=0 && command<WorkspaceLayout::ActionButtonCount) return ActionText(kWorkspaceActions[command].label);
     for(const auto &a:actions) if(a.GetInt64("id",0)==command) return a.GetString("label","");
-    return "(Unavailable action)";
+    return TOOLBAR_TEXT("(Unavailable action)");
   }
   BButton *Button(const char *name,uint32 cmd) {
-    auto *button = new BButton(name, name, new BMessage(cmd));
+    auto *button = new BButton(name, B_TRANSLATE_NOCOLLECT_CONTEXT(name, "ToolbarEditor"),
+                               new BMessage(cmd));
     buttons.push_back(button);
     return button;
   }
@@ -90,7 +97,7 @@ class ToolbarEditor : public BGroupView {
     const std::string title = name->Text();
     if (title.empty() || title.size() > 80) {
       name->MakeFocus(true);
-      throw std::runtime_error("Enter a toolbar name of 1 to 80 bytes.");
+      throw std::runtime_error(TOOLBAR_TEXT("Enter a toolbar name of 1 to 80 bytes."));
     }
     bar.name = title;
     bar.dock = ToolbarDock(Pick(docks));
@@ -100,13 +107,13 @@ class ToolbarEditor : public BGroupView {
   bool EditButtons(NamedToolbar &bar, uint32 cmd) {
     const std::string label = alias->Text();
     if (label.size() > 80)
-      throw std::runtime_error("Labels may contain at most 80 bytes.");
+      throw std::runtime_error(TOOLBAR_TEXT("Labels may contain at most 80 bytes."));
     if (cmd == 'tbad') {
       int64 command = Pick(commands);
       if (command < 0)
-        throw std::runtime_error("Choose a command before adding a button.");
+        throw std::runtime_error(TOOLBAR_TEXT("Choose a command before adding a button."));
       if (bar.items.size() >= 64)
-        throw std::runtime_error("Maximum 64 buttons per toolbar.");
+        throw std::runtime_error(TOOLBAR_TEXT("Maximum 64 buttons per toolbar."));
       if (command >= WorkspaceLayout::ActionButtonCount)
         command = actions.at(command - WorkspaceLayout::ActionButtonCount).GetInt64("id", 0);
       item = bar.items.size();
@@ -137,31 +144,33 @@ class ToolbarEditor : public BGroupView {
 public:
   ToolbarEditor(WorkspaceLayout &l,const std::vector<BMessage> &a)
       : BGroupView("Toolbars",B_VERTICAL),layout(l),actions(a) {
-    bars=Field("Toolbar:");items=Field("Button:");commands=Field("Command:");
-    docks=Field("Dock:");destination=Field("Move button to:");
-    const char *locations[]={"Top","Bottom","Between panels","Left","Right"};
-    for(int i=0;i<5;++i) Option(docks,locations[i],i,0);
-    name=new BTextControl("toolbar name","Name:","",nullptr);
-    alias=new BTextControl("button label","Button label:","",nullptr);
-    shown=new BCheckBox("toolbar shown","Visible",nullptr);
+    bars=Field(TOOLBAR_MARK("Toolbar:"));items=Field(TOOLBAR_MARK("Button:"));commands=Field(TOOLBAR_MARK("Command:"));
+    docks=Field(TOOLBAR_MARK("Dock:"));destination=Field(TOOLBAR_MARK("Move button to:"));
+    const char *locations[]={TOOLBAR_MARK("Top"),TOOLBAR_MARK("Bottom"),
+      TOOLBAR_MARK("Between panels"),TOOLBAR_MARK("Left"),TOOLBAR_MARK("Right")};
+    for(int i=0;i<5;++i)
+      Option(docks,B_TRANSLATE_NOCOLLECT_CONTEXT(locations[i], "ToolbarEditor"),i,0);
+    name=new BTextControl("toolbar name",TOOLBAR_TEXT("Name:"),"",nullptr);
+    alias=new BTextControl("button label",TOOLBAR_TEXT("Button label:"),"",nullptr);
+    shown=new BCheckBox("toolbar shown",TOOLBAR_TEXT("Visible"),nullptr);
     existingActions = new BGroupView(B_VERTICAL, 3);
     BLayoutBuilder::Group<>(existingActions)
-      .AddGroup(B_HORIZONTAL,3).Add(Button("New toolbar",'tbne'))
-      .Add(Button("Update toolbar",'tbup')).Add(Button("Remove toolbar",'tbrm')).End()
-      .AddGroup(B_HORIZONTAL,3).Add(Button("Earlier toolbar",'tbpr')).Add(Button("Later toolbar",'tbnx')).End();
+      .AddGroup(B_HORIZONTAL,3).Add(Button(TOOLBAR_MARK("New toolbar"),'tbne'))
+      .Add(Button(TOOLBAR_MARK("Update toolbar"),'tbup')).Add(Button(TOOLBAR_MARK("Remove toolbar"),'tbrm')).End()
+      .AddGroup(B_HORIZONTAL,3).Add(Button(TOOLBAR_MARK("Earlier toolbar"),'tbpr')).Add(Button(TOOLBAR_MARK("Later toolbar"),'tbnx')).End();
     createActions = new BGroupView(B_HORIZONTAL, 3);
-    BLayoutBuilder::Group<>(createActions).Add(Button("Create toolbar", 'tbcr'))
-      .Add(Button("Cancel new toolbar", 'tbca')).AddGlue();
+    BLayoutBuilder::Group<>(createActions).Add(Button(TOOLBAR_MARK("Create toolbar"), 'tbcr'))
+      .Add(Button(TOOLBAR_MARK("Cancel new toolbar"), 'tbca')).AddGlue();
     transferActions = new BGroupView(B_HORIZONTAL, 3);
-    BLayoutBuilder::Group<>(transferActions).Add(destination).Add(Button("Move to toolbar",'tbmv'));
+    BLayoutBuilder::Group<>(transferActions).Add(destination).Add(Button(TOOLBAR_MARK("Move to toolbar"),'tbmv'));
     BLayoutBuilder::Group<>(this,B_VERTICAL,3).SetInsets(B_USE_WINDOW_SPACING)
       .Add(bars).Add(name)
       .AddGroup(B_HORIZONTAL,3).Add(docks).Add(shown).End()
       .Add(existingActions)
       .Add(items).Add(commands).Add(alias)
-      .AddGroup(B_HORIZONTAL,3).Add(Button("Add button",'tbad')).Add(Button("Relabel",'tblb'))
-      .Add(Button("Remove button",'tbdl')).End()
-      .AddGroup(B_HORIZONTAL,3).Add(Button("Earlier button",'tbip')).Add(Button("Later button",'tbin')).End()
+      .AddGroup(B_HORIZONTAL,3).Add(Button(TOOLBAR_MARK("Add button"),'tbad')).Add(Button(TOOLBAR_MARK("Relabel"),'tblb'))
+      .Add(Button(TOOLBAR_MARK("Remove button"),'tbdl')).End()
+      .AddGroup(B_HORIZONTAL,3).Add(Button(TOOLBAR_MARK("Earlier button"),'tbip')).Add(Button(TOOLBAR_MARK("Later button"),'tbin')).End()
       .Add(transferActions).Add(createActions).AddGlue();
     Reload();
   }
@@ -178,17 +187,17 @@ public:
     Listi::SetViewVisible(existingActions, !Creating());
     Listi::SetViewVisible(transferActions, !Creating());
     Listi::SetViewVisible(createActions, Creating());
-    Clear(bars, Creating() ? "New toolbar" : "No toolbars");
-    Clear(destination, "Choose toolbar");
-    Clear(items, "No buttons");
-    Clear(commands, "Choose command");
+    Clear(bars, Creating() ? TOOLBAR_MARK("New toolbar") : TOOLBAR_MARK("No toolbars"));
+    Clear(destination, TOOLBAR_MARK("Choose toolbar"));
+    Clear(items, TOOLBAR_MARK("No buttons"));
+    Clear(commands, TOOLBAR_MARK("Choose command"));
     for (size_t i = 0; i < preview.bars.size(); ++i) {
       Option(bars, preview.bars[i].name.c_str(), i, Creating() ? -1 : selected, 'tbsl');
       Option(destination, preview.bars[i].name.c_str(), i, selected);
     }
     const int command = Creating() ? -1 : 0;
     for (int i = 0; i < WorkspaceLayout::ActionButtonCount; ++i)
-      Option(commands, kWorkspaceActions[i].description, i, command);
+      Option(commands, ActionText(kWorkspaceActions[i].description), i, command);
     for (size_t i = 0; i < actions.size(); ++i)
       Option(commands, actions[i].GetString("label", ""), WorkspaceLayout::ActionButtonCount + i, command);
     if (!Creating() && preview.bars.empty()) {
@@ -220,7 +229,7 @@ public:
     if (cmd == 'tbne') {
       if (!Creating()) {
         if (preview.bars.size() >= 32)
-          throw std::runtime_error("Maximum 32 toolbars.");
+          throw std::runtime_error(TOOLBAR_TEXT("Maximum 32 toolbars."));
         newBar = NamedToolbar{Id(), "", ToolbarDock::Top, true, {}};
         previousItem = item;
         item = 0;
@@ -261,20 +270,20 @@ public:
     if (cmd == 'tbcr') {
       if (!Creating()) return false;
       if (all.size() >= 32)
-        throw std::runtime_error("Maximum 32 toolbars.");
+        throw std::runtime_error(TOOLBAR_TEXT("Maximum 32 toolbars."));
       ReadProperties(*newBar);
       selected = all.size();
       all.push_back(std::move(*newBar));
       newBar.reset();
     } else {
       if (all.empty())
-        throw std::runtime_error("Create a toolbar first.");
+        throw std::runtime_error(TOOLBAR_TEXT("Create a toolbar first."));
       if (!layout.toolbars.customized && cmd != 'tbup' &&
           (all[0].items.size() != preview.bars[0].items.size() ||
            !std::equal(all[0].items.begin(), all[0].items.end(), preview.bars[0].items.begin(),
                        [](const auto &a, const auto &b) { return a.command == b.command; }))) {
         Reload();
-        throw std::runtime_error("File actions changed. Select the button again.");
+        throw std::runtime_error(TOOLBAR_TEXT("File actions changed. Select the button again."));
       }
       auto &bar = all[selected];
       switch (cmd) {
@@ -294,7 +303,7 @@ public:
       case 'tbmv': {
         const int to = Pick(destination);
         if (bar.items.empty() || to < 0 || to == selected) return false;
-        if (all[to].items.size() >= 64) throw std::runtime_error("Target toolbar is full.");
+        if (all[to].items.size() >= 64) throw std::runtime_error(TOOLBAR_TEXT("Target toolbar is full."));
         all[to].items.push_back(bar.items[item]);
         bar.items.erase(bar.items.begin() + item);
         selected = to;

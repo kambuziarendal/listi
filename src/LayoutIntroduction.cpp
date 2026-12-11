@@ -23,10 +23,10 @@ namespace {
 constexpr uint32 kRaiseGuide = 'wgup', kPick = 'wgpk', kUse = 'wgus', kSkip = 'wgsk';
 struct Choice { Workspace layout; const char *description; };
 constexpr Choice choices[] = {
-    {Workspace::einn, "Browse one folder at a time in a single file panel."},
-    {Workspace::askr, "Choose a folder in the tree and browse its contents beside it."},
-    {Workspace::tviskipt, "Keep source and destination folders side by side for copying and moving."},
-    {Workspace::smidja, "Use two file panels with room for Search and Preview in the workbench."}
+    {Workspace::einn, B_TRANSLATE_MARK("Browse one folder at a time in a single file panel.")},
+    {Workspace::askr, B_TRANSLATE_MARK("Choose a folder in the tree and browse its contents beside it.")},
+    {Workspace::tviskipt, B_TRANSLATE_MARK("Keep source and destination folders side by side for copying and moving.")},
+    {Workspace::smidja, B_TRANSLATE_MARK("Use two file panels with room for Search and Preview in the workbench.")}
 };
 
 // A miniature panel map previews the structure without touching the owner.
@@ -89,17 +89,18 @@ public:
     for (const auto &choice : choices) {
       auto *pick = new BMessage(kPick);
       pick->AddInt32("workspace", int32(choice.layout));
-      auto *radio = new BRadioButton(WorkspaceName(choice.layout), WorkspaceName(choice.layout), pick);
+      auto *radio = new BRadioButton(WorkspaceName(choice.layout), WorkspaceTitle(choice.layout), pick);
       options->GroupLayout()->AddView(radio);
       if (chosen == choice.layout) {
         radio->SetValue(B_CONTROL_ON);
-        sample->SetMessage(choice.description);
+        sample->SetMessage(B_TRANSLATE_NOCOLLECT(choice.description));
       }
     }
     for (const char *label : Preferences::FolderOpeningLabels)
-      opening->AddItem(new BMenuItem(label, nullptr));
+      opening->AddItem(new BMenuItem(Preferences::FolderOpeningText(label), nullptr));
     opening->ItemAt(initial.folderOpening)->SetMarked(true);
-    for (const char *label : {"Keep layout sidebars", "Hidden", "Folder tree", "Shelf"})
+    for (const char *label : {B_TRANSLATE("Keep layout sidebars"), B_TRANSLATE("Hidden"),
+                              B_TRANSLATE("Folder tree"), B_TRANSLATE("Shelf")})
       sidebar->AddItem(new BMenuItem(label, nullptr));
     preview = new BCheckBox("preview", B_TRANSLATE("Preview"), nullptr);
     command = new BCheckBox("command", B_TRANSLATE("Command line"), nullptr);
@@ -122,7 +123,7 @@ public:
         .SetInsets(B_USE_WINDOW_SPACING)
         .Add(new ScrollableForm(form))
         .AddGroup(B_HORIZONTAL).AddGlue()
-        .Add(new BButton("skip layout", fresh ? "Skip" : "Cancel", new BMessage(kSkip)))
+        .Add(new BButton("skip layout", fresh ? B_TRANSLATE("Skip") : B_TRANSLATE("Cancel"), new BMessage(kSkip)))
         .Add(apply).End();
     AddShortcut(B_ESCAPE, B_NO_COMMAND_KEY, new BMessage(kSkip));
     apply->MakeDefault(true);
@@ -153,7 +154,7 @@ public:
         if (m->GetInt32("workspace", -1) == int32(choice.layout)) {
           chosen = choice.layout;
           RefreshTools();
-          sample->SetMessage(choice.description);
+          sample->SetMessage(B_TRANSLATE_NOCOLLECT(choice.description));
           break;
         }
       break;

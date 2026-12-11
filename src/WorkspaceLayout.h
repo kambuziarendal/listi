@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <Catalog.h>
 #include <Message.h>
 #include "ToolbarLayout.h"
 #include <cstddef>
@@ -32,16 +33,30 @@ inline const char *WorkspaceName(Workspace workspace) {
     return "Dual";
   }
 }
+// WorkspaceName() is the stable English value used by scripting and view names;
+// this is the same name as shown to the user.
+inline const char *WorkspaceTitle(Workspace workspace) {
+  switch (workspace) {
+  case Workspace::einn:
+    return B_TRANSLATE_CONTEXT("Single", "WorkspaceLayout");
+  case Workspace::askr:
+    return B_TRANSLATE_CONTEXT("Tree", "WorkspaceLayout");
+  case Workspace::smidja:
+    return B_TRANSLATE_CONTEXT("Workbench", "WorkspaceLayout");
+  default:
+    return B_TRANSLATE_CONTEXT("Dual", "WorkspaceLayout");
+  }
+}
 inline const char *WorkspaceMenuLabel(Workspace workspace) {
   switch (workspace) {
   case Workspace::einn:
-    return "Single: simple single-panel browsing";
+    return B_TRANSLATE_CONTEXT("Single: simple single-panel browsing", "WorkspaceLayout");
   case Workspace::askr:
-    return "Tree: folder tree and file list";
+    return B_TRANSLATE_CONTEXT("Tree: folder tree and file list", "WorkspaceLayout");
   case Workspace::smidja:
-    return "Workbench: two panels with more tools";
+    return B_TRANSLATE_CONTEXT("Workbench: two panels with more tools", "WorkspaceLayout");
   default:
-    return "Dual: side-by-side file panels";
+    return B_TRANSLATE_CONTEXT("Dual: side-by-side file panels", "WorkspaceLayout");
   }
 }
 constexpr int32 MillerMode = 4;
@@ -50,9 +65,15 @@ constexpr int32 ViewModeCount = 6;
 // A recursive scan is explicitly requested, not restored as a folder default.
 constexpr int32 FlatMode = ViewModeCount;
 inline const char *ViewModeLabel(int32 mode) {
-  static const char *const labels[] = {"Details", "Icons", "Large icons",
-                                       "Thumbnails", "Miller columns", "Mini icons", "Flat View"};
-  return mode >= 0 && mode <= FlatMode ? labels[mode] : "Details";
+  static const char *const labels[] = {
+      B_TRANSLATE_CONTEXT("Details", "WorkspaceLayout"),
+      B_TRANSLATE_CONTEXT("Icons", "WorkspaceLayout"),
+      B_TRANSLATE_CONTEXT("Large icons", "WorkspaceLayout"),
+      B_TRANSLATE_CONTEXT("Thumbnails", "WorkspaceLayout"),
+      B_TRANSLATE_CONTEXT("Miller columns", "WorkspaceLayout"),
+      B_TRANSLATE_CONTEXT("Mini icons", "WorkspaceLayout"),
+      B_TRANSLATE_CONTEXT("Flat View", "WorkspaceLayout")};
+  return mode >= 0 && mode <= FlatMode ? labels[mode] : labels[0];
 }
 
 // Persisted sidebar mode IDs. Append new modes without reordering.
@@ -73,17 +94,17 @@ inline bool SidebarHasTree(SidebarMode mode) {
 inline const char *SidebarModeLabel(SidebarMode mode) {
   switch (mode) {
   case SidebarMode::FolderTree:
-    return "File tree";
+    return B_TRANSLATE_CONTEXT("File tree", "WorkspaceLayout");
   case SidebarMode::Favorites:
-    return "Shortcuts";
+    return B_TRANSLATE_CONTEXT("Shortcuts", "WorkspaceLayout");
   case SidebarMode::ShortcutsAndTree:
-    return "Shortcuts above tree";
+    return B_TRANSLATE_CONTEXT("Shortcuts above tree", "WorkspaceLayout");
   case SidebarMode::Shelf:
-    return "Shelf";
+    return B_TRANSLATE_CONTEXT("Shelf", "WorkspaceLayout");
   case SidebarMode::RecentFolders:
-    return "Recent folders";
+    return B_TRANSLATE_CONTEXT("Recent folders", "WorkspaceLayout");
   default:
-    return "Hidden";
+    return B_TRANSLATE_CONTEXT("Hidden", "WorkspaceLayout");
   }
 }
 

@@ -2,6 +2,7 @@
 #pragma once
 #include "WorkspaceLayout.h"
 #include "PaneSort.h"
+#include <Catalog.h>
 #include <optional>
 #include <Font.h>
 #include <InterfaceDefs.h>
@@ -167,7 +168,12 @@ struct Preferences : WorkspaceLayout {
   BFont font = *be_plain_font;
   enum FolderOpening : int32 { NewWindow, NewTab, Ask };
   inline static constexpr const char *FolderOpeningLabels[] = {
-      "Independent window", "Folder tab", "Ask each time"};
+      B_TRANSLATE_MARK_CONTEXT("Independent window", "FolderOpening"),
+      B_TRANSLATE_MARK_CONTEXT("Folder tab", "FolderOpening"),
+      B_TRANSLATE_MARK_CONTEXT("Ask each time", "FolderOpening")};
+  static const char *FolderOpeningText(const char *label) {
+    return B_TRANSLATE_NOCOLLECT_CONTEXT(label, "FolderOpening");
+  }
   FolderOpening folderOpening = NewWindow;
   bool separateWindows = true;
   bool embeddedPlayback = true;
