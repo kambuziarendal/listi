@@ -292,7 +292,7 @@ class MainWindow : public Listi::WorkingWindow {
     if (linked->Active()) linked->Update(panes, ActiveTabs(), LinkableWorkspace());
     // Wait for the initial folder read so its progress does not erase the notice.
     if (!detachedWorkNotice.empty() && !panes[0]->IsScanning()) {
-      panes[0]->ShowStatus(detachedWorkNotice.c_str());
+      panes[0]->ShowNotice(detachedWorkNotice.c_str());
       detachedWorkNotice.clear();
     }
     for (int side = 0; side < 2; ++side) {

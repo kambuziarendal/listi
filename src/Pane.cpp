@@ -823,6 +823,11 @@ void Pane::SetStatus(const char *text) {
   if (!navigationFailed)
     status->SetMessage(text);
 }
+void Pane::ShowNotice(const char *text) {
+  notice = text;
+  noticeSummary.clear();
+  SendSelection(false);
+}
 void Pane::RejectAddress(const char *text) {
   // No scan was started: the existing rows and destination are still current.
   edit->SetText(LocationLabel().c_str());
@@ -957,6 +962,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   }
   ClearFolderTotals();
   if (!refresh) {
+    notice.clear();
     selectionHistory = {};
     static std::atomic<int64> nextIntent{0};
     navigationIntent = ++nextIntent;
@@ -1084,7 +1090,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   }
   SetDisplayMode(LocationMode());
   navigationFailed = false;
-  SetStatus(B_TRANSLATE("Reading directory..."));
+  SetStatus(notice.empty() ? B_TRANSLATE("Reading directory...") : notice.c_str());
   BMessage m(kScan);
   m.AddString("path", path);
   m.AddInt64("serial", serial);
@@ -1324,7 +1330,13 @@ void Pane::SendSelection(bool gesture) {
   }
   if (!einn && !nameFilter.Error().empty())
     s = nameFilter.Error().c_str();
-  SetStatus(s);
+  if (!notice.empty() && !scanning) {
+    if (noticeSummary.empty())
+      noticeSummary = s.String();
+    else if (noticeSummary != s.String())
+      notice.clear();
+  }
+  SetStatus(notice.empty() ? s.String() : notice.c_str());
   if (!navigationFailed && summary.selected) {
     BString tip(s);
     if (summary.files && !summary.overflow)

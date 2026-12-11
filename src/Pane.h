@@ -124,6 +124,8 @@ public:
   void ShowMediaHint(bool allowed);
   int64 MediaHintRevision() const;
   void ShowStatus(const char *text) { SetStatus(text); }
+  // Stays through refreshes of the folder until its summary or location changes.
+  void ShowNotice(const char *text);
   void RequestVisibleIcon(PaneEntry &);
   PaneSort Sorting();
   void Sort(PaneSort);
@@ -246,6 +248,7 @@ private:
   BButton *clearFilter, *clearEmptyFilter;
   WrappedLabel *status;
   bool navigationFailed = false;
+  std::string notice, noticeSummary;
   void SetFilterEmptyState(bool noMatches);
   void SetStatus(const char *);
   void SetNavigationError(const char *);
