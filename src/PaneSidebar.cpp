@@ -284,7 +284,7 @@ void PaneSidebar::AddSidebarModes(BMenu &choices, bool menuField) {
     auto message = new BMessage(kSidebarMode);
     message->AddInt32("mode", static_cast<int32>(option));
     auto item = new BMenuItem(option == SidebarMode::Hidden && !menuField
-                                  ? "Hide sidebar"
+                                  ? B_TRANSLATE("Hide sidebar")
                                   : SidebarModeLabel(option),
                               message);
     item->SetTarget(&pane);

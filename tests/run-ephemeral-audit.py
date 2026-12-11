@@ -240,6 +240,9 @@ def audit(args, output, ssh, archive):
         remote += "; " + shlex.join(["make", f"-j{args.jobs}", "audit",
                                      "TESTS=" + " ".join(args.tests)])
     run_guest_phase(ssh, remote, output / "audit.log")
+    if not args.preflight:
+        run_guest_phase(ssh, "set -eu; cd ~/listi-ephemeral; make check-catkeys",
+                        output / "catkeys.log")
 
     if args.qualify_package:
         lines = (output / "audit.log").read_text().splitlines()

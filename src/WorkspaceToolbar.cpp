@@ -66,10 +66,9 @@ void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char 
   this->arrow = available ? arrow : "";
   this->destination = available && destination ? destination : "";
   for (auto &entry : transfers) {
-    const auto base = entry.first->Name();
-    auto label = std::string(base) + (available ? std::string(" ") + arrow : "");
+    auto label = entry.second + (available ? std::string(" ") + arrow : "");
     entry.first->SetLabel(label.c_str());
-    entry.first->SetToolTip(available ? destination : "No opposite file panel");
+    entry.first->SetToolTip(available ? destination : B_TRANSLATE("No opposite file panel"));
     entry.first->SetEnabled(available);
   }
   fBank->SetDestination(available ? arrow : "", available && destination ? destination : "");
@@ -126,10 +125,11 @@ void WorkspaceToolbar::BuildNamedBars() {
     for (const auto &item:bar.items) {
       BMessage command;
       std::string label=item.label;
+      std::string shown=item.label;
       if (item.command>=0 && item.command<WorkspaceLayout::ActionButtonCount) {
         const auto &builtIn=kWorkspaceActions[item.command];
         command.what=builtIn.message;
-        if(label.empty()) label=builtIn.label;
+        if(label.empty()) { label=builtIn.label; shown=ActionText(builtIn.label); }
       } else {
         auto found=std::find_if(library.begin(),library.end(),[&](const auto &action){
           return action.GetInt64("id",0)==item.command;
@@ -137,13 +137,13 @@ void WorkspaceToolbar::BuildNamedBars() {
         if(found==library.end()) continue;
         command.what=kSendSelection;
         command.AddMessage("configured",&*found);
-        if(label.empty()) label=found->GetString("label","");
+        if(label.empty()) label=shown=found->GetString("label","");
       }
-      auto button=new ShortcutButton(label.c_str(),label.c_str(),new BMessage(command));
+      auto button=new ShortcutButton(label.c_str(),shown.c_str(),new BMessage(command));
       if(command.what==kCopy || command.what==kMove) {
-        transfers.emplace_back(button,command.what);
+        transfers.emplace_back(button,shown);
         button->SetEnabled(!arrow.empty());
-        if(!arrow.empty()) button->SetLabel((label+" "+arrow).c_str());
+        if(!arrow.empty()) button->SetLabel((shown+" "+arrow).c_str());
         button->SetToolTip(destination.c_str());
       }
       int columns=column?1:(narrowBars?2:6);

@@ -30,11 +30,19 @@ LOCALES = en
 DEVEL_DIRECTORY := $(shell findpaths -r makefile_engine B_FIND_PATH_DEVELOP_DIRECTORY)
 include $(DEVEL_DIRECTORY)/etc/makefile-engine
 
-CATKEYS_DIR = ../locales
-.PHONY: catkeys
-catkeys:
-	mkdir -p $(CATKEYS_DIR)
-	collectcatkeys -s application/x-vnd.Listi -w -o $(CATKEYS_DIR)/en.catkeys $(SRCS)
+# The engine's own catkeys target cannot be used here: it preprocesses all
+# sources as one unit, so contexts and header strings would not match what each
+# object file looks up at run time. Preprocess every source on its own instead.
+CATKEYS_OUT ?= ../locales/en.catkeys
+.PHONY: listi-catkeys
+listi-catkeys: ../build/ListiBuildIdentity.h
+	mkdir -p $(OBJ_DIR)
+	: > $(OBJ_DIR)/Listi.pre
+	for source in $(filter %.cpp,$(SRCS)); do \
+		$(CC) -E -P -x c++ $(INCLUDES) $(CFLAGS) -DB_COLLECTING_CATKEYS $$source \
+			>> $(OBJ_DIR)/Listi.pre || exit 1; \
+	done
+	collectcatkeys -w -s x-vnd.Listi -o $(CATKEYS_OUT) $(OBJ_DIR)/Listi.pre
 
 HISTORY_HELPER_OBJECTS := $(addprefix $(OBJ_DIR)/, AutomaticHistoryHelper.o \
 	AutomaticHistoryTile.o HistorySettings.o AutomaticHistoryLaunch.o FolderHistory.o \

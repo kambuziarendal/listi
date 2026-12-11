@@ -16,6 +16,10 @@
 #include "OperationQueue.h"
 #include "PropertiesWindow.h"
 #include "VirtualFile.h"
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PaneCommands"
 
 namespace {
 constexpr uint32 kPreviewPattern = 'sppv';
@@ -76,7 +80,7 @@ bool Pane::CanSelectDngFamily() const {
 void Pane::SelectDngFamily() {
   const auto *image = SelectedFamilyImage();
   if (!image) {
-    SetStatus("Select one local DNG or JPEG file. Selection unchanged.");
+    SetStatus(B_TRANSLATE("Select one local DNG or JPEG file. Selection unchanged."));
     return;
   }
 
@@ -97,11 +101,11 @@ void Pane::SelectDngFamily() {
   }
 
   if (fromJpeg && rawCount != 1) {
-    SetStatus("Expected exactly one visible same-stem DNG. Selection unchanged.");
+    SetStatus(B_TRANSLATE("Expected exactly one visible same-stem DNG. Selection unchanged."));
     return;
   }
   if (paths.size() == 1) {
-    SetStatus("No visible JPEG or XMP companions. Selection unchanged.");
+    SetStatus(B_TRANSLATE("No visible JPEG or XMP companions. Selection unchanged."));
     return;
   }
   entries.SetSelection(paths, image->path);
@@ -140,7 +144,7 @@ void Pane::RestorePreviousSelection() {
       Listi::InterruptedVolumes().ContainsDevice(folderIdentity.first) ||
       Listi::InterruptedVolumes().Contains(path.String()) ||
       !Listi::SameSearchEntry({path.String(), folderIdentity.first, folderIdentity.second})) {
-    SetStatus("Previous selection unavailable. Selection unchanged.");
+    SetStatus(B_TRANSLATE("Previous selection unavailable. Selection unchanged."));
     return;
   }
   std::vector<std::string> matches;
@@ -154,7 +158,7 @@ void Pane::RestorePreviousSelection() {
       matches.push_back(row->path);
   }
   if (matches.empty()) {
-    SetStatus("No previous entries are still visible and unchanged. Selection unchanged.");
+    SetStatus(B_TRANSLATE("No previous entries are still visible and unchanged. Selection unchanged."));
     return;
   }
   selectionHistory.previous.clear();
@@ -173,9 +177,9 @@ bool Pane::HandleSelectionCommand(const BMessage &request, InlineAction &prompt,
         request.GetInt64("revision", -1) != SelectionRevision() ||
         std::string_view(request.GetString("filter", "")) != filter->Text() ||
         request.GetInt32("filterMode", -1) != static_cast<int32>(FilterMode())) {
-      SetStatus("The panel or filter changed. Selection unchanged.");
+      SetStatus(B_TRANSLATE("The panel or filter changed. Selection unchanged."));
     } else if (!entries.SelectFilteredLocal(CurrentNameFilter())) {
-      SetStatus("No selectable local matches. Filter and selection unchanged.");
+      SetStatus(B_TRANSLATE("No selectable local matches. Filter and selection unchanged."));
     } else {
       filter->SetText("");
       ApplyFilter();
@@ -192,8 +196,9 @@ bool Pane::HandleSelectionCommand(const BMessage &request, InlineAction &prompt,
       SendSelection();
     else
       PostMainWindowNotice(
+          B_TRANSLATE(
           "Choose a file with a filename extension. Only visible files of that "
-          "type are selected; folders and links are excluded.");
+          "type are selected; folders and links are excluded."));
     return true;
   case kSelectDngFamily:
     SelectDngFamily();
@@ -226,39 +231,40 @@ size_t Pane::MatchPattern(const char *pattern, bool apply) {
 void Pane::SelectByPattern(const BMessage &request, InlineAction &prompt,
                            OperationQueue &queue) {
   const int64 revision = SelectionRevision();
-  const char *busy = "Finish or cancel the open question first.";
+  const char *busy = B_TRANSLATE("Finish or cancel the open question first.");
   if (request.what == kSelectPattern) {
     if (revision < 0) {
-      SetStatus("Load a folder before selecting by pattern.");
+      SetStatus(B_TRANSLATE("Load a folder before selecting by pattern."));
       return;
     }
     BMessage preview(kPreviewPattern);
     preview.AddInt32("pane", id);
     preview.AddInt64("revision", revision);
     if (!prompt.Ask(
-            "Match visible names, including folders. Use * or ? (case-sensitive).",
-            "Preview", preview, "*"))
+            B_TRANSLATE("Match visible names, including folders. Use * or ? (case-sensitive)."),
+            B_TRANSLATE("Preview"), preview, "*"))
       queue.ErrorInfo(busy);
     return;
   }
   if (revision < 0 || request.GetInt32("pane", -1) != id ||
       request.GetInt64("revision", -1) != revision) {
-    SetStatus("Panel contents changed. Start Select by pattern again.");
+    SetStatus(B_TRANSLATE("Panel contents changed. Start Select by pattern again."));
     return;
   }
   const char *pattern = request.GetString("name", "");
   const bool apply = request.what == Listi::kApplyPattern;
   const size_t count = MatchPattern(pattern, apply);
   if (count == 0) {
-    SetStatus("0 matches. Selection unchanged.");
+    SetStatus(B_TRANSLATE("0 matches. Selection unchanged."));
   } else if (!apply) {
     BMessage accepted(request);
     accepted.what = Listi::kApplyPattern;
-    auto question =
-        std::to_string(count) +
-        (count == 1 ? " visible entry matches " : " visible entries match ") +
-        pattern + ". Replace the selection?";
-    if (!prompt.Ask(question.c_str(), "Select", accepted))
+    BString question(count == 1
+        ? B_TRANSLATE("1 visible entry matches %pattern%. Replace the selection?")
+        : B_TRANSLATE("%count% visible entries match %pattern%. Replace the selection?"));
+    question.ReplaceFirst("%count%", std::to_string(count).c_str());
+    question.ReplaceFirst("%pattern%", pattern);
+    if (!prompt.Ask(question.String(), B_TRANSLATE("Select"), accepted))
       queue.ErrorInfo(busy);
   }
 }
@@ -269,23 +275,23 @@ bool Pane::HandleOpenCommand(
   const char *missingSelection;
   switch (action) {
   case kFileTypeIcon:
-    missingSelection = "Select one local file or folder.";
+    missingSelection = B_TRANSLATE("Select one local file or folder.");
     break;
   case kHexView:
-    missingSelection = "Select one local regular file for Hex view.";
+    missingSelection = B_TRANSLATE("Select one local regular file for Hex view.");
     break;
   case kOpenWith:
-    missingSelection = "Select one local file for Open with.";
+    missingSelection = B_TRANSLATE("Select one local file for Open with.");
     break;
   case kProperties:
-    missingSelection = "Select one local file or folder for Properties.";
+    missingSelection = B_TRANSLATE("Select one local file or folder for Properties.");
     break;
   case kPreviewOtherPanel:
   case kView:
   case kEdit:
   case kEditExternally:
   case kOpenSystem:
-    missingSelection = "Select exactly one file.";
+    missingSelection = B_TRANSLATE("Select exactly one file.");
     break;
   default:
     return false;
@@ -304,13 +310,13 @@ bool Pane::HandleOpenCommand(
     BMessage refs(B_REFS_RECEIVED);
     if (path.front() != '/' || Listi::IsVirtual(path) || !entry.Exists() ||
         entry.IsSymLink() || entry.GetRef(&ref) != B_OK) {
-      PostMainWindowNotice("Choose a local file or folder, not a symbolic link.");
+      PostMainWindowNotice(B_TRANSLATE("Choose a local file or folder, not a symbolic link."));
     } else {
       status_t status = refs.AddRef("refs", &ref);
       if (status == B_OK)
         status = be_roster->Launch("application/x-vnd.haiku-filetypes", &refs);
       if (status != B_OK && status != B_ALREADY_RUNNING)
-        PostMainWindowNotice("Could not open Haiku FileTypes for this item.");
+        PostMainWindowNotice(B_TRANSLATE("Could not open Haiku FileTypes for this item."));
     }
   } else if (action == kHexView) {
     try {

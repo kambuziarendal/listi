@@ -447,5 +447,5 @@ void MainWindowMenu::ClearFunctionActions() {
 }
 
 void MainWindowMenu::AddFunctionAction(const WorkspaceAction &action) {
-  AddCommand(compactActions, action.description, action.message);
+  AddCommand(compactActions, ActionText(action.description), action.message);
 }
