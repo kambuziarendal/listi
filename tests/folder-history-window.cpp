@@ -189,6 +189,10 @@ int main() {
     BWindow *result = nullptr;
     assert(Wait(window, [&] { return (result = FindWindow(app, "Compare with current")) != nullptr; }));
     assert(result->Lock());
+    // Show() returns before the window thread has done the first layout pass, so
+    // this thread can lock first and see both columns at the same position. Run
+    // that pending pass (a no-op if already done); drawing never precedes it.
+    result->Layout(false);
     auto *left = dynamic_cast<BTextView *>(result->FindView("saved text"));
     auto *right = dynamic_cast<BTextView *>(result->FindView("current text"));
     assert(left && right && !left->IsEditable() && !right->IsEditable());
