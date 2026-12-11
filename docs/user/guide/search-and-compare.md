@@ -93,7 +93,7 @@ Select a local regular file and choose its format explicitly: **Listi > Panels a
 
 To use text already on the system clipboard, open the intended local working folder and choose **Listi > Panels and folders > Paste paths as panel…**. Relative paths use that folder. For a terminal pipeline, use `listi-paths` for line-separated names or `find . -type f -print0 | listi-paths -0` for NUL-terminated names. Relative paths then use the sender’s working directory, not the displayed folder. These commands list references; they do not copy the files.
 
-In **Smiðja**, **Listi > Find files** (Command+Shift+F) opens **Search** in the active panel. Enter a name fragment and press Enter. Click **Files** to return to the same file list, then **Search** to resume without restarting. **Quick view** opens **Preview** in the opposite panel. Close a tool with **×**; closing the last tool removes the tab row. Outside Smiðja, Find files still opens its own window.
+In **Workbench**, **Listi > Find files** (Command+Shift+F) opens **Search** in the active panel. Enter a name fragment and press Enter. Click **Files** to return to the same file list, then **Search** to resume without restarting. **Quick view** opens **Preview** in the opposite panel. Close a tool with **×**; closing the last tool removes the tab row. Outside Workbench, Find files still opens its own window.
 
 Select one local regular file and choose **Listi > Search > Find similar files…** to
 open **Find files > Query builder**. The draft uses its stored MIME type,
@@ -117,7 +117,7 @@ dates. “Last year” means the previous local calendar year, not the last 365 
 Type comes from indexed MIME metadata, not the filename extension. The resulting
 BFS formula and file filters can also be edited in the normal search controls.
 
-In the Find files window or Smiðja Search panel, open **Saved searches** and turn on **Remember recent searches** to keep the last 12 distinct searches in one shared list. Choose a recent search to restore its folder and criteria, then press **Search** to run it. Recording is off by default. Turning it off keeps existing entries; **Clear search history** removes them without affecting named searches.
+In the Find files window or Workbench Search panel, open **Saved searches** and turn on **Remember recent searches** to keep the last 12 distinct searches in one shared list. Choose a recent search to restore its folder and criteria, then press **Search** to run it. Recording is off by default. Turning it off keeps existing entries; **Clear search history** removes them without affecting named searches.
 
 **Listi > Find files** combines a name fragment or BFS formula with extension,
 size and date criteria. Saved searches store criteria, not copies of results.

@@ -2,10 +2,10 @@
 
 | In Listi | What it means |
 | --- | --- |
-| Einn | Icelandic for “one.” A compact workspace with one file panel. |
-| Askr | “Ash tree.” A folder tree beside one file list. |
-| Tvískipt | “Divided in two.” Two file panels side by side so you can see both ends of a transfer. |
-| Smiðja | “Workshop” or “smithy.” A two-panel workbench where tools such as Search and Preview can open alongside files. |
+| Single | A compact workspace with one file panel. Called Einn in the 6731 test package and earlier. |
+| Tree | A folder tree beside one file list. Formerly Askr. |
+| Dual | Two file panels side by side so you can see both ends of a transfer. Formerly Tvískipt. |
+| Workbench | A two-panel workbench where tools such as Search and Preview can open alongside files. Formerly Smiðja. |
 | Workspace | A layout of panels and tools, not a Haiku virtual desktop or a separate collection of files. [Compare layouts](guide/windows-layouts-tabs.md#choose-a-workspace). |
 | Panel; active lister | A panel shows files from one location. The active panel is the one you are working in. **Listi > Terminal here > Active lister** opens its shell. The UI uses “pane” in a few view settings. |
 | Source; destination | For a direct copy, the source is the active panel and the destination is the other one. Clipboard Paste instead uses the active folder as its destination. |

@@ -39,38 +39,40 @@ active file panel of another window. The chooser shows each window's name,
 ID and current writable local folder. Navigation after ordering the copy
 does not redirect it. Search results and virtual locations are not destinations.
 
-On a fresh installation, the optional setup previews **Einn**, **Askr**,
-**Tvískipt** and **Smiðja**. Choose visible tools and whether explicit external
+The 6731 test package and earlier use other layout names, and the screenshots below show them: Einn is now Single, Askr is Tree, Tvískipt is Dual and Smiðja is Workbench.
+
+On a fresh installation, the optional setup previews **Single**, **Tree**,
+**Dual** and **Workbench**. Choose visible tools and whether explicit external
 folder requests should open windows, add tabs or ask each time. Navigation
 within a panel is unchanged. **Apply setup** saves the choices; **Skip** or
 **Cancel** keeps the current settings. Reopen the setup through **Help > Layout
 introduction…**. Existing preferences are not reset on upgrade.
 
-Opening **Einn**, switching to it, or detaching a tab to it gives you a compact single-panel window. Resize it normally. Switching back in the same window restores the previous multi-panel frame. To save versions while Listi is closed, see [automatic folder history](folder-history.md#automatic-folder-history-optional). The helper remains off until you enable it in its settings.
+Opening **Single**, switching to it, or detaching a tab to it gives you a compact single-panel window. Resize it normally. Switching back in the same window restores the previous multi-panel frame. To save versions while Listi is closed, see [automatic folder history](folder-history.md#automatic-folder-history-optional). The helper remains off until you enable it in its settings.
 
 ## Choose a workspace
 
 Switch under **View > Workspace**. The examples below use the same project folders so you can compare what changes.
 
-![Einn showing the three files in Field notes](../../screenshots/workspace-einn.png)
+![Single showing the three files in Field notes](../../screenshots/workspace-einn.png)
 
-*Einn: use a single list when you only need one folder.*
+*Single: use a single list when you only need one folder.*
 
-![Askr with Field notes selected in the folder tree beside its file list](../../screenshots/askr.png)
+![Tree with Field notes selected in the folder tree beside its file list](../../screenshots/askr.png)
 
-*Askr: switch between branches in the tree without losing sight of the project hierarchy.*
+*Tree: switch between branches in the tree without losing sight of the project hierarchy.*
 
-![Tvískipt with Field notes on the left and Publication on the right](../../screenshots/tviskipt.png)
+![Dual with Field notes on the left and Publication on the right](../../screenshots/tviskipt.png)
 
-*Tvískipt: keep source and destination in view. Here the Copy button names Publication as the destination.*
+*Dual: keep source and destination in view. Here the Copy button names Publication as the destination.*
 
-[![Smiðja with the src folder tree, tests in Flat View, a C++ header open for editing, two docked terminals and a Shelf title tab](../../screenshots/smidja.png)](../../screenshots/smidja.png)
+[![Workbench with the src folder tree, tests in Flat View, a C++ header open for editing, two docked terminals and a Shelf title tab](../../screenshots/smidja.png)](../../screenshots/smidja.png)
 
-*Smiðja at work on Listi itself: browse src on the left, scan tests in Flat View and edit the selected header in the Inspector. The terminals are open in src and tests; the Shelf shares the window stack. Select the image to see all 2560 × 1440 pixels.*
+*Workbench at work on Listi itself: browse src on the left, scan tests in Flat View and edit the selected header in the Inspector. The terminals are open in src and tests; the Shelf shares the window stack. Select the image to see all 2560 × 1440 pixels.*
 
 ## Folder tabs
 
-Each file panel has its own folder tabs, separate from the Files, Search and Preview tools in Smiðja. **Window > Folder tabs** opens a new tab in the selected folder (otherwise here), duplicates a tab with its current state, renames or moves it, closes it, or reopens the last tab closed in that panel. A single tab stays hidden unless **Always show folder tabs** is selected or the last closed tab can be reopened from the strip. The last file tab cannot be closed on its own; close the window instead.
+Each file panel has its own folder tabs, separate from the Files, Search and Preview tools in Workbench. **Window > Folder tabs** opens a new tab in the selected folder (otherwise here), duplicates a tab with its current state, renames or moves it, closes it, or reopens the last tab closed in that panel. A single tab stays hidden unless **Always show folder tabs** is selected or the last closed tab can be reopened from the strip. The last file tab cannot be closed on its own; close the window instead.
 
 Click a tab name to switch to it, or click its **×** to close that tab without switching first. The **…** menu shows tabs that do not fit and lets you reopen the last closed tab.
 
@@ -80,7 +82,7 @@ Click a tab name to switch to it, or click its **×** to close that tab without 
 
 While browsing files, use **Command+Option+T** for a new tab, **Command+Option+[** and **Command+Option+]** to cycle, and **Command+Option+W** to close a tab. Command+T and Command+Shift+T still open the terminal. The tab strip is for navigation, not a file-drop target: drop onto the file view of a real folder. Switching tabs does not redirect an already queued copy.
 
-**Window > Detach tab to Einn window** opens a compact single-panel window and moves the active tab, including its navigation history, filter, view and selection. If you detach the only tab, the original panel opens your home folder. The new window keeps its own queue and uses session-local layout preferences; its layout does not change the initial browser’s saved workspace. Right-click a folder tab to detach that specific tab or move it to the opposite file panel. **Window > Move tab to window** moves the active tab into the active file panel of the window you choose. The source window stays open, including any jobs running there. The CLI label identifies its owning tab; when you move that tab its CLI follows it without restarting the shell. A running file operation and the other panel’s CLI stay in the original window. You can switch the detached window from Einn to any other workspace. Closing the original window does not close a detached file window. Tabs belong to the current session unless you explicitly save their window in a working set.
+**Window > Detach tab to Single window** opens a compact single-panel window and moves the active tab, including its navigation history, filter, view and selection. If you detach the only tab, the original panel opens your home folder. The new window keeps its own queue and uses session-local layout preferences; its layout does not change the initial browser’s saved workspace. Right-click a folder tab to detach that specific tab or move it to the opposite file panel. **Window > Move tab to window** moves the active tab into the active file panel of the window you choose. The source window stays open, including any jobs running there. The CLI label identifies its owning tab; when you move that tab its CLI follows it without restarting the shell. A running file operation and the other panel’s CLI stay in the original window. You can switch the detached window from Single to any other workspace. Closing the original window does not close a detached file window. Tabs belong to the current session unless you explicitly save their window in a working set.
 
 ## Independent file windows
 
@@ -94,7 +96,7 @@ Right-click a folder and choose **Open in > New tab** to make that folder the ac
 
 ![Two Listi windows tiled side by side, each with its own title and menus](../../screenshots/tile.png)
 
-*Tile: keep both windows visible. Unlike Tvískipt, each side is a separate browser with its own operation queue.*
+*Tile: keep both windows visible. Unlike Dual, each side is a separate browser with its own operation queue.*
 
 From Terminal, use `/boot/system/apps/Listi --new-window [directory]`. Without a directory it opens the default location. In Preferences, the separate-window launch option controls whether launching Listi again from Tracker or Deskbar opens a browser; selecting an existing window only activates it.
 
@@ -138,7 +140,7 @@ still work without changing any settings.
   standard grid. Resizing does not choose another folder or file view. Stacked
   panels with a preview and both toolbars need more vertical space; side-by-side
   panels are a better fit for shorter screens.
-- **Askr and Smiðja sidebars:** right-click a sidebar or open **Sidebar** in the
+- **Tree and Workbench sidebars:** right-click a sidebar or open **Sidebar** in the
   panel's display menu to choose **File tree**, **Shortcuts**, **Shortcuts
   above tree**, **Shelf**, **Recent folders**, or **Hide sidebar**. To bring a hidden sidebar back
   in its last mode, right-click an empty area of the file panel and choose
@@ -150,7 +152,7 @@ still work without changing any settings.
   The **Shelf** sidebar shows the same references as the Shelf window. Drop
   files onto it, or right-click to add the selected files, remove a reference
   or open the Shelf window for transfer, archive and collection actions.
-- **Smiðja preview:** select a file to inspect an image, plain text, source
+- **Workbench preview:** select a file to inspect an image, plain text, source
   code, Markdown or HTML source, a PDF or EPUB page, or audio/video supported by the
   installed decoders. Use the page buttons for PDF and EPUB or **Play preview** for a
   media sample of up to 15 seconds. Selecting media does not start playback.

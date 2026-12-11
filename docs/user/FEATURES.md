@@ -14,18 +14,18 @@ Choose **View > Workspace**. Switching layouts keeps your locations, selections 
 
 | Choose | When you want to… |
 | --- | --- |
-| **Einn** | Open one folder in a compact window. Switch back to a larger workspace to recover its previous size. |
-| **Askr** | Keep a folder tree or shortcuts beside one file list. |
-| **Tvískipt** | Keep a source and a destination side by side. Tab changes which panel is active. |
-| **Smiðja** | Browse two locations with independent sidebars and tools such as search, Inspector or a shell. |
+| **Single** | Open one folder in a compact window. Switch back to a larger workspace to recover its previous size. |
+| **Tree** | Keep a folder tree or shortcuts beside one file list. |
+| **Dual** | Keep a source and a destination side by side. Tab changes which panel is active. |
+| **Workbench** | Browse two locations with independent sidebars and tools such as search, Inspector or a shell. |
 
-![A compact Einn window listing the Lunar atlas folder with its History (3) button](../screenshots/einn.png)
+![A compact Single window listing the Lunar atlas folder with its History (3) button](../screenshots/einn.png)
 
 *One folder, one window: the status line gives access to three saved versions.*
 
 **Choose what the folder shows.** Under **View > Active pane view**, use Details to sort a list, Thumbnails to browse pictures and supported local videos, or Miller columns to keep ancestor folders visible. Remember a view for a particular folder without changing the workspace default. Details loads large folders in batches, so you can navigate before every row appears.
 
-**Keep your place.** Each panel has its own Back and Forward history. Type a path, revisit Recent folders or choose a saved Place from Go. Duplicate, name or reorder folder tabs; reopen a closed tab at the tab strip. **Window > Detach tab to Einn window** moves the active tab to its own compact window. Open another browser with **Files > Windows > New window** or **Open in new window**. Name windows and switch among them in **Window > Open windows…**.
+**Keep your place.** Each panel has its own Back and Forward history. Type a path, revisit Recent folders or choose a saved Place from Go. Duplicate, name or reorder folder tabs; reopen a closed tab at the tab strip. **Window > Detach tab to Single window** moves the active tab to its own compact window. Open another browser with **Files > Windows > New window** or **Open in new window**. Name windows and switch among them in **Window > Open windows…**.
 
 **Reuse a setup.** A *working set* reopens selected windows with their folders and tabs: preview its contents before adding those windows to your desktop. A *workspace profile* saves an arrangement of tools, not open folders. Customize buttons, panel orientation, filters and sidebars, or use **Help > Layout introduction…** to choose a starting layout. [Workspace controls](guide/windows-layouts-tabs.md#custom-workspaces) · [Window and tab behavior](guide/windows-layouts-tabs.md#folder-tabs)
 
@@ -46,7 +46,7 @@ Type the start of a name to focus an entry; Space toggles selection. Filtered-ou
 
 ## Copy, move and recover
 
-1. In **Tvískipt**, open the destination on one side and select files on the other. **Copy to other panel** (Command+Shift+C) uses the target shown at the button. For another window, **Files > Transfer and clipboard > Copy to window…** lets you choose its writable local folder. Accepted jobs do not follow later navigation.
+1. In **Dual**, open the destination on one side and select files on the other. **Copy to other panel** (Command+Shift+C) uses the target shown at the button. For another window, **Files > Transfer and clipboard > Copy to window…** lets you choose its writable local folder. Accepted jobs do not follow later navigation.
 2. On a name conflict, choose for **this file** unless you explicitly apply the choice to the rest. **Keep both** proposes a numbered name when a local copy or move would replace an existing regular file. Dragging onto a highlighted local subfolder offers Copy or Move; clipboard Paste targets the active folder.
 3. Read the one-line result. **Listi > Operations > Details** shows paths and results; recent activity lists the newest event first with its time. Pause/resume, cancel a running or waiting job, or cancel the queue. Cancellation does not undo completed files.
 

@@ -89,18 +89,21 @@ package ID are `listi`.
 
 | Workspace | ASCII ID | Stored numeric value |
 |---|---|---|
-| Einn | `einn` | 1 |
-| Askr | `askr` | 2 |
-| Tvískipt | `tviskipt` | 0 |
-| Smiðja | `smidja` | 3 |
+| Single | `einn` | 1 |
+| Tree | `askr` | 2 |
+| Dual | `tviskipt` | 0 |
+| Workbench | `smidja` | 3 |
+
+Only the display names are English; stored IDs and numbers are unchanged.
 
 The native `Workspace` scripting property returns the display name. Scripts
-comparing that value must account for the 0.31.1 rename. The
+comparing that value must account for the 0.31.1 rename and for the change to
+Single, Tree, Dual and Workbench after the 6731 test package. The
 [native scripting guide](../user/SCRIPTING.md) shows how to
 address a window and read a panel's selected paths.
 
 Existing numeric workspace values and legacy settings aliases are retained.
-Unknown workspace values fall back to Tvískipt. The application signature is
+Unknown workspace values fall back to Dual. The application signature is
 `application/x-vnd.Listi` and the scripting suite is `suite/vnd.Listi`.
 
 ## Future architecture
