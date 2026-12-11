@@ -562,6 +562,13 @@ int main() {
   Check(status && std::string(status->Text()) ==
                       "File operations continue in the original window.",
         "detached window explains where file operations stayed");
+  moved.Files().Reload();
+  Check(std::string(status->Text()) == "File operations continue in the original window.",
+        "the explanation stays while the folder is being read again");
+  Ready(*detached);
+  Check(std::string(status->Text()) == "File operations continue in the original window." &&
+        moved.Files().SelectedPath() == (b/"two").string(),
+        "a folder refresh keeps the explanation and selection");
   auto *childCLI = dynamic_cast<TerminalPanel *>(detached->FindView(TerminalName(0)));
   Check(childCLI == terminal && childCLI->Active() && childCLI->SessionId() == session &&
         window->FindView(TerminalName(1)) == rightCLI && rightCLI->Active(),
@@ -570,6 +577,8 @@ int main() {
                          Workspace::einn}) {
     BMessage change(kWorkspace);
     change.AddInt32("workspace", static_cast<int32>(workspace));
+    // A folder change can refresh the listing at any time: switch during one.
+    moved.Files().Reload();
     detached->MessageReceived(&change);
     Ready(*detached);
     BMessage query(B_GET_PROPERTY), reply;
@@ -578,12 +587,19 @@ int main() {
     detached->Unlock();
     const auto queried = child.SendMessage(&query, &reply, 1000000, 1000000);
     detached->Lock();
+    // Another refresh may have started while unlocked; rows and selection are
+    // complete only once its scan is done.
+    Ready(*detached);
     Check(queried == B_OK && std::string(reply.GetString("result", "")) ==
                                   WorkspaceName(workspace) &&
           moved.FolderBar().ActiveId() == copy &&
           moved.Files().SelectedPath() == (b/"two").string(),
           "detached workspace switch preserves the tab and selection");
   }
+  moved.Files().Select(0);
+  Check(std::string(status->Text()) != "File operations continue in the original window.",
+        "a changed selection replaces the explanation with its summary");
+  moved.Files().Select(1);
   Command(*detached, kInlineCancel);
   Check(!keepBoth->IsHidden() && terminal->Active() && terminal->SessionId() == session &&
         ReadText(c/"two") == "existing destination" && !fs::exists(root/"cli-answer"),
