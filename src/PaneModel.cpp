@@ -10,6 +10,7 @@
 #include <tuple>
 #include <stdexcept>
 #include <strings.h>
+#include "NameOrder.h"
 std::string FileTypeKey(const std::string &name) {
   const auto folded = Listi::FoldName(name);
   // A compressed TAR is a different type from a single compressed stream.
@@ -169,7 +170,8 @@ void PaneModel::Sort(PaneSort value) {
   sorting = value;
   if (sorting.column < 0 || sorting.column > 2)
     sorting.column = 0;
-  std::stable_sort(visible.begin(), visible.end(), [this](auto a, auto b) {
+  const Listi::NameOrder names;
+  std::stable_sort(visible.begin(), visible.end(), [this, &names](auto a, auto b) {
     if (a->partitionVolume != b->partitionVolume)
       return a->partitionVolume;
     int order = 0;
@@ -187,8 +189,12 @@ void PaneModel::Sort(PaneSort value) {
         order = a->parent ? -1 : 1;
       else if ((a->kind == 1) != (b->kind == 1))
         order = a->kind == 1 ? -1 : 1;
-      else
-        order = strcasecmp(a->name.c_str(), b->name.c_str());
+      else {
+        order = names.Compare(a->name, b->name);
+        // Search and flat results can list the same name from several folders.
+        if (!order)
+          order = a->path.compare(b->path);
+      }
     }
     return sorting.ascending ? order < 0 : order > 0;
   });
