@@ -35,13 +35,13 @@ Look for **`suite/vnd.Listi`**. Use the normal reply for discovery; use `-o` for
 
 | Window property | Request and result |
 | --- | --- |
-| `Workspace` | **get** → string: `Einn` (single panel), `Askr` (tree and file list), `Tvískipt` (two file panels), or `Smiðja` (workbench). Change workspace in **View > Workspace**, not by setting this property. |
+| `Workspace` | **get** → string: `Single` (single panel), `Tree` (tree and file list), `Dual` (two file panels), or `Workbench` (workbench). Change workspace in **View > Workspace**, not by setting this property. The 6731 test package and earlier return `Einn`, `Askr`, `Tvískipt` and `Smiðja`. |
 | `SourcePath`, `DestinationPath` | **get** → string; **set** with a string requests navigation and returns the panel path. A returned address is not proof that the listing loaded, or that the address is a local filename. |
 | `PathReady` | **get** → boolean: neither panel is scanning. Also true after a failed scan. |
 | `Busy` | **get** → boolean: this window's operations queue has queued or running work. Not a directory-readiness check or a receipt for any particular job. |
 | `SourceSelection`, `DestinationSelection` | **count** → int32; **get** with one zero-based index → one string containing a local path. Read-only; the order is the panel's displayed order. |
 
-**Source** follows the active panel; **Destination** is the opposite panel, not necessarily the right one. In Tvískipt, **Listi > Switch panel** exchanges their roles without losing the two selections. Selection requests apply to the current Files page, not a hidden tab, another window, or an auxiliary page. Destination selection is unavailable in a single-panel layout even if a destination path can be read.
+**Source** follows the active panel; **Destination** is the opposite panel, not necessarily the right one. In Dual, **Listi > Switch panel** exchanges their roles without losing the two selections. Selection requests apply to the current Files page, not a hidden tab, another window, or an auxiliary page. Destination selection is unavailable in a single-panel layout even if a destination path can be read.
 
 ## 2. Navigate and wait for a usable listing
 

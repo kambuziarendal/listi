@@ -178,7 +178,7 @@ MainWindowMenu::MainWindowMenu(const std::map<uint32, bool> &direct)
   AddCommand(tabs, B_TRANSLATE("Name tab…"), Listi::kTabRename);
   AddCommand(tabs, B_TRANSLATE("Move tab left"), Listi::kTabLeft);
   AddCommand(tabs, B_TRANSLATE("Move tab right"), Listi::kTabRight);
-  AddCommand(windows, B_TRANSLATE("Detach tab to Einn window"), Listi::kTabDetach);
+  AddCommand(windows, B_TRANSLATE("Detach tab to Single window"), Listi::kTabDetach);
   tabDestinations = new Listi::ShortcutMenu<BMenu>(B_TRANSLATE("Move tab to window"));
   windows->AddItem(tabDestinations);
   AddCommand(tabs, B_TRANSLATE("Close tab"), Listi::kTabClose);

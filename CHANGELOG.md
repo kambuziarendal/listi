@@ -4,6 +4,9 @@ The [GitHub releases](https://github.com/kambuziarendal/listi/releases) contain 
 
 ## Unreleased
 
+- Layouts are now named **Single**, **Tree**, **Dual** and **Workbench** (formerly Einn, Askr, Tvískipt and Smiðja). Saved settings carry over. Scripts that compare the `hey` `Workspace` property must use the new names.
+- Name sorting in file panels and the folder tree reads numbers by value (`file2` before `file10`), ignores letter case and follows the system collation.
+- PDF preview, EPUB preview and SMB browsing no longer pull in their tools at installation. Install `cmd:pdftoppm`, `mupdf_tools` or `samba4` with `pkgman` for the ones you use; Listi names the package when it is missing.
 - Writing Unix ar, ARJ, CAB, LHA and RAR5 (Store) archives moved to the optional `listi_archive_extra` package. Browsing and extraction stay in Listi. See the [plugin notes](docs/development/PLUGINS.md).
 - Word, Excel and PowerPoint text previews, including DOCX text in folder comparison, moved to the optional `listi_inspect` package.
 

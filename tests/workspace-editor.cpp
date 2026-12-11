@@ -113,10 +113,10 @@ int main() {
     Check(adaptive->Value() == B_CONTROL_OFF, "adaptation defaults to off");
 
     adaptive->SetValue(B_CONTROL_ON);
-    auto sidebar = Control<BMenuField>(window, "Smiðja first sidebar:");
+    auto sidebar = Control<BMenuField>(window, "Workbench first sidebar:");
     sidebar->Menu()->ItemAt(static_cast<int32>(SidebarMode::Favorites))
         ->SetMarked(true);
-    auto secondSidebar = Control<BMenuField>(window, "Smiðja second sidebar:");
+    auto secondSidebar = Control<BMenuField>(window, "Workbench second sidebar:");
     auto recent = secondSidebar->Menu()->ItemAt(
         static_cast<int32>(SidebarMode::RecentFolders));
     Check(recent && !strcmp(recent->Label(), "Recent folders"),

@@ -3,6 +3,7 @@
 #include "FolderTree.h"
 #include "GitHubEpoch.h"
 #include "Common.h"
+#include "NameOrder.h"
 #include "VirtualFile.h"
 #include <LayoutBuilder.h>
 #include <Looper.h>
@@ -35,8 +36,10 @@ public:
     result.AddString("path", m->GetString("path", ""));
     try {
       auto children = Listi::ListFiles(m->GetString("path", ""), c);
-      std::sort(children.begin(), children.end(),
-                [](const auto &a, const auto &b) { return a.name < b.name; });
+      const Listi::NameOrder names;
+      std::sort(children.begin(), children.end(), [&names](const auto &a, const auto &b) {
+        return names.Compare(a.name, b.name) < 0;
+      });
       size_t count = 0;
       for (auto &entry : children)
         if (entry.directory && !entry.link) {

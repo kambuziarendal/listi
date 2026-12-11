@@ -57,7 +57,8 @@ SMB, SFTP, FTP and FTPS use the panel and job interface. Capabilities and recove
 behavior vary by protocol and server. Comparison or previews can cause network
 reads, including downloading complete files. Keep credentials out of shared URLs,
 screenshots and bug reports. A failed first login can be retried from **Connect**
-without restarting. After a successful directory listing, that server account
+without restarting. SMB needs the `samba4` package, which source builds after
+the 6731 test package do not install automatically. After a successful directory listing, that server account
 stays bound for the session so existing panels and queued jobs keep their account.
 FTP browsing warns when entries have unknown types and omits them rather than
 opening them as regular files.

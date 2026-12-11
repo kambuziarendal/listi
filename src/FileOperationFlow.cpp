@@ -294,7 +294,7 @@ void FileOperationFlow::BeginOperation(Action action, const Pane &source,
   const bool isTransfer = action == Action::Copy || action == Action::Move;
   if (singlePane && isTransfer) {
     PostMainWindowNotice(
-        "Use Copy or Cut, then navigate and Paste. Panel transfers need Tvískipt or Smiðja.");
+        "Use Copy or Cut, then navigate and Paste. Panel transfers need Dual or Workbench.");
     return;
   }
   Job job;

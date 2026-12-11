@@ -5,6 +5,7 @@
 // Only this renderer depends on Haiku's private ColumnListView API.
 #include "FileDetails.h"
 #include "FileProperties.h"
+#include "NameOrder.h"
 #include "PanelAppearance.h"
 #include "RubberBand.h"
 #include "TypeToSelect.h"
@@ -26,7 +27,6 @@
 #include <map>
 #include <set>
 #include <sstream>
-#include <strings.h>
 #include <utility>
 #include <Catalog.h>
 
@@ -237,13 +237,15 @@ public:
     }
     v->SetHighColor(old);
   }
+  const Listi::NameOrder names;
   int CompareFields(BField *a, BField *b) override {
     auto x = static_cast<NameField *>(a), y = static_cast<NameField *>(b);
     if (x->entry->parent != y->entry->parent)
       return x->entry->parent ? -1 : 1;
     if ((x->entry->kind == 1) != (y->entry->kind == 1))
       return x->entry->kind == 1 ? -1 : 1;
-    return strcasecmp(x->entry->name.c_str(), y->entry->name.c_str());
+    const int order = names.Compare(x->entry->name, y->entry->name);
+    return order ? order : x->entry->path.compare(y->entry->path);
   }
 };
 struct DateField : BDateField {

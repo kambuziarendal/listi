@@ -17,7 +17,7 @@ a network server. Unsupported actions are disabled.
 
 ### Browse corresponding folders
 
-In Tvískipt, open a local root folder in each file panel and choose **View >
+In Dual, open a local root folder in each file panel and choose **View >
 Link panel roots**. Open a folder in either tree to follow the same relative
 path in the other. The active panel stays active. If the counterpart is
 missing, is not a directory, or would lead through a symbolic link, the status
@@ -137,8 +137,8 @@ Modified**, each ascending or descending in the ordinary local Details view. Rec
 
 ## Tools and preferences
 
-- **View > Show function buttons:** toggle the button bank in Tvískipt or
-  Smiðja. Each remembers its own choice. **Full action buttons** can be
+- **View > Show function buttons:** toggle the button bank in Dual or
+  Workbench. Each remembers its own choice. **Full action buttons** can be
   changed only while **Show function buttons** is checked. Hiding the buttons
   preserves the selected mode. If the buttons do not fit, use
   **View > Function actions** instead.

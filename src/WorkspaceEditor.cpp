@@ -407,7 +407,8 @@ class WorkspaceEditor : public BWindow {
   }
 
   BGroupView *ModulePage() {
-    modeChoice=Choice("Workspace:",{"Tvískipt","Einn","Askr","Smiðja"});
+    modeChoice=Choice("Workspace:",{WorkspaceName(Workspace::tviskipt),WorkspaceName(Workspace::einn),
+      WorkspaceName(Workspace::askr),WorkspaceName(Workspace::smidja)});
     sizeChoice=Choice("Panel proportions:",{"Keep current sizes","Equal panels","Wider first panel","Wider second panel"});
     showInspector=new BCheckBox("show inspector",B_TRANSLATE("Show inspector"),nullptr);
     showBank = new BCheckBox("show action buttons", B_TRANSLATE("Show action buttons"),
@@ -434,8 +435,8 @@ class WorkspaceEditor : public BWindow {
                                  SidebarModeLabel(SidebarMode::ShortcutsAndTree),
                                  SidebarModeLabel(SidebarMode::Shelf),
                                  SidebarModeLabel(SidebarMode::RecentFolders)};
-    leftSidebar = Choice("Smiðja first sidebar:", sidebarChoices);
-    rightSidebar = Choice("Smiðja second sidebar:", sidebarChoices);
+    leftSidebar = Choice("Workbench first sidebar:", sidebarChoices);
+    rightSidebar = Choice("Workbench second sidebar:", sidebarChoices);
     adaptive =
         new BCheckBox("adaptive workspace",
                       B_TRANSLATE("Wrap full action buttons in narrow windows"), nullptr);

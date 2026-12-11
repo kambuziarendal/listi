@@ -68,7 +68,7 @@ extern "C" BMenuItem *__wrap__ZN10BPopUpMenu2GoE6BPointbbb(
   }
   if (std::strcmp(menu->Name(), "File actions") == 0 ||
       std::strcmp(menu->Name(), "Folder actions") == 0)
-    return menu->FindItem("Detach to Einn");
+    return menu->FindItem("Detach to Single");
   if (std::strcmp(menu->Name(), "Copy to window") != 0)
     return __real__ZN10BPopUpMenu2GoE6BPointbbb(menu, at, deliver, open, asynchronous);
   if (chooseDestination.exchange(false))
@@ -479,7 +479,7 @@ int main() {
     file.SendMessage(kShowLayoutGuide);
     auto guide = Dialog("Listi setup");
     Check(With(guide, [&](BWindow &w) {
-      auto *radio = dynamic_cast<BRadioButton *>(w.FindView("Einn"));
+      auto *radio = dynamic_cast<BRadioButton *>(w.FindView("Single"));
       if (!radio) return false;
       radio->SetValue(B_CONTROL_ON);
       return radio->Invoke() == B_OK;
@@ -488,7 +488,7 @@ int main() {
       auto *description = dynamic_cast<BTextView *>(w.FindView("layout description"));
       return description && std::string(description->Text()).find("single") != std::string::npos;
     }); }), "draft selection previews description");
-    Check(Property(file, "Workspace") == "Tvískipt", "draft does not alter existing workspace");
+    Check(Property(file, "Workspace") == "Dual", "draft does not alter existing workspace");
     Check(With(guide, [&](BWindow &w) {
       auto *button = dynamic_cast<BButton *>(w.FindView(apply ? "apply layout" : "skip layout"));
       return button && button->Invoke() == B_OK;
@@ -496,9 +496,9 @@ int main() {
     Check(Wait([&] { return !guide.IsValid(); }), "guide closed");
   };
   choose(false);
-  Check(Property(file, "Workspace") == "Tvískipt", "cancel preserves original layout");
+  Check(Property(file, "Workspace") == "Dual", "cancel preserves original layout");
   choose(true);
-  Check(Wait([&] { return Property(file, "Workspace") == "Einn"; }),
+  Check(Wait([&] { return Property(file, "Workspace") == "Single"; }),
         "confirmed choice applies through the normal workspace controller");
   main->Lock();
   main->Quit();

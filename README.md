@@ -13,7 +13,7 @@ The maintainer [repeated five workflows on two physical Haiku machines](docs/VER
 ## First launch
 
 1. **Install.** From the folder containing the 6731 test HPKG, run `pkgman install ./Listi-0.38.2-6731-x86_64.hpkg`. This updates Listi in place. Launch **Listi** from Deskbar > Applications.
-2. **Choose a layout.** On a fresh profile, **Listi setup** offers four layouts. Pick **Tvískipt** for two file panels, then **Apply setup**. Prefer one folder? Pick **Einn**. **Skip** leaves the current layout alone. Reopen the introduction from **Help > Layout introduction…**, or switch directly from **View > Workspace**.
+2. **Choose a layout.** On a fresh profile, **Listi setup** offers four layouts. Pick **Dual** for two file panels, then **Apply setup**. Prefer one folder? Pick **Single**. The 6731 test package and earlier call these **Tvískipt** and **Einn**. **Skip** leaves the current layout alone. Reopen the introduction from **Help > Layout introduction…**, or switch directly from **View > Workspace**.
 3. **Try a copy.** Open a folder of test files in one panel and a different folder in the other. Click a file in the first panel; it is now the source. Check the destination named on the copy button, then choose **Files > Copy to other panel**. Read the result under **Details**. Switching tabs does not redirect a job you already started.
 
 ![Two files selected in Field notes, ready to copy to Issue 01.](docs/screenshots/copy-destination.png)
@@ -39,7 +39,7 @@ The maintainer [repeated five workflows on two physical Haiku machines](docs/VER
 - **Recover from an interruption.** [Read the saved FTP download report](docs/user/guide/copy-move-jobs.md#read-an-interrupted-ftp-download-report) before deciding what to copy again.
 - **Undo a local change.** [Undo or redo a supported file job](docs/user/guide/file-actions.md#undo-and-redo-file-actions), or [restore a separate copy of an earlier folder version](docs/user/guide/folder-history.md#manual-folder-history).
 - **Play and organize media.** [Play full files, export a playlist or find subtitles](docs/user/guide/music-and-media.md); [resume an audiobook or find an unplayed episode](docs/user/AUDIOBOOKS-PODCASTS.md); or [browse photos by capture date](docs/user/guide/music-and-media.md#photo-calendar).
-- **Collect or preview files.** Find originals with recursive search or a live BFS query, then collect references on the Shelf without moving them. Preview images, text, EPUB pages and media; or use **Smiðja** to put more tools beside your files. [Illustrated feature tour](docs/user/FEATURES.md).
+- **Collect or preview files.** Find originals with recursive search or a live BFS query, then collect references on the Shelf without moving them. Preview images, text, EPUB pages and media; or use the **Workbench** layout (**Smiðja** in the 6731 package) to put more tools beside your files. [Illustrated feature tour](docs/user/FEATURES.md).
 - **Work in archives and on servers.** Open an archive in one panel and a local folder in the other, or connect to SMB, SFTP, FTP or FTPS. [The guide](docs/user/guide/index.md) distinguishes what each backend can read and write.
 
 ## Install
