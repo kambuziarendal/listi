@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "MessageTemplate.h"
 #include "ArchiveJobChecks.h"
 #include "ArchiveJobs.h"
 #include "ArchiveVolumes.h"
@@ -194,6 +195,9 @@ int SelfTest() {
       failures++;
     std::cout << (ok ? "PASS " : "FAIL ") << name << std::endl;
   };
+  check(FillTemplate("%a% of %b% %a% %c%", {{"%a%", "1"}, {"%b%", "%a%"}}) == "1 of %a% 1 %c%" &&
+            FillTemplate("100% sure %", {{"%a%", "x"}}) == "100% sure %",
+        "message template fills each placeholder once and keeps inserted text and stray percent signs");
   if (const auto *hosts = getenv("LISTI_TEST_SFTP_AUDIT_HOSTS")) {
     try {
       check(TestLoopbackSftpMode(root, hosts), "loopback SFTP chmod during download and private retry");
