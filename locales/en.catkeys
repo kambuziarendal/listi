@@ -1,4 +1,4 @@
-1	English	x-vnd.Listi	4048868351
+1	English	x-vnd.Listi	2192580297
 Exact observed time	FolderCompareWindow		Exact observed time
 Open editor	ArchiveEditorWindow		Open editor
 Shelf	LayoutIntroduction		Shelf
@@ -28,6 +28,7 @@ Reading accepted edition…	AlbumWindow		Reading accepted edition…
 Failed: 	FileGrid		Failed: 
 Click Set name to include the edit in the preview.	BulkRenameWindow		Click Set name to include the edit in the preview.
 Toolbars	WorkspaceEditor		Toolbars
+Keep on left	FolderCompareWindow		Keep on left
 Copy	FlatView		Copy
 Could not send workspace changes. Try again or cancel.	WorkspaceEditor		Could not send workspace changes. Try again or cancel.
 Combining and verifying parts…	ChecksumManifestWindow		Combining and verifying parts…
@@ -38,6 +39,8 @@ Unknown format. Try opening it as UTF-8 text?	ImagePreview		Unknown format. Try 
 The folder or its path changed. Entries reflect the scan, not the current folder.\n	PropertiesWindow		The folder or its path changed. Entries reflect the scan, not the current folder.\n
 Action buttons	WorkspaceEditor		Action buttons
 Create SFV manifest	ChecksumManifestWindow		Create SFV manifest
+Could not start comparison: %error%	FolderCompareWindow		Could not start comparison: %error%
+Keep on right	FolderCompareWindow		Keep on right
 Show file icons	Preferences		Show file icons
 Kept only in memory until Listi closes or you choose Forget passwords.	ArchivePasswordWindow		Kept only in memory until Listi closes or you choose Forget passwords.
 Quick view	ImagePreview		Quick view
@@ -47,7 +50,6 @@ Copy direction changed. Run a comparison to prepare the new plan.	FolderCompareW
 \nPanel 1: 	MainWindow		\nPanel 1: 
 Last known paths	OfflineCatalogWindow		Last known paths
 Remember small local BFS file signatures in your private cache to rule out nonmatches.	SearchWindow		Remember small local BFS file signatures in your private cache to rule out nonmatches.
- file paths matching 	FolderCompareWindow		 file paths matching 
 Relative path	FolderCompareWindow		Relative path
 Open windows…	MainWindowMenu		Open windows…
 Create symbolic link...	FileContextMenu		Create symbolic link...
@@ -74,7 +76,6 @@ Browse one folder at a time in a single file panel.	LayoutIntroduction		Browse o
 The offline guide chapter is missing or unreadable. Install the complete Listi package to restore it.	OfflineGuide		The offline guide chapter is missing or unreadable. Install the complete Listi package to restore it.
 Applying previewed changes…	AttributePreviewWindow		Applying previewed changes…
 This window cannot continue in Operations. Check its open work and try again.	MainWindow		This window cannot continue in Operations. Check its open work and try again.
- of 	FolderCompareWindow		 of 
 \nArchitecture: 	MainWindow		\nArchitecture: 
  blocked rows	BulkRenameWindow		 blocked rows
 Cancelling resume…	RecoveryReviewWindow		Cancelling resume…
@@ -84,6 +85,7 @@ Reading local album…	AlbumWindow		Reading local album…
 Moved to the back of this window's waiting queue. Jobs on busy destinations may still have to wait.	JobResultsView		Moved to the back of this window's waiting queue. Jobs on busy destinations may still have to wait.
 Apply or close this window's preferences first.	MainWindow		Apply or close this window's preferences first.
 Could not prepare complete search criteria.	SearchWindow		Could not prepare complete search criteria.
+Sync not confirmed: %error%	FolderCompareWindow		Sync not confirmed: %error%
 File panel arrangement:	WorkspaceEditor		File panel arrangement:
 Cannot start photo calendar reader.	PhotoCalendar		Cannot start photo calendar reader.
 Copy	OperationQueue		Copy
@@ -95,6 +97,7 @@ Below file panels	MainWindowMenu		Below file panels
  selected items	OperationQueue		 selected items
  bytes processed	OperationQueue		 bytes processed
 Folder path	Pane		Folder path
+SHA-256 match	FolderCompareWindow		SHA-256 match
 Cancelling. Partial results will not be marked complete.	FolderCompareWindow		Cancelling. Partial results will not be marked complete.
 With two names, find exact, case-sensitive pairs in the same recorded folder.	OfflineCatalogWindow		With two names, find exact, case-sensitive pairs in the same recorded folder.
 Name:	OfflineCatalogWindow		Name:
@@ -107,6 +110,7 @@ Audio labels:	MediaFolderKindWindow		Audio labels:
 Group report by folder	SearchWindow		Group report by folder
 Links	FileDetails		Links
 Show original in panel	SearchWindow		Show original in panel
+Scanning/checking, %bytes% bytes read. No files are changed.	FolderCompareWindow		Scanning/checking, %bytes% bytes read. No files are changed.
 Listi settings	Preferences		Listi settings
 Automatic saving paused · Browse history	Pane		Automatic saving paused · Browse history
 ”? Existing files will not be rewritten.	PropertiesWindow		”? Existing files will not be rewritten.
@@ -123,17 +127,16 @@ Move up	WorkspaceEditor		Move up
 Choose a copy direction for each file to approve. Existing targets are backed up before replacement. Nothing is deleted.	FolderSyncReview		Choose a copy direction for each file to approve. Existing targets are backed up before replacement. Nothing is deleted.
 Same file size (bytes)	DuplicateReviewWindow		Same file size (bytes)
 Find file by name	Find file by name		Find file by name
-Could not start sync: 	FolderCompareWindow		Could not start sync: 
 File comment (Media:Comment)	PropertiesWindow		File comment (Media:Comment)
-Reading folders recursively...	FolderCompareWindow		Reading folders recursively...
 Apply permissions	PropertiesWindow		Apply permissions
+Reading folders recursively...	FolderCompareWindow		Reading folders recursively...
 New action	WorkspaceEditor		New action
 Listi: Choose application	OpenWithWindow		Listi: Choose application
 Template:	BulkRenameWindow		Template:
 Saved action:	WorkspaceEditor		Saved action:
-\nRight: 	FolderCompareWindow		\nRight: 
-Exact MIME type:	QueryBuilder		Exact MIME type:
 Below file panels	WorkspaceEditor		Below file panels
+Exact MIME type:	QueryBuilder		Exact MIME type:
+\nLeft to right plan: %plan%	FolderCompareWindow		\nLeft to right plan: %plan%
 Cancel	RecoveryReviewWindow		Cancel
 Replace	ShelfWindow		Replace
 Wrap full action buttons in narrow windows	WorkspaceEditor		Wrap full action buttons in narrow windows
@@ -174,6 +177,7 @@ Allow built-in audio and video playback	Preferences		Allow built-in audio and vi
 Save the current draft as a new named profile.	WorkspaceEditor		Save the current draft as a new named profile.
 Search result changed during navigation. Search again; nothing selected.	Pane		Search result changed during navigation. Search again; nothing selected.
 Load	WorkspaceEditor		Load
+\nRight to left plan: %plan%	FolderCompareWindow		\nRight to left plan: %plan%
 Save failed.	MainWindow		Save failed.
 No buttons	ToolbarEditor		No buttons
 No differences found among included entries.	FolderCompareWindow		No differences found among included entries.
@@ -197,14 +201,12 @@ Listi: Properties	PropertiesWindow		Listi: Properties
 Use this format by default	ArchiveWindow		Use this format by default
 Search	MainWindowMenu		Search
 Retry file:	JobResultsView		Retry file:
-\nKeep a verified backup of the existing destination, then replace only this file. No conflicting or missing file will be changed.	FolderCompareWindow		\nKeep a verified backup of the existing destination, then replace only this file. No conflicting or missing file will be changed.
 Max size:	SearchWindow		Max size:
 Format:	InlineAction		Format:
  moved, 	OperationQueue		 moved, 
 Select	PaneCommands		Select
 Cancelling folder-size scan...	PropertiesWindow		Cancelling folder-size scan...
 Switch off Rename from tags before pasting names.	BulkRenameWindow		Switch off Rename from tags before pasting names.
-Could not start comparison: 	FolderCompareWindow		Could not start comparison: 
 images / audio / videos from last year over N MB	QueryBuilder		images / audio / videos from last year over N MB
 Working set name:	WorkingSets		Working set name:
 Incomplete: could not deliver search results.	Find file by name		Incomplete: could not deliver search results.
@@ -212,8 +214,8 @@ Reading project references…	RenameReferencesWindow		Reading project references
 The destination window is busy or closed. The tab has not moved.	MainWindow		The destination window is busy or closed. The tab has not moved.
 Paste here	FileContextMenu		Paste here
 This file changed or disappeared. Search again.	Find file by name		This file changed or disappeared. Search again.
-Miller columns	WorkspaceLayout		Miller columns
 After file panels	WorkspaceEditor		After file panels
+Miller columns	WorkspaceLayout		Miller columns
  | min: 	SearchWindow		 | min: 
 Listi: Resume archive edits	ArchiveEditorWindow		Listi: Resume archive edits
 Unmount	FileContextMenu		Unmount
@@ -222,12 +224,14 @@ Audiobooks…	MainWindowMenu		Audiobooks…
 Unlock	ConnectionView		Unlock
 Comparing local acoustic fingerprints…	RecordingMatchWindow		Comparing local acoustic fingerprints…
  bytes.	Pane		 bytes.
+Showing %shown% of %total% rows, prioritizing differences and unverified entries.	FolderCompareWindow		Showing %shown% of %total% rows, prioritizing differences and unverified entries.
+Different link targets (not followed)	FolderCompareWindow		Different link targets (not followed)
 Observed folders by logical total (shared files count once per folder):\n	PropertiesWindow		Observed folders by logical total (shared files count once per folder):\n
 Remove label	MediaFolderKindWindow		Remove label
 An explicit view saved for a folder takes priority.	Preferences		An explicit view saved for a folder takes priority.
 Earlier toolbar	ToolbarEditor		Earlier toolbar
+Keep local: not listed on FTP	FolderCompareWindow		Keep local: not listed on FTP
 Operation failed	MainWindow		Operation failed
-\nDestination: 	FolderCompareWindow		\nDestination: 
 Refresh	FileContextMenu		Refresh
 Review two-way sync…	FolderCompareWindow		Review two-way sync…
 Look up this release in Cover Art Archive. Do not save the image.	AlbumWindow		Look up this release in Cover Art Archive. Do not save the image.
@@ -236,6 +240,7 @@ Reading search results...	Pane		Reading search results...
 Inspect first text difference…	SelectedFileInspectionWindow		Inspect first text difference…
 Read or edit the Media:Comment text on a regular BFS file.	PropertiesWindow		Read or edit the Media:Comment text on a regular BFS file.
 Checking manifest entries…	ChecksumManifestWindow		Checking manifest entries…
+Different sizes	FolderCompareWindow		Different sizes
 Last page could not be loaded. Reload preview to retry. 	ImagePreview		Last page could not be loaded. Reload preview to retry. 
 No differences found. File contents match by SHA-256.	FolderCompareWindow		No differences found. File contents match by SHA-256.
 Open with...	MainWindowMenu		Open with...
@@ -261,15 +266,17 @@ Shelf	WorkspaceLayout		Shelf
 Size column	Preferences		Size column
 Refreshing the last complete snapshot...	SearchWindow		Refreshing the last complete snapshot...
 Filter by file name or subfolder	FlatView		Filter by file name or subfolder
-Use system or a color like #B8C4D0.	Preferences		Use system or a color like #B8C4D0.
 Cancel	ArchiveWindow		Cancel
+Use system or a color like #B8C4D0.	Preferences		Use system or a color like #B8C4D0.
 Wait for a complete search result before exporting.	MainWindow		Wait for a complete search result before exporting.
 Hide format options	ArchiveWindow		Hide format options
 Refresh and select the video again.	MainWindow		Refresh and select the video again.
  of 	ImagePreview		 of 
 Above file list	WorkspaceEditor		Above file list
+SHA-256 match, modes and times differ	FolderCompareWindow		SHA-256 match, modes and times differ
 Save current Shelf...	ShelfWindow		Save current Shelf...
 Equal panels	WorkspaceEditor		Equal panels
+%report% Select a row for its outcome.	FolderCompareWindow		%report% Select a row for its outcome.
 Commons file title:	SubtitleDownloadWindow		Commons file title:
 Command+%shortcut% (normally Alt)	FunctionButtonBank		Command+%shortcut% (normally Alt)
 Write selected fields	MusicAttributeWindow		Write selected fields
@@ -293,7 +300,6 @@ Runs a shell command in the active directory using Terminal.	WorkspaceToolbar		R
 Save named folder layout...	Pane		Save named folder layout...
 Based on 	SearchWindow		Based on 
 Second name (optional):	OfflineCatalogWindow		Second name (optional):
-GitHub access changed. 	FolderCompareWindow		GitHub access changed. 
 \nIncomplete GitHub plan. No downloads confirmed.	FolderCompareWindow		\nIncomplete GitHub plan. No downloads confirmed.
 Bulk rename...	MainWindowMenu		Bulk rename...
 Skip	LayoutIntroduction		Skip
@@ -323,6 +329,7 @@ New tab here or in selected folder	MainWindowMenu		New tab here or in selected f
 Confirm remove	PropertiesWindow		Confirm remove
 Folder ↓	SearchWindow		Folder ↓
 Incomplete directory listing. Reload to try again.	Pane		Incomplete directory listing. Reload to try again.
+%copied% copied, %created% empty folders created, %other% not confirmed in this plan.	FolderCompareWindow		%copied% copied, %created% empty folders created, %other% not confirmed in this plan.
 Choose toolbar	ToolbarEditor		Choose toolbar
 Column added to Details.	PropertiesWindow		Column added to Details.
 Move to Trash	MainWindowMenu		Move to Trash
@@ -357,7 +364,6 @@ Save clipboard text as file...	MainWindowMenu		Save clipboard text as file...
 Update the preview to check the new names.	BulkRenameWindow		Update the preview to check the new names.
 Listi: Write music attributes	MusicAttributeWindow		Listi: Write music attributes
 Permission comparison changed. Run a new comparison.	FolderCompareWindow		Permission comparison changed. Run a new comparison.
-Showing 	FolderCompareWindow		Showing 
 Retry journal	RecoveryReviewWindow		Retry journal
 Add local folders to review.	DuplicateReviewWindow		Add local folders to review.
 Choose folder	ShelfWindow		Choose folder
@@ -367,8 +373,8 @@ Recent folders	WorkspaceLayout		Recent folders
 Drop local entries, or choose Add to Shelf in the Files menu.	ShelfWindow		Drop local entries, or choose Add to Shelf in the Files menu.
 Update archive	OperationQueue		Update archive
 Ask each time	FolderOpening		Ask each time
-Modified	FileContextMenu		Modified
 Permissions (octal):	PropertiesWindow		Permissions (octal):
+Modified	FileContextMenu		Modified
 This field runs a command in an external terminal. Move the Listi CLI with its own position button.	WorkspaceEditor		This field runs a command in an external terminal. Move the Listi CLI with its own position button.
 Invert	MainWindowMenu		Invert
 Enter the full local path.	ChecksumManifestWindow		Enter the full local path.
@@ -387,6 +393,7 @@ Toolbar draft. Save to apply, Cancel to discard.	WorkspaceEditor		Toolbar draft.
 Export file list…	MainWindowMenu		Export file list…
 File operations are pending. Let them finish or cancel them in Operations. For a waiting job, use Cancel selected.	MainWindow		File operations are pending. Let them finish or cancel them in Operations. For a waiting job, use Cancel selected.
 Close history and return to this panel’s files	Folder history		Close history and return to this panel’s files
+Not planned: review	FolderCompareWindow		Not planned: review
 Toolbar:	ToolbarEditor		Toolbar:
 Search history cleared.	SearchWindow		Search history cleared.
  (two folders)	SearchWindow		 (two folders)
@@ -396,9 +403,11 @@ Name:	ToolbarEditor		Name:
 Cannot start directory reader. Reload to try again.	Pane		Cannot start directory reader. Reload to try again.
 Choose a local folder for the search.	PaneNavigation		Choose a local folder for the search.
  bytes\n	PropertiesWindow		 bytes\n
+Source: %source%\nDestination: %destination%\nKeep a verified backup of the existing destination, then replace only this file. No conflicting or missing file will be changed.	FolderCompareWindow		Source: %source%\nDestination: %destination%\nKeep a verified backup of the existing destination, then replace only this file. No conflicting or missing file will be changed.
 Remove from scan	DuplicateReviewWindow		Remove from scan
 Update toolbar	ToolbarEditor		Update toolbar
  logical bytes counted	PropertiesWindow		 logical bytes counted
+\nLeft SHA-256: %hash%	FolderCompareWindow		\nLeft SHA-256: %hash%
 No toolbars	ToolbarEditor		No toolbars
 Advanced	ConnectionView		Advanced
 Folder history	MainWindow		Folder history
@@ -413,9 +422,9 @@ Undo	InspectorEditor		Undo
 Close this tool and return to files	PanelTools		Close this tool and return to files
 View	InspectorEditor		View
 Interpret phrase	QueryBuilder		Interpret phrase
+Not verified	FolderCompareWindow		Not verified
 Pause	FolderPlayer		Pause
 Relink Shelf reference	ShelfWindow		Relink Shelf reference
-Sync not confirmed: 	FolderCompareWindow		Sync not confirmed: 
 Add to Haiku file panel favorites…	MainWindowMenu		Add to Haiku file panel favorites…
 Stale: last complete snapshot. Could not start search.	SearchWindow		Stale: last complete snapshot. Could not start search.
 SSH private key:	ConnectionView		SSH private key:
@@ -436,7 +445,6 @@ Next page	HexWindow		Next page
 Folder tree	LayoutIntroduction		Folder tree
 Make searchable	PropertiesWindow		Make searchable
 Move reference up	ShelfWindow		Move reference up
-\nLeft SHA-256: 	FolderCompareWindow		\nLeft SHA-256: 
 Select one local video.	MainWindow		Select one local video.
 Sort:	SearchWindow		Sort:
 Category:	Preferences		Category:
@@ -449,35 +457,36 @@ Unrecognized sync approval. No files were changed.	FolderCompareWindow		Unrecogn
 Advanced details…	PropertiesWindow		Advanced details…
 Right panel | 	SearchWindow		Right panel | 
 Browse…	ChecksumManifestWindow		Browse…
+%copied% copied, %other% not confirmed copied in this plan.	FolderCompareWindow		%copied% copied, %other% not confirmed copied in this plan.
 Use creation date	SearchWindow		Use creation date
 Show original	PathListPanel		Show original
 Add to Shelf	MainWindowMenu		Add to Shelf
  | Text: 	SearchWindow		 | Text: 
 Left panel | 	SearchWindow		Left panel | 
 Could not show the original file.	FlatView		Could not show the original file.
+Source: %source%\nDestination: %destination%\nExisting files are never replaced or deleted. Only the following outputs will be created:	FolderCompareWindow		Source: %source%\nDestination: %destination%\nExisting files are never replaced or deleted. Only the following outputs will be created:
 Checking selected entries…	CopyCheckWindow		Checking selected entries…
 Close Quick view (Esc)	ImagePreview		Close Quick view (Esc)
 Settings…	MainWindowMenu		Settings…
 Searching…	Find file by name		Searching…
 Group by folder	Find file by name		Group by folder
 Move the shared CLI dock.	TerminalPanel		Move the shared CLI dock.
- This copy action never replaces existing targets.	FolderCompareWindow		 This copy action never replaces existing targets.
 Expand {exifdate} in name (JPEG capture date, DateTimeOriginal)	InlineAction		Expand {exifdate} in name (JPEG capture date, DateTimeOriginal)
- not confirmed in this plan.	FolderCompareWindow		 not confirmed in this plan.
 Use automatic name	WindowOverview		Use automatic name
 Close	MusicAttributeWindow		Close
 Open	FileContextMenu		Open
 Move tab to right pane	MainWindow		Move tab to right pane
-\nRight to left plan: 	FolderCompareWindow		\nRight to left plan: 
 Stop preview	ImagePreview		Stop preview
 Relink	ShelfWindow		Relink
  · Unavailable	Pane		 · Unavailable
 Recheck delivered files and save a new manifest in the copy destination.	ChecksumManifestWindow		Recheck delivered files and save a new manifest in the copy destination.
 at least 	Pane		at least 
 Add or replace files...	FileContextMenu		Add or replace files...
+\nShowing %shown% of %total% two-sided conflicts.	FolderCompareWindow		\nShowing %shown% of %total% two-sided conflicts.
 Name filter:	WorkspaceEditor		Name filter:
 Password:	ArchiveWindow		Password:
 CLI window	WorkspaceActions		CLI window
+GitHub access changed. %report%	FolderCompareWindow		GitHub access changed. %report%
 Could not reach the queue. Return to the conflict and reopen the preview.	CopyRulePreviewWindow		Could not reach the queue. Return to the conflict and reopen the preview.
 Fit to window	ImagePreview		Fit to window
 Undo layout change	WorkspaceEditor		Undo layout change
@@ -488,6 +497,7 @@ Exclude filename glob (local files):	FolderCompareWindow		Exclude filename glob 
 Do not compare	FolderCompareWindow		Do not compare
 Copy	FileContextMenu		Copy
 The selected file changed. Refresh the view.	FlatView		The selected file changed. Refresh the view.
+Unknown	FolderCompareWindow		Unknown
 Default file view by workspace	Preferences		Default file view by workspace
 Empty folder	PropertiesWindow		Empty folder
 This copy is no longer waiting.	JobResultsView		This copy is no longer waiting.
@@ -516,6 +526,7 @@ Import selected NUL path list…	MainWindowMenu		Import selected NUL path list�
  | Second folder: 	SearchWindow		 | Second folder: 
 Paste names…	BulkRenameWindow		Paste names…
 View as hex	FileContextMenu		View as hex
+Folder in both	FolderCompareWindow		Folder in both
  examined; 	SearchWindow		 examined; 
 ” with 	SearchWindow		” with 
 Listi: Compare folders	FolderCompareWindow		Listi: Compare folders
@@ -538,6 +549,7 @@ Favorite name for 	MainWindow		Favorite name for
  entries (filtered)	Pane		 entries (filtered)
 Trash (this volume)	Pane		Trash (this volume)
 Name ↑	SearchWindow		Name ↑
+\n%different% different, %verified% SHA-256 matches, %sizeOnly% size-only matches, %unverified% unverified. 	FolderCompareWindow		\n%different% different, %verified% SHA-256 matches, %sizeOnly% size-only matches, %unverified% unverified. 
 Outside linked root; other panel unchanged.	Linked panels		Outside linked root; other panel unchanged.
 Create or check the 	PropertiesWindow		Create or check the 
 Refresh	ShelfWindow		Refresh
@@ -547,12 +559,14 @@ Could not schedule the search.	Find file by name		Could not schedule the search.
 Incomplete search	SearchWindow		Incomplete search
 Reload preview from file	ImagePreview		Reload preview from file
 Missing archive version. Reload and select again.	Pane		Missing archive version. Reload and select again.
+Incomplete: %error%	FolderCompareWindow		Incomplete: %error%
 Enter literal text and press Enter to find the next matching summary.	JobResultsView		Enter literal text and press Enter to find the next matching summary.
 Redo file action	MainWindowMenu		Redo file action
 Extract to folder...	MainWindowMenu		Extract to folder...
 Detach to Single	FileContextMenu		Detach to Single
 Switch tree/list focus	MainWindowMenu		Switch tree/list focus
 Saved type: Not verified	MediaFolderKindWindow		Saved type: Not verified
+\nPlanned output files: %count%. Logical source bytes: %bytes%.	FolderCompareWindow		\nPlanned output files: %count%. Logical source bytes: %bytes%.
 Recent measured intervals, oldest to newest. Column height is relative to peak.	JobResultsView		Recent measured intervals, oldest to newest. Column height is relative to peak.
 Reading folder…	FolderPeek		Reading folder…
 Visible	ToolbarEditor		Visible
@@ -575,17 +589,16 @@ Open windows	WorkingSets		Open windows
  of 	Pane		 of 
 0 running · 0 waiting	OperationQueue		0 running · 0 waiting
 Cancel	ArchiveEditorWindow		Cancel
- on either side.	FolderCompareWindow		 on either side.
 Named folder layout saved.	MainWindow		Named folder layout saved.
 Inspecting the selected files. No files are changed.	FolderCompareWindow		Inspecting the selected files. No files are changed.
 Profile renamed. Click Save to keep the change.	WorkspaceEditor		Profile renamed. Click Save to keep the change.
 Cancel	ShelfWindow		Cancel
 \nModification times compared exactly as reported.	FolderCompareWindow		\nModification times compared exactly as reported.
-\nExcluded 	FolderCompareWindow		\nExcluded 
 Discard draft	PropertiesWindow		Discard draft
 Copy all...	ShelfWindow		Copy all...
 Saved search changed elsewhere. Reload it or save under another name.	SearchWindow		Saved search changed elsewhere. Reload it or save under another name.
 Browse selection in Quick view…	MainWindowMenu		Browse selection in Quick view…
+Create empty folder	FolderCompareWindow		Create empty folder
 Create archive...	ShelfWindow		Create archive...
 other panel (no folder)	FunctionButtonBank		other panel (no folder)
 Button order	WorkspaceEditor		Button order
@@ -595,6 +608,7 @@ Move to front	JobResultsView		Move to front
 Folder history…	MainWindowMenu		Folder history…
 EPUB · page 	ImagePreview		EPUB · page 
 Select a local folder and choose View > Peek inside folder…	FileDetails		Select a local folder and choose View > Peek inside folder…
+\nRight SHA-256: %hash%	FolderCompareWindow		\nRight SHA-256: %hash%
 Result	FolderCompareWindow		Result
 Choose...	FolderCompareWindow		Choose...
 Workspaces	Preferences		Workspaces
@@ -618,7 +632,6 @@ Preview	AttributePreviewWindow		Preview
 Criteria loaded. Press Search to obtain current results.	SearchWindow		Criteria loaded. Press Search to obtain current results.
 Add to Shelf	FlatView		Add to Shelf
 Open a local folder in each panel before linking.	Linked panels		Open a local folder in each panel before linking.
-Source: 	FolderCompareWindow		Source: 
 Format:	ArchiveWindow		Format:
 A folder comparison is running. Let it finish or cancel it, then try again.	MainWindow		A folder comparison is running. Let it finish or cancel it, then try again.
 Export portable Shelf...	ShelfWindow		Export portable Shelf...
@@ -634,6 +647,7 @@ Compare raw bytes without interpreting the file as text.	FolderCompareWindow		Co
 Confirm creation	FolderCompareWindow		Confirm creation
 Checking the first folder against the second by SHA-256…	DuplicateReviewWindow		Checking the first folder against the second by SHA-256…
 Verify SFV manifest	MainWindowMenu		Verify SFV manifest
+Same size, content unchecked	FolderCompareWindow		Same size, content unchecked
 All visible items	FileListExportWindow		All visible items
 Complete coverage report saved.	DuplicateReviewWindow		Complete coverage report saved.
 Imported portable Shelf. Original files and saved collections were not changed.	ShelfWindow		Imported portable Shelf. Original files and saved collections were not changed.
@@ -664,13 +678,13 @@ Close tab	MainWindowMenu		Close tab
 Combine file parts	ChecksumManifestWindow		Combine file parts
 This window's editor has unsaved changes or is busy. Check the editor before closing this window.	MainWindow		This window's editor has unsaved changes or is busy. Check the editor before closing this window.
 Reading image dates…	PhotoCalendar		Reading image dates…
-Could not start file inspection: 	FolderCompareWindow		Could not start file inspection: 
 Actual pixels (100%)	ImagePreview		Actual pixels (100%)
 Recipe name is unchanged.	BulkRenameWindow		Recipe name is unchanged.
 Cannot move the CLI to that panel. The tab and CLI have not moved.	MainWindow		Cannot move the CLI to that panel. The tab and CLI have not moved.
 Recent:	SearchWindow		Recent:
 Size	FileContextMenu		Size
 Choose application...	OpenWithWindow		Choose application...
+SHA-256 match, permissions differ	FolderCompareWindow		SHA-256 match, permissions differ
 Allow up to 1 second	FolderCompareWindow		Allow up to 1 second
 Load quick recipe	BulkRenameWindow		Load quick recipe
 Search criteria saved. Results are never stored.	SearchWindow		Search criteria saved. Results are never stored.
@@ -730,7 +744,7 @@ Listi: Move Shelf to folder	ShelfWindow		Listi: Move Shelf to folder
 \nMissing entries are marked in the destination panel.	FolderCompareWindow		\nMissing entries are marked in the destination panel.
 Panel proportions:	WorkspaceEditor		Panel proportions:
 Descending	FileContextMenu		Descending
- not confirmed copied in this plan.	FolderCompareWindow		 not confirmed copied in this plan.
+unknown	FolderCompareWindow		unknown
 Copy selected right to left	FolderCompareWindow		Copy selected right to left
 Pending job decisions…	MainWindowMenu		Pending job decisions…
 Folder (including subfolders):	SearchWindow		Folder (including subfolders):
@@ -766,7 +780,6 @@ Finish the current search or save before finding similar files.	SearchWindow		Fi
 Ascending	FileContextMenu		Ascending
 Unchecked: last modification. Checked: native creation time, not metadata-change time.	SearchWindow		Unchecked: last modification. Checked: native creation time, not metadata-change time.
 Previous selection unavailable. Selection unchanged.	PaneCommands		Previous selection unavailable. Selection unchanged.
- Select a row for its outcome.	FolderCompareWindow		 Select a row for its outcome.
 Font size:	Preferences		Font size:
 Cancel	ArchivePasswordWindow		Cancel
 Music columns (Artist, Title, Album, Track)	Pane		Music columns (Artist, Title, Album, Track)
@@ -793,7 +806,6 @@ Open working folder	ArchiveEditorWindow		Open working folder
 Command:	ToolbarEditor		Command:
 Checking saved references...	ShelfWindow		Checking saved references...
 %count% visible entries match %pattern%. Replace the selection?	PaneCommands		%count% visible entries match %pattern%. Replace the selection?
- copied, 	FolderCompareWindow		 copied, 
 Show breakdown	PropertiesWindow		Show breakdown
 Close	OfflineCatalogWindow		Close
 Window name:	WindowOverview		Window name:
@@ -837,9 +849,9 @@ Terminal application:	Preferences		Terminal application:
 Create SFV manifest…	MainWindowMenu		Create SFV manifest…
 Use workspace default	FileContextMenu		Use workspace default
 Move to toolbar	ToolbarEditor		Move to toolbar
+Before file panels	WorkspaceEditor		Before file panels
 Close	RecordingMatchWindow		Close
 Filename:	Find file by name		Filename:
-Before file panels	WorkspaceEditor		Before file panels
 Thumbnails	WorkspaceLayout		Thumbnails
 Save	WorkspaceEditor		Save
 Showing page 	ImagePreview		Showing page 
@@ -847,13 +859,13 @@ Time in file:	SpokenWindow		Time in file:
 \nSelect verified missing files to download to the local folder. This copy action never replaces existing targets.	FolderCompareWindow		\nSelect verified missing files to download to the local folder. This copy action never replaces existing targets.
 Workspace:	WorkspaceEditor		Workspace:
 Compare file permissions (local SHA-256)	FolderCompareWindow		Compare file permissions (local SHA-256)
-\nSelect missing files to copy 	FolderCompareWindow		\nSelect missing files to copy 
 Delete permanently...	MainWindowMenu		Delete permanently...
 Selected files	FileContextMenu		Selected files
  other-volume omitted]	PropertiesWindow		 other-volume omitted]
 Password:	ConnectionView		Password:
 Properties...	MainWindowMenu		Properties...
 Flat View	MainWindow		Flat View
+\nSince saved baseline: %label%	FolderCompareWindow		\nSince saved baseline: %label%
 video/*	QueryBuilder		video/*
 Other recovery reads are still pending. Try again later.	RecoveryReviewWindow		Other recovery reads are still pending. Try again later.
 Choose a real folder for this action, not a search list.	MainWindow		Choose a real folder for this action, not a search list.
@@ -862,18 +874,17 @@ Appearance	Preferences		Appearance
 Start from current archive...	ArchiveEditorWindow		Start from current archive...
 Bulk rename	OperationQueue		Bulk rename
 Listi: Possible recording matches	RecordingMatchWindow		Listi: Possible recording matches
+Only in right	FolderCompareWindow		Only in right
 Stops this job. Completed work is kept.	OperationQueue		Stops this job. Completed work is kept.
 Search result moved, disappeared or was replaced. Search again; nothing selected.	Pane		Search result moved, disappeared or was replaced. Search again; nothing selected.
  *	InspectorEditor		 *
  (creation date)	SearchWindow		 (creation date)
- rows shown.	FolderCompareWindow		 rows shown.
 Folder media type	MediaFolderKindWindow		Folder media type
 Single	WorkspaceLayout		Single
 Metadata saved, but refresh failed: 	PropertiesWindow		Metadata saved, but refresh failed: 
  more	ArchiveActions		 more
 Choose an attribute and Edit, or create a new one.	PropertiesWindow		Choose an attribute and Edit, or create a new one.
 Duplicate tab	MainWindowMenu		Duplicate tab
-\nIgnoring modification time differences of up to 	FolderCompareWindow		\nIgnoring modification time differences of up to 
 Save all displayed hits as a new named collection, without changing the Shelf.	SearchWindow		Save all displayed hits as a new named collection, without changing the Shelf.
 Full action buttons	MainWindowMenu		Full action buttons
 Select a local folder and choose View > Peek inside folder…	FileGrid		Select a local folder and choose View > Peek inside folder…
@@ -881,6 +892,7 @@ Save comment writes only this text attribute. Discard leaves the file unchanged.
 Hide matching entries	ChecksumManifestWindow		Hide matching entries
 Checking the selected video…	SubtitleDownloadWindow		Checking the selected video…
 Choose working folder for LF path list	MainWindow		Choose working folder for LF path list
+Source: %source%\nDestination: %destination%	FolderCompareWindow		Source: %source%\nDestination: %destination%
 Separate window	Preferences		Separate window
 Cancelling before closing…	ChecksumManifestWindow		Cancelling before closing…
 Create file	OperationQueue		Create file
@@ -898,7 +910,6 @@ Save bookmark	SpokenWindow		Save bookmark
 Edit in external editor	MainWindowMenu		Edit in external editor
 Preview newer destinations…	OperationQueue		Preview newer destinations…
 Go to line…	InspectorEditor		Go to line…
-\nExisting files are never replaced or deleted. Only the following outputs will be created:	FolderCompareWindow		\nExisting files are never replaced or deleted. Only the following outputs will be created:
 Save copy receipt…	JobResultsView		Save copy receipt…
 Create SHA-256 manifest…	MainWindowMenu		Create SHA-256 manifest…
 Move tab to left pane	MainWindow		Move tab to left pane
@@ -939,6 +950,7 @@ Template fields: {track}, {title}, {artist}, {album}. Type {{ or }} for a litera
 Open Shelf…	PaneSidebar		Open Shelf…
 Could not start the folder-size scan.	PropertiesWindow		Could not start the folder-size scan.
  results. No longer updating.	SearchWindow		 results. No longer updating.
+\nIgnoring modification time differences of up to %seconds% second.	FolderCompareWindow		\nIgnoring modification time differences of up to %seconds% second.
 Image size, zoom and camera details. Scroll to zoom; drag to pan.	ImagePreview		Image size, zoom and camera details. Scroll to zoom; drag to pan.
  through:	SearchWindow		 through:
 Searching... Stop keeps only the results received so far.	SearchWindow		Searching... Stop keeps only the results received so far.
@@ -953,9 +965,9 @@ Show command field	WorkspaceEditor		Show command field
 Unknown	ChecksumManifestWindow		Unknown
  skipped	OperationQueue		 skipped
 Close window	MainWindowMenu		Close window
+\nSelect missing files to copy right to left. This copy action never replaces existing targets.	FolderCompareWindow		\nSelect missing files to copy right to left. This copy action never replaces existing targets.
 Created: 	PropertiesWindow		Created: 
 Replace	OperationQueue		Replace
- empty folder created, 	FolderCompareWindow		 empty folder created, 
 Cut	InspectorEditor		Cut
 Reset layout	WorkspaceEditor		Reset layout
 Load	ShelfWindow		Load
@@ -979,7 +991,6 @@ Left → right	FolderSyncReview		Left → right
 Sign-in cancelled.	GitHubAccount		Sign-in cancelled.
 Quit Listi	MainWindowMenu		Quit Listi
 Logical bytes by modification age at scan start\n	PropertiesWindow		Logical bytes by modification age at scan start\n
-\nLeft to right plan: 	FolderCompareWindow		\nLeft to right plan: 
 Listi: Review two-way sync	FolderSyncReview		Listi: Review two-way sync
 Command field (runs in external terminal)	Preferences		Command field (runs in external terminal)
  [cancelled]	PropertiesWindow		 [cancelled]
@@ -1027,8 +1038,6 @@ Enter the Listi GitHub App client ID, or use a fine-grained token.	GitHubAccount
 Recipe name:	BulkRenameWindow		Recipe name:
 Review folder references…	BulkRenameWindow		Review folder references…
 Forward in this panel (Command+] while browsing)	Pane		Forward in this panel (Command+] while browsing)
- empty folders created, 	FolderCompareWindow		 empty folders created, 
-right to left.	FolderCompareWindow		right to left.
 View:	Pane		View:
  duplicate hard links, 	PropertiesWindow		 duplicate hard links, 
 Wait for the active operation before reviewing recovery records.	MainWindow		Wait for the active operation before reviewing recovery records.
@@ -1050,6 +1059,7 @@ Edit selected	PropertiesWindow		Edit selected
 Split file	ChecksumManifestWindow		Split file
 Stopping. Completed items are retained.	FolderCompareWindow		Stopping. Completed items are retained.
 1 MB = 1,000,000 bytes. Local modification dates are inclusive.	QueryBuilder		1 MB = 1,000,000 bytes. Local modification dates are inclusive.
+Could not start file inspection: %error%	FolderCompareWindow		Could not start file inspection: %error%
 Find duplicate files	DuplicateReviewWindow		Find duplicate files
 No search results	Pane		No search results
 Command+%shortcut% (normally Alt). File shortcuts apply outside text fields.	FunctionButtonBank		Command+%shortcut% (normally Alt). File shortcuts apply outside text fields.
@@ -1061,6 +1071,7 @@ Only two-sided conflicts	FolderCompareWindow		Only two-sided conflicts
 Source newer	CopyRulePreview		Source newer
 Save copy receipt	ChecksumManifestWindow		Save copy receipt
 \nKnown file sizes: 	Pane		\nKnown file sizes: 
+\nSelect missing files to copy left to right. This copy action never replaces existing targets.	FolderCompareWindow		\nSelect missing files to copy left to right. This copy action never replaces existing targets.
 Dual: side-by-side file panels	WorkspaceLayout		Dual: side-by-side file panels
 Dock CLI	TerminalPanel		Dock CLI
 Unknown	PropertiesWindow		Unknown
@@ -1089,7 +1100,6 @@ Password:	ArchivePasswordWindow		Password:
 Copy without attributes	OperationQueue		Copy without attributes
 Use folder name	MainWindowMenu		Use folder name
 ← Remove	WorkspaceEditor		← Remove
-. Logical source bytes: 	FolderCompareWindow		. Logical source bytes: 
 Mount read-only	FileContextMenu		Mount read-only
 (No slide text)	ImagePreview		(No slide text)
 Select all	InspectorEditor		Select all
@@ -1099,12 +1109,13 @@ Loaded “	ShelfWindow		Loaded “
 Check a command to show it directly in the menu. Unchecked commands stay in their groups.	Preferences		Check a command to show it directly in the menu. Unchecked commands stay in their groups.
 Same file name (exact)	DuplicateReviewWindow		Same file name (exact)
 Check local paths	RecoveryReviewWindow		Check local paths
-Recognize music…	FileContextMenu		Recognize music…
 Action buttons:	WorkspaceEditor		Action buttons:
+Recognize music…	FileContextMenu		Recognize music…
 Right folder:	FolderCompareWindow		Right folder:
 Default file actions	WorkspaceEditor		Default file actions
 Switch panel	MainWindowMenu		Switch panel
 Save or Discard the draft before hiding advanced details.	PropertiesWindow		Save or Discard the draft before hiding advanced details.
+SHA-256 match, modified times differ	FolderCompareWindow		SHA-256 match, modified times differ
 \nNew folders on the right:	FolderCompareWindow		\nNew folders on the right:
 Copy to window…	MainWindowMenu		Copy to window…
 File list font:	Preferences		File list font:
@@ -1124,13 +1135,14 @@ Destination smaller	CopyRulePreview		Destination smaller
 Modified through:	QueryBuilder		Modified through:
 Cancel queued job	JobResultsView		Cancel queued job
 Choose command	ToolbarEditor		Choose command
-Editor application:	Preferences		Editor application:
 A search list is not a destination folder.	FileDetails		A search list is not a destination folder.
+Editor application:	Preferences		Editor application:
 Repeat Skip for remaining conflicts	OperationQueue		Repeat Skip for remaining conflicts
 \nPanel 2: 	MainWindow		\nPanel 2: 
 Refresh	PropertiesWindow		Refresh
 Regular expression	BulkRenameWindow		Regular expression
 Already first in this window's waiting queue.	JobResultsView		Already first in this window's waiting queue.
+\nExcluded %count% file paths matching %pattern% on either side.	FolderCompareWindow		\nExcluded %count% file paths matching %pattern% on either side.
 Cancel	JobResultsView		Cancel
 \nRequires new folders on the left:	FolderCompareWindow		\nRequires new folders on the left:
 Checking local paths…	RecoveryReviewWindow		Checking local paths…
@@ -1147,8 +1159,6 @@ Flat View	WorkspaceLayout		Flat View
 Select a file to inspect	ImagePreview		Select a file to inspect
 Selected working folder is unavailable.	MainWindow		Selected working folder is unavailable.
  copied instead (original retained)	OperationQueue		 copied instead (original retained)
- bytes read. No files are changed.	FolderCompareWindow		 bytes read. No files are changed.
- seconds.	FolderCompareWindow		 seconds.
 Workbench	WorkspaceLayout		Workbench
 Next	JobResultsView		Next
 image/*	QueryBuilder		image/*
@@ -1185,6 +1195,7 @@ Verify SHA-256 manifest	ChecksumManifestWindow		Verify SHA-256 manifest
 OK	TerminalPanel		OK
 Profile removed from the draft. Click Save to delete it.	WorkspaceEditor		Profile removed from the draft. Click Save to delete it.
 Clear filter	Pane		Clear filter
+Different content	FolderCompareWindow		Different content
 All	MainWindowMenu		All
 Run the current criteria in a file panel to select and act on the matching originals.	SearchWindow		Run the current criteria in a file panel to select and act on the matching originals.
 Listi: Open with	OpenWithWindow		Listi: Open with
@@ -1197,6 +1208,7 @@ Layout introduction…	MainWindowMenu		Layout introduction…
 Draft only. Save to apply changes.	WorkspaceEditor		Draft only. Save to apply changes.
 Type	PropertiesWindow		Type
 Search words in any order. Exact phrases appear first.	CommandPalette		Search words in any order. Exact phrases appear first.
+Different entry types	FolderCompareWindow		Different entry types
 Next saved version	Folder history		Next saved version
 Selected files	MusicRecognitionWindow		Selected files
 Filter this folder:	Pane		Filter this folder:
@@ -1214,7 +1226,6 @@ Cancel	LayoutIntroduction		Cancel
 Apply named folder layout	Pane		Apply named folder layout
 Play from this folder…	MainWindowMenu		Play from this folder…
 By pattern…	MainWindowMenu		By pattern…
- size-only matches, 	FolderCompareWindow		 size-only matches, 
 \nTo: 	ShelfWindow		\nTo: 
 Cancel	WorkspaceEditor		Cancel
 Dismiss notice	OperationQueue		Dismiss notice
@@ -1240,6 +1251,7 @@ Use full action buttons	WorkspaceEditor		Use full action buttons
 Transfer and clipboard	MainWindowMenu		Transfer and clipboard
 Create archive...	MainWindowMenu		Create archive...
 ”? This does not change original files or the current Shelf.	ShelfWindow		”? This does not change original files or the current Shelf.
+\nIgnoring modification time differences of up to %seconds% seconds.	FolderCompareWindow		\nIgnoring modification time differences of up to %seconds% seconds.
  ext:	SearchWindow		 ext:
 Move to other panel	FileContextMenu		Move to other panel
 Expected exactly one visible same-stem DNG. Selection unchanged.	PaneCommands		Expected exactly one visible same-stem DNG. Selection unchanged.
@@ -1256,7 +1268,6 @@ Apply to eligible results	AttributePreviewWindow		Apply to eligible results
 New window	MainWindowMenu		New window
 Review the folders and files below, then choose Confirm copy or Cancel. Nothing has been written.	FolderCompareWindow		Review the folders and files below, then choose Confirm copy or Cancel. Nothing has been written.
 Choose working folder for NUL path list	MainWindow		Choose working folder for NUL path list
-Incomplete: 	FolderCompareWindow		Incomplete: 
 Move	MainWindowMenu		Move
 Type:	AttributePreviewWindow		Type:
 Source folder:	OfflineCatalogWindow		Source folder:
@@ -1266,6 +1277,7 @@ SSH key passphrase:	ConnectionView		SSH key passphrase:
 Refresh	FileBoardWindow		Refresh
 Compare names and sizes	FolderCompareWindow		Compare names and sizes
 Copy files and create folders	FolderCompareWindow		Copy files and create folders
+Missing local file	FolderCompareWindow		Missing local file
 Use workspace default	Pane		Use workspace default
 \nNew parent folders:	FolderCompareWindow		\nNew parent folders:
 Right of file panels	MainWindowMenu		Right of file panels
@@ -1277,6 +1289,7 @@ File operations continue in the original window.	MainWindow		File operations con
 Sync review is no longer valid. Compare again. No files were changed.	FolderCompareWindow		Sync review is no longer valid. Compare again. No files were changed.
 Type:	PropertiesWindow		Type:
 Calculate folder size	PropertiesWindow		Calculate folder size
+\nLeft: %path%\nRight: %other%	FolderCompareWindow		\nLeft: %path%\nRight: %other%
 \nCopy preview incomplete. No copy candidates confirmed.	FolderCompareWindow		\nCopy preview incomplete. No copy candidates confirmed.
 Same folder in other panel	MainWindowMenu		Same folder in other panel
 Report only duplicate images missing XMP	DuplicateReviewWindow		Report only duplicate images missing XMP
@@ -1285,9 +1298,11 @@ Report only duplicate images missing XMP	DuplicateReviewWindow		Report only dupl
 Confirm password:	ArchiveWindow		Confirm password:
 Open and edit	MainWindowMenu		Open and edit
 Peek inside folder…	MainWindowMenu		Peek inside folder…
+\nSkipped contents of directories matching %pattern% on either side. %count% directory paths excluded.	FolderCompareWindow		\nSkipped contents of directories matching %pattern% on either side. %count% directory paths excluded.
 That saved search no longer exists.	SearchWindow		That saved search no longer exists.
 Folder tabs	MainWindowMenu		Folder tabs
 Play preview	ImagePreview		Play preview
+Copy alongside (.incoming)	FolderCompareWindow		Copy alongside (.incoming)
 Search started; history not confirmed: 	SearchWindow		Search started; history not confirmed: 
 Update the ordinary preview before pasting names.	BulkRenameWindow		Update the ordinary preview before pasting names.
 Podcasts…	MainWindowMenu		Podcasts…
@@ -1296,7 +1311,6 @@ Missing	ChecksumManifestWindow		Missing
 Above file panels	MainWindowMenu		Above file panels
  subfolder	PropertiesWindow		 subfolder
 Reading properties...	PropertiesWindow		Reading properties...
-\nSince saved baseline: 	FolderCompareWindow		\nSince saved baseline: 
 Unsaved changes: Save or Discard before closing.	PropertiesWindow		Unsaved changes: Save or Discard before closing.
 Use pane view for this folder	Pane		Use pane view for this folder
 Regex	Pane		Regex
@@ -1333,7 +1347,7 @@ Recipe renamed. Rules and files are unchanged.	BulkRenameWindow		Recipe renamed.
 Shortcuts	WorkspaceLayout		Shortcuts
 Enter a name:	WindowOverview		Enter a name:
 Saved search forgotten.	SearchWindow		Saved search forgotten.
- unverified. 	FolderCompareWindow		 unverified. 
+Read/check error	FolderCompareWindow		Read/check error
 Keep row names when loading a recipe	BulkRenameWindow		Keep row names when loading a recipe
 This window has open CLI sessions. Closing them stops their shells and may interrupt running commands.	MainWindow		This window has open CLI sessions. Closing them stops their shells and may interrupt running commands.
 Window 	MainWindow		Window 
@@ -1355,9 +1369,9 @@ Modified: 	PropertiesWindow		Modified:
 Copy to other panel	MainWindowMenu		Copy to other panel
 Extension:	SearchWindow		Extension:
 Stop	SearchWindow		Stop
- on either side. 	FolderCompareWindow		 on either side. 
  · No versions yet	Pane		 · No versions yet
 Copy references	PathListPanel		Copy references
+%count% rows shown.	FolderCompareWindow		%count% rows shown.
 Undo status change	FileBoardWindow		Undo status change
 Checking folder contents…	MediaFolderKindWindow		Checking folder contents…
 Import selected line-separated path list…	MainWindowMenu		Import selected line-separated path list…
@@ -1371,12 +1385,12 @@ Resume selected edit	ArchiveEditorWindow		Resume selected edit
 Cancelling…	ChecksumManifestWindow		Cancelling…
 Terminal	WorkspaceActions		Terminal
 1 visible entry matches %pattern%. Replace the selection?	PaneCommands		1 visible entry matches %pattern%. Replace the selection?
-left to right.	FolderCompareWindow		left to right.
 Cannot open: 	Pane		Cannot open: 
 Create archive	OperationQueue		Create archive
 Show omissions	PropertiesWindow		Show omissions
 Add button	ToolbarEditor		Add button
 Set or discard the selected row edit before pasting names.	BulkRenameWindow		Set or discard the selected row edit before pasting names.
+Missing folder	FolderCompareWindow		Missing folder
 Encrypt file names (7z)	ArchiveWindow		Encrypt file names (7z)
 Close	ArchiveEditorWindow		Close
 Expand {exifdate} in prefix and suffix (JPEG capture date, DateTimeOriginal)	BulkRenameWindow		Expand {exifdate} in prefix and suffix (JPEG capture date, DateTimeOriginal)
@@ -1396,6 +1410,7 @@ New window	FileContextMenu		New window
 Replace the current Shelf with “	ShelfWindow		Replace the current Shelf with “
 Reopen closed tab	MainWindowMenu		Reopen closed tab
 Wider second panel	WorkspaceEditor		Wider second panel
+Copy candidate	FolderCompareWindow		Copy candidate
 Use pane view for this folder	FileContextMenu		Use pane view for this folder
 Select one local path-list file first.	MainWindow		Select one local path-list file first.
 Cancel	InspectorEditor		Cancel
@@ -1418,7 +1433,6 @@ Close	SelectedFileInspectionWindow		Close
 PPTX · slide 	ImagePreview		PPTX · slide 
 Hide sidebar	PaneSidebar		Hide sidebar
 Hide breakdown	PropertiesWindow		Hide breakdown
- two-sided conflicts.	FolderCompareWindow		 two-sided conflicts.
 Move tab right	MainWindowMenu		Move tab right
 Not enough room in the terminal input queue. Nothing was pasted. Try again or paste less text.	TerminalPanel		Not enough room in the terminal input queue. Nothing was pasted. Try again or paste less text.
 Backing up and updating the confirmed file.	FolderCompareWindow		Backing up and updating the confirmed file.
@@ -1426,8 +1440,6 @@ Remove this attribute, not the file? Click Confirm remove, or Discard to cancel.
 Could not save the dismissed folder hint.	MainWindow		Could not save the dismissed folder hint.
 Move to back	JobResultsView		Move to back
 Look up fingerprints with AcoustID and release details with MusicBrainz.	MusicRecognitionWindow		Look up fingerprints with AcoustID and release details with MusicBrainz.
-Scanning/checking, 	FolderCompareWindow		Scanning/checking, 
-\nRight SHA-256: 	FolderCompareWindow		\nRight SHA-256: 
 Cancel sign-in	GitHubAccount		Cancel sign-in
 Panels and folders	MainWindowMenu		Panels and folders
 Invert	WorkspaceActions		Invert
@@ -1471,6 +1483,7 @@ Folder view limit reached	Pane		Folder view limit reached
 Current file value	MusicAttributeWindow		Current file value
 Clear finished receipts, except those with an unread notice. Files are unchanged.	JobResultsView		Clear finished receipts, except those with an unread notice. Files are unchanged.
 Close CLI and window	MainWindow		Close CLI and window
+Could not start sync: %error%	FolderCompareWindow		Could not start sync: %error%
 Applying approved sync rows. Checking each source and target before copying.	FolderCompareWindow		Applying approved sync rows. Checking each source and target before copying.
 Dock:	ToolbarEditor		Dock:
 Undo bulk rename	OperationQueue		Undo bulk rename
@@ -1517,6 +1530,7 @@ Open a local folder before starting a terminal.	MainWindow		Open a local folder 
 Previous	JobResultsView		Previous
 Comparison criteria changed. Run a new comparison.	FolderCompareWindow		Comparison criteria changed. Run a new comparison.
 Open saved folder history…	MainWindowMenu		Open saved folder history…
+Same link target (not followed)	FolderCompareWindow		Same link target (not followed)
 This folder is already a favorite.	MainWindow		This folder is already a favorite.
 Preview again	MediaOrganizerWindow		Preview again
 Failed: 	MillerColumns		Failed: 
@@ -1561,7 +1575,7 @@ View	MainWindowMenu		View
 Expand {mtime} in name (file modification date, YYYY-MM-DD)	InlineAction		Expand {mtime} in name (file modification date, YYYY-MM-DD)
 Edit	InspectorEditor		Edit
 Stale: stopped; last complete snapshot. 	SearchWindow		Stale: stopped; last complete snapshot. 
- different, 	FolderCompareWindow		 different, 
+Potential case collision	FolderCompareWindow		Potential case collision
 Cancel	InlineAction		Cancel
 The destination window cannot accept a tab right now.	MainWindow		The destination window cannot accept a tab right now.
 Verify SHA-256 manifest	MainWindowMenu		Verify SHA-256 manifest
@@ -1570,6 +1584,7 @@ Copy	InspectorEditor		Copy
 Zoom out	ImagePreview		Zoom out
 Describe:	QueryBuilder		Describe:
 Literal	Pane		Literal
+Conflict: review	FolderCompareWindow		Conflict: review
 Book label:	MediaFolderKindWindow		Book label:
 New toolbar	ToolbarEditor		New toolbar
 Export Selected Tracks…	AlbumWindow		Export Selected Tracks…
@@ -1619,7 +1634,7 @@ Applying preview…	MediaOrganizerWindow		Applying preview…
 Remember view for this folder	FileContextMenu		Remember view for this folder
 Text: 	SearchWindow		Text: 
 Saved the baseline for this folder pair. Compare with SHA-256 again to see changes.	FolderCompareWindow		Saved the baseline for this folder pair. Compare with SHA-256 again to see changes.
- second.	FolderCompareWindow		 second.
+Only in left	FolderCompareWindow		Only in left
 Save results as collection	SearchWindow		Save results as collection
 DNG family from DNG or JPEG (with XMP)	MainWindowMenu		DNG family from DNG or JPEG (with XMP)
 Code	ImagePreview		Code
@@ -1628,9 +1643,9 @@ Writing and hashing parts…	ChecksumManifestWindow		Writing and hashing parts�
 Save or Discard your draft before loading another value or refreshing.	PropertiesWindow		Save or Discard your draft before loading another value or refreshing.
 Find next	InspectorEditor		Find next
 File filters cleared. Search expression is unchanged.	SearchWindow		File filters cleared. Search expression is unchanged.
-\nLeft: 	FolderCompareWindow		\nLeft: 
 Modules	WorkspaceEditor		Modules
 No project files are ready to copy.	FolderCompareWindow		No project files are ready to copy.
+Contents unchecked	FolderCompareWindow		Contents unchecked
 ”.	ShelfWindow		”.
 Inspect first byte difference…	SelectedFileInspectionWindow		Inspect first byte difference…
 Choose how to browse files. You can switch later in View > Workspace.	LayoutIntroduction		Choose how to browse files. You can switch later in View > Workspace.
@@ -1638,7 +1653,6 @@ Open a second file panel to preview history here.	MainWindow		Open a second file
 Could not open automatic history. Install the complete Listi package.	MainWindow		Could not open automatic history. Install the complete Listi package.
 Bottom	ToolbarEditor		Bottom
 Move below	TerminalPanel		Move below
- directory paths excluded.	FolderCompareWindow		 directory paths excluded.
 \n\nThis does not move, rename or change any file.	ShelfWindow		\n\nThis does not move, rename or change any file.
 Match mode changed. Run a new scan.	DuplicateReviewWindow		Match mode changed. Run a new scan.
 Choose a file with a filename extension. Only visible files of that type are selected; folders and links are excluded.	PaneCommands		Choose a file with a filename extension. Only visible files of that type are selected; folders and links are excluded.
@@ -1655,10 +1669,8 @@ BFS formula	SearchWindow		BFS formula
 Copy when backup disk reconnects	MainWindowMenu		Copy when backup disk reconnects
 Name tab…	MainWindowMenu		Name tab…
 Transfer did not complete. See Operations for details.	Pane		Transfer did not complete. See Operations for details.
-\nSkipped contents of directories matching 	FolderCompareWindow		\nSkipped contents of directories matching 
 Cut	FileContextMenu		Cut
 Collections	ShelfWindow		Collections
- rows, prioritizing differences and unverified entries.	FolderCompareWindow		 rows, prioritizing differences and unverified entries.
 Use a fine-grained GitHub token, not a classic token or password.	GitHubAccount		Use a fine-grained GitHub token, not a classic token or password.
 Start new edit	ArchiveEditorWindow		Start new edit
 Listi: Album	AlbumWindow		Listi: Album
@@ -1699,7 +1711,6 @@ Rename shortcut:	Preferences		Rename shortcut:
  could not be loaded. Try again. 	ImagePreview		 could not be loaded. Try again. 
 Saved 	MainWindow		Saved 
 This conflict is no longer pending.	CopyRulePreviewWindow		This conflict is no longer pending.
- SHA-256 matches, 	FolderCompareWindow		 SHA-256 matches, 
 Preview position:	WorkspaceEditor		Preview position:
 Back in this panel (Command+[ while browsing)	Pane		Back in this panel (Command+[ while browsing)
 Folder tree	MainWindowMenu		Folder tree
@@ -1728,7 +1739,6 @@ The copy destination has changed or is unavailable. No tab was opened.	MainWindo
 Listi: Export portable Shelf	ShelfWindow		Listi: Export portable Shelf
 Modified column	Preferences		Modified column
  | extension: 	SearchWindow		 | extension: 
-\nPlanned output files: 	FolderCompareWindow		\nPlanned output files: 
 Cancel	ChecksumManifestWindow		Cancel
 Remove selected entries...	FileContextMenu		Remove selected entries...
 Root	MainWindow		Root
@@ -1745,6 +1755,7 @@ OK	MainWindow		OK
 Keep layout sidebars	LayoutIntroduction		Keep layout sidebars
 Saved “	SearchWindow		Saved “
 Move	WorkspaceActions		Move
+%copied% copied, %created% empty folder created, %other% not confirmed in this plan.	FolderCompareWindow		%copied% copied, %created% empty folder created, %other% not confirmed in this plan.
 Cancelling. Finishing the current safe step...	OperationQueue		Cancelling. Finishing the current safe step...
 Show media folder suggestions	Preferences		Show media folder suggestions
 The panel or filter changed. Selection unchanged.	PaneCommands		The panel or filter changed. Selection unchanged.
@@ -1761,7 +1772,6 @@ A recorded folder is unavailable. Restore access or search the folders that are 
  of working set '	MainWindow		 of working set '
 Create directory	OperationQueue		Create directory
 Customize workspace…	MainWindowMenu		Customize workspace…
-\nShowing 	FolderCompareWindow		\nShowing 
  · encrypted	ArchiveWindow		 · encrypted
 Recently modified	MainWindow		Recently modified
 ; page 	ImagePreview		; page 
