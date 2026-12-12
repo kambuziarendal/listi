@@ -2,3 +2,5 @@ src/objects.*
 dist/
 build/
 *.log
+__pycache__/
+*.pyc
