@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Album.h"
-#include "AudioMetadata.h"
+#include "AudioMetadataInternal.h"
 #include "AlbumArtwork.h"
 #include "DirectoryFinalization.h"
 #include "DisplayPathBytes.h"
@@ -66,7 +66,8 @@ int64_t MediaDuration(const std::string &path) {
   return 0;
 }
 
-std::optional<AlbumTrack> ReadTrack(const std::string &path, const struct stat &st, int disc, bool &pictureSeen) {
+std::optional<AlbumTrack> ReadTrack(const std::string &path, const struct stat &st, int disc,
+                                    bool &pictureSeen, bool &largeCover) {
   AlbumTrack track;
   track.source = {path, MusicFileStamp(st)};
   auto &tags = track.tags;
@@ -82,7 +83,14 @@ std::optional<AlbumTrack> ReadTrack(const std::string &path, const struct stat &
     track.format = std::move(metadata.format);
   } else {
     track.format = !strcasecmp(fs::path(path).extension().c_str(), ".flac") ? "FLAC" : "MP3";
-    tags = ReadAlbumTags(path, st, pictureSeen);
+    if (track.format == "FLAC") {
+      AudioReader::FlacStatus status;
+      tags = AudioReader::ReadFlacAlbum(path, st, pictureSeen, status);
+      track.flacReadError = !status.complete;
+      largeCover |= status.largePicture;
+    } else {
+      tags = ReadAlbumTags(path, st, pictureSeen);
+    }
   }
   const auto chosen = RecognizedMusicTags(path, st);
   track.edition = RecognizedMusicEdition(path, st);
@@ -130,7 +138,7 @@ void ReadFolder(const fs::path &folder, int disc, Album &album) {
     if (!S_ISREG(st.st_mode)) continue;
     if (IsMusicFilename(name)) {
       bool pictureSeen;
-      auto track = ReadTrack(path.string(), st, disc, pictureSeen);
+      auto track = ReadTrack(path.string(), st, disc, pictureSeen, album.largeCover);
       if (!track) continue;
       album.embeddedCoverCandidate |= pictureSeen;
       album.coverCandidate |= pictureSeen;
@@ -146,10 +154,14 @@ void ReadFolder(const fs::path &folder, int disc, Album &album) {
   std::sort(discs.begin(), discs.end());
   for (const auto &sub : discs) ReadFolder(sub, AlbumDiscFolder(sub.filename().string()), album);
   struct stat image;
-  if (!artwork.empty() && lstat(artwork.c_str(), &image) == 0 && S_ISREG(image.st_mode)
-      && image.st_size > 0 && uint64_t(image.st_size) <= Inspector::ComparisonImageLimit) {
+  if (!artwork.empty() && lstat(artwork.c_str(), &image) == 0 && S_ISREG(image.st_mode)) {
+    album.largeCover |= image.st_size > off_t(Inspector::ComparisonImageLimit);
     try {
-      album.cover = ReadCoverFile(artwork.string(), image, {});
+      auto bytes = ReadCoverFile(artwork.string(), image, {});
+      if (!bytes.empty()) {
+        album.embeddedFallback = std::move(album.cover);
+        album.cover = std::move(bytes);
+      }
     } catch (const std::runtime_error &) { /* Optional artwork disappeared while reading. */ }
   }
   pinned.Verify("album folder");

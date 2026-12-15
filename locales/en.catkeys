@@ -1,4 +1,4 @@
-1	English	x-vnd.Listi	2192580297
+1	English	x-vnd.Listi	1783001900
 Exact observed time	FolderCompareWindow		Exact observed time
 Open editor	ArchiveEditorWindow		Open editor
 Shelf	LayoutIntroduction		Shelf
@@ -1786,3 +1786,9 @@ Button label:	ToolbarEditor		Button label:
 Search update was not delivered. Reload to try again.	Pane		Search update was not delivered. Reload to try again.
 Rename	OperationQueue		Rename
  through 	SearchWindow		 through 
+Could not read FLAC metadata	AlbumWindow		Could not read FLAC metadata
+Local cover: could not decode	AlbumWindow		Local cover: could not decode
+Local cover: found	AlbumWindow		Local cover: found
+Local cover: not found	AlbumWindow		Local cover: not found
+Local cover: too large	AlbumWindow		Local cover: too large
+Local cover: unsupported format	AlbumWindow		Local cover: unsupported format

@@ -58,6 +58,9 @@ std::string Time(int64_t durationMs) {
 std::string AlbumHeading(const std::vector<AlbumTrack> &tracks, size_t begin,
                          size_t end) {
   const auto &first = tracks[begin].tags;
+  if (first.album.empty() && std::any_of(tracks.begin() + begin, tracks.begin() + end,
+                                        [](const auto &track) { return track.flacReadError; }))
+    return B_TRANSLATE("Could not read FLAC metadata");
   const std::string *performer = nullptr;
   bool variousArtists = false, variousYears = false;
   bool missingTime = false, timeOverflow = false;
@@ -98,6 +101,13 @@ std::string TrackLabel(const AlbumTrack &track) {
   const std::string time = tags.durationMs > 0 ? Time(tags.durationMs) : "Unknown time";
   const std::string year = tags.year > 0 ? std::to_string(tags.year) : "Unknown year";
   const std::string title = DisplayPathBytes(tags.title.empty() ? name : tags.title);
+  if (track.flacReadError) {
+    std::string label = "      " + number + ". " + title;
+    if (!tags.artist.empty()) label += "  /  " + DisplayPathBytes(tags.artist);
+    if (tags.year > 0) label += "  /  " + year;
+    if (tags.durationMs > 0) label += "  /  " + time;
+    return label + "  /  " + B_TRANSLATE("Could not read FLAC metadata");
+  }
   return "      " + number + ". " + title + "  /  " +
          Text(tags.artist, "Unknown artist") + "  /  " + year + "  /  " +
          track.format + "  /  " + time;
@@ -106,6 +116,7 @@ std::string TrackLabel(const AlbumTrack &track) {
 struct LoadedAlbum {
   std::mutex lock;
   Album album;
+  CoverStatus artwork = CoverStatus::Missing;
   std::unique_ptr<BBitmap> cover;
   std::string error;
 };
@@ -223,7 +234,7 @@ class AlbumWindow : public BWindow {
           std::lock_guard<std::mutex> guard(result->lock);
           try {
             result->album = ReadAlbum(source);
-            result->cover = DecodeCover(result->album.cover, {});
+            result->cover = DecodeAlbumCover(result->album, {}, result->artwork);
           } catch (const std::exception &error) {
             result->error = error.what();
           }
@@ -265,8 +276,13 @@ class AlbumWindow : public BWindow {
       return;
     }
     localArt = std::move(result->cover);
-    localCoverStatus = localArt ? "Local cover: found" : result->album.coverCandidate ?
-        "Local cover: could not display" : "Local cover: not found";
+    switch (result->artwork) {
+    case CoverStatus::Found: localCoverStatus = B_TRANSLATE("Local cover: found"); break;
+    case CoverStatus::Missing: localCoverStatus = B_TRANSLATE("Local cover: not found"); break;
+    case CoverStatus::TooLarge: localCoverStatus = B_TRANSLATE("Local cover: too large"); break;
+    case CoverStatus::Unsupported: localCoverStatus = B_TRANSLATE("Local cover: unsupported format"); break;
+    case CoverStatus::Invalid: localCoverStatus = B_TRANSLATE("Local cover: could not decode"); break;
+    }
     SetCover(localArt.get(), localCoverStatus);
     bool mixed;
     releaseId = AlbumReleaseId(tracks, mixed);

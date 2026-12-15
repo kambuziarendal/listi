@@ -89,6 +89,40 @@ std::unique_ptr<BBitmap> DecodeCover(const std::vector<uint8_t> &bytes, const Tr
 }
 
 namespace {
+std::unique_ptr<BBitmap> LocalCover(const std::vector<uint8_t> &bytes,
+                                    const TransferControl &control, CoverStatus &status) {
+  control.Check();
+  if (bytes.empty()) return nullptr;
+  if (bytes.size() > Inspector::ComparisonImageLimit) {
+    status = CoverStatus::TooLarge;
+    return nullptr;
+  }
+  try {
+    auto image = DecodeArtworkImage({reinterpret_cast<const char *>(bytes.data()), bytes.size()}, control);
+    control.Check();
+    status = image ? CoverStatus::Found : CoverStatus::Unsupported;
+    return image;
+  } catch (const std::length_error &) {
+    status = CoverStatus::TooLarge;
+  } catch (const std::exception &) {
+    status = CoverStatus::Invalid;
+  }
+  control.Check();
+  return nullptr;
+}
+}
+
+std::unique_ptr<BBitmap> DecodeAlbumCover(const Album &album, const TransferControl &control,
+                                          CoverStatus &status) {
+  status = album.largeCover ? CoverStatus::TooLarge :
+           album.coverCandidate ? CoverStatus::Invalid : CoverStatus::Missing;
+  auto image = LocalCover(album.cover, control, status);
+  if (!image && !album.embeddedFallback.empty())
+    image = LocalCover(album.embeddedFallback, control, status);
+  return image;
+}
+
+namespace {
 // The last explicitly fetched, usable image only. No network client or persistent cache.
 struct EditionArt {
   std::string folder, release;
@@ -180,12 +214,13 @@ std::unique_ptr<BBitmap> ReadPeekCover(const std::string &folder, dev_t device, 
   std::sort(scan.covers.begin(), scan.covers.end(), [](const Candidate &a, const Candidate &b) {
     return a.priority == b.priority ? a.path < b.path : a.priority < b.priority;
   });
+  CoverStatus status;
   // Prefer usable sidecars; a broken one must not hide valid embedded artwork.
   for (size_t i = 0; i < std::min(kPictureProbes, scan.covers.size()); ++i) {
     control.Check();
     const auto &item = scan.covers[i];
     std::unique_ptr<BBitmap> image;
-    try { image = DecodeCover(ReadCoverFile(item.path.string(), item.file, control), control); }
+    try { image = LocalCover(ReadCoverFile(item.path.string(), item.file, control), control, status); }
     catch (const std::runtime_error &) { control.Check(); }
     if (image && Unchanged(item)) { root.Verify("peek folder"); return image; }
   }
@@ -200,7 +235,7 @@ std::unique_ptr<BBitmap> ReadPeekCover(const std::string &folder, dev_t device, 
   for (size_t i = 0; i < std::min(kPictureProbes, scan.audio.size()); ++i) {
     control.Check();
     const auto &item = scan.audio[i];
-    auto image = DecodeCover(ReadAlbumTags(item.path.string(), item.file).cover, control);
+    auto image = LocalCover(ReadAlbumTags(item.path.string(), item.file).cover, control, status);
     if (image && Unchanged(item)) { root.Verify("peek folder"); return image; }
   }
   // Unknown local artwork, incomplete enumeration, a changed file or a mixed
