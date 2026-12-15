@@ -152,6 +152,19 @@ int main(int argc, char **argv) {
          t.cover == std::vector<uint8_t>(front.begin(), front.end()));
   t = Read(flac);
   assert(t.title == "Ås" && !t.year && !t.disc && !t.durationMs && t.cover.empty());
+  // Large ID3 padding must not conceal the native 24-bit, 96 kHz stream.
+  const auto hires = std::string(10, '\0') + BE((96000u << 4) | 3, 3) +
+                     "\x70"s + BE(192000, 4) + std::string(16, '\0');
+  const auto native = "fLaC" + Block(0, hires) + Block(4, comments) +
+                      Block(0x86, Picture(3, "image/png", front));
+  for (const auto &prefix : {ID3(3, std::string(2 << 20, '\0')),
+                             ID3(4, "", 16) + "3DI\4\0\x10\0\0\0\0"s}) {
+    Write(flac, prefix + native);
+    assert(Read(flac).title == "Ås");
+    t = Read(flac, true);
+    assert(t.artist == "Renée" && t.album == "Nord" && t.track == 5 && t.durationMs == 2000);
+    assert(t.cover == std::vector<uint8_t>(front.begin(), front.end()));
+  }
   const auto link = root / "link.flac";
   fs::create_symlink(flac, link);
   assert(Read(link).title.empty());

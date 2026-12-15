@@ -143,6 +143,8 @@ void Wave(Region file, AudioMetadata &info) {
   }
 }
 
+}
+
 uint64_t AfterId3(Region file) {
   uint8_t hdr[10];
   if (!file.Read(0, hdr, 10) || memcmp(hdr, "ID3", 3))
@@ -152,7 +154,6 @@ uint64_t AfterId3(Region file) {
   return 10 + ((hdr[3] == 4 && (hdr[5] & 16)) ? 10 : 0) +
          (uint32_t(hdr[6]) << 21 | uint32_t(hdr[7]) << 14 |
           uint32_t(hdr[8]) << 7 | hdr[9]);
-}
 }
 }
 
