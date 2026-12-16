@@ -80,7 +80,10 @@ last lookup and the server operation. Panel transfers retain the destination
 identity from the displayed listing through queuing. Recursive Delete rechecks
 the enclosing directories after listing and before removal. The server removes
 by path, not by identity: a receipt confirms the request, not that a concurrent
-replacement was impossible. FTP and implicit FTPS allow uploads of local regular
+replacement was impossible. If a folder in the chain lacks a stable server ID,
+the affected removal receipt names such a folder. The selected folder's receipt
+also flags this limitation, even when deletion stops partway.
+FTP and implicit FTPS allow uploads of local regular
 files to server-assigned names, not remote rename, replacement or deletion.
 
 An SFTP transfer reuses its authenticated connection for the job, not the

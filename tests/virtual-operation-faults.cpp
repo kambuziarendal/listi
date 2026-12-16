@@ -85,7 +85,7 @@ unsigned ghostFixtureRevision = 1;
 std::string unresolvedCanonical, canonicalAlias, omittedSftpName, specialSftpName;
 unsigned specialLookups = 0, specialReads = 0;
 std::string changeIdentityOnRead, tightenOnRead, downgradeListing;
-std::string changedAfterList, changedAfterRemove;
+std::string changedAfterList, changedAfterRemove, loseIdAfterList;
 std::string lostRemoval, unreadableLookup, lostMove, swapDuringMove;
 bool moveBeforeLoss = false, loseMoveLookup = false;
 unsigned lostMoveRequests = 0;
@@ -299,6 +299,8 @@ std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
   }
   if (l.URL() == changedAfterList)
     files.at(changedAfterList).identity = "new-folder";
+  if (l.URL() == loseIdAfterList)
+    files.at(loseIdAfterList).identity.clear();
   listingRows[l.URL()] += out.size();
   return out;
 }
@@ -478,6 +480,7 @@ int main() {
     prefixReads.clear();
     specialLookups = specialReads = 0;
     changedAfterList.clear();
+    loseIdAfterList.clear();
     changedAfterRemove.clear();
     lostRemoval.clear();
     lostMove.clear();
@@ -2365,6 +2368,9 @@ int main() {
         "a network delete missing its confirmed selection fails closed");
   if (!StatFile(tree, deletion.expectedRemoteSources.at(tree)))
     return 1;
+  auto warns = [](const EntryOutcome &row, const std::string &folder) {
+    return row.detail.find("no stable identity for " + folder + ";") != std::string::npos;
+  };
   for (bool cancel : {true, false}) {
     files[first] = {"remove first"};
     Hooks interrupt = hooks;
@@ -2377,11 +2383,18 @@ int main() {
               rows.errors.size() == (cancel ? 0u : 1u) && !files.count(first) &&
               files.count(second) && files.count(tree) && rows.outcomes.size() == (cancel ? 2u : 3u) &&
               (cancel || (rows.outcomes[1].source == second && rows.outcomes[1].status == "deletion unconfirmed")) &&
+              warns(rows.outcomes.front(), tree) && warns(rows.outcomes.back(), tree) &&
               rows.outcomes[0].source == first && rows.outcomes[0].status == "deleted" &&
               rows.outcomes.back().source == tree && rows.outcomes.back().status == "partially deleted",
           cancel ? "cancelled deletion reports acknowledged child and partial root"
                  : "failed deletion reports acknowledged child and partial root");
   }
+  files[second].identity = "second";
+  r = RunVirtual(deletion, hooks);
+  check(!r.completed && !r.unconfirmedDeletions && r.outcomes.size() == 1 &&
+            r.outcomes.front().source == second && r.outcomes.front().status == "not deleted" &&
+            warns(r.outcomes.front(), tree) && files.count(second) && files.count(tree),
+        "a refused removal of the same entry reports the missing folder identity");
   refuseRemoval.clear();
   r = RunVirtual(deletion, hooks);
   check(r.completed == 1 && !r.partialDeletions && r.errors.empty() && !files.count(second) &&
@@ -2428,10 +2441,41 @@ int main() {
             "newly selected network folder can be removed after reloading");
     }
   }
+  for (bool stable : {false, true}) {
+    reset();
+    const auto child = first + "/item";
+    files[tree] = {"", 1, 0, true, "root"};
+    files[first] = {"", 1, 0, true, stable ? "branch" : ""};
+    files[child] = {"one"};
+    files[second] = {"two"};
+    StatFile(tree, deletion.expectedRemoteSources[tree]);
+    r = RunVirtual(deletion, hooks);
+    check(r.completed == 1 && !r.partialDeletions && !r.unconfirmedDeletions &&
+              r.errors.empty() && r.outcomes.size() == 4 &&
+              std::all_of(r.outcomes.begin(), r.outcomes.end(), [&](const EntryOutcome &row) {
+                const bool limited = !stable && row.source != second;
+                return row.status == "deleted" &&
+                       (limited ? warns(row, first) : row.detail.find("no stable identity") == std::string::npos);
+              }),
+          "only the affected branch and selected root report missing folder identity");
+  }
+  {
+    reset();
+    files[tree] = {"", 1, 0, true, "root"};
+    files[first] = {"keep"};
+    StatFile(tree, deletion.expectedRemoteSources[tree]);
+    loseIdAfterList = tree;
+    r = RunVirtual(deletion, hooks);
+    check(!r.completed && !r.partialDeletions && !r.unconfirmedDeletions &&
+              errorHas(r, "Folder changed during deletion") && !mutationRequests &&
+              files.count(tree) && files.count(first) && r.outcomes.empty(),
+          "loss of a known folder identity still stops deletion before removal");
+  }
   for (bool firstLost : {false, true}) {
     for (bool unknown : {false, true}) {
       reset();
       files[tree] = {"", 1, 0, true, "tree"};
+      if (firstLost) files[tree].identity.clear();
       files[first] = {"one", 1, 0, false, "first"};
       files[second] = {"two", 1, 0, false, "second"};
       StatFile(tree, deletion.expectedRemoteSources[tree]);
@@ -2442,12 +2486,14 @@ int main() {
       r = RunVirtual(deletion, hooks);
       const auto hasRow = [&](const auto &path, const auto &status) {
         return std::any_of(r.outcomes.begin(), r.outcomes.end(), [&](const EntryOutcome &entry) {
-          return entry.source == path && entry.status == status;
+          return entry.source == path && entry.status == status &&
+                 warns(entry, tree) == (firstLost && entry.status != "unprocessed");
         });
       };
       check(!r.completed && !r.errors.empty() && !files.count(lostRemoval) &&
                 r.unconfirmedDeletions == int(unknown) && r.partialDeletions == int(!unknown || !firstLost) &&
                 hasRow(lostRemoval, unknown ? "deletion unconfirmed" : "deleted") &&
+                (!r.partialDeletions || hasRow(tree, "partially deleted")) &&
                 (firstLost ? (hasRow(second, "unprocessed") && files.count(second)) :
                              (hasRow(first, "deleted") && !files.count(first))),
             "lost removal reply distinguishes confirmed absence, unknown outcome and untouched siblings");

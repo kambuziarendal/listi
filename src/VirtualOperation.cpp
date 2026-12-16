@@ -1399,7 +1399,14 @@ struct Runner {
       // Child removals can legitimately change directory size and timestamps.
     }
   }
-  void DeleteTree(const std::string &p, const FileEntry &expected, int depth = 0,
+  void RecordDeletion(const std::string &path, const char *status, std::string detail,
+                      const std::string &unverifiedDirectory) {
+    if (!unverifiedDirectory.empty())
+      detail += " " + DirectoryLimitation(unverifiedDirectory);
+    RecordOutcome({path, "", status, std::move(detail)});
+  }
+  void DeleteTree(const std::string &p, const FileEntry &expected,
+                  std::string &rootLimitation, int depth = 0,
                   const DeleteFolder *parent = nullptr) {
     if (depth > 128 || ++visited > 200000)
       throw std::runtime_error("Folder tree exceeds deletion limit");
@@ -1419,7 +1426,7 @@ struct Runner {
       VerifyDeleteFolders(chain, c);
       for (size_t i = 0; i < children.size(); ++i) {
         try {
-          DeleteTree(children[i].path, children[i], depth + 1, chain);
+          DeleteTree(children[i].path, children[i], rootLimitation, depth + 1, chain);
         } catch (...) {
           for (++i; i < children.size(); ++i)
             RecordOutcome({children[i].path, "", "unprocessed", "No removal requested."});
@@ -1428,6 +1435,18 @@ struct Runner {
       }
     }
     VerifyDeleteFolders(chain, c);
+    // Only the selected root summarizes limitations across sibling branches.
+    auto receipt = [&](const char *status, const char *detail) {
+      for (auto dir = chain; dir; dir = dir->parent) {
+        if (dir->entry.providerIdentity.empty()) {
+          if (rootLimitation.empty())
+            rootLimitation = dir->path;
+          RecordDeletion(p, status, detail, dir->path);
+          return;
+        }
+      }
+      RecordDeletion(p, status, detail, parent ? "" : rootLimitation);
+    };
     bool submitted = false;
     c.mutationSubmitted = &submitted;
     try {
@@ -1448,20 +1467,20 @@ struct Runner {
       } catch (...) {}
       if (consulted && !present) {
         ++deletedEntries;
-        RecordOutcome({p, "", "deleted", "Removal was not acknowledged; a fresh lookup confirmed absence at this path."});
+        receipt("deleted", "Removal was not acknowledged; a fresh lookup confirmed absence at this path.");
       } else if (consulted && !e.providerIdentity.empty() &&
                  e.SameRevision(now)) {
-        RecordOutcome({p, "", "not deleted", "The same entry is still present."});
+        receipt("not deleted", "The same entry is still present.");
       } else {
         ++result.unconfirmedDeletions;
-        RecordOutcome({p, "", "deletion unconfirmed",
-                       "Removal was requested but not acknowledged. Inspect this path before selecting it again."});
+        receipt("deletion unconfirmed",
+                "Removal was requested but not acknowledged. Inspect this path before selecting it again.");
       }
       std::rethrow_exception(failure);
     }
     ++deletedEntries;
-    RecordOutcome({p, "", "deleted",
-                   "Server acknowledged removal by path; replacement after the last lookup cannot be excluded."});
+    receipt("deleted",
+            "Server acknowledged removal by path; replacement after the last lookup cannot be excluded.");
   }
 };
 } // namespace
@@ -1617,13 +1636,15 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
           if (expected == job.expectedRemoteSources.end())
             throw std::runtime_error("No confirmed network entry. Refresh and select it again.");
           const auto deletedBefore = runner.deletedEntries;
+          std::string rootLimitation;
           try {
-            runner.DeleteTree(source, expected->second);
+            runner.DeleteTree(source, expected->second, rootLimitation);
           } catch (...) {
             if (expected->second.directory && runner.deletedEntries != deletedBefore) {
               ++runner.result.partialDeletions;
-              runner.RecordOutcome({source, "", "partially deleted",
-                                    "Deletion stopped. See individual paths for confirmed and unconfirmed removals."});
+              runner.RecordDeletion(source, "partially deleted",
+                  "Deletion stopped. See individual paths for confirmed and unconfirmed removals.",
+                  rootLimitation);
             }
             throw;
           }
