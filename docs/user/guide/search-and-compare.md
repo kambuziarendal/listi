@@ -328,8 +328,13 @@ files or an unsupported text encoding, choose **Inspect first byte difference…
 It shows the zero-based byte offset and each side's byte in hexadecimal, or
 end of file if one file stops there. Byte inspection does not decode text.
 Neither preview edits files or shows a full diff. Each file must be no larger
-than 256 KiB, and the text view requires plain UTF-8. If either file changed
-since comparison, compare again before inspecting.
+than 256 KiB. If either file changed since comparison, compare again before
+inspecting.
+
+The text view accepts plain UTF-8. In the current source build, it also
+compares body text excerpts from two ODT files or two DOCX files. DOCX
+requires `listi_inspect`. If an excerpt is truncated, matching text does
+not mean the rest of the documents match.
 
 To compare two files directly, select exactly two local regular files in the
 same **Files** panel and choose **View > Inspect selected file pair…**. Their
