@@ -373,6 +373,34 @@ void CheckInterrupted(const std::string &root, Fault mode, const std::string &fi
         "a stale blind retry after interruption never consumes or changes the retained recovery files");
 }
 
+void CheckOccupiedRecoverySlot(const std::string &root) {
+  const auto folder = Join(root, "occupied-recovery-slot");
+  const auto job = TwoFiles(folder);
+  const auto first = Join(folder, "first");
+  Hooks hooks;
+  hooks.progress = [&](const std::string &path, uint64_t) {
+    if (path == first) {
+      const auto slot = Join(Vault(folder), "original-1");
+      Check(!Exists(slot), "first recovery slot starts vacant");
+      Write(slot, "other writer");
+    }
+  };
+  const auto result = Run(job, hooks);
+  const auto vault = Vault(folder);
+  Check(!result.completed && result.completedRoots.empty() && !result.errors.empty() &&
+            !result.bulkRenameUndo && !result.bulkRenameTargetsRejected && result.bulkRenameRecoveryNeeded &&
+            result.outcomes.at(0).status == "unprocessed" &&
+            result.outcomes.at(0).detail.find("original-1") != std::string::npos,
+        "an occupied recovery slot stops the batch before capture without offering Undo");
+  Check(Read(first) == "first payload" && Read(Join(folder, "second")) == "second payload" &&
+            Read(Join(vault, "original-1")) == "other writer" &&
+            !Exists(Join(folder, "first-new")) && !Exists(Join(folder, "second-new")),
+        "both sources and the competing recovery file survive without publication");
+  const auto manifest = CheckRecoveryRecord(vault, Join(root, "review"));
+  Check(!manifest.empty() && manifest.find("staging original-1\n") == std::string::npos,
+        "the retained manifest does not claim the competing slot");
+}
+
 void CheckRacesAndCancellation(const std::string &root) {
   auto folder = Join(root, "capture-race");
   auto job = TwoFiles(folder);
@@ -707,6 +735,7 @@ int main() {
     CheckCaseNames(root);
     CheckRejectedDraft(root);
     Check(mkdir(Join(root, "review").c_str(), 0700) == 0, "create private recovery review fixture");
+    CheckOccupiedRecoverySlot(root);
     CheckRacesAndCancellation(root);
     CheckRecoverableFaults(root);
     CheckInterrupted(root, Fault::ExitOnSecondPublish, "interrupted-after-publish");
