@@ -204,6 +204,7 @@ struct RenameRow {
   struct stat original{}, staged{}, published{}, restored{};
   size_t index;
   bool captureUncertain = false, captured = false, publicationRisk = false;
+  bool slotBlocked = false;
   // Bulk rows share one directory. Ordinary move history may span folders.
   const LocalHistoryRow *history = nullptr;
   const PinnedDirectory &From(const PinnedDirectory &common) const {
@@ -448,6 +449,15 @@ void Stage(const PinnedDirectory &parent, const PinnedDirectory &vault,
   parent.RequireExactLeaf(row.before);
   const auto current = LeafStat(parent.Descriptor(), row.before);
   Require(Stamp(current) == Stamp(row.original), "The selected file changed before capture.");
+  // A private directory does not guarantee that this slot is still vacant.
+  // This detects existing entries, not a concurrent insertion after the check.
+  struct stat occupied{};
+  if (fstatat(vault.Descriptor(), row.slot.c_str(), &occupied, AT_SYMLINK_NOFOLLOW) == 0 ||
+      errno != ENOENT) {
+    row.slotBlocked = true;
+    outcome.detail = "Recovery slot occupied or unavailable: " + row.slot;
+    throw std::runtime_error(outcome.detail);
+  }
   Journal(manifest, "staging " + row.slot);
   outcome.status = "capture-unconfirmed";
   outcome.detail = "Inspect both the original name and recovery slot " + row.slot + ".";
@@ -690,7 +700,7 @@ bool RestoreBatch(const PinnedDirectory &parent, const PinnedDirectory &vault,
                           std::string(failure.what());
       }
     }
-    unresolved = unresolved || row.captured || row.captureUncertain || row.publicationRisk;
+    unresolved = unresolved || row.slotBlocked || row.captured || row.captureUncertain || row.publicationRisk;
   }
   return !unresolved;
 }
