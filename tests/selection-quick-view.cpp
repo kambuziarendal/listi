@@ -12,6 +12,7 @@
 #include <Button.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
+#include <Region.h>
 #include <Screen.h>
 #include <Roster.h>
 #include <StringView.h>
@@ -45,7 +46,11 @@ void Check(bool ok, const char *reason) {
 template<class Predicate>
 void Wait(BWindow &window, const std::string &reason, Predicate ready) {
   for (int attempt = 0; attempt < 400; ++attempt) {
-    { BAutolock lock(&window); if (ready()) return; }
+    {
+      BAutolock lock(&window);
+      Check(lock.IsLocked(), "lock window while waiting");
+      if (ready()) return;
+    }
     snooze(25000);
   }
   throw std::runtime_error(reason);
@@ -53,6 +58,7 @@ void Wait(BWindow &window, const std::string &reason, Predicate ready) {
 
 void Key(BWindow &window, char key) {
   BAutolock lock(&window);
+  Check(lock.IsLocked(), "lock test window");
   char bytes[] = {key, 0};
   BMessage down(B_KEY_DOWN);
   down.AddString("bytes", bytes);
@@ -70,6 +76,7 @@ BMenuItem *Menu(BWindow &window) {
 
 void Open(BWindow &window) {
   BAutolock lock(&window);
+  Check(lock.IsLocked(), "lock test window");
   auto *item = Menu(window);
   Check(item && item->IsEnabled() && std::string(item->Label()) == "Browse selection in Quick view…",
         "menu must offer selection browsing");
@@ -79,10 +86,22 @@ void Open(BWindow &window) {
 enum class Swatch { Red, Blue, Background };
 
 bool PreviewPixels(ImagePreview &preview, Swatch expected) {
-  auto middle = preview.ConvertToScreen(BPoint(preview.Bounds().Width()/2, preview.Bounds().Height()/2));
-  BRect sample(middle.x-2, middle.y-2, middle.x+2, middle.y+2);
+  const int32 left = int32(preview.Bounds().Width()/2) - 2;
+  const int32 top = int32(preview.Bounds().Height()/2) - 2;
+  BRect sample = preview.ConvertToScreen(BRect(left, top, left+4, top+4));
+  // A floating window can cover even the active front window. Haiku's
+  // app_server returns the visible drawing region in view coordinates.
+  auto uncovered = [&] {
+    BRegion clip;
+    preview.GetClippingRegion(&clip);
+    for (int32 y = top; y <= top+4; ++y)
+      for (int32 x = left; x <= left+4; ++x)
+        if (!clip.Contains(x, y)) return false;
+    return true;
+  };
   BBitmap bitmap(BRect(0, 0, 4, 4), B_RGB32);
-  if (BScreen(preview.Window()).ReadBitmap(&bitmap, false, &sample) != B_OK)
+  if (!uncovered() || BScreen(preview.Window()).ReadBitmap(&bitmap, false, &sample) != B_OK ||
+      !uncovered())
     return false;
   const auto background = ui_color(B_PANEL_BACKGROUND_COLOR);
   const auto *bits = static_cast<const uint8 *>(bitmap.Bits());
@@ -169,6 +188,7 @@ void Run(const fs::path &root) {
   if (activation != B_OK) std::cerr << "ActivateApp: " << strerror(activation) << std::endl;
   {
     BAutolock lock(window);
+    Check(lock.IsLocked(), "lock test window");
     window->Activate(true);
   }
   Wait(*window, "foreground window for screen readback", [&]{ return window->IsActive(); });
@@ -183,6 +203,7 @@ void Run(const fs::path &root) {
   ImagePreview *permanentInspector;
   {
     BAutolock lock(window);
+    Check(lock.IsLocked(), "lock test window");
     pane.FocusList();
     Check(!Menu(*window)->IsEnabled(), "empty selection must not open Quick view");
     pane.Sort({0, false});
@@ -200,6 +221,7 @@ void Run(const fs::path &root) {
   });
   {
     BAutolock lock(window);
+    Check(lock.IsLocked(), "lock test window");
     Check(pane.MatchPattern("*.jpg", true) == 6, "six selected pictures");
     pane.RestoreScroll({0, 150});
     focus = window->CurrentFocus();
@@ -224,6 +246,7 @@ void Run(const fs::path &root) {
   Close(*window);
   {
     BAutolock lock(window);
+    Check(lock.IsLocked(), "lock test window");
     Check(!left->IsHidden() && !permanentInspector->IsHidden(), "previous panel and Inspector restored");
     Check(window->CurrentFocus() == focus && pane.IsSource() && pane.ScrollPosition() == scroll &&
           pane.ExportModel().Focused()->path == focusedRow && pane.Selected() == selected,
@@ -236,6 +259,7 @@ void Run(const fs::path &root) {
   });
   {
     BAutolock lock(window);
+    Check(lock.IsLocked(), "lock test window");
     Check(pane.MatchPattern("pick3.jpg", true) == 1, "single-file selection");
   }
   Open(*window);
@@ -247,6 +271,7 @@ void Run(const fs::path &root) {
   Close(*window);
   {
     BAutolock lock(window);
+    Check(lock.IsLocked(), "lock test window");
     Check(pane.MatchPattern("harbour.epub", true) == 1, "select one EPUB");
   }
   Open(*window);
@@ -282,7 +307,7 @@ void Run(const fs::path &root) {
   Wait(*window, detail, [&]{return bookControls(false);});
   Check(!forkedRenderer, "MuPDF must launch without fork-triggering spawn actions");
   Close(*window);
-  window->Lock();
+  Check(window->Lock(), "lock window for quit");
   window->Quit();
   std::cout << "PASS View menu on right pane, six selected images in reverse display order, both boundaries, "
                "Escape restores focus/selection/scroll/permanent Inspector; Space toggles a file; empty, single and replaced file.\n";
