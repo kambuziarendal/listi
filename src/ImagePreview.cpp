@@ -396,9 +396,12 @@ private:
 };
 } // namespace
 namespace Inspector {
+enum class ImageUse { Comparison, Artwork };
+
 static std::unique_ptr<BBitmap> DecodeBoundedImage(std::string_view bytes,
                                                    const Listi::TransferControl &control,
-                                                   size_t pixelLimit) {
+                                                   ImageUse use) {
+  const size_t pixelLimit = use == ImageUse::Comparison ? 4 * 1024 * 1024 : 12000000;
   uint32 width = 0, height = 0;
   if (bytes.substr(0, 8) == "\x89PNG\r\n\x1a\n") {
     if (bytes.size() < 33 || bytes.substr(12, 4) != "IHDR")
@@ -421,11 +424,14 @@ static std::unique_ptr<BBitmap> DecodeBoundedImage(std::string_view bytes,
   } else {
     return nullptr;
   }
-  if (!width || !height)
-    throw std::runtime_error("Invalid image dimensions");
-  if (width > 65535 || height > 65535 || uint64(width) * height > pixelLimit ||
-      bytes.size() > ComparisonImageLimit)
+  if (!width || !height || width > 65535 || height > 65535 ||
+      uint64(width) * height > pixelLimit || bytes.size() > ComparisonImageLimit) {
+    if (use == ImageUse::Comparison)
+      throw std::runtime_error("Invalid image dimensions or image exceeds comparison limit");
+    if (!width || !height)
+      throw std::runtime_error("Invalid image dimensions");
     throw std::length_error("Image exceeds preview limit");
+  }
   BMemoryIO input(bytes.data(), bytes.size());
   PhotoBitmapStream stream(control, pixelLimit);
   auto status = BTranslatorRoster::Default()->Translate(
@@ -439,7 +445,7 @@ static std::unique_ptr<BBitmap> DecodeBoundedImage(std::string_view bytes,
 
 std::unique_ptr<BBitmap> DecodeComparisonImage(std::string_view bytes,
                                                 const Listi::TransferControl &control) {
-  return DecodeBoundedImage(bytes, control, 4 * 1024 * 1024);
+  return DecodeBoundedImage(bytes, control, ImageUse::Comparison);
 }
 } // namespace Inspector
 
@@ -479,7 +485,8 @@ std::unique_ptr<BBitmap> ResizePreview(std::unique_ptr<BBitmap> image, int maxSi
 std::unique_ptr<BBitmap> Listi::DecodeArtworkImage(std::string_view bytes,
                                                    const TransferControl &control) {
   // Limit both the translator stream and the retained preview.
-  return ResizePreview(Inspector::DecodeBoundedImage(bytes, control, 12000000), 512);
+  return ResizePreview(
+      Inspector::DecodeBoundedImage(bytes, control, Inspector::ImageUse::Artwork), 512);
 }
 
 BBitmap *LoadPreviewBitmap(const std::string &source,
