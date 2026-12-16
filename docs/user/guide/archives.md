@@ -13,7 +13,10 @@
 - Choose an output folder and name. Extraction proposes a new “... extracted”
   folder rather than merging silently into an existing destination.
 - AES-256 protection for supported ZIP/7z creation, with optional filename
-  encryption for 7z.
+  encryption for 7z. Before confirming a new 7z archive, Listi reopens the
+  destination and lists its contents without prompting again. If this check
+  fails or is cancelled, inspect the destination and retained recovery stage.
+  Listing does not test every member's data.
 - **Forget archive passwords:** explicitly clear the in-memory password cache
   and pending creation tokens; this does not delete decrypted working copies.
 - **Resume archive edits**, **Save archive as**, **Open working folder** and **Start

@@ -723,7 +723,8 @@ std::vector<FileEntry> Contents(const std::string &path,
       continue;
     }
     auto entries = archive.Entries(budget);
-    RememberArchivePassword(state.identity, state.secret, state.generation);
+    if (!c.creationPassword)
+      RememberArchivePassword(state.identity, state.secret, state.generation);
     return entries;
   }
 }

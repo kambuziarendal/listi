@@ -60,6 +60,7 @@ struct SftpSessions {
 };
 class FtpSnapshot;
 struct GitHubSnapshot;
+class ArchiveSecret;
 struct TransferControl {
   std::function<bool()> proceed;
   std::function<void(uint64_t)> progress;
@@ -76,6 +77,8 @@ struct TransferControl {
   FtpSnapshot *ftpSnapshot = nullptr; // Observe only full MLSD reads made by this comparison.
   GitHubSnapshot *gitSnapshot = nullptr; // First validated HEAD observed by a panel comparison.
   const FileEntry *gitBlob = nullptr; // Read the immutable blob identified before staging.
+  // New 7z verification only: never prompt or cache, even for an unencrypted output.
+  const std::shared_ptr<ArchiveSecret> *creationPassword = nullptr;
   void RequireArchiveVersion(const std::string &actual) const {
     if (archiveVersion && *archiveVersion != actual)
       throw std::runtime_error("Archive changed after selection. Reload and select again.");
