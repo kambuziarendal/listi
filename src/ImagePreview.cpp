@@ -4,6 +4,7 @@
 #include "StagingSpace.h"
 #include "AdaptiveScrollView.h"
 #include "ImagePreview.h"
+#include "AlbumArtwork.h"
 #include "GitHubEpoch.h"
 #include "WindowOverview.h"
 #include "WorkspaceSplit.h"
@@ -394,9 +395,13 @@ private:
   }
 };
 } // namespace
-std::unique_ptr<BBitmap> Inspector::DecodeComparisonImage(std::string_view bytes,
-                                                          const Listi::TransferControl &control) {
-  constexpr size_t pixelLimit = 4 * 1024 * 1024;
+namespace Inspector {
+enum class ImageUse { Comparison, Artwork };
+
+static std::unique_ptr<BBitmap> DecodeBoundedImage(std::string_view bytes,
+                                                   const Listi::TransferControl &control,
+                                                   ImageUse use) {
+  const size_t pixelLimit = use == ImageUse::Comparison ? 4 * 1024 * 1024 : 12000000;
   uint32 width = 0, height = 0;
   if (bytes.substr(0, 8) == "\x89PNG\r\n\x1a\n") {
     if (bytes.size() < 33 || bytes.substr(12, 4) != "IHDR")
@@ -420,8 +425,13 @@ std::unique_ptr<BBitmap> Inspector::DecodeComparisonImage(std::string_view bytes
     return nullptr;
   }
   if (!width || !height || width > 65535 || height > 65535 ||
-      uint64(width) * height > pixelLimit || bytes.size() > ComparisonImageLimit)
-    throw std::runtime_error("Invalid image dimensions or image exceeds comparison limit");
+      uint64(width) * height > pixelLimit || bytes.size() > ComparisonImageLimit) {
+    if (use == ImageUse::Comparison)
+      throw std::runtime_error("Invalid image dimensions or image exceeds comparison limit");
+    if (!width || !height)
+      throw std::runtime_error("Invalid image dimensions");
+    throw std::length_error("Image exceeds preview limit");
+  }
   BMemoryIO input(bytes.data(), bytes.size());
   PhotoBitmapStream stream(control, pixelLimit);
   auto status = BTranslatorRoster::Default()->Translate(
@@ -432,6 +442,12 @@ std::unique_ptr<BBitmap> Inspector::DecodeComparisonImage(std::string_view bytes
     throw std::runtime_error("Cannot decode this image");
   return std::unique_ptr<BBitmap>(bitmap);
 }
+
+std::unique_ptr<BBitmap> DecodeComparisonImage(std::string_view bytes,
+                                                const Listi::TransferControl &control) {
+  return DecodeBoundedImage(bytes, control, ImageUse::Comparison);
+}
+} // namespace Inspector
 
 namespace {
 std::unique_ptr<BBitmap> ResizePreview(std::unique_ptr<BBitmap> image, int maxSize) {
@@ -465,6 +481,13 @@ std::unique_ptr<BBitmap> ResizePreview(std::unique_ptr<BBitmap> image, int maxSi
   return small;
 }
 } // namespace
+
+std::unique_ptr<BBitmap> Listi::DecodeArtworkImage(std::string_view bytes,
+                                                   const TransferControl &control) {
+  // Limit both the translator stream and the retained preview.
+  return ResizePreview(
+      Inspector::DecodeBoundedImage(bytes, control, Inspector::ImageUse::Artwork), 512);
+}
 
 BBitmap *LoadPreviewBitmap(const std::string &source,
                            const Listi::TransferControl &c, int maxSize) {

@@ -9,10 +9,12 @@ struct AlbumTrack {
   MusicTags tags;
   std::string format;
   MusicEditionSelection edition{};
+  bool flacReadError = false;
 };
 struct Album {
   std::vector<AlbumTrack> tracks;
-  std::vector<uint8_t> cover;
+  std::vector<uint8_t> cover, embeddedFallback;
+  bool largeCover = false;
   bool coverCandidate = false;
   bool embeddedCoverCandidate = false;
 };

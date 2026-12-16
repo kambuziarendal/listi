@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MusicTags.h"
-#include "AudioMetadata.h"
+#include "AudioMetadataInternal.h"
 #include "ArchiveJobChecks.h"
 #include <algorithm>
 #include <charconv>
@@ -37,6 +37,7 @@ struct Section {
     auto *p = static_cast<Byte *>(out);
     while (size) {
       ssize_t n = pread(fd, p, size, pos);
+      if (n < 0 && errno == EINTR) continue;
       if (n <= 0) return false;
       size -= n;
       pos += n;
@@ -157,18 +158,18 @@ void SetText(MusicTags &tags, std::string_view field, std::string value) {
     tags.albumArtist = std::move(value);
 }
 
-void VorbisComments(Section block, MusicTags &tags, bool album) {
+bool VorbisComments(Section block, MusicTags &tags, bool album) {
   uint32_t size, count;
-  if (!block.ReadLE(size) || !block.Skip(size) || !block.ReadLE(count)) return;
+  if (!block.ReadLE(size) || !block.Skip(size) || !block.ReadLE(count)) return false;
   for (unsigned i = 0; i < std::min(count, kMaxFields); ++i) {
-    if (!block.ReadLE(size) || size > uint64_t(block.end - block.pos)) return;
+    if (!block.ReadLE(size) || size > uint64_t(block.end - block.pos)) return false;
     if (size > kMaxText) {
       block.Skip(size);
       continue;
     }
     char prefix[13];
     const auto prefixSize = std::min<size_t>(album ? sizeof(prefix) : 12, size);
-    if (!block.Read(prefix, prefixSize)) return;
+    if (!block.Read(prefix, prefixSize)) return false;
     std::string_view candidate(prefix, prefixSize);
     const size_t split = candidate.find('=');
     std::string key(candidate.substr(0, split));
@@ -184,9 +185,10 @@ void VorbisComments(Section block, MusicTags &tags, bool album) {
     std::string value(candidate.substr(split + 1));
     const auto copied = value.size();
     value.resize(size - split - 1);
-    if (!block.Read(value.data() + copied, size - prefixSize)) return;
+    if (!block.Read(value.data() + copied, size - prefixSize)) return false;
     SetText(tags, key, DecodeText(value, 3));
   }
+  return true;
 }
 
 constexpr unsigned kFrontCover = 3;
@@ -195,15 +197,16 @@ bool ImageMime(std::string_view mime) {
   return mime.size() > 6 && mime.substr(0, 6) == "image/";
 }
 
-void StreamInfo(Section block, MusicTags &tags) {
+bool StreamInfo(Section block, MusicTags &tags) {
   Byte info[34];
-  if (block.end - block.pos != off_t(sizeof(info)) || !block.Read(info, sizeof(info))) return;
+  if (block.end - block.pos != off_t(sizeof(info)) || !block.Read(info, sizeof(info))) return false;
   const auto rate = Number(info + 10, 3) >> 4;
   const auto samples = (uint64_t(info[13] & 0x0f) << 32) | Number(info + 14, 4);
   if (rate && samples) tags.durationMs = samples * 1000 / rate;
+  return true;
 }
 
-void FlacPicture(Section block, MusicTags &tags, bool &frontCover) {
+void FlacPicture(Section block, MusicTags &tags, bool &frontCover, AudioReader::FlacStatus *status) {
   uint32_t type, size;
   char mime[64];
   if (!ReadBE(block, type) || (!tags.cover.empty() && type != kFrontCover) ||
@@ -211,15 +214,18 @@ void FlacPicture(Section block, MusicTags &tags, bool &frontCover) {
       !ImageMime({mime, size})) return;
   // Skip the description and the dimensions, depth and palette count.
   if (!ReadBE(block, size) || !block.Skip(size) || !block.Skip(16) ||
-      !ReadBE(block, size) || !size || size > kMaxCover ||
-      size != uint64_t(block.end - block.pos)) return;
+      !ReadBE(block, size) || !size || size != uint64_t(block.end - block.pos)) return;
+  if (size > kMaxCover) {
+    if (status) status->largePicture = true;
+    return;
+  }
   std::vector<uint8_t> cover(size);
   if (!block.Read(cover.data(), size)) return;
   tags.cover = std::move(cover);
   frontCover = type == kFrontCover;
 }
 
-void FLAC(Section input, MusicTags &tags, bool *pictureSeen) {
+void FLAC(Section input, MusicTags &tags, bool *pictureSeen, AudioReader::FlacStatus *status) {
   const bool album = pictureSeen != nullptr;
   bool frontCover = false;
   for (unsigned i = 0; i < kMaxFields; ++i) {
@@ -229,16 +235,20 @@ void FLAC(Section input, MusicTags &tags, bool *pictureSeen) {
     if (!input.Skip(Number(header + 1, 3))) return;
     Section block{input.fd, start, input.pos};
     const auto type = header[0] & 0x7f;
+    if (status && !i && (type != 0 || block.end - block.pos != 34)) return;
     if (type == 4) {
-      VorbisComments(block, tags, album);
+      if (!VorbisComments(block, tags, album) && status) return;
       if (!album) return;
     }
-    if (album && i == 0 && type == 0) StreamInfo(block, tags);
+    if (album && i == 0 && type == 0 && !StreamInfo(block, tags) && status) return;
     if (album && type == 6) {
       *pictureSeen = true;
-      if (!frontCover) FlacPicture(block, tags, frontCover);
+      if (!frontCover) FlacPicture(block, tags, frontCover, status);
     }
-    if (header[0] & 0x80) return;
+    if (header[0] & 0x80) {
+      if (status) status->complete = true;
+      return;
+    }
   }
 }
 
@@ -367,7 +377,8 @@ void ID3v1(Section input, MusicTags &tags, bool album) {
   if (album) SetText(tags, "YEAR", std::string(data + 93, 4));
 }
 
-MusicTags ReadTags(const std::string &path, const struct stat &expected, bool *pictureSeen) {
+MusicTags ReadTags(const std::string &path, const struct stat &expected, bool *pictureSeen,
+                   AudioReader::FlacStatus *status = nullptr) {
   if (!S_ISREG(expected.st_mode)) return {};
   ArchiveJobChecks::FD source(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   struct stat snapshot;
@@ -377,14 +388,27 @@ MusicTags ReadTags(const std::string &path, const struct stat &expected, bool *p
   Section input{source.n, 0, snapshot.st_size};
   MusicTags tags;
   char magic[4];
-  if (input.Read(magic, 4) && !memcmp(magic, "fLaC", 4)) FLAC(input, tags, pictureSeen);
+  // Skip by offset even when a leading ID3 tag exceeds the media kit's probe window.
+  const auto start = AudioReader::AfterId3({source.n, 0, uint64_t(input.end)});
+  if (input.Skip(start) && input.Read(magic, 4) && !memcmp(magic, "fLaC", 4))
+    FLAC(input, tags, pictureSeen, status);
   else {
     input.pos = 0;
     ID3v2(input, tags, pictureSeen);
     ID3v1(input, tags, pictureSeen != nullptr);
   }
-  return current() ? tags : MusicTags{};
+  if (current()) return tags;
+  if (pictureSeen) *pictureSeen = false;
+  if (status) *status = {};
+  return {};
 }
+}
+
+MusicTags AudioReader::ReadFlacAlbum(const std::string &path, const struct stat &expected,
+                                     bool &pictureSeen, FlacStatus &status) {
+  pictureSeen = false;
+  status = {};
+  return ReadTags(path, expected, &pictureSeen, &status);
 }
 
 std::string DecodeID3Text(std::string_view payload, uint8_t encoding) {

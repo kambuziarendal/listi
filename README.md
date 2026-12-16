@@ -1,6 +1,6 @@
 # Listi
 
-A native file manager for Haiku, inspired by Directory Opus. Open two folders side by side, see where your files will go, and keep browsing while a copy runs.
+Listi is a native file manager for Haiku. Open two folders side by side, see where your files will go, and keep browsing while a copy runs.
 
 **[Download and install the 0.38.2-6731 test package for Haiku x86_64](https://github.com/kambuziarendal/listi/blob/haiku-native/testing/README.md)** to try grouped Files and Listi menus, optional pop-up questions, and opening a folder in a new tab from its context menu. Use copies of your files.
 

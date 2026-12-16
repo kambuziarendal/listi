@@ -113,6 +113,26 @@ static void CheckPeekArtwork() {
   const std::string other = "1d256d50-780c-4180-b47d-6bdca17b968b";
   const auto png = ReadFile("tests/inspector-still.png");
   const std::vector<uint8_t> bytes(png.begin(), png.end());
+  Album art;
+  CoverStatus status;
+  assert(!DecodeAlbumCover(art, {}, status) && status == CoverStatus::Missing);
+  art.coverCandidate = true;
+  art.cover = {'G', 'I', 'F'};
+  assert(!DecodeAlbumCover(art, {}, status) && status == CoverStatus::Unsupported);
+  art.cover.assign(bytes.begin(), bytes.begin() + 8);
+  assert(!DecodeAlbumCover(art, {}, status) && status == CoverStatus::Invalid);
+  art.cover = bytes;
+  art.cover[16] = 1;
+  assert(!DecodeAlbumCover(art, {}, status) && status == CoverStatus::TooLarge);
+  art.embeddedFallback = bytes;
+  TransferControl stop;
+  stop.proceed = [] { return false; };
+  try {
+    DecodeAlbumCover(art, stop, status);
+    assert(false);
+  } catch (const Cancelled &) {}
+  assert(DecodeAlbumCover(art, {}, status) && status == CoverStatus::Found);
+  assert(art.embeddedFallback == bytes);
   std::vector<MusicChoice> choices;
   for (int i = 1; i <= 12; ++i) {
     const fs::path path = (i < 7 ? folder : folder / "CD2") / (std::to_string(i) + ".mp3");
