@@ -68,6 +68,11 @@ ArchiveSecretPtr GetArchivePassword(const std::string &path,
     CheckArchivePasswordGeneration(expected);
   };
   check();
+  if (control.creationPassword) {
+    if (retry || !*control.creationPassword || !control.archiveVersion)
+      throw std::runtime_error("Cannot verify the new archive with its creation password.");
+    return *control.creationPassword;
+  }
   std::unique_lock<std::timed_mutex> gate(promptMutex, std::defer_lock);
   while (!gate.try_lock_for(std::chrono::milliseconds(100)))
     check();

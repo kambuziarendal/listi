@@ -588,11 +588,11 @@ void *run(void *) {
     SetArchiveDestination(job,out,"roundtrip"+f.extension);
     job=DecodeJob(EncodeJob(job,0));
     Hooks creationHooks;
-    if (f.id == "zip") creationHooks.report = JobReportStore::ForJob(job, false);
+    if (f.id == "zip" || f.id == "7z") creationHooks.report = JobReportStore::ForJob(job, false);
     auto result = Run(job, creationHooks);
     if (creationHooks.report)
       check(creationHooks.report->CreationSummary(false, false).find("Archive published and confirmed") != std::string::npos &&
-            creationHooks.report->OutcomeCount() == 0, "ZIP job records its confirmed output without member claims");
+            creationHooks.report->OutcomeCount() == 0, f.id + " job records its confirmed output without member claims");
     if(!result.errors.empty())std::cerr<<result.errors.front()<<std::endl;
     check(result.completed==1 && result.errors.empty(),f.id+" creates archive");
     if (f.id == "arj" || f.id == "rar5") {
@@ -639,6 +639,71 @@ void *run(void *) {
     check(vread(ChildLocation(OpenArchive(job.destination), "compressible.txt")) == contents &&
               PrepareArchiveEditTarget(job.destination).archiveFormat == format.id,
           format.id + " compressed result is readable and editable");
+  }
+  if (madeArchives.count("7z")) {
+    enum class Failure { Reader, LateChange, Cancel };
+    for (auto failure : {Failure::Reader, Failure::LateChange, Failure::Cancel}) {
+      const bool cancel = failure == Failure::Cancel;
+      const bool reader = failure == Failure::Reader;
+      const auto folder = root + (reader ? "/bad-header" : cancel ? "/stop-check" : "/bad-output");
+      check(!mkdir(folder.c_str(), 0700), "isolate late 7z verification failure");
+      auto job = PrepareArchiveJob(false, {input + "/empty"});
+      job.archiveFormat = "7z";
+      SetArchiveDestination(job, folder, "output.7z");
+      Hooks hooks;
+      hooks.report = JobReportStore::ForJob(job, false);
+      bool checking = false, delivered = false;
+      std::string original, expected;
+      hooks.progress = [&](const std::string &path, uint64_t bytes) {
+        if (path != job.destination || bytes || checking)
+          return;
+        checking = true;
+        if (reader)
+          return;
+        expected = original = read(path);
+        if (!cancel && expected.size() > 32) {
+          // Keep the signature and length, but damage the start header CRC.
+          expected[8] ^= 1;
+          write(path, expected);
+        }
+      };
+      hooks.proceed = [&] {
+        // This tiny archive fits one copy chunk. Damage it at the publication
+        // checkpoint, before the final stat pins its timestamps for verification.
+        if (reader && !checking && original.empty() && exists(job.destination)) {
+          const auto bytes = read(job.destination);
+          if (bytes.size() > 32) {
+            expected = original = bytes;
+            // Preserve even the start header CRC; invalidate the next header.
+            std::fill(expected.begin() + 32, expected.end(), char(0xff));
+            write(job.destination, expected);
+          }
+        }
+        return !cancel || !checking;
+      };
+      hooks.fileDone = [&](const auto &, const auto &) { delivered = true; };
+      const auto result = RunArchiveJob(job, hooks);
+      const auto summary = hooks.report->CreationSummary(result.cancelled, false);
+      BDirectory directory(folder.c_str());
+      BEntry entry;
+      bool retained = false;
+      char name[B_FILE_NAME_LENGTH];
+      while (directory.GetNextEntry(&entry, false) == B_OK)
+        if (entry.GetName(name) == B_OK && std::string(name).find(".Listi-archive-stage-") == 0)
+          retained = read(Join(Join(folder, name), "archive")) == original;
+      if (reader)
+        check(SevenZipFormat(job.destination) == "7z" && !result.errors.empty() &&
+                  (result.errors.back().find("Wrong password, missing/damaged archive part") == 0 ||
+                   result.errors.back().find("Archive is incomplete or damaged") == 0),
+              "7z reader rejects a damaged next header, not a changed revision");
+      check(checking && original.size() > 32 && result.cancelled == cancel &&
+                !result.errors.empty() && !result.completed && !delivered &&
+                summary.find("final confirmation incomplete") != std::string::npos &&
+                read(job.destination) == expected && retained && exists(input + "/empty"),
+            cancel ? "late 7z cancellation retains both files without success"
+                   : reader ? "unreadable final 7z retains the intact stage without success"
+                            : "late 7z change retains the intact stage without success");
+    }
   }
   if (madeArchives.count("zip")) {
     const auto original = madeArchives.at("zip");
@@ -873,11 +938,17 @@ void *run(void *) {
       std::search(flattened.begin(),flattened.end(),password.begin(),password.end())==flattened.end(),
       format.id+" job snapshot excludes password bytes");
     encrypted=DecodeJob(message);
+    int prompts = 0;
+    SetArchivePasswordPrompt([&](const std::string &, bool, const TransferControl &) {
+      ++prompts;
+      return ArchiveSecretPtr{};
+    });
     auto made=RunArchiveJob(encrypted,{});
     if(!made.errors.empty())std::cerr<<made.errors.front()<<std::endl;
     check(made.completed==1 && made.errors.empty(),format.id+" AES-256 archive creation");
     if (format.id == "zip") checkZipName(encrypted.destination);
-    int prompts=0;ForgetArchivePasswords();
+    check(!prompts, format.id + " creation does not prompt again");
+    if (format.id != "7z") ForgetArchivePasswords();
     SetArchivePasswordPrompt([&](const std::string &,bool,const TransferControl &){++prompts;return secret(password.c_str());});
     auto encryptedURL=OpenArchive(encrypted.destination);
     auto top=ListFiles(encryptedURL);

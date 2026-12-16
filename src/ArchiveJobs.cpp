@@ -153,9 +153,9 @@ Hooks InnerCopyHooks(const Hooks &hooks, bool privateDestination) {
   return inner;
 }
 
-void PublishNewArchive(Stage &stage, const Job &job, BEntry &published,
-                       node_ref &identity, const struct stat &written,
-                       const std::function<void()> &check, JobReportStore *report) {
+struct stat PublishNewArchive(Stage &stage, const Job &job, BEntry &published,
+                              node_ref &identity, const struct stat &written,
+                              const std::function<void()> &check, JobReportStore *report) {
   PinnedDirectory stagedFolder(stage.path, stage.identity.device, stage.identity.node);
   try {
     stagedFolder.Flush(check);
@@ -210,7 +210,36 @@ void PublishNewArchive(Stage &stage, const Job &job, BEntry &published,
   identity.node = reserved.st_ino;
   Require(published.SetTo(&stage.parent, job.entryName.c_str(), false) == B_OK,
           "Cannot locate the new archive. The recovery stage was retained.");
+  return final;
 }
+
+void VerifyNewSevenZip(const std::string &path, const struct stat &published,
+                       const ArchiveSecretPtr &secret, uint64_t generation,
+                       const Hooks &hooks) {
+  const ArchiveVolumes output{ArchiveVolumes::Single,
+                              {{path, ArchivePasswordIdentity(published), published.st_size,
+                                published.st_dev, published.st_ino}}};
+  const auto version = output.Fingerprint();
+  TransferControl verify;
+  verify.archiveVersion = &version;
+  verify.creationPassword = &secret;
+  verify.proceed = hooks.proceed;
+  if (hooks.progress)
+    hooks.progress(path, 0); // Verification does not transfer any more source bytes.
+  verify.Check();
+  if (secret)
+    CheckArchivePasswordGeneration(generation);
+  Require(SevenZipFormat(path) == "7z", "The written file is not a 7z archive.");
+  const auto root = OpenArchive(path, verify);
+  Require(!root.empty(), "Cannot reopen the new 7z archive.");
+  verify.Check();
+  Require(!ListFiles(root, verify).empty(), "The new 7z archive has no visible entries.");
+  verify.Check();
+  if (secret)
+    CheckArchivePasswordGeneration(generation);
+  output.Verify();
+}
+
 std::vector<std::string> Children(const std::string &folder) {
   DIR *raw = opendir(folder.c_str());
   Require(raw, "Cannot list archive staging folder.");
@@ -795,13 +824,17 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
     check();
     BEntry publish;
     node_ref publishIdentity;
-    struct stat writtenArchive;
+    struct stat writtenArchive, publishedArchive;
+    ArchiveSecretPtr verificationSecret;
+    uint64_t passwordGeneration = 0;
     if (job.action == Action::CreateArchive) {
       auto path = Join(PathOf(stage.dir), "archive");
       FD output(
           open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600));
       Require(output.n >= 0, "Cannot create archive output.");
       if (hooks.report) hooks.report->CreationReached(CreationPhase::PrivateStaging);
+      if (job.archiveFormat == "7z" && job.archivePasswordToken)
+        passwordGeneration = ArchivePasswordGeneration();
       auto secret = TakeArchiveCreationPassword(job.archivePasswordToken);
       Require(
           !secret || job.archiveFormat == "zip" || job.archiveFormat == "7z",
@@ -811,6 +844,8 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
       CreateArchiveOutput(output.n, job.archiveFormat, job.sources,
                           job.archiveLevel, job.archiveEncryptNames, secret,
                           tracked);
+      if (job.archiveFormat == "7z")
+        verificationSecret = std::move(secret);
       if (job.archiveFormat == "iso")
         SealDataIso(output.n, tracked);
       Require(!fsync(output.n), "Cannot flush archive to disk.");
@@ -903,8 +938,8 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
     };
     verifyOutput();
     if (job.action == Action::CreateArchive) {
-      PublishNewArchive(stage, job, publish, publishIdentity, writtenArchive,
-                        check, hooks.report.get());
+      publishedArchive = PublishNewArchive(stage, job, publish, publishIdentity,
+                                           writtenArchive, check, hooks.report.get());
     } else {
       // Haiku checks a directory's destination separately from its rename.
       if (hooks.report) hooks.report->ExtractionPublished(ExtractionPublication::Attempted);
@@ -927,6 +962,20 @@ Result RunArchiveJob(const Job &job, const Hooks &hooks) {
                                      error.folder);
     } catch (const std::runtime_error &error) {
       throw std::runtime_error(std::string("Result published: ") + error.what());
+    }
+    if (job.action == Action::CreateArchive && job.archiveFormat == "7z") {
+      try {
+        VerifyNewSevenZip(job.destination, publishedArchive, verificationSecret,
+                          passwordGeneration, hooks);
+        verificationSecret.reset();
+        Guards(job);
+        stage.namespaceParent->Verify();
+        verifyOutput();
+      } catch (...) {
+        result.errors.emplace_back("7z archive written but not confirmed. Check the destination "
+                                   "and retained recovery stage.");
+        throw;
+      }
     }
     stage.recovery->Advance(RecoveryPhase::Published);
     stage.retainRecovery = false;
