@@ -25,7 +25,7 @@
 #include <utime.h>
 
 namespace fs = std::filesystem;
-using Names = std::set<std::string>;
+using Names = std::multiset<std::string>;
 void Require(bool ok, const char *why) {
   if (!ok) throw std::runtime_error(why);
 }
@@ -85,10 +85,13 @@ void Run(BApplication &app, const fs::path &root) {
   w->MessageReceived(&layout);
   auto &pane=dynamic_cast<Listi::PanelTools *>(w->FindView("first panel tools"))->Files();
   w->Show();
+  auto calendarTitle = [](uint32 command) {
+    return command == kPhotoCalendarRecursive
+        ? "Photo calendar including subfolders" : "Photo calendar";
+  };
   auto openCalendar = [&](const fs::path &folder, const char *expectedStatus,
                           uint32 command = kPhotoCalendar) {
-    const char *title = command == kPhotoCalendarRecursive
-        ? "Photo calendar including subfolders" : "Photo calendar";
+    const char *title = calendarTitle(command);
     w->Lock(); pane.Navigate(folder.c_str()); w->Unlock();
     Wait(w,title, [&] {
       if (pane.IsScanning() || pane.Path()!=folder) return false;
@@ -119,23 +122,38 @@ void Run(BApplication &app, const fs::path &root) {
   auto *period=dynamic_cast<BMenuField *>(calendar->FindView("calendar period"));
   calendar->Activate();
   calendar->Unlock();
-  auto groups=[&](const char *mode,const std::map<std::string,Names> &oracle) {
+  auto selectPeriod = [&](const char *mode, const std::string &expectedTitle) {
     calendar->Lock();
-    auto *choice=period->Menu()->FindItem(mode);
-    Require(choice && static_cast<BInvoker *>(choice)->Invoke()==B_OK,"period control");
+    auto *choice = period->Menu()->FindItem(mode);
+    const bool invoked = choice && static_cast<BInvoker *>(choice)->Invoke() == B_OK;
     calendar->Unlock();
+    Require(invoked, "period control");
+    // Existing dates can already match. Queue a synchronous request behind
+    // the period message without holding the window lock.
+    BMessage title(B_GET_PROPERTY), reply;
+    title.AddSpecifier("Title");
+    Require(BMessenger(calendar).SendMessage(&title, &reply, 1000000, 3000000) == B_OK &&
+            reply.GetString("result", "") == expectedTitle, "calendar message barrier");
+  };
+  auto groups=[&](const char *mode,const std::map<std::string,Names> &oracle,
+                  uint32 command = kPhotoCalendar) {
+    selectPeriod(mode, calendarTitle(command));
     Names groupNames;
     for (const auto &[key,members]:oracle) groupNames.insert(key);
     Wait(calendar,"wrong capture-date groups",[&]{return Labels(dates)==groupNames;});
     int32 index=0;
     for (const auto &[key,members]:oracle) {
       calendar->Lock(); dates->Select(index++); calendar->Unlock();
-      Wait(calendar,"wrong members",[&]{return Labels(files)==members;});
+      auto matchesGroup = [&] {
+        const int32 selected = dates->CurrentSelection();
+        return selected >= 0 && Label(dates,selected) == key && Labels(files) == members;
+      };
+      Wait(calendar,"wrong selected date or members",matchesGroup);
       for (int32 i=0;i<int32(members.size());++i) {
         calendar->Lock(); files->Select(i); const auto name=Label(files,i); calendar->Unlock();
         const bool red=name=="a.jpg" || name=="c.jpg" || name=="bad.jpg";
         Wait(calendar,"selected photo pixels",[&]{
-          if (preview->File()!=(root/name).string()) return false;
+          if (!matchesGroup() || preview->File()!=(root/name).string()) return false;
           const auto center=preview->ConvertToScreen(BPoint(preview->Bounds().Width()/2, preview->Bounds().Height()/2));
           BRect sample(center.x-2,center.y-2,center.x+2,center.y+2);
           BBitmap *bitmap=nullptr;
@@ -152,16 +170,7 @@ void Run(BApplication &app, const fs::path &root) {
                 {"2025-02-28",{"d.jpg"}},{"Unknown",{"bad.jpg","none.jpg"}}});
   // The last day and photo are selected. Re-choosing the already active
   // menu item must not send the browser back to the first date or photo.
-  calendar->Lock();
-  auto *day = period->Menu()->FindItem("Day");
-  Require(day && static_cast<BInvoker *>(day)->Invoke() == B_OK, "could not reselect Day");
-  calendar->Unlock();
-  BMessage title(B_GET_PROPERTY), reply;
-  title.AddSpecifier("Title");
-  // Wait for the window looper to have handled the menu message, not just
-  // for the existing list of dates (which looks identical before and after).
-  Require(BMessenger(calendar).SendMessage(&title, &reply, 1000000, 3000000) == B_OK &&
-          reply.GetString("result", "") == std::string("Photo calendar"), "calendar message barrier");
+  selectPeriod("Day", "Photo calendar");
   calendar->Lock();
   const bool kept = dates->CurrentSelection() >= 0 && files->CurrentSelection() >= 0 &&
                     Label(dates, dates->CurrentSelection()) == "Unknown" &&
@@ -183,7 +192,8 @@ void Run(BApplication &app, const fs::path &root) {
   calendar->Activate();
   calendar->Unlock();
   groups("Day",{{"2024-02-28",{"b.jpg"}},{"2024-02-29",{"a.jpg","nested/deeper/a.jpg"}},
-                {"2024-03-01",{"c.jpg"}},{"2025-02-28",{"d.jpg"}},{"Unknown",{"bad.jpg","none.jpg"}}});
+                {"2024-03-01",{"c.jpg"}},{"2025-02-28",{"d.jpg"}},{"Unknown",{"bad.jpg","none.jpg"}}},
+         kPhotoCalendarRecursive);
   calendar->Lock();calendar->Quit();
   calendar = openCalendar(root, "6 images");
   calendar->Lock();calendar->Quit();
