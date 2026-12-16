@@ -2389,6 +2389,12 @@ int main() {
           cancel ? "cancelled deletion reports acknowledged child and partial root"
                  : "failed deletion reports acknowledged child and partial root");
   }
+  files[second].identity = "second";
+  r = RunVirtual(deletion, hooks);
+  check(!r.completed && !r.unconfirmedDeletions && r.outcomes.size() == 1 &&
+            r.outcomes.front().source == second && r.outcomes.front().status == "not deleted" &&
+            warns(r.outcomes.front(), tree) && files.count(second) && files.count(tree),
+        "a refused removal of the same entry reports the missing folder identity");
   refuseRemoval.clear();
   r = RunVirtual(deletion, hooks);
   check(r.completed == 1 && !r.partialDeletions && r.errors.empty() && !files.count(second) &&
@@ -2487,6 +2493,7 @@ int main() {
       check(!r.completed && !r.errors.empty() && !files.count(lostRemoval) &&
                 r.unconfirmedDeletions == int(unknown) && r.partialDeletions == int(!unknown || !firstLost) &&
                 hasRow(lostRemoval, unknown ? "deletion unconfirmed" : "deleted") &&
+                (!r.partialDeletions || hasRow(tree, "partially deleted")) &&
                 (firstLost ? (hasRow(second, "unprocessed") && files.count(second)) :
                              (hasRow(first, "deleted") && !files.count(first))),
             "lost removal reply distinguishes confirmed absence, unknown outcome and untouched siblings");
