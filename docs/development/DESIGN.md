@@ -1,7 +1,7 @@
 # Design and architecture
 
-Listi is a native Haiku file manager inspired by Directory Opus-style
-source/destination file work. It is an independent implementation, not a port.
+Listi is a native Haiku file manager with one or two panels. In dual-panel
+mode, you can copy or move files from the active panel to the other panel.
 Its interface uses Haiku controls, system colors, MIME icons and Layout Kit.
 
 ## Design principles
