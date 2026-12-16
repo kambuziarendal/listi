@@ -115,11 +115,18 @@ void Visible(BWindow &window, const fs::path &file, size_t number, size_t total,
           ", center " + std::to_string(int(center.x)) + "," + std::to_string(int(center.y)) +
           (window.IsActive() ? " (active)" : " (inactive)");
     }
-    return preview && position && position->Text() == text &&
+    if (!preview || preview->IsHidden() || !position) return false;
+    // ReadBitmap samples the screen, not the window's backing store.
+    auto foreground = [&] {
+      if (preview->Window() == &window && window.IsActive() && window.IsFront()) return true;
+      detail += "; screen sample requires the active foreground Quick view window";
+      return false;
+    };
+    return position->Text() == text &&
         preview->File() == (missing ? "" : file.string()) &&
         static_cast<BButton *>(view->FindView("previous selected"))->IsEnabled() == (number > 1) &&
         static_cast<BButton *>(view->FindView("next selected"))->IsEnabled() == (number < total) &&
-        PreviewPixels(*preview, swatch);
+        foreground() && PreviewPixels(*preview, swatch) && foreground();
   });
   std::cout << "PASS inline preview: " << file.filename() << " ("
             << (missing ? "background" : swatch == Swatch::Red ? "red" : "blue")
