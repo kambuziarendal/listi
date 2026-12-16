@@ -69,9 +69,10 @@ capabilities. A successful listing does not establish member-data integrity.
 - Rebuilding needs scratch space for extracted contents and the new archive.
   Format-specific limitations still apply. For example, recognized extended
   ACLs, sparse records and unrepresentable file flags prevent a TAR rebuild.
-- With the p7zip RAR5 reader installed, Listi writes single-volume RAR5 using
-  Store (no compression). Ordinary existing RAR5 files, including supported
-  compressed members, can be edited if their metadata can be retained.
+- Writing single-volume RAR5 archives with Store (no compression) requires
+  both `listi_archive_extra` and the p7zip RAR5 reader. Ordinary existing
+  RAR5 files, including supported compressed members, can be edited if their
+  metadata can be retained.
   Rebuilding may increase the file size. RAR4, encrypted or multipart RAR,
   recovery records and unsupported metadata are not writable.
 - Remote, split and nested archives cannot be edited in place.
