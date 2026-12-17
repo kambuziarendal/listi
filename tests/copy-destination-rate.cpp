@@ -11,6 +11,7 @@
 #include <MenuBar.h>
 #include <MenuField.h>
 #include <MenuItem.h>
+#include <Region.h>
 #include <Screen.h>
 #include <StringView.h>
 #include <Window.h>
@@ -42,7 +43,7 @@ void Check(bool ok, const std::string &reason) {
 }
 template<class F> void Wait(BWindow &w, const std::string &reason, F ready, const std::string *detail = nullptr) {
   for (int i = 0; i < 500; ++i) {
-    { BAutolock lock(&w); if (ready()) return; }
+    { BAutolock lock(&w); if (lock.IsLocked() && ready()) return; }
     snooze(20000);
   }
   std::ostringstream out;
@@ -77,10 +78,11 @@ std::string Frame(BRect r) {
   out << "(" << r.left << "," << r.top << ")-(" << r.right << "," << r.bottom << ")";
   return out.str();
 }
-bool HasVisibleBar(BView &graph, std::ostringstream &observation) {
-  BRect area = graph.ConvertToScreen(graph.Bounds()).InsetByCopy(1, 2);
-  BScreen screen(graph.Window());
-  const auto window = graph.Window()->Frame();
+bool HasVisibleBar(BWindow &w, BView &graph, std::ostringstream &observation) {
+  const BRect local = graph.Bounds().InsetByCopy(1, 2);
+  BRect area = graph.ConvertToScreen(local);
+  BScreen screen(&w);
+  const auto window = w.Frame();
   observation << " graph interior=" << Frame(area) << " window=" << Frame(window)
               << " screen=" << Frame(screen.Frame());
   if (area.Width() < 16 || area.Height() < 6 || !screen.Frame().Contains(area) ||
@@ -95,21 +97,44 @@ bool HasVisibleBar(BView &graph, std::ostringstream &observation) {
     }
   }
   BBitmap capture(BRect(0, 0, area.IntegerWidth(), area.IntegerHeight()), B_RGB32);
-  graph.Window()->Sync();
+  w.Sync();
+  auto foreground = [&] {
+    if (graph.Window() == &w && w.IsActive() && w.IsFront()) return true;
+    observation << " graph requires the active foreground window";
+    return false;
+  };
+  // A floating window can cover the graph even when its window is frontmost.
+  BRegion before, after;
   status_t status = capture.InitCheck();
-  if (status == B_OK) status = screen.ReadBitmap(&capture, false, &area);
+  if (status == B_OK) {
+    if (!foreground()) return false;
+    graph.GetClippingRegion(&before);
+    status = screen.ReadBitmap(&capture, false, &area);
+    graph.GetClippingRegion(&after);
+    if (!foreground()) return false;
+  }
   if (status != B_OK) {
     observation << " bitmap status=" << status;
     return false;
   }
+  int visible = 0;
   const auto bar = ui_color(B_STATUS_BAR_COLOR);
   for (int y = 0; y <= capture.Bounds().IntegerHeight(); ++y) {
     const auto *pixel = static_cast<const uint8 *>(capture.Bits()) + y * capture.BytesPerRow();
-    for (int x = 0; x <= capture.Bounds().IntegerWidth(); ++x, pixel += 4)
+    for (int x = 0; x <= capture.Bounds().IntegerWidth(); ++x, pixel += 4) {
+      const int32 gx = int32(local.left) + x, gy = int32(local.top) + y;
+      if (!before.Contains(gx, gy) || !after.Contains(gx, gy)) continue;
+      ++visible;
       if (pixel[2] == bar.red && pixel[1] == bar.green && pixel[0] == bar.blue)
         return true;
+    }
   }
-  observation << " no status-bar pixels (RGB " << int(bar.red) << ","
+  if (!visible) {
+    observation << " graph covered or visibility changed during capture";
+    return false;
+  }
+  observation << " no status-bar pixels among " << visible << " visible pixels (RGB "
+              << int(bar.red) << ","
               << int(bar.green) << "," << int(bar.blue) << ")";
   return false;
 }
@@ -138,7 +163,7 @@ std::string Reading(BWindow &w, const fs::path &dir, bool measured, bool complet
       double rate = 0;
       ok = std::sscanf(value.c_str(), "Last %lf", &rate) == 1 && rate > 0 &&
            value.find("MiB/s") != std::string::npos && !graph->IsHidden() &&
-           HasVisibleBar(*graph, observation);
+           HasVisibleBar(w, *graph, observation);
     } else if (ok) {
       ok = value == "No transfer measured" && graph->IsHidden();
     }
