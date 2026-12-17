@@ -44,15 +44,20 @@ Closing with edits offers **Discard**, **Cancel** or **Save**.
 
 *Use Detach to give the draft its own window. Done takes you back to the preview.*
 
-If the source was replaced or its bytes changed, Listi refuses the save and
-keeps the edit open. Copy your edited text somewhere safe before reopening
-the file. Listi writes a private original-byte recovery file in the same
+If Listi detects a replacement or a change in the file’s contents before
+writing, it refuses the save and keeps the edit open. Copy your edited text
+somewhere safe before reopening the file.
+
+Listi writes a private original-byte recovery file in the same
 folder before changing the original node; the folder must permit creating it.
 If restoration cannot be verified, the error gives its path. After an
 interrupted save, look for a hidden file beginning with
 `.Listi-text-recovery-` in that folder. Compare it with the source before
-restoring anything. This is not a version history or a lock against every
-application that already has the file open.
+restoring anything. This is not a version history.
+
+If another program already has the file open and writes to it while Listi
+saves or rolls back a failed save, Listi may overwrite that program’s
+changes.
 
 ## Photos, PDF and media
 
