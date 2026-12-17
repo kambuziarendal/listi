@@ -21,6 +21,7 @@
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <Menu.h>
+#include <MessageQueue.h>
 #include <TextView.h>
 #include <LayoutBuilder.h>
 #include <Directory.h>
@@ -28,6 +29,7 @@
 #include <Path.h>
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
@@ -66,10 +68,28 @@ public:
  }
  ~QueueWindow(){delete queue;}
  int deactivations = 0;
- void WindowActivated(bool active) override {
-   if (!active)
-     ++deactivations;
-   BWindow::WindowActivated(active);
+ void DispatchMessage(BMessage *message, BHandler *target) override {
+   bool active;
+   if (target != this || message->what != B_WINDOW_ACTIVATED ||
+       message->FindBool("active", &active) != B_OK) {
+     BWindow::DispatchMessage(message, target);
+     return;
+   }
+   // BWindow drains pending activations and calls WindowActivated only for
+   // a net change. Keep BMessageQueue's recursive lock through that drain
+   // so no new loss can be merged between observation and dispatch.
+   auto *pending = MessageQueue();
+   if (!pending->Lock()) {
+     std::cerr << "Cannot observe browser activation queue" << std::endl;
+     std::abort();
+   }
+   if (!active) ++deactivations;
+   for (int32 i = 0; auto *next = pending->FindMessage(B_WINDOW_ACTIVATED, i); ++i) {
+     if (next->FindBool("active", &active) == B_OK && !active)
+       ++deactivations;
+   }
+   BWindow::DispatchMessage(message, target);
+   pending->Unlock();
  }
  void MessageReceived(BMessage*m) override {
   if(m->what==kQueueWake){
@@ -202,7 +222,20 @@ int main(){
  // transition before asking the browser to be the front tab of a new stack.
  popup->Unlock();
  window->Unlock();
- check(wait([&] { return popup->IsActive() && popup->IsFront(); }),
+ // Closing hides the popup; the queue owns it until SetSeparateWindow(false).
+ // Poll only the observed window, without holding the other window's lock.
+ auto waitForFront = [](BWindow *observed) {
+   for (int i = 0; i < 400; ++i) {
+     {
+       BAutolock lock(observed);
+       if (!lock.IsLocked()) return false;
+       if (observed->IsActive() && observed->IsFront()) return true;
+     }
+     snooze(25000);
+   }
+   return false;
+ };
+ check(waitForFront(popup),
        "reopened Operations is on screen before stacking");
  window->Lock();
  popup->Lock();
@@ -213,8 +246,7 @@ int main(){
  window->Activate();
  window->Unlock();
  // app_server activation and the stack front change are asynchronous.
- auto browserInFront = [&] { return window->IsActive() && window->IsFront(); };
- check(wait(browserInFront),
+ check(waitForFront(window),
        "browser tab is active and in front before attention");
  // Enter and leave with the browser locked. Flush popup requests, then
  // let the browser process queued activation messages. Never poll for a
@@ -273,12 +305,12 @@ int main(){
  window->Lock();
  window->queue->PresentEvent(stackedError);
  window->Unlock();
- check(wait([&] { return popup->IsActive() && popup->IsFront(); }),
+ check(waitForFront(popup),
        "new error activates and brings the operations tab to the front");
  window->Lock();
  window->Activate();
  window->Unlock();
- check(wait(browserInFront), "user returns to the active foreground browser tab");
+ check(waitForFront(window), "user returns to the active foreground browser tab");
  window->Lock();
  beforeEvent = window->deactivations;
  window->queue->PresentEvent(stackedError);
