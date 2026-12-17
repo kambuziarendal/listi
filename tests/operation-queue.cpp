@@ -21,6 +21,7 @@
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <Menu.h>
+#include <MessageQueue.h>
 #include <TextView.h>
 #include <LayoutBuilder.h>
 #include <Directory.h>
@@ -28,6 +29,7 @@
 #include <Path.h>
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
@@ -65,6 +67,30 @@ public:
   queue=new OperationQueue(BMessenger(this));BLayoutBuilder::Group<>(this,B_VERTICAL).Add(queue->View());queue->Start();
  }
  ~QueueWindow(){delete queue;}
+ int deactivations = 0;
+ void DispatchMessage(BMessage *message, BHandler *target) override {
+   bool active;
+   if (target != this || message->what != B_WINDOW_ACTIVATED ||
+       message->FindBool("active", &active) != B_OK) {
+     BWindow::DispatchMessage(message, target);
+     return;
+   }
+   // BWindow drains pending activations and calls WindowActivated only for
+   // a net change. Keep BMessageQueue's recursive lock through that drain
+   // so no new loss can be merged between observation and dispatch.
+   auto *pending = MessageQueue();
+   if (!pending->Lock()) {
+     std::cerr << "Cannot observe browser activation queue" << std::endl;
+     std::abort();
+   }
+   if (!active) ++deactivations;
+   for (int32 i = 0; auto *next = pending->FindMessage(B_WINDOW_ACTIVATED, i); ++i) {
+     if (next->FindBool("active", &active) == B_OK && !active)
+       ++deactivations;
+   }
+   BWindow::DispatchMessage(message, target);
+   pending->Unlock();
+ }
  void MessageReceived(BMessage*m) override {
   if(m->what==kQueueWake){
    if(hold)return;
@@ -196,7 +222,20 @@ int main(){
  // transition before asking the browser to be the front tab of a new stack.
  popup->Unlock();
  window->Unlock();
- check(wait([&] { return popup->IsActive() && popup->IsFront(); }),
+ // Closing hides the popup; the queue owns it until SetSeparateWindow(false).
+ // Poll only the observed window, without holding the other window's lock.
+ auto waitForFront = [](BWindow *observed) {
+   for (int i = 0; i < 400; ++i) {
+     {
+       BAutolock lock(observed);
+       if (!lock.IsLocked()) return false;
+       if (observed->IsActive() && observed->IsFront()) return true;
+     }
+     snooze(25000);
+   }
+   return false;
+ };
+ check(waitForFront(popup),
        "reopened Operations is on screen before stacking");
  window->Lock();
  popup->Lock();
@@ -207,8 +246,28 @@ int main(){
  window->Activate();
  window->Unlock();
  // app_server activation and the stack front change are asynchronous.
- check(wait([&] { return window->IsActive() && window->IsFront(); }),
+ check(waitForFront(window),
        "browser tab is active and in front before attention");
+ // Enter and leave with the browser locked. Flush popup requests, then
+ // let the browser process queued activation messages. Never poll for a
+ // return to the browser: an unexpected tab switch must fail the test.
+ auto checkBrowserStayedFront = [&](int before, const char *label) {
+   popup->Lock();
+   popup->Sync();
+   popup->Unlock();
+   window->Unlock();
+   BMessage request(B_GET_SUPPORTED_SUITES), reply;
+   const auto status = BMessenger(window).SendMessage(&request, &reply, 1000000, 1000000);
+   window->Lock();
+   const bool active = window->IsActive();
+   const bool front = window->IsFront();
+   const int losses = window->deactivations - before;
+   const bool stayed = status == B_OK && active && front && losses == 0;
+   if (!stayed)
+     std::cerr << label << ": barrier=" << status << " active=" << active
+               << " front=" << front << " deactivations=" << losses << std::endl;
+   check(stayed, label);
+ };
  Result fatCopy;
  fatCopy.completed = 1;
  fatCopy.copyLimitations = true;
@@ -218,10 +277,11 @@ int main(){
  fatDone.AddBool("complete", true);
  fatDone.AddBool("seriousResult", fatCopy.NeedsRecoveryAttention());
  window->Lock();
+ int beforeEvent = window->deactivations;
  window->queue->PresentEvent(fatDone);
  auto *attention = window->FindView("operation attention");
- check(attention && attention->IsHidden() && window->IsFront(),
-       "routine FAT copy leaves the operations tab behind with no error banner");
+ check(attention && attention->IsHidden(), "routine FAT copy shows no error banner");
+ checkBrowserStayedFront(beforeEvent, "routine FAT copy leaves the browser tab active and in front");
  Result ordinaryMove;
  ordinaryMove.completed = 1;
  ordinaryMove.recoverableMoves = 1;
@@ -229,9 +289,11 @@ int main(){
  moveDone.AddString("result", "Move: 1 completed, 0 skipped, 0 errors. Cross-volume originals kept in source Trash.");
  moveDone.AddBool("complete", true);
  moveDone.AddBool("seriousResult", ordinaryMove.NeedsRecoveryAttention());
+ beforeEvent = window->deactivations;
  window->queue->PresentEvent(moveDone);
- check(!ordinaryMove.NeedsRecoveryAttention() && attention && attention->IsHidden() && window->IsFront(),
-       "completed cross-volume move with the original in Trash does not raise an error or select the operations tab");
+ check(!ordinaryMove.NeedsRecoveryAttention(), "completed move with the original in Trash is informational");
+ check(attention && attention->IsHidden(), "completed cross-volume move shows no error banner");
+ checkBrowserStayedFront(beforeEvent, "completed cross-volume move leaves the browser tab active and in front");
  ordinaryMove.unconfirmedDeletions = 1;
  check(ordinaryMove.NeedsRecoveryAttention(), "a recoverable move does not mask an unconfirmed deletion");
  window->Unlock();
@@ -243,14 +305,16 @@ int main(){
  window->Lock();
  window->queue->PresentEvent(stackedError);
  window->Unlock();
- check(wait([&] { return popup->IsActive(); }), "new error selects the real operations tab");
+ check(waitForFront(popup),
+       "new error activates and brings the operations tab to the front");
  window->Lock();
  window->Activate();
  window->Unlock();
- check(wait([&] { return window->IsActive(); }), "user returns to the browser tab");
+ check(waitForFront(window), "user returns to the active foreground browser tab");
  window->Lock();
+ beforeEvent = window->deactivations;
  window->queue->PresentEvent(stackedError);
- popup->Lock();
+ checkBrowserStayedFront(beforeEvent, "duplicate error leaves the browser tab active and in front");
  auto *ack = dynamic_cast<BButton *>(window->FindView("dismiss action notice"));
  check(ack && ack->Message(), "dismiss control has a bound message");
  if (ack && ack->Message()) {
@@ -258,9 +322,10 @@ int main(){
    window->queue->PresentEvent(acknowledgement);
  }
  check(window->queue->ErrorDismissed(ids.back()), "dismissal acknowledges the stacked error");
+ beforeEvent = window->deactivations;
  window->queue->PresentEvent(stackedError);
- popup->Sync();
- check(window->IsFront(), "duplicate and dismissed errors do not reselect the operations tab");
+ checkBrowserStayedFront(beforeEvent, "dismissed error leaves the browser tab active and in front");
+ popup->Lock();
  check(stack.RemoveWindow(popup) == B_OK, "fixture unstacks operations");
  popup->Unlock();
  window->queue->SetSeparateWindow(false);
