@@ -8,6 +8,7 @@ required = runpy.run_path(str(ROOT / "tests/run-native-audit.py"))["REQUIRED"]
 # a second volume. Some are run in the extended or portable tiers instead.
 other = set("""
 app-icon archive-backends archive-extraction archive-job-fixtures archive-module-retry audio-metadata-probe
+confirmed-remote-delete
 cross-volume-move directory-scaling github-panel folder-compare-network native-preview network-disconnect network-interruptions network-metadata
 installed-folder-handler open-with open-with-receiver parsing-fuzz staging-budget theme
 """.split())
