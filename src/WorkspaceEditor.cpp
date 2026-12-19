@@ -282,7 +282,10 @@ class WorkspaceEditor : public BWindow {
 
   void EditProfiles(uint32 action) {
     const auto *tools = Listi::ToolsPlugin();
-    if (!tools) return;
+    if (!tools) {
+      status->SetText(Listi::PluginIssue(Listi::Capability::Tools).c_str());
+      return;
+    }
     ReadModules();
     const auto &items = profiles.Items();
     const int32 selected = profileList->CurrentSelection();
@@ -493,7 +496,8 @@ class WorkspaceEditor : public BWindow {
         new BButton("rename profile", B_TRANSLATE("Rename"), new BMessage(kRenameProfile));
     removeProfile =
         new BButton("delete profile", B_TRANSLATE("Delete"), new BMessage(kRemoveProfile));
-    addProfile->SetEnabled(Listi::ToolsPlugin() != nullptr);
+    const auto issue = Listi::PluginIssue(Listi::Capability::Tools);
+    addProfile->SetEnabled(issue.empty());
     addProfile->SetToolTip(B_TRANSLATE("Save the current draft as a new named profile."));
     loadProfile->SetToolTip(
         B_TRANSLATE("Replace the current draft with the selected profile."));
@@ -502,6 +506,9 @@ class WorkspaceEditor : public BWindow {
     renameProfile->SetToolTip(
         B_TRANSLATE("Give the selected profile the name entered above."));
 
+    if (!issue.empty())
+      for (auto *button : {addProfile, loadProfile, updateProfile, renameProfile, removeProfile})
+        button->SetToolTip(issue.c_str());
     auto page = new BGroupView(B_TRANSLATE("Profiles"), B_VERTICAL);
     BLayoutBuilder::Group<>(page, B_VERTICAL, 8)
         .SetInsets(B_USE_WINDOW_SPACING)

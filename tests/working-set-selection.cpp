@@ -313,10 +313,51 @@ static void TestTerminalHere(BWindow *window, const fs::path &root) {
   window->Unlock();
 }
 
+// Each case starts in a fresh process: successful loads are cached.
+static void UnavailableCLI(const fs::path &root, const char *expected) {
+  privateStore = (root / "sets").string();
+  Preferences prefs;
+  prefs.workspace = Workspace::tviskipt;
+  prefs.popupFeedback = false;
+  auto *window = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  Files(window, 0).Navigate(root.c_str());
+  Files(window, 1).Navigate(root.c_str());
+  window->Show();
+  Ready(window);
+  assert(window->Lock());
+  Files(window, 1).FocusList();
+  window->MenusBeginning();
+  auto *menu = static_cast<BMenuBar *>(window->FindView("menu"));
+  auto *external = menu->FindItem(kTerminalWindow);
+  assert(external && external->IsEnabled() && !strstr(external->Label(), "listi_tools"));
+  for (uint32 action : {uint32(kTerminal), kLeftCLI, kRightCLI, kShowFloatingTerminal}) {
+    auto *item = menu->FindItem(action);
+    assert(item && item->IsEnabled() && strstr(item->Label(), "listi_tools"));
+  }
+  assert(static_cast<BInvoker *>(menu->FindItem(kTerminal))->Invoke() == B_OK);
+  window->MenusEnded();
+  window->Unlock();
+  Wait("package explanation instead of a silent terminal command", [&] {
+    assert(window->Lock());
+    auto *notice = dynamic_cast<BTextView *>(window->FindView("operation attention text"));
+    const bool visible = notice && !notice->IsHidden() && strstr(notice->Text(), expected) &&
+                         strstr(notice->Text(), "listi_tools");
+    assert(!BrowserHasCLIs(window));
+    window->Unlock();
+    return visible;
+  });
+  assert(window->Lock());
+  window->Quit();
+}
+
 int main(int argc, char **argv) {
   const bool reopening = argc == 2;
   BApplication app(reopening ? "application/x-vnd.Listi-working-set-reopen-test"
                              : "application/x-vnd.Listi-working-set-selection-test");
+  if (argc == 4 && !strcmp(argv[1], "--unavailable-cli")) {
+    UnavailableCLI(argv[2], argv[3]);
+    return 0;
+  }
   char scratch[] = "/tmp/listi-working-selection-XXXXXX";
   if (!reopening) assert(mkdtemp(scratch));
   const auto root = fs::canonical(reopening ? argv[1] : scratch), left = root / "left", right = root / "right";

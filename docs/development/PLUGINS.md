@@ -21,6 +21,14 @@ target and HPKG. Installing the core does not install the add-ons.
   copy found decides. `LISTI_PLUGIN_DIR` replaces this search for development
   and tests. An absent or rejected add-on must not activate its features.
 
+A package suffix on a menu command explains a missing capability. Invoking
+the command reports the loader failure or names the package to install.
+The host checks again on invocation, including context menus and CLI restarts.
+External Terminal does not require the tools add-on. Local media playback does
+not require network providers. A loaded add-on stays in memory until exit;
+restart Listi after replacing packages. Package versions are enforced by the
+package manager, not inferred from an unpackaged binary with the same API.
+
 ## Package scope
 
 | Package | Work owned by the add-on | Work retained by the host |
@@ -49,6 +57,7 @@ make -C plugins/media
 make -C plugins/net
 make -C plugins/tools
 make audit TESTS=plugin-loader         # on Haiku, requires native fixtures
+make audit TESTS=working-set-selection # CLI failure notices and actual shell directory
 make package                           # on Haiku, core plus five add-on HPKGs
 ```
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "ConnectionView.h"
+#include "PluginLoader.h"
 #include "Common.h"
 #include "ExplicitSubmit.h"
 #include "SshKeyFormat.h"
@@ -256,8 +257,13 @@ public:
       auto location = Listi::ParseLocation(url->Text());
       if (location.Local() || location.Archive())
         throw std::runtime_error("Enter an SMB, SFTP, FTP or FTPS address.");
-      if ((location.scheme == "smb" || location.GitHub()) && !Listi::NetworkAvailable(location.scheme))
-        throw std::runtime_error("Install listi_net to browse SMB shares or GitHub repositories.");
+      if (location.scheme == "smb" || location.GitHub()) {
+        const auto issue = Listi::PluginIssue(Listi::Capability::Network);
+        if (!issue.empty()) throw std::runtime_error(issue);
+        if (!Listi::NetworkAvailable(location.scheme))
+          throw std::runtime_error(location.scheme == "smb" ? "Check the Samba client library."
+                                                            : "Check the curl library.");
+      }
       Listi::Connection auth;
       auth.username = user->Text();
       if (location.scheme == "sftp" && auth.username.empty()) {

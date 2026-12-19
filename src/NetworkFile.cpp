@@ -125,10 +125,10 @@ struct SMBSession {
   const TransferControl &control;
   explicit SMBSession(const Location &l, const TransferControl &c)
       : auth(GetConnection(l.URL(), c.connectionAttempt)), control(c) {
-    if (!lib.Available())
-      throw std::runtime_error(
-          "SMB support requires listi_net. Install it with:\n"
-          "  pkgman install listi_net");
+    if (!lib.Available()) {
+      const auto issue = PluginIssue(Capability::Network);
+      throw std::runtime_error(issue.empty() ? "Check the Samba client library." : issue);
+    }
     SMBPermit permit(&control);
     ctx = LIBCALL(lib, smbc_new_context)();
     if (!ctx)

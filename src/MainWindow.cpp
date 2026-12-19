@@ -2,6 +2,7 @@
 #include "PluginLoader.h"
 #include <stdexcept>
 #include <cctype>
+#include <map>
 #include "UnavailableVolume.h"
 #include "CopyTiming.h"
 #include "../build/ListiBuildIdentity.h"
@@ -1288,17 +1289,43 @@ public:
       if (menuTrackingDepth == 0 && menuPlacementPending) UpdateMenuPlacement();
     }
   }
+  // Menu availability is advisory. Check again at dispatch for toolbar,
+  // shortcut, context-menu and queued commands, including a CLI restart.
+  struct PackageActions {
+    Listi::Capability capability;
+    const char *package;
+    std::initializer_list<uint32> commands;
+  };
+  static const auto &PackageCommands() {
+    static const PackageActions actions[] = {
+        {Listi::Capability::Tools, "listi_tools",
+         {kTerminal, Listi::kLeftCLI, Listi::kRightCLI, Listi::kShowFloatingTerminal,
+          Listi::kOpenWorkingSet, Listi::kSaveWorkingSet, Listi::kAutomaticHistorySettings, kFileBoard}},
+        {Listi::Capability::Media, "listi_media",
+         {Listi::kAlbumPanel, Listi::kFolderPlay, Listi::kAudiobooksView,
+          Listi::kPodcastsView, Listi::kOrganizeMedia}},
+        {Listi::Capability::Network, "listi_net", {Listi::kGitHubAccount, Listi::kDownloadSubtitles}},
+        {Listi::Capability::Calendar, "listi_inspect", {kPhotoCalendar, kPhotoCalendarRecursive}}};
+    return actions;
+  }
+  std::map<uint32, std::string> packageLabels;
   void MenusBeginning() override {
     BWindow::MenusBeginning();
     if (auto *bar = KeyMenuBar()) {
-      if (auto *item = bar->FindItem(Listi::kGitHubAccount))
-        item->SetEnabled(Listi::NetPlugin() != nullptr);
-      const bool tools = Listi::ToolsPlugin() != nullptr;
-      for (const auto command : {uint32(kTerminal), uint32(Listi::kLeftCLI),
-                                uint32(Listi::kRightCLI), uint32(Listi::kShowFloatingTerminal),
-                                uint32(Listi::kOpenWorkingSet), uint32(Listi::kSaveWorkingSet),
-                                uint32(Listi::kAutomaticHistorySettings)})
-        if (auto *item = bar->FindItem(command)) item->SetEnabled(tools);
+      for (const auto &group : PackageCommands()) {
+        const bool missing = !Listi::PluginIssue(group.capability).empty();
+        for (auto action : group.commands) {
+          auto *item = bar->FindItem(action);
+          if (!item) continue;
+          if (missing) {
+            const auto &label = packageLabels.emplace(action, item->Label()).first->second;
+            item->SetLabel((label + " (" + group.package + " required)").c_str());
+          } else if (auto it = packageLabels.find(action); it != packageLabels.end()) {
+            item->SetLabel(it->second.c_str());
+            packageLabels.erase(it);
+          }
+        }
+      }
     }
     // Native tracking and shortcut dispatch both begin on the window looper.
     // A caller locking the window to inspect its commands starts no tracker.
@@ -1323,18 +1350,16 @@ public:
     menu->FindItem(kPeekFolder)->SetEnabled(filePage && Listi::CanPeekSelectedFolder(pane));
     const bool localFolder = filePage && pane.LocationValid() && !pane.IsSearchList() && path[0] == '/';
     menu->FindItem(Listi::kPastePathPanel)->SetEnabled(localFolder && !pane.IsScanning());
-    const bool hasMedia = localFolder && Listi::MediaPlugin();
-    menu->FindItem(Listi::kAlbumPanel)->SetEnabled(hasMedia && !pane.IsScanning() && !Listi::IsVirtual(path));
+    menu->FindItem(Listi::kAlbumPanel)->SetEnabled(localFolder && !pane.IsScanning() && !Listi::IsVirtual(path));
     menu->FindItem(Listi::kFilmBrowser)->SetEnabled(localFolder);
     for (auto command : {Listi::kAudiobooksView, Listi::kPodcastsView})
-      menu->FindItem(command)->SetEnabled(hasMedia);
-    menu->FindItem(Listi::kFolderPlay)->SetEnabled(localFolder && prefs.embeddedPlayback && Listi::PlaybackAvailable());
-    const bool canUseCalendar = localFolder && Listi::PhotoCalendarAvailable();
-    menu->FindItem(kPhotoCalendar)->SetEnabled(canUseCalendar);
-    menu->FindItem(kPhotoCalendarRecursive)->SetEnabled(canUseCalendar);
+      menu->FindItem(command)->SetEnabled(localFolder);
+    menu->FindItem(Listi::kFolderPlay)->SetEnabled(localFolder && prefs.embeddedPlayback);
+    menu->FindItem(kPhotoCalendar)->SetEnabled(localFolder);
+    menu->FindItem(kPhotoCalendarRecursive)->SetEnabled(localFolder);
     const bool localMediaFolder = localFolder && !pane.IsScanning() && pane.FolderIdentity().second >= 0;
-    menu->FindItem(Listi::kOrganizeMedia)->SetEnabled(hasMedia && localMediaFolder);
-    menu->FindItem(Listi::kDownloadSubtitles)->SetEnabled(Listi::NetPlugin() && localMediaFolder &&
+    menu->FindItem(Listi::kOrganizeMedia)->SetEnabled(localMediaFolder);
+    menu->FindItem(Listi::kDownloadSubtitles)->SetEnabled(localMediaFolder &&
         !pane.SelectedPath().empty() && pane.SelectedFolder().empty());
     menu->FindItem(Listi::kInspectMediaFolder)->SetEnabled(localFolder &&
         !pane.IsScanning() && pane.FolderIdentity().second >= 0);
@@ -1354,8 +1379,7 @@ public:
       item->SetMarked(revision >= 0 && preset == pane.ActiveColumnPreset());
       item->SetEnabled(revision >= 0);
     }
-    menu->FindItem(kFileBoard)->SetEnabled(Listi::ToolsPlugin() && filePage && pane.LocationValid() &&
-        !pane.IsSearchList() && path[0] == '/');
+    menu->FindItem(kFileBoard)->SetEnabled(localFolder);
     auto *filterSelection = menu->FindItem(kSelectFilter);
     auto *useFilter = new BMessage(kSelectFilter);
     filterSelection->SetEnabled(filePage && pane.BindFilterSelection(*useFilter));
@@ -1549,6 +1573,16 @@ public:
     if (m->GetBool(Listi::kMouseCommand, false)) {
       m->RemoveName(Listi::kMouseCommand); // never forward provenance to a later action
       HintMouseCommand(m->what);
+    }
+    for (const auto &group : PackageCommands()) {
+      if (std::find(group.commands.begin(), group.commands.end(), m->what) == group.commands.end())
+        continue;
+      const auto issue = Listi::PluginIssue(group.capability);
+      if (!issue.empty()) {
+        PostMainWindowNotice(issue.c_str());
+        return;
+      }
+      break;
     }
     if (m->what == Listi::kGitHubAccount) {
       Listi::OpenGitHubAccount();
@@ -1811,7 +1845,6 @@ public:
       return;
     }
     if (m->what == Listi::kAutomaticHistorySettings) {
-      if (!Listi::ToolsPlugin()) return;
       if (Listi::LaunchHistoryHelper(true) != B_OK)
         PostMainWindowNotice(B_TRANSLATE("Could not open automatic history. Install the complete Listi package."));
       return;
@@ -1826,7 +1859,7 @@ public:
       if (split->Panel(side).Current() == PanelPage::Files && pane.LocationValid() &&
           !pane.IsSearchList() && pane.Path()[0] == '/') {
         if (m->what == Listi::kAlbumPanel) {
-          if (!Listi::MediaPlugin() || pane.IsScanning() || Listi::IsVirtual(pane.Path())) return;
+          if (pane.IsScanning() || Listi::IsVirtual(pane.Path())) return;
           if (m->HasString("path")) {
             const auto [dev, ino] = pane.FolderIdentity();
             if (pane.Path() != m->GetString("path", "") ||
@@ -1842,13 +1875,14 @@ public:
           if (prefs.embeddedPlayback && Listi::PlaybackAvailable())
             Listi::PlayFolder(folderPlayer, pane.Path(), pane.DisplayedRows(), pane.SelectedPath(),
                               &split->Panel(1 - side));
+          else
+            PostMainWindowNotice("Enable embedded playback to play a folder.");
         } else
           Listi::OpenSpokenWindow(pane.Path(), m->what == Listi::kPodcastsView);
       }
       return;
     }
     if (m->what == Listi::kOrganizeMedia) {
-      if (!Listi::MediaPlugin()) return;
       if (PromptBlocksCommand()) return;
       const auto side = split->Source();
       const auto& pane = *panes[side];
@@ -2363,7 +2397,6 @@ public:
     case Listi::kLeftCLI:
     case Listi::kRightCLI:
     case Listi::kShowFloatingTerminal: {
-      if (!Listi::ToolsPlugin()) break;
       const int lister = m->what == Listi::kLeftCLI    ? 0
                          : m->what == Listi::kRightCLI ? 1
                          : m->GetInt32("terminal lister", source);
@@ -2391,7 +2424,8 @@ public:
       break;
     case Listi::kTerminalWindow:
     case kCommand: {
-      if (panel.Current() == PanelPage::History || panel.Current() == PanelPage::Collection ||
+      if (panel.Current() == PanelPage::Album || panel.Current() == PanelPage::Media ||
+          panel.Current() == PanelPage::History || panel.Current() == PanelPage::Collection ||
           !strcmp(pane.Path(), "@disks") ||
           Listi::IsVirtual(pane.Path())) {
         PostMainWindowNotice(B_TRANSLATE("Open a local folder first."));
@@ -2404,7 +2438,8 @@ public:
                                                                : "command");
       launch.AddString("command", toolbar.CommandText());
       launch.AddString("application", prefs.terminal);
-      service.SendMessage(&launch);
+      if (service.SendMessage(&launch) != B_OK)
+        PostMainWindowNotice("Could not send the external terminal request.");
       break;
     }
     case kNetwork:

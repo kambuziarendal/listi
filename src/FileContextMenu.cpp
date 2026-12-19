@@ -117,7 +117,7 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     return;
   }
   if (options.playbackSelection)
-    add(B_TRANSLATE("Play"), Listi::kFolderPlay, Listi::PlaybackAvailable());
+    add(B_TRANSLATE("Play"), Listi::kFolderPlay);
   add(B_TRANSLATE("Open"), kInvoke, single);
   if (options.musicSelection) {
     add(B_TRANSLATE("Recognize music…"), kRecognizeMusic);

@@ -184,8 +184,8 @@ PaneContextMenuResult RunPaneContextMenu(
       folder != pane.Path() || destination != other.Path())
     throw std::runtime_error(
         "The panel changed. Open the file menu again.");
-  if (action == kFolderPlay && (!options.playbackSelection || revision != pane.SelectionRevision() ||
-      !PlaybackAvailable())) return {};
+  if (action == kFolderPlay && (!options.playbackSelection || revision != pane.SelectionRevision()))
+    throw std::runtime_error("The playback selection changed. Open the menu again.");
   if (action == kImportLineList || action == kImportPathList) {
     if (!options.convertText || selected.size() != 1 || revision != pane.SelectionRevision())
       throw std::runtime_error("The selection changed. Open the file menu again.");

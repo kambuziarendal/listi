@@ -623,6 +623,15 @@ def run():
         elif name == "tar-move-ownership":
             run_tar_move_ownership(binary)
             run_cpio_move_ownership(binary)
+        elif name == "working-set-selection":
+            with tempfile.TemporaryDirectory(prefix="listi-cli-") as folder:
+                for addons, expected in ((Path(folder) / "absent", "Install listi_tools"),
+                                         (plugin_fixtures[0], "cannot be loaded"),
+                                         (plugin_fixtures[2], "uses plugin API 999")):
+                    subprocess.run([binary, "--unavailable-cli", folder, expected],
+                                   env={**os.environ, "LISTI_PLUGIN_DIR": str(addons)},
+                                   cwd=ROOT, check=True, timeout=90)
+            subprocess.run([binary], cwd=ROOT, check=True, timeout=90)
         elif name == "plugin-loader":
             subprocess.run([binary, *plugin_fixtures], cwd=ROOT, check=True, timeout=90)
         else:

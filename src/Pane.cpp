@@ -248,7 +248,8 @@ Pane::Pane(int32 number, const Preferences &p,
   mediaMode = new BButton("enter media mode", B_TRANSLATE_CONTEXT("Media Mode","MainWindow"),
                           new BMessage(Listi::kAlbumPanel));
   mediaMode->SetEnabled(false);
-  if (!Listi::MediaPlugin()) mediaMode->Hide();
+  const auto issue = Listi::PluginIssue(Listi::Capability::Media);
+  if (!issue.empty()) mediaMode->SetToolTip(issue.c_str());
   header = new BGroupView(B_HORIZONTAL, 5);
   header->SetName("panel toolbar");
   header->AddChild(field);
@@ -2053,6 +2054,8 @@ void Pane::MessageReceived(BMessage *m) {
     const bool canBrowseMedia = locationValid && folderIdentity.second >= 0 && !IsSearchList()
         && path[0]=='/' && !Listi::IsVirtual(path.String());
     if (canBrowseMedia) {
+      const auto issue = Listi::PluginIssue(Listi::Capability::Media);
+      mediaMode->SetToolTip(issue.empty() ? nullptr : issue.c_str());
       auto* enter = new BMessage(Listi::kAlbumPanel);
       enter->AddInt32("mediaPane",id);
       enter->AddString("path",path.String());

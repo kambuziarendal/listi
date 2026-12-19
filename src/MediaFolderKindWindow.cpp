@@ -167,7 +167,9 @@ class MediaFolderWindow : public BWindow {
     const char *openLabel = OpenLabel(*displayed, organizer);
     open->SetLabel(openLabel ? openLabel : B_TRANSLATE("Open saved view"));
     const bool needsMedia = openLabel && stored != Kind::Ebook;
-    const bool canOpen = openLabel && (!needsMedia || MediaPlugin());
+    const auto issue = needsMedia ? PluginIssue(Capability::Media) : std::string();
+    if (!issue.empty()) status->SetText(issue.c_str());
+    const bool canOpen = openLabel && issue.empty();
     open->SetEnabled(canOpen && (stored != Kind::Ebook || books->SelectedLeaf()));
     SetViewVisible(open, openLabel != nullptr);
     if (canOpen && result.GetBool("open", false)) {
