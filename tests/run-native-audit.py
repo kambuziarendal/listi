@@ -625,6 +625,7 @@ def run():
             run_cpio_move_ownership(binary)
         elif name == "working-set-selection":
             with tempfile.TemporaryDirectory(prefix="listi-cli-") as folder:
+                subprocess.run([binary, "--media-button", folder], cwd=ROOT, check=True, timeout=90)
                 for addons, expected in ((Path(folder) / "absent", "Install listi_tools"),
                                          (plugin_fixtures[0], "cannot be loaded"),
                                          (plugin_fixtures[2], "uses plugin API 999")):

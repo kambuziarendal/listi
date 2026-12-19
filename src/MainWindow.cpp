@@ -1289,6 +1289,14 @@ public:
       if (menuTrackingDepth == 0 && menuPlacementPending) UpdateMenuPlacement();
     }
   }
+  // BMessage owns a copy of the path. Compare the bytes and the original
+  // directory identity, not the addresses of the two character buffers.
+  static bool SameMediaFolder(const Pane &pane, const BMessage &request) {
+    const auto [device, node] = pane.FolderIdentity();
+    return device >= 0 && node >= 0 && !strcmp(pane.Path(), request.GetString("path", "")) &&
+           device == request.GetInt64("device", -1) && node == request.GetInt64("node", -1);
+  }
+
   // Menu availability is advisory. Check again at dispatch for toolbar,
   // shortcut, context-menu and queued commands, including a CLI restart.
   struct PackageActions {
@@ -1860,11 +1868,7 @@ public:
           !pane.IsSearchList() && pane.Path()[0] == '/') {
         if (m->what == Listi::kAlbumPanel) {
           if (pane.IsScanning() || Listi::IsVirtual(pane.Path())) return;
-          if (m->HasString("path")) {
-            const auto [dev, ino] = pane.FolderIdentity();
-            if (pane.Path() != m->GetString("path", "") ||
-                dev != m->GetInt64("device", -1) || ino != m->GetInt64("node", -1)) return;
-          }
+          if ((fromPane || m->HasString("path")) && !SameMediaFolder(pane, *m)) return;
           if (fromPane && !split->ActivateFiles(side)) return;
           split->Panel(side).OpenAlbum(folderPlayer);
           split->RefreshPanels();
@@ -1892,8 +1896,7 @@ public:
         const auto [dev,ino] = pane.FolderIdentity();
         auto scope = Listi::OrganizeScope::All;
         if (m->HasString("type")) {
-          if (pane.Path() != m->GetString("path", "") ||
-              dev != m->GetInt64("device", -1) || ino != m->GetInt64("node", -1)) {
+          if (!SameMediaFolder(pane, *m)) {
             PostMainWindowNotice(B_TRANSLATE("The selected folder changed. Open its organizer again."));
             return;
           }

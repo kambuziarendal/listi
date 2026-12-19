@@ -313,6 +313,47 @@ static void TestTerminalHere(BWindow *window, const fs::path &root) {
   window->Unlock();
 }
 
+static void MediaButton(const fs::path &root, bool dual) {
+  Preferences prefs;
+  prefs.workspace = dual ? Workspace::tviskipt : Workspace::einn;
+  const int side = dual ? 1 : 0;
+  auto *window = CreateMainWindow(prefs, {}, {}, false, {}, false);
+  auto *panel = static_cast<PanelTools *>(window->FindView(
+      dual ? "second panel tools" : "first panel tools"));
+  Files(window, side).Navigate(root.c_str());
+  window->Show();
+  Wait("media folder scan", [&] {
+    assert(window->Lock());
+    const auto &files = Files(window, side);
+    const bool ready = !files.IsScanning() && files.LocationValid() && files.Path() == root.string();
+    window->Unlock();
+    return ready;
+  });
+  assert(window->Lock());
+  auto *button = dynamic_cast<BButton *>(panel->FindView("enter media mode"));
+  assert(button && !button->IsHidden() && button->IsEnabled() && button->Message());
+  BMessage stale(*button->Message());
+  assert(stale.ReplaceString("path", "/another-folder") == B_OK);
+  window->MessageReceived(&stale);
+  assert(panel->Current() == PanelPage::Files);
+  BMessage replaced(*button->Message());
+  assert(replaced.ReplaceInt64("node", -1) == B_OK);
+  window->MessageReceived(&replaced);
+  assert(panel->Current() == PanelPage::Files);
+  assert(button->Invoke() == B_OK);
+  window->Unlock();
+  Wait("media button opened the original panel with its folder tree", [&] {
+    assert(window->Lock());
+    auto *page = panel->Page(PanelPage::Album);
+    auto *tree = page ? page->FindView("media tree toggle") : nullptr;
+    const bool ready = panel->Current() == PanelPage::Album && tree && !tree->IsHidden();
+    window->Unlock();
+    return ready;
+  });
+  assert(window->Lock());
+  window->Quit();
+}
+
 // Each case starts in a fresh process: successful loads are cached.
 static void UnavailableCLI(const fs::path &root, const char *expected) {
   privateStore = (root / "sets").string();
@@ -354,6 +395,14 @@ int main(int argc, char **argv) {
   const bool reopening = argc == 2;
   BApplication app(reopening ? "application/x-vnd.Listi-working-set-reopen-test"
                              : "application/x-vnd.Listi-working-set-selection-test");
+  if (argc == 3 && !strcmp(argv[1], "--media-button")) {
+    privateStore = (fs::path(argv[2]) / "sets").string();
+    const auto folder = fs::canonical(argv[2]) / "Desktop" / "Musikk og lyd";
+    assert(fs::create_directories(folder));
+    MediaButton(folder, false);
+    MediaButton(folder, true);
+    return 0;
+  }
   if (argc == 4 && !strcmp(argv[1], "--unavailable-cli")) {
     UnavailableCLI(argv[2], argv[3]);
     return 0;
