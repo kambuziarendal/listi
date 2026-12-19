@@ -12,11 +12,14 @@
 
 namespace fs = std::filesystem;
 static std::atomic<int> decodes{0};
+static std::atomic<bool> missingTool{true};
 
 extern "C" Listi::MusicLookupReply __wrap__ZN5Listi14RunMusicLookupERKSsS1_S1_RKSt6atomicIbE(
     const std::string&, const std::string& helper, const std::string& request,
     const std::atomic<bool>&) {
   assert(helper.find("listi-recording-match.py") != std::string::npos);
+  if (missingTool)
+    return {R"json({"status":"error","message":"Install Chromaprint (fpcalc) from HaikuDepot to compare recordings."})json", false};
   ++decodes;
   // ExpandMusicSelection sorts filenames in an album folder. An invalid
   // recording must never be cached, and a changed track must be decoded anew.
@@ -69,6 +72,9 @@ int main() {
   const auto coldFlac = Compare(app, {(dir / "A.flac").string(), (dir / "C.flac").string()});
   assert(coldFlac.find("at least two different audio formats") != std::string::npos);
   assert(decodes == 0);
+  const auto failure = Compare(app, folder);
+  assert(failure == "Install Chromaprint (fpcalc) from HaikuDepot to compare recordings.");
+  missingTool = false;
   const auto first = Compare(app, folder);
   assert(first.find("same performance: 1") != std::string::npos);
   assert(first.find("A.flac  ↔  B.mp3") != std::string::npos);

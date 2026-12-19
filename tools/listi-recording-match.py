@@ -13,14 +13,25 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from listi_audio_format import audio_format
 
 
+class FingerprinterUnavailable(Exception):
+    pass
+
+
 def extract(path):
     kind = audio_format(path)
     if not kind:
         return None
 
-    process = subprocess.run(["fpcalc", "-raw", "-json", "-length", "120", path],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=90, check=True)
+    try:
+        process = subprocess.run(["fpcalc", "-raw", "-json", "-length", "120", path],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=90, check=True)
+    except FileNotFoundError:
+        raise FingerprinterUnavailable(
+            "Install Chromaprint (fpcalc) from HaikuDepot to compare recordings.") from None
+    except OSError:
+        raise FingerprinterUnavailable(
+            "Could not start fpcalc. Check your Chromaprint installation.") from None
     data = json.loads(process.stdout)
     words = data["fingerprint"]
     duration = float(data["duration"])
@@ -42,6 +53,9 @@ def main():
     for path in paths:
         try:
             value = extract(path)
+        except FingerprinterUnavailable as error:
+            json.dump({"status": "error", "message": str(error)}, sys.stdout)
+            return 1
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
             value = None
         results.append(value or {})

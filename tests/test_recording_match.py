@@ -2,6 +2,7 @@
 """Local decoder tests; no network, services or installed media tools needed."""
 import array
 import hashlib
+import io
 import importlib.util
 import math
 import shutil
@@ -9,6 +10,7 @@ import wave
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,6 +35,49 @@ class Fingerprints(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ["fpcalc", "-raw", "-json", "-length", "120", str(self.path)])
         self.assertEqual(self.path.read_bytes(), b"fLaC fixture")
         return result
+
+    def invoke(self, paths):
+        result = subprocess.run([sys.executable, "-I", "-B", str(helper)],
+                                input=json.dumps({"paths": list(map(str, paths))}),
+                                text=True, capture_output=True, timeout=10,
+                                env={"PATH": str(self.path.parent)})
+        return result.returncode, json.loads(result.stdout)
+
+    def test_missing_fpcalc_is_not_an_empty_comparison(self):
+        other = self.path.with_suffix(".wav")
+        other.write_bytes(b"RIFF0000WAVE")
+        code, reply = self.invoke([self.path, other])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(reply, {"status": "error", "message":
+                                "Install Chromaprint (fpcalc) from HaikuDepot to compare recordings."})
+
+    def test_missing_input_is_not_a_missing_tool(self):
+        self.assertEqual(self.invoke([self.path.with_name("gone.flac")]), (0, [{}]))
+
+    def test_decoder_failure_skips_only_one_track(self):
+        good = subprocess.CompletedProcess([], 0, json.dumps({
+            "duration": 24, "fingerprint": list(range(24))}).encode())
+        for error in (subprocess.CalledProcessError(1, "fpcalc"),
+                      subprocess.TimeoutExpired("fpcalc", 90)):
+            request = json.dumps({"paths": [str(self.path)] * 2})
+            with self.subTest(error=error), patch.object(match.subprocess, "run", side_effect=[error, good]), \
+                    patch.object(sys, "stdin", io.StringIO(request)), patch.object(sys, "stdout", io.StringIO()) as out:
+                self.assertEqual(match.main(), 0)
+                self.assertEqual(json.loads(out.getvalue()), [
+                    {}, {"format": "FLAC", "duration": 24, "words": list(range(24))}])
+
+    def test_tool_failure_discards_partial_batch(self):
+        good = subprocess.CompletedProcess([], 0, json.dumps({
+            "duration": 24, "fingerprint": list(range(24))}).encode())
+        for error in (FileNotFoundError(), PermissionError()):
+            request = json.dumps({"paths": [str(self.path)] * 2})
+            with self.subTest(error=error), patch.object(match.subprocess, "run", side_effect=[good, error]), \
+                    patch.object(sys, "stdin", io.StringIO(request)), patch.object(sys, "stdout", io.StringIO()) as out:
+                self.assertNotEqual(match.main(), 0)
+                reply = json.loads(out.getvalue())
+                self.assertEqual(reply["status"], "error")
+                self.assertIn("Chromaprint", reply["message"])
+                self.assertIn("fpcalc", reply["message"])
 
     def test_signed_and_unsigned_words(self):
         words = list(range(23)) + [-1, 4294967295]

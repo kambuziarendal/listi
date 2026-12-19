@@ -40,8 +40,14 @@ std::vector<Print> Decode(const std::vector<MusicSource>& missing, const std::at
   auto reply = RunMusicLookup("/boot/system/bin/python3", MusicHelperPath("listi-recording-match.py"),
                               MusicRequest(missing, "", ""), cancelled);
   BMessage rows;
-  if (!reply.successful || BJson::Parse(reply.json.data(), reply.json.size(), rows) != B_OK ||
-      rows.what != B_JSON_MESSAGE_WHAT_ARRAY || size_t(rows.CountNames(B_ANY_TYPE)) != missing.size())
+  if (BJson::Parse(reply.json.data(), reply.json.size(), rows) != B_OK)
+    throw std::runtime_error("Could not read local fingerprint results.");
+  if (rows.what == B_JSON_MESSAGE_WHAT_OBJECT && std::string(rows.GetString("status", "")) == "error") {
+    const char* message = rows.GetString("message", "");
+    if (*message) throw std::runtime_error(message);
+  }
+  if (!reply.successful || rows.what != B_JSON_MESSAGE_WHAT_ARRAY ||
+      size_t(rows.CountNames(B_ANY_TYPE)) != missing.size())
     throw std::runtime_error("Could not read local fingerprint results.");
   std::vector<Print> decoded;
   for (size_t i = 0; i < missing.size(); ++i) {
