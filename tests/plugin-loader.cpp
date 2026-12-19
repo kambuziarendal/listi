@@ -165,6 +165,11 @@ void CheckInspect(char **folders, const fs::path &documents) {
   Check(!MediaPlugin(), "media absent: no playlist or artwork capability");
   Check(!NetPlugin(), "net absent: no optional network providers");
   Check(!ToolsPlugin(), "tools absent: no workspace tools");
+  Check(Contains(PluginIssue(Capability::Tools), "Install listi_tools") &&
+        Contains(PluginIssue(Capability::Media), "Install listi_media") &&
+        Contains(PluginIssue(Capability::Network), "Install listi_net") &&
+        Contains(PluginIssue(Capability::Calendar), "Install listi_inspect"),
+        "missing capabilities identify the packages to install");
 
   const std::pair<int, const char *> rejected[] = {{1, "cannot be loaded"},
                                                     {2, "is not a Listi plugin"},
@@ -182,6 +187,14 @@ void CheckInspect(char **folders, const fs::path &documents) {
     Check(!MediaPlugin(), std::string("media unavailable for rejected or missing image: ") + expected);
     Check(!NetPlugin(), std::string("net unavailable for rejected or missing image: ") + expected);
     Check(!ToolsPlugin(), std::string("tools unavailable for rejected or missing image: ") + expected);
+    if (folder != 5) {
+      for (auto capability : {Capability::Media, Capability::Network, Capability::Tools}) {
+        const auto issue = PluginIssue(capability);
+        Check(Contains(issue, expected) && Contains(issue, "Install") &&
+              (folder != 3 || Contains(issue, "this Listi needs ")),
+              std::string("explain rejection and remedy: ") + expected);
+      }
+    }
   }
   setenv("LISTI_PLUGIN_DIR", folders[5], 1);
   reason.clear();
@@ -190,6 +203,9 @@ void CheckInspect(char **folders, const fs::path &documents) {
 
   setenv("LISTI_PLUGIN_DIR", folders[4], 1);
   Check(ReadsOffice(documents), "inspect installed: found without restarting");
+  Check(PluginIssue(Capability::Calendar).empty() && PluginIssue(Capability::Media).empty() &&
+        PluginIssue(Capability::Network).empty() && PluginIssue(Capability::Tools).empty(),
+        "installed capabilities clear previous warnings without restarting");
   Check(CalendarPlugin() && EpubPlugin() && PdfPlugin(),
         "inspect installed: calendar and both renderers discovered without restarting");
   const auto *media = MediaPlugin();

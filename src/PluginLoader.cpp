@@ -4,6 +4,7 @@
 #include <FindDirectory.h>
 #include <Path.h>
 #include <image.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,6 +44,7 @@ const Plugin *Load(const std::string &path, const char *name, Complete complete,
       image, symbol, B_SYMBOL_TYPE_DATA, reinterpret_cast<void **>(&plugin));
   // An older V1 add-on may not export a later, optional capability.
   if (optionalSymbol && lookup == B_ENTRY_NOT_FOUND) {
+    reason = path + ": lacks the requested capability (" + symbol + ").";
     unload_add_on(image);
     return nullptr;
   }
@@ -76,8 +78,11 @@ template <class Plugin> struct Slot {
     for (const auto &directory : loaded ? std::vector<std::string>{} : Directories()) {
       const auto path = directory + "/" + name;
       struct stat st;
-      if (stat(path.c_str(), &st))
-        continue;
+      if (stat(path.c_str(), &st)) {
+        if (errno == ENOENT) continue;
+        why = path + ": cannot be inspected.";
+        break;
+      }
       loaded = Load<Plugin>(path, name, complete, why, symbol, optionalSymbol);
       break; // The first installed copy decides; never fall back silently.
     }
@@ -131,9 +136,9 @@ const ListiCalendarGroupPluginV1 *CalendarGroupPlugin() {
   static Slot<ListiCalendarGroupPluginV1> slot{"listi_inspect", LISTI_CALENDAR_GROUP_PLUGIN_SYMBOL, true};
   return slot.Find([](const ListiCalendarGroupPluginV1 &found) { return found.key != nullptr; }, nullptr);
 }
-const ListiCalendarPluginV1 *CalendarPlugin() {
+const ListiCalendarPluginV1 *CalendarPlugin(std::string *reason) {
   static Slot<ListiCalendarPluginV1> slot{"listi_inspect", LISTI_CALENDAR_PLUGIN_SYMBOL, true};
-  return slot.Find([](const ListiCalendarPluginV1 &found) { return found.scan != nullptr; }, nullptr);
+  return slot.Find([](const ListiCalendarPluginV1 &found) { return found.scan != nullptr; }, reason);
 }
 const ListiMediaSessionPluginV1 *MediaSessionPlugin() {
   if (!MediaPlugin()) return nullptr;
@@ -173,7 +178,7 @@ const ListiBoardLayoutV1 *BoardLayoutPlugin() {
   }, nullptr);
 }
 
-const ListiToolsPluginV1 *ToolsPlugin() {
+const ListiToolsPluginV1 *ToolsPlugin(std::string *reason) {
   static Slot<ListiToolsPluginV1> slot{"listi_tools", LISTI_TOOLS_PLUGIN_SYMBOL};
   return slot.Find([](const ListiToolsPluginV1 &found) {
     if (!found.boardLane || !found.queueWindows || !found.profileName || !found.terminalSymbol)
@@ -206,6 +211,34 @@ const ListiToolsPluginV1 *ToolsPlugin() {
     for (const auto *name : required)
       if (!found.terminalSymbol(name)) return false;
     return true;
-  }, nullptr);
+  }, reason);
+}
+
+std::string PluginIssue(Capability capability) {
+  std::string reason;
+  const char *name = nullptr;
+  switch (capability) {
+  case Capability::Tools:
+    if (ToolsPlugin(&reason)) return {};
+    name = "listi_tools";
+    break;
+  case Capability::Media:
+    if (MediaPlugin(&reason)) return {};
+    name = "listi_media";
+    break;
+  case Capability::Network:
+    if (NetPlugin(&reason)) return {};
+    name = "listi_net";
+    break;
+  case Capability::Calendar:
+    if (CalendarPlugin(&reason)) return {};
+    name = "listi_inspect";
+    break;
+  }
+  if (reason.empty()) return std::string("Install ") + name + " from the matching Listi package set.";
+  // Show the cause before a potentially long local installation path.
+  const auto separator = reason.rfind(": ");
+  if (separator != std::string::npos) reason.erase(0, separator + 2);
+  return std::string(name) + " " + reason + " Install the matching Listi package set.";
 }
 } // namespace Listi
