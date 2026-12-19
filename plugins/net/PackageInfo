@@ -14,6 +14,7 @@ requires {
  haiku >= r1~beta6
  lib:libstdc++
  lib:libgcc_s
+ lib:libcrypto
  lib:libsmbclient
  listi_plugin_api == 1
  listi_build == 0.39.0-8746

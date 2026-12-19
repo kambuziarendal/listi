@@ -49,3 +49,23 @@ The native builder requires a successful XML parse with the same callbacks.
 This tests the build environment only. On the target, check the installed
 provider's package metadata and repeat the probe before qualification.
 Do not derive an HPKG capability or minimum package version from a soname.
+
+## Runtime requirements
+
+The core and inspect packages both require `lib:libexpat`. Net requires
+`lib:libsmbclient` for SMB and `lib:libcrypto` for subtitle integrity checks.
+The core uses libcurl, libarchive, libssh2 and SQLite. Inspect uses libarchive
+and calls `mutool` and `pdftoppm`. Let those providers resolve their own
+dependencies, including GLib, Poppler, Cairo and libiconv. Do not copy
+development packages or a builder's exact curl version into runtime metadata.
+
+Python 3 is required to build and verify the set. After installation it is
+needed for album lookups and music recognition, not for browsing or reading
+local tags. Fingerprinting also needs Chromaprint's `fpcalc`. Check these
+optional tools separately before testing those actions. ARJ compression,
+LHA creation and Cabinet compression remain capability-gated.
+
+Run `python3 tests/test_candidate_set.py` before exporting. Its independent
+runtime list catches omissions that comparing a package to its own source
+metadata cannot detect. Passing that check does not prove that a particular
+Haiku repository can satisfy the requirements.

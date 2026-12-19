@@ -22,6 +22,7 @@ requires {
  lib:libgcc_s
  lib:libarchive >= 13
  lib:libcurl
+ lib:libexpat
  lib:libssh2
  lib:libsqlite3
 }

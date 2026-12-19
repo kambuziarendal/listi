@@ -15,6 +15,7 @@ requires {
  lib:libstdc++
  lib:libgcc_s
  lib:libarchive >= 13
+ lib:libexpat
  cmd:pdftoppm
  cmd:mutool
  listi_plugin_api == 1

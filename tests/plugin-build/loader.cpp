@@ -32,6 +32,15 @@ int main(int argc, char **argv) {
   using namespace Listi;
   assert(argc == 5);
   unsetenv("LISTI_PLUGIN_DIR");
+  first = current = std::string(argv[4]) + "/absent";
+  auto missing = [](Capability capability, const char *package) {
+    assert(PluginIssue(capability) == std::string("Install ") + package +
+                                          " from the matching Listi package set.");
+  };
+  missing(Capability::Media, "listi_media");
+  missing(Capability::Network, "listi_net");
+  missing(Capability::Tools, "listi_tools");
+  missing(Capability::Calendar, "listi_inspect");
   current = argv[4];
   const char *expected[] = {"unknown", "0.38.2-1/old", LISTI_BUILD_VERSION "/other"};
   for (int i = 0; i < 3; ++i) {

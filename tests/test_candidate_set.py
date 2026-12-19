@@ -58,6 +58,28 @@ class CandidateSet(TestCase):
                     candidate.metadata(lambda f: read(f).replace(key + " == ", key + " >= ")
                                        if f == path else read(f))
 
+    def test_direct_runtime_capabilities(self):
+        # A manifest copied from incomplete metadata would agree with the HPKG.
+        # Check each consumer independently, before comparing the two.
+        common = {"haiku >= r1~beta6", "lib:libstdc++", "lib:libgcc_s"}
+        direct = {
+            "listi": {"lib:libarchive >= 13", "lib:libcurl", "lib:libexpat",
+                      "lib:libssh2", "lib:libsqlite3"},
+            "listi_inspect": {"lib:libarchive >= 13", "lib:libexpat",
+                              "cmd:mutool", "cmd:pdftoppm"},
+            "listi_net": {"lib:libcrypto", "lib:libsmbclient"},
+            "listi_media": set(), "listi_tools": set(), "listi_archive_extra": set(),
+        }
+        for row in self.spec["packages"]:
+            with self.subTest(package=row["name"]):
+                requirements = [s for s in row["requires"] if not s.startswith("listi_")]
+                self.assertEqual(requirements, sorted(common | direct[row["name"]]))
+                text = listing(self.spec, row)
+                for item in direct[row["name"]]:
+                    line = "\trequires: " + item.replace(" ", "") + "\n"
+                    with self.assertRaises(ValueError):
+                        candidate.check_info(text.replace(line, ""), row, self.spec)
+
     def test_archive_round_trip_and_rejection(self):
         rows = list(self.payload.items())
         data = self.archive(self.manifest, rows)
