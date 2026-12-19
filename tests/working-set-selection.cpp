@@ -273,6 +273,46 @@ static void TestPalette(BApplication &app, BWindow *owner, const fs::path &left,
   Accept(chooser);
 }
 
+static void TestTerminalHere(BWindow *window, const fs::path &root) {
+  const auto folder = root / "Desktop" / "Musikk og lyd's";
+  assert(fs::create_directories(folder));
+  assert(window->Lock());
+  assert(!BrowserHasCLIs(window));
+  Files(window, 1).Navigate(folder.c_str());
+  window->Unlock();
+  Ready(window);
+
+  assert(window->Lock());
+  assert(Files(window, 1).Path() == folder.string());
+  Files(window, 1).FocusList();
+  window->MenusBeginning();
+  auto *menu = static_cast<BMenuBar *>(window->FindView("menu"));
+  auto *item = menu->FindItem(kTerminal);
+  assert(item && item->IsEnabled() && static_cast<BInvoker *>(item)->Invoke() == B_OK);
+  window->MenusEnded();
+  window->Unlock();
+
+  Wait("Terminal here opened the focused right panel", [&] {
+    assert(window->Lock());
+    auto *panel = CLI(window, 1);
+    const bool ready = panel && panel->Active() && !panel->IsHidden() &&
+                       panel->StartFolder() == folder.string();
+    assert(!CLI(window, 0) || !CLI(window, 0)->Active());
+    window->Unlock();
+    return ready;
+  });
+  assert(window->Lock());
+  const auto receipt = root / "here-cwd";
+  Enter(*CLI(window, 1), ("pwd -P > " + receipt.string()).c_str());
+  window->Unlock();
+  Wait("Terminal here verified physical cwd", [&] {
+    return FirstLine(receipt) == folder.string();
+  });
+  assert(window->Lock());
+  assert(CloseBrowserCLIs(window));
+  window->Unlock();
+}
+
 int main(int argc, char **argv) {
   const bool reopening = argc == 2;
   BApplication app(reopening ? "application/x-vnd.Listi-working-set-reopen-test"
@@ -474,6 +514,7 @@ int main(int argc, char **argv) {
   puts("Window menus: no shell launched on restore; Left/Right CLI pwd verified saved, missing and legacy folders; original sessions stayed open and command marker was not repeated.");
   w->Unlock();
   TestPalette(app, w, left, right, destination);
+  TestTerminalHere(w, root);
   {
     std::lock_guard<std::mutex> guard(lock);
     assert(opened && opened->workingSet && !strcmp(opened->workingSet->GetString("workingSetName", ""), "Legacy"));
