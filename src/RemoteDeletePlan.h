@@ -45,30 +45,39 @@ namespace RemoteDelete {
 inline constexpr char changed[] =
     "Folder changed during deletion. New items were not included. Refresh and confirm again.";
 
-// The share is the bound endpoint. Verify every component beneath it, even
-// ancestors above the selected root. A successful case-insensitive stat is
-// not evidence that the selected spelling still exists.
-inline void RequireSmbSpelling(const std::string &path, TransferControl control) {
-  if (ParseLocation(path).scheme != "smb") return;
+// SMB binds a share; SFTP binds the server root. Check every component
+// below that boundary, including ancestors above the selected folder.
+// A successful stat alone may have resolved a case alias.
+inline void RequirePathSpelling(const std::string &path, TransferControl control,
+                                bool leafLink = false) {
+  const auto scheme = ParseLocation(path).scheme;
+  if (scheme != "smb" && scheme != "sftp") throw std::runtime_error(changed);
   std::vector<std::string> chain;
-  for (auto p = path; IsPermanentDeleteNetworkFolder(ParentLocation(p)); p = ParentLocation(p))
+  for (auto p = path; ParseLocation(p).path != "/";) {
+    auto parent = ParentLocation(p);
+    if (scheme == "smb" && ParseLocation(parent).path == "/") break;
     chain.push_back(p);
+    p = std::move(parent);
+  }
   control.completeDeleteListing = true;
   control.listingWarning = nullptr;
   for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
     const auto leaf = LocationLeaf(*it);
-    if (leaf.find('\\') != std::string::npos) throw std::runtime_error(changed);
-    control.smbExactChild = &leaf;
+    if (scheme == "smb" && leaf.find('\\') != std::string::npos) throw std::runtime_error(changed);
+    control.exactDeleteChild = &leaf;
     const auto rows = ListFiles(ParentLocation(*it), control);
     size_t matches = 0;
     for (const auto &entry : rows) {
       if (entry.name != leaf) continue;
-      if (entry.path != *it || entry.link || (*it != path && !entry.directory))
+      if (entry.path != *it || entry.link != (*it == path && leafLink) ||
+          (*it != path && !entry.directory))
         throw std::runtime_error(changed);
       ++matches;
     }
     if (matches != 1)
-      throw std::runtime_error("Cannot verify the exact SMB name: " + *it + ". Refresh and confirm again.");
+      throw std::runtime_error(std::string("Cannot verify the exact ") +
+                               (scheme == "smb" ? "SMB" : "SFTP") + " name: " + *it +
+                               ". Refresh and confirm again.");
   }
 }
 
@@ -122,7 +131,7 @@ inline std::shared_ptr<const RemoteDeletePlan> Read(const Job &job, TransferCont
     if (selected == job.expectedRemoteSources.end() || !IsPermanentDeleteNetworkFolder(ParentLocation(path)) ||
         LocationLeaf(path).empty() || ParseLocation(path).URL() != path)
       throw std::runtime_error("No confirmed network entry. Refresh and select it again.");
-    RequireSmbSpelling(path, control);
+    RequirePathSpelling(path, control, selected->second.link);
     const auto first = plan->rows.size();
     Collect(*plan, seen, i, path, selected->second, control, 0, allowed);
     auto &summary = plan->rows[first].limitation;
@@ -252,7 +261,7 @@ inline void Execute(const Job &job, TransferControl control, Result &result,
         }
         Report(*plan, row, record, status, std::move(detail));
       };
-      RequireSmbSpelling(p, c);
+      RequirePathSpelling(p, c, row.entry.link);
       auto removed = [&](const char *detail) {
         ++removedCount;
         if (!row.depth) ++result.completed;
@@ -270,9 +279,9 @@ inline void Execute(const Job &job, TransferControl control, Result &result,
         FileEntry now;
         bool known = false, present = true;
         try {
-          RequireSmbSpelling(ParentLocation(p), c);
+          RequirePathSpelling(ParentLocation(p), c);
           present = StatFile(p, now, c);
-          if (present) RequireSmbSpelling(p, c);
+          if (present) RequirePathSpelling(p, c, row.entry.link);
           verifyParents();
           known = true;
         } catch (...) {}

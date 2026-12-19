@@ -291,6 +291,15 @@ std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
     if (method) *method = listOnlyGhostFtp ? ListingMethod::FtpList : ListingMethod::FtpMlsd;
   }
   std::vector<FileEntry> out;
+  // The synthetic /in directory recognized by StatNetwork also appears in /.
+  if (c.exactDeleteChild && l.scheme == "sftp" && l.path == "/" &&
+      *c.exactDeleteChild == "in" && !files.count(ChildLocation(l.URL(), "in"))) {
+    FileEntry folder;
+    folder.name = "in";
+    folder.path = ChildLocation(l.URL(), folder.name);
+    folder.directory = true;
+    out.push_back(folder);
+  }
   for (auto &item : files) {
     if (ParentLocation(item.first) == l.URL()) {
       FileEntry entry;

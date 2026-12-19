@@ -656,7 +656,7 @@ static std::vector<FileEntry> ListNetworkEntries(const Location &l, const Transf
         continue;
       // SMB stat may resolve a case alias and echoes the requested spelling.
       // Use the directory record, without statting every unrelated sibling.
-      if (c.smbExactChild && name != *c.smbExactChild)
+      if (c.exactDeleteChild && name != *c.exactDeleteChild)
         continue;
       if (type != SMBC_FILE_SHARE && type != SMBC_DIR &&
           type != SMBC_FILE && type != SMBC_LINK) {

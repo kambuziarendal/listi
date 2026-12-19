@@ -20,7 +20,7 @@ std::map<std::string, FileEntry> entries;
 std::vector<std::string> calls;
 std::set<std::string> acknowledged;
 std::function<void()> duringCall, beforeEntry;
-std::string unreadable;
+std::string unreadable, deniedListing;
 bool incomplete, duplicate;
 const std::string sibling = "sftp://fixture/in/sibling";
 void Add(const std::string &p, bool folder = false) {
@@ -36,7 +36,9 @@ Job Ready() {
   acknowledged.clear();
   duringCall = beforeEntry = {};
   unreadable.clear();
+  deniedListing.clear();
   incomplete = duplicate = false;
+  Add(ParentLocation(root), true);
   Add(root, true);
   Add(branch, true);
   Add(first);
@@ -99,7 +101,7 @@ bool StatFile(const std::string &path, FileEntry &entry, const TransferControl &
   if (path == unreadable) throw std::runtime_error("Lookup unavailable");
   if (!entries.count(path) || acknowledged.count(path)) return false;
   entry = entries.at(path);
-  if (ParseLocation(path).scheme == "smb") {
+  if (IsVirtual(path)) {
     // As on a case-insensitive server, lookup echoes the requested spelling.
     entry.name = LocationLeaf(path);
     entry.path = path;
@@ -110,11 +112,12 @@ std::vector<FileEntry> ListFiles(const std::string &path, const TransferControl 
                                  std::vector<std::string> *, ListingMethod *) {
   c.Check();
   assert(c.completeDeleteListing);
+  if (path == deniedListing) throw std::runtime_error("Cannot list parent");
   if (incomplete) throw std::runtime_error("Incomplete listing");
   std::vector<FileEntry> result;
   for (const auto &[p, entry] : entries)
     if (ParentLocation(p) == path && !acknowledged.count(p) &&
-        (!c.smbExactChild || entry.name == *c.smbExactChild))
+        (!c.exactDeleteChild || entry.name == *c.exactDeleteChild))
       result.push_back(entry);
   if (duplicate && !result.empty()) result.push_back(result.front());
   return result;
@@ -186,6 +189,7 @@ int main() {
       auto plan = Ready();
       if (!filled) {
         entries.clear();
+        Add(ParentLocation(root), true);
         Add(root, true);
         PrepareRemoteDelete(plan);
       }
@@ -205,6 +209,61 @@ int main() {
       assert(std::count(calls.begin(), calls.end(), root) == 1);
       assert(!RunPlan(plan).errors.empty() && std::count(calls.begin(), calls.end(), root) == 1);
     }
+  }
+
+  // Directory records expose the real spelling; stat still resolves the old URL.
+  enum class Change { None, BeforeCheck, AfterCheck, Denied, DeniedAfterCheck, AfterFirst };
+  for (auto change : {Change::None, Change::BeforeCheck, Change::AfterCheck,
+                      Change::Denied, Change::DeniedAfterCheck, Change::AfterFirst}) {
+    Ready();
+    entries.clear();
+    const std::string ancestor = "sftp://fixture/Foo", tree = ancestor + "/tree";
+    const auto file = tree + "/item";
+    Add(ancestor, true);
+    Add(tree, true);
+    Add(file);
+    Job plan{Action::Delete, {tree}, ""};
+    plan.expectedRemoteSources[tree] = entries.at(tree);
+    PrepareRemoteDelete(plan);
+    auto renameParent = [&] {
+      entries.at(ancestor).name = "FOO";
+      entries.at(ancestor).path = "sftp://fixture/FOO";
+    };
+    if (change == Change::BeforeCheck) renameParent();
+    if (change == Change::AfterCheck) beforeEntry = renameParent;
+    if (change == Change::Denied) deniedListing = ParentLocation(ancestor);
+    if (change == Change::DeniedAfterCheck)
+      beforeEntry = [&] { deniedListing = ParentLocation(ancestor); };
+    if (change == Change::AfterFirst) duringCall = renameParent;
+    const auto result = RunPlan(plan);
+    if (change == Change::None) {
+      assert(result.completed == 1 && (calls == std::vector<std::string>{file, tree}));
+    } else if (change == Change::AfterFirst) {
+      assert(calls == std::vector<std::string>{file} && result.partialDeletions == 1 &&
+             result.outcomes.front().status == "deleted" &&
+             result.outcomes.back().status == "partially deleted");
+    } else {
+      untouched(result, 2);
+      assert(result.errors.size() == 1);
+      const bool denied = change == Change::Denied || change == Change::DeniedAfterCheck;
+      assert(result.errors.front().find(denied ? "Cannot list parent" : "exact SFTP name") != std::string::npos);
+    }
+  }
+
+  {
+    Ready();
+    entries.clear();
+    const std::string top = "sftp://fixture/Foo";
+    Add(top, true);
+    Job direct{Action::Delete, {top}, ""};
+    direct.expectedRemoteSources[top] = entries.at(top);
+    PrepareRemoteDelete(direct);
+    beforeEntry = [&] { entries.at(top).name = "FOO"; };
+    untouched(RunPlan(direct), 1);
+    entries.at(top).name = "Foo";
+    beforeEntry = {};
+    PrepareRemoteDelete(direct);
+    assert(RunPlan(direct).completed == 1 && calls == std::vector<std::string>{top});
   }
 
   const std::string parent = "smb://fixture/share/foo", selected = parent + "/foo",
@@ -349,5 +408,5 @@ int main() {
   Job single{Action::Delete, {root}, ""};
   single.expectedRemoteSources[root] = entries.at(root);
   assert(RunPlan(single).completed == 1 && calls == std::vector<std::string>{root});
-  std::cout << "PASS confirmed remote deletion: JobReportStore pages, early stops, unique receipts, preview, order, changes, cancellation, replay, receipts and identity limit\n";
+  std::cout << "PASS confirmed remote deletion: SFTP/SMB path spelling, JobReportStore pages, early stops, unique receipts, preview, order, changes, cancellation, replay, receipts and identity limit\n";
 }

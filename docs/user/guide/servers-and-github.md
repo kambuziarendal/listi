@@ -91,7 +91,9 @@ for acknowledged, unconfirmed and unprocessed entries. Refresh the server
 listing and make a new selection before trying again. Do not assume an
 unconfirmed request failed. A previous confirmation cannot be replayed.
 
-Listi rechecks enclosing folders before removal. A link reported as such
+Listi checks each name against its parent listing before removal, starting
+at the SFTP server root or the SMB share. If a parent cannot be listed or
+the spelling has changed, deletion stops. A link reported as such
 is not traversed. A replaced parent or a link introduced after a check can
 redirect a path. Avoid changing the tree during deletion. The server removes
 by path, not by identity: a receipt confirms the request, not that a concurrent

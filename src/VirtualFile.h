@@ -80,8 +80,8 @@ struct TransferControl {
   // New 7z verification only: never prompt or cache, even for an unencrypted output.
   const std::shared_ptr<ArchiveSecret> *creationPassword = nullptr;
   bool completeDeleteListing = false;
-  // Filter SMB directory entries by their literal spelling before any stat.
-  const std::string *smbExactChild = nullptr;
+  // Filter SMB/SFTP directory records by exact spelling before reading metadata.
+  const std::string *exactDeleteChild = nullptr;
   void RequireArchiveVersion(const std::string &actual) const {
     if (archiveVersion && *archiveVersion != actual)
       throw std::runtime_error("Archive changed after selection. Reload and select again.");
