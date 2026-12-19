@@ -123,6 +123,9 @@ std::vector<FileEntry> ListSftp(const Location &l, const TransferControl &c) {
   return WithSession(l, c, [&](SftpSession &session) {
     std::vector<FileEntry> result;
     VisitNames(session, l.path, c, [&](const std::string &name, LIBSSH2_SFTP_ATTRIBUTES attributes) {
+      // Do not inspect unrelated siblings when checking a deletion path.
+      if (c.exactDeleteChild && name != *c.exactDeleteChild)
+        return true;
       FileEntry item;
       item.name = name;
       item.path = ChildLocation(l.URL(), name);

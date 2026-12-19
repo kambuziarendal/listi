@@ -5,6 +5,7 @@
 #include "ExtractionHistory.h"
 #include "ArchiveCreationHistory.h"
 #include "FileOperation.h"
+#include "RemoteDeletePlan.h"
 #include "FolderCompare.h"
 #include "ComparedCopyJob.h"
 #include "GitHubFile.h"
@@ -290,6 +291,15 @@ std::vector<FileEntry> ListNetwork(const Location &l, const TransferControl &c,
     if (method) *method = listOnlyGhostFtp ? ListingMethod::FtpList : ListingMethod::FtpMlsd;
   }
   std::vector<FileEntry> out;
+  // The synthetic /in directory recognized by StatNetwork also appears in /.
+  if (c.exactDeleteChild && l.scheme == "sftp" && l.path == "/" &&
+      *c.exactDeleteChild == "in" && !files.count(ChildLocation(l.URL(), "in"))) {
+    FileEntry folder;
+    folder.name = "in";
+    folder.path = ChildLocation(l.URL(), folder.name);
+    folder.directory = true;
+    out.push_back(folder);
+  }
   for (auto &item : files) {
     if (ParentLocation(item.first) == l.URL()) {
       FileEntry entry;
@@ -2375,13 +2385,18 @@ int main() {
     files[first] = {"remove first"};
     Hooks interrupt = hooks;
     interrupt.report = std::make_shared<JobReportStore>();
+    size_t failedFiles = 0;
+    interrupt.fileFailed = [&](const std::string &, const std::string &) { ++failedFiles; };
     interrupt.proceed = [&] { return !cancel || files.count(first); };
     refuseRemoval = cancel ? "" : second;
+    PrepareRemoteDelete(deletion);
     r = RunVirtual(deletion, interrupt);
     const auto rows = interrupt.report->Page(0, 10);
-    check(!r.completed && r.cancelled == cancel && r.partialDeletions == 1 &&
+    check(!r.completed && r.cancelled == cancel && failedFiles == (cancel ? 0u : 1u) &&
+              r.partialDeletions == 1 &&
               rows.errors.size() == (cancel ? 0u : 1u) && !files.count(first) &&
-              files.count(second) && files.count(tree) && rows.outcomes.size() == (cancel ? 2u : 3u) &&
+              files.count(second) && files.count(tree) && rows.outcomes.size() == 3 &&
+              (!cancel || (rows.outcomes[1].source == second && rows.outcomes[1].status == "unprocessed")) &&
               (cancel || (rows.outcomes[1].source == second && rows.outcomes[1].status == "deletion unconfirmed")) &&
               warns(rows.outcomes.front(), tree) && warns(rows.outcomes.back(), tree) &&
               rows.outcomes[0].source == first && rows.outcomes[0].status == "deleted" &&
@@ -2390,12 +2405,15 @@ int main() {
                  : "failed deletion reports acknowledged child and partial root");
   }
   files[second].identity = "second";
+  PrepareRemoteDelete(deletion);
   r = RunVirtual(deletion, hooks);
-  check(!r.completed && !r.unconfirmedDeletions && r.outcomes.size() == 1 &&
+  check(!r.completed && !r.partialDeletions && !r.unconfirmedDeletions && r.outcomes.size() == 2 &&
+            r.outcomes.back().source == tree && r.outcomes.back().status == "unprocessed" &&
             r.outcomes.front().source == second && r.outcomes.front().status == "not deleted" &&
-            warns(r.outcomes.front(), tree) && files.count(second) && files.count(tree),
+            warns(r.outcomes.front(), tree) && warns(r.outcomes.back(), tree) && files.count(second) && files.count(tree),
         "a refused removal of the same entry reports the missing folder identity");
   refuseRemoval.clear();
+  PrepareRemoteDelete(deletion);
   r = RunVirtual(deletion, hooks);
   check(r.completed == 1 && !r.partialDeletions && r.errors.empty() && !files.count(second) &&
             !files.count(tree) && r.outcomes.size() == 2 &&
@@ -2425,17 +2443,23 @@ int main() {
       files[child] = {"bytes"};
       Job remove{Action::Delete, {selectedTree}, ""};
       StatFile(selectedTree, remove.expectedRemoteSources[selectedTree]);
+      PrepareRemoteDelete(remove);
       (afterChild ? changedAfterRemove : changedAfterList) = folder;
       r = RunVirtual(remove, hooks);
       check(!r.completed && errorHas(r, "Folder changed during deletion") &&
                 files.count(selectedTree) && files.at(folder).identity == "new-folder" &&
                 (afterChild ? !files.count(child) && r.partialDeletions == 1 &&
                               r.outcomes.front().source == child && r.outcomes.front().status == "deleted"
-                            : files.at(child).data == "bytes" && r.outcomes.empty()),
+                            : files.at(child).data == "bytes" && !mutationRequests &&
+                              r.outcomes.size() == (nested ? 3u : 2u) &&
+                              std::all_of(r.outcomes.begin(), r.outcomes.end(), [](const auto &row) {
+                                return row.status == "unprocessed";
+                              })),
             "recursive delete refuses an identity mismatch at listing or final removal");
       changedAfterList.clear();
       changedAfterRemove.clear();
       StatFile(selectedTree, remove.expectedRemoteSources[selectedTree]);
+      PrepareRemoteDelete(remove);
       r = RunVirtual(remove, hooks);
       check(r.completed == 1 && r.errors.empty() && !files.count(selectedTree) && !files.count(child),
             "newly selected network folder can be removed after reloading");
@@ -2449,6 +2473,7 @@ int main() {
     files[child] = {"one"};
     files[second] = {"two"};
     StatFile(tree, deletion.expectedRemoteSources[tree]);
+    PrepareRemoteDelete(deletion);
     r = RunVirtual(deletion, hooks);
     check(r.completed == 1 && !r.partialDeletions && !r.unconfirmedDeletions &&
               r.errors.empty() && r.outcomes.size() == 4 &&
@@ -2464,11 +2489,14 @@ int main() {
     files[tree] = {"", 1, 0, true, "root"};
     files[first] = {"keep"};
     StatFile(tree, deletion.expectedRemoteSources[tree]);
+    PrepareRemoteDelete(deletion);
     loseIdAfterList = tree;
     r = RunVirtual(deletion, hooks);
     check(!r.completed && !r.partialDeletions && !r.unconfirmedDeletions &&
               errorHas(r, "Folder changed during deletion") && !mutationRequests &&
-              files.count(tree) && files.count(first) && r.outcomes.empty(),
+              files.count(tree) && files.count(first) && r.outcomes.size() == 2 &&
+              r.outcomes.front().source == first && r.outcomes.front().status == "unprocessed" &&
+              r.outcomes.back().source == tree && r.outcomes.back().status == "unprocessed",
           "loss of a known folder identity still stops deletion before removal");
   }
   for (bool firstLost : {false, true}) {
@@ -2483,11 +2511,12 @@ int main() {
       loseLookupAfterRemoval = unknown;
       Job retry{Action::Delete, {lostRemoval}, ""};
       StatFile(lostRemoval, retry.expectedRemoteSources[lostRemoval]);
+      PrepareRemoteDelete(deletion);
       r = RunVirtual(deletion, hooks);
       const auto hasRow = [&](const auto &path, const auto &status) {
         return std::any_of(r.outcomes.begin(), r.outcomes.end(), [&](const EntryOutcome &entry) {
           return entry.source == path && entry.status == status &&
-                 warns(entry, tree) == (firstLost && entry.status != "unprocessed");
+                 warns(entry, tree) == firstLost;
         });
       };
       check(!r.completed && !r.errors.empty() && !files.count(lostRemoval) &&

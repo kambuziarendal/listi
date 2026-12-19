@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "OperationQueue.h"
+#include "RemoteDeletePlan.h"
 #include "OperationFeedbackWindow.h"
 #include "ApplicationServices.h"
 #include "BulkRename.h"
@@ -1639,7 +1640,11 @@ void OperationQueue::PublishCancelled(const QueuedJob &queued) {
   if (details->IsArchiveCreation())
     liveOnlyDetails = std::make_shared<Listi::JobReportStore>();
   auto &selection = liveOnlyDetails ? *liveOnlyDetails : *details;
-  if (queued.job.localHistory) {
+  if (queued.job.remoteDeletePlan) {
+    Listi::RemoteDelete::StopBeforeStart(queued.job, [&](const std::string &root, Listi::EntryOutcome row) {
+      selection.WriteOutcome(row, false, root);
+    });
+  } else if (queued.job.localHistory) {
     for (const auto &row : queued.job.localHistory->rows)
       selection.WriteOutcome({row.source, row.target, "unprocessed", ""}, false);
   } else if (!details->IsLocalMove()) // Move selections already include the intended targets.
@@ -2434,6 +2439,10 @@ void OperationQueue::Loop() {
       be_app_messenger.SendMessage(&unavailable, static_cast<BHandler *>(nullptr), 50000);
     }
     auto &details = *hooks.report;
+    if (job.remoteDeletePlan)
+      Listi::RemoteDelete::StopBeforeStart(job, [&](const std::string &root, Listi::EntryOutcome row) {
+        details.WriteOutcome(row, false, root);
+      });
     for (const auto &error : result.errors)
       details.AddError(error);
     for (const auto &row : result.outcomes)

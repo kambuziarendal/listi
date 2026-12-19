@@ -77,8 +77,25 @@ the size, timestamp and provider identity that the selected row actually
 supplied. With no stable server ID, a replacement with matching metadata
 may be indistinguishable. This check does not lock out changes between the
 last lookup and the server operation. Panel transfers retain the destination
-identity from the displayed listing through queuing. Recursive Delete rechecks
-the enclosing directories after listing and before removal. The server removes
+identity from the displayed listing through queuing.
+
+For SFTP and SMB folders, review the scrollable list before choosing **Delete
+permanently**. Paths use URL spelling, and folders end in a slash. Listi
+reads the selection before confirmation and compares it again when the job
+starts. A failed or changed listing stops the job. Only confirmed paths are
+submitted: files and links first, then folders deepest first. Each folder
+must be empty. New names are never added to an existing job.
+
+If deletion stops partway, earlier removals are not undone. Check Job Details
+for acknowledged, unconfirmed and unprocessed entries. Refresh the server
+listing and make a new selection before trying again. Do not assume an
+unconfirmed request failed. A previous confirmation cannot be replayed.
+
+Listi checks each name against its parent listing before removal, starting
+at the SFTP server root or the SMB share. If a parent cannot be listed or
+the spelling has changed, deletion stops. A link reported as such
+is not traversed. A replaced parent or a link introduced after a check can
+redirect a path. Avoid changing the tree during deletion. The server removes
 by path, not by identity: a receipt confirms the request, not that a concurrent
 replacement was impossible. If a folder in the chain lacks a stable server ID,
 the affected removal receipt names such a folder. The selected folder's receipt

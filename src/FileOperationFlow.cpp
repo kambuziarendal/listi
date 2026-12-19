@@ -18,6 +18,7 @@
 #include "VirtualFile.h"
 #include "Trash.h"
 #include "ReadWorker.h"
+#include "RemoteDeletePlan.h"
 #include "RenameDate.h"
 #include "RenameReferences.h"
 #include <algorithm>
@@ -90,6 +91,7 @@ class TrashProbe : public ReadWorker {
   Job job;
   int64 request;
 public:
+  std::promise<std::pair<Job, std::string>> deletion;
   TrashProbe(BMessenger owner, Job job, int64 request)
       : ReadWorker("Trash confirmation reader"), owner(owner), job(std::move(job)), request(request) {}
   void MessageReceived(BMessage *message) override {
@@ -98,6 +100,20 @@ public:
       return;
     }
     BMessage reply(kTrashReady);
+    if (job.action == Action::Delete) {
+      try {
+        SftpSessions sessions;
+        TransferControl control;
+        control.sftpSessions = &sessions;
+        auto preview = PrepareRemoteDelete(job, control);
+        deletion.set_value({std::move(job), std::move(preview)});
+      } catch (...) {
+        deletion.set_exception(std::current_exception());
+      }
+      reply.AddInt64("request", request);
+      owner.SendMessage(&reply, static_cast<BHandler *>(nullptr), 50000);
+      return;
+    }
     try {
       const auto preview = job.action == Action::Restore ? PreviewRestore(job) : PreviewTrash(job);
       // Confirm the frozen job, never the current pane or selection.
@@ -125,6 +141,8 @@ FileOperationFlow::FileOperationFlow(InlineAction &actionArea,
 bool FileOperationFlow::CanBegin() {
   if (!actionArea.Pending()) {
     RetireReadWorker(trashProbe);
+    deletePreview = {};
+    confirmedDelete.reset();
     return true;
   }
   queue.ErrorInfo(kPendingQuestion);
@@ -354,11 +372,15 @@ void FileOperationFlow::BeginOperation(Action action, const Pane &source,
   }
   FreezeLocalJob(job);
   FreezeArchiveTargets(job);
-  if (action == Action::Restore || action == Action::Trash) {
-    trashProbe = new TrashProbe(owner, std::move(job), ++trashRequest);
+  const bool remoteFolder = NeedsDeletePlan(job);
+  if (action == Action::Restore || action == Action::Trash || remoteFolder) {
+    auto *probe = new TrashProbe(owner, std::move(job), ++trashRequest);
+    trashProbe = probe;
+    if (remoteFolder) deletePreview = probe->deletion.get_future();
     if (!StartReadWorker(trashProbe) || trashProbe->PostMessage(kInspectTrash) != B_OK) {
       RetireReadWorker(trashProbe);
-      throw std::runtime_error("Cannot check Trash. Try again.");
+      throw std::runtime_error(remoteFolder ? "Cannot read deletion list. Try again."
+                                           : "Cannot check Trash. Try again.");
     }
     return;
   }
@@ -384,6 +406,8 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
       owner.SendMessage(kInlineClosed);
       break;
     case kInlineClosed:
+      if (message.GetInt64("question", -1) == deleteTicket)
+        confirmedDelete.reset();
       if (archiveActions.Inspecting() && actionArea.Ticket() != inspectionQuestion)
         archiveActions.CancelInspection();
       return false;
@@ -555,6 +579,20 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
     case kTrashReady: {
       if (!trashProbe || message.IsSourceRemote() || message.GetInt64("request", -1) != trashRequest)
         break;
+      if (deletePreview.valid()) {
+        if (deletePreview.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+          break;
+        RetireReadWorker(trashProbe);
+        auto prepared = deletePreview.get();
+        BMessage accepted(kConfirm);
+        RequireJobField(accepted.AddInt64("deleteList", trashRequest));
+        if (actionArea.Ask(prepared.second.c_str(), "Delete permanently", accepted)) {
+          confirmedDelete = std::move(prepared.first);
+          deleteTicket = actionArea.Ticket();
+        } else
+          queue.ErrorInfo(kPendingQuestion);
+        break;
+      }
       RetireReadWorker(trashProbe);
       if (const char *error = message.GetString("error", nullptr)) {
         PostMainWindowNotice(error);
@@ -572,6 +610,16 @@ bool FileOperationFlow::Handle(const BMessage &message, const Pane &source,
       break;
     }
     case kConfirm: {
+      if (message.HasInt64("deleteList")) {
+        if (!message.IsSourceRemote() && confirmedDelete &&
+            message.GetInt64("deleteList", -1) == trashRequest &&
+            message.GetInt32("which", 0) == 1) {
+          auto job = std::move(*confirmedDelete);
+          confirmedDelete.reset();
+          queue.Enqueue(job);
+        }
+        break;
+      }
       auto job = DecodeSubmittedJob(
           message, {Action::Trash, Action::Restore, Action::Delete});
       if (job && message.GetInt32("which", 0) == 1)

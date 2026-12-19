@@ -27,6 +27,9 @@ endif
 transfer_libs := -lsqlite3 -Wl,--wrap=openat,--wrap=write,--wrap=close
 audit-transfer:
 	mkdir -p build
+	$(CXX) $(CPPFLAGS) $(transfer_flags) tests/confirmed-remote-delete.cpp src/VirtualLocation.cpp \
+		src/JobReportStore.cpp -lsqlite3 -Wl,--wrap=sqlite3_open_v2 -o build/confirmed-remote-delete
+	build/confirmed-remote-delete
 	$(CXX) $(CPPFLAGS) $(transfer_flags) $(transfer_sources) $(transfer_libs) -o build/transfer-faults
 	build/transfer-faults
 # Portable checks; ASan/UBSan require a compiler with those runtimes.

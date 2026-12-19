@@ -164,7 +164,13 @@ bool InlineAction::Ask(const char *text, const char *button,
   auto explanation = new ThemeTextView("question", B_PANEL_BACKGROUND_COLOR,
                                        B_PANEL_TEXT_COLOR);
   explanation->SetText(text);
-  explanation->SetToolTip(text);
+  if (accepted.HasInt64("deleteList") &&
+      (!explanation->Text() || std::string(explanation->Text()) != text)) {
+    result.what = kClosed;
+    button = nullptr;
+    explanation->SetText("Cannot display the complete deletion list. Select fewer entries.");
+  }
+  if (!accepted.HasInt64("deleteList")) explanation->SetToolTip(text);
   explanation->MakeEditable(false);
   explanation->MakeSelectable(false);
   explanation->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
@@ -179,8 +185,10 @@ bool InlineAction::Ask(const char *text, const char *button,
     scroll->SetExplicitMinSize(BSize(300, 70));
     scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 125));
     form->AddChild(scroll);
-  } else if (accepted.HasString("preview") && accepted.HasMessage("restoreTarget")) {
-    auto *scroll = new Listi::AdaptiveScrollView("restore destinations", explanation, false);
+  } else if (accepted.HasInt64("deleteList") ||
+             (accepted.HasString("preview") && accepted.HasMessage("restoreTarget"))) {
+    const char *label = accepted.HasInt64("deleteList") ? "deletion list" : "restore destinations";
+    auto *scroll = new Listi::AdaptiveScrollView(label, explanation, false);
     scroll->SetExplicitMinSize(BSize(300, 58));
     scroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 100));
     form->AddChild(scroll);
