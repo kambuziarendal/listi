@@ -1,6 +1,6 @@
 # listi_tools: optional workspace tools and terminal emulator.
 CORE := ../../src
-ABI := ../../include/listi/PluginApi.h
+ABI := ../../include/listi/PluginApi.h ../../include/listi/BuildStamp.h $(wildcard ../../build/ListiSet.h)
 VTERM := $(CORE)/vendor/libvterm
 OUT ?= ../../build/plugins
 OBJ ?= ../../build/tools-vterm

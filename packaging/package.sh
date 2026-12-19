@@ -16,8 +16,7 @@ fi
 # A private set starts in a fresh source export. Retain its stage for review.
 mark_package() {
     [ -n "${LISTI_SET_MARKER:-}" ] || return 0
-    mkdir -p "$1/data/listi/builds"
-    cp "$LISTI_SET_MARKER" "$1/data/listi/builds/$2.json"
+    python3 -B packaging/candidate.py record-stage "$1" "$2" "$LISTI_SET_MARKER"
 }
 mkdir -p "$stage/apps" "$stage/data/licenses" "$stage/data/deskbar/menu/Applications" "$stage/documentation/packages/listi"
 cp "$1" "$stage/apps/Listi"
@@ -81,7 +80,6 @@ for name in archive_extra inspect media net tools; do
     mkdir -p "$extra/add-ons/Listi" "$extra/data/licenses"
     make -C "plugins/$name" -B OUT="$PWD/$extra/add-ons/Listi"
     cp "$info" "$extra/.PackageInfo"
-    mark_package "$extra" "listi_$name"
     cp LICENSE "$extra/data/licenses/MIT"
     if [ "$name" = tools ]; then
         cp src/vendor/libvterm/LICENSE "$extra/data/licenses/libvterm"
@@ -89,5 +87,6 @@ for name in archive_extra inspect media net tools; do
         mkdir -p "$extra/lib/listi"
         cp "${1%/*}/ListiHistory" "$extra/lib/listi/ListiHistory"
     fi
+    mark_package "$extra" "listi_$name"
     package create -C "$extra" "dist/listi_$name-$metadata_version-x86_64.hpkg"
 done

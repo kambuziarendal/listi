@@ -27,7 +27,12 @@ The host checks again on invocation, including context menus and CLI restarts.
 External Terminal does not require the tools add-on. Local media playback does
 not require network providers. A loaded add-on stays in memory until exit;
 restart Listi after replacing packages. Package versions are enforced by the
-package manager, not inferred from an unpackaged binary with the same API.
+package manager. Independently, the loader requires the data symbol
+`listi_plugin_build_v1` from the selected image. It must match the add-on name,
+package version and build set of this core. A loose API 1 copy with an unknown
+or different build blocks the feature rather than falling through silently.
+Check the first path in the loader diagnostic. Development builds share the
+development ID; each private candidate has a distinct ID.
 
 ## Package scope
 

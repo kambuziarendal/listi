@@ -8,6 +8,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import secrets
+import struct
 import subprocess
 import sys
 import tarfile
@@ -53,6 +54,8 @@ def metadata(read):
                 f'variety = B_APPV_ALPHA, internal = {revision}, short_info = "Listi {version} alpha"')
     require(resource in read("src/Listi.rdef"), "Wrong application version resource")
     api = one(r"^#define LISTI_PLUGIN_API_VERSION (\d+)u?$", read("include/listi/PluginApi.h"))
+    require(one(r'^#define LISTI_BUILD_VERSION "([^"]+)"$', read("include/listi/BuildStamp.h"))
+            == version, "Binary build version mismatch")
     packages = []
     for addon in ("", *ADDONS):
         name = "listi_" + addon if addon else "listi"
@@ -140,27 +143,92 @@ def check_info(output, package, spec):
                 package["filename"] + ": wrong " + key)
 
 
+def payloads(name):
+    if name == "listi":
+        return {"apps/Listi": "listi", "bin/listi-paths": "listi-paths",
+                "add-ons/Tracker/Open current folder in Listi": "Tracker",
+                "lib/listi/RefreshFolderRegistration": "RefreshFolderRegistration"}
+    require(name in {"listi_" + addon for addon in ADDONS}, "Unknown package")
+    result = {"add-ons/Listi/" + name: name}
+    if name == "listi_tools":
+        result["lib/listi/ListiHistory"] = "ListiHistory"
+    return result
+
+
+def check_elf(image, role, version, run):
+    # ELF64 little-endian, executable or shared image. A string appended
+    # to an old image, outside its loadable segments, is not a build stamp.
+    require(len(image) >= 64 and image[:7] == b"\x7fELF\x02\x01\x01", role + ": invalid ELF")
+    kind, machine, revision, _, ph, sh, _, size, ps, pn, ss, sn, _ = struct.unpack_from(
+        "<HHIQQQIHHHHHH", image, 16)
+    require(kind in (2, 3) and machine == 62 and revision == 1 and size == 64,
+            role + ": expected x86_64 ELF")
+    require(ph >= 64 and ps == 56 and pn and ph + pn * ps <= len(image)
+            and sh >= 64 and ss == 64 and sn and sh + sn * ss <= len(image),
+            role + ": incomplete ELF tables")
+    for offset in range(sh, sh + sn * ss, ss):
+        _, section, _, _, start, length = struct.unpack_from("<IIQQQQ", image, offset)
+        if section != 8:  # SHT_NOBITS has no file contents.
+            require(start + length <= len(image), role + ": truncated section")
+    stamp = f"ListiBinary/{role}/{version}/{run}\0".encode()
+    loaded = executable = False
+    for offset in range(ph, ph + pn * ps, ps):
+        segment, flags, start, _, _, length, memory, _ = struct.unpack_from("<IIQQQQQQ", image, offset)
+        require(start + length <= len(image), role + ": truncated segment")
+        if segment == 1:
+            require(length <= memory, role + ": invalid load segment")
+            executable |= bool(flags & 1 and length)
+            loaded |= bool(flags & 4 and image.find(stamp, start, start + length) >= 0)
+    require(executable and loaded, role + ": missing code or mismatched build stamp")
+
+
+def binary_hashes(root, name, identity):
+    hashes = {}
+    for item, role in payloads(name).items():
+        path = root / item
+        require(path.is_file() and not path.is_symlink(), item + ": missing binary")
+        image = path.read_bytes()
+        check_elf(image, role, identity["version"], identity["build_id"])
+        if role == "listi":
+            require(("Listi " + identity["version"] + "\nBuild: source ").encode() in image and
+                    (identity["commit"] + " (source archive)").encode() in image,
+                    "Core executable does not identify this source")
+        hashes[item] = digest(image)
+    return hashes
+
+
+def record_stage(root, name, marker):
+    identity = json.loads(marker.read_bytes())
+    hashes = binary_hashes(root, name, identity)
+    for path in root.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as stream:
+            if stream.read(4) == b"\x7fELF":
+                require(path.relative_to(root).as_posix() in hashes, "Unexpected ELF: " + str(path))
+    # Record independently of the HPKG, then compare the extracted bytes.
+    with (marker.parent / (name + ".sha256.json")).open("xb") as output:
+        output.write(encode(hashes))
+    target = root / "data/listi/builds"
+    target.mkdir(parents=True, exist_ok=True)
+    with (target / (name + ".json")).open("xb") as output:
+        output.write(encode(identity))
+
+
 def read_package(path, package, spec, marker, scratch):
     before = path.read_bytes()
     check_info(subprocess.check_output(["package", "list", "-i", path], text=True), package, spec)
     name = package["name"]
     stamp = f"data/listi/builds/{name}.json"
-    payload = ["apps/Listi"] if name == "listi" else ["add-ons/Listi/" + name]
-    if name == "listi_tools":
-        payload.append("lib/listi/ListiHistory")
+    payload = payloads(name)
     target = scratch / name
     target.mkdir()
     subprocess.run(["package", "extract", "-C", target, path, stamp, *payload], check=True)
     require((target / stamp).read_bytes() == marker, name + ": mixed build")
-    for item in payload:
-        binary = target / item
-        require(binary.is_file() and not binary.is_symlink(), name + ": missing binary")
-        image = binary.read_bytes()
-        require(image.startswith(b"\x7fELF"), name + ": not an ELF image")
-        if item == "apps/Listi":
-            require(("Listi " + spec["version"] + "\nBuild: source ").encode() in image and
-                    (spec["commit"] + " (source archive)").encode() in image,
-                    "Core executable does not identify this source")
+    identity = json.loads(marker)
+    hashes = binary_hashes(target, name, identity)
+    require(encode(hashes) == (scratch / (name + ".sha256.json")).read_bytes(),
+            name + ": binary changed during packaging")
     require(before == path.read_bytes(), name + ": package changed during inspection")
     return before
 
@@ -198,14 +266,19 @@ def build(data, commit, checksum, work):
             "Use the builder from this revision")
     run = secrets.token_hex(16)
     marker = work / "build.json"
-    stamp = encode(dict(build_id=run, commit=commit, source_sha256=checksum))
+    (root / "build").mkdir()
+    (root / "build/ListiSet.h").write_text(f'#define LISTI_SET_ID "{run}"\n')
+    stamp = encode(dict(build_id=run, version=spec["version"], commit=commit, source_sha256=checksum))
     marker.write_bytes(stamp)
     environment = dict(os.environ, LISTI_SET_MARKER=str(marker))
     for key in ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEOVERRIDES", "MAKEFILES", "VPATH",
                 "GIT_DIR", "GIT_WORK_TREE", "OBJ", "OBJ_DIR", "OUT", "CFLAGS", "CXXFLAGS",
                 "CPPFLAGS", "LDFLAGS", "CC", "CXX", "LISTI_PLUGIN_DIR"):
         environment.pop(key, None)
-    for args in (["python3", "ci/check-plugin-boundary.py"], ["make", "check-catkeys"],
+    probe = work / "check-expat"
+    for args in (["python3", "ci/check-plugin-boundary.py"],
+                 ["g++", "-std=c++17", "packaging/CheckExpat.cpp", "-o", probe],
+                 [probe], ["make", "check-catkeys"],
                  ["make", "package"]):
         subprocess.run(args, cwd=root, env=environment, check=True)
     header = (root / "build/ListiBuildIdentity.h").read_text()
@@ -234,6 +307,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="mode", required=True)
     sub.add_parser("prepare").add_argument("source", type=Path)
+    stage = sub.add_parser("record-stage")
+    stage.add_argument("root", type=Path)
+    stage.add_argument("name")
+    stage.add_argument("marker", type=Path)
     for mode in ("build", "verify"):
         cmd = sub.add_parser(mode)
         cmd.add_argument("source", type=Path)
@@ -245,6 +322,8 @@ def main():
     args = parser.parse_args()
     if args.mode == "prepare":
         prepare(args.source)
+    elif args.mode == "record-stage":
+        record_stage(args.root, args.name, args.marker)
     else:
         data = args.source.read_bytes()
         if args.mode == "build":

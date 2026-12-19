@@ -1,7 +1,7 @@
 # listi_archive_extra: AR, ARJ, CAB, LHA and RAR5 (Store) writers.
 # Plugins may include core headers; the core never includes from plugins/.
 CORE := ../../src
-ABI := ../../include/listi/PluginApi.h
+ABI := ../../include/listi/PluginApi.h ../../include/listi/BuildStamp.h $(wildcard ../../build/ListiSet.h)
 OUT ?= ../../build/plugins
 SOURCES := Plugin.cpp HostServices.cpp ArWriter.cpp ArjWriter.cpp CabWriter.cpp \
 	LhaWriter.cpp RarStore.cpp $(CORE)/PathNames.cpp

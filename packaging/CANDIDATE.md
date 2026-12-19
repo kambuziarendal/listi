@@ -25,3 +25,27 @@ Compare the printed manifest digest with the build record. This checks the
 exact ZIP bytes, manifest, dependency declarations and all six package hashes.
 It does not parse HPKG on the host and is not a signature. Native installation,
 runtime tests and approval are separate gates.
+
+## Binary identity and XML readers
+
+The private builder generates build/ListiSet.h before compiling. Each of the
+ten ELF images (including the Tracker add-on, command line tool, registration
+helper and ListiHistory) embeds its role, package version and per-run ID.
+The packager checks the x86_64 ELF tables and the stamp in a loadable segment,
+records binary SHA-256 values outside the packages, and compares the extracted
+bytes against that record. Keep the fresh work directory for review. This
+detects accidental mixing; it does not authenticate an untrusted compiler.
+
+HPKG requirements govern package resolution, not loose files. The first
+image in the search path must itself export the correct role and build set
+in addition to its API 1 entry point. An unidentified or mismatched copy
+blocks that feature; check the reported path and install matching files.
+Ordinary development builds use the development ID, not a candidate ID.
+Restart Listi after changing an already loaded add-on.
+
+Core EPUB identification and ODT body search, and the inspect add-on's
+DOCX, PPTX and XLSX readers, open libexpat.so.1 or libexpat.so dynamically.
+The native builder requires a successful XML parse with the same callbacks.
+This tests the build environment only. On the target, check the installed
+provider's package metadata and repeat the probe before qualification.
+Do not derive an HPKG capability or minimum package version from a soname.

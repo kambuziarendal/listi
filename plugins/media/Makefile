@@ -1,6 +1,6 @@
 # listi_media: optional media features.
 CORE := ../../src
-ABI := ../../include/listi/PluginApi.h
+ABI := ../../include/listi/PluginApi.h ../../include/listi/BuildStamp.h $(wildcard ../../build/ListiSet.h)
 OUT ?= ../../build/plugins
 PLUGIN := $(OUT)/listi_media
 CXXFLAGS ?= -O2

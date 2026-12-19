@@ -1,6 +1,6 @@
 # listi_net: optional network providers.
 CORE := ../../src
-ABI := ../../include/listi/PluginApi.h ../../include/listi/SubtitleCreditsApi.h
+ABI := ../../include/listi/PluginApi.h ../../include/listi/BuildStamp.h $(wildcard ../../build/ListiSet.h) ../../include/listi/SubtitleCreditsApi.h
 OUT ?= ../../build/plugins
 PLUGIN := $(OUT)/listi_net
 CXXFLAGS ?= -O2

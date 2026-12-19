@@ -2,6 +2,7 @@
 import importlib.util
 import io
 import json
+import struct
 from pathlib import Path
 from unittest import TestCase, main
 from unittest.mock import patch
@@ -89,23 +90,49 @@ class CandidateSet(TestCase):
             with self.assertRaises(ValueError):
                 candidate.bundle(self.spec, self.run, bad)
 
-    def test_mixed_marker_and_changed_bytes(self):
-        row = self.spec["packages"][0]
-        image = (f"\x7fELFListi {self.spec['version']}\nBuild: source 123, "
-                 f"{self.spec['commit']} (source archive)").encode()
-        for stamp, binary, last in ((b"current", image, b"one"), (b"old", image, b"one"),
-                                    (b"current", b"\x7fELFold", b"one"), (b"current", image, b"two")):
-            with patch.object(candidate.subprocess, "check_output", return_value=listing(self.spec, row)), \
-                    patch.object(candidate.subprocess, "run"), patch.object(Path, "mkdir"), \
-                    patch.object(Path, "is_file", return_value=True), \
-                    patch.object(Path, "is_symlink", return_value=False), \
-                    patch.object(Path, "read_bytes", side_effect=[b"one", stamp, binary, last]):
-                args = Path("core"), row, self.spec, b"current", Path("scratch")
-                if stamp == b"current" and binary == image and last == b"one":
-                    self.assertEqual(candidate.read_package(*args), b"one")
-                else:
-                    with self.assertRaises(ValueError):
-                        candidate.read_package(*args)
+    def image(self, role, run=None):
+        version = self.spec["version"]
+        payload = f"ListiBinary/{role}/{version}/{run or self.run}\0".encode()
+        if role == "listi":
+            payload += (f"Listi {version}\nBuild: source 123, "
+                        f"{self.spec['commit']} (source archive)").encode()
+        length = 120 + len(payload)
+        return (struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 3, 62, 1, 0, 64,
+                            length, 0, 64, 56, 1, 64, 1, 0)
+                + struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, length, length, 4096)
+                + payload + bytes(64))
+
+    def test_each_binary_with_current_package_marker(self):
+        identity = dict(version=self.spec["version"], commit=self.spec["commit"], build_id=self.run)
+        marker = candidate.encode(identity)
+        checked = []
+        for row in self.spec["packages"]:
+            entries = candidate.payloads(row["name"])
+            images = {item: self.image(role) for item, role in entries.items()}
+            ledger = candidate.encode({item: candidate.digest(data) for item, data in images.items()})
+
+            def inspect(payload, stamp=marker, record=ledger, last=b"one"):
+                reads = [b"one", stamp, *payload.values(), record, last]
+                with patch.object(candidate.subprocess, "check_output", return_value=listing(self.spec, row)), \
+                        patch.object(candidate.subprocess, "run"), patch.object(Path, "mkdir"), \
+                        patch.object(Path, "is_file", return_value=True), \
+                        patch.object(Path, "is_symlink", return_value=False), \
+                        patch.object(Path, "read_bytes", side_effect=reads):
+                    return candidate.read_package(Path("pkg"), row, self.spec, marker, Path("scratch"))
+
+            self.assertEqual(inspect(images), b"one")
+            for options in (dict(stamp=b"old"), dict(record=b"changed"), dict(last=b"two")):
+                with self.assertRaises(ValueError):
+                    inspect(images, **options)
+            for item, role in entries.items():
+                checked.append(role)
+                image = images[item]
+                old = self.image(role, "d" * 32)
+                for bad in (old, old + image, image[:18] + b"\xb7\x00" + image[20:],
+                            image[:4], image[:80], image[:-1], self.image("other")):
+                    with self.subTest(role=role), self.assertRaises(ValueError):
+                        inspect({**images, item: bad})
+        self.assertEqual(len(set(checked)), 10)
 
     def test_source_readback(self):
         original = {Path("PackageInfo"): candidate.digest(read("PackageInfo").encode())}

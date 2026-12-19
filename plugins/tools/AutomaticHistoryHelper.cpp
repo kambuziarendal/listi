@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+#include "../../include/listi/BuildStamp.h"
+LISTI_STAMP(listi_binary_build_v1, "ListiHistory");
+
 #include "AutomaticHistory.h"
 #include "Common.h"
 #include "FolderHistory.h"

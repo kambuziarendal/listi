@@ -16,7 +16,8 @@ Use this procedure to qualify a specific binary:
    add-on HPKGs: `listi_archive_extra`, `listi_inspect`, `listi_media`,
    `listi_net` and `listi_tools`.
    Check the upstream version in the root Makefile and the full revision in
-   PackageInfo, the executable version resource, changelog and proposed tag.
+   PackageInfo, `include/listi/BuildStamp.h`, the executable version resource,
+   changelog and proposed tag.
    The Makefile’s `PUBLIC_PACKAGE_VERSION` identifies the separately published
    alpha, not the revision being built. Release notes should
    distinguish installed features, missing optional tools and known limitations.

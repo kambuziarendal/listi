@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+#include "../../include/listi/BuildStamp.h"
+LISTI_STAMP(listi_plugin_build_v1, "listi_net");
+
 #include "SubtitleProvider.h"
 #include <dlfcn.h>
 #include <cstring>

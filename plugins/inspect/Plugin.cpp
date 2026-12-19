@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+#include "../../include/listi/BuildStamp.h"
+LISTI_STAMP(listi_plugin_build_v1, "listi_inspect");
+
 #include "DocxExcerpt.h"
 #include "PluginApi.h"
 #include "PptxExcerpt.h"

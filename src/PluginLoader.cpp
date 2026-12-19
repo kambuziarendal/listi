@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+#include "../include/listi/BuildStamp.h"
+LISTI_STAMP(listi_binary_build_v1, "listi");
+
 #include "PluginLoader.h"
 #include "../include/listi/SubtitleCreditsApi.h"
 #include <FindDirectory.h>
@@ -29,6 +32,24 @@ std::vector<std::string> Directories() {
   return result;
 }
 
+// Keep the V1 structure unchanged. Never infer a build from the file path
+// or a neighbouring HPKG: the first image itself must identify the set.
+std::string BuildIssue(image_id image, const char *name) {
+  void *data = nullptr;
+  const std::string prefix = std::string("ListiBinary/") + name + "/";
+  std::string found = "unknown";
+  if (get_image_symbol(image, "listi_plugin_build_v1", B_SYMBOL_TYPE_DATA, &data) == B_OK && data) {
+    const auto *stamp = static_cast<const char *>(data);
+    if (!strncmp(stamp, prefix.c_str(), prefix.size())) {
+      const auto *value = stamp + prefix.size();
+      if (!strcmp(value, LISTI_BUILD_SET)) return {};
+      if (*value && strnlen(value, 96) < 96) found = value;
+    }
+  }
+  return "has build " + found + "; this Listi needs " LISTI_BUILD_SET
+         ". Check for an older loose copy.";
+}
+
 // Returns the add-on's exported structure, which stays loaded for the life of
 // the process, or nullptr with a reason.
 template <class Plugin, class Complete>
@@ -55,6 +76,8 @@ const Plugin *Load(const std::string &path, const char *name, Complete complete,
              "; this Listi needs " + std::to_string(LISTI_PLUGIN_API_VERSION) + ".";
   else if (!plugin->id || strcmp(plugin->id, name))
     reason = path + ": is a different Listi add-on.";
+  else if (const auto issue = BuildIssue(image, name); !issue.empty())
+    reason = path + ": " + issue;
   else if (!complete(*plugin))
     reason = path + ": is incomplete.";
   else

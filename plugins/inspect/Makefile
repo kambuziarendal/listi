@@ -1,7 +1,7 @@
 # listi_inspect: DOCX, XLSX and PPTX text excerpts.
 # Plugins may include core headers; the core never includes from plugins/.
 CORE := ../../src
-ABI := ../../include/listi/PluginApi.h
+ABI := ../../include/listi/PluginApi.h ../../include/listi/BuildStamp.h $(wildcard ../../build/ListiSet.h)
 OUT ?= ../../build/plugins
 SOURCES := Plugin.cpp DocxExcerpt.cpp XlsxExcerpt.cpp XlsxWorksheet.cpp PptxExcerpt.cpp PdfRenderer.cpp EpubRenderer.cpp CalendarScan.cpp DocumentResult.cpp
 PLUGIN := $(OUT)/listi_inspect
