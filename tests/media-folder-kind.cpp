@@ -237,28 +237,6 @@ void BookChoice(BWindow &dialog, const fs::path &folder, const std::string &acti
 
 void OtherChoices(BWindow *dialog, const fs::path &folder, const std::string &action,
                   const std::string &initial) {
-  if (initial == "Music" && action == "Podcast") {
-    {
-      BAutolock lock(dialog);
-      auto *open = Button(*dialog, "media open");
-      Check(open->IsEnabled() && std::string(open->Label()) == "Open album view" &&
-            open->Invoke() == B_OK, "open persisted Music type");
-    }
-    BWindow *album = nullptr;
-    Wait("album for the labeled folder", [&] {
-      for (int32 i = 0; i < be_app->CountWindows(); ++i) {
-        auto *w = be_app->WindowAt(i);
-        if (!w) continue;
-        BAutolock lock(w);
-        if (!lock.IsLocked()) continue;
-        auto *location = dynamic_cast<BStringView *>(w->FindView("album folder"));
-        if (location && folder == location->Text()) { album = w; return true; }
-      }
-      return false;
-    });
-    Check(album->Lock(), "close album");
-    album->Quit();
-  }
   {
     BAutolock lock(dialog);
     const bool audio = folder.filename() == "audio" && action != "foreign";
@@ -291,9 +269,16 @@ void Ui(const fs::path &folder, const std::string &action, const std::string &in
   auto *receiver = new OpenReceiver(media);
   receiver->Run();
   Preferences prefs;
+  const bool reopen = initial == "Music" && (action == "Podcast" || action == "remove");
+  const auto leftFolder = reopen && action == "remove" ? folder.parent_path() : folder;
   prefs.SetPaneMode(0, 0);
+  prefs.SetPaneMode(1, 0);
   auto *browser = CreateMainWindow(prefs, BMessenger(receiver), {}, false, {}, false);
-  auto &pane = dynamic_cast<PanelTools *>(browser->FindView("first panel tools"))->Files();
+  auto *left = dynamic_cast<PanelTools *>(browser->FindView("first panel tools"));
+  auto *right = dynamic_cast<PanelTools *>(browser->FindView("second panel tools"));
+  Check(left && right, "dual panel fixture");
+  auto &pane = (reopen ? right : left)->Files();
+  if (reopen) left->Files().Navigate(leftFolder.c_str());
   pane.Navigate(folder.c_str());
   browser->Show();
   Wait("Files menu for loaded folder", [&] {
@@ -306,6 +291,7 @@ void Ui(const fs::path &folder, const std::string &action, const std::string &in
     }
     pane.FocusList();
     browser->MenusBeginning();
+    if (reopen && !pane.IsSource()) return false;
     auto *menu = dynamic_cast<BMenuBar *>(browser->FindView("menu"));
     auto *item = menu->FindItem(kInspectMediaFolder);
     Check(item && std::string(item->Label()) == "Media type of current folder…", "folder menu label");
@@ -328,6 +314,31 @@ void Ui(const fs::path &folder, const std::string &action, const std::string &in
     BAutolock lock(dialog);
     return SavedType(*dialog, initial);
   });
+  if (reopen) {
+    // Podcast: identical folders; remove: a different folder on the left.
+    Wait("left panel took focus after inspection of the right panel", [&] {
+      BAutolock lock(browser);
+      auto &other = left->Files();
+      if (other.IsScanning() || !other.LocationValid() || other.Path() != leftFolder) return false;
+      other.FocusList();
+      browser->MenusBeginning();
+      return other.FileListContains(browser->CurrentFocus()) && other.IsSource() && !pane.IsSource();
+    });
+    {
+      BAutolock lock(dialog);
+      auto *open = Button(*dialog, "media open");
+      Check(open->IsEnabled() && std::string(open->Label()) == "Open album panel" &&
+            open->Invoke() == B_OK, "open persisted Music type");
+    }
+    Wait("album opened on the original right panel", [&] {
+      BAutolock lock(browser);
+      Check(left->Current() == PanelPage::Files, "left panel must stay in Files");
+      return right->Current() == PanelPage::Album && pane.Path() == folder &&
+             right->FindView("album tracks") != nullptr;
+    });
+    BAutolock lock(browser);
+    Check(right->CloseCurrent(), "close album page, not browser");
+  }
   if (action.rfind("book-", 0) == 0)
     BookChoice(*dialog, folder, action, initial);
   else

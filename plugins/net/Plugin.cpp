@@ -21,10 +21,29 @@ void *Samba() {
   }();
   return image;
 }
-int SmbAvailable() { return Samba() != nullptr; }
+int SmbAvailable() {
+  // Loading the image alone does not guarantee the complete client API.
+  static const bool available = [] {
+    auto *image = Samba();
+    if (!image) return false;
+    static constexpr const char *required[] = {
+        "smbc_free_context", "smbc_getFunctionClose", "smbc_getFunctionClosedir",
+        "smbc_getFunctionMkdir", "smbc_getFunctionOpen", "smbc_getFunctionOpendir",
+        "smbc_getFunctionRead", "smbc_getFunctionReaddir", "smbc_getFunctionRename",
+        "smbc_getFunctionRmdir", "smbc_getFunctionStat", "smbc_getFunctionUnlink",
+        "smbc_getFunctionWrite", "smbc_getOptionUserData", "smbc_init_context", "smbc_new_context",
+        "smbc_setDebug", "smbc_setFunctionAuthDataWithContext",
+        "smbc_setOptionNoAutoAnonymousLogin", "smbc_setOptionProtocols", "smbc_setOptionUserData",
+        "smbc_setPort", "smbc_setTimeout"};
+    for (const auto *name : required)
+      if (!dlsym(image, name)) return false;
+    return true;
+  }();
+  return available;
+}
 void *SmbSymbol(const char *name) {
   auto *image = Samba();
-  return image ? dlsym(image, name) : nullptr;
+  return SmbAvailable() && name ? dlsym(image, name) : nullptr;
 }
 ListiResult SmbBrowse(const ListiSmbBrowseHostV1 *host) {
   for (;;) {

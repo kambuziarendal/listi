@@ -121,6 +121,12 @@ void Fill(FileEntry &e, const Location &l, const struct stat &st) {
 struct SMBSession {
   SmbLibrary &lib = SMB();
   SMBCCTX *ctx = nullptr;
+  decltype(&smbc_free_context) freeContext = nullptr;
+  // The auth callback must not perform a throwing lookup through a C frame.
+  static auto UserData() {
+    static const auto get = LIBCALL(SMB(), smbc_getOptionUserData);
+    return get;
+  }
   Connection auth;
   const TransferControl &control;
   explicit SMBSession(const Location &l, const TransferControl &c)
@@ -130,6 +136,8 @@ struct SMBSession {
       throw std::runtime_error(issue.empty() ? "Check the Samba client library." : issue);
     }
     SMBPermit permit(&control);
+    freeContext = LIBCALL(lib, smbc_free_context);
+    UserData();
     ctx = LIBCALL(lib, smbc_new_context)();
     if (!ctx)
       Error("SMB context");
@@ -148,7 +156,7 @@ struct SMBSession {
         Error("SMB connection");
       LIBCALL(lib, smbc_setDebug)(ctx, 0);
     } catch (...) {
-      LIBCALL(lib, smbc_free_context)(ctx, 1);
+      freeContext(ctx, 1);
       ctx = nullptr;
       throw;
     }
@@ -158,13 +166,13 @@ struct SMBSession {
   ~SMBSession() {
     if (ctx) {
       SMBPermit permit;
-      LIBCALL(lib, smbc_free_context)(ctx, 1);
+      freeContext(ctx, 1);
     }
   }
   static void Authenticate(SMBCCTX *c, const char *, const char *, char *domain,
                            int nd, char *user, int nu, char *pass, int np) {
     auto *a =
-        static_cast<Connection *>(LIBCALL(SMB(), smbc_getOptionUserData)(c));
+        static_cast<Connection *>(UserData()(c));
     if (nd > 0)
       snprintf(domain, nd, "%s", a->domain.c_str());
     if (nu > 0)
@@ -191,11 +199,14 @@ struct SMBSession {
 struct SMBHandle {
   SMBSession &session;
   SMBCFILE *file = nullptr;
-  bool directory;
+  smbc_close_fn closeHandle = nullptr;
   SMBHandle(SMBSession &s, const Location &l, bool dir, int flags = 0)
-      : session(s), directory(dir) {
+      : session(s) {
     SMBPermit permit(&s.control);
     auto url = s.URL(l);
+    closeHandle = dir ? LIBCALL(s.lib, smbc_getFunctionClosedir)(s.ctx)
+                      : LIBCALL(s.lib, smbc_getFunctionClose)(s.ctx);
+    if (!closeHandle) throw std::runtime_error("Samba close function unavailable.");
     if (dir)
       file = LIBCALL(s.lib, smbc_getFunctionOpendir)(s.ctx)(s.ctx, url.c_str());
     else
@@ -213,11 +224,8 @@ struct SMBHandle {
       CloseLocked();
     }
   }
-  int CloseLocked() {
-    auto &s = session;
-    int r = directory
-                ? LIBCALL(s.lib, smbc_getFunctionClosedir)(s.ctx)(s.ctx, file)
-                : LIBCALL(s.lib, smbc_getFunctionClose)(s.ctx)(s.ctx, file);
+  int CloseLocked() noexcept {
+    int r = closeHandle(session.ctx, file);
     file = nullptr;
     return r;
   }

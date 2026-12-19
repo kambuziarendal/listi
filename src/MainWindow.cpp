@@ -1309,6 +1309,7 @@ public:
         {Listi::Capability::Tools, "listi_tools",
          {kTerminal, Listi::kLeftCLI, Listi::kRightCLI, Listi::kShowFloatingTerminal,
           Listi::kOpenWorkingSet, Listi::kSaveWorkingSet, Listi::kAutomaticHistorySettings, kFileBoard}},
+        // Film browsing works without playback. FilmWindow checks on invocation.
         {Listi::Capability::Media, "listi_media",
          {Listi::kAlbumPanel, Listi::kFolderPlay, Listi::kAudiobooksView,
           Listi::kPodcastsView, Listi::kOrganizeMedia}},
@@ -1874,7 +1875,7 @@ public:
           split->RefreshPanels();
           split->Panel(side).FocusCurrent();
         } else if (m->what == Listi::kFilmBrowser) {
-          Listi::OpenFilmBrowser(pane.Path(), side, prefs.embeddedPlayback && Listi::PlaybackAvailable());
+          Listi::OpenFilmBrowser(pane.Path(), side);
         } else if (m->what == Listi::kFolderPlay) {
           if (prefs.embeddedPlayback && Listi::PlaybackAvailable())
             Listi::PlayFolder(folderPlayer, pane.Path(), pane.DisplayedRows(), pane.SelectedPath(),
@@ -1888,7 +1889,8 @@ public:
     }
     if (m->what == Listi::kOrganizeMedia) {
       if (PromptBlocksCommand()) return;
-      const auto side = split->Source();
+      const int side = m->GetInt32("mediaPane", split->Source());
+      if (side < 0 || side > 1) return;
       const auto& pane = *panes[side];
       if (split->Panel(side).Current() != PanelPage::Files || !pane.LocationValid() ||
           pane.IsScanning() || pane.IsSearchList() || pane.Path()[0] != '/') return;
@@ -1951,7 +1953,7 @@ public:
           if (be_app->PostMessage(&delta) == B_OK) prefs.ApplyShared(delta);
           else PostMainWindowNotice(B_TRANSLATE("Could not save the dismissed folder hint."));
         } else
-          Listi::OpenMediaFolderKindWindow(this, pane.Path(), device, node);
+          Listi::OpenMediaFolderKindWindow(this, pane.Path(), device, node, side);
       }
       return;
     }

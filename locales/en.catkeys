@@ -1819,6 +1819,8 @@ Hide tree	MediaTree		Hide tree
 Show tree	MediaTree		Show tree
 Show all files	MediaFilm		Show all files
 Film…	MainWindowMenu		Film…
+Close	FilmBrowser		Close
+Enable embedded playback to play a film.	FilmBrowser		Enable embedded playback to play a film.
 Film	FilmBrowser		Film
 Could not read folder	FilmBrowser		Could not read folder
 Album panel	MainWindowMenu		Album panel

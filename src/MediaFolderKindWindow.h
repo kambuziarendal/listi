@@ -11,5 +11,5 @@ inline constexpr uint32 kInspectMediaFolder = 'mfin', kDismissMediaFolderHint = 
 // saved type ("Movies" or "Series"), and pinned device/node (int64 each).
 inline constexpr uint32 kOpenMediaOrganizer = kOrganizeMedia;
 void OpenMediaFolderKindWindow(BWindow *owner, const std::string &path,
-                               int64 device, int64 node);
+                               int64 device, int64 node, int side);
 }

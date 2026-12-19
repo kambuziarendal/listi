@@ -8,7 +8,9 @@
 #include "MediaTree.h"
 #include "MessageStore.h"
 #include "PaneModel.h"
+#include "PluginLoader.h"
 #include "ReadWorker.h"
+#include <Alert.h>
 #include <LayoutBuilder.h>
 #include <ListView.h>
 #include <MenuItem.h>
@@ -197,12 +199,10 @@ class FilmWindow final : public BWindow {
   MediaTree *tree;
   BGroupView *player = CreateFolderPlayer();
   std::string settings;
-  bool playback;
 public:
-  FilmWindow(const std::string &folder, int side, bool play)
+  FilmWindow(const std::string &folder, int side)
       : BWindow(BRect(80,80,800,540), B_TRANSLATE("Film"), B_TITLED_WINDOW,
-          B_AUTO_UPDATE_SIZE_LIMITS), settings(SettingsPath(side ? "FilmRight" : "FilmLeft").String()),
-          playback(play) {
+          B_AUTO_UPDATE_SIZE_LIMITS), settings(SettingsPath(side ? "FilmRight" : "FilmLeft").String()) {
     tree = new MediaTree(this, new BScrollView("film scroll", list, 0, false, true));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0).Add(tree).Add(player, 0);
     try { tree->Restore(LoadMessageStore(settings, true)); }
@@ -235,7 +235,13 @@ public:
     auto item = dynamic_cast<FilmItem *>(list->ItemAt(m->GetInt32("index", -1)));
     if (!item) return;
     if (item->entry.directory) return Navigate(item->entry.path);
-    if (!item->video || !playback) return;
+    if (!item->video) return;
+    if (!PlaybackAvailable()) {
+      auto issue = PluginIssue(Capability::Media);
+      if (issue.empty()) issue = B_TRANSLATE("Enable embedded playback to play a film.");
+      (new BAlert("Film playback", issue.c_str(), B_TRANSLATE("Close")))->Go(nullptr);
+      return;
+    }
     std::vector<PaneEntry *> rows;
     for (int i = 0; i < list->CountItems(); ++i) {
       auto row = dynamic_cast<FilmItem *>(list->ItemAt(i));
@@ -245,7 +251,7 @@ public:
   }
 };
 }
-void OpenFilmBrowser(const std::string &path, int side, bool playback) {
-  (new FilmWindow(path, side, playback))->Show();
+void OpenFilmBrowser(const std::string &path, int side) {
+  (new FilmWindow(path, side))->Show();
 }
 }

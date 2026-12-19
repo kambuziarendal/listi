@@ -110,6 +110,7 @@ public:
 class MediaFolderWindow : public BWindow {
   const std::string path;
   const int64 device, node;
+  const int side;
   BMessenger owner;
   const bool organizer;
   ReadWorker *reader = nullptr;
@@ -184,17 +185,17 @@ class MediaFolderWindow : public BWindow {
         request.AddString("type", MediaFolderKindName(stored));
         request.AddInt64("device", device);
         request.AddInt64("node", node);
-        if (owner.SendMessage(&request) != B_OK)
+        if (request.AddInt32("mediaPane", side) != B_OK || owner.SendMessage(&request) != B_OK)
           status->SetText(B_TRANSLATE("The browser is no longer available to open the organizer."));
       }
     }
   }
 
 public:
-  MediaFolderWindow(BWindow *owner, const std::string &folder, int64 device, int64 node)
+  MediaFolderWindow(BWindow *owner, const std::string &folder, int64 device, int64 node, int side)
       : BWindow(BRect(0, 0, 510, 165), B_TRANSLATE("Folder media type"), B_TITLED_WINDOW,
                 B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE), path(folder),
-        device(device), node(node), owner(owner), organizer(owner->KeyMenuBar() &&
+        device(device), node(node), side(side), owner(owner), organizer(owner->KeyMenuBar() &&
           owner->KeyMenuBar()->FindItem(kOpenMediaOrganizer) != nullptr) {
     saved = new BStringView("media saved type", B_TRANSLATE("Saved type: Checking…"));
     status = new BStringView("media status", B_TRANSLATE("Checking folder contents…"));
@@ -274,7 +275,7 @@ public:
 };
 }
 void OpenMediaFolderKindWindow(BWindow *owner, const std::string &path,
-                               int64 device, int64 node) {
-  (new MediaFolderWindow(owner, path, device, node))->Show();
+                               int64 device, int64 node, int side) {
+  (new MediaFolderWindow(owner, path, device, node, side))->Show();
 }
 }
