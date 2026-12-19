@@ -7,6 +7,7 @@
 class BButton;
 class BSplitView;
 class FolderTree;
+struct MediaTreeProbe;
 
 // Media page only. Takes ownership of content; navigation uses FolderTree's
 // kNavigate message. Call ShowPath after activating a previously hidden page.
@@ -14,7 +15,6 @@ class MediaTree final : public BView {
 public:
   MediaTree(BHandler *navigationTarget, BView *content);
   void AllAttached() override;
-  void FrameResized(float width, float height) override;
   void MessageReceived(BMessage *) override;
   void SetNavigationEpoch(int64);
   void SetActive(bool);
@@ -23,7 +23,9 @@ public:
   void Restore(const BMessage &);
 
 private:
-  void Apply(float width);
+  friend struct MediaTreeProbe;
+  void DoLayout() override;
+  void Apply();
   void SyncPath();
   Listi::MediaTreeState state;
   bool active = true;

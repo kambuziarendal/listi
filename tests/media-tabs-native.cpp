@@ -36,10 +36,42 @@ std::unique_ptr<BBitmap> ProbeSpokenCover(const std::string& path,
 #include "../src/AlbumPanel.cpp"
 #include "../src/MediaFolderKind.h"
 #include <Application.h>
+#include <SplitView.h>
 #include <cmath>
 #include <cstdio>
 
 #define CHECK(x) do { if (!(x)) { printf("FAIL %d: %s\n", __LINE__, #x); return 1; } } while (0)
+
+// Snapshot under the same window lock as the assertion. A populated list
+// does not prove that the tree is active or has received its final width.
+struct MediaTreeProbe {
+  static bool Matches(MediaTree& tree, bool active, bool fits) {
+    const bool available = active && fits;
+    return tree.active == active && tree.state.enabled
+        && tree.toggle->IsHidden(tree.toggle) == !active
+        && tree.toggle->IsEnabled() == available && tree.state.shown == available
+        && tree.split->IsItemCollapsed(0) == !available;
+  }
+
+  static void Report(Listi::AlbumPanel& panel, BView* view, BButton* button) {
+    auto& tree = *panel.tree;
+    const float width = tree.Bounds().Width();
+    const float body = tree.body->MinSize().width;
+    const float divider = tree.split->SplitterSize();
+    const bool fits = tree.state.Fits(width, std::max(160.0f, body), divider);
+    printf("TREE tab=%u online=%d library=%d active=%d intent=%d shown=%d collapsed=%d "
+           "window=%.1f panel=%.1f details=%.1f width=%.1f bodyMin=%.1f divider=%.1f fits=%d "
+           "view=%d button=%d hidden=%d selfHidden=%d enabled=%d\n",
+           panel.tabs.Current(), panel.tabs.Online(), panel.tabs.Library(), tree.active,
+           tree.state.enabled, tree.state.shown, tree.split->IsItemCollapsed(0),
+           panel.Window()->Bounds().Width(), panel.Bounds().Width(),
+           panel.details->IsHidden() ? 0.0f : panel.details->Bounds().Width(),
+           width, body, divider, fits, view != nullptr, button != nullptr,
+           button ? int(button->IsHidden()) : -1, button ? int(button->IsHidden(button)) : -1,
+           button ? int(button->IsEnabled()) : -1);
+    fflush(stdout);
+  }
+};
 
 int main(int argc, char** argv) {
   using namespace Listi;
@@ -90,9 +122,15 @@ int main(int argc, char** argv) {
     return false;
   };
   CHECK(wait(0,2));
-  auto* tree=dynamic_cast<BButton*>(panel->FindView("media tree toggle"));
+  auto* toggleView = panel->FindView("media tree toggle");
+  auto* tree = dynamic_cast<BButton*>(toggleView);
+  auto reportTree = [&] { MediaTreeProbe::Report(*panel, toggleView, tree); };
+  reportTree();
+  CHECK(toggleView);
+  CHECK(tree);
+  CHECK(!tree->IsHidden());
+  CHECK(tree->IsEnabled());
   auto* exitMode=dynamic_cast<BButton*>(panel->FindView("close album"));
-  CHECK(tree && !tree->IsHidden() && tree->IsEnabled());
   CHECK(exitMode && !exitMode->IsHidden() && exitMode->Message()->what==kClosePanelPage);
   CHECK(exitMode->Message()->GetInt32("pane",-1)==0 && exitMode->Message()->HasMessenger("closingView"));
   list->Select(1);
@@ -198,7 +236,9 @@ int main(int argc, char** argv) {
     printf("PASS %s: Cedar to Birch, late result rejected, Cedar restored\n",name);
     return true;
   };
-  CHECK(switchTo(1,2) && !tree->IsHidden() && artists->IsHidden() && albums->IsHidden());
+  CHECK(switchTo(1,2));
+  CHECK(!tree->IsHidden());
+  CHECK(artists->IsHidden() && albums->IsHidden());
   CHECK(!books->IsHidden() && shows->IsHidden() && books->CountItems()>=2);
   books->Select(1);
   CHECK(list->CountItems()>=1 && checkCover("audiobook cover"));
@@ -206,7 +246,8 @@ int main(int argc, char** argv) {
   books->Select(0);
   CHECK(list->CountItems()==2);
   list->Select(0);
-  CHECK(switchTo(2,2) && !tree->IsHidden());
+  CHECK(switchTo(2,2));
+  CHECK(!tree->IsHidden());
   CHECK(books->IsHidden() && !shows->IsHidden() && shows->CountItems()>=2);
   shows->Select(1);
   CHECK(list->CountItems()>=1 && checkCover("podcast cover"));
@@ -215,7 +256,10 @@ int main(int argc, char** argv) {
   auto* video = dynamic_cast<BStringItem*>(list->ItemAt(0));
   CHECK(video && strstr(video->Text(),"colors.mkv"));
   auto* filmTrack=dynamic_cast<FilmTrack*>(video);
-  CHECK(filmTrack && tree && !tree->IsHidden() && tree->IsEnabled());
+  CHECK(filmTrack);
+  reportTree();
+  CHECK(!tree->IsHidden());
+  CHECK(tree->IsEnabled());
   for (int n=0; n<200 && !filmTrack->image; ++n) {
     window->Unlock();
     snooze(50000);
@@ -234,7 +278,8 @@ int main(int argc, char** argv) {
   panel->MessageReceived(&staleSort);
   panel->MessageReceived(&stalePlay);
   CHECK(sortButton->Label()==order && dock->IsHidden(dock));
-  CHECK(switchTo(1,2) && list->CurrentSelection()==0 && !tree->IsHidden());
+  CHECK(switchTo(1,2) && list->CurrentSelection()==0);
+  CHECK(!tree->IsHidden());
   CHECK(switchTo(0,2) && list->CurrentSelection()==1);
   panel->MessageReceived(&stalePlay);
   CHECK(dock->IsHidden(dock));
@@ -265,7 +310,9 @@ int main(int argc, char** argv) {
     return start->IsEnabled() && !start->IsHidden() && list->CurrentSelection()==1;
   };
   CHECK(resize(235,B_VERTICAL));
-  CHECK(!tree->IsEnabled() && !exitMode->IsHidden() && !strcmp(exitMode->Label(),"←"));
+  reportTree();
+  CHECK(!tree->IsEnabled());
+  CHECK(!exitMode->IsHidden() && !strcmp(exitMode->Label(),"←"));
   CHECK(panel->ConvertToScreen(panel->Bounds()).Contains(exitMode->ConvertToScreen(exitMode->Bounds())));
   // Optional persistence test: only a fresh, explicitly wrapped private profile.
   if (argc==3) {
@@ -315,6 +362,9 @@ int main(int argc, char** argv) {
     puts("PASS private save, saved rows at 235, stale Play, return");
   }
   CHECK(resize(740,B_HORIZONTAL));
+  reportTree();
+  CHECK(!tree->IsHidden());
+  CHECK(tree->IsEnabled());
   BMessage offline(B_NODE_MONITOR);
   offline.AddInt32("opcode",B_DEVICE_UNMOUNTED);
   offline.AddInt32("device",st.st_dev+1);
@@ -324,7 +374,9 @@ int main(int argc, char** argv) {
   offline.ReplaceInt32("device",st.st_dev);
   panel->MessageReceived(&offline);
   panel->MessageReceived(&pending);
-  CHECK(tree->IsHidden() && !start->IsEnabled() && dock->IsHidden(dock) && list->CurrentSelection()==1);
+  reportTree();
+  CHECK(tree->IsHidden());
+  CHECK(!start->IsEnabled() && dock->IsHidden(dock) && list->CurrentSelection()==1);
   auto* library=dynamic_cast<BButton*>(panel->FindView("album library"));
   CHECK(library && library->IsEnabled());
   BMessage oldLibrary(*library->Message());
@@ -340,6 +392,31 @@ int main(int argc, char** argv) {
   CHECK(switchTo(3,1) && !start->IsEnabled() && list->CurrentSelection()==0);
   window->Quit();
   CHECK(DrainReadWorkers(5000000));
+
+  // Keep the window locked and its looper stopped: no queued resize can
+  // repair the first layout or overwrite a later one between checks.
+  auto* host = new BWindow(BRect(5,5,745,445), "Tree layout", B_TITLED_WINDOW, 0);
+  auto* page = new MediaTree(host, new BView("body", B_SUPPORTS_LAYOUT));
+  page->SetActive(false);
+  host->AddChild(page);
+  page->SetActive(true);
+  auto layout = [&](float width, bool active, bool fits) {
+    page->ResizeTo(width, 400);
+    page->Layout(false);
+    return page->Bounds().Width() == width && MediaTreeProbe::Matches(*page, active, fits);
+  };
+  CHECK(layout(732, true, true));
+  CHECK(layout(227, true, false));
+  CHECK(layout(732, true, true));
+  page->SetActive(false);
+  CHECK(MediaTreeProbe::Matches(*page, false, true));
+  CHECK(layout(227, false, false));
+  CHECK(layout(732, false, true));
+  page->SetActive(true);
+  CHECK(MediaTreeProbe::Matches(*page, true, true));
+  host->Quit();
+  CHECK(DrainReadWorkers(5000000));
+  puts("PASS initial tree layout, narrow, wide, inactive and reactivated");
   puts("PASS four tabs, retained selections, stale commands, two widths, offline and close");
   return 0;
 }

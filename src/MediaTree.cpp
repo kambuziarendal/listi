@@ -32,7 +32,7 @@ private:
 }
 
 MediaTree::MediaTree(BHandler *target, BView *content)
-    : BView("media tree", B_SUPPORTS_LAYOUT | B_FRAME_EVENTS),
+    : BView("media tree", B_SUPPORTS_LAYOUT),
       toggle(new BButton("media tree toggle", B_TRANSLATE("Hide tree"), new BMessage(kToggle))),
       tree(new FolderTree(target)), split(new TreeSplit(state)), body(content) {
   split->AddChild(tree, state.share);
@@ -48,13 +48,15 @@ MediaTree::MediaTree(BHandler *target, BView *content)
 void MediaTree::AllAttached() {
   BView::AllAttached();
   toggle->SetTarget(this);
-  Apply(Bounds().Width());
+  Apply();
   SyncPath();
 }
 
-void MediaTree::FrameResized(float width, float height) {
-  BView::FrameResized(width, height);
-  Apply(width);
+void MediaTree::DoLayout() {
+  // FrameResized is queued and can describe an earlier layout. Choose the
+  // columns from the current bounds before laying out the split.
+  Apply();
+  BView::DoLayout();
 }
 
 void MediaTree::SetNavigationEpoch(int64 value) {
@@ -65,10 +67,11 @@ void MediaTree::SetActive(bool value) {
   if (active == value) return;
   active = value;
   if (active) toggle->Show(); else toggle->Hide();
-  Apply(Bounds().Width());
+  Apply();
 }
 
-void MediaTree::Apply(float width) {
+void MediaTree::Apply() {
+  const float width = Bounds().Width();
   const bool fits = active && state.Fits(width, std::max(160.0f, body->MinSize().width), split->SplitterSize());
   const bool changed = state.Update(fits);
   toggle->SetEnabled(fits);
@@ -105,7 +108,7 @@ void MediaTree::MessageReceived(BMessage *message) {
     return;
   }
   state.enabled = !state.enabled;
-  Apply(Bounds().Width());
+  Apply();
 }
 
 void MediaTree::Save(BMessage &settings) const {
@@ -118,5 +121,5 @@ void MediaTree::Restore(const BMessage &settings) {
                 settings.GetFloat(kShare, Listi::MediaTreeState{}.share));
   split->SetItemWeight(0, state.share, false);
   split->SetItemWeight(1, 1 - state.share, true);
-  Apply(Bounds().Width());
+  Apply();
 }
