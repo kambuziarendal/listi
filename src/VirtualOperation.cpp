@@ -1440,6 +1440,8 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
               runner.RecordOutcome(std::move(outcome));
             },
             [&](const std::string &root) { runner.selectedSource = active = root; });
+      } catch (const Cancelled &) {
+        throw;
       } catch (const std::exception &error) {
         if (hooks.fileFailed && !active.empty()) hooks.fileFailed(active, error.what());
         throw;

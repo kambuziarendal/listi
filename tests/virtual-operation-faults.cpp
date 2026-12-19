@@ -2376,12 +2376,15 @@ int main() {
     files[first] = {"remove first"};
     Hooks interrupt = hooks;
     interrupt.report = std::make_shared<JobReportStore>();
+    size_t failedFiles = 0;
+    interrupt.fileFailed = [&](const std::string &, const std::string &) { ++failedFiles; };
     interrupt.proceed = [&] { return !cancel || files.count(first); };
     refuseRemoval = cancel ? "" : second;
     PrepareRemoteDelete(deletion);
     r = RunVirtual(deletion, interrupt);
     const auto rows = interrupt.report->Page(0, 10);
-    check(!r.completed && r.cancelled == cancel && r.partialDeletions == 1 &&
+    check(!r.completed && r.cancelled == cancel && failedFiles == (cancel ? 0u : 1u) &&
+              r.partialDeletions == 1 &&
               rows.errors.size() == (cancel ? 0u : 1u) && !files.count(first) &&
               files.count(second) && files.count(tree) && rows.outcomes.size() == 3 &&
               (!cancel || (rows.outcomes[1].source == second && rows.outcomes[1].status == "unprocessed")) &&
@@ -2395,7 +2398,8 @@ int main() {
   files[second].identity = "second";
   PrepareRemoteDelete(deletion);
   r = RunVirtual(deletion, hooks);
-  check(!r.completed && !r.unconfirmedDeletions && r.outcomes.size() == 1 &&
+  check(!r.completed && !r.partialDeletions && !r.unconfirmedDeletions && r.outcomes.size() == 2 &&
+            r.outcomes.back().source == tree && r.outcomes.back().status == "unprocessed" &&
             r.outcomes.front().source == second && r.outcomes.front().status == "not deleted" &&
             warns(r.outcomes.front(), tree) && files.count(second) && files.count(tree),
         "a refused removal of the same entry reports the missing folder identity");
