@@ -55,6 +55,7 @@ struct Tracks final : BListView {
 };
 
 class AlbumPanel final : public BGroupView {
+  friend struct ::MediaTreeProbe;
   BGroupView* player;
   std::array<std::string,4> folders;
   std::array<MediaTabReader::Identity,4> roots;
