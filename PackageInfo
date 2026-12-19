@@ -1,5 +1,5 @@
 name listi
-version 0.38.2-6731
+version 0.39.0-8746
 architecture x86_64
 summary "A native Haiku file manager with background copy, dual panels and folder comparison"
 description "Browse one folder or keep a source and destination side by side. Compare folders and TAR archives, copy files in the background and inspect the results. Script individual file windows with Haiku hey and undo supported local moves and renames. This x86_64 test build is intended for use with copies of your files. Listi uses the Haiku BeAPI."
@@ -8,13 +8,13 @@ vendor "Kambuzi EDB"
 copyrights { "2026 Kambuzi EDB" }
 licenses { "MIT" "LGPL-2.1" }
 provides {
- listi = 0.38.2
+ listi = 0.39.0
  listi_plugin_api = 1
- listi_build = 0.38.2-6731
- lister = 0.38.2
- cmd:listi_paths = 0.38.2
- app:listi = 0.38.2
- app:lister = 0.38.2
+ listi_build = 0.39.0-8746
+ lister = 0.39.0
+ cmd:listi_paths = 0.39.0
+ app:listi = 0.39.0
+ app:lister = 0.39.0
 }
 requires {
  haiku >= r1~beta6

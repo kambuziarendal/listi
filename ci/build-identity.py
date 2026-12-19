@@ -2,18 +2,21 @@
 """Emit a stable build identity, including for source archives without .git."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
 
 root = Path(__file__).resolve().parent.parent
-source = root / "src"
+archive_revision = "$Format:%H$"  # expanded by git archive
 digest = hashlib.sha256()
-inputs = [root / "PackageInfo", root / "ci/build-identity.py"]
-for path in source.rglob("*"):
-    if (path.is_file() and not any(part.startswith("objects.") for part in path.parts)
-            and (path.suffix in {".cpp", ".c", ".h", ".inc", ".rdef"} or path.name == "Makefile")):
-        inputs.append(path)
+inputs = [root / "PackageInfo", root / "Makefile", root / "ci/build-identity.py"]
+for folder in ("src", "include", "plugins"):
+    for path in (root / folder).rglob("*"):
+        if (path.is_file() and not any(part.startswith("objects.") for part in path.parts)
+                and (path.suffix in {".cpp", ".c", ".h", ".inc", ".rdef"}
+                     or path.name in {"Makefile", "PackageInfo"})):
+            inputs.append(path)
 for path in sorted(inputs):
     digest.update(str(path.relative_to(root)).encode() + b"\0")
     digest.update(hashlib.sha256(path.read_bytes()).digest())
@@ -29,6 +32,8 @@ if (root / ".git").exists():
         identity += f", {commit} ({state})"
     except (OSError, subprocess.CalledProcessError):
         identity += ", Git state unknown"
+elif re.fullmatch("[0-9a-f]{40}", archive_revision):
+    identity += f", {archive_revision} (source archive)"
 else:
     identity += ", Git state unknown"
 

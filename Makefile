@@ -1,4 +1,4 @@
-VERSION := 0.38.2
+VERSION := 0.39.0
 PUBLIC_PACKAGE_VERSION := 0.38.2-1
 .PHONY: all catkeys check-catkeys test audit audit-transfer audit-sanitize fuzz-parsers package clean
 all:

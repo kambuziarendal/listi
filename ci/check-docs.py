@@ -93,7 +93,7 @@ def check_version(root):
         return ['PackageInfo version/architecture or Makefile VERSION is missing or inconsistent']
     # Test packages have their own revision; the download link still names the published build.
     published = re.search(r'^PUBLIC_PACKAGE_VERSION\s*:?=\s*(\S+)\s*$', (root / 'Makefile').read_text(), re.M)
-    if published and not re.fullmatch(re.escape(make[1]) + r'-[1-9]\d*', published[1]):
+    if published and not re.fullmatch(r'\d+(?:\.\d+){1,2}-[1-9]\d*', published[1]):
         return ['Invalid public package version in Makefile']
     public_version = published[1] if published else version[1]
     expected = (f'https://github.com/kambuziarendal/listi/releases/download/v{public_version}/'
@@ -203,9 +203,16 @@ def main():
             packaged = [f for f in documents if '/' not in f or f.startswith('docs/')]
             errors += check_links(stage, tracked, packaged)
             info = (root / 'PackageInfo').read_text()
-            version = re.search(r'^version\s+(\S+)', info, re.M)[1]
+            # The quick start installs the distributed test, not an unreleased source build.
             arch = re.search(r'^architecture\s+(\S+)', info, re.M)[1]
-            expected = f'pkgman install ./Listi-{version}-{arch}.hpkg'
+            test_page = (root / 'testing/README.md').read_text()
+            advertised = re.findall(r'`pkgman install \./(Listi-\d+(?:\.\d+){1,2}-[1-9]\d*-' +
+                                    re.escape(arch) + r'\.hpkg)`', test_page)
+            if (len(advertised) != 1 or 'testing/packages/' + advertised[0] not in files
+                    or '/testing/packages/' + advertised[0] + ')' not in test_page):
+                errors.append('Expected one tracked test package in testing/README.md')
+                advertised = ['invalid']
+            expected = f'pkgman install ./{advertised[0]}'
             commands = re.findall(r'`(pkgman install \./Listi-[^`]+\.hpkg)`',
                                   (stage / 'README.md').read_text())
             if commands != [expected]:

@@ -1,2 +1,3 @@
 # Catalog keys may end in a space.
 locales/*.catkeys -whitespace
+ci/build-identity.py export-subst

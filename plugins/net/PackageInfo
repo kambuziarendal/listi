@@ -1,5 +1,5 @@
 name listi_net
-version 0.38.2-6731
+version 0.39.0-8746
 architecture x86_64
 summary "Optional network providers for Listi"
 description "Enables SMB browsing, GitHub panels and subtitles from Wikimedia Commons and Internet Archive."
@@ -8,7 +8,7 @@ vendor "Kambuzi EDB"
 copyrights { "2026 Kambuzi EDB" }
 licenses { "MIT" }
 provides {
- listi_net = 0.38.2
+ listi_net = 0.39.0
 }
 requires {
  haiku >= r1~beta6
@@ -16,6 +16,6 @@ requires {
  lib:libgcc_s
  lib:libsmbclient
  listi_plugin_api == 1
- listi_build == 0.38.2-6731
+ listi_build == 0.39.0-8746
 }
 urls { "https://github.com/kambuziarendal/listi" }
