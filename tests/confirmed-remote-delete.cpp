@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: MIT
-// Link only VirtualLocation.cpp. Never link a filesystem or transport adapter.
+// Never link a filesystem or transport adapter. Keep the report database in memory.
 #include "RemoteDeletePlan.h"
+#include "JobReportStore.h"
+#include <sqlite3.h>
 #include <cassert>
 #include <iostream>
+
+extern "C" int __real_sqlite3_open_v2(const char *, sqlite3 **, int, const char *);
+extern "C" int __wrap_sqlite3_open_v2(const char *path, sqlite3 **db, int flags, const char *vfs) {
+  assert(path && !*path);
+  return __real_sqlite3_open_v2(":memory:", db, flags | SQLITE_OPEN_MEMORY, vfs);
+}
 
 namespace Listi {
 namespace {
@@ -13,7 +21,7 @@ std::vector<std::string> calls;
 std::set<std::string> acknowledged;
 std::function<void()> duringCall, beforeEntry;
 std::string unreadable;
-bool incomplete;
+bool incomplete, duplicate;
 const std::string sibling = "sftp://fixture/in/sibling";
 void Add(const std::string &p, bool folder = false) {
   FileEntry entry;
@@ -28,7 +36,7 @@ Job Ready() {
   acknowledged.clear();
   duringCall = beforeEntry = {};
   unreadable.clear();
-  incomplete = false;
+  incomplete = duplicate = false;
   Add(root, true);
   Add(branch, true);
   Add(first);
@@ -41,17 +49,44 @@ Job Ready() {
          preview.find(first) != std::string::npos && preview.find(late) == std::string::npos);
   return job;
 }
-Result RunPlan(Job job, TransferControl control = {}) {
+Result RunPlan(Job job, TransferControl control = {}, bool beforeStart = false) {
   Result result;
+  auto store = JobReportStore::ForJob(job, false);
+  const bool claimed = job.remoteDeletePlan && !job.remoteDeletePlan->spent.load();
+  auto record = [&](const std::string &source, EntryOutcome row) {
+    assert(job.expectedRemoteSources.count(source));
+    store->WriteOutcome(row, false, source);
+  };
   try {
-    RemoteDelete::Execute(job, control, result, [&](const std::string &source, EntryOutcome row) {
-      assert(job.expectedRemoteSources.count(source));
-      result.outcomes.push_back(std::move(row));
-    }, [](const std::string &) { if (beforeEntry) beforeEntry(); });
+    if (beforeStart) RemoteDelete::StopBeforeStart(job, record);
+    else RemoteDelete::Execute(job, control, result, record,
+                               [](const std::string &) { if (beforeEntry) beforeEntry(); });
   } catch (const Cancelled &) {
     result.cancelled = true;
   } catch (const std::runtime_error &e) {
     result.errors.push_back(e.what());
+  }
+  if (job.remoteDeletePlan) assert(job.remoteDeletePlan->spent.load());
+  const auto count = store->OutcomeCount();
+  RemoteDelete::StopBeforeStart(job, record);
+  assert(store->OutcomeCount() == count);
+  for (const auto &error : result.errors) store->AddError(error);
+  store->Seal();
+  std::set<std::string> names;
+  for (size_t start = 0; start < count + result.errors.size(); start += 2) {
+    auto page = store->Page(start, 2);
+    assert(!page.incomplete && page.total == count + result.errors.size());
+    for (auto &row : page.outcomes) {
+      assert(names.insert(row.source).second);
+      result.outcomes.push_back(std::move(row));
+    }
+  }
+  assert(!store->Incomplete() && names.size() == count);
+  if (claimed) {
+    assert(count == job.remoteDeletePlan->rows.size());
+    for (const auto &row : job.remoteDeletePlan->rows) assert(names.count(row.entry.path));
+  } else if (job.remoteDeletePlan) {
+    assert(!count); // Replaying a consumed plan cannot emit another receipt.
   }
   assert(std::find(calls.begin(), calls.end(), late) == calls.end());
   return result;
@@ -81,6 +116,7 @@ std::vector<FileEntry> ListFiles(const std::string &path, const TransferControl 
     if (ParentLocation(p) == path && !acknowledged.count(p) &&
         (!c.smbExactChild || entry.name == *c.smbExactChild))
       result.push_back(entry);
+  if (duplicate && !result.empty()) result.push_back(result.front());
   return result;
 }
 void RemoveFile(const std::string &path, bool directory, const TransferControl &c) {
@@ -96,6 +132,55 @@ void RemoveFile(const std::string &path, bool directory, const TransferControl &
 
 int main() {
   using namespace Listi;
+  auto untouched = [](const Result &result, size_t count) {
+    assert(!result.completed && !result.partialDeletions && !result.unconfirmedDeletions);
+    assert(calls.empty() && result.outcomes.size() == count);
+    for (const auto &row : result.outcomes)
+      assert(row.status == "unprocessed" && row.detail.find("no stable identity") != std::string::npos);
+  };
+  for (int mode = 0; mode < 5; ++mode) {
+    auto plan = Ready();
+    TransferControl check;
+    int probes = 0;
+    if (mode == 0) Add(late);
+    if (mode == 1) duplicate = true;
+    if (mode == 2) check.proceed = [&] { return ++probes < 4; };
+    if (mode == 3) incomplete = true;
+    const auto stopped = RunPlan(plan, check, mode == 4);
+    untouched(stopped, 4);
+    assert(stopped.cancelled == (mode == 2));
+    assert(stopped.errors.size() == size_t(mode != 2 && mode != 4));
+    assert(RunPlan(plan).outcomes.empty() && calls.empty());
+  }
+  {
+    auto plan = Ready();
+    entries.at(first).providerIdentity = "file-id";
+    PrepareRemoteDelete(plan);
+    duringCall = [] { throw std::runtime_error("Refused"); };
+    const auto rejected = RunPlan(plan);
+    assert(calls.size() == 1 && rejected.outcomes.front().status == "not deleted");
+    const auto &summary = rejected.outcomes.back();
+    assert(summary.source == root && summary.status == "unprocessed" &&
+           summary.detail.find("no stable identity for " + root + ";") != std::string::npos);
+  }
+  for (bool partial : {false, true}) {
+    auto plan = Ready();
+    entries.at(root).providerIdentity = "stable";
+    plan.expectedRemoteSources[root] = entries.at(root);
+    PrepareRemoteDelete(plan);
+    if (!partial) Add(late);
+    TransferControl stop;
+    stop.proceed = [] { return calls.empty(); };
+    const auto result = RunPlan(plan, stop);
+    assert(result.outcomes.size() == 4 && result.cancelled == partial &&
+           result.partialDeletions == int(partial) && calls.size() == size_t(partial));
+    for (const auto &row : result.outcomes) {
+      const bool limited = row.detail.find("no stable identity for " + branch + ";") != std::string::npos;
+      assert(limited == (row.source != other));
+      assert(row.status == (partial && row.source == first ? "deleted" :
+                            partial && row.source == root ? "partially deleted" : "unprocessed"));
+    }
+  }
   for (bool filled : {false, true}) {
     for (bool unknown : {false, true}) {
       auto plan = Ready();
@@ -153,6 +238,12 @@ int main() {
   Add(selected, true);
   Job empty{Action::Delete, {selected}, ""};
   empty.expectedRemoteSources[selected] = entries.at(selected);
+  PrepareRemoteDelete(empty);
+  entries.at(selected).name = "FOO";
+  const auto missing = RunPlan(empty);
+  untouched(missing, 1);
+  assert(!missing.errors.empty());
+  entries.at(selected).name = "foo";
   PrepareRemoteDelete(empty);
   beforeEntry = [&] { entries.at(selected).name = "FOO"; };
   assert(!RunPlan(empty).errors.empty() && calls.empty());
@@ -258,5 +349,5 @@ int main() {
   Job single{Action::Delete, {root}, ""};
   single.expectedRemoteSources[root] = entries.at(root);
   assert(RunPlan(single).completed == 1 && calls == std::vector<std::string>{root});
-  std::cout << "PASS confirmed remote deletion: preview, order, changes, cancellation, replay, receipts and identity limit\n";
+  std::cout << "PASS confirmed remote deletion: JobReportStore pages, early stops, unique receipts, preview, order, changes, cancellation, replay, receipts and identity limit\n";
 }

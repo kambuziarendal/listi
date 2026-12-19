@@ -2401,7 +2401,7 @@ int main() {
   check(!r.completed && !r.partialDeletions && !r.unconfirmedDeletions && r.outcomes.size() == 2 &&
             r.outcomes.back().source == tree && r.outcomes.back().status == "unprocessed" &&
             r.outcomes.front().source == second && r.outcomes.front().status == "not deleted" &&
-            warns(r.outcomes.front(), tree) && files.count(second) && files.count(tree),
+            warns(r.outcomes.front(), tree) && warns(r.outcomes.back(), tree) && files.count(second) && files.count(tree),
         "a refused removal of the same entry reports the missing folder identity");
   refuseRemoval.clear();
   PrepareRemoteDelete(deletion);
@@ -2441,7 +2441,11 @@ int main() {
                 files.count(selectedTree) && files.at(folder).identity == "new-folder" &&
                 (afterChild ? !files.count(child) && r.partialDeletions == 1 &&
                               r.outcomes.front().source == child && r.outcomes.front().status == "deleted"
-                            : files.at(child).data == "bytes" && r.outcomes.empty()),
+                            : files.at(child).data == "bytes" && !mutationRequests &&
+                              r.outcomes.size() == (nested ? 3u : 2u) &&
+                              std::all_of(r.outcomes.begin(), r.outcomes.end(), [](const auto &row) {
+                                return row.status == "unprocessed";
+                              })),
             "recursive delete refuses an identity mismatch at listing or final removal");
       changedAfterList.clear();
       changedAfterRemove.clear();
@@ -2481,7 +2485,9 @@ int main() {
     r = RunVirtual(deletion, hooks);
     check(!r.completed && !r.partialDeletions && !r.unconfirmedDeletions &&
               errorHas(r, "Folder changed during deletion") && !mutationRequests &&
-              files.count(tree) && files.count(first) && r.outcomes.empty(),
+              files.count(tree) && files.count(first) && r.outcomes.size() == 2 &&
+              r.outcomes.front().source == first && r.outcomes.front().status == "unprocessed" &&
+              r.outcomes.back().source == tree && r.outcomes.back().status == "unprocessed",
           "loss of a known folder identity still stops deletion before removal");
   }
   for (bool firstLost : {false, true}) {
@@ -2501,7 +2507,7 @@ int main() {
       const auto hasRow = [&](const auto &path, const auto &status) {
         return std::any_of(r.outcomes.begin(), r.outcomes.end(), [&](const EntryOutcome &entry) {
           return entry.source == path && entry.status == status &&
-                 warns(entry, tree) == (firstLost && entry.status != "unprocessed");
+                 warns(entry, tree) == firstLost;
         });
       };
       check(!r.completed && !r.errors.empty() && !files.count(lostRemoval) &&

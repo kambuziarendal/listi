@@ -1617,6 +1617,11 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
   } catch (const std::exception &e) {
     runner.AddError(e.what());
   }
+  if (job.remoteDeletePlan)
+    RemoteDelete::StopBeforeStart(job, [&](const std::string &root, EntryOutcome outcome) {
+      runner.selectedSource = root;
+      runner.RecordOutcome(std::move(outcome));
+    });
   return runner.result;
 }
 } // namespace Listi
