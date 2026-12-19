@@ -655,16 +655,24 @@ static std::vector<FileEntry> ListNetworkEntries(const Location &l, const Transf
       if (name == "." || name == "..")
         continue;
       if (type != SMBC_FILE_SHARE && type != SMBC_DIR &&
-          type != SMBC_FILE && type != SMBC_LINK)
+          type != SMBC_FILE && type != SMBC_LINK) {
+        if (c.completeDeleteListing)
+          throw std::runtime_error("Unsupported entry in SMB deletion list.");
         continue;
+      }
+      if (c.completeDeleteListing && type == SMBC_LINK)
+        throw std::runtime_error("Cannot verify an SMB link in a deletion list.");
       FileEntry e;
       e.name = name;
       e.path = ChildLocation(l.URL(), name);
       e.directory =
           type == SMBC_DIR || type == SMBC_FILE_SHARE;
       e.link = type == SMBC_LINK;
-      if (type != SMBC_FILE_SHARE && !s.Stat(ParseLocation(e.path), e))
+      if (type != SMBC_FILE_SHARE && !s.Stat(ParseLocation(e.path), e)) {
+        if (c.completeDeleteListing)
+          throw std::runtime_error("SMB folder changed during listing.");
         continue;
+      }
       out.push_back(e);
     }
     return out;

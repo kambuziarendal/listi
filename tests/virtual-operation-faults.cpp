@@ -5,6 +5,7 @@
 #include "ExtractionHistory.h"
 #include "ArchiveCreationHistory.h"
 #include "FileOperation.h"
+#include "RemoteDeletePlan.h"
 #include "FolderCompare.h"
 #include "ComparedCopyJob.h"
 #include "GitHubFile.h"
@@ -2377,11 +2378,13 @@ int main() {
     interrupt.report = std::make_shared<JobReportStore>();
     interrupt.proceed = [&] { return !cancel || files.count(first); };
     refuseRemoval = cancel ? "" : second;
+    PrepareRemoteDelete(deletion);
     r = RunVirtual(deletion, interrupt);
     const auto rows = interrupt.report->Page(0, 10);
     check(!r.completed && r.cancelled == cancel && r.partialDeletions == 1 &&
               rows.errors.size() == (cancel ? 0u : 1u) && !files.count(first) &&
-              files.count(second) && files.count(tree) && rows.outcomes.size() == (cancel ? 2u : 3u) &&
+              files.count(second) && files.count(tree) && rows.outcomes.size() == 3 &&
+              (!cancel || (rows.outcomes[1].source == second && rows.outcomes[1].status == "unprocessed")) &&
               (cancel || (rows.outcomes[1].source == second && rows.outcomes[1].status == "deletion unconfirmed")) &&
               warns(rows.outcomes.front(), tree) && warns(rows.outcomes.back(), tree) &&
               rows.outcomes[0].source == first && rows.outcomes[0].status == "deleted" &&
@@ -2390,12 +2393,14 @@ int main() {
                  : "failed deletion reports acknowledged child and partial root");
   }
   files[second].identity = "second";
+  PrepareRemoteDelete(deletion);
   r = RunVirtual(deletion, hooks);
   check(!r.completed && !r.unconfirmedDeletions && r.outcomes.size() == 1 &&
             r.outcomes.front().source == second && r.outcomes.front().status == "not deleted" &&
             warns(r.outcomes.front(), tree) && files.count(second) && files.count(tree),
         "a refused removal of the same entry reports the missing folder identity");
   refuseRemoval.clear();
+  PrepareRemoteDelete(deletion);
   r = RunVirtual(deletion, hooks);
   check(r.completed == 1 && !r.partialDeletions && r.errors.empty() && !files.count(second) &&
             !files.count(tree) && r.outcomes.size() == 2 &&
@@ -2425,6 +2430,7 @@ int main() {
       files[child] = {"bytes"};
       Job remove{Action::Delete, {selectedTree}, ""};
       StatFile(selectedTree, remove.expectedRemoteSources[selectedTree]);
+      PrepareRemoteDelete(remove);
       (afterChild ? changedAfterRemove : changedAfterList) = folder;
       r = RunVirtual(remove, hooks);
       check(!r.completed && errorHas(r, "Folder changed during deletion") &&
@@ -2436,6 +2442,7 @@ int main() {
       changedAfterList.clear();
       changedAfterRemove.clear();
       StatFile(selectedTree, remove.expectedRemoteSources[selectedTree]);
+      PrepareRemoteDelete(remove);
       r = RunVirtual(remove, hooks);
       check(r.completed == 1 && r.errors.empty() && !files.count(selectedTree) && !files.count(child),
             "newly selected network folder can be removed after reloading");
@@ -2449,6 +2456,7 @@ int main() {
     files[child] = {"one"};
     files[second] = {"two"};
     StatFile(tree, deletion.expectedRemoteSources[tree]);
+    PrepareRemoteDelete(deletion);
     r = RunVirtual(deletion, hooks);
     check(r.completed == 1 && !r.partialDeletions && !r.unconfirmedDeletions &&
               r.errors.empty() && r.outcomes.size() == 4 &&
@@ -2464,6 +2472,7 @@ int main() {
     files[tree] = {"", 1, 0, true, "root"};
     files[first] = {"keep"};
     StatFile(tree, deletion.expectedRemoteSources[tree]);
+    PrepareRemoteDelete(deletion);
     loseIdAfterList = tree;
     r = RunVirtual(deletion, hooks);
     check(!r.completed && !r.partialDeletions && !r.unconfirmedDeletions &&
@@ -2483,6 +2492,7 @@ int main() {
       loseLookupAfterRemoval = unknown;
       Job retry{Action::Delete, {lostRemoval}, ""};
       StatFile(lostRemoval, retry.expectedRemoteSources[lostRemoval]);
+      PrepareRemoteDelete(deletion);
       r = RunVirtual(deletion, hooks);
       const auto hasRow = [&](const auto &path, const auto &status) {
         return std::any_of(r.outcomes.begin(), r.outcomes.end(), [&](const EntryOutcome &entry) {

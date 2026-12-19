@@ -11,6 +11,7 @@
 #include "RecoveryInventory.h"
 #include "UnavailableVolume.h"
 #include "VirtualFile.h"
+#include "RemoteDeletePlan.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -117,14 +118,6 @@ std::string RemoteDigest(const std::string &path, const TransferControl &control
   }, control);
   return hash.Finish();
 }
-bool MatchesRemoteSelection(const FileEntry &selected, const FileEntry &current) {
-  return selected.directory == current.directory && selected.link == current.link &&
-         (!selected.permissionsKnown || (current.permissionsKnown && selected.permissions == current.permissions)) &&
-         (!selected.sizeKnown || (current.sizeKnown && selected.size == current.size)) &&
-         (!selected.modifiedKnown || selected.SameModification(current)) &&
-         (selected.providerIdentity.empty() || selected.providerIdentity == current.providerIdentity);
-}
-
 // Enumeration order may change even when the source tree does not.
 bool SameListing(std::vector<FileEntry> &before, std::vector<FileEntry> &after) {
   auto byName = [](const FileEntry &a, const FileEntry &b) { return a.name < b.name; };
@@ -346,10 +339,6 @@ struct Runner {
     }
     VerifyRemoteDirectories(control);
   }
-  std::string DirectoryLimitation(const std::string &path) const {
-    return "The server provides no stable identity for " + path +
-           "; folder replacement cannot be excluded.";
-  }
   // Keep all source ancestors in scope until their local subtree is complete.
   std::map<std::string, FileEntry> downloadFolders;
   void VerifyDownloadAccess(const TransferControl &control) {
@@ -488,7 +477,6 @@ struct Runner {
   bool replaceAll = false, skipAll = false;
   bool selectedDirectory = false;
   size_t visited = 0;
-  size_t deletedEntries = 0;
   size_t publishedEntries = 0, omissions = 0;
   std::string firstOmission;
   void NoteOmission(const std::string &error) {
@@ -1385,103 +1373,6 @@ struct Runner {
     if (hooks.fileDone)
       hooks.fileDone(source, dst);
   }
-  struct DeleteFolder {
-    const std::string &path;
-    const FileEntry &entry;
-    const DeleteFolder *parent;
-  };
-  void VerifyDeleteFolders(const DeleteFolder *folder, const TransferControl &control) {
-    for (; folder; folder = folder->parent) {
-      FileEntry current;
-      if (!StatFile(folder->path, current, control) || !current.directory || current.link ||
-          current.providerIdentity != folder->entry.providerIdentity)
-        throw std::runtime_error("Folder changed during deletion: " + folder->path);
-      // Child removals can legitimately change directory size and timestamps.
-    }
-  }
-  void RecordDeletion(const std::string &path, const char *status, std::string detail,
-                      const std::string &unverifiedDirectory) {
-    if (!unverifiedDirectory.empty())
-      detail += " " + DirectoryLimitation(unverifiedDirectory);
-    RecordOutcome({path, "", status, std::move(detail)});
-  }
-  void DeleteTree(const std::string &p, const FileEntry &expected,
-                  std::string &rootLimitation, int depth = 0,
-                  const DeleteFolder *parent = nullptr) {
-    if (depth > 128 || ++visited > 200000)
-      throw std::runtime_error("Folder tree exceeds deletion limit");
-    auto c = Control(p);
-    c.requireExactName = true;
-    c.Check();
-    FileEntry e;
-    if (!StatFile(p, e, c))
-      throw std::runtime_error("Entry no longer exists");
-    if (!MatchesRemoteSelection(expected, e))
-      throw std::runtime_error("Entry changed before deletion: " + p);
-    const bool directory = expected.directory && !expected.link;
-    const DeleteFolder folder{p, e, parent};
-    const DeleteFolder *chain = directory ? &folder : parent;
-    if (directory) {
-      const auto children = ListFiles(p, c);
-      VerifyDeleteFolders(chain, c);
-      for (size_t i = 0; i < children.size(); ++i) {
-        try {
-          DeleteTree(children[i].path, children[i], rootLimitation, depth + 1, chain);
-        } catch (...) {
-          for (++i; i < children.size(); ++i)
-            RecordOutcome({children[i].path, "", "unprocessed", "No removal requested."});
-          throw;
-        }
-      }
-    }
-    VerifyDeleteFolders(chain, c);
-    // Only the selected root summarizes limitations across sibling branches.
-    auto receipt = [&](const char *status, const char *detail) {
-      for (auto dir = chain; dir; dir = dir->parent) {
-        if (dir->entry.providerIdentity.empty()) {
-          if (rootLimitation.empty())
-            rootLimitation = dir->path;
-          RecordDeletion(p, status, detail, dir->path);
-          return;
-        }
-      }
-      RecordDeletion(p, status, detail, parent ? "" : rootLimitation);
-    };
-    bool submitted = false;
-    c.mutationSubmitted = &submitted;
-    try {
-      RemoveFile(p, directory, c);
-    } catch (...) {
-      // Do not resend a destructive request. A fresh read may establish
-      // absence; a replacement or unreadable path proves no such thing.
-      auto failure = std::current_exception();
-      if (!submitted)
-        std::rethrow_exception(failure);
-      c.mutationSubmitted = nullptr;
-      FileEntry now;
-      bool consulted = false, present = true;
-      try {
-        present = StatFile(p, now, c);
-        VerifyDeleteFolders(parent, c);
-        consulted = true;
-      } catch (...) {}
-      if (consulted && !present) {
-        ++deletedEntries;
-        receipt("deleted", "Removal was not acknowledged; a fresh lookup confirmed absence at this path.");
-      } else if (consulted && !e.providerIdentity.empty() &&
-                 e.SameRevision(now)) {
-        receipt("not deleted", "The same entry is still present.");
-      } else {
-        ++result.unconfirmedDeletions;
-        receipt("deletion unconfirmed",
-                "Removal was requested but not acknowledged. Inspect this path before selecting it again.");
-      }
-      std::rethrow_exception(failure);
-    }
-    ++deletedEntries;
-    receipt("deleted",
-            "Server acknowledged removal by path; replacement after the last lookup cannot be excluded.");
-  }
 };
 } // namespace
 Result RunComparedDownload(const Job &job, const Hooks &hooks, const FileEntry &expected,
@@ -1533,6 +1424,27 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
     if (job.action != Action::Copy) {
       for (const auto &source : job.sources)
         ParseLocation(source).RequireNetworkWrite();
+    }
+    if (job.action == Action::Delete && (job.remoteDeletePlan || NeedsDeletePlan(job))) {
+      std::string active;
+      try {
+        for (const auto &source : job.sources) {
+          active = source;
+          if (InterruptedVolumes().ContainsResolved(source))
+            throw std::runtime_error(kUnavailableVolumeText);
+        }
+        active.clear();
+        RemoteDelete::Execute(job, runner.Control("", false), runner.result,
+            [&](const std::string &root, EntryOutcome outcome) {
+              runner.selectedSource = root;
+              runner.RecordOutcome(std::move(outcome));
+            },
+            [&](const std::string &root) { runner.selectedSource = active = root; });
+      } catch (const std::exception &error) {
+        if (hooks.fileFailed && !active.empty()) hooks.fileFailed(active, error.what());
+        throw;
+      }
+      return runner.result;
     }
     const bool ftpUpload = job.action == Action::Copy && destination.Ftp();
     if (ftpUpload) {
@@ -1635,19 +1547,11 @@ Result RunVirtual(const Job &job, const Hooks &hooks) {
           const auto expected = job.expectedRemoteSources.find(source);
           if (expected == job.expectedRemoteSources.end())
             throw std::runtime_error("No confirmed network entry. Refresh and select it again.");
-          const auto deletedBefore = runner.deletedEntries;
-          std::string rootLimitation;
-          try {
-            runner.DeleteTree(source, expected->second, rootLimitation);
-          } catch (...) {
-            if (expected->second.directory && runner.deletedEntries != deletedBefore) {
-              ++runner.result.partialDeletions;
-              runner.RecordDeletion(source, "partially deleted",
-                  "Deletion stopped. See individual paths for confirmed and unconfirmed removals.",
-                  rootLimitation);
-            }
-            throw;
-          }
+          Job single{Action::Delete, {source}, ""};
+          single.expectedRemoteSources.emplace(*expected);
+          RemoteDelete::Execute(single, control, runner.result,
+              [&](const std::string &, EntryOutcome outcome) { runner.RecordOutcome(std::move(outcome)); });
+          continue; // Execute already counted the acknowledged root.
         } else if (job.action == Action::Move || job.action == Action::Rename) {
           FileEntry current;
           try {

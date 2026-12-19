@@ -69,6 +69,7 @@ struct RestoreTarget {
   std::string path;
   NodeIdentity parent;
 };
+struct RemoteDeletePlan;
 struct Job {
   Action action = Action::Copy;
   std::vector<std::string> sources;
@@ -124,6 +125,8 @@ struct Job {
   std::map<std::string, RestoreTarget> restoreTargets;
   // Metadata from the selected pane row, not a later lookup at the same URL.
   std::map<std::string, FileEntry> expectedRemoteSources;
+  // One in-process confirmation shared by queue copies, never restored from a message.
+  std::shared_ptr<const RemoteDeletePlan> remoteDeletePlan;
   // Identity of the displayed network destination. An empty identity denotes
   // a provider without stable IDs; older or non-panel jobs have no snapshot.
   std::optional<std::string> displayedRemoteDestination;

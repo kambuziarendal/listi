@@ -3,6 +3,7 @@
 
 #include "ArchiveActions.h"
 #include "FileOperation.h"
+#include <future>
 
 class InlineAction;
 class OperationQueue;
@@ -55,6 +56,9 @@ private:
   const Pane *renamePane = nullptr;
   int64 renameOperation = 0, rejectedRename = 0;
   std::optional<Job> renameDraft;
+  std::future<std::pair<Job, std::string>> deletePreview;
+  std::optional<Job> confirmedDelete;
+  int64 deleteTicket = -1;
   ReadWorker *trashProbe = nullptr;
   int64 trashRequest = 0, inspectionQuestion = -1;
 };
