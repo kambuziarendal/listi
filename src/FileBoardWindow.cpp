@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include "BoardLayout.h"
+#include "PluginLoader.h"
 #include "BoardStatus.h"
 #include "FileBoardWindow.h"
 #include "AdaptiveScrollView.h"
@@ -72,13 +74,11 @@ int OpenDirectory(const std::string &folder, struct stat &info,
 }
 
 size_t LaneFor(const std::optional<FileAttribute> &status) {
-  if (!status)
-    return 0;
-  if (status->type == B_STRING_TYPE && status->editable) {
-    const int lane = NamedBoardLane(status->text);
-    if (lane >= 0)
-      return size_t(lane);
-  }
+  const auto *tools = ToolsPlugin();
+  if (!tools) throw std::runtime_error("Install listi_tools to use File Board.");
+  const int lane = tools->boardLane(status ? status->text.data() : "", status ? status->text.size() : 0,
+                                    bool(status), status && status->type == B_STRING_TYPE && status->editable);
+  if (lane >= 0 && size_t(lane) < kBoardLanes.size()) return size_t(lane);
   throw std::runtime_error("Unrecognized Listi:Status.");
 }
 
@@ -319,9 +319,10 @@ private:
 
   BRect Column(size_t lane) const {
     const auto bounds = Bounds();
-    const float width = (bounds.Width() + 1) / lanes.size();
-    return {std::floor(width * lane), 0, std::floor(width * (lane + 1)) - 1,
-            bounds.bottom};
+    float left, right;
+    const auto *layout = BoardLayoutPlugin();
+    (layout ? layout->column : BoardColumn)(bounds.Width(), lanes.size(), lane, &left, &right);
+    return {left, 0, right, bounds.bottom};
   }
 
   BRect CardRect(size_t lane, size_t row) const {
@@ -333,10 +334,8 @@ private:
   int LaneAt(BPoint point) const {
     if (!Bounds().Contains(point))
       return -1;
-    for (size_t lane = 0; lane < lanes.size(); ++lane)
-      if (Column(lane).Contains(point))
-        return lane;
-    return -1;
+    const auto *layout = BoardLayoutPlugin();
+    return (layout ? layout->laneAt : BoardLaneAt)(Bounds().Width(), lanes.size(), point.x);
   }
 
   void DrawLabel(BString text, BRect rect, float inset) {
@@ -449,6 +448,7 @@ private:
 }
 
 void OpenFileBoard(const std::string &folder) {
+  if (!ToolsPlugin()) return;
   (new BoardWindow(folder))->Show();
 }
 }

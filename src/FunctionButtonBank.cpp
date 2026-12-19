@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ShortcutHintInput.h"
 #include "FunctionButtonBank.h"
+#include "FolderPlayer.h"
 
 #include "MainWindowMenu.h"
 #include "WorkspaceActions.h"
@@ -21,6 +22,10 @@ namespace Listi {
 FunctionButtonBank::FunctionButtonBank(MainWindowMenu &menu)
     : BGroupView(B_VERTICAL, 5), fMenu(menu) {
   SetName("workspace action buttons");
+  fPlay = new ShortcutButton("selection play", B_TRANSLATE("Play"), new BMessage(kFolderPlay));
+  fPlay->SetToolTip(B_TRANSLATE("Play from the selected file (Command+J)"));
+  GroupLayout()->AddView(fPlay);
+  fPlay->Hide();
   SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 }
 
@@ -59,6 +64,13 @@ void FunctionButtonBank::SetActions(const std::vector<int32> &actions,
   }
   GroupLayout()->AddView(int32(0), fGrid);
   LabelTransfers();
+}
+
+void FunctionButtonBank::SetPlayback(bool visible, bool enabled) {
+  fPlay->SetEnabled(enabled);
+  if (visible == fPlay->IsHidden(fPlay)) {
+    if (visible) fPlay->Show(); else fPlay->Hide();
+  }
 }
 
 void FunctionButtonBank::SetDestination(std::string arrow, std::string folder) {

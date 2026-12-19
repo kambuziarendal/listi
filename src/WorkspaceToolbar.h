@@ -30,6 +30,7 @@ public:
   BGroupView *Bottom() const { return fBottom; }
   const char *CommandText() const;
 
+  void SetPlayback(bool visible, bool enabled);
   void SetTransferTarget(int source, bool available, const char *destination, const char *estimate = "");
   void Arrange();
   void SyncSelectionAction();

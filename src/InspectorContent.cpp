@@ -2,6 +2,9 @@
 #include "PlaybackPolicy.h"
 #include "InspectorContent.h"
 #include "ImagePreview.h"
+#include "DocumentRenderResult.h"
+#include "PluginLoader.h"
+#include <exception>
 #include "VirtualFile.h"
 #include <Bitmap.h>
 #include <MediaFile.h>
@@ -14,7 +17,6 @@
 #include <TranslatorRoster.h>
 #include <algorithm>
 #include <cerrno>
-#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <fcntl.h>
@@ -187,16 +189,14 @@ public:
   }
   int Writer() const { return pipeFds[1]; }
   int LastPage(int requested) const {
-    const std::string prefix = "Wrong page range given: the first page (" +
-        std::to_string(requested) + ") can not be after the last page (";
     char bytes[256];
     const ssize_t size = read(pipeFds[0], bytes, sizeof(bytes));
-    if (size <= ssize_t(prefix.size()) || memcmp(bytes, prefix.data(), prefix.size()) != 0)
+    if (size <= 0)
       return 0;
-    int last = 0;
-    const auto parsed = std::from_chars(bytes + prefix.size(), bytes + size, last);
-    return parsed.ec == std::errc{} && std::string_view(parsed.ptr, bytes + size - parsed.ptr) == ").\n" &&
-           last > 0 && last < requested ? last : 0;
+    const auto *policy = Listi::DocumentResultPlugin();
+    const int last = policy ? policy->pdfLastPage(requested, bytes, size)
+                            : Listi::DocumentRenderResult::PdfLastPage(requested, bytes, size);
+    return last > 0 && last < requested ? last : 0;
   }
 private:
   int pipeFds[2];
@@ -599,19 +599,35 @@ static void RunRenderer(const char* const* args, int pdfPage, const Listi::Trans
   }
 }
 
-static std::unique_ptr<BBitmap> RenderPdfPage(ScratchDocument &files, int page,
-                                               const Listi::TransferControl &control) {
-  const std::string pageNumber = std::to_string(page);
-  const std::string source = files.Source();
-  const std::string prefix = files.Prefix();
-  if (access("/boot/system/bin/pdftoppm", X_OK) != 0)
-    throw std::runtime_error(
-        "PDF preview requires pdftoppm. Install it with:\n"
-        "  pkgman install cmd:pdftoppm");
-  const char *args[] = {"/boot/system/bin/pdftoppm", "-q", "-f", pageNumber.c_str(),
-                        "-l", pageNumber.c_str(), "-singlefile", "-png", "-scale-to", "1600",
-                        source.c_str(), prefix.c_str(), nullptr};
-  RunRenderer(args, page, control);
+static ListiResult RenderWithPlugin(const ListiDocumentRendererV1 &plugin,
+                                    ScratchDocument &files, int page, int pdfPage,
+                                    const Listi::TransferControl &control) {
+  struct RenderCall {
+    int pdfPage;
+    const Listi::TransferControl &control;
+    std::exception_ptr failure;
+  } call{pdfPage, control, {}};
+  const auto run = [](void *context, const char *const *args) -> int {
+    auto &call = *static_cast<RenderCall *>(context);
+    try {
+      RunRenderer(args, call.pdfPage, call.control);
+      return 1;
+    } catch (...) {
+      call.failure = std::current_exception();
+      return 0;
+    }
+  };
+  const auto result = plugin.render(&call, run, files.Source().c_str(), files.Prefix().c_str(), page);
+  if (call.failure)
+    std::rethrow_exception(call.failure);
+  return result;
+}
+
+static std::unique_ptr<BBitmap> RenderPdfPage(const ListiDocumentRendererV1 &plugin,
+                                             ScratchDocument &files, int page,
+                                             const Listi::TransferControl &control) {
+  if (RenderWithPlugin(plugin, files, page, page, control) != kListiOk)
+    throw std::runtime_error("PDF preview requires a working renderer from listi_inspect.");
   if (access(files.Image().c_str(), R_OK) != 0)
     throw std::runtime_error("PDF page unavailable");
   return std::unique_ptr<BBitmap>(LoadPreviewBitmap(files.Image(), control));
@@ -623,45 +639,44 @@ std::unique_ptr<BBitmap> RenderPdf(Input &input, int page, const Listi::Transfer
     *fallbackPage = 0;
   if (page < 1)
     throw std::runtime_error("Invalid PDF page");
+  std::string reason;
+  const auto *plugin = Listi::PdfPlugin(&reason);
+  if (!plugin)
+    throw std::runtime_error(reason.empty() ? "Install listi_inspect to preview PDFs."
+                                            : "Cannot use PDF preview add-on: " + reason);
   ScratchDocument files;
   CopyDocument(input, files.Source(), control);
   try {
-    return RenderPdfPage(files, page, control);
+    return RenderPdfPage(*plugin, files, page, control);
   } catch (const PdfEndOfDocument &end) {
     if (!fallbackPage)
       throw;
     // Render the confirmed last page from the same private PDF snapshot.
     *fallbackPage = end.lastPage;
-    return RenderPdfPage(files, end.lastPage, control);
+    return RenderPdfPage(*plugin, files, end.lastPage, control);
   }
 }
 
 std::unique_ptr<BBitmap> RenderEpub(Input& input, int page, const Listi::TransferControl& control,
                                     int& lastPage) {
   if (page < 1) throw std::runtime_error("Invalid EPUB page");
+  std::string reason;
+  const auto *plugin = Listi::EpubPlugin(&reason);
+  if (!plugin)
+    throw std::runtime_error(reason.empty() ? "Install listi_inspect to read EPUB files."
+                                            : "Cannot use EPUB reader add-on: " + reason);
   ScratchDocument files(true);
   CopyDocument(input, files.Source(), control);
+  if (RenderWithPlugin(*plugin, files, page, 0, control) != kListiOk)
+    throw std::runtime_error("EPUB preview requires a working renderer from listi_inspect.");
   const auto source = files.Source();
-  const auto output = files.Prefix() + "%d.png";
-  // N is MuPDF's last reflowed page. Out-of-range requests are clamped:
-  // the emitted page numbers, not a guessed chapter count, identify the bounds.
-  const auto range = std::to_string(page) + ",N";
-  if (access("/boot/system/bin/mutool", X_OK) != 0)
-    throw std::runtime_error(
-        "EPUB preview requires mutool. Install it with:\n"
-        "  pkgman install mupdf_tools");
-  const char* args[] = {"/boot/system/bin/mutool", "draw", "-a", "-q", "-W", "480", "-H", "640",
-                        "-S", "12", "-r", "108", "-w", "960", "-h", "1280",
-                        "-F", "png", "-o", output.c_str(), source.c_str(), range.c_str(), nullptr};
-  RunRenderer(args, 0, control);
   int last = 0;
+  const auto *resultPolicy = Listi::DocumentResultPlugin();
   for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(source).parent_path())) {
     const auto leaf = entry.path().filename().string();
-    if (leaf.size() <= 8 || leaf.compare(0,4,"page") || leaf.compare(leaf.size()-4,4,".png")) continue;
-    int number = 0;
-    const auto end = leaf.data() + leaf.size()-4;
-    const auto parsed = std::from_chars(leaf.data()+4,end,number);
-    if (parsed.ec == std::errc{} && parsed.ptr == end) last = std::max(last,number);
+    const int number = resultPolicy ? resultPolicy->epubPage(leaf.data(), leaf.size())
+                                    : Listi::DocumentRenderResult::EpubPage(leaf);
+    last = std::max(last, number);
   }
   if (!last) throw std::runtime_error("No readable pages in EPUB");
   auto image = std::unique_ptr<BBitmap>(LoadPreviewBitmap(

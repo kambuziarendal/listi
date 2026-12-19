@@ -4,6 +4,6 @@
 #include <string>
 
 namespace Listi {
-inline constexpr unsigned kAlbumView = 'alvw';
+inline constexpr unsigned kAlbumPanel = 'alpn';
 void OpenAlbumWindow(const std::string &folder);
 }

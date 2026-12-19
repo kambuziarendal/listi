@@ -34,6 +34,8 @@ std::unique_ptr<BBitmap> DecodeAlbumCover(const Album &album, const TransferCont
 void RememberEditionCover(const std::string &folder, const std::string &release,
                           const std::vector<AlbumTrack> &tracks, bool embeddedCoverCandidate,
                           std::vector<uint8_t> bytes);
+std::unique_ptr<BBitmap> ReadSpokenCover(const std::string& audio, const std::string& stamp,
+                                           const TransferControl& control);
 std::unique_ptr<BBitmap> ReadPeekCover(const std::string &folder, dev_t device, ino_t inode,
                                       const TransferControl &control, bool &fromEdition);
 }

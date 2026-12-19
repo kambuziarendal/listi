@@ -20,8 +20,12 @@ static void Check(const SpokenPart& part, int64_t duration, int64_t mark, size_t
   const size_t channels = format.channel_count;
   const size_t frameSize = sizeof(int16_t) * channels;
   std::vector<int16_t> packet(format.buffer_size / sizeof(int16_t)), baseline, resumedAudio;
+  std::atomic<bool> stop{true};
+  assert(full.Render(packet.data(), format.buffer_size, &stop) == 0);
+  assert(full.PositionMs() == 0 && !full.ended && !full.failed);
+  stop = false;
   while (!full.ended && !full.failed) {
-    const auto n = full.Render(packet.data(), format.buffer_size);
+    const auto n = full.Render(packet.data(), format.buffer_size, &stop);
     baseline.insert(baseline.end(), packet.begin(), packet.begin() + n / sizeof(int16_t));
   }
   assert(!full.failed && std::abs(full.PositionMs() - duration) < 60);

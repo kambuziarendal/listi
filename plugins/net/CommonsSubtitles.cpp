@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "SubtitleDownload.h"
-#include "SubtitleHttp.h"
+#include "SubtitleProvider.h"
 #include "PlainUtf8.h"
 #include <Json.h>
 #include <JsonMessageWriter.h>
@@ -8,7 +7,8 @@
 #include <set>
 #include <stdexcept>
 
-namespace Listi {
+namespace ListiNet {
+using Listi::ValidPlainUtf8;
 namespace {
 constexpr char api[] = "https://commons.wikimedia.org/w/api.php?";
 constexpr char timedText[] = "TimedText:";

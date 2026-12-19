@@ -150,6 +150,7 @@ def open_album(root, app, label):
 
     browser = wait_for(ready_browser, "ready local album folder")
     invoke_album_menu(browser, label)
+    print("Click … in the Music panel to open the album tools.", flush=True)
     expect_album_status("3 tracks.")
     print(f"PASS opened native Album view; expected row order: {EXPECTED_ORDER}", flush=True)
     print("Verify the view shows Bølgeblikk, 2024, and the blue/orange geometric cover.", flush=True)
@@ -226,7 +227,7 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("--fixture", type=Path, help="fixture ZIP used by prepare")
     parser.add_argument("--app", default="/boot/system/apps/Listi", help="Listi executable used by open")
-    parser.add_argument("--menu-label", default="Album view…", help="View menu item used by open")
+    parser.add_argument("--menu-label", default="Album panel", help="View menu item used by open")
     parser.add_argument("--expect-track", choices=SELECTED, help="required player title at checkpoint")
     args = parser.parse_args()
     root = args.root.resolve()

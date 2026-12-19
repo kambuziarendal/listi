@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "AlbumWindow.h"
+#include "PluginLoader.h"
 #include "Album.h"
 #include "AlbumArtwork.h"
 #include "AdaptiveScrollView.h"
@@ -290,9 +291,9 @@ class AlbumWindow : public BWindow {
         releaseId.empty() ? "No MusicBrainz edition accepted" : "Edition: " + releaseId;
     editionStatus->SetText(edition.c_str());
     editionStatus->SetToolTip(edition.c_str());
-    choose->SetEnabled(tracks.size() <= 256);
-    compare->SetEnabled(!releaseId.empty());
-    lookupCover->SetEnabled(!releaseId.empty());
+    choose->SetEnabled(tracks.size() <= 256 && MediaPlugin());
+    compare->SetEnabled(!releaseId.empty() && MediaPlugin());
+    lookupCover->SetEnabled(!releaseId.empty() && MediaPlugin());
     size_t end = 0;
     size_t discEnd = 0;
     for (size_t i = 0; i < tracks.size(); ++i) {
@@ -322,6 +323,7 @@ class AlbumWindow : public BWindow {
   }
 
   void ChooseEdition() {
+    if (!MediaPlugin()) return;
     if (tracks.empty() || !choose->IsEnabled()) return;
     std::vector<std::string> paths;
     for (const auto &track : tracks) paths.push_back(track.source.path);
@@ -330,7 +332,7 @@ class AlbumWindow : public BWindow {
   }
 
   void Lookup(bool requestCover) {
-    if (job || releaseId.empty()) return;
+    if (job || releaseId.empty() || !MediaPlugin()) return;
     SetCover(localArt.get(), localCoverStatus);
     editionArt.reset();
     SetReport(requestCover ? "Looking up this edition and its Cover Art Archive image…"
@@ -403,6 +405,7 @@ class AlbumWindow : public BWindow {
   }
 
   void PickDestination() {
+    if (!MediaPlugin()) throw std::runtime_error("Install listi_media to export playlists.");
     if (!pending.empty())
       return;
     for (int32 i = 0; i < rows->CountItems(); ++i) {
@@ -426,7 +429,7 @@ class AlbumWindow : public BWindow {
   void Save(const BMessage &message) {
     auto selection = std::move(pending);
     pending.clear();
-    exportButton->SetEnabled(rows->CurrentSelection() >= 0);
+    exportButton->SetEnabled(rows->CurrentSelection() >= 0 && MediaPlugin());
     try {
       entry_ref directory;
       const char *leaf;
@@ -536,14 +539,14 @@ public:
       if (message->GetInt64("serial", -1) == lookupSerial) FinishComparison();
       return;
     case kSelection:
-      exportButton->SetEnabled(pending.empty() && rows->CurrentSelection() >= 0);
+      exportButton->SetEnabled(pending.empty() && rows->CurrentSelection() >= 0 && MediaPlugin());
       return;
     case kExport:
       try {
         PickDestination();
       } catch (const std::exception &error) {
         pending.clear();
-        exportButton->SetEnabled(rows->CurrentSelection() >= 0);
+        exportButton->SetEnabled(rows->CurrentSelection() >= 0 && MediaPlugin());
         Status(std::string("Could not open the save dialog: ") + error.what());
       }
       return;
@@ -556,7 +559,7 @@ public:
       // save request. Only a live, matching selection represents cancellation.
       if (!pending.empty() && message->GetInt64("album picker", -1) == pickerSerial) {
         pending.clear();
-        exportButton->SetEnabled(rows->CurrentSelection() >= 0);
+        exportButton->SetEnabled(rows->CurrentSelection() >= 0 && MediaPlugin());
         Status("Playlist export cancelled.");
       }
       return;

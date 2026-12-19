@@ -8,6 +8,8 @@
 #include "FileProperties.h"
 #include "InspectorContent.h"
 #include "PlainUtf8.h"
+#include "PluginLoader.h"
+#include <exception>
 #include "VirtualFile.h"
 
 #include <MediaFile.h>
@@ -42,7 +44,8 @@ Integer Number(std::string_view text) {
   return result.ec == std::errc{} && result.ptr == text.data() + text.size() && n > 0 ? n : 0;
 }
 
-int64_t MediaDuration(const std::string &path) {
+int64_t MediaDuration(const std::string &path, const TransferControl &control) {
+  control.Check();
   Inspector::Input stream(path);
   // Only probe local audio streams. A playlist renamed to .mp3 is not media to open.
   unsigned char header[12];
@@ -51,9 +54,11 @@ int64_t MediaDuration(const std::string &path) {
   const bool wave = !memcmp(header, "RIFF", 4) && !memcmp(header + 8, "WAVE", 4);
   if (!mpeg && !wave && memcmp(header, "fLaC", 4) && memcmp(header, "OggS", 4) &&
       memcmp(header + 4, "ftyp", 4)) return 0;
+  control.Check();
   BMediaFile file(&stream);
   if (file.InitCheck() != B_OK) return 0;
   for (int32 i = 0; i < std::min<int32>(file.CountTracks(), 128); ++i) {
+    control.Check();
     auto *track = file.TrackAt(i);
     if (!track) continue;
     media_format fmt{};
@@ -67,13 +72,15 @@ int64_t MediaDuration(const std::string &path) {
 }
 
 std::optional<AlbumTrack> ReadTrack(const std::string &path, const struct stat &st, int disc,
-                                    bool &pictureSeen, bool &largeCover) {
+                                    bool &pictureSeen, bool &largeCover, const TransferControl &control) {
+  control.Check();
   AlbumTrack track;
   track.source = {path, MusicFileStamp(st)};
   auto &tags = track.tags;
   const bool extended = IsExtendedAudioFilename(path);
   if (extended) {
     auto metadata = ReadAudioMetadata(path, st, true);
+    control.Check();
     if (!metadata.valid) {
       CheckSource(track.source);
       return std::nullopt;
@@ -92,12 +99,16 @@ std::optional<AlbumTrack> ReadTrack(const std::string &path, const struct stat &
       tags = ReadAlbumTags(path, st, pictureSeen);
     }
   }
+  control.Check();
   const auto chosen = RecognizedMusicTags(path, st);
+  control.Check();
   track.edition = RecognizedMusicEdition(path, st);
+  control.Check();
   BNode node(path.c_str());
   auto field = [&](std::string &tag, const std::string &accepted, const char *key) {
     if (!accepted.empty()) tag = accepted;
     else {
+      control.Check();
       const auto stored = AttributeCell(node, key, nullptr, B_STRING_TYPE);
       if (!stored.empty()) tag = stored;
     }
@@ -105,44 +116,63 @@ std::optional<AlbumTrack> ReadTrack(const std::string &path, const struct stat &
   field(tags.artist, chosen.artist, "Audio:Artist");
   field(tags.title, chosen.title, "Media:Title");
   field(tags.album, chosen.album, "Audio:Album");
+  control.Check();
   const int storedTrack = Number(AttributeCell(node, "Audio:Track", nullptr, B_INT32_TYPE));
   if (chosen.track > 0) tags.track = chosen.track;
   else if (storedTrack > 0) tags.track = storedTrack;
+  control.Check();
   const int storedYear = Number(AttributeCell(node, "Media:Year", nullptr, B_INT32_TYPE));
   if (storedYear > 0 && storedYear <= 9999) tags.year = storedYear;
+  control.Check();
   const auto storedMicros = Number<int64_t>(AttributeCell(node, "Media:Length", nullptr, B_INT64_TYPE));
   if (storedMicros >= 1000) tags.durationMs = storedMicros / 1000;
   if (!tags.disc) tags.disc = disc;
-  if (!tags.durationMs) tags.durationMs = MediaDuration(path);
+  if (!tags.durationMs) tags.durationMs = MediaDuration(path, control);
+  control.Check();
   CheckSource(track.source);
   return track;
 }
 
-void ReadFolder(const fs::path &folder, int disc, Album &album) {
+void ReadFolder(const fs::path &folder, int disc, Album &album, bool panel,
+                const TransferControl &control) {
+  control.Check();
   struct stat root;
   fs_info info;
-  if (lstat(folder.c_str(), &root) || !S_ISDIR(root.st_mode) ||
-      fs_stat_dev(root.st_dev, &info) != B_OK || (info.flags & B_FS_IS_SHARED))
+  if (lstat(folder.c_str(), &root) || !S_ISDIR(root.st_mode))
     throw std::runtime_error("Open a local album folder.");
+  control.Check();
+  if (fs_stat_dev(root.st_dev, &info) != B_OK || (info.flags & B_FS_IS_SHARED))
+    throw std::runtime_error("Open a local album folder.");
+  control.Check();
   PinnedDirectory pinned(folder.string(), root.st_dev, root.st_ino);
   std::vector<fs::path> discs;
   fs::path artwork;
   int priority = 99;
-  for (const auto &entry : fs::directory_iterator(folder)) {
-    const auto &path = entry.path();
+  control.Check();
+  // Check before increment too: even a skipped entry can trigger another read.
+  for (fs::directory_iterator it(folder), end; it != end; control.Check(), ++it) {
+    control.Check();
+    const auto &path = it->path();
     const auto name = path.filename().string();
     struct stat st;
     if (lstat(path.c_str(), &st)) throw std::runtime_error("Album folder changed. Reopen it.");
+    control.Check();
     if (st.st_dev != root.st_dev) continue;
     if (S_ISDIR(st.st_mode) && !disc && AlbumDiscFolder(name)) discs.push_back(path);
     if (!S_ISREG(st.st_mode)) continue;
-    if (IsMusicFilename(name)) {
+    if (panel && IsPanelFileOnly(name)) {
+      AlbumTrack file;
+      file.source = {path.string(), MusicFileStamp(st)};
+      file.format = "File";
+      album.tracks.push_back(std::move(file));
+    } else if (IsMusicFilename(name) || (panel && IsPanelBook(name))) {
       bool pictureSeen;
-      auto track = ReadTrack(path.string(), st, disc, pictureSeen, album.largeCover);
+      auto track = ReadTrack(path.string(), st, disc, pictureSeen, album.largeCover, control);
+      control.Check();
       if (!track) continue;
       album.embeddedCoverCandidate |= pictureSeen;
       album.coverCandidate |= pictureSeen;
-      if (album.cover.empty()) album.cover.swap(track->tags.cover);
+      if (album.cover.empty() && MediaPlugin()) album.cover.swap(track->tags.cover);
       std::vector<uint8_t>().swap(track->tags.cover);
       album.tracks.push_back(std::move(*track));
     } else if (!disc && AlbumCoverPriority(name) < priority) {
@@ -151,27 +181,32 @@ void ReadFolder(const fs::path &folder, int disc, Album &album) {
       artwork = path;
     }
   }
+  control.Check();
   std::sort(discs.begin(), discs.end());
-  for (const auto &sub : discs) ReadFolder(sub, AlbumDiscFolder(sub.filename().string()), album);
+  for (const auto &sub : discs) ReadFolder(sub, AlbumDiscFolder(sub.filename().string()), album, panel, control);
+  control.Check();
   struct stat image;
   if (!artwork.empty() && lstat(artwork.c_str(), &image) == 0 && S_ISREG(image.st_mode)) {
     album.largeCover |= image.st_size > off_t(Inspector::ComparisonImageLimit);
     try {
-      auto bytes = ReadCoverFile(artwork.string(), image, {});
+      auto bytes = ReadCoverFile(artwork.string(), image, control);
+      control.Check();
       if (!bytes.empty()) {
         album.embeddedFallback = std::move(album.cover);
         album.cover = std::move(bytes);
       }
     } catch (const std::runtime_error &) { /* Optional artwork disappeared while reading. */ }
   }
+  control.Check();
   pinned.Verify("album folder");
 }
 }
 
-Album ReadAlbum(const std::string &folder) {
+static Album LoadAlbum(const std::string &folder, bool panel, const TransferControl &control) {
   if (folder.empty() || folder.front() != '/') throw std::runtime_error("Open a local album folder.");
   Album album;
-  ReadFolder(folder, 0, album);
+  ReadFolder(folder, 0, album, panel, control);
+  control.Check();
   std::sort(album.tracks.begin(), album.tracks.end(), [](const AlbumTrack &a, const AlbumTrack &b) {
     const auto &x = a.tags, &y = b.tags;
     if (x.album.empty() != y.album.empty()) return !x.album.empty();
@@ -181,7 +216,14 @@ Album ReadAlbum(const std::string &folder) {
     const auto an = fs::path(a.source.path).filename(), bn = fs::path(b.source.path).filename();
     return an == bn ? a.source.path < b.source.path : an < bn;
   });
+  control.Check();
   return album;
+}
+
+Album ReadAlbum(const std::string& folder) { return LoadAlbum(folder, false, {}); }
+Album ReadPanelAlbum(const std::string& folder) { return LoadAlbum(folder, true, {}); }
+Album ReadPanelAlbum(const std::string& folder, const TransferControl &control) {
+  return LoadAlbum(folder, true, control);
 }
 
 std::string AlbumArtistStatus(const std::vector<AlbumTrack> &tracks, size_t begin, size_t end) {
@@ -257,27 +299,29 @@ std::string CompareAlbumEdition(const std::vector<AlbumTrack> &local,
 
   // A recording may occur twice on one release. Only a specific, unique
   // release-track ID at the accepted disc and position establishes presence.
-  std::map<std::string, const EditionTrack *> entries;
-  std::set<std::pair<int, int>> positions;
-  for (const auto &entry : reply.tracks) {
-    if (entry.id.empty() || entry.disc < 1 || entry.position < 1 ||
-        !entries.emplace(entry.id, &entry).second ||
-        !positions.emplace(entry.disc, entry.position).second)
-      return "Not compared: ambiguous edition track list.";
-  }
-  std::set<std::string> present;
+  const auto *plugin = MediaPlugin();
+  if (!plugin) return "Install listi_media to compare album editions.";
+  std::vector<ListiEditionPositionV1> edition, selected;
+  for (const auto &entry : reply.tracks)
+    edition.push_back({entry.id.c_str(), entry.disc, entry.position});
   for (const auto &item : local) {
     const auto &choice = item.edition;
-    const auto found = entries.find(choice.trackId);
-    if (choice.releaseId != release || found == entries.end() ||
-        found->second->disc != choice.disc || found->second->position != choice.position ||
-        !present.insert(choice.trackId).second)
-      return "Not compared: one or more local files have no unique match to this edition.";
+    // An item without the release ID cannot match any accepted track.
+    selected.push_back({choice.releaseId == release ? choice.trackId.c_str() : "",
+                        choice.disc, choice.position});
   }
+  std::vector<unsigned char> present(edition.size());
+  const auto compared = plugin->compareEdition(edition.data(), edition.size(), selected.data(),
+                                                selected.size(), present.data());
+  if (compared == 1) return "Not compared: ambiguous edition track list.";
+  if (compared == 2)
+    return "Not compared: one or more local files have no unique match to this edition.";
+  if (compared != 0) return "Not compared: the media add-on could not match the edition.";
   std::string report;
   int disc = 0;
-  for (const auto &entry : reply.tracks) {
-    if (present.count(entry.id)) continue;
+  for (size_t i = 0; i < reply.tracks.size(); ++i) {
+    if (present[i]) continue;
+    const auto &entry = reply.tracks[i];
     if (entry.disc != disc) {
       disc = entry.disc;
       if (!report.empty()) report += "\n";
@@ -290,15 +334,38 @@ std::string CompareAlbumEdition(const std::vector<AlbumTrack> &local,
 
 void ExportAlbumPlaylist(const std::vector<AlbumTrack> &selected, const std::string &destination) {
   if (selected.empty()) throw std::runtime_error("Select tracks to export.");
-  std::string playlist = "#EXTM3U\n";
+  std::string reason;
+  const auto *plugin = MediaPlugin(&reason);
+  if (!plugin)
+    throw std::runtime_error(reason.empty() ? "Install listi_media to export playlists."
+                                            : "Cannot use media add-on: " + reason);
+  std::vector<const char *> paths;
+  paths.reserve(selected.size());
   for (const auto &track : selected) {
     const auto &path = track.source.path;
     if (path.empty() || path.front() != '/' || path.find_first_of("\r\n") != std::string::npos ||
         !ValidPlainUtf8(path))
       throw std::runtime_error("A track path cannot be represented on one UTF-8 playlist line.");
     CheckSource(track.source);
-    playlist += path + "\n";
+    paths.push_back(path.c_str());
   }
+  struct Output {
+    std::string playlist;
+    std::exception_ptr failure;
+  } output;
+  const auto emit = [](void *context, const char *bytes, size_t size) -> int {
+    auto &output = *static_cast<Output *>(context);
+    try {
+      output.playlist.append(bytes, size);
+      return 1;
+    } catch (...) {
+      output.failure = std::current_exception();
+      return 0;
+    }
+  };
+  const auto encoded = plugin->playlist(paths.data(), paths.size(), &output, emit);
+  if (output.failure) std::rethrow_exception(output.failure);
+  if (encoded != kListiOk) throw std::runtime_error("The media add-on could not encode the playlist.");
   const fs::path target(destination);
   const auto parent = target.parent_path();
   struct stat st;
@@ -306,7 +373,7 @@ void ExportAlbumPlaylist(const std::vector<AlbumTrack> &selected, const std::str
     throw std::runtime_error("The destination folder is not available.");
   PinnedDirectory pinned(parent.string(), st.st_dev, st.st_ino);
   SaveExclusiveFile(pinned.Descriptor(), target.filename().string(), 0666, [&](int fd) {
-    WriteOutputBytes(fd, playlist.data(), playlist.size());
+    WriteOutputBytes(fd, output.playlist.data(), output.playlist.size());
     for (const auto &track : selected) CheckSource(track.source);
   }, [&] { pinned.Verify(); });
 }

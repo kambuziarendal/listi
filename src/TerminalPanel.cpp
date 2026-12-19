@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
+#include <stdexcept>
 #include "TerminalPanel.h"
 #include "TerminalSession.h"
 #include "vterm.h"
@@ -29,6 +31,13 @@
 
 namespace Listi {
 namespace {
+template<class T> T TerminalFunction(const char *name) {
+  const auto *tools = Listi::ToolsPlugin();
+  const auto symbol = tools ? tools->terminalSymbol(name) : nullptr;
+  if (!symbol) throw std::runtime_error("Install listi_tools to use the built-in terminal.");
+  return reinterpret_cast<T>(symbol);
+}
+
 
 constexpr uint32 kPollTerminal = 'tlpt';
 // Room for libvterm to emit both bracketed-paste delimiters.
@@ -63,13 +72,13 @@ void SendUtf8(VTerm *state, const char *bytes, size_t size,
   for (size_t i = 0; i < size; ++i) {
     const uint8_t byte = bytes[i];
     if (byte < 0x80) {
-      vterm_keyboard_unichar(state, byte, mods);
+      TerminalFunction<decltype(&vterm_keyboard_unichar)>("vterm_keyboard_unichar")(state, byte, mods);
       remaining = 0;
     } else if ((byte & 0xc0) == 0x80 && remaining) {
       codepoint = (codepoint << 6) | (byte & 0x3f);
       if (--remaining == 0 && codepoint >= minimum && codepoint <= 0x10ffff &&
           !(codepoint >= 0xd800 && codepoint <= 0xdfff))
-        vterm_keyboard_unichar(state, codepoint, mods);
+        TerminalFunction<decltype(&vterm_keyboard_unichar)>("vterm_keyboard_unichar")(state, codepoint, mods);
     } else if (byte >= 0xc2 && byte <= 0xf4) {
       remaining = byte >= 0xf0 ? 3 : byte >= 0xe0 ? 2 : 1;
       minimum = remaining == 3 ? 0x10000 : remaining == 2 ? 0x800 : 0x80;
@@ -147,7 +156,7 @@ public:
     auto nextRunner = PollRunner(pollGeneration + 1);
     if (nextRunner->InitCheck() != B_OK)
       return EIO;
-    auto *nextState = vterm_new(rows, columns);
+    auto *nextState = TerminalFunction<decltype(&vterm_new)>("vterm_new")(rows, columns);
     if (!nextState)
       return ENOMEM;
 
@@ -161,18 +170,18 @@ public:
     selection = {};
     cursorVisible = true;
     alternate = false;
-    vterm_set_utf8(state, 1);
-    vterm_output_set_callback(state, Output, this);
-    screen = vterm_obtain_screen(state);
-    vterm_screen_enable_altscreen(screen, true);
-    vterm_screen_set_callbacks(screen, &Callbacks(), this);
+    TerminalFunction<decltype(&vterm_set_utf8)>("vterm_set_utf8")(state, 1);
+    TerminalFunction<decltype(&vterm_output_set_callback)>("vterm_output_set_callback")(state, Output, this);
+    screen = TerminalFunction<decltype(&vterm_obtain_screen)>("vterm_obtain_screen")(state);
+    TerminalFunction<decltype(&vterm_screen_enable_altscreen)>("vterm_screen_enable_altscreen")(screen, true);
+    TerminalFunction<decltype(&vterm_screen_set_callbacks)>("vterm_screen_set_callbacks")(screen, &Callbacks(), this);
     VTermColor foreground, background;
     vterm_color_rgb(&foreground, kForeground.red, kForeground.green,
                     kForeground.blue);
     vterm_color_rgb(&background, kBackground.red, kBackground.green,
                     kBackground.blue);
-    vterm_screen_set_default_colors(screen, &foreground, &background);
-    vterm_screen_reset(screen, 1);
+    TerminalFunction<decltype(&vterm_screen_set_default_colors)>("vterm_screen_set_default_colors")(screen, &foreground, &background);
+    TerminalFunction<decltype(&vterm_screen_reset)>("vterm_screen_reset")(screen, 1);
     Invalidate();
     return 0;
   }
@@ -183,7 +192,7 @@ public:
     session.reset();
     pending.clear();
     if (state)
-      vterm_free(state);
+      TerminalFunction<decltype(&vterm_free)>("vterm_free")(state);
     state = nullptr;
     screen = nullptr;
     Invalidate();
@@ -214,7 +223,7 @@ public:
     rows = newRows;
     if (state) {
       selection = {};
-      vterm_set_size(state, rows, columns);
+      TerminalFunction<decltype(&vterm_set_size)>("vterm_set_size")(state, rows, columns);
       if (Active())
         session->Resize(rows, columns);
       Invalidate();
@@ -225,9 +234,9 @@ public:
     BView::MakeFocus(focus);
     if (state) {
       if (focus)
-        vterm_state_focus_in(vterm_obtain_state(state));
+        TerminalFunction<decltype(&vterm_state_focus_in)>("vterm_state_focus_in")(TerminalFunction<decltype(&vterm_obtain_state)>("vterm_obtain_state")(state));
       else
-        vterm_state_focus_out(vterm_obtain_state(state));
+        TerminalFunction<decltype(&vterm_state_focus_out)>("vterm_state_focus_out")(TerminalFunction<decltype(&vterm_obtain_state)>("vterm_obtain_state")(state));
       Invalidate();
     }
   }
@@ -273,10 +282,10 @@ public:
     const size_t byteCount = strlen(bytes);
     const auto key = SpecialKey(bytes[0], message->GetInt32("key", 0));
     if ((mods & B_CONTROL_KEY) && raw >= ' ' && raw < 127)
-      vterm_keyboard_unichar(state, raw,
+      TerminalFunction<decltype(&vterm_keyboard_unichar)>("vterm_keyboard_unichar")(state, raw,
                              VTermModifier(vtMods | VTERM_MOD_CTRL));
     else if (key != VTERM_KEY_NONE && byteCount <= 1)
-      vterm_keyboard_key(state, key, VTermModifier(vtMods));
+      TerminalFunction<decltype(&vterm_keyboard_key)>("vterm_keyboard_key")(state, key, VTermModifier(vtMods));
     else
       SendUtf8(state, bytes, byteCount, VTermModifier(vtMods));
     FlushInput();
@@ -349,8 +358,8 @@ public:
           continue;
         if (cell.chars[0] == UINT32_MAX)
           continue;
-        vterm_screen_convert_color_to_rgb(screen, &cell.fg);
-        vterm_screen_convert_color_to_rgb(screen, &cell.bg);
+        TerminalFunction<decltype(&vterm_screen_convert_color_to_rgb)>("vterm_screen_convert_color_to_rgb")(screen, &cell.fg);
+        TerminalFunction<decltype(&vterm_screen_convert_color_to_rgb)>("vterm_screen_convert_color_to_rgb")(screen, &cell.bg);
         const bool selected =
             selection.active &&
             row * columns + col >= std::min(selection.start, selection.end) &&
@@ -379,7 +388,7 @@ public:
     }
     if (cursorVisible && historyOffset == 0 && Active()) {
       VTermPos cursor{};
-      vterm_state_get_cursorpos(vterm_obtain_state(state), &cursor);
+      TerminalFunction<decltype(&vterm_state_get_cursorpos)>("vterm_state_get_cursorpos")(TerminalFunction<decltype(&vterm_obtain_state)>("vterm_obtain_state")(state), &cursor);
       const float x = kPadding + cursor.col * columnWidth;
       const float y = kPadding + cursor.row * rowHeight;
       SetHighColor(kForeground);
@@ -468,7 +477,7 @@ private:
     for (int batch = 0; batch < 16; ++batch) {
       const ssize_t count = read(session->Descriptor(), data, sizeof(data));
       if (count > 0) {
-        vterm_input_write(state, data, count);
+        TerminalFunction<decltype(&vterm_input_write)>("vterm_input_write")(state, data, count);
         changed = true;
         continue;
       }
@@ -480,14 +489,14 @@ private:
         session.reset();
         runner.reset();
         static const char ended[] = "\r\n[Listi CLI session ended]";
-        vterm_input_write(state, ended, sizeof(ended) - 1);
+        TerminalFunction<decltype(&vterm_input_write)>("vterm_input_write")(state, ended, sizeof(ended) - 1);
         changed = true;
       }
       break;
     }
     FlushInput();
     if (changed) {
-      vterm_screen_flush_damage(screen);
+      TerminalFunction<decltype(&vterm_screen_flush_damage)>("vterm_screen_flush_damage")(screen);
       if (selection.tracking || (selection.active && SelectedText() != selection.text))
         selection = {};
       Invalidate();
@@ -497,7 +506,7 @@ private:
   bool Cell(int row, int col, VTermScreenCell &cell) const {
     row -= historyOffset;
     if (row >= 0)
-      return vterm_screen_get_cell(screen, VTermPos{row, col}, &cell);
+      return TerminalFunction<decltype(&vterm_screen_get_cell)>("vterm_screen_get_cell")(screen, VTermPos{row, col}, &cell);
     const auto &line = history[history.size() + row].cells;
     if (size_t(col) >= line.size())
       return false;
@@ -529,7 +538,7 @@ private:
     row -= historyOffset;
     if (row < 0)
       return history[history.size() + row].continuation;
-    return vterm_state_get_lineinfo(vterm_obtain_state(state), row)->continuation;
+    return TerminalFunction<decltype(&vterm_state_get_lineinfo)>("vterm_state_get_lineinfo")(TerminalFunction<decltype(&vterm_obtain_state)>("vterm_obtain_state")(state), row)->continuation;
   }
 
   std::string SelectedText() const {
@@ -615,9 +624,9 @@ private:
         text += bytes[index];
       }
     }
-    vterm_keyboard_start_paste(state);
+    TerminalFunction<decltype(&vterm_keyboard_start_paste)>("vterm_keyboard_start_paste")(state);
     SendUtf8(state, text.data(), text.size(), VTERM_MOD_NONE);
-    vterm_keyboard_end_paste(state);
+    TerminalFunction<decltype(&vterm_keyboard_end_paste)>("vterm_keyboard_end_paste")(state);
     be_clipboard->Unlock();
     historyOffset = 0;
     selection = {};
@@ -758,6 +767,7 @@ bool TerminalPanel::HasFocus() const { return terminal->IsFocus(); }
 void TerminalPanel::Focus() { terminal->MakeFocus(); }
 
 int TerminalPanel::Start(const char *path) {
+  if (!ToolsPlugin()) return B_NOT_SUPPORTED;
   const int error = terminal->Start(path);
   if (error)
     return error;

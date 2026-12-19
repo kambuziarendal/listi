@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "GitHubFile.h"
 #include "GitHubSnapshot.h"
-#include <Json.h>
-#include <JsonMessageWriter.h>
+#include "PluginLoader.h"
+#include <exception>
 #include <algorithm>
-#include <cmath>
-#include <set>
 
 namespace Listi {
 namespace {
@@ -17,58 +15,51 @@ bool ObjectId(const std::string &id) {
 }
 std::vector<FileEntry> ReadTree(const Location &folder, const std::string &id,
                                 const TransferControl &control, std::string &resolved) {
+  const auto *plugin = NetPlugin();
+  if (!plugin) throw std::runtime_error("Install listi_net to browse GitHub repositories.");
   std::string json;
   GetGitHubObject(folder, "trees/" + id, false, [&](const char *p, size_t n) {
     if (n > 16 * 1024 * 1024 - json.size())
       throw std::runtime_error("GitHub directory listing exceeds 16 MiB.");
     json.append(p, n);
   }, control);
-  BMessage result, entries;
-  bool truncated;
-  if (BJson::Parse(json.data(), json.size(), result) != B_OK ||
-      result.FindBool("truncated", &truncated) != B_OK ||
-      result.FindMessage("tree", &entries) != B_OK || entries.what != B_JSON_MESSAGE_WHAT_ARRAY)
-    InvalidTree();
-  if (truncated)
-    throw std::runtime_error("GitHub truncated this directory listing; reload a smaller folder.");
-  const std::string treeId = result.GetString("sha", "");
-  if (!ObjectId(treeId) || (id != "HEAD" && treeId != id))
-    InvalidTree();
-  std::set<std::string> names;
-  std::vector<FileEntry> files;
-  const int32 count = entries.CountNames(B_ANY_TYPE);
-  for (int32 i = 0; i < count; ++i) {
-    control.Check();
-    BMessage row;
-    if (entries.FindMessage(std::to_string(i).c_str(), &row) != B_OK)
-      InvalidTree();
-    FileEntry file;
-    file.name = row.GetString("path", "");
-    file.providerIdentity = row.GetString("sha", "");
-    if (!ObjectId(file.providerIdentity) || !names.insert(file.name).second ||
-        file.name.find_first_of("\r\n") != std::string::npos)
-      InvalidTree();
-    file.path = ChildLocation(folder.URL(), file.name);
-    const std::string mode = row.GetString("mode", ""), type = row.GetString("type", "");
-    if (type == "tree" && mode == "040000") {
-      file.directory = true;
-      file.permissions = 0755;
-      file.sizeKnown = false;
-    } else if (type == "blob" && (mode == "100644" || mode == "100755")) {
-      const double bytes = row.GetDouble("size", -1);
-      if (!(bytes >= 0 && bytes <= 9007199254740991.0 && std::floor(bytes) == bytes))
-        InvalidTree();
-      file.size = static_cast<int64_t>(bytes);
-      file.permissions = mode == "100755" ? 0755 : 0644;
-    } else if ((type == "blob" && mode == "120000") || (type == "commit" && mode == "160000")) {
-      file.link = true; // Never follow Git symlinks or submodules.
-      file.sizeKnown = file.permissionsKnown = false;
-    } else
-      InvalidTree();
-    files.push_back(std::move(file));
-  }
-  resolved = treeId;
-  return files;
+  struct Call {
+    const Location &folder;
+    const TransferControl &control;
+    std::vector<FileEntry> files;
+    std::exception_ptr failure;
+  } call{folder, control, {}, {}};
+  const ListiGitHubHostV1 host{
+      &call,
+      [](void *context) -> int {
+        auto &call = *static_cast<Call *>(context);
+        try { call.control.Check(); return 1; }
+        catch (...) { call.failure = std::current_exception(); return 0; }
+      },
+      [](void *context, const ListiGitHubRowV1 *row) -> int {
+        auto &call = *static_cast<Call *>(context);
+        try {
+          FileEntry file;
+          file.name = row->name;
+          file.providerIdentity = row->id;
+          file.path = ChildLocation(call.folder.URL(), file.name);
+          file.size = row->size;
+          file.permissions = row->permissions;
+          file.directory = row->directory;
+          file.link = row->link;
+          file.sizeKnown = row->sizeKnown;
+          file.permissionsKnown = row->permissionsKnown;
+          call.files.push_back(std::move(file));
+          return 1;
+        } catch (...) { call.failure = std::current_exception(); return 0; }
+      }};
+  char tree[41] = {}, error[1024] = {};
+  const auto status = plugin->githubTree(json.data(), json.size(), id.c_str(), &host,
+                                         tree, sizeof(tree), error, sizeof(error));
+  if (call.failure) std::rethrow_exception(call.failure);
+  if (status != kListiOk) throw std::runtime_error(*error ? error : "GitHub directory parsing failed.");
+  resolved = tree;
+  return std::move(call.files);
 }
 std::vector<FileEntry> Tree(const Location &folder, const std::string &id,
                             const TransferControl &control, std::string *resolved = nullptr) {

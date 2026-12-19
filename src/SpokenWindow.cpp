@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "PlaybackPolicy.h"
 #include "SpokenWindow.h"
 #include "SpokenLibrary.h"
@@ -257,8 +258,14 @@ class SpokenWindow final : public BWindow {
       // Do not mark the audiobook finished if the decoder unexpectedly stopped
       // short of this file's known duration.
       const auto& group = Group();
-      size_t next = static_cast<size_t>(partIndex) + 1;
-      while (next < group.parts.size() && group.parts[next].path == Part().path) ++next;
+      const auto *media = MediaPlugin();
+      if (!media) return;
+      const auto sameFile = [](void *context, size_t row) -> int {
+        const auto &window = *static_cast<SpokenWindow *>(context);
+        return window.Group().parts[row].path == window.Part().path;
+      };
+      const size_t next = media->queueStep(static_cast<size_t>(partIndex), group.parts.size(),
+                                           1, this, sameFile);
       auto duration = group.parts[next-1].endMs;
       if (duration > 0 && ms+2000 < duration) {
         Save(ListeningStatus::InProgress, ms);
@@ -445,6 +452,7 @@ public:
 };
 }
 void OpenSpokenWindow(std::string folder, bool podcasts) {
+  if (!MediaPlugin()) return;
   (new SpokenWindow(std::move(folder), podcasts))->Show();
 }
 }

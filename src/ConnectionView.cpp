@@ -256,6 +256,8 @@ public:
       auto location = Listi::ParseLocation(url->Text());
       if (location.Local() || location.Archive())
         throw std::runtime_error("Enter an SMB, SFTP, FTP or FTPS address.");
+      if ((location.scheme == "smb" || location.GitHub()) && !Listi::NetworkAvailable(location.scheme))
+        throw std::runtime_error("Install listi_net to browse SMB shares or GitHub repositories.");
       Listi::Connection auth;
       auth.username = user->Text();
       if (location.scheme == "sftp" && auth.username.empty()) {

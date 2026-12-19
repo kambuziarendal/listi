@@ -119,7 +119,8 @@ int main() {
              selected[1].path == root / second);
       printf("%s; selection in visible order\n", status->Text());
       if (truncated) {
-        auto *close = FindButton(panel, "Close list");
+        auto *close = dynamic_cast<BButton *>(panel->FindView("Close list"));
+        assert(close && !strcmp(close->Label(), "×"));
         assert(close && static_cast<BInvoker *>(close)->Invoke() == B_OK);
       } else {
         rows->Deselect(rows->RowAt(replace ? 1 : 0));

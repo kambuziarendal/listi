@@ -20,6 +20,7 @@ public:
   void MessageReceived(BMessage *) override;
   void ShowPath(const std::string &);
   std::string PathAt(BPoint screen) const;
+  void SetNavigationEpoch(int64 value) { navigationEpoch=value; }
   void NavigateSelection(const std::string &);
   void ExpandPath(const std::string &);
   void Reset();
@@ -27,6 +28,7 @@ public:
 
 private:
   std::shared_ptr<TerminalReplies> terminal = std::make_shared<TerminalReplies>();
+  int64 navigationEpoch = 0;
   BHandler *navigationTarget;
   TreeList *list;
   Listi::ReadWorker *reader = nullptr;

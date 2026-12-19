@@ -406,7 +406,17 @@ public:
     results = new FlatResults(collect, pane, recent);
     BLayoutBuilder::Group<> layout(this);
     layout.SetInsets(5);
-    layout.AddGroup(B_HORIZONTAL, 8).Add(root).Add(display).End();
+    auto header = layout.AddGroup(B_HORIZONTAL, 8);
+    header.Add(root).Add(display);
+    if (kind != FlatKind::RecentWindow) {
+      auto *close = new BMessage(kClosePanelPage);
+      close->AddInt32("pane", pane);
+      close->AddInt32("closingPage", int32(recent ? PanelPage::RecentlyModified : PanelPage::Flat));
+      back = new BButton("back to folder", "×", close);
+      back->SetToolTip(B_TRANSLATE("Back to folder"));
+      header.Add(back);
+    }
+    header.End();
     if (filter)
       layout.AddGroup(B_HORIZONTAL, 8).Add(filter).Add(stop).End();
     layout.Add(results).Add(status);
@@ -415,12 +425,6 @@ public:
     if (recent)
       actions.Add(stop);
     actions.Add(collect);
-    if (kind == FlatKind::RecentPanel) {
-      auto *close = new BMessage(kClosePanelPage);
-      close->AddInt32("pane", pane);
-      back = new BButton("back to folder", B_TRANSLATE("Back to folder"), close);
-      actions.Add(back);
-    }
     Colors();
   }
 
@@ -442,7 +446,7 @@ public:
     collect->SetTarget(this);
     if (recent)
       static_cast<BButton *>(FindView("refresh recently modified"))->SetTarget(this);
-    if (back) back->SetTarget(Window());
+    if (back) BindPanelClose(*back, *this);
     if (!worker && (!recent || back))
       StartScan();
   }

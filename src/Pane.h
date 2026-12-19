@@ -215,7 +215,7 @@ private:
   void PublishDisplay(bool folder = false, bool forget = false);
   bool locationValid = false;
   BTextControl *edit;
-  BButton *back, *forward, *historyButton;
+  BButton *back, *forward, *historyButton, *mediaMode;
   bool historyEnabled = false;
   int32 historyVersions = -1;
   Listi::NavigationHistory history;

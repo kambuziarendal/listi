@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "AlbumArtwork.h"
+#include "SpokenCover.h"
 #include "Album.h"
 #include "DirectoryFinalization.h"
 #include "InspectorContent.h"
+#include "PluginLoader.h"
 #include "VirtualFile.h"
 #include <Bitmap.h>
 #include <fs_info.h>
@@ -59,11 +61,8 @@ int AlbumDiscFolder(const std::string &name) {
 }
 
 int AlbumCoverPriority(const std::string &name) {
-  const char *names[] = {"cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png",
-                         "front.jpg", "front.png"};
-  for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
-    if (!strcasecmp(name.c_str(), names[i])) return int(i);
-  return 99;
+  const auto *plugin = MediaPlugin();
+  return plugin ? plugin->coverPriority(name.c_str()) : 99;
 }
 
 std::vector<uint8_t> ReadCoverFile(const std::string &path, const struct stat &file,
@@ -78,7 +77,7 @@ std::vector<uint8_t> ReadCoverFile(const std::string &path, const struct stat &f
 }
 
 std::unique_ptr<BBitmap> DecodeCover(const std::vector<uint8_t> &bytes, const TransferControl &control) {
-  if (bytes.empty() || bytes.size() > Inspector::ComparisonImageLimit) return nullptr;
+  if (!MediaPlugin() || bytes.empty() || bytes.size() > Inspector::ComparisonImageLimit) return nullptr;
   try {
     return Inspector::DecodeComparisonImage(
         {reinterpret_cast<const char *>(bytes.data()), bytes.size()}, control);
@@ -92,7 +91,7 @@ namespace {
 std::unique_ptr<BBitmap> LocalCover(const std::vector<uint8_t> &bytes,
                                     const TransferControl &control, CoverStatus &status) {
   control.Check();
-  if (bytes.empty()) return nullptr;
+  if (bytes.empty() || !MediaPlugin()) return nullptr;
   if (bytes.size() > Inspector::ComparisonImageLimit) {
     status = CoverStatus::TooLarge;
     return nullptr;
@@ -151,7 +150,7 @@ struct Probe {
   size_t entries = 0;
   bool complete = true;
 
-  void Scan(const fs::path &folder, ino_t inode, bool top) {
+  void Scan(const fs::path &folder, ino_t inode, bool top, const std::string* spoken=nullptr) {
     PinnedDirectory pinned(folder.string(), device, inode);
     for (const auto &entry : fs::directory_iterator(folder)) {
       control.Check();
@@ -167,6 +166,7 @@ struct Probe {
       if (IsMusicFilename(name)) audio.push_back({path, st, 0});
       else if (top) {
         int priority = AlbumCoverPriority(name);
+        if (spoken) priority=SpokenCoverRank(name,*spoken,priority,st,device);
         if (priority < 99) covers.push_back({path, st, priority});
       }
     }
@@ -201,21 +201,13 @@ void RememberEditionCover(const std::string &folder, const std::string &release,
   cached = std::move(art);
 }
 
-std::unique_ptr<BBitmap> ReadPeekCover(const std::string &folder, dev_t device, ino_t inode,
-                                      const TransferControl &control, bool &fromEdition) {
-  fromEdition = false;
-  fs_info info;
-  if (fs_stat_dev(device, &info) != B_OK || (info.flags & B_FS_IS_SHARED)) return nullptr;
-  PinnedDirectory root(folder, device, inode);
-  struct stat original;
-  if (fstat(root.Descriptor(), &original)) return nullptr;
-  Probe scan{control, device};
-  scan.Scan(folder, inode, true);
+static std::unique_ptr<BBitmap> ReadSidecar(Probe& scan, const PinnedDirectory& root,
+                                            const TransferControl& control) {
   std::sort(scan.covers.begin(), scan.covers.end(), [](const Candidate &a, const Candidate &b) {
     return a.priority == b.priority ? a.path < b.path : a.priority < b.priority;
   });
-  CoverStatus status;
-  // Prefer usable sidecars; a broken one must not hide valid embedded artwork.
+  CoverStatus status{};
+  // A broken preferred image must not hide the next usable one.
   for (size_t i = 0; i < std::min(kPictureProbes, scan.covers.size()); ++i) {
     control.Check();
     const auto &item = scan.covers[i];
@@ -224,6 +216,44 @@ std::unique_ptr<BBitmap> ReadPeekCover(const std::string &folder, dev_t device, 
     catch (const std::runtime_error &) { control.Check(); }
     if (image && Unchanged(item)) { root.Verify("peek folder"); return image; }
   }
+  return nullptr;
+}
+
+std::unique_ptr<BBitmap> ReadSpokenCover(const std::string& audio, const std::string& stamp,
+                                         const TransferControl& control) {
+  control.Check();
+  struct stat file{}, dir{};
+  fs_info info{};
+  const fs::path path(audio);
+  const auto folder=path.parent_path();
+  if (!MediaPlugin() || !path.is_absolute() || lstat(audio.c_str(),&file)
+      || !S_ISREG(file.st_mode) || MusicFileStamp(file)!=stamp
+      || lstat(folder.c_str(),&dir) || !S_ISDIR(dir.st_mode) || file.st_dev!=dir.st_dev
+      || fs_stat_dev(dir.st_dev,&info)!=B_OK || (info.flags&B_FS_IS_SHARED)) return nullptr;
+  PinnedDirectory root(folder.string(),dir.st_dev,dir.st_ino);
+  Probe scan{control,dir.st_dev};
+  const auto stem=path.stem().string();
+  scan.Scan(folder,dir.st_ino,true,&stem);
+  auto image=ReadSidecar(scan,root,control);
+  control.Check();
+  if (lstat(audio.c_str(),&file) || MusicFileStamp(file)!=stamp) return nullptr;
+  root.Verify("spoken folder");
+  return image;
+}
+
+std::unique_ptr<BBitmap> ReadPeekCover(const std::string &folder, dev_t device, ino_t inode,
+                                      const TransferControl &control, bool &fromEdition) {
+  fromEdition = false;
+  if (!MediaPlugin()) return nullptr;
+  fs_info info;
+  if (fs_stat_dev(device, &info) != B_OK || (info.flags & B_FS_IS_SHARED)) return nullptr;
+  PinnedDirectory root(folder, device, inode);
+  struct stat original;
+  if (fstat(root.Descriptor(), &original)) return nullptr;
+  Probe scan{control, device};
+  scan.Scan(folder, inode, true);
+  if (auto image=ReadSidecar(scan,root,control)) return image;
+  CoverStatus status{};
   for (const auto &dir : scan.directories) {
     if (scan.entries > kEntryLimit) break;
     control.Check();

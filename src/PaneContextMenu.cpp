@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "BoardStatus.h"
 #include "TextConvert.h"
 #include "PathListPanel.h"
@@ -7,6 +8,7 @@
 #include "PaneContextMenu.h"
 #include "FileClipboard.h"
 #include "FileContextMenu.h"
+#include "FolderPlayer.h"
 #include "JobSnapshot.h"
 #include "MainWindow.h"
 #include "MusicTags.h"
@@ -117,7 +119,9 @@ PaneContextMenuResult RunPaneContextMenu(
   const auto musicScan = pane.ColumnPresetRevision(kMusicColumns);
   options.musicColumnsAvailable = musicScan >= 0;
   options.musicColumnsShown = pane.ActiveColumnPreset() == kMusicColumns;
-  options.musicSelection = folderLocal && local && !disk && !selected.empty() &&
+  options.playbackSelection = !background && folderLocal && local && !disk && !options.directory &&
+      revision >= 0 && selected.size() == 1 && IsPlaybackName(selected.front());
+  options.musicSelection = MediaPlugin() && folderLocal && local && !disk && !selected.empty() &&
       ((selected.size() == 1 && options.directory) ||
        std::all_of(selected.begin(), selected.end(), IsMusicFilename));
   options.fileType = pane.SelectedFileType();
@@ -180,6 +184,8 @@ PaneContextMenuResult RunPaneContextMenu(
       folder != pane.Path() || destination != other.Path())
     throw std::runtime_error(
         "The panel changed. Open the file menu again.");
+  if (action == kFolderPlay && (!options.playbackSelection || revision != pane.SelectionRevision() ||
+      !PlaybackAvailable())) return {};
   if (action == kImportLineList || action == kImportPathList) {
     if (!options.convertText || selected.size() != 1 || revision != pane.SelectionRevision())
       throw std::runtime_error("The selection changed. Open the file menu again.");
@@ -303,6 +309,7 @@ PaneContextMenuResult RunPaneContextMenu(
     if (action == kRefresh)
       return {command, {}};
   } else if ((action == kRecognizeMusic || action == kMatchRecordings) && options.musicSelection) {
+    if (!MediaPlugin()) return {};
     // A read-only lookup is not a transfer; distinct hard-link names are valid.
     if (selected.size() > 256)
       throw std::runtime_error("Select one album folder or up to 256 tracks.");

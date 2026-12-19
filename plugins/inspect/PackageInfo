@@ -1,8 +1,8 @@
 name listi_inspect
 version 0.38.2-6731
 architecture x86_64
-summary "Word, Excel and PowerPoint text previews for Listi"
-description "Optional Listi add-on that reads DOCX text, XLSX cell and PPTX slide excerpts for the inspector and DOCX folder comparison. It never changes the document."
+summary "Document previews and photo calendar for Listi"
+description "Optional Listi add-on that reads DOCX text, XLSX cell and PPTX slide excerpts for the inspector and DOCX folder comparison, and renders EPUB and PDF previews, and scans images for the photo calendar. It never changes the document."
 packager "Kambuzi EDB"
 vendor "Kambuzi EDB"
 copyrights { "2026 Kambuzi EDB" }
@@ -15,6 +15,8 @@ requires {
  lib:libstdc++
  lib:libgcc_s
  lib:libarchive >= 13
+ cmd:pdftoppm
+ cmd:mutool
  listi_plugin_api == 1
  # The add-on carries copies of core document safety rules, so it follows the exact build.
  listi_build == 0.38.2-6731

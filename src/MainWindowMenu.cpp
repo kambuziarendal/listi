@@ -19,6 +19,7 @@
 #include "AlbumWindow.h"
 #include "SpokenCommands.h"
 #include "FolderPlayer.h"
+#include "FilmBrowser.h"
 #include "FolderHistory.h"
 #include "AutomaticHistory.h"
 #include "MainWindow.h"
@@ -354,8 +355,9 @@ void MainWindowMenu::AddViewMenu() {
   fileView->AddSeparatorItem();
   fileView->AddItem(new BMenuItem(B_TRANSLATE("Use workspace default"), resetView));
   viewMenu->AddItem(fileView);
-  AddCommand(viewMenu, B_TRANSLATE("Play from this folder…"), Listi::kFolderPlay);
-  AddCommand(viewMenu, B_TRANSLATE("Album view…"), Listi::kAlbumView);
+  AddCommand(viewMenu, B_TRANSLATE("Play from this folder…"), Listi::kFolderPlay, 'J');
+  AddCommand(viewMenu, B_TRANSLATE("Film…"), Listi::kFilmBrowser);
+  AddCommand(viewMenu, B_TRANSLATE("Album panel"), Listi::kAlbumPanel);
   AddCommand(viewMenu, B_TRANSLATE("Audiobooks…"), Listi::kAudiobooksView);
   AddCommand(viewMenu, B_TRANSLATE("Podcasts…"), Listi::kPodcastsView);
   AddCommand(viewMenu, B_TRANSLATE("Music columns (Artist, Title, Album, Track)"), kMusicColumns)->SetEnabled(false);

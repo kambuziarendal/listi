@@ -41,15 +41,17 @@ uint32_t DecodeUtf16(FILE *in, int first, bool littleEndian) {
   return 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00);
 }
 
+uint32_t WindowsCodePoint(unsigned char c) {
+  if (c < 0x80 || c >= 0xa0) return c;
+  if (high[c - 0x80]) return high[c - 0x80];
+  throw std::runtime_error("Undefined Windows-1252 input byte.");
+}
+
 uint32_t Decode(FILE *in, int first, TextEncoding encoding) {
   if (IsUtf16(encoding))
     return DecodeUtf16(in, first, encoding == TextEncoding::Utf16LE);
   if (first < 0x80) return first;
-  if (encoding == TextEncoding::Windows1252) {
-    if (first >= 0xa0) return first;
-    if (high[first - 0x80]) return high[first - 0x80];
-    throw std::runtime_error("Undefined Windows-1252 input byte.");
-  }
+  if (encoding == TextEncoding::Windows1252) return WindowsCodePoint(first);
   if (first < 0xc2 || first > 0xf4) throw std::runtime_error("Invalid UTF-8 input.");
   const int count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
   uint32_t cp = first & (0x7f >> (count + 1));
@@ -99,6 +101,13 @@ void Encode(std::string &out, uint32_t cp, TextEncoding encoding) {
       out += char(0x80 | ((cp >> (6 * (shift - 1))) & 63));
   }
 }
+}
+
+std::string Windows1252ToUtf8(std::string_view bytes) {
+  std::string result;
+  for (unsigned char c : bytes)
+    Encode(result, WindowsCodePoint(c), TextEncoding::Utf8);
+  return result;
 }
 
 void TranscodeText(FILE *input, TextFormat format, const std::function<void(std::string_view)> &write) {

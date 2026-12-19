@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "BoardStatus.h"
 #include "Pane.h"
+#include "AlbumWindow.h"
+#include "PluginLoader.h"
 #include "UnavailableVolume.h"
 #include "HistoryPaneHint.h"
 #include "SearchWorker.h"
@@ -243,6 +245,10 @@ Pane::Pane(int32 number, const Preferences &p,
   historyButton = new BButton("history indicator", B_TRANSLATE("History…"), historyAction);
   historyButton->SetFlat(true);
   historyButton->Hide();
+  mediaMode = new BButton("enter media mode", B_TRANSLATE_CONTEXT("Media Mode","MainWindow"),
+                          new BMessage(Listi::kAlbumPanel));
+  mediaMode->SetEnabled(false);
+  if (!Listi::MediaPlugin()) mediaMode->Hide();
   header = new BGroupView(B_HORIZONTAL, 5);
   header->SetName("panel toolbar");
   header->AddChild(field);
@@ -264,6 +270,7 @@ Pane::Pane(int32 number, const Preferences &p,
       .Add(content)
       .AddGroup(B_HORIZONTAL, 5, 0)
       .Add(status)
+      .Add(mediaMode)
       .Add(historyButton)
       .Add(clearEmptyFilter)
       .End();
@@ -311,6 +318,7 @@ void Pane::AttachedToWindow() {
   display->Menu()->SetTargetForItems(this);
   SetNamedFolderLayouts(prefs.namedFolderLayouts);
   edit->SetTarget(this);
+  mediaMode->SetTarget(Window());
   back->SetTarget(this);
   forward->SetTarget(this);
   filter->SetTarget(this);
@@ -357,6 +365,7 @@ void Pane::AfterInterruptedCopy() {
   Listi::RetireReadWorker(iconReader);
   scanTimer.reset();
   directoryRefreshTimer.reset();
+  mediaMode->SetEnabled(false);
   scanning = refreshPending = directoryRefreshPending = false;
   if (directoryWatch)
     directoryWatch->Begin(-1, false, BMessenger(this));
@@ -1055,6 +1064,7 @@ void Pane::StartNavigation(const std::string &request, int target, bool trash,
   // Keep its identity for transfer preflight, never for a new or failed visit.
   if (!(refresh && sameDirectory && locationValid && path[0] == '/'))
     folderIdentity = {-1, -1};
+  mediaMode->SetEnabled(false);
   scanning = true;
   locationValid = false;
   sidebar->UpdateLocation();
@@ -2040,6 +2050,17 @@ void Pane::MessageReceived(BMessage *m) {
     if (locationValid && restoring)
       Listi::RestoreWorkingMarks(entries, *restoring);
     folderIdentity = {m->GetInt64("folderDevice", -1), m->GetInt64("folderNode", -1)};
+    const bool canBrowseMedia = locationValid && folderIdentity.second >= 0 && !IsSearchList()
+        && path[0]=='/' && !Listi::IsVirtual(path.String());
+    if (canBrowseMedia) {
+      auto* enter = new BMessage(Listi::kAlbumPanel);
+      enter->AddInt32("mediaPane",id);
+      enter->AddString("path",path.String());
+      enter->AddInt64("device",folderIdentity.first);
+      enter->AddInt64("node",folderIdentity.second);
+      mediaMode->SetMessage(enter);
+    }
+    mediaMode->SetEnabled(canBrowseMedia);
     if (!locationValid) pendingVisit.reset();
     if (locationValid && mode != 0)
       entries.Sort(entries.Sorting());

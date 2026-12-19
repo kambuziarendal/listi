@@ -39,7 +39,6 @@ private_headers="$(finddir B_SYSTEM_DEVELOP_DIRECTORY)/headers/private"
 "${CXX:-g++}" -std=c++17 -Wall -Wextra -Wno-multichar \
     -isystem "$private_headers/app" \
     packaging/RefreshFolderRegistration.cpp -o "$stage/lib/listi/RefreshFolderRegistration" -lbe
-cp "${1%/*}/ListiHistory" "$stage/lib/listi/ListiHistory"
 cp tools/listi-music-lookup.py tools/listi-album-edition.py tools/listi-recording-match.py tools/listi_audio_format.py "$stage/lib/listi/"
 mkdir -p "$stage/boot/post-install"
 cp packaging/register-listi-types.sh "$stage/boot/post-install/"
@@ -63,7 +62,7 @@ package create -C "$stage" "dist/Listi-$metadata_version-x86_64.hpkg"
 # Optional add-ons are separate packages with the same version as the core.
 grep -qx " listi_build = $metadata_version" PackageInfo ||
     { echo 'Core build requirement mismatch.' >&2; exit 1; }
-for name in archive_extra inspect; do
+for name in archive_extra inspect media net tools; do
     info=plugins/$name/PackageInfo
     plugin_version=$(awk '$1 == "version" { print $2 }' "$info")
     [ "$plugin_version" = "$metadata_version" ] || { echo "Plugin version mismatch: $name" >&2; exit 1; }
@@ -74,5 +73,11 @@ for name in archive_extra inspect; do
     make -C "plugins/$name" -B OUT="$PWD/$extra/add-ons/Listi"
     cp "$info" "$extra/.PackageInfo"
     cp LICENSE "$extra/data/licenses/MIT"
+    if [ "$name" = tools ]; then
+        cp src/vendor/libvterm/LICENSE "$extra/data/licenses/libvterm"
+        make -C src listi-history-helper
+        mkdir -p "$extra/lib/listi"
+        cp "${1%/*}/ListiHistory" "$extra/lib/listi/ListiHistory"
+    fi
     package create -C "$extra" "dist/listi_$name-$metadata_version-x86_64.hpkg"
 done

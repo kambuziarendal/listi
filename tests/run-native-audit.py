@@ -22,6 +22,9 @@ SRC = ROOT / "src"
 OUTPUT = ROOT / "build/native-audit-tests"
 PLUGIN = ROOT / "plugins/archive_extra"
 INSPECT = ROOT / "plugins/inspect"
+MEDIA = ROOT / "plugins/media"
+NET = ROOT / "plugins/net"
+TOOLS = ROOT / "plugins/tools"
 # Unit tests of the add-on's writers, linked without the plugin boundary.
 WRITER_CASES = ("ar-writer", "arj-writer", "cab-writer", "lha-writer", "rar-store")
 # Standalone C++17 tests of production queue/space headers; no UI objects or
@@ -44,7 +47,7 @@ live-search query-builder search-history path-list path-list-menu search-results
 inspector-content inspector-document inspector-editor inspector-photo
 terminal-session terminal-dock bulk-rename bulk-rename-music bulk-rename-window rename-date-window rename-reference-review shelf shelf-collections
 shelf-collections-window named-entry file-properties file-comment attribute-columns
-attribute-columns-ui media-organizer board-status-details board-status-names album-model album-edition spoken-library folder-playback spoken-playback-seek recording-match music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
+attribute-columns-ui media-organizer board-status-details board-status-names album-model album-edition spoken-library srt folder-playback spoken-playback-seek recording-match music-columns music-tags music-recognition-store music-recognition-worker music-recognition-window music-attribute-write music-attribute-write-ui folder-size folder-peek adaptive-scroll properties-faults attribute-copy job-snapshot icon-cache
 audit-io theme-text connection-defaults ssh-key-format folder-history folder-history-retention folder-history-window
 """.split() + QUEUE_CASES
 
@@ -55,7 +58,8 @@ WRAPS = {
                                  "_ZN5Listi18SearchArchiveItemsERKSsS1_", "_ZN5Listi20FindArchiveSubtitlesERKSsS1_",
                                  "_ZN5Listi15FetchArchiveVttERKSsS1_S1_"],
     "fat-move-choice": ["fs_stat_attr", "fs_read_attr", "pread"],
-    "folder-playback": ["_ZN5Listi22ClassifyLocalMediaFileERKSsRK4stat"],
+    "folder-playback": ["_ZN5Listi22ClassifyLocalMediaFileERKSsRK4stat", "_ZN12BSoundPlayer4StopEbb",
+                        "_ZN5Listi11FolderMediaC1ERKNS_10SpokenPartElb", "_ZN5Listi14SameSpokenFileERKNS_10SpokenPartE"],
     "media-folder-kind": ["_Z12SettingsPathPKc"],
     "media-folder-hints": ["_Z12SettingsPathPKc"],
     "board-status-details": ["_ZN10BPopUpMenu2GoE6BPointbbb"],
@@ -491,12 +495,12 @@ def build_plugins(compiler):
     for folder in folders:
         folder.mkdir(parents=True, exist_ok=True)
     garbage, foreign, future, current, swapped = folders
-    for name in ("listi_archive_extra", "listi_inspect"):
+    for name in ("listi_archive_extra", "listi_inspect", "listi_media", "listi_net", "listi_tools"):
         (garbage / name).write_text("not an executable image\n")
         subprocess.run([*compiler, "-shared", "-fPIC", "-x", "c++", "-", "-o", foreign / name],
                        input="int unrelated;\n", text=True, check=True)
     for folder, extra in ((current, ""), (future, "-O2 -DLISTI_PLUGIN_BUILD_API_VERSION=999u")):
-        for source in (PLUGIN, INSPECT):
+        for source in (PLUGIN, INSPECT, MEDIA, NET, TOOLS):
             subprocess.run(["make", "-s", "-B", f"OUT={folder}",
                             *([f"CXXFLAGS={extra}"] if extra else [])], cwd=source, check=True)
     shutil.copyfile(current / "listi_inspect", swapped / "listi_archive_extra")

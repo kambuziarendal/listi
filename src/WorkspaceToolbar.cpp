@@ -56,6 +56,10 @@ WorkspaceToolbar::WorkspaceToolbar(BWindow &window, MainWindowMenu &menu,
 
 const char *WorkspaceToolbar::CommandText() const { return fCommand->Text(); }
 
+void WorkspaceToolbar::SetPlayback(bool visible, bool enabled) {
+  fBank->SetPlayback(visible, enabled);
+}
+
 void WorkspaceToolbar::SetTransferTarget(int source, bool available, const char *destination,
                                           const char *estimate) {
   const char *direction =

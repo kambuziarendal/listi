@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "MusicRecognitionWindow.h"
 #include "MusicAttributeWindow.h"
 #include "MusicHelperPath.h"
@@ -421,6 +422,7 @@ private:
 }
 
 void OpenMusicRecognitionWindow(BMessenger owner, std::vector<std::string> paths) {
+  if (!MediaPlugin()) return;
   (new RecognitionWindow(owner, std::move(paths)))->Show();
 }
 } // namespace Listi

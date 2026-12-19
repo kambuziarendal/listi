@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "WorkingSets.h"
 #include "ApplicationServices.h"
 #include "MessageStore.h"
@@ -12,6 +13,7 @@
 #include <StringItem.h>
 #include <TextControl.h>
 #include <TextView.h>
+#include <exception>
 #include <mutex>
 #include <stdexcept>
 #include <Catalog.h>
@@ -38,16 +40,34 @@ void QueueRemainingWindows(const BMessage &set, const BrowserOpener &open, int32
   const auto count = StoredCount(set, "window");
   if (!count)
     throw std::runtime_error("There are no windows in this saved set.");
-  for (; queued < count; ++queued) {
+  const auto *tools = ToolsPlugin();
+  if (!tools) throw std::runtime_error("Install listi_tools to open working sets.");
+  struct Call {
+    const BMessage &set;
+    const BrowserOpener &open;
+    std::exception_ptr failure;
+  } call{set, open, {}};
+  const auto dispatch = [](void *context, int index) -> int {
+    auto &call = *static_cast<Call *>(context);
     try {
       BrowserRequest request;
       auto &snapshot = request.workingSet.emplace();
-      if (set.FindMessage("window", queued, &snapshot) != B_OK)
+      if (call.set.FindMessage("window", index, &snapshot) != B_OK)
         throw std::runtime_error("Unreadable saved window.");
-      CheckStoredField(snapshot.AddString("workingSetName", set.GetString("name", "")));
-      CheckStoredField(snapshot.AddInt32("setIndex", queued + 1));
-      if (!open(std::move(request)))
+      CheckStoredField(snapshot.AddString("workingSetName", call.set.GetString("name", "")));
+      CheckStoredField(snapshot.AddInt32("setIndex", index + 1));
+      if (!call.open(std::move(request)))
         throw std::runtime_error("Could not queue the window.");
+      return 1;
+    } catch (...) { call.failure = std::current_exception(); return 0; }
+  };
+  int offset = queued;
+  const auto accepted = tools->queueWindows(count, &offset, &call, dispatch);
+  queued = offset;
+  if (!accepted) {
+    try {
+      if (call.failure) std::rethrow_exception(call.failure);
+      throw std::runtime_error("Could not queue the window.");
     } catch (const std::exception &error) {
       const auto progress = queued == 0 ? std::string("No windows were queued.") :
           "The first " + std::to_string(queued) + " of " + std::to_string(count) +
@@ -239,6 +259,7 @@ BWindow *CreateWorkingSetDialog(WorkingWindow &owner, bool saving, BrowserOpener
 }
 
 std::vector<std::string> WorkingSetNames() {
+  if (!ToolsPlugin()) return {};
   auto store = ReadSets();
   std::vector<std::string> names;
   const auto count = StoredCount(store, "set");
@@ -249,6 +270,7 @@ std::vector<std::string> WorkingSetNames() {
 
 void ShowWorkingSets(WorkingWindow &owner, bool saving, BrowserOpener open, const std::string &selected) {
   try {
+    if (!ToolsPlugin()) throw std::runtime_error("Install listi_tools to use working sets.");
     BMessage store = ReadSets();
     if (!saving && !store.HasMessage("set"))
       throw std::runtime_error("No working sets have been saved yet.");

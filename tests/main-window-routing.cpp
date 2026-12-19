@@ -7,6 +7,7 @@
 #include "../src/InspectorEditor.h"
 #include "../src/FileClipboard.h"
 #include "../src/FolderTabs.h"
+#include "../src/FolderPlayer.h"
 #include "../src/FolderHistory.h"
 #include "../src/HistorySettings.h"
 #include "../src/MainWindow.h"
@@ -26,6 +27,7 @@
 #include <Button.h>
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
+#include <GridLayout.h>
 #include <GridView.h>
 #include <Layout.h>
 #include <LayoutItem.h>
@@ -259,6 +261,14 @@ static void CheckPlacementDuringTracking() {
   }
 }
 
+// Play is a sibling of the grid. Child insertion order is not layout order.
+static BGridView *ActionGrid(BView &bank) {
+  for (int32 i = 0; i < bank.CountChildren(); ++i)
+    if (auto *view = dynamic_cast<BGridView *>(bank.ChildAt(i)))
+      return view;
+  return nullptr;
+}
+
 static void CheckFunctionButtons() {
   MainWindowMenu menu;
   auto *recovery = menu.FindItem(kReviewRecovery);
@@ -268,12 +278,7 @@ static void CheckFunctionButtons() {
   assert(fallbackItem && fallbackItem->Submenu());
   auto *fallback = fallbackItem->Submenu();
 
-  auto grid = [&]() -> BGridView * {
-    for (int32 i = 0; i < bank.CountChildren(); ++i)
-      if (auto *view = dynamic_cast<BGridView *>(bank.ChildAt(i)))
-        return view;
-    return nullptr;
-  };
+  auto grid = [&]() { return ActionGrid(bank); };
   auto button = [&](int32 index, uint32 action, const char *label) {
     assert(grid());
     auto *control = dynamic_cast<BButton *>(grid()->ChildAt(index));
@@ -356,12 +361,22 @@ static void CheckToolPlacement(BWindow *window) {
   BMessage compact(kToggleFullBank);
   window->MessageReceived(&compact);
   assert(!full->IsMarked());
-  auto *compactGrid = dynamic_cast<BGridView *>(bank->ChildAt(0));
+  auto *compactGrid = ActionGrid(*bank);
   assert(compactGrid && compactGrid->CountChildren() == 5);
+  auto *play = dynamic_cast<BButton *>(bank->FindView("selection play"));
+  assert(play && play->Parent() == bank && play->Message() &&
+         play->Message()->what == Listi::kFolderPlay);
+  auto *layout = bank->GetLayout();
+  assert(layout && layout->CountItems() == 2 &&
+         layout->ItemAt(0)->View() == compactGrid && layout->ItemAt(1)->View() == play);
   const uint32 expected[] = {kView, kCopy, kMove, kRename, kMkdir};
+  auto *cells = compactGrid->GridLayout();
+  const int32 columns = cells->CountColumns();
+  assert(columns == 5 || columns == 3);
   for (int32 i = 0; i < 5; ++i) {
-    auto *button = dynamic_cast<BButton *>(compactGrid->ChildAt(i));
-    assert(button && button->Message()->what == expected[i]);
+    auto *cell = cells->ItemAt(i % columns, i / columns);
+    auto *button = cell ? dynamic_cast<BButton *>(cell->View()) : nullptr;
+    assert(button && button->Message() && button->Message()->what == expected[i]);
   }
   assert(toggle && fallback && toggle->IsEnabled() && toggle->IsMarked());
   assert(!bank->IsHidden(bank) && !fallback->IsEnabled());
@@ -877,9 +892,13 @@ int main(int argc, char **argv) {
   auto *query = dynamic_cast<BTextControl *>(search->FindView("search expression"));
   assert(query);
   query->SetText("left-only");
+  auto *toolClose = dynamic_cast<BButton *>(tabs->FindView("close panel tool"));
+  assert(toolClose && toolClose->IsEnabled());
+  BMessage staleToolClose(*toolClose->Message());
   select(Page::Files);
   assert(left->Page(Page::Files) == original && left->Current() == Page::Files);
   send(kSearch);
+  window->MessageReceived(&staleToolClose);
   assert(left->Page(Page::Search) == search && left->Current() == Page::Search);
   assert(std::string(query->Text()) == "left-only");
   send(kSwitch);
@@ -891,9 +910,10 @@ int main(int argc, char **argv) {
   rightQuery->SetText("right-only");
   assert(std::string(query->Text()) == "left-only");
   send(kSwitch);
+  BMessage currentClose(*toolClose->Message());
+  window->MessageReceived(&currentClose);
   BMessage close(Listi::kClosePanelPage);
   close.AddInt32("pane", 0);
-  window->MessageReceived(&close);
   assert(!left->Page(Page::Search) && left->Current() == Page::Files);
   assert(tabs->IsHidden(tabs));
   send(kQuickView);

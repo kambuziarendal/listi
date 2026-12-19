@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "SpokenLibrary.h"
 #include "AudioMetadata.h"
 #include "MusicRecognitionStore.h"
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <sys/stat.h>
 
 namespace Listi {
@@ -24,7 +26,7 @@ namespace fs = std::filesystem;
 namespace {
 bool Digit(char c) { return c >= '0' && c <= '9'; }
 
-int NaturalCompare(const std::string& a, const std::string& b) {
+int NaturalCompare(std::string_view a, std::string_view b) {
   size_t i = 0, j = 0;
   while (i < a.size() && j < b.size()) {
     if (Digit(a[i]) && Digit(b[j])) {
@@ -46,16 +48,9 @@ int NaturalCompare(const std::string& a, const std::string& b) {
   return (i < a.size()) - (j < b.size());
 }
 
-bool IsDiscDirectory(std::string name) {
-  std::transform(name.begin(), name.end(), name.begin(),
-                 [](unsigned char c) { return char(std::tolower(c)); });
-  for (const std::string prefix : {"cd", "disc", "disk"}) {
-    if (name.compare(0, prefix.size(), prefix)) continue;
-    size_t i = prefix.size();
-    while (i < name.size() && (name[i] == ' ' || name[i] == '-')) ++i;
-    if (i < name.size() && std::all_of(name.begin() + i, name.end(), Digit)) return true;
-  }
-  return false;
+bool IsDiscDirectory(const std::string &name) {
+  const auto *plugin = MediaDiscPlugin();
+  return plugin && plugin->isSpokenDisc(name.c_str());
 }
 
 std::string KeyField(const std::string& field) {
@@ -73,7 +68,7 @@ void AddFile(std::map<std::string, SpokenGroup>& groups, const fs::path& path,
   std::string title = podcasts ? meta.show : meta.tags.album;
   if (title.empty()) title = meta.tags.album;
   const bool singleBook = !podcasts && title.empty() &&
-      (NaturalCompare(path.extension(), ".m4b") == 0 || !meta.chapters.empty());
+      (NaturalCompare(path.extension().string(), ".m4b") == 0 || !meta.chapters.empty());
   if (title.empty()) title = singleBook ? baseTitle : parent.filename().string();
   if (title.empty()) title = parent.string();
   // A show can feature different episode authors. Its series and directory
@@ -126,6 +121,8 @@ void AddFile(std::map<std::string, SpokenGroup>& groups, const fs::path& path,
 }
 
 SpokenLibrary ReadSpokenLibrary(const std::string& folder, bool podcasts, const std::atomic<bool>& cancelled) {
+  const auto *media = MediaPlugin();
+  if (!media) throw std::runtime_error("Install listi_media to browse audiobooks and podcasts.");
   SpokenLibrary result;
   std::map<std::string, SpokenGroup> grouped;
   struct stat rootInfo{};
@@ -176,15 +173,17 @@ SpokenLibrary ReadSpokenLibrary(const std::string& folder, bool podcasts, const 
   }
   for (auto& entry : grouped) {
     auto& parts = entry.second.parts;
-    std::sort(parts.begin(), parts.end(), [podcasts](const auto& a, const auto& b) {
-      if (podcasts && a.date != b.date) return a.date > b.date;
-      if (a.disc != b.disc) return a.disc < b.disc;
-      if (a.track != b.track) return a.track < b.track;
-      if (a.path != b.path) {
-        int diff = NaturalCompare(a.path, b.path);
-        return diff ? diff < 0 : a.path < b.path;
-      }
-      return a.startMs < b.startMs;
+    const auto describe = [](const SpokenPart &part) {
+      return ListiPlaybackPartV1{{part.date.data(), part.date.size()},
+                                {part.path.data(), part.path.size()},
+                                part.disc, part.track, part.startMs};
+    };
+    const auto natural = [](ListiMediaBytesV1 a, ListiMediaBytesV1 b) {
+      return NaturalCompare({a.bytes, a.size}, {b.bytes, b.size});
+    };
+    std::sort(parts.begin(), parts.end(), [&](const auto &a, const auto &b) {
+      const auto first = describe(a), second = describe(b);
+      return media->partBefore(&first, &second, podcasts, natural) != 0;
     });
     result.groups.push_back(std::move(entry.second));
   }

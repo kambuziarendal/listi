@@ -15,7 +15,7 @@ public:
   media_raw_audio_format Open(const SpokenPart& part, int64_t ms, int64_t fileEndMs);
   bool NeedsPreroll() const { return discardFrames != 0; }
   void Prepare(const std::atomic<bool>& cancelled);
-  size_t Render(void* buffer, size_t count);
+  size_t Render(void* buffer, size_t count, const std::atomic<bool>* cancelled = nullptr);
   int64_t DurationMs() const { return endMs; }
   int64_t PositionMs() const;
   std::atomic<bool> ended{false}, failed{false};

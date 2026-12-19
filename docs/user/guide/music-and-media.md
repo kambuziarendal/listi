@@ -3,7 +3,7 @@
 [Workflow guide](index.md)
 
 - **Play a folder:** Select a local song or video and choose [View > Play from this folder…](#folder-player). The player continues in panel order. To keep a list for later, export a playlist from Album view instead.
-- **Make a playlist:** In [View > Album view…](#albums-and-m3u8-playlists), Command-click the tracks you want and choose **Export Selected Tracks…**. The M3U8 lists them in display order and points to the original files.
+- **Make a playlist:** In [View > Album panel > Music > …](#albums-and-m3u8-playlists), Command-click the tracks you want and choose **Export Selected Tracks…**. The M3U8 lists them in display order and points to the original files.
 - **See artist names:** In a local Details folder containing mostly audio, choose [View > Music columns (Artist, Title, Album, Track)](#music-and-mail-columns). Listi reads Haiku attributes and local tags without looking anything up online.
 - **Resume an audiobook or find an episode:** Open your library folder and choose [View > Audiobooks… or View > Podcasts…](../AUDIOBOOKS-PODCASTS.md). Resume an audiobook at its saved part and time, choose an embedded chapter when available, or find unplayed episodes.
 - **Find subtitles:** [Add a subtitle beside a video](#subtitles) or choose **Files > Media > Download subtitles…** to look for timed captions on Wikimedia Commons or Internet Archive.
@@ -11,7 +11,9 @@
 
 ## Folder player
 
-**Play from this folder…** (View) opens a small player below the active local
+For a selected local audio or video file, use **Play** in its context menu
+or the bottom action area. These shortcuts use the filename as a hint only.
+**Play from this folder…** (View, Command+J) opens a small player below the active local
 file panel. Double-click still opens audio or video in its default Haiku application.
 The player starts with the selected media file, or the first visible one,
 and continues in the displayed order without entering subfolders. Only this
@@ -19,10 +21,40 @@ explicit command checks the visible files for media tracks. A renamed file
 or a file without an extension can play; a misleading extension cannot turn
 audio into video or make an unreadable file playable. Use Play/Pause,
 Previous, Next or the position slider. Detach opens the same controls in a
-small window; Attach returns them without restarting. Close stops playback.
+separate window; Attach returns them without restarting. Close stops playback.
+Choose **Play from this folder…** again to replace the current queue. If you
+choose several folders in succession, only the latest request should play.
+You can close the player while the next track is being prepared.
 No playlist, library or listening bookmark is saved.
-For video, Picture shows or hides the moving image without interrupting the
-sound. Video without an audio track uses its own clock. Supported formats
+
+When the opposite panel is showing files, **Media Mode** puts the player
+there. The source folder stays available. Use **Dock** to restore the
+other file panel, or **Detach** to use both file panels during playback.
+If you switch the other panel to a different tool, the player returns to
+the dock rather than replacing that tool. Commands that need two file
+panels require both to be visible.
+
+For video, choose **Full screen** or double-click the picture. With the
+picture or player window focused, F toggles full screen, Space pauses or
+resumes, and Left/Right seek ten seconds. Move the pointer to reveal the
+controls over the picture. They hide after two seconds away from the bar.
+Subtitles move above the controls. Press Esc or **Exit full screen** to
+return to the previous view. A detached window keeps its previous size
+and location. If the old panel is no longer available, the player docks.
+
+**SRT** offers a single matching subtitle beside the video (for example,
+`film.srt` for `film.mkv`). Choose **Choose SRT file…** for another local
+file, including language variants such as `film.no.srt`. Nothing is selected
+automatically. Use **Off** to hide the text; select the file name to show it
+again. Neither action restarts playback. The selection follows the video
+through seeks and view changes, but is cleared for the next clip.
+
+Use plain SubRip text (UTF-8 with or without a BOM, or Windows-1252),
+up to 2 MiB. Long lines are shortened to fit; up to four lines are shown.
+If a file cannot be loaded, the previous selection stays in effect.
+
+Outside full screen, right-click the picture and choose **Picture** to hide
+it without stopping audio. Right-click the empty bar background to restore it. Video without an audio track uses its own clock. Supported formats
 depend on installed Haiku codecs.
 
 Turn off **Settings > Workflow > Allow built-in audio and video playback**
@@ -32,13 +64,18 @@ and manually saving bookmarks remain available.
 
 ## Albums and M3U8 playlists
 
-Open a local music folder and choose **View > Album view…**. The window
+Open a local music folder and choose **View > Album panel > Music > …**. The window
 groups local music tracks by album and disc, then orders them by track
 number. It also reads immediate disc folders such as `CD1` or `Disc 2`.
 It uses accepted recognition choices, stored Haiku fields and local tags;
 opening the window never looks up an album online or changes a track. Local cover artwork,
 year and playing time are shown when available. An untagged track keeps its
 filename, and an incomplete album total is labeled as known time.
+Listi reads native FLAC metadata even after a leading ID3v2 tag. For local
+JPEG and PNG covers it tries the sidecar first, then embedded artwork if
+the sidecar cannot be displayed. Limits are 8 MiB and 12 megapixels per
+image. Album view distinguishes missing, oversized, unsupported and
+undecodable artwork.
 
 The local checks use only the files in this folder and its disc folders:
 
@@ -220,7 +257,8 @@ folder without changing it. To switch off the strip everywhere, clear
 
 ## Photo calendar
 
-In a local picture folder, choose **Listi > Search > Photo calendar…**. Group by Day,
+Install the optional `listi_inspect` package. In a local picture folder, choose
+**Listi > Search > Photo calendar…**. Group by Day,
 Month or Year, then choose a date and a filename to see its image. The calendar
 reads this folder only. It uses the JPEG EXIF capture date, not the file's
 modification time; images without a valid capture date appear under **Unknown**.
@@ -274,3 +312,64 @@ existing file. The VTT includes the source and any supplied credits or rights in
 A missing license is not a grant of reuse rights. See [Internet Archive’s terms](https://archive.org/about/terms.php).
 Only the public lookup fields and track selection are sent, never the local video, its name,
 path or hash. Neither source covers every film or cut; check sync in your player.
+
+## Album panel (private preview)
+
+With the media add-on loaded, open a local folder and click **Media Mode** beside the panel status
+(or choose **View → Album panel**). Use **Back to folder** to return to the
+original file list. This is independent of docking or closing the player.
+
+The folder tree starts visible when space permits. Use **Hide tree** or
+**Show tree** and drag the divider. Each side remembers visibility and width
+separately. A narrow panel temporarily hides the tree without changing that
+choice. Each tab can browse a different folder on the same volume while the
+panel is open. Library mode hides the tree until you return to folder browsing.
+The panel replaces the file list temporarily. Filter by title, artist or album.
+The sort button cycles through track order, title, artist and album. Select a row
+and choose **Play** or double-click it. Embedded playback must be enabled.
+The queue starts at the selected track and keeps the displayed order at that
+moment. Later filtering does not change that queue. The arrow follows the active
+track while it remains visible. Use **Back to folder** to return to files, or the player's own
+close button to stop playback. Use **…** in the current Music folder for edition checks and playlist export. This opens tools for the whole folder, not a filtered list.
+
+The left column shows local artwork when available. Tracks can be selected
+before the image finishes decoding. The heading uses the folder name when
+album tags disagree or are missing. Only a shared album artist (or shared
+track artist) is shown. Filtering does not change these folder details.
+
+The four tabs start from the folder you opened. **Music** reads the local album,
+**Audiobooks** and **Podcasts** read the selected folder and its local subfolders
+on demand, and **Film** lists verified video files in this folder. The separate
+Film browser retains its tree and thumbnails. Use the separate audiobook and
+podcast windows for chapter navigation, listening marks and played status;
+the panel plays whole files, not individual chapters.
+
+Each tab remembers its own filter, order and file selection while the panel
+is open. Switching tabs leaves the current playback queue alone. In a narrow
+panel the tabs wrap into two rows and the details column is hidden. If the
+volume disconnects, previously loaded lists stay available for reading only:
+Play is disabled and no new scan starts. Reopen the folder explicitly for a
+fresh session. Opening a folder does not automatically save its contents.
+
+**Library** browses the current tab's loaded metadata by artist, album and
+track. It has its own filter and sort order. It never starts playback or
+mounts a volume. Toggle it off to restore the tab's previous selection.
+In **Library**, choose **Save list** to keep a snapshot of the entire loaded
+tab, not just matching rows. **Saved** searches snapshots from multiple folders
+of this media type. The list number distinguishes identical folder names.
+Choose **Current** to return. Snapshots contain folder names, track titles
+(including filename fallbacks), artist, album, disc, track and duration.
+They are stored in the local settings database Listi_media_lists_v1.sqlite3,
+not in media folders. They have no playback links or artwork, never open
+the original folders and are not refreshed automatically. Changed lists
+are separate snapshots. Limits per type: 5,000 rows and 4 MiB of text.
+Wait for **List saved** before leaving the tab. If interrupted, check
+**Saved** before retrying. There is no removal command in this prototype.
+
+In Music, M4B is a whole file; WMA, APE, WavPack and AIFF are filename-only
+entries, skipped by the playback queue. A missing duration is not zero time.
+
+For audio, **Mini player** opens a compact titled window with the current
+position and local artwork if already available at Play. Expand it in place
+or choose **Attach** to return to the dock. Stack & Tile is controlled by
+Haiku; Listi never groups other applications automatically.

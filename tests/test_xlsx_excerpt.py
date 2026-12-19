@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -38,7 +39,7 @@ class XlsxExcerpt(unittest.TestCase):
             subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++17",
                             *shlex.split(os.environ.get("CPPFLAGS", "")), "-I", ROOT / "src", "-I", ROOT / "plugins/inspect",
                             ROOT / "plugins/inspect/XlsxExcerpt.cpp", ROOT / "plugins/inspect/XlsxWorksheet.cpp",
-                            ROOT / "tests/helpers/xlsx-excerpt.cpp", "-ldl", "-o", probe], check=True)
+                            ROOT / "tests/helpers/xlsx-excerpt.cpp", *([] if sys.platform.startswith("haiku") else ["-ldl"]), "-o", probe], check=True)
             path = Path(tmp, "test.xlsx")
             first = ('<row r="2"><c r="B2" t="s"><v>1</v></c><c r="D2"><v>32.5</v></c></row>'
                      '<row r="9"><c t="inlineStr"><is><r><t>Jan</t></r><r><t>uary</t></r></is></c>'

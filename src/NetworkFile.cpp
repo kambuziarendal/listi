@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "DynamicLibrary.h"
+#include "PluginLoader.h"
 #include "CurlLibrary.h"
 #include "GitHubFile.h"
 #include "FtpSnapshot.h"
@@ -24,8 +25,21 @@
 
 namespace Listi {
 namespace {
-DynamicLibrary &SMB() {
-  static DynamicLibrary lib({"libsmbclient.so", "libsmbclient.so.0"});
+class SmbLibrary {
+public:
+  bool Available() const {
+    const auto *plugin = NetPlugin();
+    return plugin && plugin->smbAvailable();
+  }
+  template<class T> T Function(const char *name) const {
+    const auto *plugin = NetPlugin();
+    auto *fn = plugin ? plugin->smbSymbol(name) : nullptr;
+    if (!fn) throw std::runtime_error(std::string("Samba function unavailable: ") + name);
+    return reinterpret_cast<T>(fn);
+  }
+};
+SmbLibrary &SMB() {
+  static SmbLibrary lib;
   return lib;
 }
 // Contexts own their handles, but Samba also has process-wide state. Serialize
@@ -105,7 +119,7 @@ void Fill(FileEntry &e, const Location &l, const struct stat &st) {
   e.permissions = st.st_mode & 0777;
 }
 struct SMBSession {
-  DynamicLibrary &lib = SMB();
+  SmbLibrary &lib = SMB();
   SMBCCTX *ctx = nullptr;
   Connection auth;
   const TransferControl &control;
@@ -113,8 +127,8 @@ struct SMBSession {
       : auth(GetConnection(l.URL(), c.connectionAttempt)), control(c) {
     if (!lib.Available())
       throw std::runtime_error(
-          "SMB support requires libsmbclient. Install it with:\n"
-          "  pkgman install samba4");
+          "SMB support requires listi_net. Install it with:\n"
+          "  pkgman install listi_net");
     SMBPermit permit(&control);
     ctx = LIBCALL(lib, smbc_new_context)();
     if (!ctx)
@@ -539,6 +553,7 @@ bool RecheckFtpListingEntry(const Location &location, FileEntry &current,
 
 std::string GitHubLoginRequest(GitHubLoginEndpoint endpoint, const std::string &form,
                                const std::string &token, const TransferControl &control) {
+  if (!NetPlugin()) throw std::runtime_error("Install listi_net to sign in to GitHub.");
   Location github;
   github.scheme = "https";
   CurlSession request(github, control);
@@ -575,6 +590,7 @@ std::string GitHubLoginRequest(GitHubLoginEndpoint endpoint, const std::string &
 
 void GetGitHubObject(const Location &repository, const std::string &object, bool raw,
                      const DataSink &sink, const TransferControl &control) {
+  if (!NetPlugin()) throw std::runtime_error("Install listi_net to use GitHub repositories.");
   const auto access = CurrentGitHubAccess();
   auto guarded = control;
   guarded.proceed = [&] { return access.epoch == gitHubEpoch.load() &&
@@ -620,7 +636,9 @@ void GetGitHubObject(const Location &repository, const std::string &object, bool
 
 bool NetworkAvailable(const std::string &s) {
   // libssh2 is a linked package dependency; SFTP additionally needs curl for TCP.
-  return s == "smb" ? SMB().Available() : Curl().Available();
+  if (s == "smb") return SMB().Available();
+  if (s == "github" && !NetPlugin()) return false;
+  return Curl().Available();
 }
 static std::vector<FileEntry> ListNetworkEntries(const Location &l, const TransferControl &c,
                                                  ListingMethod *method,
@@ -636,49 +654,63 @@ static std::vector<FileEntry> ListNetworkEntries(const Location &l, const Transf
   if (l.scheme == "smb") {
     SMBSession s(l, c);
     SMBHandle dir(s, l, true);
-    for (;;) {
+    struct Call {
+      const Location &location;
+      SMBSession &session;
+      SMBHandle &dir;
+      std::vector<FileEntry> &out;
       std::string name;
-      unsigned type;
-      {
-        SMBPermit permit(&c);
-        errno = 0;
-        auto *de =
-            LIBCALL(s.lib, smbc_getFunctionReaddir)(s.ctx)(s.ctx, dir.file);
-        if (!de) {
-          if (errno)
-            Error("SMB list folder");
-          break;
-        }
-        name = de->name;
-        type = de->smbc_type;
-      }
-      if (name == "." || name == "..")
-        continue;
-      // SMB stat may resolve a case alias and echoes the requested spelling.
-      // Use the directory record, without statting every unrelated sibling.
-      if (c.exactDeleteChild && name != *c.exactDeleteChild)
-        continue;
-      if (type != SMBC_FILE_SHARE && type != SMBC_DIR &&
-          type != SMBC_FILE && type != SMBC_LINK) {
-        if (c.completeDeleteListing)
-          throw std::runtime_error("Unsupported entry in SMB deletion list.");
-        continue;
-      }
-      if (c.completeDeleteListing && type == SMBC_LINK)
-        throw std::runtime_error("Cannot verify an SMB link in a deletion list.");
-      FileEntry e;
-      e.name = name;
-      e.path = ChildLocation(l.URL(), name);
-      e.directory =
-          type == SMBC_DIR || type == SMBC_FILE_SHARE;
-      e.link = type == SMBC_LINK;
-      if (type != SMBC_FILE_SHARE && !s.Stat(ParseLocation(e.path), e)) {
-        if (c.completeDeleteListing)
-          throw std::runtime_error("SMB folder changed during listing.");
-        continue;
-      }
-      out.push_back(e);
-    }
+      std::exception_ptr failure;
+    } call{l, s, dir, out, {}, {}};
+    const ListiSmbBrowseHostV1 host{
+      &call,
+      [](void *context, const char **name, unsigned *type) -> int {
+        auto &call = *static_cast<Call *>(context);
+        try {
+          auto &s = call.session;
+          SMBPermit permit(&s.control);
+          errno = 0;
+          auto *de = LIBCALL(s.lib, smbc_getFunctionReaddir)(s.ctx)(s.ctx, call.dir.file);
+          if (!de) {
+            if (errno) Error("SMB list folder");
+            return 0;
+          }
+          call.name = de->name;
+          *name = call.name.c_str();
+          *type = de->smbc_type;
+          // Check the raw record before the add-on can skip unsupported types.
+          const auto &c = s.control;
+          if (c.completeDeleteListing && call.name != "." && call.name != ".." &&
+              (!c.exactDeleteChild || call.name == *c.exactDeleteChild)) {
+            if (*type == SMBC_LINK)
+              throw std::runtime_error("Cannot verify an SMB link in a deletion list.");
+            if (*type != SMBC_FILE_SHARE && *type != SMBC_DIR && *type != SMBC_FILE)
+              throw std::runtime_error("Unsupported entry in SMB deletion list.");
+          }
+          return 1;
+        } catch (...) { call.failure = std::current_exception(); return -1; }
+      },
+      [](void *context, const char *name, int directory, int share, int link) -> int {
+        auto &call = *static_cast<Call *>(context);
+        try {
+          const auto &c = call.session.control;
+          // SMB stat may resolve a case alias. Only trust the listed spelling.
+          if (c.exactDeleteChild && *c.exactDeleteChild != name) return 1;
+          FileEntry entry;
+          entry.name = name;
+          entry.path = ChildLocation(call.location.URL(), entry.name);
+          entry.directory = directory;
+          entry.link = link;
+          if (share || call.session.Stat(ParseLocation(entry.path), entry))
+            call.out.push_back(std::move(entry));
+          else if (c.completeDeleteListing)
+            throw std::runtime_error("SMB folder changed during listing.");
+          return 1;
+        } catch (...) { call.failure = std::current_exception(); return 0; }
+      }};
+    const auto result = NetPlugin()->smbBrowse(&host);
+    if (call.failure) std::rethrow_exception(call.failure);
+    if (result != kListiOk) throw std::runtime_error("SMB directory listing failed.");
     return out;
   }
   std::string listing;

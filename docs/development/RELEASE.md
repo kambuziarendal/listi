@@ -12,8 +12,9 @@ Use this procedure to qualify a specific binary:
 2. Source builds since the plugin split need a revision newer than the 6731
    test package before publication, because that package still includes the
    extra archive writers and Office excerpts. Bump `version` and `listi_build`
-   in every `PackageInfo` file together and publish the core,
-   `listi_archive_extra` and `listi_inspect` HPKGs together.
+   in every `PackageInfo` file together. Qualify the core alongside all five
+   add-on HPKGs: `listi_archive_extra`, `listi_inspect`, `listi_media`,
+   `listi_net` and `listi_tools`.
    Check the upstream version in the root Makefile and the full revision in
    PackageInfo, the executable version resource, changelog and proposed tag.
    The Makefile’s `PUBLIC_PACKAGE_VERSION` identifies the separately published

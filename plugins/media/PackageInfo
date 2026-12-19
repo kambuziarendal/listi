@@ -1,0 +1,20 @@
+name listi_media
+version 0.38.2-6731
+architecture x86_64
+summary "Optional media features for Listi"
+description "Adds playlist export, album artwork and edition matching, music recognition requests organizer naming rules, audiobook and podcast ordering, and folder-player queue navigation to Listi."
+packager "Kambuzi EDB"
+vendor "Kambuzi EDB"
+copyrights { "2026 Kambuzi EDB" }
+licenses { "MIT" }
+provides {
+ listi_media = 0.38.2
+}
+requires {
+ haiku >= r1~beta6
+ lib:libstdc++
+ lib:libgcc_s
+ listi_plugin_api == 1
+ listi_build == 0.38.2-6731
+}
+urls { "https://github.com/kambuziarendal/listi" }

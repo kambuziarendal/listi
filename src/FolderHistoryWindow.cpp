@@ -238,6 +238,7 @@ public:
     if (panel >= 0) {
       auto *message = new BMessage(kClosePanelPage);
       message->AddInt32("pane", panel);
+      message->AddInt32("closingPage", int32(PanelPage::History));
       close = new BButton("close history", "×", message);
       close->SetToolTip(B_TRANSLATE("Close history and return to this panel’s files"));
       top.Add(close);
@@ -303,7 +304,7 @@ public:
       if (button) button->SetTarget(this);
     list->SetTarget(this);
     timeline->SetTarget(this);
-    if (close) close->SetTarget(Window());
+    if (close) BindPanelClose(*close, *this);
     if (savedOnly) Window()->PostMessage(kChoose, this);
     else Start(kOpen);
   }

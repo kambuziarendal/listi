@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MusicTags.h"
-#include "AudioMetadataInternal.h"
+#include "AudioFrameDuration.h"
 #include "ArchiveJobChecks.h"
 #include <algorithm>
 #include <charconv>
@@ -396,6 +396,8 @@ MusicTags ReadTags(const std::string &path, const struct stat &expected, bool *p
     input.pos = 0;
     ID3v2(input, tags, pictureSeen);
     ID3v1(input, tags, pictureSeen != nullptr);
+    if (pictureSeen && !tags.durationMs && start < uint64_t(snapshot.st_size))
+      tags.durationMs = AudioReader::FrameDuration({source.n, start, uint64_t(snapshot.st_size)-start});
   }
   if (current()) return tags;
   if (pictureSeen) *pictureSeen = false;
@@ -421,6 +423,19 @@ std::string MusicValue(const MusicTags &tags, const char *key) {
   if (!strcmp(key, "Audio:Album")) return tags.album;
   if (!strcmp(key, "Audio:Track") && tags.track > 0) return std::to_string(tags.track);
   return {};
+}
+
+namespace {
+bool HasSuffix(const std::string& path, const char* suffix) {
+  const auto dot = path.rfind('.');
+  return dot != std::string::npos && !strcasecmp(path.c_str()+dot, suffix);
+}
+}
+bool IsPanelBook(const std::string& path) { return HasSuffix(path, ".m4b"); }
+bool IsPanelFileOnly(const std::string& path) {
+  for (auto ext : {".wma", ".ape", ".wv", ".aiff", ".aif"})
+    if (HasSuffix(path, ext)) return true;
+  return false;
 }
 
 bool IsMusicFilename(const std::string &path) {

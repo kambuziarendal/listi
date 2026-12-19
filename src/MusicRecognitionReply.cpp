@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MusicRecognitionReply.h"
+#include "PluginLoader.h"
 #include <Json.h>
 #include <JsonMessageWriter.h>
 #include <cmath>
@@ -8,39 +9,26 @@
 #include <stdexcept>
 
 namespace Listi {
-namespace {
-// Preserve UTF-8 bytes (including supplementary Unicode) in local paths.
-void AppendQuoted(std::string& json, const std::string& value) {
-  static const char hex[] = "0123456789abcdef";
-  json += '"';
-  for (unsigned char c : value) {
-    if (c == '"' || c == '\\') {
-      json += '\\';
-      json += c;
-    } else if (c < 0x20) {
-      json += "\\u00";
-      json += hex[c >> 4];
-      json += hex[c & 15];
-    } else json += c;
-  }
-  json += '"';
-}
-}
-
 std::string MusicRequest(const std::vector<MusicSource>& sources,
                          const std::string& client, const std::string& user) {
-  std::string json = "{\"paths\":[";
-  for (size_t i = 0; i < sources.size(); ++i) {
-    if (i) json += ',';
-    AppendQuoted(json, sources[i].path);
-  }
-  json += "],\"client\":";
-  AppendQuoted(json, client);
-  if (!user.empty()) {
-    json += ",\"user\":";
-    AppendQuoted(json, user);
-  }
-  return json + '}';
+  const auto *plugin = MediaPlugin();
+  if (!plugin) throw std::runtime_error("Install listi_media to identify or compare recordings.");
+  const auto bytes = [](const std::string &s) { return ListiMediaBytesV1{s.data(), s.size()}; };
+  std::vector<ListiMediaBytesV1> paths;
+  for (const auto &source : sources) paths.push_back(bytes(source.path));
+  std::string request;
+  const auto emit = [](void *context, const char *data, size_t size) -> int {
+    try {
+      static_cast<std::string *>(context)->append(data, size);
+      return 1;
+    } catch (...) {
+      return 0;
+    }
+  };
+  if (plugin->musicRequest(paths.data(), paths.size(), bytes(client), bytes(user),
+                           &request, emit) != kListiOk)
+    throw std::runtime_error("The media add-on could not encode the music request.");
+  return request;
 }
 
 namespace {

@@ -1,8 +1,8 @@
 name listi_archive_extra
 version 0.38.2-6731
 architecture x86_64
-summary "AR, ARJ, CAB, LHA and RAR Store writing for Listi"
-description "Optional Listi add-on that creates and edits Unix ar, ARJ, Cabinet, LHA and RAR5 (Store) archives. Browsing and extraction work without it."
+summary "Extra archive writers for Listi"
+description "Optional Listi add-on that creates Unix ar, ARJ (Store), Cabinet and RAR5 (Store) archives. The optional arj tool enables compression. LHA writing is available only with lha and libarchive. Browsing and extraction work without it."
 packager "Kambuzi EDB"
 vendor "Kambuzi EDB"
 copyrights { "2026 Kambuzi EDB" }

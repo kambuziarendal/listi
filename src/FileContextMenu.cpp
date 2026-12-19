@@ -4,6 +4,7 @@
 #include "TextConvert.h"
 #include "PathListPanel.h"
 #include "FileContextMenu.h"
+#include "FolderPlayer.h"
 #include "Common.h"
 #include "RecordingMatchWindow.h"
 #include "CommandPalette.h"
@@ -115,6 +116,8 @@ void FileActions(BMenu &menu, const ContextMenuOptions &options) {
     add(B_TRANSLATE("Mount read-only"), Listi::kMountDiskReadOnly);
     return;
   }
+  if (options.playbackSelection)
+    add(B_TRANSLATE("Play"), Listi::kFolderPlay, Listi::PlaybackAvailable());
   add(B_TRANSLATE("Open"), kInvoke, single);
   if (options.musicSelection) {
     add(B_TRANSLATE("Recognize music…"), kRecognizeMusic);

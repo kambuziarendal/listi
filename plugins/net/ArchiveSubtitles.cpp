@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "SubtitleDownload.h"
-#include "SubtitleHttp.h"
+#include "SubtitleProvider.h"
 #include "DynamicLibrary.h"
 #include "PlainUtf8.h"
 
@@ -16,7 +15,8 @@
 #include <stdexcept>
 #include <string_view>
 
-namespace Listi {
+namespace ListiNet {
+using Listi::ValidPlainUtf8;
 namespace {
 constexpr size_t kTrackLimit = 1024 * 1024;
 constexpr size_t kMetadataLimit = 2 * 1024 * 1024;

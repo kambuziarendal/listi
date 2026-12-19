@@ -1,4 +1,4 @@
-1	English	x-vnd.Listi	1783001900
+1	English	x-vnd.Listi	609921768
 Exact observed time	FolderCompareWindow		Exact observed time
 Open editor	ArchiveEditorWindow		Open editor
 Shelf	LayoutIntroduction		Shelf
@@ -1792,3 +1792,61 @@ Local cover: found	AlbumWindow		Local cover: found
 Local cover: not found	AlbumWindow		Local cover: not found
 Local cover: too large	AlbumWindow		Local cover: too large
 Local cover: unsupported format	AlbumWindow		Local cover: unsupported format
+Cannot start playback controls	FolderPlayer		Cannot start playback controls
+Off	FolderPlayer		Off
+Play	FileContextMenu		Play
+SRT ✓	FolderPlayer		SRT ✓
+Play from the selected file (Command+J)	FunctionButtonBank		Play from the selected file (Command+J)
+Subtitles	FolderPlayer		Subtitles
+Exit full screen	FolderPlayer		Exit full screen
+SRT	FolderPlayer		SRT
+Checking visible media…	FolderPlayer		Checking visible media…
+Attach	FolderPlayer		Attach
+Detach	FolderPlayer		Detach
+Next	FolderPlayer		Next
+Choose SRT file…	FolderPlayer		Choose SRT file…
+Close	FolderPlayer		Close
+Previous	FolderPlayer		Previous
+Dock	FolderPlayer		Dock
+Play	FunctionButtonBank		Play
+Media Mode	MainWindow		Media Mode
+Picture	FolderPlayer		Picture
+Cannot load SRT	FolderPlayer		Cannot load SRT
+Close list	PathListPanel		Close list
+Full screen	FolderPlayer		Full screen
+Media Mode	FolderPlayer		Media Mode
+Hide tree	MediaTree		Hide tree
+Show tree	MediaTree		Show tree
+Show all files	MediaFilm		Show all files
+Film…	MainWindowMenu		Film…
+Film	FilmBrowser		Film
+Could not read folder	FilmBrowser		Could not read folder
+Album panel	MainWindowMenu		Album panel
+Album panel	MainWindow		Album panel
+Album	AlbumPanel		Album
+Artist	AlbumPanel		Artist
+Back to folder	AlbumPanel		Back to folder
+Cannot display tracks	AlbumPanel		Cannot display tracks
+Cannot read album	AlbumPanel		Cannot read album
+Filter:	AlbumPanel		Filter:
+Play	AlbumPanel		Play
+Reading local album…	AlbumPanel		Reading local album…
+Title	AlbumPanel		Title
+Track	AlbumPanel		Track
+Audiobooks	AlbumPanel		Audiobooks
+Film	AlbumPanel		Film
+Music	AlbumPanel		Music
+Offline	AlbumPanel		Offline
+Podcasts	AlbumPanel		Podcasts
+Reading media…	AlbumPanel		Reading media…
+Library	AlbumPanel		Library
+Expand player	FolderPlayer		Expand player
+Mini player	FolderPlayer		Mini player
+Current	AlbumPanel		Current
+Folder	AlbumPanel		Folder
+Library unavailable	AlbumPanel		Library unavailable
+List saved	AlbumPanel		List saved
+Save list	AlbumPanel		Save list
+Saved	AlbumPanel		Saved
+Saved lists	AlbumPanel		Saved lists
+Working…	AlbumPanel		Working…

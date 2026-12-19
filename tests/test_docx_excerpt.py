@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -23,7 +24,7 @@ class DocxExcerpt(unittest.TestCase):
             subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++17",
                             *shlex.split(os.environ.get("CPPFLAGS", "")), "-I", ROOT / "src", "-I", ROOT / "plugins/inspect",
                             ROOT / "plugins/inspect/DocxExcerpt.cpp", ROOT / "tests/helpers/docx-excerpt.cpp",
-                            "-ldl", "-o", probe], check=True)
+                            *([] if sys.platform.startswith("haiku") else ["-ldl"]), "-o", probe], check=True)
             path = Path(tmp, "sample.docx")
 
             def preview(body, types=TYPES):

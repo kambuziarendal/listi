@@ -18,12 +18,15 @@ enum class PathListFormat;
 class Shelf;
 struct ShelfCollection;
 class FolderTabs;
-enum class PanelPage : int32 { Files, Search, Preview, Flat, History, Imported, Collection, RecentlyModified };
+enum class PanelPage : int32 { Files, Search, Preview, Flat, History, Imported, Collection, RecentlyModified, Media, Album };
 inline bool IsTransientPanelPage(PanelPage page) {
   return page == PanelPage::Flat || page == PanelPage::History ||
-         page == PanelPage::Imported || page == PanelPage::RecentlyModified;
+         page == PanelPage::Imported || page == PanelPage::RecentlyModified || page == PanelPage::Album;
 }
 inline constexpr uint32 kPanelPage = 'ptpg', kClosePanelPage = 'ptcl';
+
+// Target a specific mounted page, not whatever happens to be in the pane later.
+void BindPanelClose(BButton& button, BView& page);
 
 // Keep the Pane and any open tools attached when switching pages. Detaching
 // would invalidate their messengers and interrupt scans and searches.
@@ -37,10 +40,14 @@ public:
   PanelPage Current() const { return current; }
   BView *Page(PanelPage page) const { return pages[size_t(page)]; }
   bool Select(PanelPage page);
+  bool AcceptsClose(const BMessage &message) const;
   bool CloseCurrent();
   bool CloseEditor();
   void EnableTools(bool enabled);
   void FocusCurrent();
+  bool CanShowMedia() const;
+  void ShowMedia(BView *controls);
+  void OpenAlbum(BGroupView *player);
   bool OpenRecentlyModified();
   void OpenFlat(const std::shared_ptr<Shelf> &shelf);
   void OpenPathList(SearchHit list, std::string folder, PathListFormat format, std::optional<std::string> text = {}, bool fromStdin = false);
@@ -67,7 +74,7 @@ private:
   FolderTabs *folderBar;
   bool alwaysFolderTabs = false;
   BButton *collectionButton, *closeButton;
-  std::array<BView *, size_t(PanelPage::RecentlyModified) + 1> pages{};
+  std::array<BView *, size_t(PanelPage::Album) + 1> pages{};
   std::array<BButton *, 3> buttons{};
 };
 } // namespace Listi

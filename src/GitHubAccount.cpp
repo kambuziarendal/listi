@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "GitHubAccount.h"
 #include "GitHubSnapshot.h"
 #include "WindowOverview.h"
@@ -270,6 +271,7 @@ int ClaimGitHubDownload(const std::string &identity, const std::function<int()> 
 }
 
 void OpenGitHubAccount() {
+  if (!NetPlugin()) return;
   std::lock_guard<std::mutex> guard(windowLock);
   if (accountWindow.IsValid() && accountWindow.SendMessage(kRaise) == B_OK) return;
   auto *window = new AccountWindow;

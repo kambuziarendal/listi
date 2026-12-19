@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "WorkspaceEditor.h"
 #include "WorkspaceActions.h"
 #include "Common.h"
@@ -258,7 +259,7 @@ class WorkspaceEditor : public BWindow {
   }
 
   void UpdateProfileButtons() {
-    const bool selected = profileList->CurrentSelection() >= 0;
+    const bool selected = Listi::ToolsPlugin() && profileList->CurrentSelection() >= 0;
     for (auto button :
          {loadProfile, updateProfile, renameProfile, removeProfile})
       button->SetEnabled(selected);
@@ -280,6 +281,8 @@ class WorkspaceEditor : public BWindow {
   }
 
   void EditProfiles(uint32 action) {
+    const auto *tools = Listi::ToolsPlugin();
+    if (!tools) return;
     ReadModules();
     const auto &items = profiles.Items();
     const int32 selected = profileList->CurrentSelection();
@@ -287,9 +290,15 @@ class WorkspaceEditor : public BWindow {
         (selected < 0 || selected >= int32(items.size())))
       return;
     try {
+      char normalized[81] = {};
+      if (action == kAddProfile || action == kRenameProfile) {
+        const std::string raw(profileName->Text());
+        if (!tools->profileName(raw.data(), raw.size(), normalized, sizeof(normalized)))
+          throw std::runtime_error("Use a profile name of 1 to 80 bytes without control characters.");
+      }
       switch (action) {
       case kAddProfile:
-        profiles.Add(profileName->Text(), layout);
+        profiles.Add(normalized, layout);
         RefreshProfiles(int32(items.size()) - 1);
         profileName->SetText("");
         status->SetText(B_TRANSLATE("Profile created. Click Save to keep it."));
@@ -306,7 +315,7 @@ class WorkspaceEditor : public BWindow {
         break;
       case kRenameProfile: {
         const std::string oldName = items[selected].name;
-        profiles.Rename(oldName, profileName->Text());
+        profiles.Rename(oldName, normalized);
         RefreshProfiles(selected);
         profileName->SetText("");
         status->SetText(B_TRANSLATE("Profile renamed. Click Save to keep the change."));
@@ -484,6 +493,7 @@ class WorkspaceEditor : public BWindow {
         new BButton("rename profile", B_TRANSLATE("Rename"), new BMessage(kRenameProfile));
     removeProfile =
         new BButton("delete profile", B_TRANSLATE("Delete"), new BMessage(kRemoveProfile));
+    addProfile->SetEnabled(Listi::ToolsPlugin() != nullptr);
     addProfile->SetToolTip(B_TRANSLATE("Save the current draft as a new named profile."));
     loadProfile->SetToolTip(
         B_TRANSLATE("Replace the current draft with the selected profile."));

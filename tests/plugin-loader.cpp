@@ -160,6 +160,11 @@ void CheckInspect(char **folders, const fs::path &documents) {
   Check(!InspectPlugin(&reason) && reason.empty() &&
             EveryOffice(documents, "Install listi_inspect", ""),
         "inspect absent: Office excerpts name the missing package");
+  Check(!CalendarPlugin() && !EpubPlugin() && !PdfPlugin(),
+        "inspect absent: no calendar or renderer capability");
+  Check(!MediaPlugin(), "media absent: no playlist or artwork capability");
+  Check(!NetPlugin(), "net absent: no optional network providers");
+  Check(!ToolsPlugin(), "tools absent: no workspace tools");
 
   const std::pair<int, const char *> rejected[] = {{1, "cannot be loaded"},
                                                     {2, "is not a Listi plugin"},
@@ -172,6 +177,11 @@ void CheckInspect(char **folders, const fs::path &documents) {
               EveryOffice(documents, std::string("error: listi_inspect ") + expected,
                           "/listi_inspect)"),
           std::string("inspect rejected and explained: ") + expected);
+    Check(!CalendarPlugin() && !EpubPlugin() && !PdfPlugin(),
+          std::string("inspect rejected: no calendar or renderer capability: ") + expected);
+    Check(!MediaPlugin(), std::string("media unavailable for rejected or missing image: ") + expected);
+    Check(!NetPlugin(), std::string("net unavailable for rejected or missing image: ") + expected);
+    Check(!ToolsPlugin(), std::string("tools unavailable for rejected or missing image: ") + expected);
   }
   setenv("LISTI_PLUGIN_DIR", folders[5], 1);
   reason.clear();
@@ -180,6 +190,46 @@ void CheckInspect(char **folders, const fs::path &documents) {
 
   setenv("LISTI_PLUGIN_DIR", folders[4], 1);
   Check(ReadsOffice(documents), "inspect installed: found without restarting");
+  Check(CalendarPlugin() && EpubPlugin() && PdfPlugin(),
+        "inspect installed: calendar and both renderers discovered without restarting");
+  const auto *media = MediaPlugin();
+  Check(NetPlugin() != nullptr, "net installed: provider table discovered without restarting");
+  const auto *tools = ToolsPlugin();
+  Check(tools && tools->terminalSymbol("vterm_set_utf8") &&
+            tools->boardLane("Done", 4, 1, 1) == 2 &&
+            tools->boardLane("Done", 4, 1, 0) == -1,
+        "tools installed: terminal and board policy discovered without restarting");
+  if (tools) {
+    int offset = 0;
+    const auto stop = [](void *, int index) -> int { return index < 1; };
+    const auto proceed = [](void *, int) -> int { return 1; };
+    Check(!tools->queueWindows(2, &offset, nullptr, stop) && offset == 1 &&
+              tools->queueWindows(2, &offset, nullptr, proceed) && offset == 2,
+          "tools: working set retry resumes at first unqueued window");
+    char normalized[81] = {};
+    Check(tools->profileName("  Draft ", 8, normalized, sizeof(normalized)) &&
+              std::string(normalized) == "Draft",
+          "tools: profile name normalized");
+  }
+  Check(media && media->coverPriority("COVER.JPG") == 0 && media->coverPriority("notes.txt") == 99,
+        "media installed: album artwork priority discovered without restarting");
+  if (media) {
+    const auto sameFile = [](void *, size_t index) -> int { return index < 2; };
+    Check(media->queueStep(0, 0, 1, nullptr, nullptr) == 0 &&
+              media->queueStep(0, 3, -1, nullptr, nullptr) == 3 &&
+              media->queueStep(2, 3, -1, nullptr, nullptr) == 1 &&
+              media->queueStep(2, 3, 1, nullptr, nullptr) == 3 &&
+              media->queueStep(0, 3, 1, nullptr, sameFile) == 2,
+          "media: queue boundaries and same-file chapter skip");
+    const ListiPlaybackPartV1 older{{"2025", 4}, {"a", 1}, 1, 1, 0};
+    const ListiPlaybackPartV1 newer{{"2026", 4}, {"b", 1}, 1, 2, 0};
+    const auto natural = [](ListiMediaBytesV1 a, ListiMediaBytesV1 b) -> int {
+      return *a.bytes - *b.bytes;
+    };
+    Check(media->partBefore(&older, &newer, 0, natural) &&
+              media->partBefore(&newer, &older, 1, natural),
+          "media: audiobook track order and podcast date order");
+  }
   Check(Contains(Office(documents / "sample.docx", [] { return false; }), "error: "),
         "inspect: a stop request ends the read");
   Check(Office(documents / "sample.docx", []() -> bool { throw Marker(); }) == "marker",

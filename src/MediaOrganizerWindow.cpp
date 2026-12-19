@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "MediaOrganizer.h"
 #include "DisplayPathBytes.h"
 #include <Button.h>
@@ -139,6 +140,7 @@ private:
 };
 }
 BWindow* OpenMediaOrganizer(const std::string& path,dev_t dev,ino_t ino,OrganizeScope scope) {
+  if (!MediaPlugin()) return nullptr;
   auto* w = new Organizer(path,dev,ino,scope);
   w->Show();
   return w;

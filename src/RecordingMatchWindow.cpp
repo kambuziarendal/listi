@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "RecordingMatchWindow.h"
 #include "AdaptiveScrollView.h"
 #include "MusicHelperPath.h"
@@ -199,6 +200,7 @@ public:
 };
 }
 void OpenRecordingMatchWindow(std::vector<std::string> paths) {
+  if (!MediaPlugin()) return;
   (new RecordingMatchWindow(std::move(paths)))->Show();
 }
 }

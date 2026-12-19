@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "SpokenLibrary.h"
+#include <atomic>
 #include <memory>
 #include <stdexcept>
 
@@ -18,6 +19,8 @@ public:
   int64_t DurationMs() const;
   int64_t PositionMs() const;
   void Pause(bool paused);
+  // The owner may be blocked in storage or Media Kit when the UI cancels.
+  std::shared_ptr<std::atomic_bool> Cancellation() const;
   bool Preparing() const;
   bool Ended() const;
   bool Failed() const;

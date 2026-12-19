@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "MediaFolderKindWindow.h"
 #include "MediaFolderKind.h"
 #include "AlbumWindow.h"
@@ -39,7 +40,7 @@ const char *OpenLabel(const MediaFolderInspection &shown, bool organizer) {
     return "Open media organizer";
   if (shown.contents != LocalMediaKind::Audio) return nullptr;
   switch (kind) {
-    case Kind::Music: return "Open album view";
+    case Kind::Music: return "Open album panel";
     case Kind::Podcast: return "Open podcasts";
     case Kind::Audiobook: return "Open audiobooks";
     default: return nullptr;
@@ -165,17 +166,18 @@ class MediaFolderWindow : public BWindow {
     remove->SetEnabled(displayed->Allows(Kind::None));
     const char *openLabel = OpenLabel(*displayed, organizer);
     open->SetLabel(openLabel ? openLabel : B_TRANSLATE("Open saved view"));
-    open->SetEnabled(openLabel && (stored != Kind::Ebook || books->SelectedLeaf()));
+    const bool needsMedia = openLabel && stored != Kind::Ebook;
+    const bool canOpen = openLabel && (!needsMedia || MediaPlugin());
+    open->SetEnabled(canOpen && (stored != Kind::Ebook || books->SelectedLeaf()));
     SetViewVisible(open, openLabel != nullptr);
-    if (openLabel && result.GetBool("open", false)) {
+    if (canOpen && result.GetBool("open", false)) {
       if (stored == Kind::Ebook) {
         if (!OpenBookInspector(*displayed, result.GetString("book", "")))
           status->SetText(B_TRANSLATE("The selected book changed. Reopen the folder before inspecting it."));
-      } else if (stored == Kind::Music) OpenAlbumWindow(path);
-      else if (stored == Kind::Audiobook || stored == Kind::Podcast)
+      } else if (stored == Kind::Audiobook || stored == Kind::Podcast)
         OpenSpokenWindow(path, stored == Kind::Podcast);
       else {
-        BMessage request(kOpenMediaOrganizer);
+        BMessage request(stored == Kind::Music ? kAlbumPanel : kOpenMediaOrganizer);
         request.AddString("path", path.c_str());
         request.AddString("type", MediaFolderKindName(stored));
         request.AddInt64("device", device);

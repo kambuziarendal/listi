@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MediaFolderKind.h"
+#include "AudioMetadata.h"
 #include "EpubIdentity.h"
 #include "MediaFolderHint.h"
 #include "DirectoryFinalization.h"
@@ -129,7 +130,15 @@ LocalMediaKind ClassifyLocalMediaFile(const std::string &path, const struct stat
   Require(lstat(path.c_str(), &named) == 0 && SameLocalRevision(expected, named), kChanged);
   Inspector::Input input(path);
   Require(input.MatchesNode(expected.st_dev, expected.st_ino), kChanged);
-  const Inspector::Kind kind = Inspector::ProbeInstalledReaders(input, true);
+  auto kind = Inspector::ProbeInstalledReaders(input, true);
+  if (kind == Inspector::Kind::Video) {
+    // Haiku can expose embedded pictures as video tracks. Only override
+    // the reader for audio-only formats identified from the file contents.
+    const auto audio = ReadAudioMetadata(path, expected);
+    if (audio.valid && audio.pictureSeen &&
+        (audio.format == "MP3" || audio.format == "FLAC"))
+      kind = Inspector::Kind::Audio;
+  }
   Require(lstat(path.c_str(), &named) == 0 && SameLocalRevision(expected, named), kChanged);
   if (kind == Inspector::Kind::Audio) return LocalMediaKind::Audio;
   if (kind == Inspector::Kind::Video) return LocalMediaKind::Video;

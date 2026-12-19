@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "AlbumEdition.h"
+#include "PluginLoader.h"
 #include "MusicHelperPath.h"
 #include "MusicLookupProcess.h"
 #include "MusicRecognitionStore.h"
@@ -53,6 +54,7 @@ uint8_t Nibble(char c) {
 
 AlbumEditionReply LookupAlbumEdition(const std::string &releaseId, bool fetchCover,
                                      const std::atomic<bool> &cancel) {
+  if (!MediaPlugin()) throw std::runtime_error("Install listi_media to look up album editions.");
   const auto id = CanonicalMusicBrainzId(releaseId);
   if (id.empty()) throw std::runtime_error("Select a MusicBrainz release first.");
   WaitForMusicBrainz(cancel);

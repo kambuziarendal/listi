@@ -50,16 +50,19 @@ public:
     copy->SetEnabled(false);
     BMessage *dismiss = new BMessage(kClosePanelPage);
     dismiss->AddInt32("pane", pane);
-    close = new BButton("Close list", dismiss);
-    BLayoutBuilder::Group<>(this).Add(status).Add(rows).Add(scroll)
-        .AddGroup(B_HORIZONTAL).Add(show).Add(copy).AddGlue().Add(close).End();
+    dismiss->AddInt32("closingPage", int32(PanelPage::Imported));
+    close = new BButton("Close list", "×", dismiss);
+    close->SetToolTip(B_TRANSLATE("Close list"));
+    BLayoutBuilder::Group<>(this).AddGroup(B_HORIZONTAL).Add(status).Add(close).End()
+        .Add(rows).Add(scroll)
+        .AddGroup(B_HORIZONTAL).Add(show).Add(copy).AddGlue().End();
   }
   void AllAttached() override {
     BGroupView::AllAttached();
     rows->SetReceiver(this);
     show->SetTarget(this);
     copy->SetTarget(this);
-    close->SetTarget(Window());
+    BindPanelClose(*close, *this);
     try {
       worker = std::thread([this, target = BMessenger(this)] {
         try {

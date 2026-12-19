@@ -44,11 +44,17 @@ void SpokenPlaybackSource::Prepare(const std::atomic<bool>& cancelled) {
   }
 }
 
-size_t SpokenPlaybackSource::Render(void* dst, size_t count) {
+size_t SpokenPlaybackSource::Render(void* dst, size_t count, const std::atomic<bool>* cancelled) {
   auto* data = static_cast<uint8_t*>(dst);
   size_t copied = 0;
   while (count >= frameBytes && !ended && !failed) {
-    if (offset == available && !NextPacket()) break;
+    // A callback may span many packets. Do not start another blocking read
+    // after cancellation, or consume a packet returned by a stale read.
+    if (cancelled && *cancelled) break;
+    if (offset == available) {
+      if (!NextPacket()) break;
+      if (cancelled && *cancelled) break;
+    }
     size_t frames = std::min(count, available - offset) / frameBytes;
     if (framesRemaining >= 0 && frames > static_cast<uint64_t>(framesRemaining))
       frames = static_cast<size_t>(framesRemaining);
@@ -188,19 +194,25 @@ media_raw_audio_format SpokenPlaybackSource::Open(const SpokenPart& part, int64_
 
 struct SpokenPlayback::Stream {
   SpokenPlaybackSource source;
-  std::atomic<bool> preparing{false}, cancelled{false}, paused{false};
+  std::atomic<bool> preparing{false}, paused{false};
+  std::shared_ptr<std::atomic_bool> cancelled = std::make_shared<std::atomic_bool>(false);
   std::thread preroll;
   std::unique_ptr<BSoundPlayer> output;
 
   ~Stream() {
-    cancelled = true;
+    *cancelled = true;
     if (preroll.joinable()) preroll.join();
     if (output) output->Stop(true, true);
     output.reset();
   }
   static void Fill(void* cookie, void* dst, size_t count, const media_raw_audio_format&) {
     auto& stream = *static_cast<Stream*>(cookie);
-    const auto bytes = stream.paused || stream.preparing || stream.cancelled ? 0 : stream.source.Render(dst, count);
+    const auto bytes = stream.paused || stream.preparing || *stream.cancelled
+        ? 0 : stream.source.Render(dst, count, stream.cancelled.get());
+    if (*stream.cancelled) {
+      std::memset(dst, 0, count);
+      return;
+    }
     std::memset(static_cast<uint8_t*>(dst) + bytes, 0, count - bytes);
   }
   void Open(const SpokenPart& part, int64_t ms, int64_t fileEndMs) {
@@ -216,7 +228,7 @@ struct SpokenPlayback::Stream {
       throw AudioOutputError("Could not start audio output.");
     if (preparing) {
       preroll = std::thread([this] {
-        source.Prepare(cancelled);
+        source.Prepare(*cancelled);
         preparing = false;
       });
     }
@@ -232,6 +244,7 @@ SpokenPlayback::~SpokenPlayback() = default;
 int64_t SpokenPlayback::DurationMs() const { return stream->source.DurationMs(); }
 int64_t SpokenPlayback::PositionMs() const { return stream->source.PositionMs(); }
 void SpokenPlayback::Pause(bool paused) { stream->paused = paused; }
+std::shared_ptr<std::atomic_bool> SpokenPlayback::Cancellation() const { return stream->cancelled; }
 bool SpokenPlayback::Preparing() const { return stream->preparing; }
 bool SpokenPlayback::Ended() const { return stream->source.ended; }
 bool SpokenPlayback::Failed() const { return stream->source.failed; }

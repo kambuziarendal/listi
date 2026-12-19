@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "FolderMedia.h"
+#include "VideoFrameTime.h"
 #include "InspectorContent.h"
 #include "MusicRecognitionStore.h"
 #include <algorithm>
@@ -25,6 +26,7 @@ FolderMedia::FolderMedia(const SpokenPart& part, int64_t ms, bool hold)
           && Inspector::DecodeVideoFormat(*track, format)) {
         video = track;
         display = format.u.raw_video.display;
+        frameRate = format.u.raw_video.field_rate;
         duration = video->Duration()/1000;
         continue;
       }
@@ -47,6 +49,9 @@ FolderMedia::FolderMedia(const SpokenPart& part, int64_t ms, bool hold)
     audio = std::make_unique<SpokenPlayback>(part, ms, 0, hold);
     duration = std::max(duration, audio->DurationMs());
   }
+  // Silent video shares the playback worker too. Give it the same stop
+  // semantics as audio once the muted open has returned to the owner.
+  cancelled = audio ? audio->Cancellation() : std::make_shared<std::atomic_bool>(false);
   clockStart = system_time();
 }
 
@@ -73,12 +78,17 @@ void FolderMedia::UpdatePicture() {
   // tracks). Bound work after a long GOP seek so controls stay responsive.
   for (int i = 0; i < 12; ++i) {
     if (!pending) {
+      if (cancelled && *cancelled) return;
+      const auto frame = video->CurrentFrame();
+      if (cancelled && *cancelled) return;
       pending = Inspector::ReadVideoFrame(*video, display, &pendingTime);
+      if (cancelled && *cancelled) return;
       if (!pending) {
         if (!picture) throw std::runtime_error("Cannot decode the first video frame");
         videoDone = true;
         break;
       }
+      pendingTime = VideoFrameTime(pendingTime, frame, frameRate);
     }
     if (picture && pendingTime > target) break;
     picture = std::move(pending);

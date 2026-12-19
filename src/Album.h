@@ -20,6 +20,12 @@ struct Album {
 };
 
 Album ReadAlbum(const std::string &folder);
+// The panel can display file-only entries. Never export these as an album.
+Album ReadPanelAlbum(const std::string &folder);
+struct TransferControl;
+Album ReadPanelAlbum(const std::string &folder, const TransferControl &control);
+bool IsPanelBook(const std::string& path);
+bool IsPanelFileOnly(const std::string& path);
 // These ranges are one album or disc group in ReadAlbum's display order.
 std::string AlbumArtistStatus(const std::vector<AlbumTrack> &tracks, size_t begin, size_t end);
 std::string DiscNumberingStatus(const std::vector<AlbumTrack> &tracks, size_t begin, size_t end);

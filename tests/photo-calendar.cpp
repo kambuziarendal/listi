@@ -4,6 +4,7 @@
 #include "PanelTools.h"
 #include "Pane.h"
 #include "PhotoFixture.h"
+#include "PhotoCalendar.h"
 #include "ImagePreview.h"
 #include <Application.h>
 #include <Bitmap.h>
@@ -218,7 +219,10 @@ int main() {
   BApplication app("application/x-vnd.Listi-PhotoCalendarTest");
   char tmp[]="/tmp/listi-photo-calendar-XXXXXX";
   if (!mkdtemp(tmp)) return 1;
-  try { Run(app,fs::canonical(tmp)); }
+  try {
+    Require(Listi::PhotoCalendarAvailable(), "native calendar test requires the listi_inspect add-on");
+    Run(app, fs::canonical(tmp));
+  }
   catch (const std::exception &error) { std::cerr<<"FAIL "<<error.what()<<std::endl;return 1; }
   fs::remove_all(tmp);
 }

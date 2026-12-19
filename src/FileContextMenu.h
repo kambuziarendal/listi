@@ -17,6 +17,7 @@ struct ContextMenuOptions {
   bool archiveAdd = false, archiveRemove = false, folderArchive = false;
   bool restoreSidebar = false, addShortcut = false;
   bool rememberView = false, addToShelf = false, singlePane = false;
+  bool playbackSelection = false;
   bool musicSelection = false, musicColumnsAvailable = false, musicColumnsShown = false;
   std::string fileType;
   bool canSetBoardStatus = false;

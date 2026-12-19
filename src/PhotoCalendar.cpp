@@ -4,6 +4,9 @@
 #include "DisplayPathBytes.h"
 #include "ImagePreview.h"
 #include "ReadWorker.h"
+#include "PluginLoader.h"
+#include <cstdio>
+#include <exception>
 #include <LayoutBuilder.h>
 #include <ListView.h>
 #include <MenuField.h>
@@ -51,31 +54,53 @@ public:
     try {
       auto *roster = BTranslatorRoster::Default();
       if (!roster) throw std::runtime_error("Image translators unavailable.");
-      auto scan = [&](auto entries) {
-        for (const auto &entry : entries) {
-          if (closed->load()) return;
-          if (!std::filesystem::is_regular_file(entry.symlink_status())) continue;
-          try {
-            Inspector::Input file(entry.path().string());
-            translator_info info{};
-            if (roster->Identify(&file, nullptr, &info, 0, nullptr, B_TRANSLATOR_BITMAP) != B_OK ||
-                info.group != B_TRANSLATOR_BITMAP) continue;
-            const auto photo = Inspector::ReadPhotoInfo([&](size_t pos, void *out, size_t size) {
-              return file.ReadAt(pos, out, size) == ssize_t(size);
-            });
-            const auto relativePath = entry.path().lexically_relative(folder);
-            index.datesByPath.emplace(relativePath.string(), photo.captureDate);
-          } catch (const std::runtime_error &) {
-            index.notice = "Some files could not be read.";
-          }
-        }
-      };
-      if (includeSubfolders)
-        scan(std::filesystem::recursive_directory_iterator(folder));
-      else
-        scan(std::filesystem::directory_iterator(folder));
-    } catch (const std::filesystem::filesystem_error &e) {
-      index.notice = includeSubfolders ? "Scan incomplete: could not read all folders." : e.what();
+      const auto *plugin = CalendarPlugin();
+      if (!plugin) throw std::runtime_error("The photo calendar requires listi_inspect.");
+      struct ScanCall {
+        Scanner &scanner;
+        BTranslatorRoster &roster;
+        Index &index;
+        std::exception_ptr failure;
+      } call{*this, *roster, index, {}};
+      const ListiCalendarHostV1 host{
+          &call,
+          [](void *context) -> int {
+            auto &call = *static_cast<ScanCall *>(context);
+            return !call.failure && !call.scanner.closed->load();
+          },
+          [](void *context, const char *path, char *date, size_t size) -> int {
+            auto &call = *static_cast<ScanCall *>(context);
+            try {
+              Inspector::Input file(path);
+              translator_info info{};
+              if (call.roster.Identify(&file, nullptr, &info, 0, nullptr, B_TRANSLATOR_BITMAP) != B_OK ||
+                  info.group != B_TRANSLATOR_BITMAP) return 0;
+              const auto photo = Inspector::ReadPhotoInfo([&](size_t pos, void *out, size_t n) {
+                return file.ReadAt(pos, out, n) == ssize_t(n);
+              });
+              snprintf(date, size, "%s", photo.captureDate.c_str());
+              return 1;
+            } catch (const std::runtime_error &) {
+              return -1;
+            } catch (...) {
+              call.failure = std::current_exception();
+              return -1;
+            }
+          },
+          [](void *context, const char *path, const char *date) -> int {
+            auto &call = *static_cast<ScanCall *>(context);
+            try {
+              call.index.datesByPath.emplace(path, date);
+              return 1;
+            } catch (...) {
+              call.failure = std::current_exception();
+              return 0;
+            }
+          }};
+      char notice[1024] = {};
+      plugin->scan(&host, folder.string().c_str(), includeSubfolders, notice, sizeof(notice));
+      if (call.failure) std::rethrow_exception(call.failure);
+      index.notice = notice;
     } catch (const std::exception &e) { index.notice = e.what(); }
     if (closed->load()) return;
     result.set_value(std::move(index));
@@ -120,8 +145,15 @@ class Calendar : public BWindow {
   void Regroup() {
     current = nullptr;
     groups.clear();
-    for (const auto &[path, date] : index.datesByPath)
-      groups[date.empty() ? "Unknown" : date.substr(0, prefix)].push_back(path);
+    // Older V1 add-ons still supply the scan capability.
+    const auto *policy = CalendarGroupPlugin();
+    for (const auto &[path, date] : index.datesByPath) {
+      char key[32];
+      if (policy && policy->key(date.c_str(), prefix, key, sizeof(key)))
+        groups[key].push_back(path);
+      else
+        groups[date.empty() ? "Unknown" : date.substr(0, prefix)].push_back(path);
+    }
     Clear(dates);
     for (const auto &[key, members] : groups) dates->AddItem(new BStringItem(key.c_str()));
     if (!groups.empty()) dates->Select(0);
@@ -194,7 +226,10 @@ public:
   }
 };
 }
+bool PhotoCalendarAvailable() { return CalendarPlugin() != nullptr; }
+
 void OpenPhotoCalendar(BWindow *owner, const std::string &folder, bool includeSubfolders) {
+  if (!PhotoCalendarAvailable()) return;
   (new Calendar(owner, folder, includeSubfolders))->Show();
 }
 }

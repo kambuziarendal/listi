@@ -157,6 +157,7 @@ void FolderTree::NavigateSelection(const std::string &path) {
   BMessage m(kNavigate);
   m.AddString("path", path.c_str());
   m.AddBool("tree", true);
+  if (navigationEpoch) m.AddInt64("treeEpoch",navigationEpoch);
   BMessenger(navigationTarget).SendMessage(&m);
 }
 void FolderTree::ShowPath(const std::string &path) {

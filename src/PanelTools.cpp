@@ -21,6 +21,15 @@
 
 
 namespace Listi {
+void BindPanelClose(BButton& button, BView& page) {
+  auto* message = button.Message();
+  if (message->HasMessenger("closingView"))
+    message->ReplaceMessenger("closingView", BMessenger(&page));
+  else
+    message->AddMessenger("closingView", BMessenger(&page));
+  button.SetTarget(page.Window());
+}
+
 PanelTools::PanelTools(int32 index, Pane &list)
     : BGroupView(B_VERTICAL, 0), pane(index), files(list) {
   SetName(pane == 0 ? "first panel tools" : "second panel tools");
@@ -44,7 +53,7 @@ PanelTools::PanelTools(int32 index, Pane &list)
   tabs->AddChild(collectionButton);
   auto *close = new BMessage(kClosePanelPage);
   close->AddInt32("pane", pane);
-  closeButton = new BButton("×", close);
+  closeButton = new BButton("close panel tool", "×", close);
   closeButton->SetToolTip(B_TRANSLATE("Close this tool and return to files"));
   BLayoutBuilder::Group<>(tabs).AddGlue().Add(closeButton);
   GroupLayout()->AddView(tabs, 0.0f);
@@ -65,6 +74,19 @@ bool PanelTools::Select(PanelPage page) {
   return true;
 }
 
+bool PanelTools::AcceptsClose(const BMessage &message) const {
+  if (current == PanelPage::Files ||
+      message.GetInt32("closingPage", int32(current)) != int32(current))
+    return false;
+  if (message.HasInt64("tabEpoch") &&
+      message.GetInt64("tabEpoch", -1) != closeButton->Message()->GetInt64("tabEpoch", 0))
+    return false;
+  BMessenger origin;
+  return !message.HasMessenger("closingView") ||
+         (message.FindMessenger("closingView", &origin) == B_OK &&
+          origin == BMessenger(Page(current)));
+}
+
 bool PanelTools::CloseCurrent() {
   const auto page = current;
   if (page == PanelPage::Files)
@@ -73,7 +95,7 @@ bool PanelTools::CloseCurrent() {
     return false;
   // A flat snapshot is discarded whenever we leave it. Search and preview
   // pages normally survive tab changes, but not an explicit close.
-  if (Page(page)) {
+  if (page != PanelPage::Media && Page(page)) {
     RemovePage(page);
     UpdateTabs();
   }
@@ -115,11 +137,27 @@ void PanelTools::FocusCurrent() {
   case PanelPage::Imported:
     Page(current)->FindView("search results")->MakeFocus();
     break;
+  case PanelPage::Album:
+    Page(current)->FindView("album tracks")->MakeFocus();
+    break;
+  case PanelPage::Media:
   case PanelPage::History:
   case PanelPage::Preview:
     Page(current)->MakeFocus();
     break;
   }
+}
+
+bool PanelTools::CanShowMedia() const {
+  return current == PanelPage::Files && !files.IsSource() && !IsHidden();
+}
+
+void PanelTools::ShowMedia(BView *controls) {
+  // Keep both pages attached: their messengers and the file scan stay live.
+  if (Page(PanelPage::Media))
+    ShowPage(PanelPage::Media);
+  else
+    Open(PanelPage::Media, controls);
 }
 
 void PanelTools::OpenFlat(const std::shared_ptr<Shelf> &shelf) {
@@ -225,6 +263,9 @@ void PanelTools::ShowPage(PanelPage page) {
       Page(current)->Hide();
     Page(page)->Show();
     current = page;
+    // Retained tabs keep their messenger even after leaving and returning.
+    auto *close = closeButton->Message();
+    close->SetInt64("tabEpoch", close->GetInt64("tabEpoch", 0) + 1);
   }
   UpdateTabs();
 }
@@ -247,6 +288,11 @@ void PanelTools::UpdateTabs() {
     const auto selectedTab = current == PanelPage::Flat ? PanelPage::Files : current;
     buttons[i]->SetValue(page == selectedTab ? B_CONTROL_ON : B_CONTROL_OFF);
   }
-  closeButton->SetEnabled(current != PanelPage::Files);
+  const bool tabTool = current == PanelPage::Search || current == PanelPage::Preview ||
+                       current == PanelPage::Collection;
+  SetViewVisible(closeButton, tabTool);
+  closeButton->Message()->SetInt32("closingPage", int32(current));
+  if (tabTool && Window()) BindPanelClose(*closeButton, *Page(current));
+  closeButton->SetEnabled(tabTool);
 }
 } // namespace Listi

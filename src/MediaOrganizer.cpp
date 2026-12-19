@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "PluginLoader.h"
 #include "MediaOrganizer.h"
 #include "BulkRenameInternal.h"
 #include "DirectoryFinalization.h"
@@ -29,10 +30,6 @@ struct Descriptor {
   int fd;
   ~Descriptor() { if (fd >= 0) close(fd); }
 };
-std::string Title(std::string value) {
-  for (auto& ch : value) if (ch == '.' || ch == '_') ch = ' ';
-  return value;
-}
 bool Safe(const std::string& text) {
   return !text.empty() && text.front() != '.' && ValidPlainUtf8(text) &&
     text.find_first_of("/\\\r\n\t") == std::string::npos && text.size() < B_FILE_NAME_LENGTH;
@@ -55,21 +52,22 @@ void ReadGroup(const std::string& path, const struct stat& expected, OrganizeRow
   if (text.back() == '\0') text.pop_back();
   if (Safe(text)) row.savedGroup = text;
 }
-bool VideoName(const fs::path& name, OrganizeRow& row) {
-  static const std::regex episode(R"(^(.+?)[ ._-]+[Ss]([0-9]{2})[Ee]([0-9]{2})$)");
-  static const std::regex movie(R"(^(.+?)[ ._-]+(?:\(((?:19|20)[0-9]{2})\)|((?:19|20)[0-9]{2}))$)");
-  std::smatch m;
-  const auto stem = name.stem().string();
-  if (std::regex_match(stem, m, episode)) {
-    row.kind = OrganizeScope::Series;
-    const auto series = Title(m[1]);
-    row.group = series + " - Season " + m[2].str();
-    row.leaf = series + " - S" + m[2].str() + "E" + m[3].str() + name.extension().string();
-  } else if (std::regex_match(stem, m, movie)) {
-    row.kind = OrganizeScope::Movies;
-    row.group = Title(m[1]) + " (" + (m[2].matched ? m[2].str() : m[3].str()) + ")";
-    row.leaf = row.group + name.extension().string();
-  } else return false;
+bool VideoName(const ListiMediaPluginV1 &plugin, const fs::path& name, OrganizeRow& row) {
+  const auto receive = [](void *context, const char *group, const char *leaf) -> int {
+    auto &row = *static_cast<OrganizeRow *>(context);
+    try {
+      row.group = group;
+      row.leaf = leaf;
+      return 1;
+    } catch (...) {
+      return 0;
+    }
+  };
+  const int kind = plugin.videoName(name.stem().string().c_str(), name.extension().string().c_str(),
+                                    &row, receive);
+  if (kind < 0) throw std::runtime_error("The media add-on could not classify a video name.");
+  if (kind != 1 && kind != 2) return false;
+  row.kind = kind == 2 ? OrganizeScope::Series : OrganizeScope::Movies;
   return Safe(row.group) && Safe(row.leaf);
 }
 void VerifyMember(const OrganizePlan& plan, const std::string& name) {
@@ -79,6 +77,8 @@ void VerifyMember(const OrganizePlan& plan, const std::string& name) {
 }
 }
 OrganizePlan PreviewOrganizer(const std::string& path, dev_t dev, ino_t ino, OrganizeScope scope) {
+  const auto *plugin = MediaPlugin();
+  if (!plugin) throw std::runtime_error("Install listi_media to organize media.");
   OrganizePlan plan;
   plan.path = path;
   PinnedDirectory root(path,dev,ino);
@@ -100,7 +100,7 @@ OrganizePlan PreviewOrganizer(const std::string& path, dev_t dev, ino_t ino, Org
     catch (const std::runtime_error&) { VerifyMember(plan,name); continue; }
     if (kind == LocalMediaKind::Video) {
       videoStems[entry.path().stem().string()].push_back(name);
-      if (!VideoName(name,row)) continue;
+      if (!VideoName(*plugin,name,row)) continue;
     } else if (kind == LocalMediaKind::Audio && !strcasecmp(entry.path().extension().c_str(),".mp3")) {
       try {
         const auto field = [&](const std::string& pattern) {

@@ -167,6 +167,7 @@ ImagePreview *WorkspaceSplit::OpenPanelPreview(int pane) {
 }
 
 void WorkspaceSplit::SetSource(int pane) {
+  if (Panel(pane).Current() == PanelPage::Media) return;
   source = pane;
   for (int i = 0; i < 2; ++i)
     Panel(i).Files().SetSource(i == source);
@@ -325,6 +326,7 @@ void WorkspaceSplit::HandlePageCommand(const BMessage &message) {
        !Panel(pane).Page(PanelPage::Collection)))
     return;
   if (message.what == kClosePanelPage) {
+    if (!Panel(pane).AcceptsClose(message)) return;
     ClosePanelTool(pane);
     return;
   }
@@ -381,6 +383,8 @@ void WorkspaceSplit::TogglePanelPreview() {
 
 bool WorkspaceSplit::DismissPanelTool() {
   switch (Panel(source).Current()) {
+  case PanelPage::Album:
+  case PanelPage::Media:
   case PanelPage::Collection:
   case PanelPage::Imported:
   case PanelPage::RecentlyModified:
@@ -394,6 +398,8 @@ bool WorkspaceSplit::DismissPanelTool() {
     RefreshAndFocus();
     return true;
   case PanelPage::Files:
+    if (Panel(1 - source).Current() == PanelPage::Media)
+      return Panel(1 - source).Select(PanelPage::Files);
     if (!HasPanelPreview() && Panel(1 - source).Current() != PanelPage::History)
       return false;
     ClosePanelTool(1 - source);

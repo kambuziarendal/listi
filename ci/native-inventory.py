@@ -9,12 +9,15 @@ required = runpy.run_path(str(ROOT / "tests/run-native-audit.py"))["REQUIRED"]
 other = set("""
 app-icon archive-backends archive-extraction archive-job-fixtures archive-module-retry audio-metadata-probe
 confirmed-remote-delete
+album-panel-state album-rows album-summary audio-frame-duration media-film media-index media-tabs media-tree spoken-cover
+media-archive media-film-native media-format-matrix media-format-play media-format-window media-tabs-native mini-stack-native
 cross-volume-move directory-scaling github-panel folder-compare-network native-preview network-disconnect network-interruptions network-metadata
 installed-folder-handler open-with open-with-receiver parsing-fuzz staging-budget theme
 """.split())
 # Not zero-argument native tests: the Python drivers supply the actual
 # documents, arguments and assertions. Inventory presence is not execution.
 fixture_drivers = {
+    "folder-playback-cancel": "folder-playback-cancel.py",
     "odt-body-search": "test_odt_body_search.py",  # unittest discovery builds the ZIP probe
     "j4-recovery-host": "j4-recovery-host.py",  # python3 driver /path/to/Linux-adapter
 }
