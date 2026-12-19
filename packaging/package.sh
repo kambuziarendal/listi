@@ -10,7 +10,15 @@ set -- src/objects.*-release/Listi
 [ "$#" = 1 ] && [ -x "$1" ] || { echo 'Expected one linked release binary.' >&2; exit 1; }
 mkdir -p build dist
 stage=$(mktemp -d build/package.XXXXXX)
-trap 'rm -rf "$stage"' EXIT HUP INT TERM
+if [ -z "${LISTI_SET_MARKER:-}" ]; then
+    trap 'rm -rf "$stage"' EXIT HUP INT TERM
+fi
+# A private set starts in a fresh source export. Retain its stage for review.
+mark_package() {
+    [ -n "${LISTI_SET_MARKER:-}" ] || return 0
+    mkdir -p "$1/data/listi/builds"
+    cp "$LISTI_SET_MARKER" "$1/data/listi/builds/$2.json"
+}
 mkdir -p "$stage/apps" "$stage/data/licenses" "$stage/data/deskbar/menu/Applications" "$stage/documentation/packages/listi"
 cp "$1" "$stage/apps/Listi"
 # Include Listi in FileTypes even before its first launch. Use Haiku's
@@ -43,6 +51,7 @@ cp tools/listi-music-lookup.py tools/listi-album-edition.py tools/listi-recordin
 mkdir -p "$stage/boot/post-install"
 cp packaging/register-listi-types.sh "$stage/boot/post-install/"
 cp PackageInfo "$stage/.PackageInfo"
+mark_package "$stage" listi
 cp LICENSE "$stage/data/licenses/MIT"
 cp src/vendor/p7zip/copying.txt "$stage/data/licenses/LGPL-2.1"
 sh packaging/stage-docs.sh "$stage/documentation/packages/listi"
@@ -72,6 +81,7 @@ for name in archive_extra inspect media net tools; do
     mkdir -p "$extra/add-ons/Listi" "$extra/data/licenses"
     make -C "plugins/$name" -B OUT="$PWD/$extra/add-ons/Listi"
     cp "$info" "$extra/.PackageInfo"
+    mark_package "$extra" "listi_$name"
     cp LICENSE "$extra/data/licenses/MIT"
     if [ "$name" = tools ]; then
         cp src/vendor/libvterm/LICENSE "$extra/data/licenses/libvterm"
