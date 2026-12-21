@@ -346,8 +346,14 @@ void Ui(const fs::path &folder, const std::string &action, const std::string &in
   Check(dialog->Lock(), "close label dialog");
   dialog->Quit();
   if (action == "Music") {
+    // Saving the label changes the folder, so the panel rescans it; check the file only after that.
+    Wait("folder rescanned after the label was saved", [&] {
+      BAutolock lock(browser);
+      if (pane.IsScanning() || !pane.LocationValid() || pane.Path() != folder) return false;
+      Check(pane.MatchPattern("voice.mp4", true) == 1, "focus ordinary media file");
+      return true;
+    });
     BAutolock lock(browser);
-    Check(pane.MatchPattern("voice.mp4", true) == 1, "focus ordinary media file");
     auto *list = dynamic_cast<BColumnListView *>(pane.FindView("files"));
     Check(list && list->FocusRow(), "native list focus");
     list->ItemInvoked(); // Haiku's row double-click dispatch
